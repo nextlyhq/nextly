@@ -705,6 +705,7 @@ export function PublishPartsDialog(
     props.asksReason === true ? "" : null
   );
   const returnFocus = useReturnFocusOnClose(open);
+  const backFromReason = useFocusBackFromReason(reason);
   const translated = languages.length > 0;
   const parts = useDescribedParts({
     open,
@@ -842,7 +843,10 @@ export function PublishPartsDialog(
           <ReasonFooter
             ready={readyPastReview && reason.trim() !== ""}
             pending={move.pending}
-            onBack={() => setReason(null)}
+            onBack={() => {
+              setReason(null);
+              backFromReason.cameBack();
+            }}
             onConfirm={() => void confirmWithoutReview(reason.trim())}
           />
         ) : (
@@ -858,6 +862,7 @@ export function PublishPartsDialog(
             onWithoutReview={
               offersWithoutReview ? () => setReason("") : undefined
             }
+            withoutReviewRef={backFromReason.ref}
           />
         )}
       </DialogContent>
@@ -1033,6 +1038,24 @@ function ReasonFooter({
   );
 }
 
+/**
+ * Focus on the way back from the reason publishing without review asks for: the reason takes
+ * "Publish without review…" off the page, so Back gives focus to it again once it is drawn.
+ */
+function useFocusBackFromReason(reason: string | null): {
+  ref: RefObject<HTMLButtonElement | null>;
+  cameBack: () => void;
+} {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [back, setBack] = useState(false);
+  useEffect(() => {
+    if (!back || reason !== null) return;
+    ref.current?.focus();
+    setBack(false);
+  }, [back, reason]);
+  return { ref, cameBack: () => setBack(true) };
+}
+
 /** Cancel, publish without review where that is offered, or move the parts chosen. */
 function ChoiceFooter({
   label,
@@ -1044,6 +1067,7 @@ function ChoiceFooter({
   onCancel,
   onConfirm,
   onWithoutReview,
+  withoutReviewRef,
 }: {
   label: string;
   destructive: boolean;
@@ -1056,6 +1080,8 @@ function ChoiceFooter({
   onCancel: () => void;
   onConfirm: () => void;
   onWithoutReview: (() => void) | undefined;
+  /** Where Back from the reason gives focus again. */
+  withoutReviewRef?: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
   return (
     <DialogFooter>
@@ -1064,6 +1090,7 @@ function ChoiceFooter({
       </Button>
       {onWithoutReview === undefined ? null : (
         <Button
+          ref={withoutReviewRef}
           type="button"
           variant="outline"
           disabled={!readyPastReview}
