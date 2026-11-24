@@ -52,34 +52,47 @@ describe("removedFromCodeState", () => {
     ).toEqual({ state: "half-retired" });
   });
 
-  it("names no step of these three for a stopped attempt, a lost table or a table back after its drop", () => {
-    // A stopped attempt, with the table still there and with it gone.
+  it("names the file whose attempt stopped part way, whatever the attempt did to the main table", () => {
+    // On MySQL each drop commits as it runs, so an attempt can stop before the main table's drop
+    // or after it: the step is the same, and the missing table is not a lost one.
     for (const mainTablePresent of [true, false]) {
       expect(
         removedFromCodeState({
           migrationsRead: true,
           mainTablePresent,
-          drops: [{ file: "a.sql", ledger: "stopped" }],
+          drops: [
+            { file: "a_pending.sql", ledger: "pending" },
+            { file: "b_stopped.sql", ledger: "stopped" },
+          ],
         })
-      ).toEqual({ state: "other" });
+      ).toEqual({ state: "attempt-stopped", migration: "b_stopped.sql" });
     }
-    // The main table gone with no applied migration dropping it, whether or
-    // not an unapplied one would.
+  });
+
+  it("is a lost table when the main table is gone and no applied migration dropped it", () => {
+    // An unapplied drop beside it changes nothing: applying it would fail on the missing table.
+    for (const drops of [[], [{ file: "a.sql", ledger: "pending" as const }]]) {
+      expect(
+        removedFromCodeState({
+          migrationsRead: true,
+          mainTablePresent: false,
+          drops,
+        })
+      ).toEqual({ state: "table-lost" });
+    }
+  });
+
+  it("names the applied drop whose retirement is not finished, rather than calling it half-retired", () => {
     expect(
       removedFromCodeState({
         migrationsRead: true,
         mainTablePresent: false,
-        drops: [],
+        drops: [{ file: "a.sql", ledger: "applied", retires: true }],
       })
-    ).toEqual({ state: "other" });
-    expect(
-      removedFromCodeState({
-        migrationsRead: true,
-        mainTablePresent: false,
-        drops: [{ file: "a.sql", ledger: "pending" }],
-      })
-    ).toEqual({ state: "other" });
-    // A table present again after an applied drop.
+    ).toEqual({ state: "retirement-unfinished", migration: "a.sql" });
+  });
+
+  it("names no step for a table back after an applied drop", () => {
     expect(
       removedFromCodeState({
         migrationsRead: true,
