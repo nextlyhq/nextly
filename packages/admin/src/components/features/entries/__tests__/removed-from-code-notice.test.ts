@@ -66,6 +66,39 @@ describe("removedFromCodeNotice", () => {
     expect(said).not.toContain("can be read");
   });
 
+  it("names migrate:resolve and the file while an attempt to apply the drop stopped", () => {
+    const said = text(pages, {
+      state: "attempt-stopped",
+      migration: "20261027_drop_pages.sql",
+    });
+    expect(said).toContain("nextly migrate:resolve");
+    expect(said).toContain("20261027_drop_pages.sql");
+    expect(said).not.toContain("migrate:create");
+    expect(said).not.toContain("nextly prune");
+  });
+
+  it("names nextly migrate while an applied drop's retirement is not finished", () => {
+    const said = text(banner, {
+      state: "retirement-unfinished",
+      migration: "20261027_drop_banner.sql",
+    });
+    expect(said).toContain("Run nextly migrate");
+    expect(said).toContain("20261027_drop_banner.sql");
+    expect(said).not.toContain("nextly prune");
+    // Its table is gone, so it does not promise a read.
+    expect(said).not.toContain("can be read");
+  });
+
+  it("says the table was lost outside a migration, and names migrate:status alone", () => {
+    const said = text(pages, { state: "table-lost" });
+    expect(said).toContain("lost outside a migration");
+    expect(said).toContain("nextly migrate:status");
+    expect(said).not.toContain("nextly prune");
+    expect(said).not.toContain("migrate:create");
+    expect(said).not.toMatch(/nextly migrate(?![:\w])/);
+    expect(said).not.toContain("can be read");
+  });
+
   it("names no retirement step it cannot vouch for in any other state", () => {
     const said = text(pages, { state: "other" });
     expect(said).toContain("nextly migrate:status");
