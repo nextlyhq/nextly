@@ -128,6 +128,32 @@ describe("rewriteStoredReferences", () => {
     expect(updates).toEqual([]);
   });
 
+  // An id is asked of its collection's table, and a collection the site
+  // doesn't have has none to ask: the map is refused rather than trusted.
+  it("refuses a map moving an id in a collection the site doesn't have", async () => {
+    // Pins are read whatever collections the site has, so this one would be
+    // moved if the map went ahead.
+    const { db, updates } = servingDb({
+      nextly_version_pins: [
+        {
+          id: "p1",
+          scopeKind: "collection",
+          scopeSlug: "products",
+          entryId: A,
+          holder: "shared-publish-base",
+          slot: "en",
+        },
+      ],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        { ids: new Map([["products", new Map([[A, NEW_A]])]]) }
+      )
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(updates).toEqual([]);
+  });
+
   // A version keeps the fields its document had when it was saved; one since
   // removed or renamed is still a reference.
   it("rewrites a moved id or address under a snapshot key the schema no longer has", async () => {
@@ -163,6 +189,8 @@ describe("rewriteStoredReferences", () => {
                 { type: "text", name: "title" } as unknown as FieldConfig,
               ],
             },
+            // The collection the map moves ids in, which no field names now.
+            { slug: "people", table: "dc_people", fields: [] },
           ],
           singles: [],
           fieldGroups: [],
@@ -421,7 +449,16 @@ describe("rewriteStoredReferences", () => {
       ],
     });
     await rewriteStoredReferences(
-      { db, site: noSite, maxParamsPerQuery: 100 },
+      {
+        db,
+        // The site has the collection whose entry moves.
+        site: {
+          collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
       { ids: new Map([["posts", new Map([[ENTRY, NEW_ENTRY]])]]) }
     );
     expect(
