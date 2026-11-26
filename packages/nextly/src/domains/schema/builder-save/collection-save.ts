@@ -44,9 +44,14 @@ import { dirname, join, resolve } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import { sql } from "drizzle-orm";
 
 import { serializeUiSchema } from "../../../cli/utils/ui-schema-writer";
 import { NextlyError } from "../../../errors/nextly-error";
+import type {
+  RefusedPartwayPublicData,
+  ValidationPublicData,
+} from "../../../errors/public-data";
 import {
   type UiSchemaEntity,
   type UiSchemaManifest,
@@ -54,7 +59,13 @@ import {
 } from "../../../schemas/_zod/ui-schema";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { AddressKind } from "../../../shared/address-rule";
+import {
+  closeHoldingConnection,
+  holdCollectionOnConnection,
+  holdCollectionOnSession,
+} from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { builderColumnIsUnique } from "../../dynamic-collections/services/dynamic-collection-schema-service";
 import { statedMoment } from "../../dynamic-collections/services/stated-default";
 import {
@@ -81,6 +92,10 @@ import {
 } from "../../i18n/migration/companion-unique-indexes";
 import { ensureI18nArchive } from "../../i18n/migration/ensure-archive";
 import {
+  fieldsTranslatedThrough,
+  retypedCompanionColumns,
+} from "../../i18n/migration/plan-companion-type-change";
+import {
   mainTableFields,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
@@ -89,11 +104,25 @@ import {
   companionTableExists,
   liveColumnsOf,
 } from "../../i18n/runtime/companion-io";
+import type { VersionsWhereCondition } from "../../versions/db-api";
+import { snapshotRecord } from "../../versions/shared-publish-base";
+import { WORKING_DRAFT_SHAPE } from "../../versions/versions-repository";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
 import { runUnitInTries } from "../busy-table/run-unit";
 import { boundedStopRecord } from "../busy-table/stopped-record";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
+import type { FieldMoveRequest, MoveEntity } from "../field-moves/check-move";
+import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
+import { keptValuesOf, type KeptValues } from "../field-moves/kept-values";
+import {
+  heldValueAt,
+  holdsValueAt,
+  repeatedValuesAt,
+  type MoveColumn,
+} from "../field-moves/move-statements";
+import { movedColumnSentences } from "../field-moves/moved-column-facts";
+import type { EntityMoves } from "../field-moves/plan-moves";
 import { checksumOf } from "../migrate/applied-checksums";
 import { migrationDriftError, type DriftItem } from "../migrate/drift-error";
 import {
@@ -137,7 +166,18 @@ import {
   isWriterOvertaken,
   WRITER_HOLD_LOST_REASON,
 } from "../migrate-create/writer-hold";
-import { countRowsBreakingNotNull } from "../pipeline/classifier/count-helpers";
+import { readRecordedElementsOn } from "../ownership/dependent-elements";
+import {
+  databaseRemovedElementsSources,
+  fieldOfColumn,
+  readingOthersElements,
+  refuseRemovingOthersElements,
+  withoutOthersElements,
+} from "../ownership/removed-elements";
+import {
+  countRowsBreakingNotNull,
+  querySqlRows,
+} from "../pipeline/classifier/count-helpers";
 import { diffSnapshots } from "../pipeline/diff/diff";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 import type {
@@ -151,6 +191,7 @@ import {
   readForeignKeyTargets,
   readIndexColumns,
   readIndexUniqueness,
+  readUniqueIndexesByColumn,
   uniqueIndexNames,
 } from "../pipeline/live-table-facts";
 import { assertDeleteWithinThreshold } from "../pipeline/pre-cleanup/executor";
@@ -165,7 +206,9 @@ import {
   classifyFieldKind,
   fieldsStoredOnRow,
   getColumnDescriptor,
+  junctionTableNameFor,
   toSnakeCase,
+  usesJunctionTable,
   type ColumnOrigin,
 } from "../services/field-column-descriptor";
 import {
@@ -195,6 +238,7 @@ import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   openSaveRecords,
   recordSaveStarted,
+  refuseBesideLeftSaves,
   withSaveRecords,
   type StartedSave,
 } from "./save-in-progress";
@@ -323,6 +367,17 @@ export interface CollectionSave {
   removedTogether?: readonly string[];
   /** The fields the person renamed, by name: written as renames, keeping their values. */
   renamedFields?: ReadonlyArray<{ from: string; to: string }>;
+  /**
+   * The fields the person moved into or out of a group, by path before and after: each entry's
+   * value is carried to where the field now is by the file's own statements (`planEntityMoves`),
+   * and a move that cannot keep them is refused before anything is written.
+   */
+  moves?: readonly FieldMoveRequest[];
+  /**
+   * Who uses each field group, by slug, as the person saving may know them: a move into or out of
+   * one is refused naming them (`checkMove`). Read for a save that moves fields only.
+   */
+  fieldGroupUsers?: MoveEntity["fieldGroupUsers"];
   /** Override the clock for tests. */
   now?: Date;
 }
@@ -507,11 +562,15 @@ async function writeCollectionSaveOnce(
           buildsWholeTable: options.buildsWholeTable === true,
         });
         // The counts the person confirmed, compared just before the push: no transaction of the
-        // save's holds a push's statements, so nothing is held between the count and the delete.
-        await deletionHoldOfSave(deps, save, written.table)?.compare(
-          deps.adapter.getDrizzle()
+        // save's holds a push's statements, so on MySQL the collection is held from the count
+        // until the push has ended (`comparedThenApplied`).
+        const { appliedBy } = options;
+        const applied = await comparedThenApplied(
+          deps,
+          save,
+          written.table,
+          () => appliedBy()
         );
-        const applied = await options.appliedBy();
         // `"unchanged"`: nothing was pushed (an update of settings alone), so a failure recording
         // the files leaves nothing applied, and they are withdrawn as before any change.
         pushed = applied !== "unchanged";
@@ -544,11 +603,14 @@ async function writeCollectionSaveOnce(
         );
       } else if (options.appliedAfter !== undefined) {
         // The counts the person confirmed, compared just before the change is made here, as before
-        // a push: nothing holds the table between the count and the change's own statements.
-        await deletionHoldOfSave(deps, save, written.table)?.compare(
-          deps.adapter.getDrizzle()
+        // a push, and held the same way on MySQL (`comparedThenApplied`).
+        const { appliedAfter } = options;
+        const applied = await comparedThenApplied(
+          deps,
+          save,
+          written.table,
+          () => appliedAfter()
         );
-        const applied = await options.appliedAfter();
         pushed = true;
         if (applied === "partly-applied") written.started.left();
       }
@@ -1190,11 +1252,26 @@ async function writeSave(
 }> {
   if (options.historyChecked !== true) await checkSaveHistory(deps);
   const plan = await planSave(deps, save);
+  const after = serializeUiSchema(plan.next);
+  // A save left part-way refuses this one before anything is written, the work the caller does
+  // first (`beforeWrite`) included: a save refused as not started has written nothing. Its own
+  // entity's record too, where that record refuses it; the same save again goes on, told by the
+  // definition it writes.
+  await refuseBesideLeftSaves({
+    adapter: deps.adapter,
+    projectRoot: deps.projectRoot,
+    kind: kindOf(save).kind,
+    slug: save.slug,
+    definitionAfter: after,
+    notify: line => deps.logger.warn(line),
+  });
   // Each field whose type the save changes is judged over the values its column holds, before any
   // file is written: a blocked change, or a lossy one not consented to, refuses the save.
   await refuseSaveTypeChanges(deps, save, plan.table);
   refuseUnconfirmedConversions(plan, save);
   refuseUnenforceableUniques(deps, save, plan.table);
+  // A move that cannot keep its values is refused here, before the definition is written.
+  await judgedMovesOf(deps, save, plan.table);
   await settledRows(deps, save, plan.table);
   // The translations table is judged before anything is written wherever the change reaches it:
   // the file's statements are planned from the history's record of it, and a push changes it too,
@@ -1210,7 +1287,6 @@ async function writeSave(
 
   const definitionPath = resolve(deps.projectRoot, deps.config.db.uiSchemaFile);
   const before = await readIfPresent(definitionPath);
-  const after = serializeUiSchema(plan.next);
   // The moment the save's files are named for, fixed before the record so the record can say it:
   // a settle after a stop takes a file the record had not named yet only where it is of this one.
   const filesAt = save.now ?? new Date();
@@ -1427,13 +1503,32 @@ async function refuseSaveTypeChanges(
     dialect,
     builtBy: kind.builtBy,
     ...componentRow,
+    // A field inside a named group or a repeater too, held in its container's column.
+    nested: true,
   });
   if (changes.length === 0) return;
+  const translatedBefore = perLanguageBefore(save.previous, table, previous);
+  const translatedAfter = perLanguageAfter(save.entity, next);
   await refuseFieldTypeChanges(deps.adapter.getDrizzle(), dialect, {
     label: entityLabel(kind.kind, save.slug),
     table,
-    ...perLanguageBefore(save.previous, table, previous),
-    ...perLanguageAfter(save.entity, next),
+    ...translatedBefore,
+    ...translatedAfter,
+    // The save's file gives a translated field's translations column its new type where that
+    // column changes on this database (`retypes`), so only a column it leaves behind is refused.
+    // Only a collection's save runs that file (in development) or leaves it for `nextly migrate`:
+    // a Single's or field group's save in production is applied by its push, which changes no
+    // translations column's type, so theirs stays refused whatever the file carries.
+    ...(kind.kind === "collection"
+      ? await retypedBySaveFile(deps, {
+          slug: save.slug,
+          table,
+          next,
+          translatedAfter: translatedAfter.translatedAfter ?? new Set(),
+          dialect,
+          builtBy: kind.builtBy,
+        })
+      : {}),
     previous,
     next,
     renamed,
@@ -1443,6 +1538,46 @@ async function refuseSaveTypeChanges(
     builtBy: kind.builtBy,
     ...componentRow,
   });
+}
+
+/**
+ * The fields whose translations column a collection's save's own file gives the new type: those
+ * `migrate:create` plans its `retypes` file for, from the folder's newest snapshot, which the file
+ * is written after (`fieldsTranslatedThrough`, then `retypedCompanionColumns`), so the save counts
+ * on no column's new type the file does not carry. None where that snapshot records no fields for
+ * the collection, or does not keep its column in the translations table.
+ */
+async function retypedBySaveFile(
+  deps: CollectionSaveDeps,
+  args: {
+    slug: string;
+    table: string;
+    next: readonly FieldDefinition[];
+    translatedAfter: ReadonlySet<string>;
+    dialect: SupportedDialect;
+    builtBy: ColumnOrigin;
+  }
+): Promise<{ retypedTranslations: ReadonlySet<string> }> {
+  const latest = await loadLatestSnapshot(join(deps.migrationsDir, "meta"));
+  const fields = fieldsTranslatedThrough({
+    previousTable: latest?.data.snapshot.tables.find(
+      t => t.name === args.table
+    ),
+    recorded: latest?.data.entities?.collections[args.slug]?.settings.fields,
+    next: args.next,
+    translatedAfter: field => args.translatedAfter.has(field.name),
+    dialect: args.dialect,
+    builtBy: args.builtBy,
+  });
+  return {
+    retypedTranslations: new Set(
+      retypedCompanionColumns({
+        fields,
+        dialect: args.dialect,
+        builtBy: args.builtBy,
+      }).map(column => column.field)
+    ),
+  };
 }
 
 /**
@@ -1524,12 +1659,15 @@ export async function previewCollectionSave(
       ...files.change,
     ];
     const conversions = plan.adoption?.conversions ?? [];
+    const planned = await judgedMovesOf(deps, save, plan.table);
+    const moved = await moveSentencesOf(deps, planned);
     return {
       adopts: plan.adoption !== null,
       conversions,
       notices: [
         ...conversions.map(conversionNotice),
         ...(await settledRows(deps, save, plan.table)).map(resolutionNotice),
+        ...moved.values(),
       ],
       files: await Promise.all(
         names.map(async name => ({
@@ -2219,7 +2357,7 @@ async function writeFiles(
     name: `${migrationSlug(save.slug)}_${save.change}`,
     table: plan.table,
     now: new Date(now.getTime() + offset),
-    appended: addedStatements(deps, save, plan.table),
+    ...(await movesOf(deps, save, plan.table)),
     ...fileResolutions(save, plan.table),
     ...(save.keys === undefined
       ? {}
@@ -2437,7 +2575,14 @@ export async function companionDriftItems(
   if (presence !== undefined) return presence;
   const taken = new Set([...(pushTarget?.columns ?? [])].map(key));
 
-  const recorded = recordedTable.localizedColumns ?? [];
+  // Every column the history records on the translations table: the translated values, and the
+  // overlay of each repeater or group keeping its text per language (`overlayColumns`), which
+  // stands there beside its structure on the main table. An overlay is no drift; taken for one,
+  // the advice to drop what the history does not record would delete its text.
+  const recorded = [
+    ...(recordedTable.localizedColumns ?? []),
+    ...(recordedTable.overlayColumns ?? []),
+  ];
   const recordedKeys = new Set(recorded.map(key));
   // The structural columns by the same key, so `_LOCALE` is the structural `_locale` where the
   // dialect compares without case.
@@ -2953,6 +3098,48 @@ async function needsAdopting(
   return deps.adapter.tableExists(table);
 }
 
+type MovesFacts = Pick<
+  GenerateArgs,
+  "valueMoves" | "refilledColumns" | "valuesMovedIn"
+>;
+
+/** The facts of a save's moves the generator takes, each left out where the moves have none. */
+function movesFacts(args: MovesFacts): MovesFacts {
+  const facts: MovesFacts = {};
+  if ((args.valueMoves?.length ?? 0) > 0) facts.valueMoves = args.valueMoves;
+  if ((args.refilledColumns?.length ?? 0) > 0) {
+    facts.refilledColumns = args.refilledColumns;
+  }
+  if ((args.valuesMovedIn?.length ?? 0) > 0) {
+    facts.valuesMovedIn = args.valuesMovedIn;
+  }
+  return facts;
+}
+
+/**
+ * The field a column or table the save removes belongs to, read from the fields before the save:
+ * the field whose column it is, or the many-to-many whose join table it is. None where it is
+ * neither (a translations table, say), and the refusal then names the table alone.
+ */
+function fieldOfRemoval(
+  save: CollectionSave,
+  table: string,
+  dialect: SupportedDialect
+): (removedTable: string, column?: string) => string | undefined {
+  const previous = (save.previous?.fields ??
+    []) as unknown as FieldDefinition[];
+  const builtBy = kindOf(save).builtBy;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  return (removedTable, column) =>
+    column === undefined
+      ? previous.find(
+          field =>
+            usesJunctionTable(field) &&
+            same(junctionTableNameFor(table, field), removedTable)
+        )?.name
+      : fieldOfColumn(previous, column, dialect, builtBy);
+}
+
 /**
  * Generate the collection's migration from `manifest` into the folder, and
  * name every file the run wrote (its main file and any companion beside it),
@@ -2968,6 +3155,12 @@ async function generateFor(
     now: Date;
     tablesAsTheyStand?: TableSpec[];
     appended?: { up: AddedStatements; down: AddedStatements };
+    /** Columns the save drops whose values its moves copied first (`movesOf`). */
+    valueMoves?: GenerateArgs["valueMoves"];
+    /** Columns the save adds that its moves fill last (`movesOf`). */
+    refilledColumns?: GenerateArgs["refilledColumns"];
+    /** The table whose values the save's moves carry, where they carry any (`movesOf`). */
+    valuesMovedIn?: GenerateArgs["valuesMovedIn"];
     newTableKeys?: ReadonlyMap<string, readonly ForeignKeySpec[]>;
     existingTableKeys?: GenerateArgs["foreignKeysOfExistingTables"];
     resolutions?: readonly ColumnResolution[];
@@ -3028,6 +3221,10 @@ async function generateFor(
       appLanguageOrder() ??
       deps.config.localization?.locales.map(locale => locale.code),
     onWarning: message => deps.logger.warn(message),
+    // An older unique index still holding a column whose field stops being unique, read from this
+    // database, so the file drops it too and every database it runs on ends the same.
+    liveUniqueIndexes: tableName =>
+      readUniqueIndexesByColumn(deps.adapter.getDrizzle(), dialect, tableName),
     scope: {
       kind: kindOf(args.save).kind,
       slug: args.save.slug,
@@ -3039,6 +3236,7 @@ async function generateFor(
     ...(args.appended === undefined
       ? {}
       : { appendedStatements: args.appended }),
+    ...movesFacts(args),
     ...(args.newTableKeys === undefined
       ? {}
       : { foreignKeysOfNewTables: args.newTableKeys }),
@@ -3053,6 +3251,16 @@ async function generateFor(
       : { joiningJudgement: args.joiningJudgement }),
     decideRenames: candidates =>
       Promise.resolve(renamesOf(candidates, args.save.renamedFields ?? [])),
+    // Every file's deletions, in run order, judged before any is written: a column or table the
+    // save removes takes with it no element another owner built there (`removed-elements.ts`).
+    judgeDeletions: deletions =>
+      refuseRemovingOthersElements({
+        deletions,
+        dialect,
+        entity: entityLabel(kindOf(args.save).kind, args.save.slug),
+        sources: databaseRemovedElementsSources(deps.adapter, dialect),
+        fieldOf: fieldOfRemoval(args.save, args.table, dialect),
+      }),
     now: args.now,
   });
   let result: Awaited<typeof generated>;
@@ -3077,7 +3285,8 @@ async function generateFor(
 function addedStatements(
   deps: CollectionSaveDeps,
   save: CollectionSave,
-  table: string
+  table: string,
+  moves: EntityMoves = NO_MOVES
 ): { up: AddedStatements; down: AddedStatements } {
   const junctions =
     save.junctions === undefined
@@ -3087,16 +3296,482 @@ function addedStatements(
     save.keys === undefined || save.entity === null || save.previous === null
       ? emptyAdded()
       : keyChanges(deps.adapter.getCapabilities().dialect, table, save.keys);
+  // The moves' stops lead the file, then a move's copy into a group, before any drop; its copy out
+  // of one ends it, after every add; each way down the other way round.
   return {
     up: {
-      first: [...keys.up.first, ...junctions.up.first],
-      last: [...junctions.up.last, ...keys.up.last],
+      first: [
+        ...moves.up.stops,
+        ...moves.up.first,
+        ...keys.up.first,
+        ...junctions.up.first,
+      ],
+      last: [...junctions.up.last, ...keys.up.last, ...moves.up.last],
     },
     down: {
-      first: [...keys.down.first, ...junctions.down.first],
-      last: [...junctions.down.last, ...keys.down.last],
+      first: [
+        ...moves.down.stops,
+        ...moves.down.first,
+        ...keys.down.first,
+        ...junctions.down.first,
+      ],
+      last: [...junctions.down.last, ...keys.down.last, ...moves.down.last],
     },
   };
+}
+
+const NO_MOVES: EntityMoves = {
+  up: { stops: [], first: [], last: [] },
+  down: { stops: [], first: [], last: [] },
+  movedColumns: [],
+  refilledColumns: [],
+};
+
+/**
+ * The change file's added statements and the columns its moves drop, with the save's moves
+ * planned between the definitions before and after it: a move refused here stops the save before
+ * anything is written.
+ */
+async function movesOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): Promise<{
+  appended: { up: AddedStatements; down: AddedStatements };
+  valueMoves: NonNullable<GenerateArgs["valueMoves"]>;
+  refilledColumns: NonNullable<GenerateArgs["refilledColumns"]>;
+  valuesMovedIn: NonNullable<GenerateArgs["valuesMovedIn"]>;
+}> {
+  const moves = plannedMovesOf(deps, save, table);
+  // The header names each dropped column as the move it is, with what the group does not carry.
+  const sentences = await moveSentencesOf(deps, moves);
+  return {
+    appended: addedStatements(deps, save, table, moves),
+    ...movesFileFacts(moves, table, sentences),
+  };
+}
+
+/**
+ * What each column `moves` drops had that its group does not carry, by column
+ * (`movedColumnSentences`), read from the table each is dropped from: the entity's own, or its
+ * language table for a field kept per language.
+ */
+async function moveSentencesOf(
+  deps: CollectionSaveDeps,
+  moves: EntityMoves
+): Promise<Map<string, string>> {
+  const byTable = new Map<string, EntityMoves["movedColumns"]>();
+  for (const moved of moves.movedColumns) {
+    byTable.set(moved.table, [...(byTable.get(moved.table) ?? []), moved]);
+  }
+  const sentences = new Map<string, string>();
+  for (const [table, moved] of byTable) {
+    const read = await movedColumnSentences(
+      deps.adapter.getDrizzle(),
+      deps.adapter.getCapabilities().dialect,
+      table,
+      moved
+    );
+    for (const [column, sentence] of read) sentences.set(column, sentence);
+  }
+  return sentences;
+}
+
+/**
+ * The save's moves planned between its definitions before and after (`planEntityMoves`), or the
+ * refusal of the first that cannot keep its values. A save that creates or deletes the entity
+ * moves nothing.
+ */
+/**
+ * Refuses a move while a working draft of the collection holds a value at the field's old place:
+ * the move rewrites each entry's row, not a draft's snapshot, which keeps the field where it was,
+ * so publishing that draft would drop the pending change (its reads prune a path the definition
+ * no longer has). It names the field and how many entries, read before anything is written; once
+ * the drafts are published or discarded, the move goes ahead.
+ */
+async function refuseMovesUnderWorkingDrafts(
+  deps: CollectionSaveDeps,
+  save: CollectionSave
+): Promise<void> {
+  if (save.moves === undefined || save.moves.length === 0) return;
+  const scope = draftScopeOf(save);
+  const drafts = await deps.adapter.select<{
+    entryId: string;
+    snapshot: unknown;
+  }>(VERSIONS_TABLE, {
+    where: { and: [...scope.where, ...WORKING_DRAFT_SHAPE] },
+  });
+  const { holds } = scope;
+  for (const move of save.moves) {
+    const entries = new Set(
+      drafts
+        .filter(draft => holds(snapshotRecord(draft.snapshot), move.from))
+        .map(draft => draft.entryId)
+    );
+    if (entries.size === 0) continue;
+    const name = move.from.at(-1) ?? "This field";
+    const count = entries.size === 1 ? "1 entry" : `${entries.size} entries`;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: move.to.join("."),
+          code: "FIELD_MOVE_REFUSED",
+          message: `${name} has unpublished changes in a working draft of ${count}, which keeps it where it was. Publish or discard those drafts first, then move ${name}.`,
+        },
+      ],
+      logContext: {
+        slug: save.slug,
+        field: move.from.join("."),
+        drafts: entries.size,
+      },
+    });
+  }
+}
+
+/**
+ * Where a save's working drafts are, and how a moved path is looked for in one. A collection's and
+ * a Single's drafts are their own; a field group's values sit in the drafts of every entity that
+ * uses it, under a path this save does not know, so every working draft is read and the moved path
+ * looked for at any depth: refused where it may be held, not missed.
+ */
+function draftScopeOf(save: CollectionSave): {
+  where: VersionsWhereCondition[];
+  holds: (values: Record<string, unknown>, path: readonly string[]) => boolean;
+} {
+  if (save.kind === "fieldGroup") {
+    return { where: [], holds: holdsKeyAtPathAnywhere };
+  }
+  return {
+    where: [
+      {
+        column: "scopeKind",
+        op: "=",
+        value: save.kind === "single" ? "single" : "collection",
+      },
+      { column: "scopeSlug", op: "=", value: save.slug },
+    ],
+    holds: holdsKeyAtPath,
+  };
+}
+
+/** Whether a document's values hold `path`'s key, a null included, at any depth (`holdsKeyAtPath`). */
+function holdsKeyAtPathAnywhere(
+  values: Record<string, unknown>,
+  path: readonly string[]
+): boolean {
+  if (holdsKeyAtPath(values, path)) return true;
+  return Object.values(values).some(value =>
+    (Array.isArray(value) ? value : [value]).some(
+      item =>
+        item !== null &&
+        typeof item === "object" &&
+        holdsKeyAtPathAnywhere(item as Record<string, unknown>, path)
+    )
+  );
+}
+
+/**
+ * Whether a document's values hold `path`'s key, a null included, or a group on the way to it
+ * cleared to null: a working draft that clears the field, itself or with its group, may be a
+ * pending clear, which the move would drop as it drops a value. The file's own stop asks the same
+ * (`workingDraftsStop`).
+ */
+function holdsKeyAtPath(
+  values: Record<string, unknown>,
+  path: readonly string[]
+): boolean {
+  let at: unknown = values;
+  for (const key of path) {
+    if (at === null || typeof at !== "object" || !Object.hasOwn(at, key)) {
+      return false;
+    }
+    at = (at as Record<string, unknown>)[key];
+    // The field's key holding null, or a group above it cleared with it.
+    if (at === null) return true;
+  }
+  return at !== undefined;
+}
+
+/**
+ * The row columns a save's moves carry into a group, as the save plans them (`plannedMovesOf`):
+ * their values are copied by its file before the column goes, so they are not drops. A move the
+ * planner refuses is refused here, before anything is written.
+ */
+export function movedColumnsOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): string[] {
+  return plannedMovesOf(deps, save, table).movedColumns.map(
+    moved => moved.column
+  );
+}
+
+function plannedMovesOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): EntityMoves {
+  if (
+    save.moves === undefined ||
+    save.moves.length === 0 ||
+    save.previous === null ||
+    save.entity === null
+  ) {
+    return NO_MOVES;
+  }
+  const planned = planMovingEntity(
+    {
+      // A collection when the save names no kind.
+      kind: save.kind ?? "collection",
+      slug: save.slug,
+      before: (save.previous.fields ?? []) as FieldDefinition[],
+      after: (save.entity.fields ?? []) as FieldDefinition[],
+      moves: save.moves,
+      ...(save.fieldGroupUsers === undefined
+        ? {}
+        : { fieldGroupUsers: save.fieldGroupUsers }),
+      // Where the values are stored, not whether the entity is translated: under per-language
+      // storage a shared entity keeps its translatable fields in the language table too.
+      localized: storesPerLanguage(save.entity),
+      renames: save.renamedFields ?? [],
+      table,
+      // A field group's table is made by its own generator; a Single's by the collection's.
+      builtBy: save.kind === "fieldGroup" ? "fieldGroup" : "collection",
+      // The settings the save's definition keeps, which may name a field the save moves.
+      ...(save.entity.admin === undefined ? {} : { admin: save.entity.admin }),
+      // The hooks it stores, whose settings name top-level fields as the admin settings do.
+      ...(save.entity.hooks === undefined ? {} : { hooks: save.entity.hooks }),
+      // A fill answer writes every entry's value before the copy, so it needs no stop.
+      filledColumns: (save.resolutions ?? [])
+        .filter(resolution => resolution.kind === "fill")
+        .map(resolution => toSnakeCase(resolution.column)),
+    },
+    deps.adapter.getCapabilities().dialect
+  );
+  refuseDeletesBeforeRefill(save, planned);
+  return planned;
+}
+
+/**
+ * The save's moves planned (`plannedMovesOf`) and judged against the values the database holds,
+ * every check counted or read before anything is written: a required field moved out with an entry
+ * holding no value, a unique one with a value held twice, a value its new column would not keep,
+ * and a working draft keeping the field where it was. The first that fails refuses the save.
+ */
+async function judgedMovesOf(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string
+): Promise<EntityMoves> {
+  const planned = plannedMovesOf(deps, save, table);
+  await refuseEmptyRequiredRefills(deps, planned);
+  // Repeats are counted as the column keeps the values, so once every value is one it keeps.
+  await refuseUnkeptValues(deps, planned);
+  await refuseRepeatedUniqueRefills(deps, planned);
+  await refuseMovesUnderWorkingDrafts(deps, save);
+  return planned;
+}
+
+/**
+ * Refuses a unique field moved out of a group while two entries hold one value for it, as its
+ * column would hold them, counted before anything is written (`repeatedValuesAt`), naming the
+ * field and how many values repeat: its column is made unique, which those entries would break
+ * part-way through the file. The file stops over any repeat the database it runs on holds as well
+ * (`repeatedValuesStop`).
+ */
+async function refuseRepeatedUniqueRefills(
+  deps: CollectionSaveDeps,
+  planned: EntityMoves
+): Promise<void> {
+  const dialect = deps.adapter.getCapabilities().dialect;
+  for (const refill of planned.refilledColumns) {
+    if (!refill.unique) continue;
+    const from = { kind: "json" as const, ...refill.source };
+    // The column the values are copied into, whose conversion and comparison the count reads.
+    const target: MoveColumn = {
+      table: refill.table,
+      dialect,
+      kind: refill.kind,
+      columnType: refill.columnType,
+      ...(refill.precision === undefined
+        ? {}
+        : { precision: refill.precision }),
+      ...(refill.scale === undefined ? {} : { scale: refill.scale }),
+    };
+    const [row] = await querySqlRows<{ count: string | number }>(
+      deps.adapter.getDrizzle(),
+      dialect,
+      sql`SELECT COUNT(*) AS count FROM (${sql.raw(repeatedValuesAt(target, from))}) AS ${sql.identifier("repeats")}`
+    );
+    const repeats = Number(row?.count ?? 0);
+    if (repeats === 0) continue;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: refill.field,
+          code: "FIELD_MOVE_REFUSED",
+          message: `${refill.field} is unique where it moves to, and ${repeats} of its ${repeats === 1 ? "values is" : "values are"} held by more than one entry in the group it moves out of. Give each entry its own value, or clear the repeats, then move it.`,
+        },
+      ],
+      logContext: { table: refill.table, column: refill.column, repeats },
+    });
+  }
+}
+
+/**
+ * Refuses a required field moved out of a group while some entry's group holds no value for it,
+ * counted before anything is written: the file would add its column, fill it and make it
+ * required, and on MySQL, which keeps the statements a refusal stops after, the column would
+ * stay behind.
+ */
+async function refuseEmptyRequiredRefills(
+  deps: CollectionSaveDeps,
+  planned: EntityMoves
+): Promise<void> {
+  const dialect = deps.adapter.getCapabilities().dialect;
+  for (const refill of planned.refilledColumns) {
+    if (!refill.required) continue;
+    const held = holdsValueAt(
+      refill.source.column,
+      refill.source.keys,
+      dialect
+    );
+    const [row] = await querySqlRows<{ count: string | number }>(
+      deps.adapter.getDrizzle(),
+      dialect,
+      // Counted on the table the field moves in: the entity's own, or its language table.
+      sql`SELECT COUNT(*) AS count FROM ${sql.identifier(refill.table)} WHERE NOT (${sql.raw(held)})`
+    );
+    const empty = Number(row?.count ?? 0);
+    if (empty === 0) continue;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: refill.field,
+          code: "FIELD_MOVE_REFUSED",
+          message: `${empty} ${empty === 1 ? "entry holds" : "entries hold"} no value for ${refill.field} in the group it moves out of, and it is required. Give ${empty === 1 ? "that entry" : "those entries"} a value first, or move it as optional.`,
+        },
+      ],
+      logContext: { table: refill.table, column: refill.column, empty },
+    });
+  }
+}
+
+/** How many entries a check of moved values reads at a time. */
+const DATE_CHECK_PAGE = 500;
+
+/** How many of the entries holding a value their column would not keep a refusal names. */
+const NAMED_ENTRIES = 3;
+
+/**
+ * Refuses a field moved out of a group while some entry's group holds a value its column would
+ * not keep as the same value (`keptValuesOf`, one rule per column kind). It names the field and
+ * the entries, read before anything is written. The copy would otherwise change the value without
+ * saying so (a rounded decimal, MySQL's rounded seconds, a checkbox value read as false), write
+ * nothing for that entry on SQLite, roll the file back on PostgreSQL, or stop part-way on MySQL.
+ */
+async function refuseUnkeptValues(
+  deps: CollectionSaveDeps,
+  planned: EntityMoves
+): Promise<void> {
+  const dialect = deps.adapter.getCapabilities().dialect;
+  for (const refill of planned.refilledColumns) {
+    const kept = keptValuesOf(refill, dialect);
+    if (kept === undefined) continue;
+    // Read on the table the field moves in, as the required count is.
+    const unkept = await unkeptEntries(
+      deps,
+      refill.table,
+      refill.source,
+      kept.keeps
+    );
+    if (unkept.count === 0) continue;
+    const { count } = unkept;
+    const named = unkept.first.join(", ");
+    const more =
+      count > NAMED_ENTRIES ? ` and ${count - NAMED_ENTRIES} more` : "";
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: refill.field,
+          code: "FIELD_MOVE_REFUSED",
+          message: `${count} ${count === 1 ? "entry holds" : "entries hold"} a ${kept.noun} for ${refill.field} its own column would not keep as the same ${kept.noun} (${named}${more}). ${kept.ask(count === 1 ? "it" : "each")}, then move the field.`,
+        },
+      ],
+      logContext: {
+        table: refill.table,
+        column: refill.column,
+        unkept: count,
+      },
+    });
+  }
+}
+
+/**
+ * How many entries' groups hold a value at `source` its column would not keep (`keeps`), and the
+ * first ids of them a refusal names, read a page at a time in id order.
+ */
+async function unkeptEntries(
+  deps: CollectionSaveDeps,
+  table: string,
+  source: { column: string; keys: readonly string[] },
+  keeps: KeptValues["keeps"]
+): Promise<{ count: number; first: string[] }> {
+  const dialect = deps.adapter.getCapabilities().dialect;
+  const held = holdsValueAt(source.column, source.keys, dialect);
+  const value = heldValueAt(source.column, source.keys, dialect);
+  const id = sql.identifier("id");
+  // Counted, with only the ids a refusal names kept: a table of millions holds no list of them.
+  const unkept = { count: 0, first: [] as string[] };
+  // The last id read, as the driver gave it, so the next page starts past it whatever its type.
+  let after: unknown;
+  for (;;) {
+    const past = after === undefined ? sql`` : sql` AND ${id} > ${after}`;
+    const rows = await querySqlRows<{
+      id: unknown;
+      type: unknown;
+      text: unknown;
+    }>(
+      deps.adapter.getDrizzle(),
+      dialect,
+      sql`SELECT ${id} AS id, ${sql.raw(value.type)} AS type, ${sql.raw(value.text)} AS text FROM ${sql.identifier(table)} WHERE ${sql.raw(held)}${past} ORDER BY ${id} LIMIT ${DATE_CHECK_PAGE}`
+    );
+    for (const row of rows) {
+      if (keeps(row)) continue;
+      unkept.count += 1;
+      if (unkept.first.length < NAMED_ENTRIES)
+        unkept.first.push(String(row.id));
+    }
+    if (rows.length < DATE_CHECK_PAGE) return unkept;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/**
+ * Refuses deleting the entries without a value in a column a move fills from its group: the
+ * file runs that delete before the values arrive, when every entry is without one. A fill is
+ * kept: it runs first, and the copy then writes over it each value the group held.
+ */
+function refuseDeletesBeforeRefill(
+  save: CollectionSave,
+  planned: EntityMoves
+): void {
+  const refilled = new Set(planned.refilledColumns.map(c => c.column));
+  const deleting = (save.resolutions ?? []).find(
+    r =>
+      r.kind === "delete_nonconforming" && refilled.has(toSnakeCase(r.column))
+  );
+  if (deleting === undefined) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: deleting.column,
+        code: "FIELD_MOVE_REFUSED",
+        message: `${deleting.column} takes its values from the group it moves out of, so no entries are deleted for it in the same save. Give the entries without a value one, or move it as optional.`,
+      },
+    ],
+  });
 }
 
 const emptyAdded = (): { up: AddedStatements; down: AddedStatements } => ({
@@ -3295,7 +3970,7 @@ async function runWritten(
   boundsRead: BusyTableBounds | undefined,
   inLastTransaction?: () => Promise<void>,
   /** The count of what the save deletes, checked in the file that deletes it (`deletionHoldOf`). */
-  hold?: DeletionHold
+  hold?: SaveDeletionHold
 ): Promise<void> {
   const db = deps.adapter.getDrizzle();
   const dialect = deps.adapter.getCapabilities().dialect;
@@ -3311,24 +3986,26 @@ async function runWritten(
     unit: { source: string; transaction: boolean },
     after: (db: unknown, statementsExecuted: number) => Promise<void>
   ) =>
-    runUnitInTries(
-      deps.adapter,
-      splitSqlStatements(sql, dialect, unit),
-      unit,
-      inLastTransaction !== undefined && running === ordered.at(-1)
-        ? async (handle: unknown, statementsExecuted: number) => {
-            await after(handle, statementsExecuted);
-            await inLastTransaction();
-          }
-        : after,
-      {
-        bounds,
-        notify: line => deps.logger.warn(line),
-        appliedBefore: () => [...applied],
-        // In each file that deletes removed fields' values, for the values in the tables it is
-        // the last to change: before its first statement and inside its transaction, on every try.
-        ...beforeOf(holdIn.get(unit.source)),
-      }
+    // In each file that deletes removed fields' values, for the values in the tables it is the
+    // last to change: before its first statement and inside its transaction, on every try.
+    runHeld(deps, hold, holdIn.get(unit.source), held =>
+      runUnitInTries(
+        deps.adapter,
+        splitSqlStatements(sql, dialect, unit),
+        unit,
+        inLastTransaction !== undefined && running === ordered.at(-1)
+          ? async (handle: unknown, statementsExecuted: number) => {
+              await after(handle, statementsExecuted);
+              await inLastTransaction();
+            }
+          : after,
+        {
+          bounds,
+          notify: line => deps.logger.warn(line),
+          appliedBefore: () => [...applied],
+          ...held,
+        }
+      )
     );
   const ordered =
     files.change.length === 0 && files.adopt !== undefined
@@ -3343,7 +4020,7 @@ async function runWritten(
   // until the values are gone.
   const holdIn =
     hold === undefined
-      ? new Map<string, (db: unknown) => Promise<void>>()
+      ? new Map<string, readonly string[]>()
       : await deletingFilesOf(deps, ordered, hold);
   let before = await scopedSnapshotBefore(deps, ordered[0], table);
   if (await ranAsOneUnit()) return;
@@ -3365,18 +4042,21 @@ async function runWritten(
       // holds part of the save. The files already run stay recorded applied, this one and those
       // after it are kept, recorded nowhere, and the failure says so with what to run next, as a
       // push that failed part way says it.
-      // A count that changed is refused before the file's first statement, inside its run, and
-      // the file's runner reports it as the file failing: given back as the refusal it is.
-      const refusal = countRefusalOf(error) ?? error;
+      // A count that changed, or the collection held elsewhere, is refused before the file's first
+      // statement, inside its run, and the file's runner reports it as the file failing: given
+      // back as the refusal it is. On a try resumed past statements of the file that committed
+      // (MySQL), statements stayed: the part-way failure is given back, naming them, so the file
+      // is kept rather than withdrawn.
+      const refusal = holdRefusalOf(error) ?? error;
       if (applied.length > 0) {
         const kept = ordered.slice(applied.length);
         throw partlyAppliedChange(
-          refusal,
+          laterFileFailure(error),
           kept,
           await checkedFileOf(deps, kept)
         );
       }
-      throw refusal;
+      throw firstFileFailure(error, refusal);
     }
     applied.push(filename);
   }
@@ -3420,38 +4100,40 @@ async function runWritten(
     const adoptedWith = parts.findIndex(part => part.hasSnapshot);
     const adoption = pendingAdoption;
     try {
-      await runUnitInTries(
-        deps.adapter,
-        parts.flatMap(part => part.statements),
-        { source: ordered.join(", "), transaction: true },
-        async handle => {
-          for (const [index, part] of parts.entries()) {
-            await recordRunInTransaction(
-              {
-                file: part.unit,
-                dialect,
-                repo,
-                ...(index === adoptedWith && adoption !== undefined
-                  ? {
-                      recordApplied: (held: unknown) =>
-                        recordAlreadyApplied(adoption, repo.boundTo(held)),
-                    }
-                  : {}),
-              },
-              handle,
-              part.statements.length,
-              undefined
-            );
+      // Every file runs in this one transaction, the deleting one among them.
+      await runHeld(deps, hold, "whole", held =>
+        runUnitInTries(
+          deps.adapter,
+          parts.flatMap(part => part.statements),
+          { source: ordered.join(", "), transaction: true },
+          async handle => {
+            for (const [index, part] of parts.entries()) {
+              await recordRunInTransaction(
+                {
+                  file: part.unit,
+                  dialect,
+                  repo,
+                  ...(index === adoptedWith && adoption !== undefined
+                    ? {
+                        recordApplied: (held: unknown) =>
+                          recordAlreadyApplied(adoption, repo.boundTo(held)),
+                      }
+                    : {}),
+                },
+                handle,
+                part.statements.length,
+                undefined
+              );
+            }
+            await inLastTransaction?.();
+          },
+          {
+            bounds,
+            notify: line => deps.logger.warn(line),
+            appliedBefore: () => [],
+            ...held,
           }
-          await inLastTransaction?.();
-        },
-        {
-          bounds,
-          notify: line => deps.logger.warn(line),
-          appliedBefore: () => [],
-          // Every file runs in this one transaction, the deleting one among them.
-          ...beforeOf(hold?.check),
-        }
+        )
       );
     } catch (error) {
       // A lost race, a busy table's stop, and a count that changed are thrown as they are, as a
@@ -3617,7 +4299,11 @@ function tablesChangedBy(
   return [...tables];
 }
 
-/** The tables of `names` the database has now, as it has them. */
+/**
+ * The tables of `names` the database has now, as the app's history would describe them: without
+ * the elements another owner built there, which the owner record keeps (`withoutOthersElements`).
+ * Compared with that history, such an element would otherwise read as drift.
+ */
 async function liveTables(
   deps: Pick<CollectionSaveDeps, "adapter">,
   names: readonly string[]
@@ -3633,26 +4319,24 @@ async function liveTables(
     dialect,
     present
   );
-  return {
-    ...snapshot,
-    tables: snapshot.tables.filter(t => unique.includes(t.name)),
-  };
+  return withoutOthersElements(
+    {
+      ...snapshot,
+      tables: snapshot.tables.filter(t => unique.includes(t.name)),
+    },
+    // A record that cannot be read refuses the save, never read as none.
+    await readingOthersElements(`The save of ${present.join(", ")}`, () =>
+      readRecordedElementsOn(deps.adapter, present)
+    )
+  );
 }
 
-/** The collection's table as the database has it now, alone. */
+/** The collection's table as the database has it now, alone, as `liveTables` reads it. */
 async function liveTable(
   deps: CollectionSaveDeps,
   table: string
 ): Promise<NextlySchemaSnapshot> {
-  const dialect = deps.adapter.getCapabilities().dialect;
-  return onlyTable(
-    await introspectLiveSnapshot(
-      deps.adapter.getDrizzle(),
-      dialect,
-      (await deps.adapter.tableExists(table)) ? [table] : []
-    ),
-    table
-  );
+  return onlyTable(await liveTables(deps, [table]), table);
 }
 
 /**
@@ -3855,34 +4539,276 @@ async function recordUnits(
   }
 }
 
-/** The run's `before` for a hold's count (`DeletionHold.check`), or none without one. */
-function beforeOf(check: ((db: unknown) => Promise<void>) | undefined): {
+/**
+ * The run's `before`, `beforeResume` and `settled` for a save's deletion hold (`hold`), counting
+ * the removed fields stored in `tables` (every one where `"whole"`), or none without one.
+ *
+ * On PostgreSQL and SQLite the count holds the tables itself (`deletionHoldOf`). On MySQL, whose
+ * schema statements commit on their own, the collection is held instead, on the try's own
+ * connection, before the count (`holdCollectionOnConnection`): an entry write that already read
+ * the collection's registry row commits first and is counted, and one that starts after waits at
+ * the collection's named locks until the try is over, then meets the new shape. The locks belong
+ * to the connection, so `settled` lets them go there, however the try ends.
+ *
+ * A MySQL try that ends waiting after statements that committed is resumed past them, and its hold
+ * ended with it, so a resumed try takes the hold again and counts again before its statements
+ * (`beforeResume`): the removed fields whose column still stands, a field an earlier try dropped
+ * having been counted under that try's hold.
+ */
+function triedHoldOf(
+  deps: CollectionSaveDeps,
+  hold: SaveDeletionHold | undefined,
+  /** The tables this run's files change, whose removed fields it counts; `"whole"`, every one. */
+  tables: readonly string[] | "whole" | undefined,
+  /** Told the connection a release failed on, to close once the try's transaction has ended. */
+  leftHeld: (connection: string) => void
+): {
   before?: (db: unknown) => Promise<void>;
+  beforeResume?: (db: unknown) => Promise<void>;
+  settled?: (db: unknown) => Promise<void>;
 } {
-  return check === undefined ? {} : { before: check };
+  if (hold === undefined || tables === undefined) return {};
+  const scope = tables === "whole" ? undefined : tables;
+  const check = scope === undefined ? hold.check : hold.checkIn(scope);
+  if (check === undefined) return {};
+  if (deps.adapter.getCapabilities().dialect !== "mysql") {
+    return { before: check };
+  }
+  const { slug } = hold;
+  const standing = hold.standingIn(scope);
+  // This try's hold: `before` (or `beforeResume`) and `settled` run in turn, one pair per try.
+  let held: Awaited<ReturnType<typeof holdCollectionOnConnection>> | undefined;
+  return {
+    before: async db => {
+      held = await holdCollectionOnConnection(deps.adapter, db, slug);
+      await check(db);
+    },
+    beforeResume: async db => {
+      // A resumed try runs past statements an earlier try made durable, so a refusal here comes
+      // after part of the file landed, schema or data: told as part-way (`refusedPartway`), with
+      // the step to settle it, so the file is kept rather than withdrawn. Any other failure, a
+      // wait that ends the try among them, goes on as it is.
+      try {
+        held = await holdCollectionOnConnection(deps.adapter, db, slug);
+        await standing(db);
+      } catch (error) {
+        const refusal = holdRefusalOf(error);
+        throw NextlyError.is(refusal)
+          ? refusedPartway(
+              refusal,
+              "What of its migration file ran stayed applied, so the file is kept: settle it with `nextly migrate:resolve` before saving again."
+            )
+          : error;
+      }
+    },
+    settled: async () => {
+      const releasing = held;
+      held = undefined;
+      // A release that fails is told and passed over, so the try ends as its statements did. Its
+      // connection may still hold the locks, so it is closed once the try's transaction has ended
+      // (`runHeld`) rather than going back to the pool held.
+      await releasing?.release().catch((error: unknown) => {
+        deps.logger.warn(
+          `Collection '${slug}': its hold for the save could not be let go on the migration's connection (${error instanceof Error ? error.message : String(error)}); that connection is closed once the migration's try is over.`
+        );
+        leftHeld(releasing.connection);
+      });
+    },
+  };
+}
+
+/**
+ * `run`, a unit run in tries, given the hold's hooks for the removed fields stored in `tables`
+ * (`triedHoldOf`); once it has ended, however it ended, each connection a release failed on is
+ * closed (`closeHoldingConnection`), its transaction over by then.
+ */
+async function runHeld<T>(
+  deps: CollectionSaveDeps,
+  hold: SaveDeletionHold | undefined,
+  tables: Parameters<typeof triedHoldOf>[2],
+  run: (hooks: ReturnType<typeof triedHoldOf>) => Promise<T>
+): Promise<T> {
+  const leftHeld: string[] = [];
+  try {
+    return await run(
+      triedHoldOf(deps, hold, tables, connection => {
+        leftHeld.push(connection);
+      })
+    );
+  } finally {
+    for (const connection of leftHeld) {
+      await closeHoldingConnection(deps.adapter, connection);
+    }
+  }
+}
+
+/** `apply` under the save's count and hold (`countedThroughApply`), for the save's deletion hold. */
+function comparedThenApplied<T>(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string,
+  apply: () => Promise<T>
+): Promise<T> {
+  return countedThroughApply(
+    deps.adapter,
+    save.slug,
+    deletionHoldOfSave(deps, save, table),
+    apply,
+    deps.logger
+  );
+}
+
+/**
+ * `apply` (a push, or the change a caller makes outside a migration file) once the count of what
+ * it deletes is compared with the one the person confirmed (`DeletionHold.compare`), where there
+ * is a count (`hold`); without one, `apply` alone.
+ *
+ * On MySQL collection `slug` is held first, on a connection of its own, from before the count
+ * until `apply` has ended, however it ended (`holdCollectionOnSession`): `apply` runs on
+ * connections of its own, and an entry write waits at the collection's named locks wherever it
+ * runs, so a write under way at the count is counted, and one sent after it meets the new shape.
+ * On PostgreSQL and SQLite nothing more is held, as before.
+ */
+export async function countedThroughApply<T>(
+  adapter: DrizzleAdapter,
+  slug: string,
+  hold: DeletionHold | undefined,
+  apply: () => Promise<T>,
+  /** Told a release that failed, which changes nothing of what `apply` did. */
+  logger: { warn(message: string): void }
+): Promise<T> {
+  if (hold === undefined) return apply();
+  const compare = () => hold.compare(adapter.getDrizzle());
+  if (adapter.getCapabilities().dialect !== "mysql") {
+    await compare();
+    return apply();
+  }
+  return adapter.withSession(async session => {
+    const { release } = await holdCollectionOnSession(adapter, session, slug);
+    try {
+      await compare();
+      return await apply();
+    } finally {
+      // A release that fails is told and passed over: what `apply` did, or how it failed, is
+      // what the caller sees, and the session's connection is closed once this ends, which lets
+      // its named locks go.
+      await release().catch((error: unknown) => {
+        logger.warn(
+          `Collection '${slug}': its hold for the save could not be let go on its own connection (${error instanceof Error ? error.message : String(error)}); closing that connection lets it go.`
+        );
+      });
+    }
+  });
+}
+
+/**
+ * The failure of a save's file after an earlier file of the save applied: a hold's refusal
+ * (`holdRefusalOf`) told as part-way (`refusedPartway`), any other failure as it is. The files
+ * kept and the steps to settle them follow it (`partlyAppliedChange`).
+ */
+function laterFileFailure(error: unknown): unknown {
+  const refusal = holdRefusalOf(error);
+  return NextlyError.is(refusal) ? refusedPartway(refusal) : error;
+}
+
+/**
+ * A hold's refusal met where part of the save's change has already landed, told as the part-way
+ * failure it is: `NEXTLY_MIGRATION_PARTIALLY_APPLIED`, with the refusal as its cause. Its message
+ * says why the save stopped and never the refusal's own "save again" or "try again in a moment":
+ * what ran stayed applied, and a save made before that is settled meets it. The refusal's code and
+ * issues go under `publicData.refused`, not at the top, where a client shows them in the message's
+ * place. `then`, the step to settle it, follows where the caller adds none after it.
+ */
+function refusedPartway(refusal: NextlyError, then?: string): NextlyError {
+  const issues = (
+    refusal.publicData as Partial<ValidationPublicData> | undefined
+  )?.errors;
+  const publicData: RefusedPartwayPublicData = {
+    refused: {
+      code: refusal.code,
+      ...(issues === undefined ? {} : { errors: issues }),
+    },
+  };
+  return new NextlyError({
+    code: "NEXTLY_MIGRATION_PARTIALLY_APPLIED",
+    publicMessage: `The save stopped part way, after part of it had applied: ${refusedBecause(refusal)}.${then === undefined ? "" : ` ${then}`}`,
+    publicData,
+    logMessage: refusal.logMessage,
+    logContext: { reason: "partially-applied", refusedAs: refusal.code },
+    cause: refusal,
+  });
+}
+
+/**
+ * Why a hold refused a save (`holdRefusalOf`), in words that hold once part of it applied: each
+ * field whose count changed, by the counts its refusal logged, or the collection held elsewhere.
+ */
+function refusedBecause(refusal: NextlyError): string {
+  if (!isDeletionCountRefusal(refusal)) {
+    return "the collection was being changed elsewhere";
+  }
+  const fields =
+    (
+      refusal.logContext as
+        | {
+            fields?: readonly {
+              field: string;
+              counted: number | null;
+              confirmed: number;
+            }[];
+          }
+        | undefined
+    )?.fields ?? [];
+  if (fields.length === 0) {
+    return "the count of what it deletes changed, so those values were not deleted";
+  }
+  return fields
+    .map(({ field, counted, confirmed }) =>
+      counted === null
+        ? `the values of ${field} could not be counted again, so they were not deleted`
+        : `${field} now holds ${String(counted)} value(s), not the ${String(confirmed)} confirmed, so they were not deleted`
+    )
+    .join("; ");
+}
+
+/**
+ * The failure a save gives back when its first file fails: the part-way failure itself where
+ * statements of the file stayed (`partlyApplied`), so the file is kept for the operator to finish,
+ * else `refusal`, the hold's refusal it carries or the failure as it is.
+ */
+function firstFileFailure(error: unknown, refusal: unknown): unknown {
+  return partlyApplied(error) ? error : refusal;
 }
 
 /**
  * Whether a failure of the save's one unit reaches the caller as it is, as a file run alone throws
- * it: a lost race, a busy table's stop, and a count that changed (`isDeletionCountRefusal`). Any
- * other names the file whose statement the database refused.
+ * it: a lost race, a busy table's stop, a collection held elsewhere, and a count that changed
+ * (`isDeletionCountRefusal`). Any other names the file whose statement the database refused.
  */
 function passesThroughAsIs(error: unknown): boolean {
   return (
     isConcurrentRun(error) ||
     NextlyError.isCode(error, "NEXTLY_TABLE_BUSY") ||
+    // The collection held elsewhere past the hold's wait, on MySQL (`triedHoldOf`): nothing of
+    // the save ran.
+    NextlyError.isCode(error, "COLLECTION_BEING_CHANGED") ||
     isDeletionCountRefusal(error)
   );
 }
 
 /**
- * The refusal of a count that changed (`isDeletionCountRefusal`) in `error`, itself or as the cause
- * a file's runner wrapped it in (`applyFailedError`); undefined for any other failure.
+ * The refusal the deletion hold made before a file's first statement in `error`, itself or as the
+ * cause a file's runner wrapped it in (`applyFailedError`): a count that changed
+ * (`isDeletionCountRefusal`), or the collection held elsewhere past the hold's wait on MySQL
+ * (`triedHoldOf`). Undefined for any other failure.
  */
-function countRefusalOf(error: unknown): unknown {
-  if (isDeletionCountRefusal(error)) return error;
+function holdRefusalOf(error: unknown): unknown {
+  const isHoldRefusal = (candidate: unknown): boolean =>
+    isDeletionCountRefusal(candidate) ||
+    NextlyError.isCode(candidate, "COLLECTION_BEING_CHANGED");
+  if (isHoldRefusal(error)) return error;
   const cause = NextlyError.is(error) ? error.cause : undefined;
-  return isDeletionCountRefusal(cause) ? cause : undefined;
+  return isHoldRefusal(cause) ? cause : undefined;
 }
 
 /**
@@ -3894,8 +4820,8 @@ function deletionHoldOfSave(
   deps: CollectionSaveDeps,
   save: CollectionSave,
   table: string
-): DeletionHold | undefined {
-  return deletionHoldOf({
+): SaveDeletionHold | undefined {
+  const hold = deletionHoldOf({
     dialect: deps.adapter.getCapabilities().dialect,
     tableName: table,
     localized: save.previous?.localized === true,
@@ -3904,29 +4830,34 @@ function deletionHoldOfSave(
     renamed: save.renamedFields,
     confirmed: save.confirmedDeletions,
   });
+  return hold === undefined ? undefined : { ...hold, slug: save.slug };
+}
+
+/** A save's deletion hold, with the collection it holds on MySQL (`triedHoldOf`). */
+interface SaveDeletionHold extends DeletionHold {
+  readonly slug: string;
 }
 
 /**
- * Where a file-by-file run of `ordered` counts what `hold` deletes, by file: each held table in the
- * last file whose statements change it (`fileDeletingFrom`), which deletes its values after any
- * file that converts it.
+ * Where a file-by-file run of `ordered` counts what `hold` deletes: the held tables each file counts,
+ * each in the last file whose statements change it (`fileDeletingFrom`), which deletes its values
+ * after any file that converts it. A file whose tables hold no removed field's values is left out.
  */
 async function deletingFilesOf(
   deps: CollectionSaveDeps,
   ordered: readonly string[],
   hold: DeletionHold
-): Promise<Map<string, (db: unknown) => Promise<void>>> {
+): Promise<Map<string, readonly string[]>> {
   const deleting = await fileDeletingFrom(deps, ordered, hold.tables);
   const tablesByFile = new Map<string, string[]>();
   for (const [table, filename] of deleting) {
     tablesByFile.set(filename, [...(tablesByFile.get(filename) ?? []), table]);
   }
-  const checks = new Map<string, (db: unknown) => Promise<void>>();
+  // A file whose tables hold no removed field's values counts nothing.
   for (const [filename, tables] of tablesByFile) {
-    const check = hold.checkIn(tables);
-    if (check !== undefined) checks.set(filename, check);
+    if (hold.checkIn(tables) === undefined) tablesByFile.delete(filename);
   }
-  return checks;
+  return tablesByFile;
 }
 
 /**

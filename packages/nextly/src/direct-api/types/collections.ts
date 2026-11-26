@@ -8,7 +8,9 @@
 
 import type { TimeseriesInterval } from "../../domains/collections/query/timeseries-interval";
 import type { PartOutcome } from "../../domains/collections/services/publish-parts";
+import type { PartMarks } from "../../domains/versions/described-from";
 import type { FieldRewriteValue } from "../../domains/versions/field-rewrite";
+import type { RowPartReview } from "../../domains/workflows/row-review-states";
 import type { HookWarning } from "../../hooks/side-effect-warnings";
 
 import type {
@@ -19,6 +21,19 @@ import type {
   SingleSlug,
   WhereFilter,
 } from "./shared";
+
+/**
+ * What a row of a list read carries beside its fields when the read asks for its review state
+ * (`reviewState: true`): each part where it stands in the collection's workflow. Absent where the
+ * read did not ask, for a visitor, and for a collection no workflow holds. `find`'s row type is
+ * left as it is, so existing callers keep compiling; a caller that asks for the review state
+ * intersects its rows with this (`RowFromCollectionSlug<"posts"> & RowReviewState`).
+ *
+ * @experimental
+ */
+export interface RowReviewState {
+  _review?: { parts: RowPartReview[] };
+}
 
 /**
  * Arguments for finding multiple documents in a collection.
@@ -51,6 +66,14 @@ export interface FindArgs<TSlug extends CollectionSlug = CollectionSlug>
    * @default false
    */
   sourceLocales?: boolean;
+  /**
+   * Give each row its review state under `_review`: each part where it stands in the
+   * collection's workflow, as `workflows.reviewState` places it. Rows of a collection no
+   * workflow holds carry none.
+   *
+   * @experimental
+   */
+  reviewState?: boolean;
 
   /**
    * `"all"`: attach every language's values beside the read's own, under
@@ -840,6 +863,13 @@ export interface PublishResult {
   id: string;
   languages: PartOutcome[];
   shared: { changes: boolean; added: boolean };
+  /**
+   * With `describe`, the version the description was made from: given back as `data._rev` with the
+   * same parts, the change is refused where one of them changed since.
+   */
+  _rev?: string;
+  /** With `describe`, a mark of each part, to compare with another description's. */
+  marks?: PartMarks;
 }
 
 /** What every `nextly.rewriteField` call names, of an entry or of a Single. */

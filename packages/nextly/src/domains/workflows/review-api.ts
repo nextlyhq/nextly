@@ -15,13 +15,12 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { decidePermission } from "../../auth/access/decide";
 import { NextlyError } from "../../errors";
-import { resolveUserRoles } from "../../services/lib/permissions";
 import type { PublishCaller } from "../collections/services/publish-gate";
 import { configuredLocales } from "../i18n/configured-locales";
 import { newestVersionNoPerLocale } from "../versions/versions-repository";
 
-import { primaryStep } from "./define-workflow";
-import { roleIdsOfSlugs } from "./holders";
+import { isReviewStage, primaryStep } from "./define-workflow";
+import { holdersOf } from "./holders";
 import { livePartsOf, partStage, pendingPartsOn } from "./implicit-stage";
 import { lastMovesOn, type LastMove } from "./last-moves";
 import {
@@ -30,20 +29,25 @@ import {
   versionUnderReview,
 } from "./part-versions";
 import {
+  nameWaits,
   partsWaitingFor,
   partWaitsDecider,
   type PartWaitingFor,
+  type PartWaits,
+  type PartWaitsDecider,
 } from "./part-waits-for";
 import { registeredWorkflows, workflowAttachedTo } from "./registry";
 import {
   readDocumentReviewStates,
   readWaitingReviewStates,
   waitingOrder,
+  waitingPosition,
   type ReviewAssignee,
   type ReviewDocument,
   type ReviewState,
   type WaitingShare,
   type WaitingStageTerms,
+  type WaitingTerms,
 } from "./review-state-repository";
 import {
   readStagePresentation,
@@ -64,6 +68,13 @@ import {
   type WorkflowCaller,
 } from "./steps";
 import type { ResolvedWorkflowStep, Workflow, WorkflowStepKind } from "./types";
+import {
+  readUnmovedParts,
+  unmovedPosition,
+  type UnmovedPart,
+  type UnmovedScope,
+} from "./unmoved-parts";
+import type { WaitingPosition } from "./waiting-cursor";
 import { mayPublishWithoutReview } from "./workflow-publish-gate";
 
 /** Error codes this module refuses with. @experimental */
@@ -318,6 +329,8 @@ export interface WaitingPart {
   stageColour: string | null;
   /** Who it is assigned to; null for work no one is assigned, which waits for every holder. */
   assignee: ReviewAssignee | null;
+  /** Whom it waits for, named as the document's own review read names it. */
+  waitingFor: PartWaitingFor | null;
   enteredAt: Date;
   dueAt: Date | null;
 }
@@ -343,6 +356,11 @@ export interface WaitingQuery {
    * names none. Neither door names one: it exists so a test can reach the ceiling with few rows.
    */
   scanCeiling?: number;
+  /**
+   * Where the list goes on from: just past this position (the one an earlier page's `next` named),
+   * with `offset` counted from there. Absent, the list starts at its oldest part.
+   */
+  after?: WaitingPosition;
 }
 
 /** A document a waiting list asks the read check of, in the language its part names. */
@@ -422,14 +440,30 @@ const WAITING_SCAN_CEILING = 20_000;
 export async function waitingFor(
   adapter: DrizzleAdapter,
   query: WaitingQuery
-): Promise<{ items: WaitingPart[]; total: number; totalCapped: boolean }> {
+): Promise<{
+  items: WaitingPart[];
+  total: number;
+  totalCapped: boolean;
+  /**
+   * Where the next page starts, or null where nothing is left: the last part this page shows when
+   * more were found past it, else the last review state the request read when it stopped before
+   * reading everything (so a walk passes parts the caller may not see, a bounded read at a time).
+   */
+  next: WaitingPosition | null;
+}> {
   const takeable = await takeableStages(adapter, query);
-  if (takeable.length === 0) return { items: [], total: 0, totalCapped: false };
+  if (takeable.length === 0) {
+    return { items: [], total: 0, totalCapped: false, next: null };
+  }
   const mine = await holdersOf(adapter, query.caller);
   const isMine = (who: ReviewAssignee) =>
     mine.some(each => each.kind === who.kind && each.id === who.id);
   const deciderOf = decidersByEntity(adapter);
-  const terms = await stageTerms(takeable, mine, isMine, deciderOf);
+  // Who the caller stands for, once for every stage the list reads.
+  const terms: WaitingTerms = {
+    mine,
+    stages: await stageTerms(takeable, isMine, deciderOf),
+  };
   // Each workflow's stage presentation, its settings read once for the whole request.
   const presentations = new Map<
     string,
@@ -459,19 +493,59 @@ export async function waitingFor(
   // next page), everything is read, or the request reaches its ceiling.
   const need = query.offset + query.limit + 1;
   const ceiling = query.scanCeiling ?? WAITING_SCAN_CEILING;
-  const scan = waitingScan(adapter, terms);
-  const waiting: WaitingPart[] = [];
+  // Collections whose workflow starts in a review stage the caller may move parts out of: a part
+  // there that no step has moved yet waits with no review state, so it is read from its document.
+  const unmovedScopes: UnmovedScope[] = takeable
+    .filter(
+      scoped =>
+        scoped.kind === "collection" &&
+        scoped.stage === scoped.workflow.firstStage &&
+        isReviewStage(scoped.workflow, scoped.stage)
+    )
+    .map(scoped => ({ slug: scoped.slug, stage: scoped.stage }));
+  const scan = waitingScan(adapter, terms, unmovedScopes, query.after);
+  const waiting: PlacedPart[] = [];
   while (waiting.length < need && !scan.done() && scan.read < ceiling) {
     const window = await scan.next(
       Math.min(WAITING_SCAN_LIMIT, ceiling - scan.read)
     );
     waiting.push(...(await waitingIn(window, decided)));
   }
+  const end = query.offset + query.limit;
+  const shownLast = waiting.length > end ? waiting[end - 1] : undefined;
+  // Whom each part on the page waits for, named once for the page: one read per kind of name.
+  const page = waiting.slice(query.offset, end);
+  const names = await nameWaits(
+    adapter,
+    page.map(each => ({
+      slug: each.part.document.scopeSlug,
+      waits: each.waits,
+    }))
+  );
   return {
-    items: waiting.slice(query.offset, query.offset + query.limit),
+    items: page.map((each, index) => ({
+      ...each.part,
+      waitingFor: names[index] ?? null,
+    })),
     total: waiting.length,
     totalCapped: !scan.done(),
+    next:
+      shownLast !== undefined
+        ? shownLast.position
+        : scan.done()
+          ? null
+          : (scan.position ?? query.after ?? null),
   };
+}
+
+/**
+ * A waiting part, with where it stands in the list's order and whom it waits for, decided but not
+ * yet named.
+ */
+interface PlacedPart {
+  part: WaitingPart;
+  position: WaitingPosition;
+  waits: PartWaits;
 }
 
 /** What deciding whether a window's parts wait for the caller needs, asked once per list. */
@@ -487,9 +561,71 @@ interface WaitingContext {
   ) => Promise<(stage: string) => StagePresentation>;
 }
 
+/**
+ * What the waiting list decides and shows of a part: a review state's, or for a part no step has
+ * moved yet, what its first stage and its document say (assigned to no one, brought in by no one,
+ * in the stage since its document was created).
+ */
+type WaitingRow = Pick<
+  ReviewState,
+  | "scopeKind"
+  | "scopeSlug"
+  | "entryId"
+  | "part"
+  | "stage"
+  | "assignee"
+  | "enteredBy"
+  | "enteredAt"
+  | "dueAt"
+>;
+
+/** A part a waiting scan read: a review state, or a part no step has moved yet. */
+type WaitingCandidate =
+  | { kind: "state"; state: ReviewState }
+  | { kind: "unmoved"; part: UnmovedPart };
+
+function rowOf(candidate: WaitingCandidate): WaitingRow {
+  if (candidate.kind === "state") return candidate.state;
+  const { part } = candidate;
+  return {
+    scopeKind: "collection",
+    scopeSlug: part.scopeSlug,
+    entryId: part.entryId,
+    part: part.part,
+    stage: part.stage,
+    assignee: null,
+    enteredBy: null,
+    enteredAt: part.createdAt,
+    dueAt: null,
+  };
+}
+
+function positionOf(candidate: WaitingCandidate): WaitingPosition {
+  return candidate.kind === "state"
+    ? waitingPosition(candidate.state)
+    : unmovedPosition(candidate.part);
+}
+
+/**
+ * The waiting list's order (`waiting-cursor`): time, then review states before unmoved parts of
+ * their moment, then each kind by its own key. Unmoved parts compared here come from one read, so
+ * their place in it is their order.
+ */
+function candidateOrder(a: WaitingCandidate, b: WaitingCandidate): number {
+  const at = rowOf(a).enteredAt.getTime() - rowOf(b).enteredAt.getTime();
+  if (at !== 0) return at;
+  if (a.kind === "state" && b.kind === "state") {
+    return waitingOrder(a.state, b.state);
+  }
+  if (a.kind === "unmoved" && b.kind === "unmoved") {
+    return a.part.seq - b.part.seq;
+  }
+  return a.kind === "state" ? -1 : 1;
+}
+
 /** The parts of one window that wait for the caller and that they may read, in order. */
 async function waitingIn(
-  window: readonly ReviewState[],
+  window: readonly WaitingCandidate[],
   {
     query,
     isMine,
@@ -498,47 +634,77 @@ async function waitingIn(
     stageOfRow,
     presentationOf,
   }: WaitingContext
-): Promise<WaitingPart[]> {
-  const movable: ReviewState[] = [];
-  const stageOf = new Map<ReviewState, ScopedStage>();
-  for (const row of window) {
+): Promise<PlacedPart[]> {
+  // Who each part's assignee or default reviewer is, asked in batches per collection or Single
+  // before any part of the window is decided, so a long queue of distinct assignees costs a few
+  // reads.
+  await primeDeciders(window.map(rowOf), stageOfRow, deciderOf);
+  const movable: WaitingCandidate[] = [];
+  const stageOf = new Map<WaitingCandidate, ScopedStage>();
+  const waitsOf = new Map<WaitingCandidate, PartWaits>();
+  for (const candidate of window) {
+    const row = rowOf(candidate);
     const scoped = stageOfRow.get(
       `${row.scopeKind}:${row.scopeSlug}:${row.stage}`
     );
     if (!scoped) continue;
     // Whom this part waits for, by the rule its read names: the caller, one of their roles, or
     // every holder, which the caller is, by the stage's permission asked in `takeableStages`.
-    const waits = await deciderOf(scoped)(row);
+    const waits = await deciderOf(scoped).decide(row);
     if (waits === null || (waits.kind === "one" && !isMine(waits.who))) {
       continue;
     }
     // Work the caller brought into a stage whose step refuses that is not theirs to move.
     if (takesStep(scoped.step, query.caller, accountable, row.enteredBy)) {
-      movable.push(row);
-      stageOf.set(row, scoped);
+      movable.push(candidate);
+      stageOf.set(candidate, scoped);
+      waitsOf.set(candidate, waits);
     }
   }
   // The read check, asked of every part the caller may move at once, before the page is cut: a
   // part they may not read never takes a place on a page or counts.
   const readable = await query.readable(
-    movable.map(row => ({
-      document: {
-        scopeKind: row.scopeKind,
-        scopeSlug: row.scopeSlug,
-        entryId: row.entryId,
-      },
-      part: row.part,
-    }))
+    movable.map(candidate => {
+      const row = rowOf(candidate);
+      return {
+        document: {
+          scopeKind: row.scopeKind,
+          scopeSlug: row.scopeSlug,
+          entryId: row.entryId,
+        },
+        part: row.part,
+      };
+    })
   );
-  const items: WaitingPart[] = [];
-  for (const [index, row] of movable.entries()) {
-    const scoped = stageOf.get(row);
-    if (readable[index] !== true || !scoped) continue;
+  const items: PlacedPart[] = [];
+  for (const [index, candidate] of movable.entries()) {
+    const scoped = stageOf.get(candidate);
+    const waits = waitsOf.get(candidate);
+    if (readable[index] !== true || !scoped || waits === undefined) continue;
+    const row = rowOf(candidate);
     // Shown as every surface shows the stage: its saved label and colour, else the code's.
     const shown = (await presentationOf(scoped.workflow))(row.stage);
-    items.push(waitingItem(row, row.assignee, shown));
+    items.push({
+      part: waitingItem(row, row.assignee, shown),
+      position: positionOf(candidate),
+      waits,
+    });
   }
   return items;
+}
+
+/**
+ * How many stages' next step the caller may take, in collections and Singles they may read: the
+ * stages the waiting list looks in (`takeableStages`), counted with no document read. Nothing can
+ * ever wait for a caller with none.
+ *
+ * @experimental
+ */
+export async function takeableStageCount(
+  adapter: DrizzleAdapter,
+  query: Pick<WaitingQuery, "caller" | "readsEntity">
+): Promise<number> {
+  return (await takeableStages(adapter, query)).length;
 }
 
 /**
@@ -547,7 +713,7 @@ async function waitingIn(
  */
 async function takeableStages(
   adapter: DrizzleAdapter,
-  query: WaitingQuery
+  query: Pick<WaitingQuery, "caller" | "readsEntity">
 ): Promise<ScopedStage[]> {
   const actor = await workflowCallerActor(adapter, query.caller);
   const takeable: ScopedStage[] = [];
@@ -570,7 +736,7 @@ async function takeableStages(
   return takeable;
 }
 
-type Decider = ReturnType<typeof partWaitsDecider>;
+type Decider = PartWaitsDecider;
 
 /** One decider per collection or Single: the rule a part's read asks, its answers kept across parts. */
 function decidersByEntity(
@@ -588,20 +754,44 @@ function decidersByEntity(
   };
 }
 
+/** Primes each collection's or Single's decider with its candidates, one batch per action. */
+async function primeDeciders(
+  candidates: readonly WaitingRow[],
+  stageOfRow: ReadonlyMap<string, ScopedStage>,
+  deciderOf: (scoped: ScopedStage) => Decider
+): Promise<void> {
+  const byEntity = new Map<
+    string,
+    { scoped: ScopedStage; rows: WaitingRow[] }
+  >();
+  for (const row of candidates) {
+    const scoped = stageOfRow.get(
+      `${row.scopeKind}:${row.scopeSlug}:${row.stage}`
+    );
+    if (!scoped) continue;
+    const key = `${scoped.kind}:${scoped.slug}`;
+    const entity = byEntity.get(key) ?? { scoped, rows: [] };
+    entity.rows.push(row);
+    byEntity.set(key, entity);
+  }
+  for (const { scoped, rows } of byEntity.values()) {
+    await deciderOf(scoped).prime(rows);
+  }
+}
+
 /**
- * Each takeable stage's terms: the caller's own assignees, and whether an unassigned part waits for
- * them by the stage alone (its default reviewer is theirs, or it waits for every holder), asked as
- * of a part no one brought in.
+ * Each takeable stage's terms: whether an unassigned part waits for the caller by the stage alone
+ * (its default reviewer is theirs, or it waits for every holder), asked as of a part no one brought
+ * in.
  */
 async function stageTerms(
   takeable: readonly ScopedStage[],
-  mine: readonly ReviewAssignee[],
   isMine: (who: ReviewAssignee) => boolean,
   deciderOf: (scoped: ScopedStage) => Decider
 ): Promise<WaitingStageTerms[]> {
   const terms: WaitingStageTerms[] = [];
   for (const scoped of takeable) {
-    const unassigned = await deciderOf(scoped)({
+    const unassigned = await deciderOf(scoped).decide({
       stage: scoped.stage,
       assignee: null,
       enteredBy: null,
@@ -610,7 +800,6 @@ async function stageTerms(
       kind: scoped.kind,
       slug: scoped.slug,
       stage: scoped.stage,
-      mine,
       unassigned:
         unassigned?.kind === "holders" ||
         (unassigned?.kind === "one" && isMine(unassigned.who)),
@@ -619,63 +808,98 @@ async function stageTerms(
   return terms;
 }
 
-/** One share's place in a waiting scan: how many of its states, in order, earlier windows read. */
+/** One share's place in a waiting scan: whether a window has held all of it. */
 interface ShareCursor {
-  share: WaitingShare;
-  read: number;
+  /** The caller's own work, the rest of the stages' review states, or the parts no step moved. */
+  share: WaitingShare | "unmoved";
   done: boolean;
 }
 
 /**
- * The review states a list decides, oldest first, a window at a time, from two bounded reads per
- * window: the caller's own work, and the rest, so the rest of a busy stage never crowds their own
- * work out of a window. Each read asks for one row past the window, so a share that fits is known
- * to be whole. One that does not is whole only up to the window's last row; past the earlier such
- * end the window would miss what that read never reached, so it ends there, and the next window
- * reads on from it. A share is done only once a window held all of it.
+ * The parts a list decides, in the list's order (`candidateOrder`), a window at a time, from a
+ * bounded read per share per window: the caller's own work, the rest, so the rest of a busy stage
+ * never crowds their own work out of a window, and, where a workflow starts in a review stage
+ * (`unmovedScopes`), the parts no step has moved yet. Each read asks for one part past the window,
+ * so a share that fits is known to be whole. One that does not is whole only up to the window's
+ * last part; past the earliest such end the window would miss what that read never reached, so it
+ * ends there, and the next window reads on from it. A share is done only once a window held all of
+ * it.
+ *
+ * Every window holds each share's parts up to its last one and none past it, so one position, the
+ * last part consumed (`position`), says where every share goes on from. Each read starts just past
+ * it (a keyset), from `after` for the first window.
  */
 function waitingScan(
   adapter: DrizzleAdapter,
-  terms: readonly WaitingStageTerms[]
+  terms: WaitingTerms,
+  unmovedScopes: readonly UnmovedScope[],
+  after: WaitingPosition | undefined
 ): {
   read: number;
+  position: WaitingPosition | undefined;
   done: () => boolean;
-  next: (size: number) => Promise<ReviewState[]>;
+  next: (size: number) => Promise<WaitingCandidate[]>;
 } {
-  const cursors: ShareCursor[] = (["own", "rest"] as const).map(share => ({
-    share,
-    read: 0,
-    done: false,
-  }));
+  const shares: ShareCursor["share"][] = [
+    "own",
+    "rest",
+    ...(unmovedScopes.length > 0 ? (["unmoved"] as const) : []),
+  ];
+  const cursors: ShareCursor[] = shares.map(share => ({ share, done: false }));
+  /** At most `limit` of `share`'s parts past `position`, in the list's order. */
+  const readShare = async (
+    share: ShareCursor["share"],
+    limit: number,
+    position: WaitingPosition | undefined
+  ): Promise<WaitingCandidate[]> =>
+    share === "unmoved"
+      ? (await readUnmovedParts(adapter, unmovedScopes, limit, position)).map(
+          (part): WaitingCandidate => ({ kind: "unmoved", part })
+        )
+      : (
+          await readWaitingReviewStates(adapter, terms, share, limit, position)
+        ).map((state): WaitingCandidate => ({ kind: "state", state }));
   const scan = {
     read: 0,
+    position: after,
     done: () => cursors.every(cursor => cursor.done),
-    async next(size: number): Promise<ReviewState[]> {
-      const fetched: { cursor: ShareCursor; state: ReviewState }[] = [];
+    async next(size: number): Promise<WaitingCandidate[]> {
+      const fetched: { cursor: ShareCursor; candidate: WaitingCandidate }[] =
+        [];
       const full = new Set<ShareCursor>();
-      let end: ReviewState | undefined;
-      for (const cursor of cursors) {
-        if (cursor.done) continue;
-        const states = await readWaitingReviewStates(
-          adapter,
-          terms,
+      let end: WaitingCandidate | undefined;
+      // The window's budget split between the shares still being read, so no read fetches more
+      // than its part of `size` (at least one part, plus the one that says whether it is whole).
+      const reading = cursors.filter(cursor => !cursor.done);
+      const perShare = Math.max(
+        1,
+        Math.floor(size / Math.max(1, reading.length))
+      );
+      for (const cursor of reading) {
+        const candidates = await readShare(
           cursor.share,
-          size + 1,
-          cursor.read
+          perShare + 1,
+          scan.position
         );
-        if (states.length > size) {
-          states.length = size;
+        if (candidates.length > perShare) {
+          candidates.length = perShare;
           full.add(cursor);
-          const last = states[size - 1];
-          if (end === undefined || waitingOrder(last, end) < 0) end = last;
+          const last = candidates[perShare - 1];
+          if (end === undefined || candidateOrder(last, end) < 0) end = last;
         }
-        for (const state of states) fetched.push({ cursor, state });
+        for (const candidate of candidates) fetched.push({ cursor, candidate });
       }
+      // Never more than `size` parts, so a request stops at its ceiling: where the shares' parts
+      // together come to more (each read at least one part), the earliest in the list's order
+      // are kept. What is cut is past the window's last part, so the next window, reading on
+      // from that position, reaches it; and its share is not whole, so the scan goes on.
       const window = fetched
-        .filter(each => end === undefined || waitingOrder(each.state, end) <= 0)
-        .sort((a, b) => waitingOrder(a.state, b.state));
+        .filter(
+          each => end === undefined || candidateOrder(each.candidate, end) <= 0
+        )
+        .sort((a, b) => candidateOrder(a.candidate, b.candidate))
+        .slice(0, size);
       const kept = new Set(window);
-      for (const each of window) each.cursor.read += 1;
       for (const cursor of cursors) {
         // Whole when its read fit the window and none of it was cut at the window's end.
         const cut = fetched.some(
@@ -684,41 +908,17 @@ function waitingScan(
         if (!cursor.done && !full.has(cursor) && !cut) cursor.done = true;
       }
       scan.read += window.length;
-      return window.map(each => each.state);
+      const last = window[window.length - 1];
+      if (last !== undefined) scan.position = positionOf(last.candidate);
+      return window.map(each => each.candidate);
     },
   };
   return scan;
 }
 
-/**
- * Whom the caller stands for when work is assigned: a person, as themselves and every role they
- * hold now (inherited ones included). A key, full-access or scoped, as its roles alone, never as
- * its owner in person: work assigned to the owner by name is the owner's to see, as an approval is
- * a person's to give. Its roles are those its scope names, or, where it names none, its owner's,
- * as its permissions are judged.
- */
-async function holdersOf(
-  adapter: DrizzleAdapter,
-  caller: WaitingQuery["caller"]
-): Promise<ReviewAssignee[]> {
-  if (caller.kind === "key") {
-    // A scope names its roles by slug; work is assigned to a role by id.
-    const ids =
-      caller.scope.roles !== undefined
-        ? await roleIdsOfSlugs(adapter, caller.scope.roles)
-        : [...(await resolveUserRoles(caller.userId)).roleIds];
-    return ids.map(id => ({ kind: "role" as const, id }));
-  }
-  const { roleIds } = await resolveUserRoles(caller.userId);
-  return [
-    { kind: "user", id: caller.userId },
-    ...[...roleIds].map(id => ({ kind: "role" as const, id })),
-  ];
-}
-
 /** One waiting part, its stage shown as `shown` says (its workflow's saved presentation). */
 function waitingItem(
-  row: ReviewState,
+  row: WaitingRow,
   assignee: ReviewAssignee | null,
   shown: StagePresentation
 ): WaitingPart {
@@ -733,6 +933,8 @@ function waitingItem(
     stageLabel: shown.label,
     stageColour: shown.colour,
     assignee,
+    // Named once for the page it lands on, by `nameWaits`.
+    waitingFor: null,
     enteredAt: row.enteredAt,
     dueAt: row.dueAt,
   };

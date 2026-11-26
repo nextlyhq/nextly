@@ -24,6 +24,7 @@ import type { FieldConfig } from "@nextly/collections";
 
 import { getService } from "../di";
 import { SCHEMA_CHANGE_PERMISSIONS } from "../domains/auth/system-write-policy";
+import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
@@ -35,7 +36,7 @@ import {
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
-import { attachedWorkflowSummary } from "../domains/workflows/registry";
+import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
@@ -130,7 +131,7 @@ export const GET = withErrorHandler(
       ...draftSplitResponseFields(draftSplit),
       // The workflow that holds this Single's publishing, as the dispatcher's
       // read names it.
-      workflow: attachedWorkflowSummary(
+      workflow: await shownWorkflowSummary(
         "single",
         String((single as { slug?: string }).slug ?? "")
       ),
@@ -275,6 +276,13 @@ export const PATCH = withErrorHandler(
         issuesDdl: false,
       },
       async () => {
+        // A field group's fields are changed only in its own editor: compared with each field
+        // group as stored while the lock is held, before the Single's row is read below.
+        await refuseFieldGroupFieldsChangedInHost(
+          body.fields,
+          getService("fieldGroupRegistryService"),
+          async () => (await registry.getSingleForWrite(slug))?.fields
+        );
         const hasOverrides = Object.keys(adminOverrides).length > 0;
         if (hasOverrides || body.fields !== undefined) {
           // As stored, past the registry row cache: the overrides merge into it, so a cached row

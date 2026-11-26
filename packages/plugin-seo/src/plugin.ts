@@ -682,6 +682,29 @@ function codeBrandOption(options: SeoPluginOptions): StructuredDataBrand {
   ) as StructuredDataBrand;
 }
 
+/** Every built-in preset role, by slug. */
+const PRESET_ROLES = ["admin", "editor", "author", "viewer"] as const;
+
+/** A collection as `contributes.collections` takes it. */
+type ContributedCollection = NonNullable<
+  PluginContributions["collections"]
+>[number];
+
+/**
+ * `collection`, open to every preset role, each by its own rule (an Author
+ * does not delete, a Viewer reads), as before collections started closed to
+ * them: a new site's editors keep its redirects. One that already says which
+ * presets it is open to keeps its own word.
+ */
+function openToPresetRoles(
+  collection: ContributedCollection
+): ContributedCollection {
+  return {
+    ...collection,
+    grants: collection.grants ?? { presets: PRESET_ROLES },
+  };
+}
+
 /**
  * How the Proxy answers an address made Gone: with the site's own page,
  * named as an address from the site's root, where the site names one.
@@ -700,6 +723,49 @@ function goneAnswerOf(page: string | undefined): GoneAnswerOptions {
   return { gonePage: address };
 }
 
+/**
+ * `fields` each translated per language unless it says otherwise: a field that names its own
+ * `localized` keeps it, and a field a language cannot keep whole is left as it is, since the
+ * configuration refuses the flag on it at load: a repeater, group or component keeps one structure
+ * in every language (its own fields say what of it is translated), and a password or a virtual
+ * field is never translated.
+ */
+function perLanguageFields<
+  F extends {
+    type?: unknown;
+    localized?: unknown;
+    virtual?: unknown;
+    options?: unknown;
+  },
+>(fields: readonly F[]): F[] {
+  return fields.map(field =>
+    field.localized !== undefined ||
+    (typeof field.type === "string" && KEPT_WHOLE_NEVER.has(field.type)) ||
+    isVirtual(field)
+      ? field
+      : { ...field, localized: true }
+  );
+}
+
+/** The field types `localized: true` is refused on at load: one structure, or never translated. */
+const KEPT_WHOLE_NEVER = new Set([
+  "repeater",
+  "group",
+  "component",
+  "fieldGroup",
+  "password",
+]);
+
+/** Whether a field is virtual, stored nowhere: said on the field or in its options. */
+function isVirtual(field: { virtual?: unknown; options?: unknown }): boolean {
+  return (
+    field.virtual === true ||
+    (typeof field.options === "object" &&
+      field.options !== null &&
+      (field.options as { virtual?: unknown }).virtual === true)
+  );
+}
+
 export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   // Always nest the fields (default or custom) under a single `seo` group so
   // every project exposes SEO consistently at `entry.seo.*`.
@@ -711,11 +777,12 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   const seoGroup = group({
     name: "seo",
     label: "SEO",
-    fields: seoFields,
     // Kept per language wherever the content is translated, so each language
-    // has its own title, description and canonical; on a type that is not
-    // translated, one value as before.
-    localized: true,
+    // has its own title, description, canonical and the rest; on a type that
+    // is not translated, one value as before. A group keeps one structure in
+    // every language and cannot itself be translated, so each field inside
+    // says so (`perLanguageFields`).
+    fields: perLanguageFields(seoFields),
     // Where a page's SEO has its own permission, a write of it by anyone
     // without that permission for the page's type keeps the stored SEO, and
     // the rest of the page is saved. Reading it is the page's own read.
@@ -880,6 +947,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     }),
     // The redirects whose From addresses the address record holds, the log
     // of addresses not found, and what the problem list's checks found.
+    // Each open to every preset role, by its own rule, as before collections
+    // started closed to them (`openToPresetRoles`).
     collections: [
       // The collection the address record was kept in before it moved to the
       // plugin's own tables. Still declared so the rows a site already has
@@ -898,7 +967,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       // What each entry's or Single's route supplies in code for its head,
       // which the SEO tab, bulk edit and the problem list read.
       routeValuesCollection(),
-    ],
+    ].map(openToPresetRoles),
     // The plugin's own tables, for bookkeeping written in one statement:
     // the log of addresses not found.
     schema: seoSchema,

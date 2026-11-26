@@ -25,11 +25,10 @@ import { sql, type SQL } from "drizzle-orm";
 import { NextlyError } from "../../../../errors";
 import { clearingStatements, rowKeyText } from "../../repair-columns/clearing";
 import { toSnakeCase } from "../../services/field-column-descriptor";
-import { reasonClass } from "../../value-conversion/judge-column";
-import { judgeStoredColumn } from "../../value-conversion/read-values";
 import type { RowKey } from "../../value-conversion/types";
 import { runStatement } from "../_internal/run-statement";
 import { countRowsBreakingNotNull } from "../classifier/count-helpers";
+import { judgeOfferedTypeChange } from "../classifier/judge-type-change";
 import type {
   AddColumnOp,
   NextlySchemaSnapshot,
@@ -319,8 +318,11 @@ function clearedTypeChanges(args: {
  * only values the new type holds. The column is judged again first, by the same conversion, on the
  * rows as they are now (inside the apply's transaction where there is one), and only a row the
  * consent named that still gives a reason to clear is cleared, by its key: a row corrected since
- * keeps its value, and a value written since is never cleared under a consent given for others
- * (the conversion then refuses it, naming the column).
+ * keeps its value, and a value written since is never cleared under a consent given for others.
+ * On PostgreSQL and MySQL the conversion then refuses such a value, naming the column. SQLite's
+ * rebuild refuses nothing and has already run, so there the apply ends with an error naming the
+ * rows written since, which hold a value the new field cannot read, and its one transaction takes
+ * the rebuild and every clearing back.
  */
 export async function clearConsentedValues(args: {
   tx: unknown;
@@ -330,25 +332,26 @@ export async function clearConsentedValues(args: {
   /** Told of each clearing statement it runs (`StatementRecord`). */
   statements?: StatementRecord;
 }): Promise<void> {
+  // Each column's rows written since it was judged, told once every consented column is cleared.
+  const left: ReturnType<typeof lateValuesLeft>[] = [];
   for (const event of clearedTypeChanges(args)) {
     const consented = new Set(event.lossy.cleared.map(rowKeyText));
-    const still: RowKey[] = [];
-    await judgeStoredColumn(
+    // The one judgement the classifier asked, asked again: the same rules name the same rows.
+    const again = await judgeOfferedTypeChange(
       args.tx,
-      event.lossy.conversion,
+      args.dialect,
       {
         table: event.tableName,
         column: event.columnName,
         keyedBy: event.lossy.keyedBy,
       },
-      {
-        noteRow: (kind, key) => {
-          if (reasonClass(kind) === "lossy" && consented.has(rowKeyText(key))) {
-            still.push(key);
-          }
-        },
-      }
+      event.lossy.conversion,
+      event.lossy.fieldReadings
     );
+    const still: RowKey[] = again.cleared.filter(key =>
+      consented.has(rowKeyText(key))
+    );
+    const late = lateRows(again, consented, still);
     for (const statement of clearingStatements({
       table: event.tableName,
       column: event.columnName,
@@ -357,7 +360,80 @@ export async function clearConsentedValues(args: {
     })) {
       await runRecorded(args, statement, false);
     }
+    if (args.dialect === "sqlite" && late.length > 0) {
+      left.push(lateValuesLeft(event, late));
+    }
   }
+  // Only now, once every consented column is judged again: the refusal names each column's rows
+  // written since, rather than the first column's alone.
+  if (left.length > 0) {
+    throw NextlyError.validation({
+      errors: left.map(column => column.error),
+      logContext: { columns: left.map(column => column.log) },
+    });
+  }
+}
+
+/**
+ * The rows the second judgement names that this run leaves holding their value: each one a value
+ * written since the column was judged, which the new type clears or cannot take. A row the
+ * consent did not name is one. So is a row it did name whose value now blocks the change (a text
+ * a checkbox would read only once rewritten): the consent was to clear what the row held then,
+ * the judgement no longer clears it, and nothing rewrites it.
+ */
+function lateRows(
+  again: Awaited<ReturnType<typeof judgeOfferedTypeChange>>,
+  consented: ReadonlySet<string>,
+  cleared: readonly RowKey[]
+): RowKey[] {
+  const clearedNow = new Set(cleared.map(rowKeyText));
+  const named = new Map<string, RowKey>();
+  const note = (key: RowKey, blocks: boolean) => {
+    const text = rowKeyText(key);
+    if (clearedNow.has(text)) return;
+    if (blocks || !consented.has(text)) named.set(text, key);
+  };
+  again.cleared.forEach(key => note(key, false));
+  for (const reason of again.judgement.reasons) {
+    if (reason.class === "safe") continue;
+    for (const key of reason.rows?.first ?? []) {
+      note(key, reason.class === "blocked");
+    }
+  }
+  return [...named.values()];
+}
+
+/** A row as a message names it: its id, or the entry and language of a translation's row. */
+const rowName = (key: RowKey) =>
+  "id" in key ? String(key.id) : `${String(key.parent)} (${key.locale})`;
+
+/**
+ * What a SQLite apply that converted a column, and then found values written after the column was
+ * judged, says of that column when it fails. The apply runs in one transaction, which this failure
+ * rolls back whole: the column keeps its type, no consented value is cleared, and the message says
+ * so, naming the rows written since.
+ */
+function lateValuesLeft(
+  event: {
+    tableName: string;
+    columnName: string;
+    fromType: string;
+    toType: string;
+  },
+  late: readonly RowKey[]
+): {
+  error: { path: string; code: string; message: string };
+  log: { column: string; late: string[] };
+} {
+  const column = `${event.tableName}.${event.columnName}`;
+  return {
+    error: {
+      path: `schema.${column}`,
+      code: "CONVERSION_LEFT_A_LATER_VALUE",
+      message: `${column}: ${event.fromType} -> ${event.toType} was not made. ${late.length === 1 ? "One row holds" : `${String(late.length)} rows hold`} a value written after the column was checked, which the new field cannot read: ${late.map(rowName).join(", ")}. The whole change was rolled back, and nothing of it was applied: correct or clear ${late.length === 1 ? "that value" : "those values"}, then save again.`,
+    },
+    log: { column, late: late.map(rowKeyText) },
+  };
 }
 
 /**
@@ -616,8 +692,9 @@ export class RealPreCleanupExecutor implements PreCleanupExecutor {
       await runRecorded(args, stmt, false);
     }
     // A lossy type change consented to, cleared ahead of the conversion (`clearConsentedValues`).
-    // SQLite applies without a transaction, so there the clearing waits until its rebuild has
-    // succeeded: a rebuild that fails then leaves every value as it was.
+    // On SQLite the clearing runs after its rebuild instead, judging the column again on the
+    // rebuilt table (`clearConsentedValues`). The apply's one transaction takes both back where
+    // either fails.
     if (args.dialect !== "sqlite") await clearConsentedValues(args);
     // make_optional is handled via snapshot patching below.
 

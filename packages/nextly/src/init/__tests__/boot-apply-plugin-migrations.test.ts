@@ -84,7 +84,8 @@ vi.mock("../../cli/utils/adapter", () => ({
 const schemaRegistry = { assertRelationsResolve: () => {} };
 vi.mock("../../di/container", () => ({
   container: {
-    has: () => true,
+    // No Builder save writer registered: the start reads the process's own folder and config.
+    has: (name: string) => name !== "builderSaveSetup",
     get: (name: string) =>
       name === "permissionSeedService"
         ? permissionSeedService
@@ -98,6 +99,8 @@ vi.mock("../../domains/schema/migrate/resolved-schema", () => ({
 }));
 vi.mock("../../domains/schema/extension/publish", () => ({
   compileExtensionSchema: async () => ({}),
+  // Nothing declares a schema hook here, so the start seeds none from the registry.
+  declaresExtensionSchema: () => false,
 }));
 vi.mock("../reload-dynamic-tables", () => ({ reloadDynamicTables: vi.fn() }));
 vi.mock("../reload-config", () => ({ reloadNextlyConfig: vi.fn() }));

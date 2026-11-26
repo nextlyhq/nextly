@@ -1,6 +1,7 @@
 // Collection and dynamic content types for the admin app
 
 import type { RemovedFromCodeMark } from "./removed-from-code";
+import type { WorkflowStepKind } from "./workflows";
 
 /**
  * All supported field types in Nextly
@@ -269,7 +270,26 @@ export interface Collection extends RemovedFromCodeMark {
    * The workflow that holds the collection's publishing, from the schema read;
    * `null` (or absent) where none is attached. Read-only.
    */
-  workflow?: { slug: string; label: string } | null;
+  workflow?: {
+    slug: string;
+    label: string;
+    /**
+     * Its stages in order, by name and the label the code gives them, each with the action of its
+     * primary step where it has one: that action's permission here lets a reader assign a part in
+     * the stage, as `update` does.
+     */
+    stages?: { name: string; label: string; primaryAction?: string }[];
+    /** Its steps, each by name, label and kind, as the schema read summarises them. */
+    steps?: {
+      name: string;
+      label: string;
+      kind: WorkflowStepKind;
+      /** Whether the step needs a comment: a list taking it in bulk asks for one first. */
+      commentRequired?: boolean;
+      /** The action taking it needs (`sign-off` → `sign-off-<slug>`): who reviews this collection. */
+      action?: string;
+    }[];
+  } | null;
   /**
    * Why drafts are off, when the configuration asked for them. With
    * `localized-component`, a draft saved before the rule may still be held,

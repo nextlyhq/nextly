@@ -25,6 +25,7 @@ import type { FieldConfig } from "@nextly/collections";
 
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../auth/collection-definition-policy";
 import { getService } from "../di";
+import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
@@ -36,7 +37,7 @@ import {
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
-import { attachedWorkflowSummary } from "../domains/workflows/registry";
+import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
@@ -157,7 +158,7 @@ export const GET = withErrorHandler(
       fields: enrichedFields,
       ...draftSplitResponseFields(draftSplit),
       // The workflow that holds its publishing, as the dispatcher's read names it.
-      workflow: attachedWorkflowSummary(
+      workflow: await shownWorkflowSummary(
         "collection",
         (collection as { slug?: string }).slug ?? ""
       ),
@@ -357,6 +358,13 @@ export const PATCH = withErrorHandler(
           // A field name the collection already holds keeps working whatever its case; one this
           // save creates is the Builder's own.
           assertBuilderFieldNames(body.fields, existing?.fields ?? []);
+          // A field group's fields are changed only in its own editor: compared with each field
+          // group as stored while the lock is held.
+          await refuseFieldGroupFieldsChangedInHost(
+            body.fields,
+            getService("fieldGroupRegistryService"),
+            () => existing?.fields
+          );
         }
         if (hasOverrides) {
           updateData.admin = {

@@ -13,7 +13,7 @@
   <a href="https://nextlyhq.com/docs"><strong>Docs</strong></a> ·
   <a href="https://github.com/nextlyhq/nextly/discussions"><strong>Discussions</strong></a> ·
   <a href="https://github.com/nextlyhq/nextly/issues"><strong>Issues</strong></a> ·
-  <a href="https://discord.gg/hJUg9AZMn"><strong>Discord</strong></a> ·
+  <a href="https://discord.gg/t2qN6H5tMj"><strong>Discord</strong></a> ·
   <a href="https://nextlyhq.com"><strong>Website</strong></a>
 </p>
 
@@ -149,6 +149,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 | **@nextlyhq/plugin-form-builder** | Visual form builder and submission capture                                                                            |
 | **@nextlyhq/plugin-sdk**          | Build your own plugins: schema, services, routes, admin UI                                                            |
 | **@nextlyhq/plugin-mcp**          | Experimental, off by default: a read-only MCP endpoint with one tool that tells an agent what its credential may read |
+| **@nextlyhq/plugin-accounts**     | Experimental: site accounts for visitors who sign up, sign in and keep their own account, never staff                 |
 
 > Nextly is in alpha, and some plugin surfaces are still settling. The [stability ladder](https://nextlyhq.com/docs/plugins/stability) says which parts are stable today and which are experimental.
 
@@ -242,7 +243,7 @@ See [`nextlyhq.com/roadmap`](https://nextlyhq.com/roadmap) for what's next.
 
 - [**GitHub Discussions**](https://github.com/nextlyhq/nextly/discussions) for questions, ideas, and show-and-tell
 - [**Issues**](https://github.com/nextlyhq/nextly/issues) for bug reports and feature requests
-- [**Discord**](https://discord.gg/hJUg9AZMn) for real-time chat with the team and other users
+- [**Discord**](https://discord.gg/t2qN6H5tMj) for real-time chat with the team and other users
 - [**Contributing guide**](./CONTRIBUTING.md) for local setup, the dev workflow, and PR conventions
 - [**Code of Conduct**](./CODE_OF_CONDUCT.md) for how we behave as a community
 

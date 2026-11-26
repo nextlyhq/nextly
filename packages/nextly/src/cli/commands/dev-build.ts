@@ -11,6 +11,10 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import {
+  configTheCodeOwnsIn,
+  configWithRecordedHandOversIn,
+} from "../../di/load-dynamic-tables";
 import { PermissionSeedService } from "../../domains/auth/services/permission-seed-service";
 import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
 import { dashboardPinsPresent } from "../../domains/dashboard/dashboard-pins";
@@ -177,9 +181,8 @@ export async function publishExtensionSchema(
   adapter: CLIDatabaseAdapter,
   context: CommandContext
 ): Promise<void> {
-  const { compileAndPublishExtensionSchema } = await import(
-    "../../domains/schema/extension/publish"
-  );
+  const { compileAndPublishExtensionSchema, declaresExtensionSchema } =
+    await import("../../domains/schema/extension/publish");
   const capabilities = (adapter as unknown as DrizzleAdapter).getCapabilities();
   // Each field group under its stored table, so a contribution to a group attaches to the table
   // it is in: `fg_<slug>` on a site whose field-group storage was migrated.
@@ -193,7 +196,18 @@ export async function publishExtensionSchema(
         }),
     dialect: capabilities.dialect,
     plugins: configResult.config.plugins ?? [],
-    config: configResult.config,
+    // A collection handed to the Schema Builder as its record has it, so a hook on its table is
+    // judged by the columns the push keeps, not by the code entry the push ignores.
+    // Read only where something declares a schema: with none, the compile reads no entity.
+    config: declaresExtensionSchema({
+      plugins: configResult.config.plugins ?? [],
+      config: configResult.config,
+    })
+      ? await configWithRecordedHandOversIn(
+          adapter as unknown as DrizzleAdapter,
+          configResult.config
+        )
+      : configResult.config,
     // The connected server's limits: a push that declares a check or
     // expression index the server cannot hold is refused before applying.
     server: capabilities,
@@ -1298,11 +1312,16 @@ export async function ensureLocalizedCompanions(
   // table is the one its registry row names: on a site whose field-group storage was migrated that
   // is `fg_<slug>`, which no slug rule derives, and a derived name would provision a translation
   // table beside a main table that is not there.
-  const [{ localizableConfigEntities }, fieldGroupTable] = await Promise.all([
-    import("../../domains/i18n/runtime/localizable-config-entities"),
-    storedFieldGroupTableOf(adapter, config),
-  ]);
-  const groups = localizableConfigEntities(config, fieldGroupTable);
+  // The entities are the configuration's as code still owns it (`configTheCodeOwnsIn`): a
+  // collection a demote handed to the Schema Builder keeps the translations table the Builder's
+  // collection has, so its code entry's `localized` setting provisions or restores nothing.
+  const [{ localizableConfigEntities }, fieldGroupTable, owned] =
+    await Promise.all([
+      import("../../domains/i18n/runtime/localizable-config-entities"),
+      storedFieldGroupTableOf(adapter, config),
+      configTheCodeOwnsIn(adapter as unknown as DrizzleAdapter, config),
+    ]);
+  const groups = localizableConfigEntities(owned, fieldGroupTable);
 
   const failures: string[] = [];
   for (const [kind, group, resolveTableName] of groups) {
@@ -1490,6 +1509,8 @@ export async function ensureLocalizedCompanions(
             kind,
             entity.slug
           ),
+          // A container's overlay column added now is seeded as the default language's text.
+          defaultLocale: transitions?.defaultLocale,
         },
         reportCompanionFailure(
           "update",
@@ -1517,6 +1538,63 @@ export async function ensureLocalizedCompanions(
           "index",
           "Unique translated fields are not enforced in each language until it is"
         )
+      );
+    }
+  }
+  // The Schema Builder's own entities, which the configuration does not declare: after the push,
+  // each one stored per language has its existing translations table brought into step, as the
+  // configuration's are, so a container's overlay column an earlier release never made is made,
+  // and seeded with the default language's text, here, by `nextly migrate` and a start alike. The
+  // Builder makes and drops those tables itself, so nothing is created for them.
+  if (phase === "afterApply") {
+    const [{ readLayoutScanEntities }, { builtByFor }] = await Promise.all([
+      import("../../di/layout-scan-entities"),
+      import("../../domains/schema/pipeline/registered-collections"),
+    ]);
+    const declared = new Set(
+      groups.flatMap(([, group, resolveTableName]) =>
+        group.map(entity => resolveTableName(entity))
+      )
+    );
+    for (const entity of await readLayoutScanEntities(
+      adapter as unknown as DrizzleAdapter,
+      declared
+    )) {
+      if (!storesPerLanguage(entity)) continue;
+      const companionTableName = `${entity.tableName}_locales`;
+      if (
+        !(await (adapter as unknown as DrizzleAdapter).tableExists(
+          companionTableName
+        ))
+      ) {
+        continue;
+      }
+      // A field group's transitions are recorded as `fieldGroup`, as its builder is named.
+      const kind = entity.kind === "component" ? "fieldGroup" : entity.kind;
+      await reconcileCompanionColumns(
+        adapter as unknown as DrizzleAdapter,
+        {
+          builtBy: builtByFor(kind, entity.builderOwned),
+          slug: entity.slug,
+          tableName: entity.tableName,
+          fields: entity.fields as { name: string; type: string }[],
+          dialect,
+          status: publishesPerLanguage(entity),
+          versionScope: versionScopeForEntityKind(kind),
+          defaultLocale: transitions?.defaultLocale,
+        },
+        error => {
+          logger.error(
+            `Could not update the translations table for "${entity.slug}" (${companionTableName}). ` +
+              `Its containers' text cannot be read until it matches: ` +
+              `${error instanceof Error ? error.message : String(error)}`
+          );
+          failures.push(entity.slug);
+        },
+        message =>
+          logger.warn(
+            `The translations table for "${entity.slug}" (${companionTableName}): ${message}`
+          )
       );
     }
   }

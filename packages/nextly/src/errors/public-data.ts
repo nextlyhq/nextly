@@ -17,6 +17,13 @@ export type ValidationPublicData = {
     /** The language the issue is in, where it is about one language's own value. */
     locale?: string;
   }>;
+  /**
+   * What a description was made from, where it was refused for want of approval alone: the
+   * version a move of the same parts sends past the review (`_rev`), and a mark of each part.
+   *
+   * @experimental
+   */
+  described?: { _rev: string; marks: unknown };
 };
 
 /**
@@ -249,9 +256,20 @@ export type StoppedSavePublicData = {
   }>;
 };
 
+/**
+ * What a Builder save refused after part of it applied names: the refusal, by its code and, for a
+ * count that changed, its issues by field. Kept under `refused` rather than as issues at the top,
+ * which a client shows in the message's place: the message says the save stopped part way and how
+ * to settle it.
+ */
+export type RefusedPartwayPublicData = {
+  refused: { code: string; errors?: ValidationPublicData["errors"] };
+};
+
 export type PublicData =
   | ValidationPublicData
   | StoppedSavePublicData
+  | RefusedPartwayPublicData
   | StaleVersionPublicData
   | VersionRequiredPublicData
   | SampleContentPublicData

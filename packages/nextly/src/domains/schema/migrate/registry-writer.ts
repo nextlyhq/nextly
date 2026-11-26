@@ -72,6 +72,7 @@ import {
 } from "./registry-history";
 import { removeRegistryRow } from "./registry-row-removal";
 import type { RegistrySource } from "./registry-source";
+import { reachStopPoint } from "./stop-points";
 import { topLevelFieldNames } from "./top-level-field-names";
 
 export interface RegistryWriteDeps {
@@ -335,6 +336,7 @@ async function removeRows(
         // step has no savepoint to undo them, so a removal that fails fails
         // the registry write it is part of, which then leaves them all.
         await removeRegistryRow({ tx, view, tables }, kind, slug);
+        await reachStopPoint(`${kind} ${slug}: removed registryRow`);
         result.removed.push(`${kind} ${slug}`);
       }
       return result.removed.length;
@@ -461,12 +463,17 @@ async function recordedRows(
         kind: "collection" as const,
         slug,
         ...names(recorded, storedCollections, slug),
-        write: () =>
-          collections.writeRecordedCollection(
-            recordedCollection(slug, recorded),
-            collectionOriginOf(recorded, deps.collectionSources?.get(slug)),
+        write: () => {
+          const origin = collectionOriginOf(
+            recorded,
+            deps.collectionSources?.get(slug)
+          );
+          return collections.writeRecordedCollection(
+            recordedCollection(slug, recorded, origin.source),
+            origin,
             options("collection", recorded, storedCollections, slug)
-          ),
+          );
+        },
       })),
     ...Object.entries(entities.singles)
       .filter(kept)
@@ -650,14 +657,17 @@ function recordedFieldGroup(
  */
 function recordedCollection(
   slug: string,
-  recorded: RecordedEntitySettings
+  recorded: RecordedEntitySettings,
+  /** The origin the row it creates takes (`collectionOriginOf`). */
+  source: NonNullable<CodeFirstCollectionConfig["source"]>
 ): CodeFirstCollectionConfig {
   const declared = { ...declaration(recorded), slug };
   if (recorded.source === "code") {
     return toCodeFirstCollectionConfig(
       declared as CodeFirstCollectionSource<
         CodeFirstCollectionConfig["fields"][number]
-      >
+      >,
+      source
     );
   }
   const row = collectionRowValues(declared as UiSchemaEntity);

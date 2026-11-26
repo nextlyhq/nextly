@@ -8,10 +8,19 @@
  * @module cli/errors/areas/schema
  */
 
+import {
+  REGISTRY_ROW_DIVERGED_REASON,
+  REGISTRY_ROW_WITHOUT_TABLE_REASON,
+} from "../../../domains/schema/repair-columns/stop-reasons";
 import type { NextlyError } from "../../../errors/nextly-error";
 import type { CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
-import { asSentence, contextString, sentences } from "../messages";
+import {
+  asSentence,
+  contextParts,
+  contextString,
+  sentences,
+} from "../messages";
 
 /**
  * The refusal of a start whose configured schema holds no installation while another schema of
@@ -120,7 +129,7 @@ function savesLeftPartWay(error: NextlyError): CliErrorParts {
     return {
       what: message,
       why: "A Builder save stopped before its outcome was recorded.",
-      next: "Start the app in development (`next dev`) on this project: its start settles the save.",
+      next: "Run `nextly migrate`, or start the app in development (`next dev`), on this project: either settles the save.",
     };
   }
   return {
@@ -143,6 +152,22 @@ function unreadableSaveRecord(error: NextlyError): CliErrorParts {
       next.length > 0
         ? next.join(" ")
         : "Once no Builder save is running, remove the record's row from the nextly_meta table, then save again.",
+  };
+}
+
+/**
+ * A Builder save refused over an earlier save of the same entity left part-way: the message's first
+ * sentence says what was left, the rest how to settle it.
+ */
+function earlierSaveLeft(error: NextlyError): CliErrorParts {
+  const [what = error.publicMessage, ...next] = sentences(error.publicMessage);
+  return {
+    what,
+    why: "An earlier Builder save was left part-way and is not settled, and a save written over it would start from a state nothing has finished.",
+    next:
+      next.length > 0
+        ? next.join(" ")
+        : "Start the app in development (`next dev`): its start settles the earlier save. Then save again.",
   };
 }
 
@@ -171,6 +196,20 @@ function lockCommand(error: NextlyError): string {
 function commandSubject(error: NextlyError): string {
   const command = lockCommand(error);
   return command === "The command" ? command : `\`${command}\``;
+}
+
+/**
+ * The registry rows `nextly repair-columns` stopped on, as the parts the refusal was built from
+ * (`repair-columns/stop-errors`).
+ */
+function registryRowParts(error: NextlyError): CliErrorParts {
+  return (
+    contextParts(error) ?? {
+      what: "A registry row could not be used.",
+      why: "It does not say where its entity's columns are, or what was last applied to them.",
+      next: "Correct the row, then run it again.",
+    }
+  );
 }
 
 export const SCHEMA_CODES = defineCodes({
@@ -388,6 +427,29 @@ export const SCHEMA_CODES = defineCodes({
       },
     ],
   },
+  // `nextly repair-columns` stopped by a registry row it cannot compare a table with.
+  REGISTRY_ROW_WITHOUT_TABLE: {
+    cause:
+      "A registry row names no table, so the command could not tell where its entity's columns are.",
+    from: [
+      {
+        code: "CONFIGURATION_ERROR",
+        reason: REGISTRY_ROW_WITHOUT_TABLE_REASON,
+        describe: registryRowParts,
+      },
+    ],
+  },
+  REGISTRY_ROW_DIVERGED: {
+    cause:
+      "A registry row is marked as diverged: its tables were changed and its stored definition was not, so the command could not tell what was last applied.",
+    from: [
+      {
+        code: "CONFIGURATION_ERROR",
+        reason: REGISTRY_ROW_DIVERGED_REASON,
+        describe: registryRowParts,
+      },
+    ],
+  },
   // A command that would act on the migrations while a Builder save is recorded as left part-way:
   // `nextly migrate` by the database's record, and the commands with no database by the marker.
   BUILDER_SAVE_LEFT_PART_WAY: {
@@ -411,6 +473,30 @@ export const SCHEMA_CODES = defineCodes({
         code: "CONFLICT",
         reason: "builder-save-record-unreadable",
         describe: unreadableSaveRecord,
+      },
+    ],
+  },
+  // A Builder save refused because an earlier save it would build on was left part-way and is
+  // not settled: one its host's settle could not settle, or one whose remaining files have not run.
+  BUILDER_SAVE_EARLIER_LEFT: {
+    cause:
+      "A Builder save was refused, because an earlier Builder save was left part-way and is not settled.",
+    from: [
+      {
+        code: "CONFLICT",
+        reason: "builder-save-left-unsettled",
+        describe: earlierSaveLeft,
+      },
+      {
+        code: "CONFLICT",
+        reason: "builder-save-pending-files",
+        describe: earlierSaveLeft,
+      },
+      // A save of another entity, refused while a save of any entity stands left part-way.
+      {
+        code: "CONFLICT",
+        reason: "builder-save-left-elsewhere",
+        describe: earlierSaveLeft,
       },
     ],
   },

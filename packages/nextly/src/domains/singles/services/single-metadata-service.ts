@@ -66,6 +66,7 @@ import type { Logger } from "../../../shared/types";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
 import { collectionTablesBySlug } from "../../dynamic-collections/services/collection-tables";
 import type { DynamicCollectionSchemaService } from "../../dynamic-collections/services/dynamic-collection-schema-service";
+import { judgeFieldGroupCopies } from "../../field-groups/field-group-fields-read-only";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import {
   appLanguageOrder,
@@ -96,6 +97,10 @@ import type {
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
+import {
+  declinedRename,
+  refuseUnansweredRename,
+} from "../../schema/field-rename-answers";
 import { refuseRenamedFieldOntoTakenColumn } from "../../schema/rename-target";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import {
@@ -109,6 +114,7 @@ import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import type { SqliteTypeChange } from "../../schema/services/sqlite-nullability-rebuild";
 import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 
+import type { ReconcileSingleCompanionArgs } from "./reconcile-single-companion";
 import { singleTableFamiliesCollide } from "./resolve-single-table-name";
 import type {
   SingleRegistryService,
@@ -534,6 +540,8 @@ export class SingleMetadataService {
       input.fields ?? [],
       null
     );
+    // A field group's fields are changed only in its own editor, for a request's save.
+    await judgeFieldGroupCopies(input.fields);
 
     // 1. PLAN, before anything is persisted or executed. The generator is a validator as well as a
     // renderer, so a request it refuses leaves nothing behind at all — no row, no table — and the
@@ -1051,6 +1059,8 @@ export class SingleMetadataService {
         args.fields,
         current.fields ?? []
       );
+      // A field group's fields are changed only in its own editor, for a request's save.
+      await judgeFieldGroupCopies(args.fields, () => current.fields);
     }
 
     // The `was*` flags describe the state being transitioned FROM, so they follow the refreshed
@@ -1099,6 +1109,7 @@ export class SingleMetadataService {
     // A field renamed onto a column that is already there is refused here, before anything
     // changes: the archive write of a field leaving translation, just below, is the first write a
     // save makes.
+    await this.refuseUnansweredRename(input);
     await this.refuseRenameOntoTakenColumn(input);
 
     // The history checks a Builder save makes, before that first write, where a writer is set up.
@@ -1112,6 +1123,7 @@ export class SingleMetadataService {
 
     // 1. PLAN. May reject; nothing is persisted and no statement has run.
     const plan = await this.planUpdate(input);
+    if (plan) await this.refuseCompanionTakingOthersElements(input, plan);
 
     // 2. APPLY, then 3. RECORD. The apply returns a status rather than throwing, except for a
     // refusal (see below). Where a writer is set up, the update is written first as the Single's
@@ -1420,7 +1432,15 @@ export class SingleMetadataService {
       wasStored: input.wasLocalized,
       isStored: input.isLocalized,
       statusChanges: input.wasStatus !== input.hasStatus,
-      renamed: companion?.rename,
+      // A companion rename the request declined moves no value: it is dropped and added.
+      renamed:
+        companion !== undefined &&
+        !declinedRename({
+          from: { name: companion.rename.from },
+          to: { name: companion.rename.to },
+        })
+          ? companion.rename
+          : undefined,
       liveTable: async () =>
         (
           await introspectLiveSnapshot(adapter.getDrizzle(), dialect, [
@@ -1636,6 +1656,75 @@ export class SingleMetadataService {
   }
 
   /**
+   * Refuse a schema change, on a road that takes the request's answers, that removes a field and
+   * adds another of the same type with no answer for the pair (`refuseUnansweredRename`): it is
+   * never taken for a rename by guesswork. Asked before anything changes.
+   */
+  private async refuseUnansweredRename(
+    input: UpdateSingleSchemaInput
+  ): Promise<void> {
+    if (input.fields === undefined) return;
+    const { schema, candidates } = await this.renameCandidatesOf(
+      input,
+      input.fields
+    );
+    refuseUnansweredRename(
+      `The Single "${input.slug}"`,
+      candidates,
+      field => schema.storageNameOf(input.existing.tableName, field),
+      {
+        // A stored field without a name names nothing an answer could refer to.
+        before: (input.existing.fields ?? []).flatMap(f =>
+          typeof f.name === "string" ? [f.name] : []
+        ),
+        after: input.fields.map(f => f.name),
+      }
+    );
+    schema.refuseRenameJoiningTranslation(
+      `The Single "${input.slug}"`,
+      candidates,
+      { was: input.wasLocalized, is: input.isLocalized }
+    );
+  }
+
+  /**
+   * The translated field the request answered as a drop and an add, from the same candidates the
+   * refusal asks about (`translatedFieldDroppedByAnswer`), or none.
+   */
+  private async translatedFieldDroppedByAnswer(
+    input: UpdateSingleSchemaInput
+  ): Promise<string | undefined> {
+    if (input.fields === undefined) return undefined;
+    const { schema, candidates } = await this.renameCandidatesOf(
+      input,
+      input.fields
+    );
+    return schema.translatedFieldDroppedByAnswer(
+      candidates,
+      input.wasLocalized
+    );
+  }
+
+  /** The pairs this change could be renaming (`renameCandidatesOf`), with the service that read them. */
+  private async renameCandidatesOf(
+    input: UpdateSingleSchemaInput,
+    fields: FieldDefinition[]
+  ) {
+    const { DynamicCollectionSchemaService } = await import(
+      "../../dynamic-collections/services/dynamic-collection-schema-service"
+    );
+    const schema = new DynamicCollectionSchemaService(undefined, this.dialect);
+    return {
+      schema,
+      candidates: schema.renameCandidatesOf(
+        (input.existing.fields ?? []) as unknown as FieldDefinition[],
+        fields,
+        { was: input.wasLocalized, is: input.isLocalized }
+      ),
+    };
+  }
+
+  /**
    * The first step of a field leaving translation (`archiveFieldsLeavingTranslation`), for a
    * save whose flags were derived inside the exclusion. Nothing is asked when the save sends no
    * fields or the Single is translated neither before nor after it; a save that turns translation
@@ -1696,7 +1785,20 @@ export class SingleMetadataService {
       newFields: input.fields,
       wasLocalized: input.wasLocalized,
       isLocalized: input.isLocalized,
+      // The translated field the request answered as a drop and an add: that removal, and only
+      // that one, is the request's.
+      ...(await this.droppedByAnswerArgs(input)),
     });
+  }
+
+  /** What the translated-field preflight is told of a drop the request answered for, if any. */
+  private async droppedByAnswerArgs(
+    input: UpdateSingleSchemaInput
+  ): Promise<{ renamed?: null; droppedByAnswer?: string }> {
+    const droppedByAnswer = await this.translatedFieldDroppedByAnswer(input);
+    return droppedByAnswer === undefined
+      ? {}
+      : { renamed: null, droppedByAnswer };
   }
 
   private async refreshForUpdate(
@@ -2850,6 +2952,50 @@ export class SingleMetadataService {
   }
 
   /**
+   * Refuse, before anything of the save is written or run, what the companion reconcile after the
+   * main table's change would drop of another owner's (`removed-elements.ts`). Asked once the plan
+   * is made rather than in the apply: a save that runs its own migration file runs it first, so a
+   * refusal in the apply would come after the file had changed the main table.
+   */
+  private async refuseCompanionTakingOthersElements(
+    input: UpdateSingleSchemaInput,
+    plan: UpdateDdlPlan
+  ): Promise<void> {
+    const adapter = this.adapter;
+    if (!adapter) return;
+    const { refuseSingleCompanionTakingOthersElements } = await import(
+      "./reconcile-single-companion"
+    );
+    await refuseSingleCompanionTakingOthersElements(
+      await this.companionChange(input, plan, adapter)
+    );
+  }
+
+  /** The companion's change in this save: what the reconcile applies, and what its drops are judged by. */
+  private async companionChange(
+    input: UpdateSingleSchemaInput,
+    plan: UpdateDdlPlan,
+    adapter: DrizzleAdapter
+  ): Promise<ReconcileSingleCompanionArgs> {
+    return {
+      slug: input.slug,
+      tableName: input.existing.tableName,
+      oldFields: plan.previousFields,
+      newFields: plan.fields,
+      localized: input.isLocalized,
+      wasLocalized: input.wasLocalized,
+      // The companion's own `_status`, before and after this save.
+      status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
+      wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
+      statusFromEntryInEveryLanguage:
+        input.layout?.statusFromEntryInEveryLanguage,
+      adapter,
+      // One rename rule for every column: the main table's decides a translated field's too.
+      renamed: await this.detectedFieldRename(plan.previousFields, plan.fields),
+    };
+  }
+
+  /**
    * Run the plan, reporting how far it got.
    *
    * Returns undefined when the plan owns no status — a flag-only save with no adapter registered
@@ -2901,6 +3047,11 @@ export class SingleMetadataService {
       };
     }
 
+    const companion = await this.companionChange(input, plan, adapter);
+    const { reconcileSingleCompanion } = await import(
+      "./reconcile-single-companion"
+    );
+
     // Before the try below, as the migration is: a failure here stops the save before the main
     // table changes.
     const { joinedBefore, undoRename } = await this.movesBeforeMain(
@@ -2944,30 +3095,11 @@ export class SingleMetadataService {
       // default locale from main on enable, restore and archive on disable, ADD/DROP columns as
       // translatable fields change. Reported as a failed migration rather than thrown: the main
       // table is already in its new shape, and the row describing it is what makes a retry possible.
-      const { reconcileSingleCompanion } = await import(
-        "./reconcile-single-companion"
-      );
       try {
         await reconcileSingleCompanion({
+          ...companion,
           busyTable: this.busyTableWait(adapter),
-          slug: input.slug,
-          tableName,
-          oldFields: plan.previousFields,
-          newFields: plan.fields,
-          localized: input.isLocalized,
-          wasLocalized: input.wasLocalized,
-          // The companion's own `_status`, before and after this save.
-          status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
-          wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
-          statusFromEntryInEveryLanguage:
-            input.layout?.statusFromEntryInEveryLanguage,
-          adapter,
           joinedBefore,
-          // One rename rule for every column: the main table's decides a translated field's too.
-          renamed: await this.detectedFieldRename(
-            plan.previousFields,
-            plan.fields
-          ),
         });
       } catch (companionError) {
         // 🔴 The shape is RETRACTED here, never rebound, because nothing at this level knows what

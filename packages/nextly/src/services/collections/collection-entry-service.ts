@@ -365,6 +365,10 @@ export class CollectionEntryService extends BaseService {
       routeAuthorized?: boolean;
       /** Caller's authenticated scope; a scoped key is judged on its read grant. */
       authenticatedScope?: AuthenticatedScope;
+      /** The API key behind `authenticatedScope`, by id, passed through for `_waitingForMe`. */
+      apiKeyId?: string;
+      /** Give each row its review state under `_review` (a list read only). */
+      reviewState?: boolean;
       /** A grant waiving the collection's read hooks, honoured by the query service. */
       hookExemptRead?: HookExemptRead;
     } /** The sort, offset and hidden fields, as the query service reads them. */ & Pick<
@@ -418,6 +422,8 @@ export class CollectionEntryService extends BaseService {
     routeAuthorized?: boolean;
     /** Caller's authenticated scope; a scoped key is judged on its read grant. */
     authenticatedScope?: AuthenticatedScope;
+    /** The API key behind `authenticatedScope`, by id, passed through for `_waitingForMe`. */
+    apiKeyId?: string;
     /**
      * Draft/Published filter override (only effective when the collection has
      * the status lifecycle). Declared rather than merely forwarded: `params`
@@ -827,6 +833,18 @@ export class CollectionEntryService extends BaseService {
   }
 
   /**
+   * Whether this user may update the entry, and the same of its row once a
+   * transaction has locked it. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntryUpdate(
+    params: Parameters<CollectionMutationService["judgeEntryUpdate"]>[0]
+  ) {
+    return this.mutationService.judgeEntryUpdate(params);
+  }
+
+  /**
    * Whether this caller may make a write naming `nextStatus` of the entry: the
    * lifecycle gate an update asks, only where it moves the row into or out of
    * published, judged without writing. See the mutation service.
@@ -1193,6 +1211,7 @@ export class CollectionEntryService extends BaseService {
           });
           return "answer" in read ? read.answer : read;
         }),
+      standing: () => this.mutationService.entryStanding(params),
       gate: publishGate(),
       collection: params.collectionName,
       caller: publishCallerOf(params),

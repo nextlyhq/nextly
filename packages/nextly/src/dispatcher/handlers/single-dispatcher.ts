@@ -42,6 +42,10 @@ import {
 import { nextlyValidationFromZod } from "../../api/zod-to-nextly-error";
 import type { FieldConfig } from "../../collections/fields/types";
 import { container } from "../../di/container";
+import {
+  refuseFieldGroupFieldsChangedInHost,
+  withFieldGroupCopiesJudged,
+} from "../../domains/field-groups/field-group-fields-read-only";
 import { assertLocalizationConfigured } from "../../domains/i18n/config/require-app-config";
 import {
   appLanguageOrder,
@@ -54,10 +58,12 @@ import {
 } from "../../domains/i18n/migration/archive-preflight";
 import { resolveCompanionRename } from "../../domains/i18n/migration/companion-rename";
 import { isProvenanceNotMoved } from "../../domains/i18n/migration/held-leaving-drops";
-import { translationLayoutChange } from "../../domains/i18n/per-language-storage";
+import {
+  storesPerLanguage,
+  translationLayoutChange,
+} from "../../domains/i18n/per-language-storage";
 import { buildCompanionRuntimeTable } from "../../domains/i18n/runtime/companion-registration";
 import { assertLanguageStatesAgreeWithEntry } from "../../domains/i18n/runtime/language-states-agree";
-import { refuseUnansweredDialogQuestions } from "../../domains/schema/builder-save/dialog-questions";
 import {
   FirstQuestionWatch,
   landingPush,
@@ -74,6 +80,11 @@ import {
   reviewWithRowFillsSettled,
 } from "../../domains/schema/builder-save/single-row-fills";
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
+import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
+import {
+  parseFieldRenameAnswers,
+  withFieldRenameAnswers,
+} from "../../domains/schema/field-rename-answers";
 import { refuseCompanionRenameSwitch } from "../../domains/schema/pipeline/companion-shape-switches";
 import { extractDatabaseNameFromUrl } from "../../domains/schema/pipeline/database-url";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
@@ -104,7 +115,7 @@ import {
   schemaDraftSplit,
 } from "../../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../../domains/webhooks/builder-webhooks";
-import { attachedWorkflowSummary } from "../../domains/workflows/registry";
+import { shownWorkflowSummary } from "../../domains/workflows/stage-presentation";
 import { NextlyError } from "../../errors";
 import { transformRichTextFields } from "../../lib/field-transform";
 import { resolveBuilderRevalidate } from "../../revalidation/builder-revalidate";
@@ -130,6 +141,8 @@ import {
 import {
   builderSaveDeps,
   checkBuilderSaveHistory,
+  entityDialogQuestions,
+  entityPushReason,
   reviewBuilderSchemaChange,
   writeBuilderSchemaChange,
 } from "../helpers/builder-save-change";
@@ -138,6 +151,7 @@ import {
   builderSchemaPush,
   leavingSettingsStep,
   pushAndReconcileCompanion,
+  refuseBuilderCompanionTakingOthersElements,
   reconcileBuilderCompanion,
   refuseRefusedLeavingSettings,
   type BuilderCompanionReconcile,
@@ -153,11 +167,14 @@ import {
   getSingleMetadataServiceFromDI,
   getSingleRegistryFromDI,
 } from "../helpers/di";
+import { movesRefusedFirst } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
+import { readRequestedMoves } from "../helpers/request-moves";
 import {
   offsetPaginationToMeta,
   unwrapServiceResult,
 } from "../helpers/service-envelope";
+import { respondTypeChangeTargets } from "../helpers/type-change-targets";
 import {
   parseRichTextFormat,
   parseRichTextStyles,
@@ -182,6 +199,10 @@ import { PublishPartsBody } from "./publish-parts-body";
 import { readAccessCallerForDispatch } from "./read-access-caller";
 import { assertSchemaVersionMatch } from "./schema-version-guard";
 import { assertSingleTablesUnowned } from "./single-table-family";
+import {
+  respondKeepCurrent,
+  respondSourceChange,
+} from "./source-review-handlers";
 import {
   assertLabelRequestValid,
   autosaveForDocument,
@@ -652,6 +673,8 @@ async function singleSaveTakesPush(args: {
   db: Parameters<typeof introspectLiveSnapshot>[0];
   dialect: Parameters<typeof introspectLiveSnapshot>[1];
   tableName: string;
+  /** The fields the save moves, whose values its own file carries. */
+  moved?: Parameters<typeof pushCarriesValues>[0]["moved"];
 }): Promise<boolean> {
   return pushCarriesValues({
     oldFields: args.oldFields,
@@ -665,6 +688,7 @@ async function singleSaveTakesPush(args: {
     columnOf: field =>
       getSingleRowColumnDescriptor(field, args.dialect, "collection"),
     renames: renamedFieldsOf(args.renameResolutions ?? []),
+    ...(args.moved === undefined ? {} : { moved: args.moved }),
   });
 }
 
@@ -899,33 +923,38 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // the service persists the intent, applies the DDL, provisions the localized companion
       // and records the outcome. Splitting them here is what left a created table with no row
       // describing it whenever the process stopped in between.
+      // A field group's fields are changed only in its own editor, a new Single's too: the
+      // service judges the save's copies under its schema lock.
+      const request: Parameters<typeof svc.metadata.createSingle>[0] = {
+        slug: b.slug,
+        label: b.label,
+        tableName,
+        description: b.description,
+        fields: b.fields,
+        admin: b.admin,
+        source: "ui",
+        locked: false,
+        // Forward the Draft/Published flag so admin-created Singles that
+        // opt in light up the Save Draft / Publish split.
+        status: b.status === true,
+        // i18n: persist the Internationalization flag so the single reads/writes per language.
+        localized: b.localized === true,
+        // Persist version history from the create payload; without it a Single
+        // created with the switch on is written unversioned and the switch
+        // reads as off the moment the editor loads. Retention rides along.
+        versions: resolveBuilderVersions(b.versions, b.versionsMaxPerDoc),
+        // Cache-revalidation opt-out from the create payload (null = standard
+        // tags, { disable: true } = off), so the write path reads it back.
+        revalidate: resolveBuilderRevalidate(b.revalidate),
+        // Webhook recording opt-out from the create payload (null = record,
+        // { record: false } = off), so boot reads it back after a restart.
+        webhooks: resolveBuilderWebhooks(b.webhooks),
+        schemaHash,
+      };
       const { record: single, migrationStatus } =
-        await svc.metadata.createSingle({
-          slug: b.slug,
-          label: b.label,
-          tableName,
-          description: b.description,
-          fields: b.fields,
-          admin: b.admin,
-          source: "ui",
-          locked: false,
-          // Forward the Draft/Published flag so admin-created Singles that
-          // opt in light up the Save Draft / Publish split.
-          status: b.status === true,
-          // i18n: persist the Internationalization flag so the single reads/writes per language.
-          localized: b.localized === true,
-          // Persist version history from the create payload; without it a Single
-          // created with the switch on is written unversioned and the switch
-          // reads as off the moment the editor loads. Retention rides along.
-          versions: resolveBuilderVersions(b.versions, b.versionsMaxPerDoc),
-          // Cache-revalidation opt-out from the create payload (null = standard
-          // tags, { disable: true } = off), so the write path reads it back.
-          revalidate: resolveBuilderRevalidate(b.revalidate),
-          // Webhook recording opt-out from the create payload (null = record,
-          // { record: false } = off), so boot reads it back after a restart.
-          webhooks: resolveBuilderWebhooks(b.webhooks),
-          schemaHash,
-        });
+        await withFieldGroupCopiesJudged(getComponentRegistryFromDI(), () =>
+          svc.metadata.createSingle(request)
+        );
 
       // Auto-seed read/update permissions for the new single.
       if (container.has("permissionSeedService")) {
@@ -1130,6 +1159,23 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
   publishSingleParts: singlePartsLifecycle("publish", "Published."),
   unpublishSingleParts: singlePartsLifecycle("unpublish", "Unpublished."),
 
+  getSingleSourceChange: {
+    execute: async (_svc, p, _body, request) =>
+      respondSourceChange(
+        { kind: "single", slug: requireParam(p, "slug", "Single slug") },
+        p,
+        request
+      ),
+  },
+  keepSingleTranslation: {
+    execute: async (_svc, p, body, request) =>
+      respondKeepCurrent(
+        { kind: "single", slug: requireParam(p, "slug", "Single slug") },
+        body,
+        request
+      ),
+  },
+
   previewPublishAllSingleLocales: {
     // What publishing every language would do, language by language, without
     // doing it. Asked as the publish is: the service judges the publish
@@ -1271,7 +1317,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           // knows whether a review state is coming before it reads one: one
           // with none publishes without waiting. `null` where none is
           // attached; read by signed-in callers only, as the route is.
-          workflow: attachedWorkflowSummary(
+          workflow: await shownWorkflowSummary(
             "single",
             String((single as { slug?: string }).slug ?? "")
           ),
@@ -1317,6 +1363,11 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         | undefined;
 
       if (!b) throw new Error("Update data is required");
+      // The request's answers for a field leaving and another arriving, read before anything
+      // else: the change runs with them, so a pair it doesn't answer is refused, not guessed.
+      const renames = parseFieldRenameAnswers(
+        (body as { renames?: unknown }).renames
+      );
 
       // As stored, past the registry row cache: the write below decides from it.
       const existing = await svc.registry.getSingleForWrite(slug);
@@ -1374,29 +1425,54 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // The schema change and the registry row are written by one service call, because a lock has
       // to cover both and cannot do that from here: the DDL would already have run by the time a
       // lock taken inside the registry service was acquired.
-      const saved = await svc.metadata.updateSingleSchema({
-        slug,
-        existing,
-        updateData,
-        fields: schemaFields,
-        isLocalized,
-        wasLocalized,
-        // Whether the request SET the toggle, mirroring `statusRequested`. The service re-reads
-        // the record inside its exclusion and needs to tell an explicit `localized: false` from
-        // this handler having filled in the value it read.
-        localizedRequested: b.localized !== undefined,
-        hasStatus,
-        wasStatus,
-        // Whether the request SET the toggle, which is not the same as changing it: saving it at
-        // its current value still reaches the companion, and that is what repairs a localized
-        // single whose companion `_status` was never provisioned.
-        statusRequested: b.status !== undefined,
-      });
+      // A field group's fields are changed only in its own editor: the service judges the save's
+      // copies under its schema lock.
+      const saved = await withFieldGroupCopiesJudged(
+        getComponentRegistryFromDI(),
+        () =>
+          withFieldRenameAnswers(renames, () =>
+            svc.metadata.updateSingleSchema({
+              slug,
+              existing,
+              updateData,
+              fields: schemaFields,
+              isLocalized,
+              wasLocalized,
+              // Whether the request SET the toggle, mirroring `statusRequested`. The service re-reads
+              // the record inside its exclusion and needs to tell an explicit `localized: false` from
+              // this handler having filled in the value it read.
+              localizedRequested: b.localized !== undefined,
+              hasStatus,
+              wasStatus,
+              // Whether the request SET the toggle, which is not the same as changing it: saving it at
+              // its current value still reaches the companion, and that is what repairs a localized
+              // single whose companion `_status` was never provisioned.
+              statusRequested: b.status !== undefined,
+            })
+          )
+      );
 
       return respondMutation(schemaSaveAnswer(slug, saved), saved.record);
     },
   },
 
+  // The type picker's answer for a saved field of a Single, as a collection's (`respondTypeChangeTargets`).
+  singleTypeChangeTargets: {
+    execute: async (svc, p, body) => {
+      const slug = requireParam(p, "slug", "Single slug");
+      const single = await svc.registry.getSingleBySlug(slug);
+      if (!single) throw NextlyError.notFound({ message: "Single not found" });
+      refuseChangeDefinedInCode(single, "Single", slug);
+      // A Single's table is made by the same builder as a collection's. Its save is applied by its
+      // push, which retypes no translations column.
+      return respondTypeChangeTargets({
+        fields: (single.fields ?? []) as unknown as FieldDefinition[],
+        body,
+        builtBy: "collection",
+        layout: { perLanguage: storesPerLanguage(single), fileRetypes: false },
+      });
+    },
+  },
   previewSingleSchemaChanges: {
     execute: async (svc, p, body) => {
       const slug = requireParam(p, "slug", "Single slug");
@@ -1417,6 +1493,13 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         lifecycleEnabled:
           single.status === true || readRequestedLifecycle(body) === true,
       });
+      // A field group's fields are changed only in its own editor: the review refuses what the
+      // apply would.
+      await refuseFieldGroupFieldsChangedInHost(
+        sentFields,
+        getComponentRegistryFromDI(),
+        () => single.fields
+      );
       // Only named fields at the top level, as every road that saves a Single takes them.
       assertTopLevelFieldsNamed(sentFields);
       // Planned as the save will write them: an earlier-shaped relationship in its stored shape.
@@ -1522,6 +1605,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         table: tableName,
         stored: singleEntity(single),
         fields: fields as FieldDefinition[],
+        // Each move checked as the save checks it, and what its column does not carry named.
+        moves: readRequestedMoves(body),
         localized:
           readRequestLocalized(body) ??
           (single as { localized?: boolean }).localized === true,
@@ -1588,6 +1673,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)
       // before the lock is taken.
       const requestedLifecycle = readRequestedLifecycle(body);
+      // The fields the save moves, each kept by statements its migration file carries.
+      const moves = readRequestedMoves(body);
       assertValidFieldsPayload(sentFields, { stored: "under-lock" });
       // Only named fields at the top level, as every road that saves a Single takes them.
       assertTopLevelFieldsNamed(sentFields);
@@ -1619,6 +1706,14 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           const single = await svc.registry.getSingleForWrite(slug);
           if (!single) throw new Error("Single not found");
           refuseChangeDefinedInCode(single, "Single", slug);
+          // A field group's fields are changed only in its own editor: a save that changes them
+          // here is refused, compared with each field group as stored under the lock, so an edit
+          // in its own editor cannot land between the comparison and this write.
+          await refuseFieldGroupFieldsChangedInHost(
+            sentFields,
+            getComponentRegistryFromDI(),
+            () => single.fields
+          );
           // An earlier-shaped relationship the editor read is written back in its stored shape,
           // through a rename the save makes, against the row this save is checked and written
           // against.
@@ -1737,6 +1832,33 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             newFields: fields,
             subject: `Single '${slug}'`,
           });
+          // Whether the push applies this save rather than its file, asked at most once. A save
+          // whose moves would need the push is refused here, before the preflights below write
+          // anything; the write reuses the answer.
+          let pushAnswer: Promise<boolean> | undefined;
+          const pushes = () =>
+            (pushAnswer ??= singleSaveTakesPush({
+              oldFields: single.fields as unknown as FieldDefinition[],
+              newFields: fields as unknown as FieldDefinition[],
+              layout,
+              companionRename,
+              renameResolutions,
+              db: adapter.getDrizzle(),
+              dialect: adapter.dialect,
+              tableName,
+              moved: moves,
+            }));
+          await refuseMovesOffTheFile({
+            moves,
+            writes: builderSave !== undefined,
+            pushReason: () => entityPushReason(builderSave, pushes),
+            refusedFirst: travelling =>
+              movesRefusedFirst(adapter, travelling, {
+                before: single.fields as unknown as FieldDefinition[],
+                after: fields as unknown as FieldDefinition[],
+                localized: layout.isStored || layout.wasStored,
+              }),
+          });
           // A field leaving translation has preconditions of its own, asked before the push alters
           // anything.
           await archiveFieldsLeavingTranslation({
@@ -1802,6 +1924,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             builderSchemaPush({
               dialect,
               db,
+              adapter,
               databaseName,
               slug,
               kind: "single",
@@ -1811,6 +1934,17 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
                 legacyBundle,
               ],
               firstQuestion,
+              // A translated field's values the companion reconcile after the push drops, asked of
+              // the push by field name, as the save's file road asks them.
+              fields: {
+                tableName,
+                builtBy: "collection",
+                oldFields: (single.fields ??
+                  []) as unknown as FieldDefinition[],
+                newFields: fields as unknown as FieldDefinition[],
+                wasLocalized,
+                isLocalized,
+              },
             }),
             dialect,
             firstQuestion
@@ -1918,6 +2052,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               );
             }
           };
+          // What the companion reconcile would drop of another owner's, refused before either road runs.
+          await refuseBuilderCompanionTakingOthersElements("single", companion);
           const { registryWritten } = await writeBuilderSchemaChange(
             builderSave,
             () => pushAndReconcileCompanion(push, desired, "single", companion),
@@ -1928,6 +2064,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               stored: singleEntity(single),
               fields: fields as unknown as FieldDefinition[],
               localized: isLocalized,
+              moves,
               answers: {
                 renameResolutions: renameResolutions ?? [],
                 eventResolutions: eventResolutions ?? [],
@@ -1952,41 +2089,29 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             landing.landed,
             {
               // The push where the save carries values across its change; its own migration file,
-              // run in tries as `nextly migrate` runs it, where it carries none.
-              pushWhen: () =>
-                singleSaveTakesPush({
-                  oldFields: single.fields as unknown as FieldDefinition[],
-                  newFields: fields as unknown as FieldDefinition[],
-                  layout,
-                  companionRename,
-                  renameResolutions,
-                  db,
-                  dialect,
-                  tableName,
-                }),
+              // run in tries as `nextly migrate` runs it, where it carries none. The answer the
+              // move check asked above, so the two never differ.
+              pushWhen: pushes,
               afterFile: () => reconcileBuilderCompanion("single", companion),
               // The push's questions, asked of the file before anything is written: a rename the
               // request does not answer, or a drop it does not confirm, refuses the save as the
               // push refuses it.
-              questions: () =>
-                refuseUnansweredDialogQuestions({
-                  desired,
-                  db,
-                  dialect,
-                  tableName,
-                  // The builder that made the table, which the offered rename is judged by.
-                  builtBy: "collection",
-                  oldFields: (single.fields ??
-                    []) as unknown as FieldDefinition[],
-                  newFields: fields as unknown as FieldDefinition[],
-                  wasLocalized,
-                  isLocalized,
-                  renameResolutions: renameResolutions ?? [],
-                  eventResolutions: eventResolutions ?? [],
-                  ...(legacyBundle === undefined
-                    ? {}
-                    : { legacy: legacyBundle }),
-                }),
+              questions: entityDialogQuestions({
+                desired,
+                db,
+                dialect,
+                tableName,
+                // The builder that made the table, which the offered rename is judged by.
+                builtBy: "collection",
+                oldFields: (single.fields ??
+                  []) as unknown as FieldDefinition[],
+                newFields: fields as unknown as FieldDefinition[],
+                wasLocalized,
+                isLocalized,
+                renameResolutions,
+                eventResolutions,
+                legacy: legacyBundle,
+              }),
               // On the file road the row is written in the file's own transaction, so a failed
               // write leaves the save as it was and is answered as the failure it is. Not where the
               // translations table is reconciled after the file: the row would then record the
