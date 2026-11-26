@@ -92,24 +92,38 @@ async function run(cwd: string, output = OUTPUT): Promise<void> {
 }
 
 describe("the import map for an app with no code-defined schema", () => {
-  it("is written beside the configured types file, whatever --output names", async () => {
-    // The admin page imports the map from one place, and the admin's check
-    // rewrites and names it from the config: a map written beside an override
-    // would be one nothing reads.
+  it("is not written under an --output naming another types file, and the run says so", async () => {
+    // The admin page imports the map from beside the configured types file,
+    // and the admin's check rewrites and names it from the config: a map
+    // written beside an override would be one nothing reads, and a run aimed
+    // elsewhere leaves the configured one as it is.
     const cwd = await workspace();
+    const configured = join(
+      cwd,
+      dirname(OUTPUT),
+      COMPONENT_IMPORT_MAP_FILENAME
+    );
+    await mkdir(dirname(configured), { recursive: true });
+    await writeFile(configured, "// the map as it was\n", "utf-8");
     loadConfig.mockResolvedValue(schemaFreeConfig([viewPlugin]));
+    const context = createContext({ quiet: true, cwd });
+    const said: string[] = [];
+    vi.spyOn(context.logger, "info").mockImplementation(
+      (...parts: unknown[]) => {
+        said.push(parts.map(String).join(" "));
+      }
+    );
 
-    await run(cwd, "./elsewhere/types.ts");
+    await runGenerateTypes(
+      { cwd, output: "./elsewhere/types.ts", quiet: true, zod: false },
+      context
+    );
 
-    expect(
-      await readFile(
-        join(cwd, dirname(OUTPUT), COMPONENT_IMPORT_MAP_FILENAME),
-        "utf-8"
-      )
-    ).toContain('"@acme/builder/admin#Builder"');
+    expect(await readFile(configured, "utf-8")).toBe("// the map as it was\n");
     await expect(
       readFile(join(cwd, "elsewhere", COMPONENT_IMPORT_MAP_FILENAME), "utf-8")
     ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(said.join("\n")).toMatch(/import map not written/i);
   });
 
   it("is written, carrying a field-type document view's component", async () => {

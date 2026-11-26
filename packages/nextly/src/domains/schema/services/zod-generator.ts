@@ -60,6 +60,7 @@ import {
   reserveAppliedGlobals,
 } from "./plugin-codegen";
 import type { PluginEmission } from "./plugin-codegen";
+import { typeIdentifierOf } from "./type-identifiers";
 
 // ============================================================
 // Types
@@ -899,16 +900,11 @@ export class ZodGenerator {
   // ============================================================
 
   /**
-   * Gets the schema name from a collection slug.
-   * e.g., "blog-posts" -> "BlogPost"
+   * The schema name from a collection slug: its type name as the types file names it
+   * (`typeIdentifierOf`), after the prefix. e.g., "blog-posts" -> "BlogPosts", "404" -> "_404".
    */
   private getSchemaName(slug: string): string {
-    const baseName = slug
-      .split(/[-_]/)
-      .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-      .join("");
-
-    return this.schemaPrefix + baseName;
+    return this.schemaPrefix + typeIdentifierOf(slug);
   }
 
   /**

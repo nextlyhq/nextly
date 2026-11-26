@@ -66,6 +66,7 @@ import {
   pluginTsType,
   reserveAppliedGlobals,
 } from "./plugin-codegen";
+import { typeIdentifierOf } from "./type-identifiers";
 
 // ============================================================
 // Types
@@ -1662,14 +1663,11 @@ ${properties}
   }
 
   /**
-   * Converts a slug to PascalCase.
-   * e.g., "blog-posts" -> "BlogPosts", "blog_posts" -> "BlogPosts"
+   * An entity's type name, as both generators name it (`typeIdentifierOf`): valid TypeScript
+   * whatever the slug. e.g., "blog-posts" -> "BlogPosts", "404" -> "_404".
    */
   private toPascalCase(slug: string): string {
-    return slug
-      .split(/[-_]/)
-      .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-      .join("");
+    return typeIdentifierOf(slug);
   }
 
   /**

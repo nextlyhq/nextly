@@ -45,6 +45,7 @@ import {
   unbackedContributions,
 } from "../../plugins/codegen/unbacked-contributions";
 import {
+  type ComponentMapWrite,
   planComponentMapFiles,
   writeComponentMapFiles,
 } from "../../plugins/codegen/write-component-map";
@@ -191,13 +192,12 @@ interface GenerationPlan {
  * them, so removing them would break its build. An empty map imports nothing,
  * so a package that is no longer installed is not imported either.
  *
- * @returns the map's path
+ * @returns the pair's paths, the map's first, and those this write changed
  */
 async function settleImportMap(
   ...args: Parameters<typeof writeComponentMapFiles>
-): Promise<string | undefined> {
-  const written = await writeComponentMapFiles(...args);
-  return written.paths[0];
+): Promise<ComponentMapWrite> {
+  return writeComponentMapFiles(...args);
 }
 
 /**
@@ -267,40 +267,64 @@ export async function runGenerateTypes(
   // blocks the app no longer has.
   // Fitted to the app's layout, as the types file it sits beside is below.
   const manifestCwd = options.cwd ?? process.cwd();
-  const typesFileForLayout = generatedTypesFile(
+  const configuredTypesFile = generatedTypesFile(
     manifestCwd,
-    options.output ?? configResult.config.typescript.outputFile
+    configResult.config.typescript.outputFile
   );
-  const manifestState = await readBlockManifestState(
-    configResult.config.plugins ?? [],
-    typesFileForLayout,
+  // Under an `-o` naming another types file, the run writes the types file and the Zod schemas
+  // alone (`writesElsewhere`). The block manifest and
+  // the plugin import map are read from beside the configured types file (the admin page imports
+  // the map from there, and the admin's check and `generate:manifest` look there), so a copy
+  // beside another path is one nothing reads; the configured ones are left as they are, and the
+  // run says so.
+  const outputGiven = writesElsewhere(
+    options,
+    configResult.config,
     manifestCwd
   );
-  if (dryRun) {
-    dryRunChanges.push(
-      ...blockManifestDryRunChanges(manifestState, manifestCwd)
+  const configuredFolder = `${projectPath(manifestCwd, dirname(configuredTypesFile))}/`;
+  // Every file the run writes or removes, as a path in the project, listed when it ends: taken
+  // from the same decisions each write is made from, so the list is what changed on disk.
+  const changed: DryRunChange[] = [];
+  let writtenManifestPath: string | undefined;
+  if (outputGiven) {
+    logger.info(
+      `Block manifest not written: -o writes only the types file and the Zod schemas, and the admin reads the manifest beside the configured types file, in ${configuredFolder}.`
     );
   } else {
-    await applyBlockManifestState(manifestState);
-  }
-  const writtenManifestPath =
-    dryRun || manifestState.expected === null ? undefined : manifestState.path;
-  if (writtenManifestPath) {
-    logger.debug(`Written block manifest to: ${writtenManifestPath}`);
+    const manifestState = await readBlockManifestState(
+      configResult.config.plugins ?? [],
+      configuredTypesFile,
+      manifestCwd
+    );
+    const manifestChanges = blockManifestDryRunChanges(
+      manifestState,
+      manifestCwd
+    );
+    if (dryRun) {
+      dryRunChanges.push(...manifestChanges);
+    } else {
+      await applyBlockManifestState(manifestState);
+      changed.push(...manifestChanges);
+    }
+    writtenManifestPath =
+      dryRun || manifestState.expected === null
+        ? undefined
+        : manifestState.path;
+    if (writtenManifestPath) {
+      logger.debug(`Written block manifest to: ${writtenManifestPath}`);
+    }
   }
   // The plugin component import map, settled before the same return and for
   // the same reason: an app whose schema is all made in the Schema Builder
   // declares nothing in code, yet still renders plugin admin components — its
   // plugins' pages and settings, and a document view offered on a field type.
   // Without the map a bundled admin cannot resolve them and draws an empty
-  // slot. Beside the CONFIGURED types file, fitted to the app's layout, and
-  // not beside an `--output` override: the admin page imports the map from one
-  // place, and the admin's check rewrites it in development and names it in
-  // production from the config, so a map written elsewhere would be one nothing
-  // reads.
+  // slot. Beside the CONFIGURED types file, fitted to the app's layout; under
+  // `-o` it is not written at all, as said above.
   const importMapArgs: Parameters<typeof planComponentMapFiles> = [
     configResult.config.plugins ?? [],
-    generatedTypesFile(manifestCwd, configResult.config.typescript.outputFile),
+    configuredTypesFile,
     manifestCwd,
     // The config file it was loaded from, whose type the map imports to check each widget
     // component against its widget. None for a site running on the default config.
@@ -309,32 +333,48 @@ export async function runGenerateTypes(
     // The site's own collections, whose own views the map lists too.
     configResult.config.collections,
   ];
-  // A dry run names each file of the pair the real run would rewrite, from the
-  // plan the writer writes from.
-  if (dryRun) {
-    for (const each of await planComponentMapFiles(...importMapArgs)) {
-      if (each.previous === each.code) continue;
-      dryRunChanges.push({
-        action: "write",
-        target: projectPath(manifestCwd, each.file),
-      });
+  let writtenImportMapPath: string | undefined;
+  if (outputGiven) {
+    logger.info(
+      `Plugin admin import map not written: -o writes only the types file and the Zod schemas, and the admin imports the map from beside the configured types file, in ${configuredFolder}.`
+    );
+  } else {
+    // A dry run names each file of the pair the real run would rewrite, from the
+    // plan the writer writes from.
+    if (dryRun) {
+      for (const each of await planComponentMapFiles(...importMapArgs)) {
+        if (each.previous === each.code) continue;
+        dryRunChanges.push({
+          action: "write",
+          target: projectPath(manifestCwd, each.file),
+        });
+      }
     }
-  }
-  // Each contribution the map leaves out because its module is not there,
-  // named, since its place then draws its fallback with no other sign.
-  for (const each of unbackedContributions(
-    configResult.config.plugins ?? [],
-    importMapArgs[1],
-    manifestCwd,
-    configResult.config.admin?.dashboard
-  )) {
-    logger.warn(describeUnbackedContribution(each));
-  }
-  const writtenImportMapPath = dryRun
-    ? undefined
-    : await settleImportMap(...importMapArgs);
-  if (writtenImportMapPath) {
-    logger.debug(`Written plugin admin import map to: ${writtenImportMapPath}`);
+    // Each contribution the map leaves out because its module is not there,
+    // named, since its place then draws its fallback with no other sign.
+    for (const each of unbackedContributions(
+      configResult.config.plugins ?? [],
+      importMapArgs[1],
+      manifestCwd,
+      configResult.config.admin?.dashboard
+    )) {
+      logger.warn(describeUnbackedContribution(each));
+    }
+    if (!dryRun) {
+      const written = await settleImportMap(...importMapArgs);
+      writtenImportMapPath = written.paths[0];
+      changed.push(
+        ...written.changed.map(file => ({
+          action: "write",
+          target: projectPath(manifestCwd, file),
+        }))
+      );
+    }
+    if (writtenImportMapPath) {
+      logger.debug(
+        `Written plugin admin import map to: ${writtenImportMapPath}`
+      );
+    }
   }
 
   if (
@@ -348,6 +388,7 @@ export async function runGenerateTypes(
       "Add collections, singles, or components to your nextly.config.ts to generate types."
     );
     if (dryRun) reportDryRun(logger, { changes: dryRunChanges });
+    else listChanges(logger, changed);
     return;
   }
 
@@ -371,6 +412,12 @@ export async function runGenerateTypes(
       return;
     }
     const result = await writeGeneration(plan, configResult, options, context);
+    changed.push(
+      ...plannedFiles(plan).map(file => ({
+        action: "write",
+        target: projectPath(manifestCwd, file.path),
+      }))
+    );
     result.durationMs = Date.now() - generationStart;
     // Reported here because the manifest is settled earlier, before the
     // empty-schema return, while this object is built by the call above.
@@ -379,6 +426,7 @@ export async function runGenerateTypes(
 
     // Step 3: Display results
     displayResults(result, options, context);
+    listChanges(logger, changed);
 
     // Final summary
     const duration = Date.now() - startTime;
@@ -500,8 +548,11 @@ function planGeneration(
     generateTypes: true,
     includeComments: true,
   });
-  // Zod schemas go to schemasDir/zod, fitted to the app's layout.
-  const zodOutputDir = generatedZodDir(cwd, config.db.schemasDir);
+  // Zod schemas go to schemasDir/zod, fitted to the app's layout; under `-o`, to a `zod` folder
+  // beside the types file it names, so every file the run writes is where it was told to write.
+  const zodOutputDir = writesElsewhere(options, config, cwd)
+    ? resolve(dirname(types.path), "zod")
+    : generatedZodDir(cwd, config.db.schemasDir);
   const indexFile = zodGenerator.generateIndexFile(records);
   return {
     types,
@@ -718,6 +769,41 @@ function toTitleCase(slug: string): string {
     .split(/[-_]/)
     .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
+}
+
+/**
+ * Whether `-o` names a types file other than the configured one: then the run writes that types
+ * file and the Zod schemas beside it, and nothing else. An `-o` naming the configured file is the
+ * configured run.
+ */
+function writesElsewhere(
+  options: ResolvedGenerateTypesOptions,
+  config: LoadConfigResult["config"],
+  cwd: string
+): boolean {
+  return (
+    options.output !== undefined &&
+    generatedTypesFile(cwd, options.output) !==
+      generatedTypesFile(cwd, config.typescript.outputFile)
+  );
+}
+
+/**
+ * Lists every file the run wrote or removed, each by its path in the project, in the order the run
+ * changed them; a file already as it should be is left out, since nothing was written to it.
+ */
+function listChanges(logger: Logger, changes: readonly DryRunChange[]): void {
+  if (changes.length === 0) {
+    logger.info("No file was written or removed.");
+    return;
+  }
+  logger.info(`${formatCount(changes.length, "file")} written or removed:`);
+  for (const change of changes) {
+    logger.item(
+      `${change.action === "remove" ? "Removed" : "Wrote"} ${change.target}`,
+      1
+    );
+  }
 }
 
 /**
