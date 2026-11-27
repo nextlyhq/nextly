@@ -134,6 +134,10 @@ export async function startServer(env) {
         }
       }
       await sleep(1000);
+      // A start right after this one must find the port closed, or it
+      // would take the old server's answers for its own.
+      const until = Date.now() + 30_000;
+      while ((await portOpen(port)) && Date.now() < until) await sleep(100);
     },
   };
 }

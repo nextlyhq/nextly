@@ -111,14 +111,15 @@ every copy it makes for any upload: 48 images, drawn in the browser from a
 fixed seed, so every run uploads the same pixels. The 12 uploaded first go
 in a folder; the library's root lists all 48, newest first, so it is more
 than one page and its first screen is the 36 others'. The newest page's worth (24)
-is uploaded more than a second after the rest, so that page holds the same
-images on every run, whatever order the uploads before it finished in. The server is then
+is uploaded more than a second after the rest, and the newest 12 more than a
+second after that, so the first page and the first screen hold the same images
+on every run, whatever order the uploads within a group finished in. The server is then
 restarted, as a deploy restarts it: a production server serves the files
 `public/` held when it started as they are, and those uploaded since through
 Nextly's own route, with other cache headers. A library's pictures are mostly
 older than its server, so they are counted as served after a restart. The
-files are removed from the playground's `public/uploads` when the dialect's
-run ends.
+fixture's files, and only those, are removed from the playground's
+`public/uploads` when the dialect's run ends.
 
 Three screens, each loaded in a fresh browser that holds only the session
 and the stored choices, so nothing is cached:
@@ -132,11 +133,12 @@ Each load waits until the first screen (the first 12 items) is fully drawn:
 every item's picture loaded and at full opacity.
 
 The pictures are read from the browser's own network log (`watchPictures`).
-`pictures.requests` and `pictures.bytes` are the pictures the load fetched
-from the server and their bytes, everything it downloaded before any
-scrolling, not only the first 12 items. A picture the browser answered from
-its own cache is not counted; one the server answered `304` is, with no
-bytes. The grid and the list then count, on the same tab, the pictures a
+`pictures.firstScreenRequests` and `firstScreenBytes` are what the first
+screen's own pictures cost: those its 12 items show, as the browser chose
+them. `pictures.requests` and `bytes` are everything the load fetched before
+any scrolling, the rest of the page included. A picture the browser answered
+from its own cache is not counted; one the server answered `304` is, with no
+bytes; each redirect on the way to a picture is one more request. The grid and the list then count, on the same tab, the pictures a
 normal reload asks the server for (`reloadRequests`) and those a revisit
 asks for: to the dashboard and back to Media through the rail
 (`revisitRequests`). Picture requests are held exactly, as requests are;
@@ -156,7 +158,8 @@ build of the playground with local SQLite, 1440×900 at a pixel density of 1,
   browser's cache from earlier visits (target 550 ms).
 
 Each time runs from the click's own timestamp to the first frame in which
-the first screen is fully drawn, read in the page. The times are recorded on
+the first screen is fully drawn, read in the page as that frame starts, so
+up to one frame (about 16 ms) before it is painted. The times are recorded on
 the pull request that changes them, never judged: they move from machine to
 machine, and what holds every pull request is the counts above.
 

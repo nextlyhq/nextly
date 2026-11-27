@@ -55,6 +55,7 @@ import {
   FOLDER_PREFIX,
   MEDIA_LINK,
   ROOT_PREFIX,
+  firstScreenPictures,
   mediaDrawn,
   railLink,
   removeUploadsSince,
@@ -419,8 +420,16 @@ async function sample(
   const to = await watcher.quiet();
   // The load's own requests, before anything `after` sends on the same page.
   const requests = [...watcher.requests];
+  // The first screen's own pictures, as drawn, then everything the load
+  // fetched, then what `after` counts.
+  const shown = pictures && (await firstScreenPictures(page));
+  const all = pictures && (await pictures.settled());
+  const first = pictures?.costOf(shown);
   const drawn = pictures && {
-    ...(await pictures.settled()),
+    firstScreenRequests: first.requests,
+    firstScreenBytes: first.bytes,
+    requests: all.requests,
+    bytes: all.bytes,
     ...(after ? await after(page, pictures) : {}),
   };
   await page.close();
@@ -685,13 +694,16 @@ async function measureDialect(dialect, dir) {
  * and back through the rail) ask the server for.
  */
 async function mediaScreens(browser, context, log, keep) {
-  const setup = await context.newPage();
   // The view picked in the toolbar, as a person picks it, wherever the
   // admin keeps that choice; the fresh browsers start from what it kept.
+  // Its tab is closed before any load is counted: an open admin tab polls,
+  // and its statements would land in the counted loads'.
   const chooseView = async name => {
+    const setup = await context.newPage();
     await setup.goto(`${BASE}/admin/media`, { timeout: 120_000 });
     await setup.getByRole("button", { name, exact: true }).click();
     await mediaDrawn(setup, ROOT_PREFIX);
+    await setup.close();
     const storageState = await context.storageState();
     return () => browser.newContext({ viewport: VIEWPORT, storageState });
   };
@@ -750,7 +762,6 @@ async function mediaScreens(browser, context, log, keep) {
       after: reloadAndRevisit,
     })
   );
-  await setup.close();
   return screens;
 }
 
@@ -888,23 +899,30 @@ function screenProblems(label, values, pin, racy) {
 }
 
 /**
- * A screen's pictures against their pins: each count of picture requests
- * exactly, as requests are, and the bytes within `BYTES_SLACK`.
+ * A screen's pictures against their pins, every number measured or pinned:
+ * each count of picture requests exactly, as requests are, and each count of
+ * bytes within `BYTES_SLACK`. A pinned number no longer measured fails, so a
+ * count cannot stop being checked by being dropped.
  */
 function picturesProblems(label, values, pin) {
   if (values === undefined && pin === undefined) return [];
-  if (values === undefined)
-    return [`${label}: pictures are pinned, but none were counted`];
-  return Object.entries(values).flatMap(([name, value]) =>
-    checkCount(
+  const names = new Set([
+    ...Object.keys(values ?? {}),
+    ...Object.keys(pin ?? {}),
+  ]);
+  return [...names].flatMap(name => {
+    const value = values?.[name];
+    if (value === undefined)
+      return [`${label} pictures ${name}: pinned, but no longer counted`];
+    return checkCount(
       `${label} pictures ${name}`,
       value,
       pin?.[name],
-      name === "bytes"
+      /bytes$/i.test(name)
         ? slackOf(pin?.[name], BYTES_SLACK)
         : { above: 0, below: 0 }
-    )
-  );
+    );
+  });
 }
 
 /**

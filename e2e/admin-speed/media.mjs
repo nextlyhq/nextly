@@ -36,11 +36,12 @@ const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
  * the same pixels: photographs' worth of detail (a JPEG of each four, a PNG of
  * each fifth), wide, tall and square, 800 to 2400 px on the long edge.
  *
- * The last page's worth (`LIBRARY_PAGE`) is uploaded more than a second after
- * the rest, so the library's first page is always the same images, whatever
- * order the uploads before it finished in: stored times may keep whole
- * seconds only, and items saved within one second are listed in no fixed
- * order.
+ * The newest page's worth (`LIBRARY_PAGE`) is uploaded more than a second
+ * after the rest, and the newest first screen's worth (`FIRST_SCREEN`) more
+ * than a second after that, so the library's first page and its first screen
+ * are always the same images, whatever order the uploads within a group
+ * finished in: stored times may keep whole seconds only, and items saved
+ * within one second are listed in no fixed order.
  */
 export function uploadMediaFixture(page, { root, inFolder }) {
   return page.evaluate(
@@ -50,7 +51,7 @@ export function uploadMediaFixture(page, { root, inFolder }) {
       folderName,
       rootPrefix,
       folderPrefix,
-      newest,
+      groups,
     }) => {
       // A small seeded generator: the same numbers for the same seed.
       const random = seed => () => {
@@ -147,10 +148,15 @@ export function uploadMediaFixture(page, { root, inFolder }) {
         queue = [...batch];
         await Promise.all([upload(), upload(), upload()]);
       };
-      const firstPage = Math.max(0, jobs.length - newest);
-      await send(jobs.slice(0, firstPage));
-      await new Promise(resolve => setTimeout(resolve, 1100));
-      await send(jobs.slice(firstPage));
+      // Oldest first; each newer group starts more than a second after the
+      // one before it has finished.
+      const cuts = groups.map(newest => Math.max(0, jobs.length - newest));
+      let from = 0;
+      for (const to of [...cuts, jobs.length]) {
+        if (from > 0) await new Promise(resolve => setTimeout(resolve, 1100));
+        await send(jobs.slice(from, to));
+        from = to;
+      }
       return { folderId, uploaded: jobs.length };
     },
     {
@@ -159,7 +165,7 @@ export function uploadMediaFixture(page, { root, inFolder }) {
       folderName: FOLDER_NAME,
       rootPrefix: ROOT_PREFIX,
       folderPrefix: FOLDER_PREFIX,
-      newest: LIBRARY_PAGE,
+      groups: [LIBRARY_PAGE, FIRST_SCREEN],
     }
   );
 }
@@ -209,8 +215,10 @@ export const DASHBOARD_LINK = /^Dashboard$/;
  * Watches the pictures `page` asks the network for, through the browser's own
  * network log: what a picture cost is only seen there. A picture the browser
  * answered from its own cache (memory or disk, never asking the server) is
- * not counted; a revalidation the server answers 304 is, with no bytes.
- * `bytes` is each picture's body as it arrived.
+ * not counted; a revalidation the server answers 304 is, with no bytes, and
+ * each redirect on the way to a picture is one more request. `bytes` is each
+ * picture's body, decoded as the browser read it (pictures are sent as they
+ * are stored, so no smaller on the wire).
  */
 export async function watchPictures(page) {
   const cdp = await page.context().newCDPSession(page);
@@ -222,8 +230,22 @@ export async function watchPictures(page) {
     return picture;
   };
   cdp.on("Network.requestWillBeSent", event => {
-    if (event.type !== "Image" || !/^https?:/.test(event.request.url)) return;
-    seen.set(event.requestId, { cached: false, bytes: 0, done: false });
+    const { url } = event.request;
+    // A redirect keeps its request's id: the same picture, one more request.
+    const redirected = event.redirectResponse && seen.get(event.requestId);
+    if (redirected) {
+      Object.assign(redirected, { url, hops: redirected.hops + 1 });
+      lastEvent = Date.now();
+      return;
+    }
+    if (event.type !== "Image" || !/^https?:/.test(url)) return;
+    seen.set(event.requestId, {
+      url,
+      hops: 0,
+      cached: false,
+      bytes: 0,
+      done: false,
+    });
     lastEvent = Date.now();
   });
   cdp.on("Network.requestServedFromCache", event => {
@@ -248,7 +270,16 @@ export async function watchPictures(page) {
   cdp.on("Network.loadingFinished", finish);
   cdp.on("Network.loadingFailed", finish);
   await cdp.send("Network.enable");
-  const fetched = () => [...seen.values()].filter(p => !p.cached);
+  /** The requests and bytes of the pictures fetched, of those at `urls` if given. */
+  const cost = urls => {
+    const fetched = [...seen.values()].filter(
+      p => !p.cached && (!urls || urls.includes(p.url))
+    );
+    return {
+      requests: fetched.reduce((sum, p) => sum + 1 + p.hops, 0),
+      bytes: fetched.reduce((sum, p) => sum + p.bytes, 0),
+    };
+  };
   return {
     /** Forgets everything seen so far: counting starts again here. */
     reset() {
@@ -271,12 +302,28 @@ export async function watchPictures(page) {
           );
         await sleep(100);
       }
-      return {
-        requests: fetched().length,
-        bytes: fetched().reduce((sum, p) => sum + p.bytes, 0),
-      };
+      return cost();
     },
+    /** What the pictures at `urls` cost, of those fetched since the last reset. */
+    costOf: urls => cost(urls),
   };
+}
+
+/**
+ * The pictures the library's first `count` drawn items show, as the browser
+ * chose them (`currentSrc`), so a picture picked from several sizes is the one
+ * it fetched.
+ */
+export function firstScreenPictures(page, count = FIRST_SCREEN) {
+  return page.evaluate(
+    count =>
+      [...document.querySelectorAll("main [data-row-id]")]
+        .filter(item => item.checkVisibility())
+        .slice(0, count)
+        .map(item => item.querySelector("img")?.currentSrc)
+        .filter(Boolean),
+    count
+  );
 }
 
 /** Every file under the playground's uploads folder. */
@@ -289,14 +336,21 @@ export function uploadedFiles(dir = UPLOADS) {
 }
 
 /**
- * Removes what was uploaded since `before` (a list of `uploadedFiles()`):
- * each new file, then each new folder once it is empty. Nothing that was
- * there before is touched.
+ * Removes the fixture's uploads made since `before` (a list of
+ * `uploadedFiles()`): each new file named for one of its images, every copy
+ * the server made of it included, then each new folder left empty. Nothing
+ * that was there before, and nothing another run uploaded, is touched.
  */
 export function removeUploadsSince(before) {
   const kept = new Set(before);
   const added = uploadedFiles().filter(file => !kept.has(file));
-  for (const file of added) if (fs.statSync(file).isFile()) fs.rmSync(file);
+  const fixtures = [ROOT_PREFIX, FOLDER_PREFIX];
+  for (const file of added)
+    if (
+      fs.statSync(file).isFile() &&
+      fixtures.some(prefix => path.basename(file).includes(prefix))
+    )
+      fs.rmSync(file);
   // Deepest first, so a folder's own new folders go before it.
   for (const dir of added.sort((a, b) => b.length - a.length))
     if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0)
