@@ -355,11 +355,12 @@ export function uploadedFiles(dir = UPLOADS) {
  * of `uploadedFiles()`): each new file named for one of its images, every copy
  * the server made of it included, then each new folder left empty. Nothing
  * that was there before, and nothing another run uploaded (its tag differs),
- * is touched.
+ * is touched. A file the run added that is not the fixture's (a seed's
+ * upload) stays, so only new folders are read for being empty.
  */
-export function removeUploadsSince(before, tag) {
+export function removeUploadsSince(before, tag, dir = UPLOADS) {
   const kept = new Set(before);
-  const added = uploadedFiles().filter(file => !kept.has(file));
+  const added = uploadedFiles(dir).filter(file => !kept.has(file));
   const fixtures = [ROOT_PREFIX, FOLDER_PREFIX].map(
     prefix => `${prefix}${tag}-`
   );
@@ -370,7 +371,11 @@ export function removeUploadsSince(before, tag) {
     )
       fs.rmSync(file);
   // Deepest first, so a folder's own new folders go before it.
-  for (const dir of added.sort((a, b) => b.length - a.length))
-    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0)
-      fs.rmdirSync(dir);
+  for (const folder of added.sort((a, b) => b.length - a.length))
+    if (
+      fs.existsSync(folder) &&
+      fs.statSync(folder).isDirectory() &&
+      fs.readdirSync(folder).length === 0
+    )
+      fs.rmdirSync(folder);
 }
