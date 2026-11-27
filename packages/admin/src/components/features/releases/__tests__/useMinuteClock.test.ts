@@ -81,4 +81,19 @@ describe("the minute clock", () => {
     expect(at(30_000)).toBe("just now");
     expect(at(59_000)).toBe("just now");
   });
+
+  it("holds one time across draws less than a second apart", () => {
+    // Query keys are built from this time, so two draws close together must
+    // see one value, not a new one each, or each draw adds a cache entry.
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const { result, rerender } = renderHook(() => useMinuteClock());
+    const first = result.current;
+    vi.setSystemTime(1_000_400);
+    rerender();
+    expect(result.current).toBe(first);
+    vi.setSystemTime(1_000_900);
+    rerender();
+    expect(result.current).toBe(first);
+  });
 });
