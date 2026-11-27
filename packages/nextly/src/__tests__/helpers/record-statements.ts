@@ -187,3 +187,18 @@ export async function recordStatements(
     uninstall: () => restores.forEach(restore => restore()),
   };
 }
+
+/**
+ * A statement that changes the database: a row (`INSERT`, `UPDATE`, `DELETE`, a `WITH` that ends
+ * in one), a structure (`CREATE`, `ALTER`, `DROP`, ...), or SQLite's journal mode, which outlives
+ * the connection. A read, and a setting scoped to its own session, is not one.
+ */
+const WRITE =
+  /^\s*(with\b[\s\S]*?\b(insert|update|delete)\b|insert|update|delete|replace|merge|upsert|create|alter|drop|truncate|rename|vacuum|reindex|analyze)\b|^\s*pragma\s+(main\.)?journal_mode\s*=/i;
+
+/** The writes among `calls` (`WRITE`), each shortened so a failure reads as a list. */
+export function writesAmong(calls: readonly RecordedStatement[]): string[] {
+  return calls
+    .filter(call => WRITE.test(call.text))
+    .map(call => call.text.replace(/\s+/g, " ").slice(0, 120));
+}

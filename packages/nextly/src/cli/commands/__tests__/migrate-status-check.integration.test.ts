@@ -1,0 +1,367 @@
+/**
+ * `nextly migrate:status --check` as the gate a deploy reads by its exit code alone: 0 when every
+ * migration in the folder is applied to this database and none changed since, 2 when the database
+ * and the folder are out of step, 1 when it could not tell. It only reads, on every dialect.
+ *
+ * Out of step is each of: a migration in the folder that is not applied here; an applied one whose
+ * run failed; one applied here whose file is gone from the folder; one whose file was edited since
+ * it ran. A run that is still going (the schema lock held while the check reads the ledger) is
+ * "could not tell": the check names the holder and exits 1, never waiting for the lock and never
+ * taking it, so a deploy that meets a running migration is not told the database is behind.
+ *
+ * What would separate a correct gate from a broken one: an out-of-step database exiting 0, so a
+ * deploy goes out against a schema its code does not match; a running migration read as out of
+ * step (2) from its half-written ledger; a check that waits on the lock, which stalls a deploy
+ * behind a long migration, or takes it, which stalls the migration behind the check; and any write
+ * at all, which a gate run on every deploy would repeat.
+ *
+ * Every case compares each table, its row count, and the ledger before and after the check; the
+ * no-write case also records every statement the driver is handed, below the adapter, so a write
+ * the comparison would not see (a row written and removed again, a lock row taken and released)
+ * is caught. The paused run is a real second process (`helpers/migration-run-child.ts`), because a
+ * lock held by this process would not be a lock another run holds. Each test runs on a database of
+ * its own, because each runs whole commands.
+ */
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  recordStatements,
+  writesAmong,
+} from "../../../__tests__/helpers/record-statements";
+import { defineConfig } from "../../../config";
+import {
+  SchemaEventsRepository,
+  type SchemaEventRow,
+} from "../../../domains/schema/events/schema-events-repository";
+import { ensureSchemaEventsTable } from "../../../domains/schema/events/schema-events-ddl";
+import {
+  LOCK_DIALECTS,
+  lockWorld,
+  startScript,
+  type Holder,
+  type LockWorld,
+} from "../../../domains/schema/pipeline/__tests__/helpers/schema-lock-world";
+import { readSchemaLockState } from "../../../domains/schema/pipeline/schema-lock";
+import { _resetEnvCache } from "../../../shared/lib/env";
+import type { CommandContext } from "../../program";
+import { createLogger } from "../../utils/logger";
+import { migrateCore } from "../migrate";
+import { runMigrateStatus } from "../migrate-status";
+
+/** The configuration the loader hands the command: the migrations folder alone. */
+const loaded = vi.hoisted(() => ({ migrationsDir: "" }));
+
+vi.mock("../../utils/config-loader", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../utils/config-loader")>()),
+  loadConfig: async () => ({
+    config: defineConfig({ db: { migrationsDir: loaded.migrationsDir } }),
+    dependencies: [],
+  }),
+}));
+
+const CHILD = join(__dirname, "helpers", "migration-run-child.ts");
+/**
+ * The paused run's lease: long enough that it does not lapse while the check reads, so the lock is
+ * held, not merely left behind, for as long as the test looks.
+ */
+const LEASE_SECONDS = 30;
+/** How long a check that does not wait for the lock may take: well under the lease. */
+const NO_WAIT_MS = 10_000;
+const logger = createLogger({ quiet: true });
+
+/**
+ * What a check is compared on: every table with its row count, the lock tables among them, and the
+ * ledger. A held lock's row renews its lease while the check reads, so who holds it is compared on
+ * its own (`holderOf`).
+ */
+interface DatabaseState {
+  tables: Record<string, number>;
+  ledger: Array<
+    Pick<SchemaEventRow, "eventType" | "status" | "filename" | "sha256">
+  >;
+}
+
+/** What one check ended with: its exit code (0 where it ended without one) and what it said. */
+interface Checked {
+  code: number;
+  said: string;
+  ms: number;
+}
+
+describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
+  const P = `msc_${randomBytes(3).toString("hex")}`;
+  let world: LockWorld;
+  let adapter: DrizzleAdapter;
+  let migrationsDir: string;
+  let child: Holder | undefined;
+
+  beforeEach(async () => {
+    world = await lockWorld(dialect, { fresh: true });
+    adapter = await world.connect();
+    migrationsDir = mkdtempSync(join(tmpdir(), "nextly-status-check-"));
+    loaded.migrationsDir = migrationsDir;
+    vi.stubEnv("DB_DIALECT", dialect);
+    vi.stubEnv(
+      "DATABASE_URL",
+      dialect === "sqlite" ? `file:${world.url}` : world.url
+    );
+    _resetEnvCache();
+    // Nextly's own tables first, so every case starts from an install a migrate has run on.
+    await migrate();
+  }, 120_000);
+
+  afterEach(async () => {
+    if (child !== undefined) {
+      child.kill("SIGKILL");
+      await child.exited;
+      child = undefined;
+    }
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+    await adapter.disconnect();
+    rmSync(migrationsDir, { recursive: true, force: true });
+    await world.dispose();
+  }, 60_000);
+
+  /** `nextly migrate`'s core in this process. */
+  function migrate() {
+    return migrateCore({
+      extensionSchema: undefined,
+      dialect,
+      db: adapter.getDrizzle(),
+      adapter: adapter as never,
+      migrationsDir,
+      logger,
+      lockMode: "wait",
+      lockWaitMs: 30_000,
+      ensureLedger: () => ensureSchemaEventsTable(adapter),
+    });
+  }
+
+  /** `nextly migrate:status --check`, as the CLI runs it, against this database. */
+  async function check(): Promise<Checked> {
+    const said: string[] = [];
+    const capture = (message: unknown) => {
+      said.push(String(message));
+    };
+    const context = {
+      logger: {
+        ...createLogger({ quiet: true }),
+        error: capture,
+        info: capture,
+        success: capture,
+        warn: capture,
+        item: capture,
+        keyValue: (key: string, value: unknown) => {
+          said.push(`${key}: ${String(value)}`);
+        },
+      },
+      options: {},
+      cwd: migrationsDir,
+    } as CommandContext;
+    const printed = vi.spyOn(console, "error").mockImplementation(capture);
+    const logged = vi.spyOn(console, "log").mockImplementation(capture);
+    const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+      throw new Error(`exit ${String(code)}`);
+    });
+    const started = Date.now();
+    try {
+      await runMigrateStatus({ check: true, cwd: migrationsDir }, context);
+      return {
+        code: Number(process.exitCode ?? 0),
+        said: said.join("\n"),
+        ms: Date.now() - started,
+      };
+    } catch (error) {
+      const match = /^exit (\d+)$/.exec((error as Error).message);
+      if (match) {
+        return {
+          code: Number(match[1]),
+          said: said.join("\n"),
+          ms: Date.now() - started,
+        };
+      }
+      throw error;
+    } finally {
+      process.exitCode = undefined;
+      exit.mockRestore();
+      logged.mockRestore();
+      printed.mockRestore();
+    }
+  }
+
+  /** A migration file in the shape `migrate:create` writes, creating the table `name`. */
+  function writeMigration(file: string, name: string, extra = ""): void {
+    writeFileSync(
+      join(migrationsDir, file),
+      `-- Migration: ${file.replace(/\.sql$/, "")}\n\n-- UP\nCREATE TABLE ${name} (id INTEGER PRIMARY KEY${extra});\n\n-- DOWN\nDROP TABLE ${name};\n`,
+      "utf8"
+    );
+  }
+
+  async function databaseState(): Promise<DatabaseState> {
+    const tables: Record<string, number> = {};
+    for (const name of (await adapter.listTables()).sort()) {
+      const rows = await adapter.executeQuery<{ n: unknown }>(
+        `SELECT COUNT(*) AS n FROM ${name}`
+      );
+      tables[name] = Number(rows[0]?.n ?? 0);
+    }
+    const repo = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
+    const ledger = [
+      ...(await repo.listFileApplies()),
+      ...(await repo.listFailedRollbacks()),
+    ]
+      .sort((a, b) => +new Date(a.startedAt) - +new Date(b.startedAt))
+      .map(({ eventType, status, filename, sha256 }) => ({
+        eventType,
+        status,
+        filename,
+        sha256,
+      }));
+    return { tables, ledger };
+  }
+
+  /** Who holds the schema lock, without the times that move while it is held. */
+  async function holderOf(): Promise<unknown> {
+    const reading = await readSchemaLockState(adapter);
+    if (reading.state !== "held") return reading;
+    const { holder } = reading;
+    return holder.kind === "schema"
+      ? { kind: holder.kind, owner: holder.owner, command: holder.command }
+      : holder;
+  }
+
+  /** The check over the database as it stands, which must leave it as it found it. */
+  async function checkChangingNothing(): Promise<Checked> {
+    const before = await databaseState();
+    const checked = await check();
+    expect(await databaseState()).toEqual(before);
+    return checked;
+  }
+
+  it("in step: every migration applied, none changed since: exit 0", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(0);
+  });
+
+  it("a migration in the folder not applied here: exit 2, naming it", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    writeMigration("20261127_000002_second.sql", `${P}_second`);
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(2);
+    expect(checked.said).toContain("20261127_000002_second");
+    expect(checked.said).toContain("not applied here");
+  });
+
+  it("an applied migration that failed: exit 2, naming it", async () => {
+    // A statement every dialect refuses, so the run records a failure.
+    writeFileSync(
+      join(migrationsDir, "20261127_000001_broken.sql"),
+      `-- Migration: 20261127_000001_broken\n\n-- UP\nCREATE TABLE ${P}_missing_parent_child (id INTEGER PRIMARY KEY REFERENCES ${P}_missing_parent(id) ON DELETE CASCADE ON BOGUS);\n\n-- DOWN\nSELECT 1;\n`,
+      "utf8"
+    );
+    await expect(migrate()).rejects.toThrow();
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(2);
+    expect(checked.said).toContain("20261127_000001_broken");
+    expect(checked.said).toContain("failed");
+  });
+
+  it("a migration applied here but missing from the folder: exit 2, naming it", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    rmSync(join(migrationsDir, "20261127_000001_first.sql"));
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(2);
+    expect(checked.said).toContain("20261127_000001_first");
+    expect(checked.said).toContain("missing from the folder");
+  });
+
+  it("an applied file edited since it ran: exit 2, naming it", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    writeMigration(
+      "20261127_000001_first.sql",
+      `${P}_first`,
+      ", title VARCHAR(40)"
+    );
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(2);
+    expect(checked.said).toContain("20261127_000001_first");
+    expect(checked.said).toContain("edited since it was applied");
+  });
+
+  it("records every statement and finds no write", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    writeMigration("20261127_000002_second.sql", `${P}_second`);
+
+    const recorder = await recordStatements(adapter, dialect);
+    let checked: Checked;
+    try {
+      checked = await checkChangingNothing();
+    } finally {
+      recorder.uninstall();
+    }
+
+    // The control: the check reached the database, so an empty list of writes is not a recorder
+    // that saw nothing.
+    expect(recorder.calls.length).toBeGreaterThan(0);
+    expect(writesAmong(recorder.calls)).toEqual([]);
+    expect(checked.code).toBe(2);
+  });
+
+  it("a nextly migrate run paused after a file's schema statements and before its ledger record: exit 1 naming the holder; once it ends, exit 0", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    child = startScript(CHILD, [
+      dialect,
+      world.url,
+      migrationsDir,
+      "up",
+      "after",
+      `CREATE TABLE ${P}_first`,
+      String(LEASE_SECONDS),
+    ]);
+    await child.printed("paused");
+    const lockBefore = await holderOf();
+    expect(lockBefore).toMatchObject({ kind: "schema" });
+
+    const during = await checkChangingNothing();
+
+    // Could not tell, never "out of step" from the half-written ledger, and said why.
+    expect(during.code).toBe(1);
+    expect(during.said).toMatch(/migration is in progress/i);
+    expect(during.said).toContain("nextly migrate");
+    // Never waited for the lock, and never took it: the run still holds it, as before.
+    expect(during.ms).toBeLessThan(NO_WAIT_MS);
+    expect(await holderOf()).toEqual(lockBefore);
+
+    child.send("continue");
+    await child.printed("ended ok");
+    await child.exited;
+    child = undefined;
+
+    const after = await checkChangingNothing();
+    expect(after.code).toBe(0);
+  }, 120_000);
+});
