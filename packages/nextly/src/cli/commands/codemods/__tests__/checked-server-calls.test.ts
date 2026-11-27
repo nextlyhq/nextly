@@ -112,7 +112,6 @@ describe("a Direct API call that relied on the trusted default", () => {
       "await req.nextly!.create({ collection: 'a', data });",
       "await requireNextly().roles.find({ limit: 1 });",
       "await (await getNextlyInstance()).count({ collection: 'a' });",
-      "const list = (api: Nextly) => api.find({ collection: 'a' });",
     ].join("\n");
     const { rewritten } = run(source);
     expect(rewritten.map(site => site.call)).toEqual([
@@ -121,7 +120,6 @@ describe("a Direct API call that relied on the trusted default", () => {
       "req.nextly!.create",
       "requireNextly().roles.find",
       "(await getNextlyInstance()).count",
-      "api.find",
     ]);
   });
 
@@ -173,6 +171,20 @@ describe("a Direct API call that relied on the trusted default", () => {
         'await asSam.find({ collection: "a" });',
       ].join("\n")
     );
+  });
+
+  it("lists a call on a handle passed in as Nextly, which may be an instance of its own", () => {
+    const source = [
+      "const list = (api: Nextly) => api.find({ collection: 'a' });",
+      "const said = (api: Nextly) => api.find({ collection: 'a', overrideAccess: false });",
+      "const roles = (api: Nextly) => api.roles.find({ limit: 1 });",
+    ].join("\n");
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.call)).toEqual([
+      "api.find",
+      "api.roles.find",
+    ]);
   });
 
   it("lists a call whose method is chosen at run time, and changes nothing", () => {

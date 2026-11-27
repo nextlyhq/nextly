@@ -227,8 +227,13 @@ function typedNextly(id: SyntaxNode): boolean {
 
 /** The names a file binds, and to what. */
 interface Bound {
-  /** Names of the Direct API: `nextly`, `const api = await getNextly()`, `api: Nextly`. */
+  /** Names of the shared Direct API: `nextly`, `const api = await getNextly()`. */
   nextly: Set<string>;
+  /**
+   * Names only declared `Nextly` (`(api: Nextly) => …`): an instance, but not
+   * known to be the shared one, whose default an instance of its own may set.
+   */
+  typed: Set<string>;
   /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
   services: Map<string, string>;
 }
@@ -284,7 +289,11 @@ function serviceBindings(
  * everywhere in it.
  */
 function boundNames(root: SyntaxNode): Bound {
-  const bound: Bound = { nextly: new Set(["nextly"]), services: new Map() };
+  const bound: Bound = {
+    nextly: new Set(["nextly"]),
+    typed: new Set(),
+    services: new Map(),
+  };
   // A name ever given an instance of its own (`api = new Nextly(…)`): that
   // instance's options set its default, so its calls are not read as relying
   // on the shared one's; the construction itself is rewritten instead.
@@ -302,7 +311,7 @@ function boundNames(root: SyntaxNode): Bound {
     }
     // A parameter, or any other name, declared `Nextly`.
     if (node.type === "Identifier" && typedNextly(node)) {
-      bound.nextly.add(node.name as string);
+      bound.typed.add(node.name as string);
       return;
     }
     if (node.type !== "VariableDeclarator") return;
@@ -318,6 +327,7 @@ function boundNames(root: SyntaxNode): Bound {
     }
   });
   for (const name of constructed) bound.nextly.delete(name);
+  for (const name of bound.nextly) bound.typed.delete(name);
   return bound;
 }
 
@@ -574,6 +584,14 @@ function serviceReached(
     : undefined;
 }
 
+/** Whether a Direct API call's options already say `overrideAccess` or name a person. */
+function hasAccessOption(call: SyntaxNode): boolean {
+  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
+  if (!object) return false;
+  const { keys } = keysOf(object);
+  return keys.has("overrideAccess") || keys.has("principal");
+}
+
 /**
  * `new Nextly(…)`: an instance whose default was trusted unless its options
  * said otherwise. Trust is put first in its options, as on a call; options
@@ -632,18 +650,37 @@ function decide(
   }
   if (method === undefined) return undefined;
 
-  // `nextly.find(...)`
-  if (DIRECT_METHODS.has(method) && isNextly(owner, bound.nextly)) {
+  // `nextly.find(...)`, `nextly.users.find(...)`: the instance the method is
+  // called on, the owner itself for a top-level method, else the owner's own
+  // owner for a method of a namespace the default decides.
+  const namespace = memberName(owner);
+  const ofNamespace =
+    namespace !== undefined && DIRECT_NAMESPACES.has(namespace)
+      ? unwrapped((owner as SyntaxNode).object)
+      : undefined;
+  const instance =
+    DIRECT_METHODS.has(method) && !isNextly(ofNamespace, bound.nextly)
+      ? owner
+      : ofNamespace;
+  if (instance !== undefined && isNextly(instance, bound.nextly)) {
     return directDecision(source, call);
   }
-  // `nextly.users.find(...)`
-  const namespace = memberName(owner);
-  if (
-    namespace !== undefined &&
-    DIRECT_NAMESPACES.has(namespace) &&
-    isNextly(unwrapped((owner as SyntaxNode).object), bound.nextly)
-  ) {
-    return directDecision(source, call);
+  // A handle passed in as `Nextly`: which instance arrives is not known here.
+  const typedHandle = [
+    ofNamespace,
+    DIRECT_METHODS.has(method) ? owner : undefined,
+  ].some(
+    handle =>
+      isNode(handle) &&
+      handle.type === "Identifier" &&
+      bound.typed.has(handle.name as string)
+  );
+  if (typedHandle && !hasAccessOption(call)) {
+    return {
+      kind: "list",
+      reason:
+        "it is made on an instance passed in as `Nextly`: if that is the shared one, add `overrideAccess: true`",
+    };
   }
   // `ctx.services.collections.createEntry(...)`, a service the file bound
   // (`const { media } = ctx.services`), and calls to list instead.
