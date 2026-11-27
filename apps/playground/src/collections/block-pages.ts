@@ -81,7 +81,8 @@ export const BlockPages = defineCollection({
           // preview's sizes for whoever is editing, as the site's own server
           // code reading its settings, not as a visitor.
           return {
-            findSingle: args => nextly.findSingle({ overrideAccess: true, ...args }),
+            findSingle: args =>
+              nextly.findSingle({ overrideAccess: true, ...args }),
           };
         },
         defaults: SITE_STYLE_DEFAULTS,
