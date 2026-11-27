@@ -293,6 +293,13 @@ export function nameMapOf(
   for (const { name, operation } of served) {
     for (const alias of operation.toolNameAliases ?? []) {
       problems.push(...aliasProblems(name, alias));
+      // The table's names are current or reserved ones: an old name may not
+      // take one, or it would answer for the tool the row is kept for.
+      if (rows.has(alias.name)) {
+        problems.push(
+          `The old tool name "${alias.name}" of "${name}" is a name in the adapter's tool table, kept for the tool its row names; rename that row or drop the old name`
+        );
+      }
       claim(alias.name, {
         operation,
         name,

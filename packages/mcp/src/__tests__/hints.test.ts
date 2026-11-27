@@ -16,6 +16,7 @@ const EXPECTED: Readonly<
   // read: changes nothing, so read-only and idempotent.
   find_entries: [true, false, true, false],
   get_entry: [true, false, true, false],
+  list_tags: [true, false, true, false],
   get_thing: [true, false, true, false],
   get_renamed: [true, false, true, false],
   // draft: writes, so never read-only; idempotent only when it says so.

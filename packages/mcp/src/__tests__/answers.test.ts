@@ -84,6 +84,19 @@ describe("admin links", () => {
     expect(adminLink(path, ORIGIN)).toBeUndefined();
   });
 
+  it("makes no link on a site address that carries a user name or password", () => {
+    expect(
+      adminLink("/admin/media/m1", "https://user:secret-pass@site.example")
+    ).toBeUndefined();
+    const text = answerText(ENTRY, {
+      title: "Get an entry",
+      format: "detailed",
+      adminOrigin: "https://user:secret-pass@site.example",
+    });
+    expect(text).not.toContain("secret-pass");
+    expect(text).toContain("Spring menu (ID `12`)");
+  });
+
   it("names a thing without a link when the door gave no site address", () => {
     const text = answerText(ENTRY, {
       title: "Get an entry",

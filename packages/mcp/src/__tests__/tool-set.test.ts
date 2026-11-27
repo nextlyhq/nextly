@@ -22,6 +22,7 @@ import {
   FIXTURE_TABLE,
   fixtureSource,
   fixtureToolSet,
+  type FixtureCaller,
   type FixtureRunOptions,
   type LoggedLine,
 } from "./fixtures";
@@ -359,6 +360,7 @@ describe("refusals", () => {
 const ARGUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   find_entries: { collection: "posts" },
   get_entry: { collection: "posts", id: "1" },
+  list_tags: {},
 };
 
 describe("the leak rule on every tool", () => {
@@ -423,6 +425,49 @@ describe("the leak rule on every tool", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("hunter2");
     expect(connected.logged[0]?.message).toContain("failed its output schema");
+  });
+});
+
+describe("results that are not objects, and lists without a page", () => {
+  it("sends a list result as structured content too", async () => {
+    const { client } = await connect();
+    const result = await client.callTool({ name: "list_tags", arguments: {} });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toBeDefined();
+    // The protocol library carries a non-object value as `{ result }` on the
+    // revisions whose structured content must be an object.
+    const carried =
+      (result.structuredContent as { result?: unknown }).result ??
+      result.structuredContent;
+    expect(carried).toEqual(["news", "menu"]);
+    expect(fencedData(textOf(result))).toEqual(["news", "menu"]);
+  });
+
+  it("answers a list operation that gives no page as an internal error, never as a last page", async () => {
+    const source = fixtureSource();
+    const toolSet = buildToolSet(
+      {
+        ...source,
+        run: async (operation, input, caller: FixtureCaller) => {
+          const outcome = await source.run(operation, input, caller);
+          return { result: outcome.result };
+        },
+      },
+      { door: "chat", table: FIXTURE_TABLE }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "find_entries",
+      arguments: { collection: "posts" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("**Refused: `INTERNAL_ERROR`**");
+    expect(JSON.stringify(result)).not.toContain("Post 1");
+    expect(connected.logged[0]?.message).toContain(
+      "a list operation answered without its page"
+    );
   });
 });
 

@@ -402,6 +402,38 @@
       "oldNames": []
     },
     {
+      "name": "list_tags",
+      "title": "List tags",
+      "description": "Lists the site's tags, as a list of names.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": ["concise", "detailed"],
+            "default": "concise",
+            "description": "How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "oldNames": []
+    },
+    {
       "name": "purge_things",
       "title": "Fixture things.purge",
       "description": "A fixture operation (things.purge) for the adapter's tests.",

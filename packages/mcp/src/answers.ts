@@ -111,7 +111,7 @@ function escapeInline(text: string): string {
 /**
  * The admin link for `adminPath` on the site at `origin`, or `undefined`
  * when the path is not a plain path on the site (another host, a scheme,
- * spaces or backslashes).
+ * spaces or backslashes) or the site's address carries credentials.
  */
 export function adminLink(
   adminPath: unknown,
@@ -125,7 +125,10 @@ export function adminLink(
   } catch {
     return undefined;
   }
-  const link = new URL(adminPath, base);
+  // An address carrying a user name or password makes no link: the link would
+  // repeat them in every answer. The link is built on the origin alone.
+  if (base.username !== "" || base.password !== "") return undefined;
+  const link = new URL(adminPath, base.origin);
   // The path rule above already keeps every link on the site; this second
   // check costs nothing and holds if that rule is ever loosened.
   return link.origin === base.origin ? link.href : undefined;

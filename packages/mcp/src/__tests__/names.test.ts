@@ -200,6 +200,24 @@ describe("a renamed tool's old name", () => {
     ).not.toThrow();
   });
 
+  it("may not take a name the table keeps for another tool, served here or not", () => {
+    for (const reserved of ["get_page", "get_local_only"]) {
+      const taken = {
+        ...RENAMED,
+        toolNameAliases: [
+          { name: reserved, addedIn: "1.2.0", removableFrom: "1.3.0" },
+        ],
+      };
+      expect(() =>
+        buildNameMap([{ name: "get_renamed", operation: taken }], FIXTURE_TABLE)
+      ).toThrow(
+        new RegExp(
+          `The old tool name "${reserved}" of "get_renamed" is a name in the adapter's tool table`
+        )
+      );
+    }
+  });
+
   it("is held to the name rules and may not take a current name", () => {
     const clash = {
       ...RENAMED,

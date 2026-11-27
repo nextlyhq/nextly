@@ -241,6 +241,19 @@ export const KIND_OPERATIONS: Readonly<Record<string, AgentOperation>> = {
   }),
 };
 
+/** The operation behind `list_tags`: an answer that is a list, not an object. */
+export const LIST_TAGS: AgentOperation = {
+  id: "tags.list",
+  summary: "List tags",
+  description: "Lists the site's tags, as a list of names.",
+  input: z.object({}).strict(),
+  output: z.array(z.string()),
+  level: "read",
+  effects: { ...NONE, idempotent: true },
+  doors: ["chat", "local"],
+  chatExposed: true,
+};
+
 /** An operation renamed from `fetch_thing` (not a verb list name) to `get_renamed`. */
 export const RENAMED: AgentOperation = simpleOperation({
   id: "renamed.get",
@@ -271,6 +284,7 @@ export const NOT_SERVED: readonly AgentOperation[] = [
 export const FIXTURE_NAMES: ReadonlyMap<string, string> = new Map([
   ["entries.find", "find_entries"],
   ["entries.get", "get_entry"],
+  ["tags.list", "list_tags"],
   ["renamed.get", "get_renamed"],
   ["secret.get", "get_secret"],
   ["local.only", "get_local_only"],
@@ -361,6 +375,7 @@ export async function runFixture(
   const entries = options.entries ?? fixtureEntries(3);
   if (operation.id === "entries.find") return findEntries(input, entries);
   if (operation.id === "entries.get") return getEntry(input, entries);
+  if (operation.id === "tags.list") return { result: ["news", "menu"] };
   const { id } = z.object({ id: z.string() }).parse(input);
   return { result: { id, done: true } };
 }
@@ -369,6 +384,7 @@ export async function runFixture(
 export const FIXTURE_OPERATIONS: readonly AgentOperation[] = [
   FIND_ENTRIES,
   GET_ENTRY,
+  LIST_TAGS,
   ...Object.values(KIND_OPERATIONS),
   RENAMED,
   ...NOT_SERVED,

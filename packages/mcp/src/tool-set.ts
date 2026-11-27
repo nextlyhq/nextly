@@ -225,7 +225,6 @@ interface PreparedCall {
    */
   readonly query: Readonly<Record<string, unknown>>;
   readonly format: AnswerFormat;
-  readonly limit?: number;
 }
 
 /** A call refused before its operation runs, with the names to suggest. */
@@ -338,19 +337,19 @@ function cursorOf(
   };
 }
 
-/** For a list tool, the call's page size set and its cursor unwrapped, or the refusal. */
+/** For a list tool, sets the call's page size and unwraps its cursor, or answers the refusal. */
 function paging(
   tool: ServedTool,
   input: Record<string, unknown>
-): { readonly limit?: number } | RefusedCall {
-  if (!tool.paged) return {};
+): RefusedCall | undefined {
+  if (!tool.paged) return undefined;
   const limit = limitOf(input);
   if (typeof limit !== "number") return limit;
   input[LIMIT_KEY] = limit;
   const cursor = cursorOf(tool, input);
   if (cursor && isRefused(cursor)) return cursor;
   if (cursor) input[AFTER_KEY] = cursor.next;
-  return { limit };
+  return undefined;
 }
 
 /** The call's arguments checked and split, or why they were refused. */
@@ -368,37 +367,47 @@ async function prepareCall(
   if (typeof format !== "string") return format;
   const input: Record<string, unknown> = { ...raw };
   delete input[FORMAT_KEY];
-  const page = paging(tool, input);
-  if (isRefused(page)) return page;
+  const pagingRefusal = paging(tool, input);
+  if (pagingRefusal) return pagingRefusal;
   const checked = await tool.operation.input["~standard"].validate(input);
   if (checked.issues) return { refused: issuesRefusal(checked.issues) };
   return {
     input: isRecord(checked.value) ? checked.value : input,
     query: input,
     format,
-    ...page,
   };
 }
 
 /**
- * Whether `result` meets the operation's own output schema. One that doesn't
- * is a defect: logged by where it failed, never by its values, and answered
- * as an internal error rather than sent on.
+ * Whether an outcome keeps the operation's contract: its result meets the
+ * operation's own output schema, and a list tool's outcome says where the
+ * list stands. One that doesn't is a defect: logged by what was wrong, never
+ * by its values, and answered as an internal error rather than sent on. A
+ * list answered with no page would otherwise read as complete, hiding every
+ * row after the first page.
  */
-async function resultIsValid(
+async function outcomeIsValid(
   tool: ServedTool,
-  result: unknown,
+  outcome: OperationOutcome,
   logger: ToolLogger,
   requestId: string
 ): Promise<boolean> {
-  const checked = await tool.operation.output["~standard"].validate(result);
+  const context = { requestId, tool: tool.name, operation: tool.operation.id };
+  if (tool.paged && outcome.page === undefined) {
+    logger.error(
+      "@nextlyhq/mcp: a list operation answered without its page",
+      context
+    );
+    return false;
+  }
+  const checked = await tool.operation.output["~standard"].validate(
+    outcome.result
+  );
   if (!checked.issues) return true;
   logger.error(
     "@nextlyhq/mcp: an operation's result failed its output schema",
     {
-      requestId,
-      tool: tool.name,
-      operation: tool.operation.id,
+      ...context,
       paths: checked.issues.map(issue =>
         (issue.path ?? []).map(String).join(".")
       ),
@@ -410,7 +419,8 @@ async function resultIsValid(
 /**
  * The data an answer carries: the concise cut when that format was asked for
  * (the full result whenever the cut would not pass the operation's schema),
- * with a list tool's page beside it.
+ * with a list tool's page beside it, the page size as the operation reports
+ * using it.
  */
 async function answerData(
   tool: ServedTool,
@@ -423,17 +433,19 @@ async function answerData(
     const checked = await tool.operation.output["~standard"].validate(cut);
     if (!checked.issues) data = cut;
   }
-  if (!tool.paged || !isRecord(data)) return data;
+  // A list outcome always has its page here: `outcomeIsValid` refused any without one.
   const page = outcome.page;
-  const next = page?.next ?? null;
+  if (!tool.paged || !isRecord(data) || !page) return data;
   return {
     ...data,
     [PAGE_KEY]: {
       next:
-        next === null ? null : encodeCursor(tool.name, prepared.query, next),
-      limit: page?.limit ?? prepared.limit ?? DEFAULT_PAGE_SIZE,
-      ...(page?.total === undefined ? {} : { total: page.total }),
-      ...(page?.truncated === undefined ? {} : { truncated: page.truncated }),
+        page.next === null
+          ? null
+          : encodeCursor(tool.name, prepared.query, page.next),
+      limit: page.limit,
+      ...(page.total === undefined ? {} : { total: page.total }),
+      ...(page.truncated === undefined ? {} : { truncated: page.truncated }),
     },
   };
 }
@@ -530,9 +542,7 @@ export function buildToolSet<Caller>(
         prepared.input,
         binding.caller
       );
-      if (
-        !(await resultIsValid(tool, outcome.result, binding.logger, requestId))
-      ) {
+      if (!(await outcomeIsValid(tool, outcome, binding.logger, requestId))) {
         return refuse(NextlyError.internal());
       }
       const data = await answerData(tool, outcome, prepared);
@@ -552,7 +562,9 @@ export function buildToolSet<Caller>(
       return server.projectCallToolResult(
         {
           content: [{ type: "text", text }],
-          ...(isRecord(data) ? { structuredContent: { ...data } } : {}),
+          // Every JSON value, not only objects: the protocol library wraps
+          // a list or a single value for the revisions that need an object.
+          structuredContent: data,
         },
         tool.outputSchema
       );
