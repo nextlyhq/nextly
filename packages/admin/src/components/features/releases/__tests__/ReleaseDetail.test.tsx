@@ -103,6 +103,12 @@ vi.mock("@admin/hooks/useDashboardUser", () => ({
   }),
 }));
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: mocks.navigateTo }));
+// The picker itself has its own tests; here it is the one dialog every
+// "Add documents" on the page opens, seen by whether it is open.
+vi.mock("../LazyAddDocumentsDialog", () => ({
+  LazyAddDocumentsDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="Add documents picker" /> : null,
+}));
 vi.mock("../release-timezone", async importOriginal => ({
   ...(await importOriginal<typeof import("../release-timezone")>()),
   readerZone: () => "America/New_York",
@@ -195,10 +201,12 @@ function setUp({
   can = NOTHING,
   readiness = READY,
   members = MEMBERS,
+  hidden = HIDDEN,
   ...overrides
 }: Partial<Release> & {
   readiness?: ReleaseReadiness;
   members?: ReleaseMember[];
+  hidden?: typeof HIDDEN;
 } = {}) {
   mocks.release.mockReturnValue({
     data: release({ can, ...overrides }),
@@ -208,7 +216,7 @@ function setUp({
   mocks.members.mockReturnValue({
     data: {
       items: members,
-      meta: { total: members.length, hasNext: false, hidden: HIDDEN },
+      meta: { total: members.length, hasNext: false, hidden },
     },
     isPending: false,
     isError: false,
@@ -406,6 +414,43 @@ describe("the actions each permission set is offered", () => {
     expect(dialog.queryByText(/cancels the release/)).toBeNull();
     await user.click(dialog.getByRole("button", { name: "Remove" }));
     expect(mocks.remove).toHaveBeenCalledWith("m1", expect.anything());
+  });
+});
+
+describe("an empty release", () => {
+  /** The empty state: what it says, and what it offers. */
+  function emptyState() {
+    const text = screen.getByText("Nothing has been added yet.");
+    return within(text.closest("[data-empty-documents]") as HTMLElement);
+  }
+
+  it("offers Add documents right there to a reader who may add, opening the picker", async () => {
+    const user = userEvent.setup();
+    setUp({
+      can: { ...NOTHING, addMember: true },
+      members: [],
+      hidden: [],
+      readiness: { ...READY, hidden: [] },
+    });
+    render(<ReleaseDetail id="r1" />);
+
+    const empty = emptyState();
+    expect(empty.queryByText(/Open a document/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(empty.getByRole("button", { name: "Add documents" }));
+    expect(
+      screen.getByRole("dialog", { name: "Add documents picker" })
+    ).toBeInTheDocument();
+  });
+
+  it("says only that nothing has been added to a reader who may not add", () => {
+    setUp({ members: [], hidden: [], readiness: { ...READY, hidden: [] } });
+    render(<ReleaseDetail id="r1" />);
+
+    const empty = emptyState();
+    expect(empty.queryByRole("button")).toBeNull();
+    expect(empty.queryByText(/Open a document/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add documents" })).toBeNull();
   });
 });
 

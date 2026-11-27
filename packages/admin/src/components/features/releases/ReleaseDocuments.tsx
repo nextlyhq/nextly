@@ -199,6 +199,7 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       ) : null}
       <DocumentsBody
         {...props}
+        onAdd={mayAdd ? () => setAdding(true) : undefined}
         groups={view.groups}
         problemsOf={view.problemsOf}
         firstProblemMemberId={view.firstProblem?.id}
@@ -255,7 +256,10 @@ function DocumentsBody({
   groups,
   problemsOf,
   firstProblemMemberId,
+  onAdd,
 }: ReleaseDocumentsProps & {
+  /** Opens Add documents, where the reader may add to this release. */
+  onAdd?: () => void;
   groups: ReleaseDocumentGroup[];
   problemsOf: (memberId: string) => MemberProblems;
   firstProblemMemberId: string | undefined;
@@ -276,11 +280,24 @@ function DocumentsBody({
     );
   }
   if (groups.length === 0) {
+    // Content is picked from inside the release, so a reader who may add is
+    // offered Add documents right here, opening the same picker as the
+    // heading's button. A reader who may not is told only that it is empty.
     return (
-      <p className="rounded-lg border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
-        Nothing has been added yet. Open a document and add it to this release
-        from there, where you can see what you are scheduling.
-      </p>
+      <div
+        data-empty-documents
+        className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center"
+      >
+        <p className="text-sm text-muted-foreground">
+          Nothing has been added yet.
+        </p>
+        {onAdd ? (
+          <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+            <Plus aria-hidden className="mr-1 h-4 w-4" />
+            Add documents
+          </Button>
+        ) : null}
+      </div>
     );
   }
   const controls = memberControls(release);
