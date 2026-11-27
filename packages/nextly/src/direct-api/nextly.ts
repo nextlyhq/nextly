@@ -277,25 +277,29 @@ import type { JobSlug, QueueJobArgs } from "./types/jobs";
  * All methods bypass HTTP and call directly into the service layer.
  *
  * **Default Behavior:**
- * - `overrideAccess: true` - Access control is bypassed by default (trusted server context)
- * - Set `overrideAccess: false` and provide `user` context to enforce access control
+ * - Every call is checked against access rules unless it asks for trust in so
+ *   many words with `overrideAccess: true`.
+ * - A checked call that names no `user` is judged as a site visitor who is not
+ *   signed in, as a REST request with no session is: it reads what the Public
+ *   role may read, and is refused every write.
  *
  * @example
  * ```typescript
  * const nextly = requireNextly();
  *
- * // Default: bypass access control (trusted server context)
- * // Returns ListResult<T> = { items, meta }.
+ * // Default: checked, as a visitor. Returns ListResult<T> = { items, meta }.
  * const posts = await nextly.find({ collection: 'posts' });
- * posts.items;       // Post[]
+ * posts.items;       // Post[] the Public role may read
  * posts.meta.total;  // number
  *
- * // Enforce access control for user-facing operations
+ * // Checked as a person
  * const userPosts = await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted server work (seeding, background jobs): ask for it explicitly
+ * const allPosts = await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 export class Nextly implements NextlyContext {
@@ -344,8 +348,10 @@ export class Nextly implements NextlyContext {
    */
   constructor(config: DirectAPIConfig = {}) {
     refusePrincipalDefault(config);
+    // Checked unless the caller asks for trust: a call that says nothing about
+    // access is judged by the rules, and one that names nobody as a visitor.
     this.defaultConfig = {
-      overrideAccess: true,
+      overrideAccess: false,
       ...config,
     };
 
@@ -963,8 +969,8 @@ const globalForDirectApi = globalThis as unknown as {
 /**
  * Refuse a person named as a Direct API default. A person is named per call:
  * each operation reads `principal` off its own arguments only, so a default
- * one would be ignored, and every call would run as the server under the
- * instance's `overrideAccess: true`.
+ * one would be ignored, and every call would run as whoever the instance's
+ * other defaults name instead of as the person.
  */
 function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   if (

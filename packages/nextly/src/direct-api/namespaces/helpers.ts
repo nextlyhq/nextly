@@ -60,7 +60,7 @@ import type {
  * Merge operation-specific config with the Direct API's default config.
  *
  * Operation-level options win; defaults fill in the rest (e.g. `overrideAccess`
- * defaults to `true` unless the call sets it to `false`).
+ * is `false`, checked, unless the call asks for trust with `true`).
  */
 export function mergeConfig<T extends DirectAPIConfig>(
   defaultConfig: DirectAPIConfig,
@@ -79,9 +79,9 @@ export function mergeConfig<T extends DirectAPIConfig>(
  * (`auth/principal-scope`), so every access decision, field rule and hook
  * the operation reaches sees the person, however many hops it takes to get
  * there. It runs under access rules: `overrideAccess` is set to `false`
- * for it, which replaces the instance default of `true` rather than
- * inheriting it, and a call that asks to skip the rules, or that also names a
- * staff user or an API key, is refused before anything runs.
+ * for it, whatever the instance's default says, and a call that asks to skip
+ * the rules, or that also names a staff user or an API key, is refused before
+ * anything runs.
  *
  * A call naming no person opens a frame with none, so it never inherits the
  * person of an operation that set it going, such as a hook's own call.
@@ -174,8 +174,8 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
       // The call's own bound, not an instance default: a bound narrows an
       // override, and a person's call has none for it to narrow.
       trusted: args.trusted,
-      // The call's own setting, never the instance default of `true`, which
-      // a call made as a person replaces rather than asks for.
+      // The call's own setting, never the instance's default, which a call
+      // made as a person replaces rather than asks for.
       overrideAccess: args.overrideAccess,
       // Only `find` and `count` take it; read off the call itself, since no
       // config supplies it.

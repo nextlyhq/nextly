@@ -61,8 +61,10 @@ import {
 
 /**
  * @public Elevation options for the managed `ctx.services` path.
- * Default: `system` when no `user` is supplied (no-user → system). Validation/
- * hooks/events ALWAYS run, even under `system` — only the access check is bypassed.
+ * Default: checked. A call naming a `user` is judged as that user; one naming
+ * nobody is judged as a visitor who is not signed in (as `public`). Trust is
+ * asked for with `as: "system"`. Validation/hooks/events ALWAYS run, even
+ * under `system` — only the access check is bypassed.
  *
  * Under `as:'user'`, RBAC is enforced by `user.id` (DB lookup), and the caller's
  * roles are resolved so a code-defined `access` rule reading `ctx.user.role` or
@@ -78,13 +80,13 @@ export interface ServiceOpts {
    * beside it is not judged, and is who the write is attributed to.
    *
    * `public` is a caller with no session AT ALL, with the collection's access
-   * rules still enforced. A plugin serving a `public: true` route needs it and
-   * had no way to say it: `user` throws without a user, and everything else
-   * elevated to `system`, so a public route could only read by bypassing the
-   * host's configured rules. Route auth and collection access are separate
+   * rules still enforced. Route auth and collection access are separate
    * questions, and `public: true` answers only the first. With no rule for
    * the operation, a read keeps the public default and a create, update or
    * delete is refused: a write needs a rule that answers `true`.
+   *
+   * Left out, the call is checked: as `user` when it names one, and as
+   * `public` when it names nobody.
    */
   as?: "user" | "system" | "public";
   user?: AuthUser;
@@ -332,9 +334,8 @@ export async function resolveServiceOpts(
 
   const authenticatedScope = effectiveCallerScope(opts.authenticatedScope);
 
-  // No caller, rules still enforced. Named rather than inferred from an absent
-  // `user`, because that shape already means "system" and quietly changing it
-  // would elevate nothing and demote every existing plugin call at once.
+  // No caller, rules still enforced: asked for by name, or the call names no
+  // caller and asks for no trust (below), which is judged the same way.
   if (as === "public") {
     return { overrideAccess: false, ...carried };
   }
@@ -361,6 +362,12 @@ export async function resolveServiceOpts(
       ...(authenticatedScope ? { authenticatedScope } : {}),
       ...requestActorFor(user),
     };
+  }
+  // A call that asks for nothing is checked, never trusted: with no caller it
+  // is a visitor's, as a REST request with no session is. Trust is asked for
+  // in so many words, with `as: "system"`.
+  if (as === undefined) {
+    return { overrideAccess: false, ...carried };
   }
   // The plugin acting as itself, beside a person it names: still trusted, and
   // the person is the one the write is attributed to, so a folder records its
