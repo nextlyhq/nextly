@@ -1,0 +1,281 @@
+/**
+ * Media for the admin speed scripts: a library of real images uploaded the
+ * way the admin uploads them, the pictures a screen downloads, and when the
+ * library's first screen is fully drawn. Shared by the speed check
+ * (`measure.mjs`) and Media's timing run (`media-timing.mjs`).
+ *
+ * @module admin-speed/media
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+import { PLAYGROUND, sleep } from "./playground.mjs";
+
+/**
+ * "The first screen": the items the library shows before any scrolling at
+ * 1440×900, in the grid or the list.
+ */
+export const FIRST_SCREEN = 12;
+/** The folder the fixture puts some of its images in. */
+export const FOLDER_NAME = "Speed check folder";
+/** What each image's file name starts with: in the root, or in the folder. */
+export const ROOT_PREFIX = "speed-root-";
+export const FOLDER_PREFIX = "speed-folder-";
+
+/** Where the playground's local storage writes uploads. */
+const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
+
+/**
+ * Uploads `inFolder` images to a new folder, then `root` to the library's root,
+ * through the admin's own endpoints from the signed-in `page`, so the server
+ * makes every copy it makes for an upload (the thumbnails included).
+ *
+ * The images are drawn in the browser from a fixed seed, so every run uploads
+ * the same pixels: photographs' worth of detail (a JPEG of each four, a PNG of
+ * each fifth), wide, tall and square, 800 to 2400 px on the long edge.
+ */
+export function uploadMediaFixture(page, { root, inFolder }) {
+  return page.evaluate(
+    async ({ root, inFolder, folderName, rootPrefix, folderPrefix }) => {
+      // A small seeded generator: the same numbers for the same seed.
+      const random = seed => () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const draw = index => {
+        const next = random(index + 1);
+        const long = 800 + Math.floor(next() * 1600);
+        const short = Math.round(long * 0.75);
+        const [width, height] = [
+          [long, short],
+          [short, long],
+          [long, long],
+        ][index % 3];
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        const pixels = context.createImageData(width, height);
+        // Patches of colour around the image's own, with a fine grain inside
+        // each: detail an encoder cannot squeeze to nothing, as a photo's.
+        const block = 24;
+        const across = Math.ceil(width / block);
+        const patches = Array.from(
+          { length: across * Math.ceil(height / block) },
+          () => [next() * 255, next() * 255, next() * 255]
+        );
+        const base = [next() * 255, next() * 255, next() * 255];
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const patch =
+              patches[Math.floor(y / block) * across + Math.floor(x / block)];
+            const grain = (((x * 7 + y * 13) ^ (x * y)) & 15) - 8;
+            const at = (y * width + x) * 4;
+            for (let c = 0; c < 3; c++)
+              pixels.data[at + c] = (base[c] + patch[c]) / 2 + grain;
+            pixels.data[at + 3] = 255;
+          }
+        }
+        context.putImageData(pixels, 0, 0);
+        const png = index % 5 === 4;
+        return new Promise(resolve =>
+          canvas.toBlob(
+            blob => resolve({ blob, ext: png ? "png" : "jpg" }),
+            png ? "image/png" : "image/jpeg",
+            0.85
+          )
+        );
+      };
+
+      const folderAnswer = await fetch("/admin/api/media/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: folderName }),
+      });
+      if (!folderAnswer.ok)
+        throw new Error(`creating the folder answered ${folderAnswer.status}`);
+      const folderId = (await folderAnswer.json()).item.id;
+
+      // The folder's images first: the library's root lists every item,
+      // newest first, so its first screen is then the root's own images, and
+      // opening the folder visibly replaces them.
+      const jobs = [
+        ...Array.from({ length: inFolder }, (_, i) => ({
+          index: root + i,
+          name: `${folderPrefix}${String(i + 1).padStart(3, "0")}`,
+          folderId,
+        })),
+        ...Array.from({ length: root }, (_, i) => ({
+          index: i,
+          name: `${rootPrefix}${String(i + 1).padStart(3, "0")}`,
+        })),
+      ];
+      // Three at a time, as the library's upload tray sends them.
+      const queue = [...jobs];
+      const upload = async () => {
+        for (let job = queue.shift(); job; job = queue.shift()) {
+          const { blob, ext } = await draw(job.index);
+          const form = new FormData();
+          form.append("file", new File([blob], `${job.name}.${ext}`));
+          if (job.folderId) form.append("folderId", job.folderId);
+          const answer = await fetch("/admin/api/media", {
+            method: "POST",
+            body: form,
+          });
+          if (!answer.ok)
+            throw new Error(`uploading ${job.name} answered ${answer.status}`);
+        }
+      };
+      await Promise.all([upload(), upload(), upload()]);
+      return { folderId, uploaded: jobs.length };
+    },
+    {
+      root,
+      inFolder,
+      folderName: FOLDER_NAME,
+      rootPrefix: ROOT_PREFIX,
+      folderPrefix: FOLDER_PREFIX,
+    }
+  );
+}
+
+/**
+ * Whether the library's first `count` items, each showing `contains` in its
+ * text, show their pictures at full opacity: loaded, decoded to a size, and
+ * neither the picture nor anything between it and its item still fading in.
+ * Grid tiles and list rows both carry `data-row-id`. Run in the page, so it
+ * reads nothing from this module's scope.
+ */
+export function firstScreenDrawn({ count, contains }) {
+  if (!location.pathname.startsWith("/admin/media")) return false;
+  // Only items drawn: a layout for another width may hold the same items
+  // hidden, with pictures that never load.
+  const items = [...document.querySelectorAll("main [data-row-id]")]
+    .filter(item => item.checkVisibility())
+    .slice(0, count);
+  if (items.length < count) return false;
+  return items.every(item => {
+    if (!item.textContent?.includes(contains)) return false;
+    const img = item.querySelector("img");
+    if (!img || !img.complete || img.naturalWidth === 0) return false;
+    let opacity = 1;
+    for (let el = img; el && el !== item.parentElement; el = el.parentElement)
+      opacity *= Number(getComputedStyle(el).opacity);
+    return opacity === 1;
+  });
+}
+
+/** Waits until the library's first screen of `contains` items is drawn. */
+export async function mediaDrawn(page, contains, count = FIRST_SCREEN) {
+  await page.waitForFunction(
+    firstScreenDrawn,
+    { count, contains },
+    { timeout: 120_000, polling: "raf" }
+  );
+}
+
+/** The rail's links, by the names the admin gives its places. */
+export const railLink = (page, name) =>
+  page.getByRole("navigation").first().getByRole("link", { name });
+export const MEDIA_LINK = /^Media( Library)?$/;
+export const DASHBOARD_LINK = /^Dashboard$/;
+
+/**
+ * Watches the pictures `page` asks the network for, through the browser's own
+ * network log: what a picture cost is only seen there. A picture the browser
+ * answered from its own cache (memory or disk, never asking the server) is
+ * not counted; a revalidation the server answers 304 is, with no bytes.
+ * `bytes` is each picture's body as it arrived.
+ */
+export async function watchPictures(page) {
+  const cdp = await page.context().newCDPSession(page);
+  let seen = new Map();
+  let lastEvent = Date.now();
+  const of = id => {
+    const picture = seen.get(id);
+    if (picture) lastEvent = Date.now();
+    return picture;
+  };
+  cdp.on("Network.requestWillBeSent", event => {
+    if (event.type !== "Image" || !/^https?:/.test(event.request.url)) return;
+    seen.set(event.requestId, { cached: false, bytes: 0, done: false });
+    lastEvent = Date.now();
+  });
+  cdp.on("Network.requestServedFromCache", event => {
+    const picture = of(event.requestId);
+    if (picture) picture.cached = true;
+  });
+  cdp.on("Network.responseReceived", event => {
+    const picture = of(event.requestId);
+    const { fromDiskCache, fromPrefetchCache, fromServiceWorker } =
+      event.response;
+    if (picture && (fromDiskCache || fromPrefetchCache || fromServiceWorker))
+      picture.cached = true;
+  });
+  cdp.on("Network.dataReceived", event => {
+    const picture = of(event.requestId);
+    if (picture) picture.bytes += event.dataLength;
+  });
+  const finish = event => {
+    const picture = of(event.requestId);
+    if (picture) picture.done = true;
+  };
+  cdp.on("Network.loadingFinished", finish);
+  cdp.on("Network.loadingFailed", finish);
+  await cdp.send("Network.enable");
+  const fetched = () => [...seen.values()].filter(p => !p.cached);
+  return {
+    /** Forgets everything seen so far: counting starts again here. */
+    reset() {
+      seen = new Map();
+      lastEvent = Date.now();
+    },
+    /**
+     * The pictures fetched since the last reset, once every one has arrived
+     * and none has started or moved for half a second.
+     */
+    async settled() {
+      const until = Date.now() + 60_000;
+      while (
+        [...seen.values()].some(p => !p.done) ||
+        Date.now() - lastEvent < 500
+      ) {
+        if (Date.now() > until)
+          throw new Error(
+            `pictures of ${page.url()} kept loading for a minute`
+          );
+        await sleep(100);
+      }
+      return {
+        requests: fetched().length,
+        bytes: fetched().reduce((sum, p) => sum + p.bytes, 0),
+      };
+    },
+  };
+}
+
+/** Every file under the playground's uploads folder. */
+export function uploadedFiles(dir = UPLOADS) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? [full, ...uploadedFiles(full)] : [full];
+  });
+}
+
+/**
+ * Removes what was uploaded since `before` (a list of `uploadedFiles()`):
+ * each new file, then each new folder once it is empty. Nothing that was
+ * there before is touched.
+ */
+export function removeUploadsSince(before) {
+  const kept = new Set(before);
+  const added = uploadedFiles().filter(file => !kept.has(file));
+  for (const file of added) if (fs.statSync(file).isFile()) fs.rmSync(file);
+  // Deepest first, so a folder's own new folders go before it.
+  for (const dir of added.sort((a, b) => b.length - a.length))
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0)
+      fs.rmdirSync(dir);
+}
