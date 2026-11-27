@@ -204,6 +204,7 @@
     "plugin-schema-version-missing",
     "plugin-schema-version-not-advanced",
     "plugin-setup-failed",
+    "plugin-short-name-unknown",
     "plugin-tables-not-migrated",
     "plugin-table-identity-unreadable",
     "plugin-uninstall-irreversible",
