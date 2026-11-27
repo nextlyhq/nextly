@@ -14,19 +14,25 @@
  *   (`{ overrideAccess: true, ...args }`); a call with no options gets them;
  * - a plugin service call (`ctx.services.collections`, `ctx.services.media`)
  *   with no options, or options naming no `as`, `user` or person, gains
- *   `as: "system"`. One naming a `user` was already checked as that user, and
- *   is left as it is.
+ *   `as: "system"`.
  *
  * What it cannot rewrite without changing what the code means is listed, not
  * guessed at: a method chosen at run time, arguments spread into the call,
- * and plugin service options held in a variable (which may name a `user`, and
- * would be made trusted by an `as` in front of them).
+ * plugin service options held in a variable or naming a `user` with no `as`
+ * (a user absent at run time ran as the system before, and an `as` in front
+ * of a present one would make it trusted), `ctx.services.versions` calls
+ * (whose options sit in no one place), and the collection service's own
+ * methods on an object that is not reached through `.services`.
  *
  * Which calls it reads as server calls: methods of an expression named
  * `nextly` (`nextly.find`, `req.nextly.find`, `t.nextly.users.find`), of
- * `getNextly()`, `getCachedNextly()` and `requireNextly()`, and of a name a
- * file binds to one of those; and the services reached through `.services`.
- * Only methods whose access the default decides are touched.
+ * `getNextly()`, `getCachedNextly()`, `requireNextly()` and
+ * `getNextlyInstance()`, of a name a file binds to one of those or declares
+ * as `Nextly`; and the services reached through `.services`, or bound from
+ * it (`const { collections } = ctx.services`). Calls made through any other
+ * name, or a method taken off the instance (`const { find } = nextly`), are
+ * neither rewritten nor listed: review them by hand. Only methods whose
+ * access the default decides are touched.
  *
  * Pure: text in, text out. Reading and writing files is the command's.
  *
@@ -128,6 +134,8 @@ const NEXTLY_GETTERS: ReadonlySet<string> = new Set([
   "getNextly",
   "getCachedNextly",
   "requireNextly",
+  // What `nextly init` writes into a site's own helper.
+  "getNextlyInstance",
 ]);
 
 /**
@@ -208,21 +216,84 @@ function isNextly(node: unknown, bound: ReadonlySet<string>): boolean {
   return isGetterCall(value);
 }
 
-/** The names a file binds to the Direct API: `nextly`, and `const api = await getNextly()`. */
-function boundNames(root: SyntaxNode): Set<string> {
-  const names = new Set(["nextly"]);
+/** Whether `id` is declared with the type `Nextly`: `(api: Nextly) => …`. */
+function typedNextly(id: SyntaxNode): boolean {
+  const annotation = id.typeAnnotation;
+  const type = isNode(annotation) ? annotation.typeAnnotation : undefined;
+  if (!isNode(type) || type.type !== "TSTypeReference") return false;
+  const name = type.typeName;
+  return isNode(name) && name.type === "Identifier" && name.name === "Nextly";
+}
+
+/** The names a file binds, and to what. */
+interface Bound {
+  /** Names of the Direct API: `nextly`, `const api = await getNextly()`, `api: Nextly`. */
+  nextly: Set<string>;
+  /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
+  services: Map<string, string>;
+}
+
+/** The names `pattern = init` binds to a plugin service, where `init` is `.services`. */
+function serviceBindings(
+  id: SyntaxNode,
+  init: unknown,
+  into: Map<string, string>
+): void {
+  // `const collections = ctx.services.collections`
+  if (id.type === "Identifier") {
+    const service = memberName(unwrapped(init));
+    const owner = isNode(unwrapped(init))
+      ? unwrapped((unwrapped(init) as SyntaxNode).object)
+      : undefined;
+    if (service !== undefined && nameOf(owner) === "services") {
+      into.set(id.name as string, service);
+    }
+    return;
+  }
+  // `const { collections, media: files } = ctx.services`
+  if (id.type !== "ObjectPattern" || nameOf(unwrapped(init)) !== "services")
+    return;
+  for (const property of (id.properties as unknown[]) ?? []) {
+    if (!isNode(property) || property.type !== "ObjectProperty") continue;
+    const key = property.key;
+    const value = property.value;
+    if (
+      isNode(key) &&
+      key.type === "Identifier" &&
+      isNode(value) &&
+      value.type === "Identifier"
+    ) {
+      into.set(value.name as string, key.name as string);
+    }
+  }
+}
+
+/**
+ * The names a file binds to the Direct API or to a plugin service. Read for
+ * the whole file, not per scope: a name bound to one anywhere is read as one
+ * everywhere in it.
+ */
+function boundNames(root: SyntaxNode): Bound {
+  const bound: Bound = { nextly: new Set(["nextly"]), services: new Map() };
   walk(root, node => {
+    // A parameter, or any other name, declared `Nextly`.
+    if (node.type === "Identifier" && typedNextly(node)) {
+      bound.nextly.add(node.name as string);
+      return;
+    }
     if (node.type !== "VariableDeclarator") return;
     const id = node.id;
-    if (!isNode(id) || id.type !== "Identifier") return;
+    if (!isNode(id)) return;
+    serviceBindings(id, node.init, bound.services);
+    if (id.type !== "Identifier") return;
     if (
       isGetterCall(node.init) ||
       memberName(unwrapped(node.init)) === "nextly"
     ) {
-      names.add(id.name as string);
+      bound.nextly.add(id.name as string);
     }
   });
-  return names;
+  return bound;
 }
 
 /** Every node under `root`, depth first. */
@@ -402,8 +473,15 @@ function serviceDecision(
     };
   }
   const { keys, spreads } = keysOf(object);
-  if (keys.has("as") || keys.has("user") || keys.has("principal")) {
-    return { kind: "leave" };
+  if (keys.has("as") || keys.has("principal")) return { kind: "leave" };
+  if (keys.has("user")) {
+    // Checked as the user when one is there, as before; but a user that is
+    // absent at run time ran as the system, and is now a visitor.
+    return {
+      kind: "list",
+      reason:
+        'it names a `user` and no `as`: if the user can be absent, add `as: "user"` or `as: "system"`',
+    };
   }
   if (spreads) {
     return {
@@ -433,27 +511,40 @@ function nameOf(node: unknown): string | undefined {
 }
 
 /**
- * Where a plugin service method `method` of `owner` takes its options, or
- * undefined where `owner` is not a plugin service: a service reached through
- * `.services` (any method of its table), or the collection service by itself
- * (only its own method names).
+ * What a plugin service call `owner.method(…)` is: a service reached through
+ * `.services`, or a name the file bound to one (any method of its table),
+ * with where it takes its options; a call to list instead, for a service the
+ * codemod cannot place options in, or the collection service's own method on
+ * an object that may be something else; or undefined, not a service call.
  */
 function serviceReached(
   owner: unknown,
-  method: string
-): { at: number } | undefined {
-  const name = nameOf(owner);
-  if (name === undefined || !Object.hasOwn(SERVICE_OPTIONS_AT, name))
-    return undefined;
-  const positions = SERVICE_OPTIONS_AT[name];
-  if (!Object.hasOwn(positions, method)) return undefined;
+  method: string,
+  services: ReadonlyMap<string, string>
+): { at: number } | { list: string } | undefined {
+  const isIdentifier = isNode(owner) && owner.type === "Identifier";
+  const local = isIdentifier ? services.get(owner.name as string) : undefined;
   const parent =
-    isNode(owner) && owner.type !== "Identifier"
-      ? unwrapped(owner.object)
+    isNode(owner) && !isIdentifier ? unwrapped(owner.object) : undefined;
+  const service =
+    local ?? (nameOf(parent) === "services" ? memberName(owner) : undefined);
+  if (service === "versions") {
+    return {
+      list: 'a versions call with no `as` is checked now; where the plugin acts for itself, add `as: "system"` to its options',
+    };
+  }
+  if (service !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, service)) {
+    const positions = SERVICE_OPTIONS_AT[service];
+    return Object.hasOwn(positions, method)
+      ? { at: positions[method] }
       : undefined;
-  if (nameOf(parent) === "services") return { at: positions[method] };
-  return name === "collections" && COLLECTION_OWN_METHODS.has(method)
-    ? { at: positions[method] }
+  }
+  // `deps.collections.updateEntry(…)`: likely the collection service handed
+  // on, but an object of another API may share the name, so it is listed.
+  return nameOf(owner) === "collections" && COLLECTION_OWN_METHODS.has(method)
+    ? {
+        list: 'it looks like the collection service handed on; if it is, add `as: "system"` where the plugin acts for itself',
+      }
     : undefined;
 }
 
@@ -461,7 +552,7 @@ function serviceReached(
 function decide(
   source: string,
   call: SyntaxNode,
-  bound: ReadonlySet<string>
+  bound: Bound
 ): Decision | undefined {
   const callee = unwrapped(call.callee);
   if (!isNode(callee)) return undefined;
@@ -476,7 +567,7 @@ function decide(
 
   // `nextly[operation](...)`: which method runs is decided at run time.
   if (callee.computed === true) {
-    if (isNextly(owner, bound)) {
+    if (isNextly(owner, bound.nextly)) {
       return {
         kind: "list",
         reason: "the method it calls is chosen at run time",
@@ -487,7 +578,7 @@ function decide(
   if (method === undefined) return undefined;
 
   // `nextly.find(...)`
-  if (DIRECT_METHODS.has(method) && isNextly(owner, bound)) {
+  if (DIRECT_METHODS.has(method) && isNextly(owner, bound.nextly)) {
     return directDecision(source, call);
   }
   // `nextly.users.find(...)`
@@ -495,16 +586,16 @@ function decide(
   if (
     namespace !== undefined &&
     DIRECT_NAMESPACES.has(namespace) &&
-    isNextly(unwrapped((owner as SyntaxNode).object), bound)
+    isNextly(unwrapped((owner as SyntaxNode).object), bound.nextly)
   ) {
     return directDecision(source, call);
   }
-  // `ctx.services.collections.createEntry(...)`, and the collection service
-  // handed on by itself (`deps.collections.updateEntry(...)`,
-  // `collections.findEntryById(...)`), known by its own method names.
-  const service = serviceReached(owner, method);
-  if (service) return serviceDecision(source, call, service.at);
-  return undefined;
+  // `ctx.services.collections.createEntry(...)`, a service the file bound
+  // (`const { media } = ctx.services`), and calls to list instead.
+  const service = serviceReached(owner, method, bound.services);
+  if (!service) return undefined;
+  if ("list" in service) return { kind: "list", reason: service.list };
+  return serviceDecision(source, call, service.at);
 }
 
 /** The parser `parse` reads a file with, for its extension. */

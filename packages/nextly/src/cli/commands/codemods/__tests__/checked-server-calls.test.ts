@@ -2,7 +2,7 @@
  * The `checked-server-calls` codemod over each shape of call a site writes.
  *
  * What separates it from a plausible broken one:
- * - trust put LAST, so it overrides an option the call already set (the
+ * - trust put after the call's own options, so it overrides one already set (the
  *   explicit-false and spread cases);
  * - a call naming a `user` left trusted-looking but checked (the Direct API
  *   one must gain trust, the service one must not);
@@ -111,6 +111,8 @@ describe("a Direct API call that relied on the trusted default", () => {
       "await (await getCachedNextly()).findByID({ collection: 'a', id });",
       "await req.nextly!.create({ collection: 'a', data });",
       "await requireNextly().roles.find({ limit: 1 });",
+      "await (await getNextlyInstance()).count({ collection: 'a' });",
+      "const list = (api: Nextly) => api.find({ collection: 'a' });",
     ].join("\n");
     const { rewritten } = run(source);
     expect(rewritten.map(site => site.call)).toEqual([
@@ -118,6 +120,8 @@ describe("a Direct API call that relied on the trusted default", () => {
       "(await getCachedNextly()).findByID",
       "req.nextly!.create",
       "requireNextly().roles.find",
+      "(await getNextlyInstance()).count",
+      "api.find",
     ]);
   });
 
@@ -184,9 +188,18 @@ describe("a plugin service call that relied on the trusted default", () => {
     );
   });
 
-  it("leaves a call that names a caller or an as: it was never trusted by default", () => {
+  it("lists a call naming a user with no as: absent at run time, it ran as the system", () => {
+    const source = `ctx.services.collections.createEntry(slug, data, { user });`;
+    const { output, rewritten, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      'it names a `user` and no `as`: if the user can be absent, add `as: "user"` or `as: "system"`',
+    ]);
+  });
+
+  it("leaves a call that names an as or a person: it was never trusted by default", () => {
     for (const source of [
-      `ctx.services.collections.createEntry(slug, data, { user });`,
       `ctx.services.collections.createEntry(slug, data, { as: "user", user });`,
       `ctx.services.collections.deleteEntry(slug, id, { as: "public" });`,
       `ctx.services.collections.findEntryById(slug, id, { principal });`,
@@ -211,24 +224,54 @@ describe("a plugin service call that relied on the trusted default", () => {
     ).toEqual(["its options spread in a value, which may name a user"]);
   });
 
-  it("knows the collection service handed on by itself, by its own method names", () => {
-    expect(
-      run(
-        `await deps.collections.updateEntryInTransaction(tx, slug, id, data);`
-      ).output
-    ).toBe(
-      `await deps.collections.updateEntryInTransaction(tx, slug, id, data, { as: "system" });`
-    );
-    expect(run(`await collections.findEntryById(slug, id);`).output).toBe(
-      `await collections.findEntryById(slug, id, { as: "system" });`
-    );
-    // A name any API could have is read only through `.services`.
+  it("lists the collection service's own methods on an object not reached through .services", () => {
+    // Likely the service handed on, but another API's object may share the
+    // name and take different arguments, so it is listed, never rewritten.
+    for (const source of [
+      `await deps.collections.updateEntryInTransaction(tx, slug, id, data);`,
+      `await collections.findEntryById(slug, id);`,
+    ]) {
+      const { output, unrewritable } = run(source);
+      expect(output).toBe(source);
+      expect(unrewritable).toHaveLength(1);
+    }
+    // A name any API could have is not even listed.
     for (const source of [
       `await deps.collections.count(slug, where);`,
       `await deps.media.delete(id);`,
     ]) {
-      expect(run(source).output).toBe(source);
+      const result = run(source);
+      expect(result.output).toBe(source);
+      expect(result.unrewritable).toEqual([]);
     }
+  });
+
+  it("rewrites a service the file binds from ctx.services", () => {
+    const source = [
+      "const { collections, media: files } = ctx.services;",
+      "await collections.createEntry(slug, data);",
+      "await files.delete(id);",
+      "const direct = ctx.services.collections;",
+      "await direct.listEntries(slug);",
+    ].join("\n");
+    expect(run(source).output).toBe(
+      [
+        "const { collections, media: files } = ctx.services;",
+        'await collections.createEntry(slug, data, { as: "system" });',
+        'await files.delete(id, { as: "system" });',
+        "const direct = ctx.services.collections;",
+        'await direct.listEntries(slug, undefined, { as: "system" });',
+      ].join("\n")
+    );
+  });
+
+  it("lists a versions call, whose options sit in no one place", () => {
+    const source = `await ctx.services.versions.restore(ref, 3, options);`;
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.call)).toEqual([
+      "ctx.services.versions.restore",
+    ]);
   });
 
   it("reads each method's options where the service takes them", () => {

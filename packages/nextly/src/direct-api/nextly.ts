@@ -985,10 +985,28 @@ function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   });
 }
 
+/**
+ * Refuse trust as a default of the shared instance. The first call to
+ * `requireNextly` builds the instance every caller shares, a hook's
+ * `req.nextly` and the `nextly` import among them, so a default of
+ * `overrideAccess: true` given there would skip the rules for all of them,
+ * whichever code ran first. Trust is asked for per call; an instance of
+ * one's own (`new Nextly({ overrideAccess: true })`) reaches no one else.
+ */
+function refuseSharedTrust(config: DirectAPIConfig | undefined): void {
+  if (config?.overrideAccess !== true) return;
+  throw NextlyError.invalidInput({
+    message:
+      "overrideAccess: true cannot be a default of the shared Direct API instance: pass it on each call that must skip the access rules.",
+    logContext: { reason: "shared-trust-default-refused" },
+  });
+}
+
 export function requireNextly(config?: DirectAPIConfig): Nextly {
   // Before the singleton is reused, whose construction would otherwise be
   // the only place a default person is refused.
   refusePrincipalDefault(config);
+  refuseSharedTrust(config);
   // Registered is not the same as allowed to serve: a process whose boot
   // migrations refused must not serve, and a boot still migrating has not
   // answered yet. This getter is synchronous, so it cannot wait for that
