@@ -133,7 +133,9 @@ test("names what would stop a release, and schedules it once that is fixed", asy
     await expect(remove).toHaveCount(0);
     await expect(row).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Add documents" }).click();
+    // The heading's Add documents: an empty release offers the same picker
+    // from its empty state too, under the same name.
+    await page.getByRole("button", { name: "Add documents" }).first().click();
     const picker = page.getByRole("dialog");
     await picker.getByLabel("Find a document").fill(stamp);
     await picker.getByRole("checkbox", { name: postTitle }).click();
