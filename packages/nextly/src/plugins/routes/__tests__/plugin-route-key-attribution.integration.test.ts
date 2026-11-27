@@ -103,10 +103,15 @@ const writer = definePlugin({
             id: string;
             title: string;
           };
-          await ctx.services.collections.updateEntry(NOTES, id, {
-            title,
-            _overwrite: true,
-          });
+          await ctx.services.collections.updateEntry(
+            NOTES,
+            id,
+            {
+              title,
+              _overwrite: true,
+            },
+            { as: "system" }
+          );
           return Response.json({ wrote: true });
         },
       },

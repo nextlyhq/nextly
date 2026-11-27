@@ -51,7 +51,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      const { item } = await new Nextly().create({
+      const { item } = await new Nextly({ overrideAccess: true }).create({
         collection: "updry",
         data: { title: "e", box: { pin: "x" } },
       } as never);

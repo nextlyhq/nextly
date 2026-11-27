@@ -168,7 +168,7 @@ async function race(
       ROWS,
       row,
       { title: "A's", _overwrite: true },
-      {}
+      { as: "system" }
     );
     aHoldsRow.open();
     await bHoldsLock.reached;
@@ -182,7 +182,7 @@ async function race(
       LOCKS,
       lockRow,
       { title: "A's", _overwrite: true },
-      {}
+      { as: "system" }
     );
     aAsks.open();
     await asking;
@@ -194,7 +194,7 @@ async function race(
       LOCKS,
       lockRow,
       { title: "B's", _overwrite: true },
-      {}
+      { as: "system" }
     );
     bHoldsLock.open();
     await aHoldsRow.reached;
@@ -228,7 +228,7 @@ describeEachDialect("a plugin's plain read on its transaction", dialect => {
         tx,
         ROWS,
         { title: "uncommitted" },
-        {}
+        { as: "system" }
       );
       const listed = await ownCollections.listEntriesInTransaction(
         tx,

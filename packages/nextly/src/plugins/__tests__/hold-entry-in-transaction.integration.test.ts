@@ -103,7 +103,7 @@ async function boot(
                 write.transaction,
                 NOTES,
                 String(row.id),
-                {}
+                { as: "system" }
               );
             }
           });
@@ -201,7 +201,7 @@ describeEachDialect("holding an entry in a write's transaction", dialect => {
           tx,
           NOTES,
           { title: "Hello note", entry: hello },
-          {}
+          { as: "system" }
         );
       }
       holding();

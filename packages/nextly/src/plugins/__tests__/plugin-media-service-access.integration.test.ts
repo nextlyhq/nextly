@@ -198,7 +198,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       await seedPermissions(t);
       ownerId = await account(t, "owner@example.com");
       holderId = await account(t, "holder@example.com", [

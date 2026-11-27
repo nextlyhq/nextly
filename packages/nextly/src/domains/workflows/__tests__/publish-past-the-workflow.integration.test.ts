@@ -668,10 +668,16 @@ const DOORS: Door[] = [
     publish: id => {
       const collections = pluginService();
       return collections.withTransaction(tx =>
-        collections.updateEntryInTransaction(tx, PAGES, id, {
-          status: "published",
-          _overwrite: true,
-        })
+        collections.updateEntryInTransaction(
+          tx,
+          PAGES,
+          id,
+          {
+            status: "published",
+            _overwrite: true,
+          },
+          { as: "system" }
+        )
       );
     },
   },

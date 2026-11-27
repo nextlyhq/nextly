@@ -93,7 +93,7 @@ async function boot(dialect: TestDialect): Promise<void> {
   }
 }
 
-const trusted = () => new Nextly();
+const trusted = () => new Nextly({ overrideAccess: true });
 
 /** A draft entry with a translation in each language. */
 async function draft(): Promise<string> {

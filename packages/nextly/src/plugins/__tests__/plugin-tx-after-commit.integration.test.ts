@@ -174,7 +174,7 @@ async function writeEverything(ctx: Captured, tag: string): Promise<void> {
     { email: `${tag}@example.com`, name: tag, password: "Passw0rd!long" },
     {}
   );
-  await ctx.collections.createEntry(SLUG, { title: tag }, {});
+  await ctx.collections.createEntry(SLUG, { title: tag }, { as: "system" });
   await ctx.media.upload(
     {
       buffer: PDF,
@@ -273,13 +273,21 @@ describe.each(MATRIX)(
       const { ctx, seen } = await boot(dialect);
 
       await transactionOf(ctx.db)(async () => {
-        await ctx.collections.createEntry(SLUG, { title: "kept" }, {});
+        await ctx.collections.createEntry(
+          SLUG,
+          { title: "kept" },
+          { as: "system" }
+        );
         // A service's own transaction nests as a savepoint; this one fails
         // after the entry inside it was written, so the entry and its effects
         // go with it.
         await ctx.collections
           .withTransaction(async () => {
-            await ctx.collections.createEntry(SLUG, { title: "undone" }, {});
+            await ctx.collections.createEntry(
+              SLUG,
+              { title: "undone" },
+              { as: "system" }
+            );
             await adapterOf(current!).afterCommit(() => {
               seen.log.push("callback:undone");
             });
@@ -311,7 +319,11 @@ describe.each(MATRIX)(
     it("announces as the service returns outside any transaction", async () => {
       const { ctx, seen } = await boot(dialect);
 
-      await ctx.collections.createEntry(SLUG, { title: "alone" }, {});
+      await ctx.collections.createEntry(
+        SLUG,
+        { title: "alone" },
+        { as: "system" }
+      );
       const afterCreate = [...seen.log];
       await ctx.settings.set({ port: 8443 });
 
@@ -380,7 +392,7 @@ describe.each(MATRIX)(
               tx,
               SLUG,
               { title: "in-tx" },
-              {}
+              { as: "system" }
             )
           );
           throw new Error("later step failed");
@@ -395,7 +407,7 @@ describe.each(MATRIX)(
             tx,
             SLUG,
             { title: "in-tx" },
-            {}
+            { as: "system" }
           )
         )
       );
@@ -408,7 +420,7 @@ describe.each(MATRIX)(
       const created = (await ctx.collections.createEntry(
         SLUG,
         { title: "before" },
-        {}
+        { as: "system" }
       )) as unknown as { item: { id: string } };
       const id = created.item.id;
       await current!.events.settle();
@@ -419,9 +431,9 @@ describe.each(MATRIX)(
           SLUG,
           id,
           { title: "after", _overwrite: true },
-          {}
+          { as: "system" }
         );
-        await ctx.collections.deleteEntry(SLUG, id, {});
+        await ctx.collections.deleteEntry(SLUG, id, { as: "system" });
       };
 
       await expect(
@@ -435,9 +447,9 @@ describe.each(MATRIX)(
       expect(seen.log).toEqual([]);
       expect(seen.revalidated).toEqual([]);
       // The control: the entry is still there as it was, so silence is correct.
-      expect((await ctx.collections.findEntryById(SLUG, id, {})).title).toBe(
-        "before"
-      );
+      expect(
+        (await ctx.collections.findEntryById(SLUG, id, { as: "system" })).title
+      ).toBe("before");
 
       await transactionOf(ctx.db)(updateThenDelete);
       await current!.events.settle();
@@ -469,12 +481,20 @@ if (getConfiguredTestDialects().includes("mysql")) {
         const { ctx, seen } = await boot("mysql");
 
         const outcome = await transactionOf(ctx.db)(async () => {
-          await ctx.collections.createEntry(SLUG, { title: "kept" }, {});
+          await ctx.collections.createEntry(
+            SLUG,
+            { title: "kept" },
+            { as: "system" }
+          );
           // MySQL joins the service's transaction flat: no savepoint can undo
           // its part alone, so its failure fails the plugin's transaction.
           await ctx.collections
             .withTransaction(async () => {
-              await ctx.collections.createEntry(SLUG, { title: "undone" }, {});
+              await ctx.collections.createEntry(
+                SLUG,
+                { title: "undone" },
+                { as: "system" }
+              );
               throw new Error("the joined call failed");
             })
             .catch(() => undefined);

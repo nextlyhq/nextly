@@ -111,15 +111,19 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
   it("announces a write that opens its own transaction before its after-hooks", async () => {
     const { collections, log } = await boot(dialect);
 
-    const created = await collections.createEntry(SLUG, { title: "a" }, {});
+    const created = await collections.createEntry(
+      SLUG,
+      { title: "a" },
+      { as: "system" }
+    );
     const id = String((created as unknown as { item: { id: string } }).item.id);
     await collections.updateEntry(
       SLUG,
       id,
       { title: "b", _overwrite: true },
-      {}
+      { as: "system" }
     );
-    await collections.deleteEntry(SLUG, id, {});
+    await collections.deleteEntry(SLUG, id, { as: "system" });
     await current!.events.settle();
 
     expect(log).toEqual([
@@ -142,7 +146,7 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
         tx,
         SLUG,
         { title: "a" },
-        {}
+        { as: "system" }
       );
       id = String(created.id);
       await collections.updateEntryInTransaction(
@@ -150,7 +154,7 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
         SLUG,
         id,
         { title: "b", _overwrite: true },
-        {}
+        { as: "system" }
       );
       inside = [...log];
     });
@@ -169,7 +173,7 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
 
     log.length = 0;
     await collections.withTransaction(tx =>
-      collections.deleteEntryInTransaction(tx, SLUG, id, {})
+      collections.deleteEntryInTransaction(tx, SLUG, id, { as: "system" })
     );
     await current!.events.settle();
 
@@ -178,7 +182,11 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
 
   it("announces nothing for writes a caller's transaction rolls back", async () => {
     const { collections, log } = await boot(dialect);
-    const kept = await collections.createEntry(SLUG, { title: "kept" }, {});
+    const kept = await collections.createEntry(
+      SLUG,
+      { title: "kept" },
+      { as: "system" }
+    );
     const keptId = String(
       (kept as unknown as { item: { id: string } }).item.id
     );
@@ -191,16 +199,18 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
           tx,
           SLUG,
           { title: "undone" },
-          {}
+          { as: "system" }
         );
         await collections.updateEntryInTransaction(
           tx,
           SLUG,
           keptId,
           { title: "changed", _overwrite: true },
-          {}
+          { as: "system" }
         );
-        await collections.deleteEntryInTransaction(tx, SLUG, keptId, {});
+        await collections.deleteEntryInTransaction(tx, SLUG, keptId, {
+          as: "system",
+        });
         throw new Error("later step failed");
       })
     ).rejects.toThrow("later step failed");
@@ -277,7 +287,7 @@ describe.each(SAVEPOINT_DIALECTS)(
           tx,
           SLUG,
           { title: "kept" },
-          {}
+          { as: "system" }
         );
         keptId = String(kept.id);
         // A nested transaction is a savepoint here; this one fails after its
@@ -288,7 +298,7 @@ describe.each(SAVEPOINT_DIALECTS)(
               inner,
               SLUG,
               { title: "undone" },
-              {}
+              { as: "system" }
             );
             throw new Error("savepoint failed");
           })

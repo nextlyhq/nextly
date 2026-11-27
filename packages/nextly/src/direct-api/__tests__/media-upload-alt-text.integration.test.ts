@@ -40,7 +40,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
       });
-      nextly = new Nextly();
+      nextly = new Nextly({ overrideAccess: true });
     });
 
     afterAll(async () => {

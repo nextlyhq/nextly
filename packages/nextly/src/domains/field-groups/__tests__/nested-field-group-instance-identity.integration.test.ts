@@ -92,7 +92,7 @@ describe.each(getConfiguredTestDialects())(
         ],
       } as never);
       await grantPublic(t, ["update-idpages"]);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const writer = (
         await trusted.users.create({
           email: "id-writer@example.com",

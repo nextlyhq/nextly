@@ -699,7 +699,11 @@ describe.each(getConfiguredTestDialects())(
 
       const written = await atProductionStart(config, nextly =>
         nextly
-          .create({ collection: "mpr-french", data: { title: "Bonjour" } })
+          .create({
+            overrideAccess: true,
+            collection: "mpr-french",
+            data: { title: "Bonjour" },
+          })
           .then(
             () => "written",
             (error: unknown) =>

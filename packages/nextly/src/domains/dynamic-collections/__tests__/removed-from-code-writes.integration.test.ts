@@ -1165,17 +1165,20 @@ async function seedEntry(collection: string): Promise<{
 }> {
   const nextly = t().nextly;
   const created = (await nextly.create({
+    overrideAccess: true,
     collection: collection as never,
     data: { title: "Shared", headline: "First", status: "published" } as never,
   })) as unknown as { item: { id: string } };
   const entryId = String(created.item.id);
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     locale: "de",
     data: { headline: "Erste", status: "published", _overwrite: true } as never,
   });
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     data: {
@@ -1185,6 +1188,7 @@ async function seedEntry(collection: string): Promise<{
     } as never,
   });
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     // In a named language and naming no status, so the published document
@@ -1213,6 +1217,7 @@ async function seedSingle(single: string): Promise<{
 }> {
   const nextly = t().nextly;
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     data: {
       title: "Shared",
@@ -1222,11 +1227,13 @@ async function seedSingle(single: string): Promise<{
     } as never,
   });
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     locale: "de",
     data: { headline: "Erste", status: "published", _overwrite: true } as never,
   });
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     data: {
       headline: "Second",
@@ -1235,6 +1242,7 @@ async function seedSingle(single: string): Promise<{
     } as never,
   });
   const updated = (await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     locale: "en",
     data: {

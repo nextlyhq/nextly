@@ -538,7 +538,8 @@ describe.each(getConfiguredTestDialects())(
           config: sanitizeConfig(config as never) as never,
         });
         await startSettled();
-        if (read !== undefined) await nextly.find({ collection: read });
+        if (read !== undefined)
+          await nextly.find({ overrideAccess: true, collection: read });
         return { calls: [...recorder.calls], warnings, logged };
       } catch (refusal) {
         return { calls: [...recorder.calls], warnings, logged, refusal };
