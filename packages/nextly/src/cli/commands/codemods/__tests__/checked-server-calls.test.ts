@@ -235,6 +235,9 @@ describe("a plugin service call that relied on the trusted default", () => {
       expect(output).toBe(source);
       expect(unrewritable).toHaveLength(1);
     }
+    // One that already names its `as` needs nothing.
+    const said = `await deps.collections.updateEntry(slug, id, data, { as: "system" });`;
+    expect(run(said)).toMatchObject({ output: said, unrewritable: [] });
     // A name any API could have is not even listed.
     for (const source of [
       `await deps.collections.count(slug, where);`,

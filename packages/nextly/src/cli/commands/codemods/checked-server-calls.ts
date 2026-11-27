@@ -521,7 +521,7 @@ function serviceReached(
   owner: unknown,
   method: string,
   services: ReadonlyMap<string, string>
-): { at: number } | { list: string } | undefined {
+): { at: number } | { list: string; at?: number } | undefined {
   const isIdentifier = isNode(owner) && owner.type === "Identifier";
   const local = isIdentifier ? services.get(owner.name as string) : undefined;
   const parent =
@@ -544,6 +544,7 @@ function serviceReached(
   return nameOf(owner) === "collections" && COLLECTION_OWN_METHODS.has(method)
     ? {
         list: 'it looks like the collection service handed on; if it is, add `as: "system"` where the plugin acts for itself',
+        at: COLLECTION_OPTIONS_AT[method as keyof typeof COLLECTION_OPTIONS_AT],
       }
     : undefined;
 }
@@ -594,7 +595,16 @@ function decide(
   // (`const { media } = ctx.services`), and calls to list instead.
   const service = serviceReached(owner, method, bound.services);
   if (!service) return undefined;
-  if ("list" in service) return { kind: "list", reason: service.list };
+  if ("list" in service) {
+    // Options that already say who the call is made as need nothing.
+    const named =
+      service.at === undefined
+        ? undefined
+        : objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[service.at]);
+    const keys = named ? keysOf(named).keys : undefined;
+    if (keys?.has("as") || keys?.has("principal")) return { kind: "leave" };
+    return { kind: "list", reason: service.list };
+  }
   return serviceDecision(source, call, service.at);
 }
 
