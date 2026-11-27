@@ -110,7 +110,9 @@ the signed-in browser through the admin's own endpoints, so the server makes
 every copy it makes for any upload: 48 images, drawn in the browser from a
 fixed seed, so every run uploads the same pixels. The 12 uploaded first go
 in a folder; the library's root lists all 48, newest first, so it is more
-than one page and its first screen is the 36 others'. The server is then
+than one page and its first screen is the 36 others'. The newest page's worth (24)
+is uploaded more than a second after the rest, so that page holds the same
+images on every run, whatever order the uploads before it finished in. The server is then
 restarted, as a deploy restarts it: a production server serves the files
 `public/` held when it started as they are, and those uploaded since through
 Nextly's own route, with other cache headers. A library's pictures are mostly

@@ -86,6 +86,65 @@
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 22,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 3,
+        "rounds": 1,
+        "statements": 17,
+        "kinds": {
+          "GET /admin/api/media/folders/:id/contents": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 12,
+          "bytes": 584414
+        }
+      },
+      "mediaList": {
+        "requests": 7,
+        "rounds": 3,
+        "statements": 28,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1,
+          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
       }
     }
   },
@@ -175,6 +234,65 @@
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 20,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 3,
+        "rounds": 1,
+        "statements": 15,
+        "kinds": {
+          "GET /admin/api/media/folders/:id/contents": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 12,
+          "bytes": 584414
+        }
+      },
+      "mediaList": {
+        "requests": 7,
+        "rounds": 3,
+        "statements": 26,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1,
+          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
       }
     }
   },
@@ -264,6 +382,65 @@
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 20,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 3,
+        "rounds": 1,
+        "statements": 15,
+        "kinds": {
+          "GET /admin/api/media/folders/:id/contents": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 12,
+          "bytes": 584414
+        }
+      },
+      "mediaList": {
+        "requests": 7,
+        "rounds": 3,
+        "statements": 26,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/schema/journal": 1,
+          "GET /admin/api/media": 1,
+          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "requests": 25,
+          "bytes": 1150234,
+          "reloadRequests": 25,
+          "revisitRequests": 0
+        }
       }
     }
   },

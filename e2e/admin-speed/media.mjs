@@ -21,6 +21,8 @@ export const FOLDER_NAME = "Speed check folder";
 /** What each image's file name starts with: in the root, or in the folder. */
 export const ROOT_PREFIX = "speed-root-";
 export const FOLDER_PREFIX = "speed-folder-";
+/** How many items the library lists on a page. */
+export const LIBRARY_PAGE = 24;
 
 /** Where the playground's local storage writes uploads. */
 const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
@@ -33,10 +35,23 @@ const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
  * The images are drawn in the browser from a fixed seed, so every run uploads
  * the same pixels: photographs' worth of detail (a JPEG of each four, a PNG of
  * each fifth), wide, tall and square, 800 to 2400 px on the long edge.
+ *
+ * The last page's worth (`LIBRARY_PAGE`) is uploaded more than a second after
+ * the rest, so the library's first page is always the same images, whatever
+ * order the uploads before it finished in: stored times may keep whole
+ * seconds only, and items saved within one second are listed in no fixed
+ * order.
  */
 export function uploadMediaFixture(page, { root, inFolder }) {
   return page.evaluate(
-    async ({ root, inFolder, folderName, rootPrefix, folderPrefix }) => {
+    async ({
+      root,
+      inFolder,
+      folderName,
+      rootPrefix,
+      folderPrefix,
+      newest,
+    }) => {
       // A small seeded generator: the same numbers for the same seed.
       const random = seed => () => {
         seed = (seed + 0x6d2b79f5) | 0;
@@ -113,7 +128,7 @@ export function uploadMediaFixture(page, { root, inFolder }) {
         })),
       ];
       // Three at a time, as the library's upload tray sends them.
-      const queue = [...jobs];
+      let queue = [];
       const upload = async () => {
         for (let job = queue.shift(); job; job = queue.shift()) {
           const { blob, ext } = await draw(job.index);
@@ -128,7 +143,14 @@ export function uploadMediaFixture(page, { root, inFolder }) {
             throw new Error(`uploading ${job.name} answered ${answer.status}`);
         }
       };
-      await Promise.all([upload(), upload(), upload()]);
+      const send = async batch => {
+        queue = [...batch];
+        await Promise.all([upload(), upload(), upload()]);
+      };
+      const firstPage = Math.max(0, jobs.length - newest);
+      await send(jobs.slice(0, firstPage));
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await send(jobs.slice(firstPage));
       return { folderId, uploaded: jobs.length };
     },
     {
@@ -137,6 +159,7 @@ export function uploadMediaFixture(page, { root, inFolder }) {
       folderName: FOLDER_NAME,
       rootPrefix: ROOT_PREFIX,
       folderPrefix: FOLDER_PREFIX,
+      newest: LIBRARY_PAGE,
     }
   );
 }
