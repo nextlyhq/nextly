@@ -302,7 +302,7 @@ const t = await createTestNextly({
 await t.destroy();
 ```
 
-`createTestNextly` boots a real Nextly on in-memory SQLite and runs your full lifecycle.
+`createTestNextly` boots a real Nextly on in-memory SQLite and runs your full lifecycle. `t.nextly` is your test's own trusted handle, while your plugin's code is checked as on a real site, so a call that relied on trust it never asked for fails in your tests too; for the checked view, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 
 To check your plugin against a real database, pass `dialect`. Each boot gets its own database, created and dropped by `destroy()`, so runs never contaminate each other:
 

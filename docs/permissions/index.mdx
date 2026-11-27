@@ -620,27 +620,27 @@ them, as
 [custom CSS](/docs/page-builder/custom-css#who-may-change-page-and-block-css) explain. Page
 code is printed into the published page, so it must never hold a secret.
 
-## The Direct API bypasses these rules by default
+## The Direct API applies these rules by default
 
-The Direct API is trusted server code, so `overrideAccess` defaults to `true` and collection,
-Single and field rules are **skipped**. This is deliberate — server code fetching content for a
-page should not be filtered as though it were an anonymous visitor — but it means a query
-written on behalf of a request does not enforce anything unless you say so:
+The Direct API checks collection, Single and field rules unless a call asks for trust. A call
+names who it is for with `user`; one that names nobody is judged as a signed-out visitor, as a
+REST request with no session is. So a query written on behalf of a request enforces the rules
+for that request's caller:
 
 ```ts
 const posts = await nextly.find({
   collection: "posts",
-  // Both are needed to judge the request's own caller.
-  overrideAccess: false,
   user: requestUser,
 });
 ```
 
+Server code that must skip the rules, such as a seed script or a background job, asks with
+`overrideAccess: true`.
+
 <Callout type="warn">
-  **Leaving `overrideAccess` at its default is the case that leaks.** Reading on
-  behalf of a visitor without setting `overrideAccess: false` returns rows that
-  visitor was not allowed to see. This is the easiest way to expose data with
-  Nextly.
+  **`overrideAccess: true` on a request's behalf is the case that leaks.** A
+  trusted read made for a visitor returns rows that visitor was not allowed to
+  see. Ask for trust only in code that serves no particular caller.
 </Callout>
 
 Passing a `user` lets a rule decide by who is asking, never by which document. Collection and
@@ -652,13 +652,12 @@ entries](#only-their-own-entries) and [Limits](#limits)).
 Forgetting the `user` is a different and much less dangerous mistake. The caller then has no
 session and holds no permissions, so a rule that checks them refuses the request rather than
 answering loosely: you get an authorization error, not somebody else's rows. If a query that
-should return data returns "authentication required", a missing `user` alongside
-`overrideAccess: false` is the first thing to check. Where no rule names the operation, a read
+should return data returns "authentication required", a missing `user` is the first thing to
+check. Where no rule names the operation, a read
 keeps the public default, but a create, update or delete is refused; only a rule that answers
 `true` lets such a write through.
 
-Field-level rules behave differently: they run whenever `overrideAccess` is `false`, user or
-not, because "which fields may this writer set" has a sensible answer for nobody. Internal
+Field-level rules behave differently: they run on every checked call, user or not, because "which fields may this writer set" has a sensible answer for nobody. Internal
 code that genuinely needs to write a protected field says so with `overrideAccess: true`.
 
 ## Limits

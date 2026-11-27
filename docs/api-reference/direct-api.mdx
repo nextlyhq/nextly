@@ -55,17 +55,27 @@ The generator writes a `nextly-types.ts` (or whatever path you set in `typescrip
 
 ## Access control
 
-By default, Direct API calls run with `overrideAccess: true` — access control is bypassed because the Direct API runs in trusted server code. If you want collection access rules and field-level rules to apply (for example when forwarding a user request through a server action), pass `overrideAccess: false` with the `user` to judge:
+Direct API calls are checked by default: collection access rules and field-level rules apply unless the call asks for trust. Name the `user` to judge (for example when forwarding a user request through a server action):
 
 ```typescript
 const visiblePosts = await nextly.find({
   collection: "posts",
-  overrideAccess: false,
   user: { id: "user-123", role: "editor" },
 });
 ```
 
-Without a `user`, the call is judged as a signed-out visitor: it can read where no rule names the read, and a create, update or delete needs a rule that allows it.
+Without a `user`, the call is judged as a signed-out visitor, as a REST request with no session is: it can read where no rule names the read, and a create, update or delete needs a rule that allows it.
+
+Server code that must skip the rules, such as a seed script, a background job, or a read of settings visitors may not see, asks for trust with `overrideAccess: true`:
+
+```typescript
+const allPosts = await nextly.find({
+  collection: "posts",
+  overrideAccess: true,
+});
+```
+
+Earlier releases trusted every call that did not say `overrideAccess: false`. To spell out the trust existing code relied on, run `npx nextly codemods run checked-server-calls` (experimental); see [Upgrading → Server calls are checked by default](/docs/guides/upgrading#server-calls-are-checked-by-default).
 
 A collection's `read` rule may also answer with a filter, which limits a list and its count to the entries it matches (experimental; see [A read rule that answers with a filter](/docs/permissions#a-read-rule-that-answers-with-a-filter-experimental)).
 
@@ -126,7 +136,7 @@ result.meta.hasPrev; // boolean
 | `status`           | `"published" \| "draft" \| "all"`            | —           | Lifecycle scope on a collection with the status lifecycle. An untrusted read (`overrideAccess: false`) that states none sees public states only. |
 | `richTextFormat`   | `"json" \| "html" \| "both"`                 | `"json"`    | Output format for rich text fields.                                                                                                              |
 | `richTextStyles`   | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                                           |
-| `overrideAccess`   | `boolean`                                    | `true`      | Bypass access control.                                                                                                                           |
+| `overrideAccess`   | `boolean`                                    | `false`     | Bypass access control.                                                                                                                           |
 | `showHiddenFields` | `boolean`                                    | `true`      | `false` leaves `admin.hidden` fields out and refuses filters and sorts on them (see [Hidden fields](#hidden-fields)).                            |
 | `user`             | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.                                    |
 | `context`          | `Record<string, unknown>`                    | —           | Custom data forwarded to hooks via `req.context`.                                                                                                |
@@ -170,7 +180,7 @@ if (post) {
 | `richTextFormat` | `"json" \| "html" \| "both"`                 | `"json"`    | Output format for rich text fields.                                                                                                                                       |
 | `richTextStyles` | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                                                                    |
 | `disableErrors`  | `boolean`                                    | `false`     | Return `null` instead of throwing.                                                                                                                                        |
-| `overrideAccess` | `boolean`                                    | `true`      | Bypass access control.                                                                                                                                                    |
+| `overrideAccess` | `boolean`                                    | `false`     | Bypass access control.                                                                                                                                                    |
 | `user`           | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.                                                             |
 
 **Returns:** `T | null`.
@@ -200,7 +210,7 @@ created.item.id;
 | `data`                     | `Record<string, unknown>` | required | Document data.                                                                                                |
 | `draft`                    | `boolean`                 | `false`  | Save as draft.                                                                                                |
 | `disableVerificationEmail` | `boolean`                 | `false`  | Skip the verification email when creating users.                                                              |
-| `overrideAccess`           | `boolean`                 | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess`           | `boolean`                 | `false`  | Bypass access control.                                                                                        |
 | `user`                     | `{ id, role? }`           | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 | `context`                  | `Record<string, unknown>` | —        | Forwarded to hooks.                                                                                           |
 
@@ -243,7 +253,7 @@ is refused with `VERSION_REQUIRED` (428). See [Versions and conflicts](#versions
 | `where`          | `WhereFilter`             | —        | Where clause for the by-query path.                                                                           |
 | `data`           | `Record<string, unknown>` | required | Update payload.                                                                                               |
 | `draft`          | `boolean`                 | `false`  | Autosave as draft.                                                                                            |
-| `overrideAccess` | `boolean`                 | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess` | `boolean`                 | `false`  | Bypass access control.                                                                                        |
 | `user`           | `{ id, role? }`           | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 
 **Returns:** `MutationResult<T>` (`{ message, item }`). Throws `NextlyError` (`NOT_FOUND`) when the where clause matches nothing.
@@ -295,7 +305,7 @@ await nextly.rewriteField({
 | `expectedVersion` | `string`                                 | required | The `_rev` you read. A later save refuses the rewrite with `STALE_VERSION`, changing nothing.       |
 | `set`             | `{ value }` or `{ from(current, copy) }` | required | The new value, or a function called once per copy with that copy's stored value.                    |
 | `reason`          | `string`                                 | required | Why, kept in the entry's history. At most 4,000 characters.                                         |
-| `overrideAccess`  | `boolean`                                | `true`   | Bypass access control. With `false`, `user` needs permission to update the entry and to publish it. |
+| `overrideAccess`  | `boolean`                                | `false`  | Bypass access control. With `false`, `user` needs permission to update the entry and to publish it. |
 | `user`            | `{ id, role? }`                          | —        | Whose access is judged when `overrideAccess: false`.                                                |
 
 **Returns:** `MutationResult<{ version, copies }>`. Runs no save hooks; the live change records the
@@ -335,7 +345,7 @@ if ("ids" in archived) {
 | `collection`     | `string`        | required | Collection slug.                                                                                              |
 | `id`             | `string`        | —        | Document ID. Either `id` or `where` is required.                                                              |
 | `where`          | `WhereFilter`   | —        | Where clause for the bulk-by-query path.                                                                      |
-| `overrideAccess` | `boolean`       | `true`   | Bypass access control.                                                                                        |
+| `overrideAccess` | `boolean`       | `false`  | Bypass access control.                                                                                        |
 | `user`           | `{ id, role? }` | —        | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor. |
 
 **Returns:** `MutationResult<{ id: string }> | DeleteResult`.
@@ -503,7 +513,7 @@ console.log(settings.siteName);
 | `populate`        | `Record<string, boolean \| PopulateOptions>` | —           | Per-field population control.                                                                                            |
 | `richTextFormat`  | `"json" \| "html" \| "both"`                 | `"json"`    | Rich text output format.                                                                                                 |
 | `richTextStyles`  | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                   |
-| `overrideAccess`  | `boolean`                                    | `true`      | Bypass access control.                                                                                                   |
+| `overrideAccess`  | `boolean`                                    | `false`     | Bypass access control.                                                                                                   |
 | `user`            | `{ id, role? }`                              | —           | Whose access is judged when `overrideAccess: false`. Without one, the call is judged as a signed-out visitor.            |
 | `createIfMissing` | `boolean`                                    | `true`      | Whether a read of a single that has never been saved creates its default document. Pass `false` to read without writing. |
 

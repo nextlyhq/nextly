@@ -66,7 +66,7 @@ A document is checked when it is added, the same way over REST and from the Dire
 must exist, and the person adding it must be allowed to read it. Its collection or Single
 must have drafts, since a release moves documents between draft and published. A Single is
 recorded by its own stored row, whatever id the caller passed. A trusted Direct API call
-(`overrideAccess`, the default) skips only the read permission. The document still has to
+(`overrideAccess: true`) skips only the read permission. The document still has to
 exist and have drafts.
 
 ### How many documents a release holds
@@ -917,7 +917,7 @@ live itself.
   never answer for each other.
 - What you may see of a document's links is judged on the document they were read from, at the
   same reading.
-- A trusted Direct API call (`overrideAccess`, the default) may read everything, so it is told
+- A trusted Direct API call (`overrideAccess: true`) may read everything, so it is told
   about every link.
 
 #### Offering the links when a document is added

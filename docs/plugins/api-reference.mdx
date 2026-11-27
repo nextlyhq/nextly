@@ -395,6 +395,8 @@ createTestNextly(opts: {
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
 ```
 
+`nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
+
 ## Custom field types (`contributes.fieldTypes`)
 
 A plugin can add a field type. It persists as one of the existing storage
