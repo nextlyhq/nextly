@@ -12,6 +12,7 @@ import {
   getReleaseManifest,
   readFirstPublishAcknowledgements,
 } from "./lib.mjs";
+import { pluginCatalogueDifferences } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
 
 async function main() {
@@ -81,6 +82,22 @@ async function main() {
     for (const { path, version } of staleSkills) {
       console.error(`  ${path}: ${version ?? "no metadata.nextly-version"}`);
     }
+  }
+
+  // `nextly` ships the catalogue of its own plugins, and the CLI and the admin
+  // trust it to describe them. A catalogue that differs from the plugins'
+  // package.json files (a hand edit, or a declaration changed without a
+  // rebuild) would ship a description of plugins this release does not have.
+  const catalogueDifferences = pluginCatalogueDifferences();
+  if (catalogueDifferences.length > 0) {
+    blocked = true;
+    console.error("\nBlocked: the plugin catalogue does not match its packages");
+    for (const difference of catalogueDifferences) {
+      console.error(`  ${difference}`);
+    }
+    console.error(
+      "\n  Run `pnpm plugins:catalogue write` and commit the catalogue."
+    );
   }
 
   // Blocking here is deliberate and cannot be waived from CI. npm requires a

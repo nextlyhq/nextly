@@ -102,6 +102,7 @@
     "changeset": "changeset",
     "release:version": "changeset version && node scripts/release/skills-version.mjs stamp && node scripts/release/skills-version.mjs check && pnpm install --no-frozen-lockfile",
     "release:preflight": "node scripts/release/preflight.mjs",
+    "plugins:catalogue": "node scripts/build-plugin-catalogue.mjs",
     "release:verify": "node scripts/release/verify.mjs",
     "release:check-finalized": "node scripts/release/check-finalized.mjs",
     "release:manifest": "node scripts/release/manifest.mjs",

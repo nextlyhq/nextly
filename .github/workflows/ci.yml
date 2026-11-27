@@ -716,6 +716,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/release/check-lockstep.mjs
 
+      # The catalogue of Nextly's own plugins, which `nextly` ships, against
+      # the package.json files it is made from: the test the release's
+      # preflight applies. A hand edit, or a plugin's declaration changed
+      # without `pnpm plugins:catalogue write`, fails here. Reads manifests
+      # only, in milliseconds.
+      - name: Plugin catalogue matches its packages
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/build-plugin-catalogue.mjs check
+
       # The dev-tooling scripts, which no other lint reaches. The main
       # configuration ignores `scripts/` because type-aware linting cannot
       # resolve files outside a tsconfig project. That ignore takes the UNTYPED
