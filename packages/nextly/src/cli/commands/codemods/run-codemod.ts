@@ -15,19 +15,19 @@ import { extname, join, relative, resolve } from "node:path";
 
 import type { Command } from "commander";
 
-import { NextlyError } from "../../../errors/nextly-error";
-import { exitWithError } from "../../errors";
 import { createContext } from "../../context";
+import { exitWithError } from "../../errors";
+import type { CodemodName } from "../codemods.command";
 
 import {
   rewriteCheckedServerCalls,
   type CallSite,
 } from "./checked-server-calls";
 
-/** The codemods this command runs, by name. */
-const CODEMODS = {
+/** The codemods this command runs, by the names it accepts. */
+const CODEMODS: Record<CodemodName, typeof rewriteCheckedServerCalls> = {
   "checked-server-calls": rewriteCheckedServerCalls,
-} as const;
+};
 
 /** The source files a codemod reads. */
 const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -95,7 +95,8 @@ function where(file: string, site: CallSite): string {
 }
 
 export async function runCodemodAction(
-  name: string,
+  // Commander has refused any name not in `CODEMOD_NAMES` before this runs.
+  name: CodemodName,
   paths: string[],
   options: CodemodOptions,
   cmd: Command
@@ -103,15 +104,7 @@ export async function runCodemodAction(
   const globalOpts = cmd.optsWithGlobals<{ cwd?: string }>();
   const { logger } = createContext(globalOpts);
   try {
-    const codemod = (
-      CODEMODS as Record<string, typeof rewriteCheckedServerCalls>
-    )[name];
-    if (!codemod) {
-      throw NextlyError.invalidInput({
-        message: `There is no codemod named "${name}". Codemods: ${Object.keys(CODEMODS).join(", ")}.`,
-        logContext: { reason: "codemod-unknown", name },
-      });
-    }
+    const codemod = CODEMODS[name];
     const root = resolve(globalOpts.cwd ?? process.cwd());
     const { parse } = await import("@babel/parser");
     const files = (

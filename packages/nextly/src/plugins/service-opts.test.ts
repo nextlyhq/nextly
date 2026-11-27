@@ -36,8 +36,13 @@ const deps = { listRoleSlugs: async (userId: string) => ROLES[userId] ?? [] };
 const resolveServiceOpts = (opts: ServiceOpts) => resolve(opts, deps);
 
 describe("resolveServiceOpts", () => {
-  it("defaults to system when no as and no user", async () => {
-    expect(await resolveServiceOpts({})).toEqual({ overrideAccess: true });
+  it("checks a call that asks for nothing, as a visitor when it names nobody", async () => {
+    // Trust is asked for in so many words; a call that names no caller and
+    // no `as` is judged as `as: "public"` is.
+    const resolved = await resolveServiceOpts({});
+    expect(resolved.overrideAccess).toBe(false);
+    expect(resolved).not.toHaveProperty("user");
+    expect(resolved).toEqual(await resolveServiceOpts({ as: "public" }));
   });
 
   it("as:'system' → overrideAccess, no user", async () => {
@@ -155,10 +160,9 @@ describe("resolveServiceOpts", () => {
     ).toEqual({ overrideAccess: false });
   });
 
-  it("as:'public' is the ONLY mode that enforces without a user", async () => {
-    // The control that makes the two above mean something. If any other
-    // spelling also enforced, a route could reach the right behaviour by
-    // accident and this mode would not need to exist.
+  it("as:'system' is the ONLY mode that skips the rules without a user", async () => {
+    // The control that makes the two above mean something: trust is reached
+    // by asking for it, and by no other spelling, the empty one included.
     const spellings = [
       {},
       { as: "system" as const },
@@ -167,11 +171,11 @@ describe("resolveServiceOpts", () => {
     const resolved = await Promise.all(
       spellings.map(opts => resolveServiceOpts(opts))
     );
-    const enforcingWithoutUser = spellings.filter(
-      (_, index) => resolved[index].overrideAccess === false
+    const trustedWithoutUser = spellings.filter(
+      (_, index) => resolved[index].overrideAccess === true
     );
 
-    expect(enforcingWithoutUser).toEqual([{ as: "public" }]);
+    expect(trustedWithoutUser).toEqual([{ as: "system" }]);
   });
 
   it("refuses the operation when the caller's roles could not be read", async () => {

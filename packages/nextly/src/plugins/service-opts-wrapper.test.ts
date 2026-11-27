@@ -31,7 +31,7 @@ function mockCollections() {
 const SYSTEM_CTX = { user: undefined, overrideAccess: true };
 
 describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
-  it("no opts → system context (overrideAccess:true)", async () => {
+  it("no opts → checked as a visitor (overrideAccess:false, no user)", async () => {
     const m = mockCollections();
     await wrapCollectionsForPlugin(m as never).createEntry("vault", {
       title: "a",
@@ -39,8 +39,9 @@ describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
     expect(m.createEntry).toHaveBeenCalledWith(
       "vault",
       { title: "a" },
-      SYSTEM_CTX
+      expect.objectContaining({ overrideAccess: false })
     );
+    expect(m.createEntry.mock.calls[0][2]).not.toHaveProperty("user");
   });
 
   it("as:'system' → overrideAccess:true", async () => {
@@ -862,9 +863,11 @@ describe("listEntriesInTransaction", () => {
     const facade = wrapCollectionsForPlugin(m as never);
 
     const inside = await facade.withTransaction(tx =>
-      facade.listEntriesInTransaction(tx, "events", options)
+      facade.listEntriesInTransaction(tx, "events", options, { as: "system" })
     );
-    const pooled = await facade.listEntries("events", options);
+    const pooled = await facade.listEntries("events", options, {
+      as: "system",
+    });
 
     expect(inside).toEqual(pooled);
     expect(inside).toEqual(PAGE);
@@ -973,7 +976,7 @@ describe("a plugin's field rewrite", () => {
   it("takes a Single's to the Singles service, naming the plugin from its identity", async () => {
     const { collections, singles, facade } = services();
     await expect(
-      facade.rewriteField({ single: "site", ...rewrite })
+      facade.rewriteField({ single: "site", ...rewrite }, { as: "system" })
     ).resolves.toEqual(done);
     expect(singles.rewriteField).toHaveBeenCalledWith({
       request: { single: "site", ...rewrite },
@@ -987,7 +990,10 @@ describe("a plugin's field rewrite", () => {
 
   it("takes an entry's to the collection service", async () => {
     const { collections, singles, facade } = services();
-    await facade.rewriteField({ collection: "pages", id: "p1", ...rewrite });
+    await facade.rewriteField(
+      { collection: "pages", id: "p1", ...rewrite },
+      { as: "system" }
+    );
     expect(collections.rewriteField).toHaveBeenCalledWith(
       { collection: "pages", id: "p1", ...rewrite },
       SYSTEM_CTX,

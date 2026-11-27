@@ -146,6 +146,7 @@ describe("the flag vocabulary", () => {
 const WRITES = [
   "add",
   "build",
+  "codemods run",
   "db:sync",
   "events abandon",
   "generate:manifest",
@@ -183,6 +184,7 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  "codemods",
   "events",
   "events report",
   "generate:schema",
