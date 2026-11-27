@@ -14,12 +14,12 @@ export const POSTHOG_TOKEN = "phc_Bt3mRoQE9ztCyb6etyvnaGb7hoCYZvhxydaWk9PxGmcX";
 // property shape of any event.
 export const TELEMETRY_SCHEMA_VERSION = 1;
 
-// The consent store's conf "projectName" and "projectSuffix" (conf's own
-// default suffix, stated so the folder can't move with a conf release). Its
-// file is config.json in the folder env-paths names for "nextly-nodejs":
+// The env-paths name and suffix `nextlySettingsFolder()` builds the person's
+// Nextly settings folder from: the folder `conf` picks for projectName
+// "nextly" with its default "nodejs" suffix, where the consent file has always
+// lived. The suffix is stated so the folder can't move with a conf release.
 // ~/.config/nextly-nodejs (Linux), ~/Library/Preferences/nextly-nodejs
-// (macOS), %APPDATA%\nextly-nodejs\Config (Windows). `nextlySettingsFolder()`
-// names the same folder from the same two values.
+// (macOS), %APPDATA%\nextly-nodejs\Config (Windows).
 export const CONF_PROJECT_NAME = "nextly";
 export const CONF_PROJECT_SUFFIX = "nodejs";
 
