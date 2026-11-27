@@ -51,6 +51,7 @@ import { registerRepairColumnsCommand } from "./commands/repair-columns.command"
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTelemetryCommand } from "./commands/telemetry.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
+import { registerCodemodsCommand } from "./commands/codemods.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
@@ -289,6 +290,9 @@ function registerCommands(program: Command): void {
 
   // Plan B — one-shot bookkeeping consolidation.
   registerUpgradeCommand(program);
+
+  // Rewrites a project's own code for a change in Nextly (experimental).
+  registerCodemodsCommand(program);
 
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());

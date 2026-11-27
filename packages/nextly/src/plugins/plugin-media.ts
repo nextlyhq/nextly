@@ -30,6 +30,7 @@ import type { MediaService } from "../services/media/media-service";
 import type { RequestContext } from "../services/shared";
 
 import { methodFacade } from "./service-facade";
+import { MEDIA_OPTIONS_AT } from "./service-options-at";
 import { resolveServiceOpts, type ServiceOpts } from "./service-opts";
 
 /** The media reads a plugin is handed as they are. */
@@ -166,16 +167,18 @@ interface MediaWriteEntry {
  * bytes a storage failure left, so core keeps the record and retries. Named
  * through the service itself, so the method is read where it is used.
  */
-export const MEDIA_WRITES = {
-  upload: { at: 1, actor: true },
-  bulkUpload: { at: 1, actor: true },
-  createFolder: { at: 1, actor: false },
-  update: { at: 2, actor: true },
-  moveToFolder: { at: 2, actor: true },
-  updateFolder: { at: 2, actor: false },
-  delete: { at: 1, actor: true, via: durableDelete },
-  bulkDelete: { at: 1, actor: true },
-  deleteFolder: { at: 2, actor: false },
+// Each write's options position comes from the one table the codemod
+// rewriting plugin calls reads too (`service-options-at`).
+const MEDIA_WRITES = {
+  upload: { at: MEDIA_OPTIONS_AT.upload, actor: true },
+  bulkUpload: { at: MEDIA_OPTIONS_AT.bulkUpload, actor: true },
+  createFolder: { at: MEDIA_OPTIONS_AT.createFolder, actor: false },
+  update: { at: MEDIA_OPTIONS_AT.update, actor: true },
+  moveToFolder: { at: MEDIA_OPTIONS_AT.moveToFolder, actor: true },
+  updateFolder: { at: MEDIA_OPTIONS_AT.updateFolder, actor: false },
+  delete: { at: MEDIA_OPTIONS_AT.delete, actor: true, via: durableDelete },
+  bulkDelete: { at: MEDIA_OPTIONS_AT.bulkDelete, actor: true },
+  deleteFolder: { at: MEDIA_OPTIONS_AT.deleteFolder, actor: false },
 } as const satisfies Record<
   keyof PluginMediaWrites & keyof typeof SYSTEM_WRITE_POLICY.media,
   MediaWriteEntry

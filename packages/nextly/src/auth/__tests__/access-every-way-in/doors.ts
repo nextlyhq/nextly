@@ -724,11 +724,7 @@ function serviceProbe(
         : "service";
   return person
     ? runPersonRoute(`${person}/${slug}/${row.action}`, search, who.headers)
-    : pluginRequest(
-        ["probe", route, slug, row.action],
-        who.headers,
-        search
-      );
+    : pluginRequest(["probe", route, slug, row.action], who.headers, search);
 }
 
 function service(world: World, row: Row, who: CallerHandle) {

@@ -34,8 +34,10 @@
  */
 import type { parse } from "@babel/parser";
 
-import { MEDIA_WRITES } from "../../../plugins/plugin-media";
-import { CONTEXT_INDEX } from "../../../plugins/service-opts";
+import {
+  COLLECTION_OPTIONS_AT,
+  MEDIA_OPTIONS_AT,
+} from "../../../plugins/service-options-at";
 
 /** A node of the parser's syntax tree, read field by field. */
 type SyntaxNode = {
@@ -132,11 +134,11 @@ const NEXTLY_GETTERS: ReadonlySet<string> = new Set([
  * Where each plugin service method takes its options, from the tables the
  * services themselves resolve options by, so the two never disagree.
  */
-const SERVICE_OPTIONS_AT: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  collections: CONTEXT_INDEX,
-  media: Object.fromEntries(
-    Object.entries(MEDIA_WRITES).map(([name, write]) => [name, write.at])
-  ),
+const SERVICE_OPTIONS_AT: Readonly<
+  Record<string, Readonly<Record<string, number>>>
+> = {
+  collections: COLLECTION_OPTIONS_AT,
+  media: MEDIA_OPTIONS_AT,
 };
 
 /** A text change: the range `[start, end)` replaced by `text`. */
@@ -155,7 +157,10 @@ function unwrapped(node: unknown): unknown {
       current.type === "AwaitExpression" ||
       current.type === "ParenthesizedExpression")
   ) {
-    current = current.type === "AwaitExpression" ? current.argument : current.expression;
+    current =
+      current.type === "AwaitExpression"
+        ? current.argument
+        : current.expression;
   }
   return current;
 }
@@ -163,7 +168,10 @@ function unwrapped(node: unknown): unknown {
 /** The name of a non-computed member's property, or undefined. */
 function memberName(node: unknown): string | undefined {
   if (!isNode(node)) return undefined;
-  if (node.type !== "MemberExpression" && node.type !== "OptionalMemberExpression") {
+  if (
+    node.type !== "MemberExpression" &&
+    node.type !== "OptionalMemberExpression"
+  ) {
     return undefined;
   }
   if (node.computed === true) return undefined;
@@ -177,7 +185,10 @@ function memberName(node: unknown): string | undefined {
 function isGetterCall(node: unknown): boolean {
   const call = unwrapped(node);
   if (!isNode(call)) return false;
-  if (call.type !== "CallExpression" && call.type !== "OptionalCallExpression") {
+  if (
+    call.type !== "CallExpression" &&
+    call.type !== "OptionalCallExpression"
+  ) {
     return false;
   }
   const callee = unwrapped(call.callee);
@@ -204,7 +215,10 @@ function boundNames(root: SyntaxNode): Set<string> {
     if (node.type !== "VariableDeclarator") return;
     const id = node.id;
     if (!isNode(id) || id.type !== "Identifier") return;
-    if (isGetterCall(node.init) || memberName(unwrapped(node.init)) === "nextly") {
+    if (
+      isGetterCall(node.init) ||
+      memberName(unwrapped(node.init)) === "nextly"
+    ) {
       names.add(id.name as string);
     }
   });
@@ -254,7 +268,9 @@ function objectLiteral(node: unknown): SyntaxNode | undefined {
   ) {
     current = current.expression;
   }
-  return isNode(current) && current.type === "ObjectExpression" ? current : undefined;
+  return isNode(current) && current.type === "ObjectExpression"
+    ? current
+    : undefined;
 }
 
 /**
@@ -273,7 +289,11 @@ function firstEntry(source: string, object: SyntaxNode, entry: string): Edit {
   const newline = between.lastIndexOf("\n");
   // On a line of its own: the same line break and indentation as the first entry.
   if (newline !== -1) {
-    return { start: first, end: first, text: `${entry},${between.slice(newline)}` };
+    return {
+      start: first,
+      end: first,
+      text: `${entry},${between.slice(newline)}`,
+    };
   }
   return { start: first, end: first, text: `${entry}, ` };
 }
@@ -281,7 +301,9 @@ function firstEntry(source: string, object: SyntaxNode, entry: string): Edit {
 /** The call's callee as written, for the report. */
 function calleeText(source: string, call: SyntaxNode): string {
   const callee = call.callee as SyntaxNode;
-  return source.slice(callee.start as number, callee.end as number).replace(/\s+/g, " ");
+  return source
+    .slice(callee.start as number, callee.end as number)
+    .replace(/\s+/g, " ");
 }
 
 /** What the codemod does with one call's options. */
@@ -296,7 +318,10 @@ function directDecision(source: string, call: SyntaxNode): Decision {
   if (args.length === 0) {
     // `nextly.users.find()`: the options it never passed.
     const end = (call.end as number) - 1;
-    return { kind: "edit", edits: [{ start: end, end, text: "{ overrideAccess: true }" }] };
+    return {
+      kind: "edit",
+      edits: [{ start: end, end, text: "{ overrideAccess: true }" }],
+    };
   }
   const options = args[0];
   if (options.type === "SpreadElement") {
@@ -306,26 +331,39 @@ function directDecision(source: string, call: SyntaxNode): Decision {
   if (object) {
     const { keys } = keysOf(object);
     // Already says, or is made as a plugin's person, which is never trusted.
-    if (keys.has("overrideAccess") || keys.has("principal")) return { kind: "leave" };
-    return { kind: "edit", edits: [firstEntry(source, object, "overrideAccess: true")] };
+    if (keys.has("overrideAccess") || keys.has("principal"))
+      return { kind: "leave" };
+    return {
+      kind: "edit",
+      edits: [firstEntry(source, object, "overrideAccess: true")],
+    };
   }
   // Options held in a variable or built by an expression: spread after the
   // trust, as the old default sat under them. Written around the expression,
   // never over it, so a call inside it can be rewritten too.
-  const simple = options.type === "Identifier" || options.type === "MemberExpression";
+  const simple =
+    options.type === "Identifier" || options.type === "MemberExpression";
   const start = options.start as number;
   const end = options.end as number;
   return {
     kind: "edit",
     edits: [
-      { start, end: start, text: `{ overrideAccess: true, ...${simple ? "" : "("}` },
+      {
+        start,
+        end: start,
+        text: `{ overrideAccess: true, ...${simple ? "" : "("}`,
+      },
       { start: end, end, text: simple ? " }" : ") }" },
     ],
   };
 }
 
 /** A plugin service call: `as: "system"` where it named no caller and no `as`. */
-function serviceDecision(source: string, call: SyntaxNode, at: number): Decision {
+function serviceDecision(
+  source: string,
+  call: SyntaxNode,
+  at: number
+): Decision {
   const args = (call.arguments as SyntaxNode[]) ?? [];
   if (args.some(arg => arg.type === "SpreadElement")) {
     return { kind: "list", reason: "its arguments are spread in" };
@@ -335,8 +373,11 @@ function serviceDecision(source: string, call: SyntaxNode, at: number): Decision
     // any argument between that was left off too.
     const last = args[args.length - 1];
     const fill = Array.from({ length: at - args.length }, () => "undefined");
-    const text = [...fill, '{ as: "system" }'].map(part => `, ${part}`).join("");
-    if (!last) return { kind: "list", reason: "it passes none of its arguments" };
+    const text = [...fill, '{ as: "system" }']
+      .map(part => `, ${part}`)
+      .join("");
+    if (!last)
+      return { kind: "list", reason: "it passes none of its arguments" };
     const end = last.end as number;
     return { kind: "edit", edits: [{ start: end, end, text }] };
   }
@@ -381,7 +422,10 @@ function decide(
 ): Decision | undefined {
   const callee = unwrapped(call.callee);
   if (!isNode(callee)) return undefined;
-  if (callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") {
+  if (
+    callee.type !== "MemberExpression" &&
+    callee.type !== "OptionalMemberExpression"
+  ) {
     return undefined;
   }
   const owner = unwrapped(callee.object);
@@ -390,7 +434,10 @@ function decide(
   // `nextly[operation](...)`: which method runs is decided at run time.
   if (callee.computed === true) {
     if (isNextly(owner, bound)) {
-      return { kind: "list", reason: "the method it calls is chosen at run time" };
+      return {
+        kind: "list",
+        reason: "the method it calls is chosen at run time",
+      };
     }
     return undefined;
   }
@@ -410,15 +457,19 @@ function decide(
     return directDecision(source, call);
   }
   // `ctx.services.collections.createEntry(...)`
-  if (namespace !== undefined && namespace in SERVICE_OPTIONS_AT) {
+  if (namespace !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, namespace)) {
     const services = unwrapped((owner as SyntaxNode).object);
     // `ctx.services`, or `services` taken out of the context.
     const named =
       memberName(services) ??
-      (isNode(services) && services.type === "Identifier" ? services.name : undefined);
+      (isNode(services) && services.type === "Identifier"
+        ? services.name
+        : undefined);
     if (named === "services") {
-      const at = SERVICE_OPTIONS_AT[namespace][method];
-      if (at !== undefined) return serviceDecision(source, call, at);
+      const positions = SERVICE_OPTIONS_AT[namespace];
+      if (Object.hasOwn(positions, method)) {
+        return serviceDecision(source, call, positions[method]);
+      }
     }
   }
   return undefined;
@@ -449,18 +500,28 @@ export function rewriteCheckedServerCalls(
       createParenthesizedExpressions: true,
     }) as unknown as SyntaxNode;
   } catch (error) {
-    return { unreadable: error instanceof Error ? error.message : String(error) };
+    return {
+      unreadable: error instanceof Error ? error.message : String(error),
+    };
   }
   const bound = boundNames(root);
   const edits: Edit[] = [];
   const rewritten: CallSite[] = [];
   const unrewritable: CallSite[] = [];
   walk(root, node => {
-    if (node.type !== "CallExpression" && node.type !== "OptionalCallExpression") return;
+    if (
+      node.type !== "CallExpression" &&
+      node.type !== "OptionalCallExpression"
+    )
+      return;
     const decision = decide(source, node, bound);
     if (!decision || decision.kind === "leave") return;
     const start = node.loc?.start ?? { line: 0, column: 0 };
-    const site = { line: start.line, column: start.column + 1, call: calleeText(source, node) };
+    const site = {
+      line: start.line,
+      column: start.column + 1,
+      call: calleeText(source, node),
+    };
     if (decision.kind === "list") {
       unrewritable.push({ ...site, reason: decision.reason });
       return;

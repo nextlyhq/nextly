@@ -179,9 +179,9 @@ describe("a plugin service call that relied on the trusted default", () => {
     ).toBe(
       `await ctx.services.collections.updateEntry(slug, id, data, { as: "system", context: { quiet: true } });`
     );
-    expect(
-      run(`await services.media.delete(id, undefined);`).output
-    ).toBe(`await services.media.delete(id, { as: "system" });`);
+    expect(run(`await services.media.delete(id, undefined);`).output).toBe(
+      `await services.media.delete(id, { as: "system" });`
+    );
   });
 
   it("leaves a call that names a caller or an as: it was never trusted by default", () => {
@@ -205,8 +205,9 @@ describe("a plugin service call that relied on the trusted default", () => {
       "its options are held in a variable, which may name a user",
     ]);
     expect(
-      run(`ctx.services.collections.createEntry(slug, data, { ...opts });`)
-        .unrewritable.map(site => site.reason)
+      run(
+        `ctx.services.collections.createEntry(slug, data, { ...opts });`
+      ).unrewritable.map(site => site.reason)
     ).toEqual(["its options spread in a value, which may name a user"]);
   });
 

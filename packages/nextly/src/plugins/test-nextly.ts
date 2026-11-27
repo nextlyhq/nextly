@@ -1029,7 +1029,8 @@ async function bootServices(
     // trusted server code: one handle cannot be both.
     get nextly(): Nextly {
       return (
-        nextlyOverride ?? (trustedNextly ??= new Nextly({ overrideAccess: true }))
+        nextlyOverride ??
+        (trustedNextly ??= new Nextly({ overrideAccess: true }))
       );
     },
     set nextly(replacement: Nextly) {

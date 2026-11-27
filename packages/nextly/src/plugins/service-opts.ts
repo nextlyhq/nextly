@@ -53,6 +53,7 @@ import type { PluginSingleRecord } from "./plugin-singles";
 import { assertRunnableAsPrincipal } from "./principals/run-as";
 import type { Principal } from "./principals/types";
 import { methodFacade } from "./service-facade";
+import { COLLECTION_OPTIONS_AT } from "./service-options-at";
 import {
   type PluginTransactionMethod,
   type TransactionScope,
@@ -465,34 +466,9 @@ type AccessMethod =
   | "rewriteField"
   | InTransactionMethod;
 
-export const CONTEXT_INDEX: Record<AccessMethod, number> = {
-  createEntry: 2,
-  // The entry it copies sits between the data and the context. The copy is
-  // read as the caller the context resolves, never as the plugin.
-  createEntryFromSource: 3,
-  listEntries: 2,
-  findEntryById: 2,
-  updateEntry: 3,
-  deleteEntry: 2,
-  // D56 additions — trailing context at arg index 2.
-  count: 2,
-  createMany: 2,
-  // The entries carry their own ids, so the context stays at index 2 as on
-  // `createMany` rather than moving out to make room for one.
-  updateMany: 2,
-  // The request carries the entry, so the context follows it directly. The
-  // plugin making the rewrite is appended after the context by core, from the
-  // plugin's identity (see `translateServiceOpts`), never taken from a call.
-  rewriteField: 1,
-  // The transactional writes run the same access check as the writes above,
-  // so their context is a `ServiceOpts` too. Taken raw, it let a plugin name
-  // `overrideAccess` or hand in a caller carrying whatever roles it liked.
-  // Each sits one place further out, behind the transaction token.
-  createEntryInTransaction: 3,
-  createEntryFromSourceInTransaction: 4,
-  updateEntryInTransaction: 4,
-  deleteEntryInTransaction: 3,
-};
+// Read from the one table of where each method takes its options, which the
+// codemod rewriting plugin calls reads too.
+const CONTEXT_INDEX: Record<AccessMethod, number> = COLLECTION_OPTIONS_AT;
 
 /**
  * The write methods, and the verb each reports.
