@@ -26,6 +26,7 @@ export async function getCategoryBySlug(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "categories",
           where: { slug: { equals: slug } },
           limit: 1,
@@ -59,6 +60,7 @@ export async function getAllCategories(): Promise<Category[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "categories",
           limit: 1000,
           depth: 0,
@@ -79,6 +81,7 @@ export async function getAllCategorySlugs(): Promise<string[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "categories",
           limit: 1000,
           depth: 0,
@@ -113,6 +116,7 @@ export async function getAllCategoriesWithCounts(): Promise<
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const cats = await nextly.find({
+          overrideAccess: true,
           collection: "categories",
           limit: 1000,
           depth: 0,
@@ -124,6 +128,7 @@ export async function getAllCategoriesWithCounts(): Promise<
             // outer fallback runs uncached, instead of caching a wrong zero
             // count until the next category/post write busts the tag.
             const posts = await nextly.find({
+              overrideAccess: true,
               collection: "posts",
               where: {
                 and: [

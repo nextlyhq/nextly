@@ -42,6 +42,7 @@ export async function submitNewsletter(
     // Look up the Newsletter form by slug. Missing form = seed didn't
     // run or the user removed it. Report a clear error.
     const forms = await nextly.find({
+      overrideAccess: true,
       collection: "forms",
       where: { slug: { equals: "newsletter" } },
       limit: 1,
@@ -57,6 +58,7 @@ export async function submitNewsletter(
     const formId = forms.items[0].id as string;
 
     await nextly.create({
+      overrideAccess: true,
       collection: "form-submissions",
       data: {
         form: formId,
