@@ -15,6 +15,7 @@ import { vi } from "vitest";
 import { GET as listCollectionsSchema } from "../../../api/collections-schema";
 import { createMediaHandlers } from "../../../api/media-handlers";
 import { container } from "../../../di/container";
+import { requireNextly } from "../../../direct-api/nextly";
 import { CollectionAccessService } from "../../../domains/collections/services/collection-access-service";
 import { checkSingleAccess } from "../../../domains/singles/services/single-query-service";
 import {
@@ -489,16 +490,25 @@ const DIRECT_SYSTEM_WRITES: Partial<
 };
 
 function direct(world: World, row: Row, who: CallerHandle) {
-  return directAs(world, row, "direct", directCaller(who), checkedCallerOf(who));
+  return directAs(
+    world.t.nextly,
+    world,
+    row,
+    "direct",
+    directCaller(who),
+    checkedCallerOf(who)
+  );
 }
 
 /**
  * The Direct API called with no access options at all, as a site's own server
  * code calls it: the visitor's row asked with nobody named and no trust asked
- * for, on rows of its own.
+ * for, on rows of its own. Through the instance a site's code reaches
+ * (`requireNextly()`), not the test's own trusted handle.
  */
 function directDefault(world: World, row: Row) {
   return directAs(
+    requireNextly(),
     world,
     row,
     "direct-default",
@@ -513,13 +523,13 @@ function directDefault(world: World, row: Row) {
  * cannot call.
  */
 async function directAs(
+  nextly: Nextly,
   world: World,
   row: Row,
   door: Door,
   as: DirectCaller,
   system: CheckedCaller
 ) {
-  const nextly = world.t.nextly;
   const systemWrite = DIRECT_SYSTEM_WRITES[row.target]?.[row.action];
   if (systemWrite) {
     // Never a principal, as the reads. The gate let it through when it
@@ -646,7 +656,9 @@ async function website(world: World, row: Row, who: CallerHandle) {
     collectionOf(row.rule, row.setup),
     "probe",
     {
-      nextly: world.t.nextly,
+      // The instance a site's rendering code reaches, never the test's own
+      // trusted handle.
+      nextly: requireNextly(),
       ...(who.user ? { user: who.user } : {}),
     }
   );
