@@ -1,0 +1,241 @@
+/**
+ * The `checked-server-calls` codemod over each shape of call a site writes.
+ *
+ * What separates it from a plausible broken one:
+ * - trust put LAST, so it overrides an option the call already set (the
+ *   explicit-false and spread cases);
+ * - a call naming a `user` left trusted-looking but checked (the Direct API
+ *   one must gain trust, the service one must not);
+ * - a service's options in a variable made trusted (it may name a user);
+ * - a nested call's rewrite lost under its outer call's;
+ * - a call that is not a server call touched (another object's `find`, a
+ *   namespace the default does not judge).
+ */
+import { parse } from "@babel/parser";
+import { describe, expect, it } from "vitest";
+
+import {
+  DIRECT_NAMESPACES,
+  rewriteCheckedServerCalls,
+  type CodemodResult,
+} from "../checked-server-calls";
+
+function run(source: string, file = "app/page.ts"): CodemodResult {
+  const result = rewriteCheckedServerCalls(source, file, parse);
+  if ("unreadable" in result) throw new Error(result.unreadable);
+  return result;
+}
+
+describe("a Direct API call that relied on the trusted default", () => {
+  it("gains overrideAccess: true when it passes options", () => {
+    const { output, rewritten } = run(
+      `await nextly.find({ collection: "posts", limit: 5 });`
+    );
+    expect(output).toBe(
+      `await nextly.find({ overrideAccess: true, collection: "posts", limit: 5 });`
+    );
+    expect(rewritten).toEqual([{ line: 1, column: 7, call: "nextly.find" }]);
+  });
+
+  it("gains options when it passes none", () => {
+    expect(run(`await nextly.users.find();`).output).toBe(
+      `await nextly.users.find({ overrideAccess: true });`
+    );
+  });
+
+  it("keeps a call that names a user trusted, as it was", () => {
+    expect(
+      run(`nextly.update({ collection: "posts", id, data, user });`).output
+    ).toBe(
+      `nextly.update({ overrideAccess: true, collection: "posts", id, data, user });`
+    );
+  });
+
+  it("leaves a call that already says, either way", () => {
+    for (const source of [
+      `nextly.find({ collection: "posts", overrideAccess: false, user });`,
+      `nextly.find({ collection: "posts", overrideAccess: true });`,
+      `nextly.find({ collection: "posts", principal });`,
+    ]) {
+      const result = run(source);
+      expect(result.output).toBe(source);
+      expect(result.rewritten).toEqual([]);
+    }
+  });
+
+  it("puts trust first, so a spread that sets access still wins", () => {
+    expect(run(`nextly.find({ ...base, collection: "posts" });`).output).toBe(
+      `nextly.find({ overrideAccess: true, ...base, collection: "posts" });`
+    );
+  });
+
+  it("spreads options held in a variable after the trust", () => {
+    expect(run(`nextly.findSingle(args);`).output).toBe(
+      `nextly.findSingle({ overrideAccess: true, ...args });`
+    );
+    expect(run(`nextly.find(build(slug));`).output).toBe(
+      `nextly.find({ overrideAccess: true, ...(build(slug)) });`
+    );
+  });
+
+  it("rewrites a call nested in another's options too", () => {
+    expect(
+      run(`nextly.find(pick(await nextly.count({ collection: "a" })));`).output
+    ).toBe(
+      `nextly.find({ overrideAccess: true, ...(pick(await nextly.count({ overrideAccess: true, collection: "a" }))) });`
+    );
+  });
+
+  it("keeps the layout of an object written over several lines", () => {
+    const source = [
+      "const page = await nextly.find({",
+      '  collection: "posts",',
+      "  limit: 10,",
+      "} as never);",
+    ].join("\n");
+    expect(run(source).output).toBe(
+      [
+        "const page = await nextly.find({",
+        "  overrideAccess: true,",
+        '  collection: "posts",',
+        "  limit: 10,",
+        "} as never);",
+      ].join("\n")
+    );
+  });
+
+  it("finds the Direct API by every name a site reaches it through", () => {
+    const source = [
+      "const api = await getNextly({ config });",
+      "await api.find({ collection: 'a' });",
+      "await (await getCachedNextly()).findByID({ collection: 'a', id });",
+      "await req.nextly!.create({ collection: 'a', data });",
+      "await requireNextly().roles.find({ limit: 1 });",
+    ].join("\n");
+    const { rewritten } = run(source);
+    expect(rewritten.map(site => site.call)).toEqual([
+      "api.find",
+      "(await getCachedNextly()).findByID",
+      "req.nextly!.create",
+      "requireNextly().roles.find",
+    ]);
+  });
+
+  it("lists a call whose method is chosen at run time, and changes nothing", () => {
+    const source = `await nextly[operation]({ collection: "posts" });`;
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable).toEqual([
+      {
+        line: 1,
+        column: 7,
+        call: "nextly[operation]",
+        reason: "the method it calls is chosen at run time",
+      },
+    ]);
+  });
+
+  it("lists a call whose arguments are spread in", () => {
+    const { output, unrewritable } = run(`nextly.find(...args);`);
+    expect(output).toBe(`nextly.find(...args);`);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      "its arguments are spread in",
+    ]);
+  });
+
+  it("leaves what the default does not judge, and other objects' methods", () => {
+    for (const source of [
+      `nextly.login({ email, password });`,
+      `nextly.jobs.queue({ task: "x" });`,
+      `nextly.principals.byId(kind, id);`,
+      `repository.find({ collection: "posts" });`,
+      `db.users.find({ id });`,
+    ]) {
+      expect(run(source).output).toBe(source);
+    }
+    expect(DIRECT_NAMESPACES.has("jobs")).toBe(false);
+  });
+});
+
+describe("a plugin service call that relied on the trusted default", () => {
+  it("gains as: system where it passed no options, filling arguments left off", () => {
+    expect(
+      run(`await ctx.services.collections.listEntries(slug);`).output
+    ).toBe(
+      `await ctx.services.collections.listEntries(slug, undefined, { as: "system" });`
+    );
+    expect(
+      run(`await ctx.services.collections.createEntry(slug, data);`).output
+    ).toBe(
+      `await ctx.services.collections.createEntry(slug, data, { as: "system" });`
+    );
+  });
+
+  it("gains as: system in options naming no caller", () => {
+    expect(
+      run(
+        `await ctx.services.collections.updateEntry(slug, id, data, { context: { quiet: true } });`
+      ).output
+    ).toBe(
+      `await ctx.services.collections.updateEntry(slug, id, data, { as: "system", context: { quiet: true } });`
+    );
+    expect(
+      run(`await services.media.delete(id, undefined);`).output
+    ).toBe(`await services.media.delete(id, { as: "system" });`);
+  });
+
+  it("leaves a call that names a caller or an as: it was never trusted by default", () => {
+    for (const source of [
+      `ctx.services.collections.createEntry(slug, data, { user });`,
+      `ctx.services.collections.createEntry(slug, data, { as: "user", user });`,
+      `ctx.services.collections.deleteEntry(slug, id, { as: "public" });`,
+      `ctx.services.collections.findEntryById(slug, id, { principal });`,
+    ]) {
+      const result = run(source);
+      expect(result.output).toBe(source);
+      expect(result.rewritten).toEqual([]);
+    }
+  });
+
+  it("lists options it cannot see into, which may name a user", () => {
+    const source = `ctx.services.collections.createEntry(slug, data, opts);`;
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      "its options are held in a variable, which may name a user",
+    ]);
+    expect(
+      run(`ctx.services.collections.createEntry(slug, data, { ...opts });`)
+        .unrewritable.map(site => site.reason)
+    ).toEqual(["its options spread in a value, which may name a user"]);
+  });
+
+  it("reads each method's options where the service takes them", () => {
+    // A transactional write's options sit one place further out.
+    expect(
+      run(`ctx.services.collections.createEntryInTransaction(tx, slug, data);`)
+        .output
+    ).toBe(
+      `ctx.services.collections.createEntryInTransaction(tx, slug, data, { as: "system" });`
+    );
+    // A folder's update takes them after its id and changes.
+    expect(run(`ctx.services.media.updateFolder(id, changes);`).output).toBe(
+      `ctx.services.media.updateFolder(id, changes, { as: "system" });`
+    );
+  });
+});
+
+describe("a file", () => {
+  it("that does not parse is reported, not changed", () => {
+    expect(
+      rewriteCheckedServerCalls(`nextly.find({ `, "broken.ts", parse)
+    ).toMatchObject({ unreadable: expect.any(String) });
+  });
+
+  it("with JSX is read as JSX", () => {
+    const source = `const list = <List items={await nextly.find({ collection: "a" })} />;`;
+    expect(run(source, "page.tsx").output).toContain(
+      `nextly.find({ overrideAccess: true, collection: "a" })`
+    );
+  });
+});

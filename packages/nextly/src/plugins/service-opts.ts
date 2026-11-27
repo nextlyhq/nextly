@@ -465,7 +465,7 @@ type AccessMethod =
   | "rewriteField"
   | InTransactionMethod;
 
-const CONTEXT_INDEX: Record<AccessMethod, number> = {
+export const CONTEXT_INDEX: Record<AccessMethod, number> = {
   createEntry: 2,
   // The entry it copies sits between the data and the context. The copy is
   // read as the caller the context resolves, never as the plugin.

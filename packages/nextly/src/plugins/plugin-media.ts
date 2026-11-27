@@ -166,7 +166,7 @@ interface MediaWriteEntry {
  * bytes a storage failure left, so core keeps the record and retries. Named
  * through the service itself, so the method is read where it is used.
  */
-const MEDIA_WRITES = {
+export const MEDIA_WRITES = {
   upload: { at: 1, actor: true },
   bulkUpload: { at: 1, actor: true },
   createFolder: { at: 1, actor: false },
