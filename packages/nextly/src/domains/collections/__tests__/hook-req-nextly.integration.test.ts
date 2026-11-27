@@ -17,12 +17,15 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { defineCollection, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { container } from "../../../di/container";
 import { registerServices, shutdownServices } from "../../../di/register";
 import {
   isNextlyInstantiated,
+  requireNextly,
   resetNextlyInstance,
+  type Nextly,
 } from "../../../direct-api/nextly";
 import { resetEventBus } from "../../../events/event-bus";
 import { resetFilterRegistry } from "../../../filters";
@@ -127,10 +130,12 @@ describe("the ordinary test harness leaves the binding to service registration",
     expect(isNextlyInstantiated()).toBe(false);
     expect(container.has("nextlyDirectAPI")).toBe(true);
 
-    // The mirror: reading the property does resolve it, so the assertion above
-    // reflects the boot rather than the Direct API being unreachable.
+    // Reading the property gives the test its own handle, and still builds
+    // nothing in the container: the product instance stays the one service
+    // registration and the code under test reach.
     expect(current.nextly).toBeDefined();
-    expect(isNextlyInstantiated()).toBe(true);
+    expect(isNextlyInstantiated()).toBe(false);
+    expect(current.nextly).not.toBe(container.get("nextlyDirectAPI"));
   });
 
   it("keeps `nextly` assignable, as the declared type allows", async () => {
@@ -144,5 +149,50 @@ describe("the ordinary test harness leaves the binding to service registration",
     current.nextly = stub;
 
     expect(current.nextly).toBe(stub);
+  });
+});
+
+describe("the harness's own handle is trusted, and the code under test is checked", () => {
+  const NOTES = "harnessnotes";
+  let current: TestNextly | undefined;
+
+  afterEach(async () => {
+    await current?.destroy();
+    current = undefined;
+    resetAll();
+  });
+
+  /** Whether a create asking for nothing about access goes through on `nextly`. */
+  async function writes(nextly: Nextly, extra: object = {}): Promise<boolean> {
+    try {
+      await nextly.create({ collection: NOTES, data: { body: "x" }, ...extra });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  it("lets the test write with no options, and refuses the same write from the instance product code reaches", async () => {
+    await shutdownServices();
+    resetAll();
+    current = await createTestNextly({
+      dialect: "sqlite",
+      // No rule names a create, so only a trusted call may make one.
+      collections: [
+        defineCollection({ slug: NOTES, fields: [text({ name: "body" })] }),
+      ],
+    });
+
+    // The control: the harness handle writes, so a refusal below is the
+    // product instance's default, not a collection that refuses everyone.
+    expect(await writes(current.nextly)).toBe(true);
+    // What `getNextly()`, `requireNextly()` and a hook's `req.nextly` hand
+    // code under test: checked, and a call naming nobody is a visitor's.
+    expect(await writes(requireNextly())).toBe(false);
+    expect(await writes(container.get("nextlyDirectAPI") as Nextly)).toBe(
+      false
+    );
+    // The checked view, from the harness handle, when a test asks for it.
+    expect(await writes(current.nextly, { overrideAccess: false })).toBe(false);
   });
 });
