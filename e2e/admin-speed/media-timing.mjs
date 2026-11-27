@@ -69,7 +69,7 @@ const DB_URL = "file:./data/media-timing.db";
 /** The slow network of the first click: latency, and 10 Mbps down in bytes. */
 const LATENCY_MS = 80;
 const DOWNLOAD_BYTES_PER_S = 10_000_000 / 8;
-/** The founder's targets, reported beside each median. */
+/** The two targets, reported beside each median. */
 const TARGETS = { revisitMs: 150, firstClickMs: 550 };
 /** How long the screen is left to settle before each click. */
 const SETTLE_MS = 1000;
@@ -138,18 +138,19 @@ async function main() {
     port: PORT,
     distDir: DIST_DIR,
   });
-  prepare(env);
-  if (flag("build")) run("pnpm --filter playground exec next build", env);
-  else if (!fs.existsSync(path.join(PLAYGROUND, DIST_DIR)))
-    throw new Error(
-      `no build in apps/playground/${DIST_DIR}; run with --build`
-    );
-
   const productionEnv = { ...env, NODE_ENV: "production" };
   const uploadsBefore = uploadedFiles();
   let server;
   let browser;
+  // Everything after the database is made sits inside `try`, so a failed
+  // seed or build still removes it.
   try {
+    prepare(env);
+    if (flag("build")) run("pnpm --filter playground exec next build", env);
+    else if (!fs.existsSync(path.join(PLAYGROUND, DIST_DIR)))
+      throw new Error(
+        `no build in apps/playground/${DIST_DIR}; run with --build`
+      );
     server = await startServer(productionEnv);
     browser = await chromium.launch();
     const context = await browser.newContext({
@@ -161,7 +162,7 @@ async function main() {
     await signIn(setup);
     await setup.goto(`${BASE}/admin/media`, { timeout: 120_000 });
     console.log(`[media-timing] uploading ${ITEMS} images`);
-    await uploadMediaFixture(setup, { root: ITEMS, inFolder: 0 });
+    await uploadMediaFixture(setup, { root: ITEMS, inFolder: 0, tag: PORT });
     await setup.close();
     // Then a restart, as a deploy makes, so the pictures are served as an
     // older library's are: from the files `public/` held at the start.
@@ -196,8 +197,8 @@ async function main() {
       await page.goto(`${BASE}/admin`, { timeout: 120_000 });
       await widgetCell(page).waitFor({ timeout: 120_000 });
       await sleep(SETTLE_MS);
-      // Upload is left as it is: the audit this follows slowed only latency
-      // and downloads, and a click uploads next to nothing.
+      // Only latency and download speed are slowed: a click uploads next
+      // to nothing.
       const cdp = await context.newCDPSession(page);
       await cdp.send("Network.enable");
       await cdp.send("Network.emulateNetworkConditions", {
@@ -242,7 +243,7 @@ async function main() {
   } finally {
     await browser?.close();
     await server?.stop();
-    removeUploadsSince(uploadsBefore);
+    removeUploadsSince(uploadsBefore, PORT);
     removeDatabase();
   }
 }

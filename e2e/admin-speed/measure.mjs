@@ -664,6 +664,7 @@ async function measureDialect(dialect, dir) {
     await uploadMediaFixture(setup, {
       root: MEDIA_ROOT_ITEMS,
       inFolder: FIRST_SCREEN,
+      tag: PORT,
     });
     await setup.close();
     // Then a restart, as a deploy makes: a production server serves the
@@ -679,7 +680,7 @@ async function measureDialect(dialect, dir) {
   } finally {
     await browser?.close();
     await server?.stop();
-    removeUploadsSince(uploadsBefore);
+    removeUploadsSince(uploadsBefore, PORT);
     if (database) await dropServerDatabase(database).catch(() => {});
   }
   return out;

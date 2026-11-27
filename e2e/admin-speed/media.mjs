@@ -18,11 +18,15 @@ import { PLAYGROUND, sleep } from "./playground.mjs";
 export const FIRST_SCREEN = 12;
 /** The folder the fixture puts some of its images in. */
 export const FOLDER_NAME = "Speed check folder";
-/** What each image's file name starts with: in the root, or in the folder. */
+/**
+ * What each image's file name starts with: in the root, or in the folder. A
+ * run's own tag follows (`uploadMediaFixture`), so its cleanup can tell its
+ * files from another run's in the same uploads folder.
+ */
 export const ROOT_PREFIX = "speed-root-";
 export const FOLDER_PREFIX = "speed-folder-";
 /** How many items the library lists on a page. */
-export const LIBRARY_PAGE = 24;
+const LIBRARY_PAGE = 24;
 
 /** Where the playground's local storage writes uploads. */
 const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
@@ -30,7 +34,9 @@ const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
 /**
  * Uploads `inFolder` images to a new folder, then `root` to the library's root,
  * through the admin's own endpoints from the signed-in `page`, so the server
- * makes every copy it makes for an upload (the thumbnails included).
+ * makes every copy it makes for an upload (the thumbnails included). Each
+ * file is named for its place, then `tag` (the run's own, as its port), then
+ * its number: `speed-root-3103-001`.
  *
  * The images are drawn in the browser from a fixed seed, so every run uploads
  * the same pixels: photographs' worth of detail (a JPEG of each four, a PNG of
@@ -43,7 +49,7 @@ const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
  * finished in: stored times may keep whole seconds only, and items saved
  * within one second are listed in no fixed order.
  */
-export function uploadMediaFixture(page, { root, inFolder }) {
+export function uploadMediaFixture(page, { root, inFolder, tag }) {
   return page.evaluate(
     async ({
       root,
@@ -163,8 +169,8 @@ export function uploadMediaFixture(page, { root, inFolder }) {
       root,
       inFolder,
       folderName: FOLDER_NAME,
-      rootPrefix: ROOT_PREFIX,
-      folderPrefix: FOLDER_PREFIX,
+      rootPrefix: `${ROOT_PREFIX}${tag}-`,
+      folderPrefix: `${FOLDER_PREFIX}${tag}-`,
       groups: [LIBRARY_PAGE, FIRST_SCREEN],
     }
   );
@@ -232,6 +238,8 @@ export async function watchPictures(page) {
   cdp.on("Network.requestWillBeSent", event => {
     const { url } = event.request;
     // A redirect keeps its request's id: the same picture, one more request.
+    // Its first address stays known too, since a picture's `currentSrc` may
+    // name either end of the redirect.
     const redirected = event.redirectResponse && seen.get(event.requestId);
     if (redirected) {
       Object.assign(redirected, { url, hops: redirected.hops + 1 });
@@ -241,6 +249,7 @@ export async function watchPictures(page) {
     if (event.type !== "Image" || !/^https?:/.test(url)) return;
     seen.set(event.requestId, {
       url,
+      firstUrl: url,
       hops: 0,
       cached: false,
       bytes: 0,
@@ -254,14 +263,18 @@ export async function watchPictures(page) {
   });
   cdp.on("Network.responseReceived", event => {
     const picture = of(event.requestId);
-    const { fromDiskCache, fromPrefetchCache, fromServiceWorker } =
+    if (!picture) return;
+    const { fromDiskCache, fromPrefetchCache, fromServiceWorker, status } =
       event.response;
-    if (picture && (fromDiskCache || fromPrefetchCache || fromServiceWorker))
+    if (fromDiskCache || fromPrefetchCache || fromServiceWorker)
       picture.cached = true;
+    // A 304 sends no body: what the browser then reads is its cached copy,
+    // which the network log still reports as data received.
+    if (status === 304) picture.notModified = true;
   });
   cdp.on("Network.dataReceived", event => {
     const picture = of(event.requestId);
-    if (picture) picture.bytes += event.dataLength;
+    if (picture && !picture.notModified) picture.bytes += event.dataLength;
   });
   const finish = event => {
     const picture = of(event.requestId);
@@ -273,7 +286,9 @@ export async function watchPictures(page) {
   /** The requests and bytes of the pictures fetched, of those at `urls` if given. */
   const cost = urls => {
     const fetched = [...seen.values()].filter(
-      p => !p.cached && (!urls || urls.includes(p.url))
+      p =>
+        !p.cached &&
+        (!urls || urls.includes(p.url) || urls.includes(p.firstUrl))
     );
     return {
       requests: fetched.reduce((sum, p) => sum + 1 + p.hops, 0),
@@ -336,15 +351,18 @@ export function uploadedFiles(dir = UPLOADS) {
 }
 
 /**
- * Removes the fixture's uploads made since `before` (a list of
- * `uploadedFiles()`): each new file named for one of its images, every copy
+ * Removes the uploads of the fixture tagged `tag` made since `before` (a list
+ * of `uploadedFiles()`): each new file named for one of its images, every copy
  * the server made of it included, then each new folder left empty. Nothing
- * that was there before, and nothing another run uploaded, is touched.
+ * that was there before, and nothing another run uploaded (its tag differs),
+ * is touched.
  */
-export function removeUploadsSince(before) {
+export function removeUploadsSince(before, tag) {
   const kept = new Set(before);
   const added = uploadedFiles().filter(file => !kept.has(file));
-  const fixtures = [ROOT_PREFIX, FOLDER_PREFIX];
+  const fixtures = [ROOT_PREFIX, FOLDER_PREFIX].map(
+    prefix => `${prefix}${tag}-`
+  );
   for (const file of added)
     if (
       fs.statSync(file).isFile() &&

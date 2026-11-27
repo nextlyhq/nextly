@@ -119,7 +119,9 @@ restarted, as a deploy restarts it: a production server serves the files
 Nextly's own route, with other cache headers. A library's pictures are mostly
 older than its server, so they are counted as served after a restart. The
 fixture's files, and only those, are removed from the playground's
-`public/uploads` when the dialect's run ends.
+`public/uploads` when the dialect's run ends: each file's name carries the
+run's port (`speed-root-3103-001`), so a timing run sharing the folder keeps
+its own.
 
 Three screens, each loaded in a fresh browser that holds only the session
 and the stored choices, so nothing is cached:
