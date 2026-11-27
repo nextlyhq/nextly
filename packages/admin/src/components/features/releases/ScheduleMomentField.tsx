@@ -45,8 +45,14 @@ export interface ScheduleMomentFieldProps {
   readerZone: string;
   /** The instant the moment resolves to, for the zones' offsets. */
   instant: string | null;
-  /** The time now, for the quick choices and the earliest date offered. */
+  /** The time now, for the zones' offsets and the earliest date offered. */
   now: number;
+  /**
+   * Whether days already gone are greyed out in the date picker. Only where
+   * a past time is refused: a browser will not submit a form whose date is
+   * before its `min`.
+   */
+  futureOnly?: boolean;
   /** What is wrong with the moment, in words, or `null`. */
   problem: string | null;
   /** Whether the date takes focus when the dialog opens. */
@@ -62,6 +68,7 @@ export function ScheduleMomentField({
   instant,
   now,
   problem,
+  futureOnly,
   autoFocus,
 }: ScheduleMomentFieldProps): JSX.Element {
   const ids = useId();
@@ -74,7 +81,7 @@ export function ScheduleMomentField({
   const [shown, setShown] = useState(wall);
   if (wall !== shown) {
     setShown(wall);
-    if (wall !== "") setParts(wallParts(wall));
+    setParts(wallParts(wall));
   }
   const change = (next: { date: string; time: string }) => {
     setParts(next);
@@ -96,7 +103,11 @@ export function ScheduleMomentField({
                 value={parts.date}
                 // The browser's own picker greys out the days already gone on
                 // the zone's calendar.
-                min={wallTimeIn(new Date(now), zone).slice(0, 10)}
+                min={
+                  futureOnly
+                    ? wallTimeIn(new Date(now), zone).slice(0, 10)
+                    : undefined
+                }
                 autoFocus={autoFocus}
                 onChange={event =>
                   change({ ...parts, date: event.target.value })
@@ -130,8 +141,11 @@ export function ScheduleMomentField({
                 type="button"
                 variant="outline"
                 size="sm"
+                // The day is read at the click, not at the last draw: a
+                // choice made just past midnight means the new day's
+                // tomorrow and Monday.
                 onClick={() =>
-                  change(wallParts(quickChoiceWall(choice, now, zone)))
+                  change(wallParts(quickChoiceWall(choice, Date.now(), zone)))
                 }
               >
                 {label}

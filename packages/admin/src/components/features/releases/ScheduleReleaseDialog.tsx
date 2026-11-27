@@ -125,8 +125,8 @@ export function ScheduleReleaseDialog({
   // The reader's zone, or the release's own when it is being rescheduled.
   const reader = readerZone();
   const [zone, setZone] = useState(() => release.timezone ?? reader);
-  // Read again at each draw while the dialog is open, for the quick choices
-  // and the earliest date offered.
+  // Read again at each draw while the dialog is open, for the zones'
+  // offsets. Past dates stay open: a missed launch window may be corrected.
   const now = useMinuteClock(open);
   const schedule = useScheduleRelease(release.id);
 

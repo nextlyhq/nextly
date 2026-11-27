@@ -645,6 +645,7 @@ function OwnTimeFields({
         problem={
           problem === null ? null : scheduleTimeProblemText(problem, own.zone)
         }
+        futureOnly
         autoFocus
       />
 

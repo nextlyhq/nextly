@@ -12,7 +12,7 @@
  * @module components/features/releases/ReleaseDocuments
  */
 
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX, type Ref } from "react";
 
 import {
   AlertCircle,
@@ -168,6 +168,11 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
   const { release, readiness } = props;
   const view = documentsView(props);
   const [adding, setAdding] = useState(false);
+  // The heading's Add documents, which stays on the page once documents
+  // arrive: the empty state's own button goes with the empty state, so it
+  // hands focus here before opening the picker, and the picker gives focus
+  // back here when it closes rather than to the top of the page.
+  const headingAdd = useRef<HTMLButtonElement>(null);
   // Several documents are added here to an ordinary release the server says
   // the reader may add to; a single-document release holds its one document.
   const mayAdd = release.can?.addMember === true && release.kind !== "single";
@@ -188,6 +193,7 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
         total={view.total}
         actionsLine={view.actionsLine}
         onAdd={mayAdd ? () => setAdding(true) : undefined}
+        addRef={headingAdd}
       />
       {mayAdd ? (
         <LazyAddDocumentsDialog
@@ -199,7 +205,14 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       ) : null}
       <DocumentsBody
         {...props}
-        onAdd={mayAdd ? () => setAdding(true) : undefined}
+        onAdd={
+          mayAdd
+            ? () => {
+                headingAdd.current?.focus();
+                setAdding(true);
+              }
+            : undefined
+        }
         groups={view.groups}
         problemsOf={view.problemsOf}
         firstProblemMemberId={view.firstProblem?.id}
@@ -213,11 +226,14 @@ function DocumentsHeading({
   total,
   actionsLine,
   onAdd,
+  addRef,
 }: {
   total: number;
   actionsLine: string;
   /** Opens Add documents, where the reader may add to this release. */
   onAdd?: () => void;
+  /** The Add documents button, which the picker returns focus to. */
+  addRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -237,7 +253,13 @@ function DocumentsHeading({
         <p className="text-sm text-muted-foreground">{actionsLine}</p>
       ) : null}
       {onAdd ? (
-        <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+        <Button
+          ref={addRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onAdd}
+        >
           <Plus aria-hidden className="mr-1 h-4 w-4" />
           Add documents
         </Button>

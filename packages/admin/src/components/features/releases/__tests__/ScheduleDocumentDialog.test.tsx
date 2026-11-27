@@ -161,6 +161,20 @@ describe("the moment, asked as the release's dialog asks it", () => {
       quickChoiceWall("tomorrow", NOW.getTime(), readerZone())
     );
   });
+
+  it("reads a quick choice on the chosen zone's calendar", async () => {
+    open();
+    await chooseZone("Tokyo", /Asia\/Tokyo/);
+    fireEvent.click(screen.getByRole("button", { name: "Monday 09:00" }));
+    expect(wallShown()).toBe(
+      quickChoiceWall("monday", NOW.getTime(), "Asia/Tokyo")
+    );
+  });
+
+  it("greys out the days already gone, since a passed time is refused here", () => {
+    open();
+    expect(dateField().min).toBe(wallTimeIn(NOW, readerZone()).slice(0, 10));
+  });
 });
 
 describe("what the dialog opens on", () => {

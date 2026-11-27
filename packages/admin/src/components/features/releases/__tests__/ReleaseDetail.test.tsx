@@ -441,6 +441,12 @@ describe("an empty release", () => {
     expect(
       screen.getByRole("dialog", { name: "Add documents picker" })
     ).toBeInTheDocument();
+    // The empty state goes once documents arrive, so focus is handed to the
+    // heading's Add documents, which stays, for the picker to return to.
+    const heading = screen
+      .getAllByRole("button", { name: "Add documents" })
+      .find(button => !button.closest("[data-empty-documents]"));
+    expect(document.activeElement).toBe(heading);
   });
 
   it("says only that nothing has been added to a reader who may not add", () => {
