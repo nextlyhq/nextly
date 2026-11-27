@@ -361,7 +361,8 @@ async function forgetEarlierRows(
       await ctx.services.collections.deleteEntryInTransaction(
         transaction,
         slug,
-        String(row.id)
+        String(row.id),
+        { as: "system" }
       );
     }
     if (rows.length < PAGE) return;
@@ -580,7 +581,8 @@ function moveOne(
     await ctx.services.collections.deleteEntryInTransaction(
       transaction,
       slug,
-      String(held.id)
+      String(held.id),
+      { as: "system" }
     );
     return true;
   });

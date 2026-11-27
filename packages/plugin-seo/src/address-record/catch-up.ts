@@ -545,7 +545,9 @@ async function stillExists(
 ): Promise<boolean> {
   if (holder.collection.startsWith("single:")) return true;
   try {
-    await ctx.services.collections.findEntryById(holder.collection, holder.id);
+    await ctx.services.collections.findEntryById(holder.collection, holder.id, {
+      as: "system",
+    });
     return true;
   } catch (error) {
     if (NextlyError.isCode(error, "NOT_FOUND")) return false;
@@ -565,7 +567,9 @@ async function entryIsGone(
 ): Promise<boolean> {
   if (holder.collection.startsWith("single:")) return true;
   try {
-    await ctx.services.collections.findEntryById(holder.collection, holder.id);
+    await ctx.services.collections.findEntryById(holder.collection, holder.id, {
+      as: "system",
+    });
     return false;
   } catch (error) {
     return NextlyError.isCode(error, "NOT_FOUND");
