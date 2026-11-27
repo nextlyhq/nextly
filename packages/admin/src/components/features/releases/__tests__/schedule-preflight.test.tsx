@@ -74,8 +74,11 @@ const submit = () =>
  * and watching all four cases stay green.
  */
 function withAnInstant() {
-  fireEvent.change(screen.getByLabelText(/date and time/i), {
-    target: { value: "2027-01-15T09:00" },
+  fireEvent.change(screen.getByLabelText("Date"), {
+    target: { value: "2027-01-15" },
+  });
+  fireEvent.change(screen.getByLabelText("Time"), {
+    target: { value: "09:00" },
   });
 }
 
@@ -201,5 +204,52 @@ describe("the schedule preflight", () => {
       />
     );
     expect(blockersMock).toHaveBeenCalledWith("r1", false);
+  });
+});
+
+describe("the moment control", () => {
+  it("asks for a date, a time, the searchable time zone and the quick choices, with no zone box to type in", () => {
+    render(
+      <ScheduleReleaseDialog release={RELEASE} open onOpenChange={() => {}} />
+    );
+    expect((screen.getByLabelText("Date") as HTMLInputElement).type).toBe(
+      "date"
+    );
+    expect((screen.getByLabelText("Time") as HTMLInputElement).type).toBe(
+      "time"
+    );
+    expect(screen.getByRole("button", { name: /^Time zone/ })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /time ?zone/i })).toBeNull();
+    expect(screen.queryByPlaceholderText("Europe/Berlin")).toBeNull();
+    expect(screen.getByRole("button", { name: "Tomorrow 09:00" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Monday 09:00" })).toBeTruthy();
+  });
+
+  it("starts in the release's own zone when it is rescheduled", () => {
+    render(
+      <ScheduleReleaseDialog
+        release={{ ...(RELEASE as object), timezone: "Asia/Karachi" } as never}
+        open
+        onOpenChange={() => {}}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: /^Time zone/ }).textContent
+    ).toContain("Asia/Karachi");
+  });
+
+  it("fills the date and time from a quick choice, ready to schedule", () => {
+    render(
+      <ScheduleReleaseDialog release={RELEASE} open onOpenChange={() => {}} />
+    );
+    expect(submit().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow 09:00" }));
+    expect((screen.getByLabelText("Time") as HTMLInputElement).value).toBe(
+      "09:00"
+    );
+    expect((screen.getByLabelText("Date") as HTMLInputElement).value).not.toBe(
+      ""
+    );
+    expect(submit().disabled).toBe(false);
   });
 });
