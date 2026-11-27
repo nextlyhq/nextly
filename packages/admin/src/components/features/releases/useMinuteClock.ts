@@ -15,7 +15,8 @@ import { useEffect, useState } from "react";
 const CLOCK_TICK_MS = 60_000;
 
 /**
- * The time, moved on once a minute while `ticking`. Held still, with no timer,
+ * The time, read at each render and at least once a minute while `ticking`.
+ * Held still, with no timer,
  * while it is not: a part that shows no time keeps the screen from being drawn
  * again every minute for nothing. It reads the time at once when it starts.
  */
@@ -33,5 +34,10 @@ export function useMinuteClock(ticking = true): number {
     const id = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => window.clearInterval(id);
   }, [ticking]);
-  return now;
+  // While ticking, the time is read again whenever the screen is drawn, not
+  // only at the last tick: a release that runs between two ticks redraws its
+  // screen when its new state arrives, and the time held from the tick before
+  // would still be before it ran, so its time would read as still to come.
+  // The tick only makes sure the screen is drawn at least once a minute.
+  return ticking ? Date.now() : now;
 }
