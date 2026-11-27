@@ -13,8 +13,8 @@
  * page's history has no REST write to be judged as, so a checked write to it is
  * refused rather than guessed at.
  *
- * The plugin acting as itself, with no options or `{ as: "system" }`, stays
- * trusted. Every recovery point, trusted or checked, is stored as REST stores
+ * The plugin acting as itself asks for it with `{ as: "system" }`, and is
+ * trusted; a write with no options is checked as a visitor's, and refused. Every recovery point, trusted or checked, is stored as REST stores
  * one, without password values.
  *
  * @module plugins/plugin-versions

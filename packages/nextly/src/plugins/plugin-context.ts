@@ -747,8 +747,9 @@ export type PluginVersionsService = Pick<
     /**
      * A subject's content events (a document's or a release's),
      * filtered by kind and part, newest first, as `{ items, meta }`; the next
-     * page passes the last item's id as `before`. Runs as the system unless
-     * `opts` names a user (`as: "user"`), who is then judged as REST judges them.
+     * page passes the last item's id as `before`. Checked: as the user `opts`
+     * names (`as: "user"`), judged as REST judges them, or as a visitor when it
+     * names nobody; `as: "system"` runs as the system.
      */
     listEvents(
       subject: ContentEventSubject,
@@ -863,7 +864,8 @@ export interface PluginContext {
   services: {
     /**
      * Collection service for CRUD on dynamic collections. Access methods accept
-     * `ServiceOpts` (`as`/`user`) — secure-by-default; no-user runs as system.
+     * `ServiceOpts` (`as`/`user`): checked by default, as the user named or a
+     * visitor when none is; `as: "system"` runs as the system.
      */
     collections: PluginCollectionService;
     /**

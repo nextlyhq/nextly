@@ -22,8 +22,8 @@ now checked against your access rules unless they ask for trust. Before, they sk
 unless they said `overrideAccess: false`.
 
 - A Direct API call that passes no `overrideAccess` is judged as the `user` it names, and one that
-  names nobody as a signed-out visitor: it reads what visitors may read, and every create, update
-  or delete is refused.
+  names nobody as a signed-out visitor: it reads what visitors may read, and a create, update or
+  delete is refused unless an access rule for it answers `true`.
 - A plugin service call that passes no `as` is judged the same way. `as: "system"` asks for the
   plugin to act as itself.
 
@@ -38,12 +38,16 @@ npx nextly codemods run checked-server-calls --dry-run
 npx nextly codemods run checked-server-calls
 ```
 
-The first run changes nothing and lists the calls it would rewrite. The second rewrites them,
-then lists any call it could not rewrite safely: a method chosen at run time, arguments spread
-into the call, or plugin service options held in a variable, which may name a user. Change those
-by hand. It reads your project's source files only, never the database, and skips
-`node_modules`, `.next` and build output. Give it files or folders after the codemod's name to
-limit it to those. The command is experimental: its name may change in a later release.
+The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
+lists the calls it found but could not rewrite safely: a method chosen at run time, arguments
+spread into the call, plugin service options held in a variable or naming a `user` with no `as`,
+and `ctx.services.versions` calls. Change those by hand. It finds calls made on `nextly`,
+`getNextly()`, `getCachedNextly()`, `requireNextly()` and `getNextlyInstance()`, on a name your code
+gives one of those or declares as `Nextly`, and on `ctx.services`. A call made through any other
+name, or a method taken off the instance (`const { find } = nextly`), is neither rewritten nor
+listed: search for those by hand. It reads your project's source files only, never the database,
+and skips `node_modules`, `.next` and build output. Give it files or folders after the codemod's
+name to limit it to those. The command is experimental: its name may change in a later release.
 
 A call the codemod puts `overrideAccess: true` on behaves exactly as it did before. Where a call
 serves a page anyone may see, you may prefer to leave trust off, so visitors see only what your

@@ -9,11 +9,11 @@ collection or Single, and which fields inside its documents it may see or change
 
 ## Availability
 
-|            |                                                                                                                                                   |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Built in   | No plugin required, and not gated behind a paid tier                                                                                              |
-| Admin      | A **Roles** screen for managing roles and their grants                                                                                            |
-| Applies to | The REST API and the admin. The Direct API runs as trusted server code and **bypasses collection, Single and field rules by default** — see below |
+|            |                                                                                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Built in   | No plugin required, and not gated behind a paid tier                                                                                                                        |
+| Admin      | A **Roles** screen for managing roles and their grants                                                                                                                      |
+| Applies to | The REST API and the admin. The Direct API **applies them by default**, as the user a call names or a signed-out visitor; trusted server code asks to skip them — see below |
 
 ## Roles and grants
 

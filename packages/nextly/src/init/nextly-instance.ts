@@ -1083,9 +1083,9 @@ export interface Nextly {
   /**
    * Content releases — batch documents and put them live at one instant.
    *
-   * Every operation authorizes: pass `overrideAccess: false` with the acting
-   * `userId` for a call made on a person's behalf. Left at its default the call
-   * is trusted, like the rest of the Direct API.
+   * Every operation authorizes: pass the acting `userId` for a call made on a
+   * person's behalf. Like the rest of the Direct API it is checked by default;
+   * trusted server code asks for trust with `overrideAccess: true`.
    *
    * @example
    * ```typescript
@@ -1229,9 +1229,9 @@ export interface Nextly {
   /**
    * API keys: list, read, create, rename and revoke.
    *
-   * Trusted by default, like the rest of the Direct API. A call with
-   * `overrideAccess: false` and a `user` is judged as the admin's key routes
-   * judge that user: the matching `api-keys` permission, which reaches every
+   * Checked by default, like the rest of the Direct API; trusted server code
+   * asks with `overrideAccess: true`. A call naming a `user` is judged as the
+   * admin's key routes judge that user: the matching `api-keys` permission, which reaches every
    * key; a key made only for that user; owners shown only to someone who may
    * read users; and no making or changing keys as an API key. Declared as the
    * namespace's own type, so a method added to it cannot be missing here.
