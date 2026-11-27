@@ -151,13 +151,14 @@ export async function openForm(page, base) {
 }
 
 /**
- * Signs in through the real form already open in `page`. Done once the rail's
- * column says the server has confirmed the session: the signed-in frame paints
- * its outline before the server answers.
+ * Signs in as `user` (the playground's seeded user unless given) through the
+ * real form already open in `page`. Done once the rail's column says the
+ * server has confirmed the session: the signed-in frame paints its outline
+ * before the server answers. The builder's speed check signs in here too.
  */
-export async function signIn(page) {
-  await emailBox(page).fill(USER.email);
-  await page.getByRole("textbox", { name: /password/i }).fill(USER.password);
+export async function signIn(page, user = USER) {
+  await emailBox(page).fill(user.email);
+  await page.getByRole("textbox", { name: /password/i }).fill(user.password);
   await page.getByRole("button", { name: /sign in|log in/i }).click();
   await page
     .locator('aside[data-shell-answers="settled"]')
