@@ -312,7 +312,7 @@ describe.each(getConfiguredTestDialects())(
       const removed = await versions!.deleteWorkingDraft(
         { scopeKind: "collection", scopeSlug: DRAFTED, entryId: id },
         null,
-        undefined,
+        { as: "system" },
         { _rev: held }
       );
       expect(removed).toBe(1);
@@ -339,18 +339,28 @@ describe.each(getConfiguredTestDialects())(
 
       await expect(
         services!.withTransaction(async tx => {
-          await services!.updateEntryInTransaction(tx, DRAFTED, id, {
-            title: "written in the plugin's transaction",
-            _overwrite: true,
+          await services!.updateEntryInTransaction(
+            tx,
+            DRAFTED,
+            id,
+            { title: "written in the plugin's transaction", _overwrite: true },
+            { as: "system" }
+          );
+          return versions!.deleteWorkingDraft(ref as never, null, {
+            as: "system",
           });
-          return versions!.deleteWorkingDraft(ref as never, null);
         })
       ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
       // Nothing discarded: the draft is still there to discard afterwards.
       expect(
-        await versions!.deleteWorkingDraft(ref as never, null, undefined, {
-          _overwrite: true,
-        })
+        await versions!.deleteWorkingDraft(
+          ref as never,
+          null,
+          { as: "system" },
+          {
+            _overwrite: true,
+          }
+        )
       ).toBe(1);
     }, 60_000);
   }

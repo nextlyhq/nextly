@@ -182,7 +182,7 @@ async function writeEverything(ctx: Captured, tag: string): Promise<void> {
       mimeType: "application/pdf",
       size: PDF.length,
     },
-    {}
+    { as: "system" }
   );
   // No settings write: one is refused inside a plugin's transaction
   // (`plugin-settings-in-transaction.integration.test.ts`). Its announcement

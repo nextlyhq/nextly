@@ -13,6 +13,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { requireNextly } from "../../../direct-api/nextly";
+
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { runWithAccessMemo } from "../../../auth/access/request-memo";
 import { defineCollection, defineSingle, text } from "../../../config";
@@ -599,8 +601,9 @@ describe.each(getConfiguredTestDialects())(
 
       // Every count and read of entries the load makes, as the reader, through
       // the ordinary paths.
-      const count = vi.spyOn(t.nextly, "count");
-      const find = vi.spyOn(t.nextly, "find");
+      // On the instance the load reaches, never the test's own handle.
+      const count = vi.spyOn(requireNextly(), "count");
+      const find = vi.spyOn(requireNextly(), "find");
       const answer = await contentTable(as(ANA), 6);
 
       const drawn = answer.items.map(row => String(row.slug));

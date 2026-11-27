@@ -266,7 +266,7 @@ describe.each(DIALECTS)("collection events on %s", dialect => {
     unregister.push(() => unregisterHook("afterCreate", SLUG, throwing));
 
     await collections
-      .createEntry(SLUG, { title: "durable" }, {})
+      .createEntry(SLUG, { title: "durable" }, { as: "system" })
       .catch(() => undefined);
     await current!.events.settle();
 

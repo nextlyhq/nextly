@@ -159,7 +159,8 @@ async function pluginSaveInTransaction(
       LIVE_COLLECTION,
       id!,
       saved(heading),
-      {}
+      // The plugin saving as itself.
+      { as: "system" }
     )
   );
   return "OK";
@@ -307,7 +308,8 @@ const COMMANDS: Record<string, (args: string[]) => Promise<string>> = {
       LIVE_COLLECTION,
       id!,
       saved(heading),
-      {}
+      // The plugin saving as itself.
+      { as: "system" }
     );
     return "OK";
   },

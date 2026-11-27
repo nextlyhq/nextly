@@ -874,13 +874,20 @@ const OPERATIONS: Operation[] = [
   {
     name: "Plugin versions.setLabel (collection)",
     kind: "collection",
-    run: x => plugin!.versions.setLabel(collectionRef(x), x.versionNo, "Named"),
+    run: x =>
+      plugin!.versions.setLabel(
+        collectionRef(x),
+        x.versionNo,
+        "Named",
+        undefined,
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.deleteWorkingDraft (collection)",
     kind: "collection",
     run: x =>
-      plugin!.versions.deleteWorkingDraft(collectionRef(x), null, undefined, {
+      plugin!.versions.deleteWorkingDraft(collectionRef(x), null, SYSTEM, {
         _overwrite: true,
       }),
   },
@@ -888,11 +895,14 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.autosave (collection)",
     kind: "collection",
     run: x =>
-      plugin!.versions.autosave({
-        ref: collectionRef(x),
-        status: "draft",
-        snapshot: { title: "Shared", headline: "Autosaved" },
-      }),
+      plugin!.versions.autosave(
+        {
+          ref: collectionRef(x),
+          status: "draft",
+          snapshot: { title: "Shared", headline: "Autosaved" },
+        },
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.pins pin (collection)",
@@ -924,13 +934,19 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.setLabel (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.setLabel(singleRef(x), x.singleVersionNo, "Named"),
+      plugin!.versions.setLabel(
+        singleRef(x),
+        x.singleVersionNo,
+        "Named",
+        undefined,
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.deleteWorkingDraft (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.deleteWorkingDraft(singleRef(x), null, undefined, {
+      plugin!.versions.deleteWorkingDraft(singleRef(x), null, SYSTEM, {
         _overwrite: true,
       }),
   },
@@ -938,11 +954,14 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.autosave (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.autosave({
-        ref: singleRef(x),
-        status: "draft",
-        snapshot: { title: "Shared", headline: "Autosaved" },
-      }),
+      plugin!.versions.autosave(
+        {
+          ref: singleRef(x),
+          status: "draft",
+          snapshot: { title: "Shared", headline: "Autosaved" },
+        },
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.pins pin (Single)",
@@ -1271,12 +1290,15 @@ async function seedHistory(
   },
   versionNo: number
 ): Promise<void> {
-  await plugin!.versions.setLabel(ref, versionNo, "Launch");
-  await plugin!.versions.autosave({
-    ref,
-    status: "draft",
-    snapshot: { title: "Shared draft", headline: "Autosaved earlier" },
-  });
+  await plugin!.versions.setLabel(ref, versionNo, "Launch", undefined, SYSTEM);
+  await plugin!.versions.autosave(
+    {
+      ref,
+      status: "draft",
+      snapshot: { title: "Shared draft", headline: "Autosaved earlier" },
+    },
+    SYSTEM
+  );
   await pinning((holder, opts) =>
     holder.pin(ref, { slot: "held", versionNo }, opts)
   );

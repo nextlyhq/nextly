@@ -243,7 +243,9 @@ describe.each(getConfiguredTestDialects())(
         transaction<T>(work: () => Promise<T>): Promise<T>;
       };
       const refusal = await adapter
-        .transaction(() => versions.restore(ref, 1, OVERWRITE))
+        .transaction(() =>
+          versions.restore(ref, 1, OVERWRITE, { as: "system" })
+        )
         .catch((error: unknown) => error);
 
       expect(refusal).toMatchObject({ code: "INTERNAL_ERROR" });
@@ -253,7 +255,9 @@ describe.each(getConfiguredTestDialects())(
     it("restores into the working draft as the plugin itself, leaving what is published", async () => {
       const ref = await publishedTwice(POSTS);
 
-      const result = await versions.restore(ref, 1, OVERWRITE);
+      const result = await versions.restore(ref, 1, OVERWRITE, {
+        as: "system",
+      });
 
       expect(result.restoredFrom).toBe(1);
       expect(await draftOf(ref)).toMatchObject({
@@ -266,7 +270,12 @@ describe.each(getConfiguredTestDialects())(
     it("restores only the fields it is asked for", async () => {
       const ref = await publishedTwice(POSTS);
 
-      await versions.restore(ref, 1, { ...OVERWRITE, fields: ["title"] });
+      await versions.restore(
+        ref,
+        1,
+        { ...OVERWRITE, fields: ["title"] },
+        { as: "system" }
+      );
 
       const draft = await draftOf(ref);
       expect(draft?.title).toBe("one");
@@ -303,7 +312,9 @@ describe.each(getConfiguredTestDialects())(
     it("is refused where the collection keeps no drafts, and the document stays", async () => {
       const ref = await publishedTwice(NOTES);
 
-      await expect(versions.restore(ref, 1, OVERWRITE)).rejects.toMatchObject({
+      await expect(
+        versions.restore(ref, 1, OVERWRITE, { as: "system" })
+      ).rejects.toMatchObject({
         code: "BUSINESS_RULE_VIOLATION",
         statusCode: 422,
       });
