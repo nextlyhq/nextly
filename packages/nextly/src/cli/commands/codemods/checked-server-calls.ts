@@ -233,6 +233,16 @@ interface Bound {
   services: Map<string, string>;
 }
 
+/** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
+function isNewNextly(node: unknown): boolean {
+  const value = unwrapped(node);
+  if (!isNode(value) || value.type !== "NewExpression") return false;
+  const callee = value.callee;
+  return (
+    isNode(callee) && callee.type === "Identifier" && callee.name === "Nextly"
+  );
+}
+
 /** The names `pattern = init` binds to a plugin service, where `init` is `.services`. */
 function serviceBindings(
   id: SyntaxNode,
@@ -275,7 +285,21 @@ function serviceBindings(
  */
 function boundNames(root: SyntaxNode): Bound {
   const bound: Bound = { nextly: new Set(["nextly"]), services: new Map() };
+  // A name ever given an instance of its own (`api = new Nextly(…)`): that
+  // instance's options set its default, so its calls are not read as relying
+  // on the shared one's; the construction itself is rewritten instead.
+  const constructed = new Set<string>();
   walk(root, node => {
+    const target =
+      node.type === "VariableDeclarator"
+        ? node.id
+        : node.type === "AssignmentExpression"
+          ? node.left
+          : undefined;
+    const value = node.type === "VariableDeclarator" ? node.init : node.right;
+    if (isNode(target) && target.type === "Identifier" && isNewNextly(value)) {
+      constructed.add(target.name as string);
+    }
     // A parameter, or any other name, declared `Nextly`.
     if (node.type === "Identifier" && typedNextly(node)) {
       bound.nextly.add(node.name as string);
@@ -293,6 +317,7 @@ function boundNames(root: SyntaxNode): Bound {
       bound.nextly.add(id.name as string);
     }
   });
+  for (const name of constructed) bound.nextly.delete(name);
   return bound;
 }
 
@@ -549,6 +574,35 @@ function serviceReached(
     : undefined;
 }
 
+/**
+ * `new Nextly(…)`: an instance whose default was trusted unless its options
+ * said otherwise. Trust is put first in its options, as on a call; options
+ * that already set `overrideAccess` are left, and so is anything that cannot
+ * be read as an options object.
+ */
+function constructionDecision(
+  source: string,
+  node: SyntaxNode
+): Edit[] | undefined {
+  const args = (node.arguments as SyntaxNode[]) ?? [];
+  if (args.length === 0) {
+    const end = (node.end as number) - 1;
+    // `new Nextly` with no parentheses at all takes them too.
+    return source[end] === ")"
+      ? [{ start: end, end, text: "{ overrideAccess: true }" }]
+      : [
+          {
+            start: node.end as number,
+            end: node.end as number,
+            text: "({ overrideAccess: true })",
+          },
+        ];
+  }
+  const object = objectLiteral(args[0]);
+  if (!object || keysOf(object).keys.has("overrideAccess")) return undefined;
+  return [firstEntry(source, object, "overrideAccess: true")];
+}
+
 /** What the codemod does with `call`, or undefined for a call that is not a server call. */
 function decide(
   source: string,
@@ -642,6 +696,19 @@ export function rewriteCheckedServerCalls(
   const rewritten: CallSite[] = [];
   const unrewritable: CallSite[] = [];
   walk(root, node => {
+    if (node.type === "NewExpression" && isNewNextly(node)) {
+      const construction = constructionDecision(source, node);
+      if (construction) {
+        const at = node.loc?.start ?? { line: 0, column: 0 };
+        edits.push(...construction);
+        rewritten.push({
+          line: at.line,
+          column: at.column + 1,
+          call: "new Nextly",
+        });
+      }
+      return;
+    }
     if (
       node.type !== "CallExpression" &&
       node.type !== "OptionalCallExpression"

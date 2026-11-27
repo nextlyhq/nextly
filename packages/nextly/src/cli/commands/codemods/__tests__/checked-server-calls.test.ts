@@ -125,6 +125,56 @@ describe("a Direct API call that relied on the trusted default", () => {
     ]);
   });
 
+  it("rewrites a hook's req.nextly calls, as a site's own hooks make them", () => {
+    const source = [
+      "export const posts = defineCollection({",
+      '  slug: "posts",',
+      "  hooks: {",
+      "    afterChange: [",
+      "      async ({ req, doc }) => {",
+      '        await req.nextly.create({ collection: "logs", data: { id: doc.id } });',
+      '        const seen = await req?.nextly?.count({ collection: "logs" });',
+      "      },",
+      "    ],",
+      "  },",
+      "});",
+    ].join("\n");
+    const { output, rewritten } = run(source);
+    expect(rewritten.map(site => site.call)).toEqual([
+      "req.nextly.create",
+      "req?.nextly?.count",
+    ]);
+    expect(output).toContain(
+      'req.nextly.create({ overrideAccess: true, collection: "logs", data: { id: doc.id } })'
+    );
+    expect(output).toContain(
+      'req?.nextly?.count({ overrideAccess: true, collection: "logs" })'
+    );
+  });
+
+  it("makes an instance of one's own trusted where it was, and never reads its calls as the shared one's", () => {
+    const source = [
+      "let trusted: Nextly;",
+      "trusted = new Nextly();",
+      "const visitor: Nextly = new Nextly({ overrideAccess: false });",
+      "const asSam = new Nextly({ user: sam });",
+      'await trusted.find({ collection: "a" });',
+      'await visitor.find({ collection: "a" });',
+      'await asSam.find({ collection: "a" });',
+    ].join("\n");
+    expect(run(source).output).toBe(
+      [
+        "let trusted: Nextly;",
+        "trusted = new Nextly({ overrideAccess: true });",
+        "const visitor: Nextly = new Nextly({ overrideAccess: false });",
+        "const asSam = new Nextly({ overrideAccess: true, user: sam });",
+        'await trusted.find({ collection: "a" });',
+        'await visitor.find({ collection: "a" });',
+        'await asSam.find({ collection: "a" });',
+      ].join("\n")
+    );
+  });
+
   it("lists a call whose method is chosen at run time, and changes nothing", () => {
     const source = `await nextly[operation]({ collection: "posts" });`;
     const { output, unrewritable } = run(source);
