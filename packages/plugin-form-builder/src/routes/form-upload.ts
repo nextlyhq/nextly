@@ -260,10 +260,14 @@ async function recordUpload(
 ): Promise<void> {
   const slug = ctx.self.collections[FORM_UPLOADS_SLUG] ?? FORM_UPLOADS_SLUG;
   try {
-    await ctx.services.collections.createEntry(slug, {
-      ...upload,
-      submission: null,
-    });
+    await ctx.services.collections.createEntry(
+      slug,
+      {
+        ...upload,
+        submission: null,
+      },
+      { as: "system" }
+    );
   } catch (error) {
     await discard(ctx, upload.media);
     throw error;

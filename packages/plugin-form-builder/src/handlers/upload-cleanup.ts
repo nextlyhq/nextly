@@ -201,10 +201,16 @@ async function giveUp(
     }
     if (!upload || upload.submission || upload.releasedAt) return undefined;
     const releasedAt = new Date();
-    await deps.collections.updateEntryInTransaction(tx, deps.uploadsSlug, id, {
-      releasedAt,
-      _overwrite: true,
-    });
+    await deps.collections.updateEntryInTransaction(
+      tx,
+      deps.uploadsSlug,
+      id,
+      {
+        releasedAt,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
     return { ...upload, releasedAt };
   });
 }

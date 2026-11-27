@@ -292,7 +292,8 @@ async function keyInSave(
     asPluginSubmission(
       { responseKey: target, _overwrite: true },
       { keepAsEvidence: false, setKey: target }
-    )
+    ),
+    { as: "system" }
   );
 }
 

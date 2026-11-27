@@ -242,7 +242,8 @@ async function claimOne(
       uploadsSlug,
       String(issued.id),
       // Replaces what is stored: the row was just read for update.
-      { submission: terms.submissionId, _overwrite: true }
+      { submission: terms.submissionId, _overwrite: true },
+      { as: "system" }
     );
     return;
   }
@@ -258,7 +259,8 @@ async function claimOne(
         form: terms.formId,
         field,
         submission: terms.submissionId,
-      }
+      },
+      { as: "system" }
     );
   }
 }
@@ -359,7 +361,8 @@ async function releaseWhere(
         write.transaction,
         uploadsSlug,
         String(upload.id),
-        { releasedAt, _overwrite: true }
+        { releasedAt, _overwrite: true },
+        { as: "system" }
       );
     }
     if (data.length < DELETE_PAGE) return;
