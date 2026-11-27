@@ -170,12 +170,16 @@ export async function runCodemodAction(
     }
     const verb = options.dryRun === true ? "Would rewrite" : "Rewrote";
     if (rewritten.length === 0) {
-      logger.info(`No call needed changing in ${counted(files.length, "file")}.`);
+      logger.info(
+        `No call needed changing in ${counted(files.length, "file")}.`
+      );
     } else {
       const changed = reports.filter(
         report => report.rewritten.length > 0
       ).length;
-      logger.success(`${verb} ${counted(rewritten.length, "call")} in ${counted(changed, "file")}:`);
+      logger.success(
+        `${verb} ${counted(rewritten.length, "call")} in ${counted(changed, "file")}:`
+      );
       for (const line of rewritten) logger.item(line);
     }
     if (unrewritable.length > 0) {

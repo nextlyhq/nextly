@@ -211,6 +211,26 @@ describe("a plugin service call that relied on the trusted default", () => {
     ).toEqual(["its options spread in a value, which may name a user"]);
   });
 
+  it("knows the collection service handed on by itself, by its own method names", () => {
+    expect(
+      run(
+        `await deps.collections.updateEntryInTransaction(tx, slug, id, data);`
+      ).output
+    ).toBe(
+      `await deps.collections.updateEntryInTransaction(tx, slug, id, data, { as: "system" });`
+    );
+    expect(run(`await collections.findEntryById(slug, id);`).output).toBe(
+      `await collections.findEntryById(slug, id, { as: "system" });`
+    );
+    // A name any API could have is read only through `.services`.
+    for (const source of [
+      `await deps.collections.count(slug, where);`,
+      `await deps.media.delete(id);`,
+    ]) {
+      expect(run(source).output).toBe(source);
+    }
+  });
+
   it("reads each method's options where the service takes them", () => {
     // A transactional write's options sit one place further out.
     expect(

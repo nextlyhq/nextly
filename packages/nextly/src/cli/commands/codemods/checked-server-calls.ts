@@ -414,6 +414,49 @@ function serviceDecision(
   return { kind: "edit", edits: [firstEntry(source, object, 'as: "system"')] };
 }
 
+/**
+ * The collection service's methods no other API is likely to share, by which
+ * it is known when handed on without `.services` in front of it. `count`,
+ * `createMany` and `updateMany` could be anything's, and are read only
+ * through `.services`.
+ */
+const COLLECTION_OWN_METHODS: ReadonlySet<string> = new Set(
+  Object.keys(COLLECTION_OPTIONS_AT).filter(
+    name => !["count", "createMany", "updateMany"].includes(name)
+  )
+);
+
+/** The name an expression is known by: a variable's, or a member's. */
+function nameOf(node: unknown): string | undefined {
+  if (isNode(node) && node.type === "Identifier") return node.name as string;
+  return memberName(node);
+}
+
+/**
+ * Where a plugin service method `method` of `owner` takes its options, or
+ * undefined where `owner` is not a plugin service: a service reached through
+ * `.services` (any method of its table), or the collection service by itself
+ * (only its own method names).
+ */
+function serviceReached(
+  owner: unknown,
+  method: string
+): { at: number } | undefined {
+  const name = nameOf(owner);
+  if (name === undefined || !Object.hasOwn(SERVICE_OPTIONS_AT, name))
+    return undefined;
+  const positions = SERVICE_OPTIONS_AT[name];
+  if (!Object.hasOwn(positions, method)) return undefined;
+  const parent =
+    isNode(owner) && owner.type !== "Identifier"
+      ? unwrapped(owner.object)
+      : undefined;
+  if (nameOf(parent) === "services") return { at: positions[method] };
+  return name === "collections" && COLLECTION_OWN_METHODS.has(method)
+    ? { at: positions[method] }
+    : undefined;
+}
+
 /** What the codemod does with `call`, or undefined for a call that is not a server call. */
 function decide(
   source: string,
@@ -456,22 +499,11 @@ function decide(
   ) {
     return directDecision(source, call);
   }
-  // `ctx.services.collections.createEntry(...)`
-  if (namespace !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, namespace)) {
-    const services = unwrapped((owner as SyntaxNode).object);
-    // `ctx.services`, or `services` taken out of the context.
-    const named =
-      memberName(services) ??
-      (isNode(services) && services.type === "Identifier"
-        ? services.name
-        : undefined);
-    if (named === "services") {
-      const positions = SERVICE_OPTIONS_AT[namespace];
-      if (Object.hasOwn(positions, method)) {
-        return serviceDecision(source, call, positions[method]);
-      }
-    }
-  }
+  // `ctx.services.collections.createEntry(...)`, and the collection service
+  // handed on by itself (`deps.collections.updateEntry(...)`,
+  // `collections.findEntryById(...)`), known by its own method names.
+  const service = serviceReached(owner, method);
+  if (service) return serviceDecision(source, call, service.at);
   return undefined;
 }
 
