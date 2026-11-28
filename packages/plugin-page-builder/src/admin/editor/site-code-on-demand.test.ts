@@ -25,11 +25,9 @@ vi.mock("./breakpoint-removal-step", async importOriginal => {
 });
 
 // One import for the file: a module imported once is not imported again.
-// That first import evaluates the editor's whole module graph, which has
-// taken more than the default 10 s hook timeout on a loaded CI runner.
 beforeAll(async () => {
   await import("./settings-dialog");
-}, 30_000);
+});
 
 describe("the settings dialog", () => {
   it("loads none of the site's code section until it is drawn", () => {

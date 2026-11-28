@@ -21,11 +21,9 @@ vi.mock("./site-style-tokens-studio", async importOriginal => {
 });
 
 // One import for the file: a module imported once is not imported again.
-// That first import evaluates the editor's whole module graph, which has
-// taken more than the default 10 s hook timeout on a loaded CI runner.
 beforeAll(async () => {
   await import("./editor-panels");
-}, 30_000);
+});
 
 describe("the editor's panels", () => {
   it("load none of the fonts panel until it is drawn", () => {
