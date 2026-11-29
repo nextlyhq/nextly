@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SeoContentType } from "../../settings/contract";
+import { personDraftOf, storedPeople } from "../people-draft";
 import {
   attentionItems,
   changesOf,
@@ -880,6 +881,37 @@ describe("a person's other names", () => {
       ],
       _rev: "2",
     });
+  });
+});
+
+describe("a person's facts the People tab has no field for", () => {
+  const SAM = {
+    name: "Sam Rivera",
+    nationality: "Canada",
+    awards: ["Open Source Award"],
+    credentials: [
+      {
+        name: "BSc Computer Science",
+        recognizedBy: { name: "Example University" },
+      },
+    ],
+  };
+
+  it("keeps a stored person's nationality, awards and credentials when another fact is edited", () => {
+    const listed = draftOf({ id: "s1", _rev: "2", people: [SAM] });
+    const draft: SettingsDraft = {
+      ...listed,
+      people: [{ ...listed.people[0], jobTitle: "Founder" }],
+    };
+
+    expect(changesOf({ id: "s1", _rev: "2", people: [SAM] }, draft)).toEqual({
+      people: [{ ...SAM, jobTitle: "Founder" }],
+      _rev: "2",
+    });
+  });
+
+  it("keeps them when the code's People are copied into the settings", () => {
+    expect(storedPeople([personDraftOf({ ...SAM })])).toEqual([SAM]);
   });
 });
 

@@ -322,6 +322,117 @@ describe("a stored list of People", () => {
     expect(peopleProblem(value)).toContain(said);
   });
 
+  it("accepts a person's nationality, awards and credentials", () => {
+    expect(
+      peopleProblem([
+        {
+          name: "Sam Rivera",
+          nationality: "Canada",
+          awards: ["Open Source Award"],
+          credentials: [
+            {
+              name: "BSc Computer Science",
+              url: "https://university.example/degrees/sam",
+              credentialCategory: "degree",
+              recognizedBy: {
+                name: "Example University",
+                url: "https://university.example",
+              },
+            },
+            { name: "Certified Cloud Architect" },
+          ],
+        },
+      ])
+    ).toBeNull();
+  });
+
+  it.each([
+    [{ nationality: 5 }, "Sam Rivera: nationality must be text"],
+    [{ nationality: ["Canada"] }, "Sam Rivera: nationality must be text"],
+    [{ awards: "Open Source Award" }, "Sam Rivera: awards must be a list"],
+    [{ awards: [" "] }, "Sam Rivera: awards must be a list of names"],
+    [{ credentials: { name: "BSc" } }, "credentials must be a list"],
+    [{ credentials: ["BSc"] }, "each credential needs a name"],
+    [{ credentials: [{ name: " " }] }, "each credential needs a name"],
+    [
+      { credentials: [{ name: "BSc", url: "university.example/sam" }] },
+      "the credential BSc must have a whole address, starting with https://",
+    ],
+    [
+      { credentials: [{ name: "BSc", credentialCategory: 2 }] },
+      "the credential BSc: its category must be text",
+    ],
+    [
+      { credentials: [{ name: "BSc", level: "bachelor" }] },
+      "the credential BSc has no level",
+    ],
+    [
+      { credentials: [{ name: "BSc", recognizedBy: "Example University" }] },
+      "the organization that recognizes BSc needs a name",
+    ],
+    [
+      {
+        credentials: [
+          { name: "BSc", recognizedBy: { url: "https://u.example" } },
+        ],
+      },
+      "the organization that recognizes BSc needs a name",
+    ],
+    [
+      {
+        credentials: [
+          { name: "BSc", recognizedBy: { name: "Uni", url: "u.example" } },
+        ],
+      },
+      "the organization that recognizes BSc must have a whole address",
+    ],
+    [
+      {
+        credentials: [
+          { name: "BSc", recognizedBy: { name: "Uni", country: "CA" } },
+        ],
+      },
+      "the organization that recognizes BSc has no country",
+    ],
+  ])("refuses a person with %j, naming %s", (facts, said) => {
+    expect(peopleProblem([{ name: "Sam Rivera", ...facts }])).toContain(said);
+  });
+
+  it("reads a person's nationality, awards and credentials trimmed, blanks left out", () => {
+    expect(
+      storedPeopleOf([
+        {
+          name: "Sam Rivera",
+          nationality: " Canada ",
+          awards: [" Open Source Award "],
+          credentials: [
+            {
+              name: " BSc ",
+              url: " https://university.example/sam ",
+              credentialCategory: " ",
+              recognizedBy: { name: " Example University " },
+            },
+          ],
+        },
+        { name: "Ali Raza", nationality: " ", awards: [], credentials: [] },
+      ])
+    ).toEqual([
+      {
+        name: "Sam Rivera",
+        nationality: "Canada",
+        awards: ["Open Source Award"],
+        credentials: [
+          {
+            name: "BSc",
+            url: "https://university.example/sam",
+            recognizedBy: { name: "Example University" },
+          },
+        ],
+      },
+      { name: "Ali Raza" },
+    ]);
+  });
+
   it("reads a stored list trimmed, and one that is not a list as none", () => {
     expect(
       storedPeopleOf([{ name: "  Sara Khan ", jobTitle: " ", otherNames: [] }])
@@ -336,6 +447,16 @@ describe("a stored list of People", () => {
         people: [{ name: "Sara Khan", sameAs: ["github.com/sara"] }],
       })
     ).toThrow(/structuredData\.people: Sara Khan: profiles/);
+    expect(() =>
+      rulesFromOptions(undefined, {
+        // A credential named by text alone, as a config read from JSON could hold.
+        people: JSON.parse(
+          '[{ "name": "Sam Rivera", "credentials": ["BSc"] }]'
+        ),
+      })
+    ).toThrow(
+      /structuredData\.people: Sam Rivera: each credential needs a name/
+    );
     expect(() =>
       rulesFromOptions(undefined, {
         // A kind no site is, as a config read from JSON could hold.
