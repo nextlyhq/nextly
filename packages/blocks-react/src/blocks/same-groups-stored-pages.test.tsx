@@ -7,7 +7,7 @@
  * of each kind whose supports grew, each holding values in the groups it
  * had then. A group a block gains writes nothing until it holds a value.
  *
- * `fixtures/stored-groups-before.css` is the sheet the blocks compiled this
+ * `fixtures/stored-groups-before.txt` is the sheet the blocks compiled this
  * page to before, held as written, never read back from the blocks now.
  */
 import { readFileSync } from "node:fs";
@@ -119,7 +119,7 @@ function sheetOf(document: BlockDocument): string {
 }
 
 const BEFORE = readFileSync(
-  new URL("./fixtures/stored-groups-before.css", import.meta.url),
+  new URL("./fixtures/stored-groups-before.txt", import.meta.url),
   "utf8"
 );
 
