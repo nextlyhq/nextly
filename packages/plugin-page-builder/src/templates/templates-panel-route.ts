@@ -17,6 +17,11 @@
  *   code declares, from the plugin's options, else the Address its template
  *   stores, selected in the same templates read as the caller, so it adds no
  *   read and reaches no one the templates themselves do not.
+ * - Which collections have pages (`collectionHasPages`), for the group's
+ *   offer and its explanation: from the declared addresses and the
+ *   templates already read, and, for a collection with neither, whether the
+ *   site's code declares where it is shown (`siteDeclaresAddress`, config
+ *   only, no row read). Only collections the caller may read are named.
  * - "Used by N entries": counted AS THE SYSTEM and answered as numbers only,
  *   as a set's page count is: the collection's entries, less those with a
  *   design of their own. Two counts per listed template, which is one per
@@ -51,6 +56,8 @@ import {
 } from "../pages-search-route";
 import { publishedDefinitionsOf } from "../published-definitions";
 
+import { collectionHasPages } from "./collection-pages";
+import { siteDeclaresAddress } from "./entry-designs-route";
 import {
   TEMPLATE_ADDRESS_FIELD,
   TEMPLATE_COLLECTION_FIELD,
@@ -59,6 +66,7 @@ import {
 import { servedAddressOf } from "./template-routing";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
+  type CollectionWithPages,
   type PanelTemplate,
   type TemplatesPanelResponse,
 } from "./templates-panel-contract";
@@ -95,6 +103,8 @@ export interface TemplatesPanelReads {
   ownDesignCount(collection: string): Promise<number>;
   /** Whether the caller may create a template at all. */
   mayCreateTemplates(): Promise<boolean>;
+  /** Whether the site's code declares where the collection is shown. */
+  siteDeclaresAddress(collection: string): Promise<boolean>;
   /** The published definitions these documents reach, by id. */
   definitions(
     documents: readonly BlockDocument[]
@@ -112,7 +122,7 @@ export async function readTemplatesPanel(
     canCreateTemplates: await reads.mayCreateTemplates(),
   };
   if (collections.length === 0) {
-    return { items: [], meta: { ...meta, definitions: {} } };
+    return { items: [], meta: { ...meta, definitions: {}, withPages: [] } };
   }
   const rows = (await reads.templates(collections.map(entry => entry.slug)))
     // Only a collection's template: an entry's own design names none.
@@ -149,13 +159,57 @@ export async function readTemplatesPanel(
   const drawn = items.flatMap(item =>
     item.document === null ? [] : [item.document]
   );
-  return {
-    items,
-    meta: {
-      ...meta,
-      definitions: drawn.length === 0 ? {} : await reads.definitions(drawn),
-    },
-  };
+  const [definitions, withPages] = await Promise.all([
+    drawn.length === 0 ? Promise.resolve({}) : reads.definitions(drawn),
+    collectionsWithPages(reads, collections, rows),
+  ]);
+  return { items, meta: { ...meta, definitions, withPages } };
+}
+
+/**
+ * The readable collections that have pages, by name. The site's own
+ * declaration is asked only of a collection with no template address in
+ * code and no template, since either already decides it.
+ */
+async function collectionsWithPages(
+  reads: TemplatesPanelReads,
+  collections: ReadonlyArray<{ slug: string; label: string }>,
+  rows: readonly TemplateRow[]
+): Promise<CollectionWithPages[]> {
+  const stored = new Map(rows.map(row => [row.collection, row.address]));
+  const judged = await Promise.all(
+    collections.map(async ({ slug, label }) => {
+      const templated = stored.has(slug);
+      const known = reads.declaredAddresses.has(slug) || templated;
+      const servedBySite = known
+        ? false
+        : await reads.siteDeclaresAddress(slug);
+      return collectionHasPages(slug, {
+        declared: reads.declaredAddresses,
+        servedBySite,
+        templated,
+      })
+        ? [
+            {
+              collection: slug,
+              label,
+              address: servedAddressOf(
+                reads.declaredAddresses,
+                slug,
+                stored.get(slug)
+              ),
+            },
+          ]
+        : [];
+    })
+  );
+  return judged
+    .flat()
+    .sort(
+      (a, b) =>
+        a.label.localeCompare(b.label) ||
+        a.collection.localeCompare(b.collection)
+    );
 }
 
 /** A row's text value, or undefined. */
@@ -311,6 +365,7 @@ function directPanelReads(
       ),
     mayCreateTemplates: async () =>
       (await ctx.caller?.can("create", templates, { anyEntry: true })) === true,
+    siteDeclaresAddress,
     definitions: async documents =>
       publishedDefinitionsOf(
         nextly,

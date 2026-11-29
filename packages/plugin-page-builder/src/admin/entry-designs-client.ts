@@ -210,6 +210,31 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * What a collection template is, said where people first meet one: the
+ * Design card of an entry whose collection has none, and the Pages panel's
+ * empty Collection templates group. "post" stands for the collection's own
+ * singular name, and "entry" for any collection where none is named.
+ */
+export const TEMPLATE_INTRO_WORDS = {
+  /** The name used where the line names no one collection. */
+  anyEntry: "Entry",
+  line: (singular: string): string =>
+    `Each ${inSentence(singular)} can have its own page on your site, all with one shared design. Design it once, and every ${inSentence(singular)} follows.`,
+  /** The picture's three steps: the entry's form, the design, its page. */
+  form: (singular: string): string => `${singular} form`,
+  sharedDesign: "Shared design",
+  itsPage: "Its page",
+  /**
+   * An example entry's page: at the collection's address where it is known
+   * ("/blog/hello"), else with the address left out.
+   */
+  examplePage: (address: string | null): string =>
+    `${address === null ? "/…" : address.replace(/\/+$/, "")}/hello`,
+  /** The new-template menu's heading over collections with no pages yet. */
+  otherCollections: "Other collections",
+} as const;
+
 /** The words every surface of an own design says, in one place. */
 export const OWN_DESIGN_WORDS = {
   pill: "Own design",
@@ -269,8 +294,12 @@ export const OWN_DESIGN_WORDS = {
   servedBySite: (plural: string): string =>
     `${plural} are shown on the site by its own page, not by a template.`,
   servedAt: (singular: string): string => `This ${inSentence(singular)} is at`,
-  createTemplate: (plural: string): string =>
-    `Create a collection template for ${inSentence(plural)}`,
+  /**
+   * The offer of a collection's first template, on the Design card and in
+   * the Pages panel: what it is for, said as the thing an author wants.
+   */
+  designEach: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
   creatingTemplate: "Creating the template…",
   removeTitle: (singular: string): string =>
     `Remove this ${inSentence(singular)}'s own design?`,

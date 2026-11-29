@@ -48,6 +48,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
+    siteDeclaresAddress: vi.fn(async () => false),
     ...over,
   };
 }
@@ -81,6 +82,10 @@ describe("the Pages panel's templates read", () => {
       templatesCollection: "templates",
       canCreateTemplates: true,
       definitions: { logo: doc("l") },
+      withPages: [
+        { collection: "posts", label: "Blog posts", address: "/blog" },
+        { collection: "events", label: "Events", address: null },
+      ],
     });
   });
 
@@ -110,6 +115,39 @@ describe("the Pages panel's templates read", () => {
     ]);
     // No read beyond the templates read the panel already makes.
     expect(given.templates).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the collections that have pages: an address in code, the site's own route, or a template", async () => {
+    const given = reads({
+      declaredAddresses: new Map([["articles", "/articles"]]),
+      collections: vi.fn(async () => [
+        { slug: "posts", label: "Blog post" },
+        { slug: "articles", label: "Article" },
+        { slug: "seo-pages", label: "SEO page" },
+        { slug: "categories", label: "Category" },
+      ]),
+      templates: vi.fn(async () => [
+        {
+          id: "t1",
+          title: "Blog post",
+          collection: "posts",
+          status: "draft",
+          address: null,
+        },
+      ]),
+      siteDeclaresAddress: vi.fn(async (slug: string) => slug === "seo-pages"),
+    });
+    const answer = await readTemplatesPanel(given);
+    expect(answer.meta.withPages).toEqual([
+      { collection: "articles", label: "Article", address: "/articles" },
+      { collection: "posts", label: "Blog post", address: null },
+      { collection: "seo-pages", label: "SEO page", address: null },
+    ]);
+    // The site's declaration is asked only where code and templates leave
+    // it open.
+    expect(given.siteDeclaresAddress).toHaveBeenCalledTimes(2);
+    expect(given.siteDeclaresAddress).toHaveBeenCalledWith("seo-pages");
+    expect(given.siteDeclaresAddress).toHaveBeenCalledWith("categories");
   });
 
   it("never counts fewer than no entries", async () => {

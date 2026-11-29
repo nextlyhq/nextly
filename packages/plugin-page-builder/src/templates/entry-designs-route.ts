@@ -72,6 +72,7 @@ import { readOrNull } from "../composition-route-kit";
 import { readingAsUser } from "../library-route";
 import { parseRouteQuery } from "../route-query";
 
+import { collectionHasPages } from "./collection-pages";
 import {
   ENTRY_DESIGNS_ENTRIES_MAX,
   ENTRY_DESIGNS_MAX,
@@ -311,6 +312,7 @@ function withheldAnswer(
       servedBySite: null,
       // Withheld with the template, which is where a stored one is read.
       address: null,
+      hasPages: false,
       entry: ask.entry ?? null,
       templatesCollection,
       names,
@@ -539,6 +541,13 @@ export async function readEntryDesigns(
       mayGiveDesign: mayCreate && template?.status === "published",
       servedBySite,
       address,
+      // From what this read already holds: a template address in code, the
+      // site's own route, or the template itself. No read of its own.
+      hasPages: collectionHasPages(collection, {
+        declared: guard.declaredAddresses,
+        servedBySite: servedBySite !== null,
+        templated: template !== null,
+      }),
       entry: ask.entry ?? null,
       templatesCollection: templates,
       names,
@@ -642,12 +651,7 @@ function directEntryDesignsReads(
     // address at all; only then is the entry read, as the caller, to fill it.
     siteAddress: async (collection, entry) => {
       const type = { kind: "collection", slug: collection } as const;
-      // A collection core does not know is shown nowhere.
-      const declared = await publicAddressOf(type).catch((error: unknown) => {
-        if (NextlyError.isNotFound(error)) return null;
-        throw error;
-      });
-      if (declared === null || declared.status === "none") return null;
+      if (!(await siteDeclaresAddress(collection))) return null;
       if (entry === undefined) return { address: null };
       const row = await readOrNull(async () =>
         (await getCachedNextly()).findByID({
@@ -663,6 +667,23 @@ function directEntryDesignsReads(
       return { address: found.status === "resolved" ? found.path : null };
     },
   };
+}
+
+/**
+ * Whether the site's code declares where `collection`'s entries are shown
+ * (core's `publicAddressOf`, asked with no entry, which reads nothing). A
+ * collection core does not know is shown nowhere. The one reading of it the
+ * Design card's "your site's own page" and the Pages panel's grouping share.
+ */
+export async function siteDeclaresAddress(collection: string): Promise<boolean> {
+  const declared = await publicAddressOf({
+    kind: "collection",
+    slug: collection,
+  }).catch((error: unknown) => {
+    if (NextlyError.isNotFound(error)) return null;
+    throw error;
+  });
+  return declared !== null && declared.status !== "none";
 }
 
 /**

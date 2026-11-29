@@ -385,6 +385,44 @@ describe("readEntryDesigns", () => {
     );
     expect(answer.meta.templateReadable).toBe(false);
     expect(answer.meta.address).toBeNull();
+    expect(answer.meta.hasPages).toBe(false);
+  });
+
+  it("says the collection has pages with an address in code, a template, or the site's own route, and not otherwise", async () => {
+    const declared = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS).injected
+    );
+    expect(declared.meta.hasPages).toBe(true);
+
+    // A draft template with no address still makes the collection one with
+    // pages: it is what its entries will be drawn with.
+    const templated = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, {
+        base: [{ id: 5, title: "Blog post", status: "draft" }],
+      }).injected
+    );
+    expect(templated.meta.hasPages).toBe(true);
+
+    const siteServed = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard().setup,
+      reads(ALL_RIGHTS, {}, undefined, { address: "/stories/a" }).injected
+    );
+    expect(siteServed.meta.hasPages).toBe(true);
+
+    const neither = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS).injected
+    );
+    expect(neither.meta.hasPages).toBe(false);
+    // Still a collection a template could draw: the Pages panel offers it
+    // under "Other collections".
+    expect(neither.meta.templateAllowed).toBe(true);
   });
 
   it("offers no template on a collection that cannot have one", async () => {
