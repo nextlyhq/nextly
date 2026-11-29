@@ -15,7 +15,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { defineCollection, text } from "nextly";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
 import { seoPlugin } from "../../plugin";
@@ -117,6 +117,34 @@ describe.each(getConfiguredTestDialects())(
       const english = await ask(`${SITE}/about.md`);
       expect(english.body.endsWith("---\n\n# About us\n")).toBe(true);
       expect(english.link).toBe(`<${SITE}/about>; rel="canonical"`);
+    });
+
+    it("asks a language's own domain for the page at a .md address with no copy, and no host a request names", async () => {
+      await boot(dialect);
+      // The site as each of its domains serves the page at a `.md` address.
+      const fetched: string[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+        const url = String(input instanceof Request ? input.url : input);
+        fetched.push(url);
+        return new Response(`the page at ${url}`, { status: 200 });
+      });
+      try {
+        // A page of the German domain's own at a `.md` address: no copy.
+        const german = await ask("https://acme-de.example/impressum.md");
+        expect(german.body).toBe(
+          "the page at https://acme-de.example/impressum.md"
+        );
+        // A host the site does not name is never fetched: the site's own
+        // address is asked instead.
+        const other = await ask("https://anyone.example/impressum.md");
+        expect(other.body).toBe(`the page at ${SITE}/impressum.md`);
+        expect(fetched).toEqual([
+          "https://acme-de.example/impressum.md",
+          `${SITE}/impressum.md`,
+        ]);
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
   }
 );

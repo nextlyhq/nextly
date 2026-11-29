@@ -949,7 +949,9 @@ Markdown, so it is always served the page.
 
 The Proxy reads nothing on a request for a copy at its `.md` address: where copies are on,
 or a server has not read the setting yet, it serves the request from the plugin's copy route, `/admin/api/plain-copy-files`, under the Nextly handler a scaffolded
-project mounts at `/admin/api`, and the visitor's address stays the `.md` one. On a host
+project mounts at `/admin/api`, and the visitor's address stays the `.md` one. A site that
+mounts the handler elsewhere (`withNextly({ apiRoute })`) doesn't get its copies at `.md`
+addresses yet: the rewrite always names `/admin/api`. On a host
 such as Vercel the Proxy runs in the visitor's region, often far from the site's database,
 and its answers are never cached; the route runs beside the site's other functions, where
 its reads are quick and its answer can be cached. A server that has only just started does
@@ -958,9 +960,10 @@ for a few seconds at most. Past that wait, it answers `503` with `cache-control:
 a `Retry-After` header, as the sitemap does, rather than the not-found page a reader might
 keep. Where no copy is served at the address (copies are off, no listed page is there, or a
 page of the site is at that address), the route answers with what the site serves there: it
-asks the site for the address, at its production address (or `baseUrl`), as a visitor does,
-and passes on the answer, the page's own status and headers included. Without either, it
-answers not found, since it never fetches a host a request names. Asked for at the page's own
+asks the site for the address, at the language's own domain where the request reached one the
+site configures, else at its production address (or `baseUrl`), as a visitor does, and passes
+on the answer, the page's own status and headers included. Without either, it answers not
+found, since it never fetches another host a request names. Asked for at the page's own
 address, a copy is answered by the Proxy and never held: the page is served until the copy can
 be.
 

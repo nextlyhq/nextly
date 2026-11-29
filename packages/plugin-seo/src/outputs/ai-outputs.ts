@@ -1835,9 +1835,10 @@ const NO_BODY_STATUSES = new Set([204, 205, 304]);
  * page for it in the visitor's place, as a copy's own page is asked for
  * (`RENDERING_HEADER`, which the Proxy passes on to the page), and answers
  * with what it answered: a page of the site at a `.md` address, the site's
- * own route serving one, or its not-found page. Asked at the site's own
- * address, never at a host a request names, so the route never fetches an
- * address a visitor chose; without one, not found.
+ * own route serving one, or its not-found page. Asked at the language's own
+ * domain where the request reached one the site configures, else at the
+ * site's own address, never at another host a request names, so the route
+ * never fetches an address a visitor chose; without either, not found.
  */
 async function pageAt(
   request: Request,
@@ -1845,7 +1846,11 @@ async function pageAt(
   url: URL,
   config: AiOutputsConfig
 ): Promise<Response> {
-  const site = await siteOriginFor(url.origin, ctx, config);
+  // A language's own domain, where the request reached one the site
+  // configures, else the site's own address.
+  const site =
+    (await languageDomainOf(url)) ??
+    (await siteOriginFor(url.origin, ctx, config));
   if (site === undefined) return notFound();
   const head = request.method === "HEAD";
   // The site's origin with the asked path set on it, never the path read as
@@ -1865,6 +1870,19 @@ async function pageAt(
     return pageUnreachable();
   }
   return passedOn(answered, head);
+}
+
+/**
+ * `url`'s origin where it is the domain the site configures for the
+ * language it asks for (`languageAddresses.by: "domain"`); else none. Read
+ * from the site's configuration, so a host a request names that the site
+ * does not is never answered.
+ */
+async function languageDomainOf(url: URL): Promise<string | undefined> {
+  const address = await addressOfRequest(url);
+  if (address === undefined) return undefined;
+  const domain = originOf(await servedAt("/", address.locale));
+  return domain === url.origin ? domain : undefined;
 }
 
 /** The headers the page at a copy's address is asked with, for `request`. */
