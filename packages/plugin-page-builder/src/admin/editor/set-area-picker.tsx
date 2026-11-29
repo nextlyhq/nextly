@@ -113,19 +113,17 @@ function groupsOf(items: readonly SetAreaChoice[]): {
   };
 }
 
-export function SetAreaPicker({
-  area,
-  id,
-  value,
-  onChoose,
-  disabled,
-  usedByOf,
-  onCreate,
-  errorId,
-}: SetAreaPickerProps): JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState("");
-  const listRoot = useRef<HTMLDivElement>(null);
+/**
+ * What a picker lists: the first components by name, and past them, once the
+ * list is cut, the server's matches for what is typed, which match every
+ * published component's title.
+ */
+function usePickerChoices(
+  area: RegionArea,
+  value: string | undefined,
+  open: boolean,
+  typed: string
+) {
   // The current choice's name and picture, without the list's pictures.
   const current = useSetAreaChoices(area, { selected: value });
   const listed = useSetAreaChoices(area, {
@@ -133,8 +131,6 @@ export function SetAreaPicker({
     pictures: true,
     enabled: open,
   });
-  // Past the first ones listed, the list is cut, and what is typed is asked
-  // of the server, which matches every published component's title.
   const cut = listed.data?.meta.more === true;
   const search = useSettled(typed);
   const searching = cut && typed.trim() !== "";
@@ -145,47 +141,85 @@ export function SetAreaPicker({
     search,
   });
   const answer = listed.data ?? current.data;
-  // What the list shows: the server's matches for exactly what is typed, or
-  // nothing until they arrive, so no row claims a match it was not.
-  const shown = !searching
-    ? answer
-    : search === typed.trim()
-      ? found.data
-      : undefined;
-  const picture = useSetPictures(
-    {
+  // The server's matches for exactly what is typed, or nothing until they
+  // arrive, so no row claims a match it was not.
+  const matches = search === typed.trim() ? found.data : undefined;
+  return {
+    answer,
+    shown: searching ? matches : answer,
+    cut,
+    // A search above the list: always once it is cut, else past a few rows.
+    searchable: cut || (answer?.items.length ?? 0) > SEARCH_ABOVE,
+    searching,
+    failed: (searching ? found.error : listed.error) !== null,
+    definitions: {
       ...current.data?.meta.definitions,
       ...listed.data?.meta.definitions,
       ...found.data?.meta.definitions,
     },
-    listed.data !== undefined
-  );
+    listedYet: listed.data !== undefined,
+  };
+}
+
+/** The trigger's facts: described by, and marked invalid with, a refusal. */
+function triggerOf(
+  id: string,
+  disabled: boolean,
+  controls: string,
+  errorId: string | undefined
+) {
+  return {
+    id,
+    disabled,
+    controls,
+    ...(errorId === undefined ? {} : { describedBy: errorId, invalid: true }),
+  };
+}
+
+export function SetAreaPicker({
+  area,
+  id,
+  value,
+  onChoose,
+  disabled,
+  usedByOf,
+  onCreate,
+  errorId,
+}: SetAreaPickerProps): JSX.Element {
+  const [open, setOpenOnly] = useState(false);
+  const [typed, setTyped] = useState("");
+  // A search lasts as long as the menu is open.
+  const setOpen = (next: boolean) => {
+    setOpenOnly(next);
+    if (!next) setTyped("");
+  };
+  const listRoot = useRef<HTMLDivElement>(null);
+  const {
+    answer,
+    shown,
+    cut,
+    searchable,
+    searching,
+    failed,
+    definitions,
+    listedYet,
+  } = usePickerChoices(area, value, open, typed);
+  const picture = useSetPictures(definitions, listedYet);
   const chosen = answer?.items.find(item => item.id === value);
   const listId = `${id}-list`;
   const label = AREA_LABELS[area];
   const groups = useMemo(() => groupsOf(shown?.items ?? []), [shown]);
   const choose = (next: string) => {
     setOpen(false);
-    setTyped("");
     const component = next === NONE_VALUE ? null : next;
     if (component !== (value ?? null)) onChoose(component);
   };
   return (
     <PictureMenuPopover
       open={open}
-      onOpenChange={next => {
-        setOpen(next);
-        if (!next) setTyped("");
-      }}
+      onOpenChange={setOpen}
       listRoot={listRoot}
-      trigger={{
-        id,
-        disabled,
-        controls: listId,
-        ...(errorId === undefined
-          ? {}
-          : { describedBy: errorId, invalid: true }),
-      }}
+      trigger={triggerOf(id, disabled, listId, errorId)}
       face={
         <>
           <span className="nx-pb-hf-picture" aria-hidden="true">
@@ -209,7 +243,7 @@ export function SetAreaPicker({
           rowValue.toLowerCase().includes(query.toLowerCase()) ? 1 : 0
         }
       >
-        {cut || (answer?.items.length ?? 0) > SEARCH_ABOVE ? (
+        {searchable ? (
           <CommandInput
             placeholder={`Search ${area}s and components`}
             value={typed}
@@ -239,7 +273,7 @@ export function SetAreaPicker({
         <ListNote
           area={label}
           answer={searching ? shown : answer}
-          failed={(searching ? found.error : listed.error) !== null}
+          failed={failed}
           searching={searching}
         />
       </Command>
