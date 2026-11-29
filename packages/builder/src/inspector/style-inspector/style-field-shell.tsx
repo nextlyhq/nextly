@@ -191,10 +191,24 @@ function inheritedShown(
   return rendered[leaf.cssProperty];
 }
 
-/** The brief source of an inherited value, or `undefined` for any other. */
-function sourceOf(
-  described: ReturnType<typeof describeProvenance>
+/**
+ * Where an inherited value shown in a control comes from, in brief, as the
+ * caption under its label says it; `undefined` while nothing is inherited.
+ */
+function inheritedSourceOf(
+  inherited: string | undefined,
+  answer: ProvenanceAnswer | undefined,
+  editing: EditedAddress,
+  descendant: string | undefined,
+  tokenPrefix: string
 ): string | undefined {
+  if (inherited === undefined) return undefined;
+  const described = describeProvenance(
+    answer?.provenance,
+    editing,
+    descendant,
+    tokenPrefix
+  );
   return described?.kind === "inherited" ? described.source : undefined;
 }
 
@@ -303,17 +317,13 @@ export function StyleControlField({
   const tokenPrefix = React.useContext(TokenPrefixContext);
   // Where it comes from, in the caption's words, for a control that names
   // the source inside itself as well.
-  const inheritedFrom =
-    inherited === undefined
-      ? undefined
-      : sourceOf(
-          describeProvenance(
-            answer?.provenance,
-            editing,
-            control.leaf.descendant,
-            tokenPrefix
-          )
-        );
+  const inheritedFrom = inheritedSourceOf(
+    inherited,
+    answer,
+    editing,
+    control.leaf.descendant,
+    tokenPrefix
+  );
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);

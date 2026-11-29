@@ -288,11 +288,13 @@ describe("None and Not set", () => {
       <InheritedValue.Provider value="#ff0000">
         <InheritedSource.Provider value="From Site text: Heading 2">
           <ColourChoices
-            choices={[]}
-            tokens={{ tokens: [] }}
-            read
-            stored={undefined}
-            offersNone={false}
+            listing={{
+              choices: [],
+              tokens: { tokens: [] },
+              read: true,
+              stored: undefined,
+              offersNone: false,
+            }}
             onChoose={() => undefined}
             onChosen={() => undefined}
           />

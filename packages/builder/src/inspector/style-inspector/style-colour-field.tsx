@@ -54,7 +54,11 @@ import type { StyleControl } from "../../styles/style-controls";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { useFieldDescription } from "../css-hint";
 
-import { ColourChoices, CustomColour } from "./colour-picker-choices";
+import {
+  ColourChoices,
+  CustomColour,
+  type ColourListing,
+} from "./colour-picker-choices";
 import { InheritedValue } from "./inherited-value";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { useDraft, TextField, useTypesLive } from "./style-text-field";
@@ -417,14 +421,16 @@ export function ColourField({
       >
         <ColourPicker
           shown={shown}
-          choices={choices}
-          tokensRead={tokens !== undefined}
+          listing={{
+            choices,
+            tokens,
+            read: tokens !== undefined,
+            stored,
+            offersNone: offersNoColour(control.leaf),
+          }}
           reference={reference}
           referenceLabel={storedLabel}
           referenceTip={heldTip(held, storedLabel, tokens)}
-          stored={stored}
-          tokens={tokens}
-          offersNone={offersNoColour(control.leaf)}
           actionName={actionName}
           describedBy={describes}
           invalid={describedBy !== undefined}
@@ -538,14 +544,10 @@ export function ColourField({
  */
 function ColourPicker({
   shown,
-  choices,
-  tokensRead,
+  listing,
   reference,
   referenceLabel,
   referenceTip,
-  stored,
-  tokens,
-  offersNone,
   actionName,
   describedBy,
   invalid,
@@ -557,21 +559,14 @@ function ColourPicker({
 }: {
   /** The resolved colour, or `undefined` when nothing here can resolve one. */
   shown: string | undefined;
-  choices: readonly SiteVariable[];
-  /** Whether the site's variables have arrived; until then the list waits. */
-  tokensRead: boolean;
+  /** What the list offers, and what the field holds, marked in it. */
+  listing: ColourListing;
   /** The identity the value refers to, or `null` for a value or none. */
   reference: string | null;
   /** What that reference is called, for the trigger. */
   referenceLabel: string;
   /** What the held variable is, for the trigger's tooltip; see `variableTip`. */
   referenceTip: string | undefined;
-  /** What the field holds, marked in the list. */
-  stored: StyleValue | undefined;
-  /** The site's tokens, which the colours' groups are read from. */
-  tokens: SiteTokenSet | undefined;
-  /** Whether the list offers "None (transparent)". */
-  offersNone: boolean;
   actionName: string;
   /** Everything describing the control: a refusal, a contrast verdict, or both. */
   describedBy: string | undefined;
@@ -630,16 +625,9 @@ function ColourPicker({
   return (
     <Popover
       open={open}
-      onOpenChange={next => {
-        setOpen(next);
-        if (next) {
-          setCustom(false);
-          return;
-        }
-        const own = superseded.current;
-        superseded.current = false;
-        onClosed(own ? "superseded" : "committed");
-      }}
+      onOpenChange={next =>
+        openChanged(next, { setOpen, setCustom, superseded, onClosed })
+      }
     >
       <PickerTrigger
         painted={painted}
@@ -684,11 +672,7 @@ function ColourPicker({
         }}
       >
         <ColourChoices
-          choices={choices}
-          tokens={tokens}
-          read={tokensRead}
-          stored={stored}
-          offersNone={offersNone}
+          listing={listing}
           // One discrete choice, committed at once; the close that follows
           // has nothing left to write.
           onChoose={onChoose}
@@ -707,6 +691,36 @@ function ColourPicker({
       </BuilderPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * The picker opened or closed. Opened, Custom color is folded again; closed,
+ * the gesture ends as superseded when a control writing this field itself
+ * dismissed it, and as committed otherwise, the mark read once and reset so
+ * it cannot leak into the next open.
+ */
+function openChanged(
+  next: boolean,
+  {
+    setOpen,
+    setCustom,
+    superseded,
+    onClosed,
+  }: {
+    setOpen: (open: boolean) => void;
+    setCustom: (custom: boolean) => void;
+    superseded: { current: boolean };
+    onClosed: (outcome: PickerClose) => void;
+  }
+): void {
+  setOpen(next);
+  if (next) {
+    setCustom(false);
+    return;
+  }
+  const own = superseded.current;
+  superseded.current = false;
+  onClosed(own ? "superseded" : "committed");
 }
 
 /**

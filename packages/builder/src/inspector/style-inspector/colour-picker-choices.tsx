@@ -329,33 +329,35 @@ function RecentRow({
   );
 }
 
+/** What a colour picker's list is drawn from. */
+export interface ColourListing {
+  /** The site's colours the field may hold, in the site's order. */
+  readonly choices: readonly SiteVariable[];
+  /** The site's tokens, which the colours' groups are read from. */
+  readonly tokens: SiteTokenSet | undefined;
+  /** Whether the site's colours have arrived. */
+  readonly read: boolean;
+  /** What the field holds, marked in the list. */
+  readonly stored: StyleValue | undefined;
+  /** Whether "None (transparent)" is offered: never on a text colour. */
+  readonly offersNone: boolean;
+}
+
 /**
  * The search, Recent and the list, in that order. `onChoose` is handed a
  * site colour as a reference, `null` for "Not set", or a colour as written;
  * `onChosen` closes the picker once a choice has been made.
  */
 export function ColourChoices({
-  choices,
-  tokens,
-  read,
-  stored,
-  offersNone,
+  listing,
   onChoose,
   onChosen,
 }: {
-  /** The site's colours the field may hold, in the site's order. */
-  choices: readonly SiteVariable[];
-  /** The site's tokens, which the colours' groups are read from. */
-  tokens: SiteTokenSet | undefined;
-  /** Whether the site's colours have arrived. */
-  read: boolean;
-  /** What the field holds, marked in the list. */
-  stored: StyleValue | undefined;
-  /** Whether "None (transparent)" is offered: never on a text colour. */
-  offersNone: boolean;
+  listing: ColourListing;
   onChoose: (value: StyleValue | null) => void;
   onChosen: () => void;
 }): React.JSX.Element {
+  const { choices, tokens, read, stored, offersNone } = listing;
   const save = React.useContext(SaveColourVariableContext);
   const inherited = React.useContext(InheritedValue);
   const source = React.useContext(InheritedSource);
@@ -419,16 +421,17 @@ export function ColourChoices({
         // search is also where a colour is typed to use or save.
         searchFrom={0}
         groups={listedGroups}
-        filter={(rows, typed) =>
-          searchedRows(typed, rows, choices, save !== undefined).map(row =>
-            row.row.kind === "save" && saving
-              ? { ...row, label: COLOUR_PICKER_WORDS.saving, disabled: true }
-              : row
-          )
-        }
-        onQuery={typed => {
-          setQuery(typed);
-          setRefused(false);
+        search={{
+          filter: (rows, typed) =>
+            searchedRows(typed, rows, choices, save !== undefined).map(row =>
+              row.row.kind === "save" && saving
+                ? { ...row, label: COLOUR_PICKER_WORDS.saving, disabled: true }
+                : row
+            ),
+          onQuery: typed => {
+            setQuery(typed);
+            setRefused(false);
+          },
         }}
         // Recent sits under the search while nothing is searched; a search
         // shows only what answers it.

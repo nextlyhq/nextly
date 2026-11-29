@@ -72,7 +72,7 @@ describe("a choice list's search", () => {
         ? choices
         : [{ key: "use", label: `Use ${query}` }, ...choices.slice(1, 2)]
     );
-    render(<List filter={filter} />);
+    render(<List search={{ filter }} />);
     expect(rows()).toEqual(["Paper", "Ink", "Paperclip"]);
     search("white");
     expect(rows()).toEqual(["Use white", "Ink"]);
@@ -84,9 +84,10 @@ describe("a choice list's search", () => {
     render(
       <List
         onPick={onPick}
-        filter={(choices, query) =>
-          query === "" ? choices : [{ key: "use", label: "Use it" }]
-        }
+        search={{
+          filter: (choices, query) =>
+            query === "" ? choices : [{ key: "use", label: "Use it" }],
+        }}
       />
     );
     search("x");
@@ -96,7 +97,7 @@ describe("a choice list's search", () => {
 
   it("says each change of the search", () => {
     const onQuery = vi.fn();
-    render(<List onQuery={onQuery} />);
+    render(<List search={{ onQuery }} />);
     search("pa");
     search("");
     expect(onQuery.mock.calls).toEqual([["pa"], [""]]);

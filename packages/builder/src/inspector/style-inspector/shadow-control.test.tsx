@@ -84,7 +84,7 @@ describe("a layer's fields", () => {
   it("Colour writes the colour typed", () => {
     const onWrite = vi.fn();
     render(<Host initial={ONE} onWrite={onWrite} />);
-    const colour = within(layer(1)).getByLabelText("Colour");
+    const colour = within(layer(1)).getByLabelText("Color");
     fireEvent.change(colour, { target: { value: "#ff0000" } });
     fireEvent.keyDown(colour, { key: "Enter" });
     expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px #ff0000");

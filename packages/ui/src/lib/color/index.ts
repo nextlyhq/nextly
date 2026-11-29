@@ -48,6 +48,9 @@ export { parseHex, toHex } from "./hex";
  * syntax CSS has, or `null` for text that is none of them yet: the reading the
  * picker's own fields use, for any surface that reads what an author types.
  */
+// Read by @nextlyhq/builder through this package's published `./color`
+// entry, which the analysis does not follow into another package.
+// fallow-ignore-next-line unused-export
 export { parseColour } from "./formats";
 
 /**
