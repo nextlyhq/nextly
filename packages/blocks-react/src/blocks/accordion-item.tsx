@@ -117,7 +117,9 @@ export const ACCORDION_ITEM_SUPPORTS = {
   color: true,
   typography: true,
   dimensions: true,
+  shadow: true,
   effects: true,
+  position: true,
 } as const;
 
 /**

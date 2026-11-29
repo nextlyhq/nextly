@@ -196,6 +196,8 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },
