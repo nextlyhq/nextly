@@ -314,8 +314,17 @@ export const quote: BlockDefinition<QuoteProps, PageContext> = defineBlock({
       role: "content",
       type: "textarea",
       inline: true,
+      // Shown on the canvas while it is empty, so a new Quote is placed with
+      // no words of its own (the example below is for previews).
+      placeholder: "Type a quote…",
     },
-    attribution: { label: "Who said it", role: "content", type: "text" },
+    // Empty on a new Quote too, its placeholder drawn under the quotation.
+    attribution: {
+      label: "Who said it",
+      role: "content",
+      type: "text",
+      placeholder: "Who said it",
+    },
     source: {
       label: "Source",
       section: "Source",

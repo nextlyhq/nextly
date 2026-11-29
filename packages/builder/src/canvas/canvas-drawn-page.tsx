@@ -9,7 +9,7 @@
  * @module canvas-drawn-page
  */
 
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { allBlocks, type BlockDocument } from "@nextlyhq/blocks-engine";
 import {
   PageRenderer,
   registeredBlocks,
@@ -31,6 +31,7 @@ import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
 import type { CanvasRegion } from "./canvas-regions";
 import { PagePlaceholder } from "./page-placeholder";
+import { textPlaceholderRules } from "./text-placeholders";
 
 // Moved beside `revealedForCanvas`, so a reader with no React (the page
 // checks) composes the page from the same definitions; kept importable here.
@@ -180,6 +181,17 @@ export function useDrawnPage({
     () => drawnRenderOf(rendered, document, applied),
     [rendered, document, applied]
   );
+  // The gray words empty text shows while it is edited, never stored and
+  // never on a published page (see `text-placeholders`).
+  const placeholders = useMemo(
+    () =>
+      textPlaceholderRules(
+        allBlocks(),
+        drawable.nodes,
+        drawnRender?.blocks ?? registeredBlocks()
+      ),
+    [drawable, drawnRender]
+  );
   const page = useMemo(
     () => (
       <BlockEnvironmentProvider value={environment}>
@@ -204,9 +216,19 @@ export function useDrawnPage({
         {placeholder === undefined ? null : (
           <PagePlaceholder words={placeholder} />
         )}
+        {placeholders === "" ? null : <style>{placeholders}</style>}
       </BlockEnvironmentProvider>
     ),
-    [drawnRender, drawable, sheet, environment, drawn, addressed, placeholder]
+    [
+      drawnRender,
+      drawable,
+      sheet,
+      environment,
+      drawn,
+      addressed,
+      placeholder,
+      placeholders,
+    ]
   );
   return { drawn, page };
 }
