@@ -491,11 +491,8 @@ export function entryPathResolver(
           (collection, ids) => servedPathsOf(collection, ids, language.locale),
           take
         );
-        return await titledLinks(
-          refs,
-          visible,
-          async ({ collection, id }) =>
-            paths.get(entryKey(collection, id)) ?? null
+        return await titledLinks(refs, visible, ({ collection, id }) =>
+          Promise.resolve(paths.get(entryKey(collection, id)) ?? null)
         );
       },
     };
