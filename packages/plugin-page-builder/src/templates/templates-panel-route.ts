@@ -13,6 +13,10 @@
  * - Their pictures: one read AS THE CALLER of the published documents, and
  *   their component definitions by the shared batched discovery
  *   (`publishedDefinitionsOf`), so a template draws as its published page.
+ * - Where each collection is served (`servedAddressOf`): the address its
+ *   code declares, from the plugin's options, else the Address its template
+ *   stores, selected in the same templates read as the caller, so it adds no
+ *   read and reaches no one the templates themselves do not.
  * - "Used by N entries": counted AS THE SYSTEM and answered as numbers only,
  *   as a set's page count is: the collection's entries, less those with a
  *   design of their own. Two counts per listed template, which is one per
@@ -48,9 +52,11 @@ import {
 import { publishedDefinitionsOf } from "../published-definitions";
 
 import {
+  TEMPLATE_ADDRESS_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
 } from "./template-preview-contract";
+import { servedAddressOf } from "./template-routing";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
   type PanelTemplate,
@@ -63,6 +69,8 @@ interface TemplateRow {
   readonly title: string;
   readonly collection: string;
   readonly status: string;
+  /** The Address the template stores, as read: none is null or empty. */
+  readonly address: unknown;
 }
 
 /**
@@ -71,6 +79,8 @@ interface TemplateRow {
  */
 export interface TemplatesPanelReads {
   readonly templatesCollection: string;
+  /** The addresses the site's code declares, by collection slug. */
+  readonly declaredAddresses: ReadonlyMap<string, string>;
   /** The collections the caller may read, each with its admin name. */
   collections(): Promise<ReadonlyArray<{ slug: string; label: string }>>;
   /** Those collections' templates, as the caller. */
@@ -130,6 +140,11 @@ export async function readTemplatesPanel(
     published: row.status === "published",
     document: documents.get(row.id) ?? null,
     use: { entries: uses[index] ?? 0 },
+    address: servedAddressOf(
+      reads.declaredAddresses,
+      row.collection,
+      row.address
+    ),
   }));
   const drawn = items.flatMap(item =>
     item.document === null ? [] : [item.document]
@@ -172,7 +187,8 @@ function directPanelReads(
   ctx: PanelRouteContext,
   nextly: PanelDirectApi,
   store: ComponentStore,
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  declaredAddresses: ReadonlyMap<string, string>
 ): TemplatesPanelReads {
   const templates = ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG;
   const components =
@@ -198,6 +214,7 @@ function directPanelReads(
     ).meta.total;
   return {
     templatesCollection: templates,
+    declaredAddresses,
     collections: async () => {
       const readable: Array<{ slug: string; label: string }> = [];
       for (const value of await registryRecords(ctx)) {
@@ -229,6 +246,7 @@ function directPanelReads(
             title: true,
             [TEMPLATE_COLLECTION_FIELD]: true,
             status: true,
+            [TEMPLATE_ADDRESS_FIELD]: true,
           },
           status: "all",
           sort: "title",
@@ -251,6 +269,7 @@ function directPanelReads(
               title: textOf(row, "title") ?? collection,
               collection,
               status: textOf(row, "status") ?? "draft",
+              address: row[TEMPLATE_ADDRESS_FIELD],
             },
           ];
         })
@@ -305,7 +324,9 @@ function directPanelReads(
 /** The route declaration: `read` on the templates collection, as resolved. */
 export function templatesPanelRoute(
   store: ComponentStore,
-  limits: () => DocumentLimits
+  limits: () => DocumentLimits,
+  /** The addresses the site's code declares, from the plugin's options. */
+  declaredAddresses: ReadonlyMap<string, string>
 ): {
   method: "GET";
   path: string;
@@ -320,7 +341,9 @@ export function templatesPanelRoute(
       const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
       const nextly = await getCachedNextly();
       return Response.json(
-        await readTemplatesPanel(directPanelReads(ctx, nextly, store, limits()))
+        await readTemplatesPanel(
+          directPanelReads(ctx, nextly, store, limits(), declaredAddresses)
+        )
       );
     },
   };

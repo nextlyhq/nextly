@@ -86,7 +86,7 @@ import {
   templateCollectionProblem,
   type TemplateGuardSetup,
 } from "./template-guard";
-import { storedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
+import { servedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
 
 /**
  * The filter the Direct API's `find` takes, as the plugin SDK's own handle
@@ -309,6 +309,8 @@ function withheldAnswer(
       mayCreateTemplate: false,
       mayGiveDesign: false,
       servedBySite: null,
+      // Withheld with the template, which is where a stored one is read.
+      address: null,
       entry: ask.entry ?? null,
       templatesCollection,
       names,
@@ -510,15 +512,16 @@ export async function readEntryDesigns(
   const template = templateOf(base.rows[0]);
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
-  // in code or stored on the template. Without one, a collection that
-  // declares a public address is shown by the site's own route, so the card
-  // must not say its entries are off the site for want of a template.
-  const pageBuilderServes =
-    guard.declaredAddresses.has(collection) ||
-    storedAddressOf(base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]) !== null;
-  const servedBySite = pageBuilderServes
-    ? null
-    : await reads.siteAddress(collection, ask.entry);
+  // in code (which wins) or stored on the template. Without one, a collection
+  // that declares a public address is shown by the site's own route, so the
+  // card must not say its entries are off the site for want of a template.
+  const address = servedAddressOf(
+    guard.declaredAddresses,
+    collection,
+    base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
+  );
+  const servedBySite =
+    address === null ? await reads.siteAddress(collection, ask.entry) : null;
 
   return {
     items,
@@ -535,6 +538,7 @@ export async function readEntryDesigns(
       mayCreateTemplate: mayCreate && templateAllowed && template === null,
       mayGiveDesign: mayCreate && template?.status === "published",
       servedBySite,
+      address,
       entry: ask.entry ?? null,
       templatesCollection: templates,
       names,
