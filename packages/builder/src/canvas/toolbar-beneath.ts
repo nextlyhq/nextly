@@ -34,7 +34,7 @@ import {
   overlaySpaceOf,
   visiblePartOf,
 } from "./geometry-dom";
-import { useHoveredBlockSetter } from "./hovered-block";
+import { useHoveredBlock, useHoveredBlockSetter } from "./hovered-block";
 import { TOOLBAR_GAP_PX, type ToolbarPlacement } from "./toolbar-actions";
 
 /**
@@ -218,8 +218,9 @@ function liesUnderBar(
 }
 
 /**
- * Whether the hovered block is one inside the selection that lies under the
- * bar, as a block sticking out past the selection's box can.
+ * The hovered block, and whether it is one inside the selection that lies
+ * under the bar (`covered`), as a block sticking out past the selection's box
+ * can.
  *
  * Only asked of a block inside the selection, never the selection itself, and
  * only while the bar is drawn outside the selection's own corner: a bar drawn
@@ -227,13 +228,13 @@ function liesUnderBar(
  * Measured after the bar is placed, and again whenever it is placed anew, which
  * it is after every edit, scroll or zoom.
  */
-export function useCoveredWithin(
+export function useHoveredAgainstBar(
   bar: React.RefObject<HTMLElement | null>,
-  hovered: string | null,
   selectedIds: readonly string[],
   document: BlockDocument,
   placement: ToolbarPlacement | null
-): boolean {
+): { hovered: string | null; covered: boolean } {
+  const hovered = useHoveredBlock();
   const asked =
     hovered !== null &&
     placement !== null &&
@@ -254,5 +255,5 @@ export function useCoveredWithin(
         : null
     );
   }, [bar, asked, placement]);
-  return asked !== null && covered === asked;
+  return { hovered, covered: asked !== null && covered === asked };
 }

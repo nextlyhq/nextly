@@ -117,7 +117,6 @@ import {
   onScreenOf,
   overlaySpaceOf,
 } from "./geometry-dom";
-import { useHoveredBlock } from "./hovered-block";
 import { clearanceWith } from "./scroll-clearance";
 import { useSelectionActions } from "./selection-actions";
 import {
@@ -131,7 +130,7 @@ import {
 } from "./toolbar-actions";
 import {
   measuredPartsOf,
-  useCoveredWithin,
+  useHoveredAgainstBar,
   useLookBeneath,
   withinSelection,
 } from "./toolbar-beneath";
@@ -791,7 +790,6 @@ export function BlockToolbar({
     return watchScreenBand(space.root, space.frame, measure);
   }, [measure, hidden, selectedId, canvasFrame]);
 
-  const hovered = useHoveredBlock();
   const lookBeneath = useLookBeneath(
     bar,
     selectedIds,
@@ -800,9 +798,8 @@ export function BlockToolbar({
     selectedId,
     !hidden
   );
-  const covered = useCoveredWithin(
+  const { hovered, covered } = useHoveredAgainstBar(
     bar,
-    hovered,
     selectedIds,
     document,
     placement
