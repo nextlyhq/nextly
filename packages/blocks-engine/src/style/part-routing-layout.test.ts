@@ -1,0 +1,143 @@
+/**
+ * A part that takes the root's `display` lays the block's children out, so
+ * the space between them follows it: the compiler spaces the part's
+ * children with the block's child gap, and switches their flow margin for
+ * `gap` where a node, a shared style or a ★ look makes the part flex or grid.
+ * The root's own children keep the space they had, and a block whose root
+ * lays its children out itself compiles as it did.
+ *
+ * @module style/part-routing-layout.test
+ */
+import { describe, expect, it } from "vitest";
+
+import type { BlockDocument, BlockNode } from "../document";
+import { FIXTURE_BREAKPOINTS } from "../validation.fixtures";
+
+import { compilePageCss, type StyleCompileContext } from "./compile-page";
+import type { NamedClass } from "./named-class";
+import {
+  blockPartClassName,
+  blockTypeClassName,
+  CHILD_GAP_CLASS,
+  nodeClassName,
+  PAGE_ROOT_CLASS,
+} from "./node-class";
+
+const TYPE = "acme/fold";
+const TYPE_CLASS = `.${blockTypeClassName(TYPE)}`;
+const SHELL = `.${blockPartClassName(TYPE, "shell")}`;
+const BODY = `.${blockPartClassName(TYPE, "body")}`;
+const GAP = `.${CHILD_GAP_CLASS}`;
+const ANCHOR = `.${PAGE_ROOT_CLASS}`;
+
+/** The block's parts: its children laid out in the body, inside the shell. */
+const ROUTED = {
+  [TYPE]: {
+    shell: {},
+    body: {
+      takesFromRoot: {
+        properties: ["display", "flexDirection", "gap"],
+        whenRootIs: ["shell"],
+      },
+    },
+  },
+} as unknown as StyleCompileContext["blockParts"];
+
+/** The same parts with the body taking no `display`: the root lays out. */
+const UNROUTED = {
+  [TYPE]: {
+    shell: {},
+    body: {
+      takesFromRoot: { properties: ["borderRadius"], whenRootIs: ["shell"] },
+    },
+  },
+} as unknown as StyleCompileContext["blockParts"];
+
+const row = { base: { base: { display: "flex", flexDirection: "row" } } };
+
+const rowStyle = {
+  id: "c-row",
+  slug: "row",
+  orderIndex: 0,
+  styles: row,
+} as unknown as NamedClass;
+
+function compile(
+  node: Partial<BlockNode>,
+  ctx: Partial<StyleCompileContext> = {}
+): string {
+  const doc = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [{ id: "n1", type: TYPE, version: 1, props: {}, ...node }],
+  } as unknown as BlockDocument;
+  return compilePageCss(doc, {
+    breakpoints: FIXTURE_BREAKPOINTS,
+    blockParts: ROUTED,
+    childGaps: { [TYPE]: "1rem" },
+    namedClasses: [rowStyle],
+    ...ctx,
+  } as StyleCompileContext).css;
+}
+
+/** The rules whose selector is exactly `selector`, each as its body. */
+function bodiesAt(css: string, selector: string): string[] {
+  return [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter(match => (match[1] ?? "").trim() === selector)
+    .map(match => (match[2] ?? "").trim());
+}
+
+describe("a part that takes the root's display", () => {
+  it("spaces the blocks it holds, and the root's own children as before", () => {
+    const css = compile({});
+    expect(
+      bodiesAt(
+        css,
+        `${ANCHOR} :where(${TYPE_CLASS}${GAP} > * + *, ${TYPE_CLASS}${GAP}${SHELL} > ${BODY} > * + *)`
+      )
+    ).toEqual(["margin-block-start: 1rem"]);
+    // And their gap, once the body is made a row.
+    expect(
+      bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS}, ${TYPE_CLASS}${SHELL} > ${BODY})`)
+    ).toEqual(["gap: 1rem"]);
+  });
+
+  it("takes the flow margin off the body's blocks where the node makes it a row", () => {
+    const node = `.${nodeClassName("n1")}`;
+    const css = compile({ styles: row as never });
+    expect(
+      bodiesAt(
+        css,
+        `${ANCHOR} :where(${node}${GAP}:not(${SHELL}) > * + *, ${node}${GAP}${SHELL} > ${BODY} > * + *)`
+      )
+    ).toEqual(["margin-block-start: 0"]);
+    // Not the root's own children: the title keeps its space above the body.
+    expect(css).not.toContain(`:where(${node}${GAP} > * + *)`);
+  });
+
+  it("does the same where a shared style the node wears makes it a row", () => {
+    const css = compile({ classes: [rowStyle.id] });
+    const worn = `${TYPE_CLASS}${GAP}.nx-c-row`;
+    expect(
+      bodiesAt(
+        css,
+        `${ANCHOR} :where(${worn}:not(${SHELL}) > * + *, ${worn}${SHELL} > ${BODY} > * + *)`
+      )
+    ).toEqual(["margin-block-start: 0"]);
+  });
+
+  it("leaves a block whose root lays out its children as it compiled", () => {
+    const node = `.${nodeClassName("n1")}`;
+    const css = compile({ styles: row as never }, { blockParts: UNROUTED });
+    expect(
+      bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS}${GAP} > * + *)`)
+    ).toEqual(["margin-block-start: 1rem"]);
+    expect(bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS})`)).toEqual([
+      "gap: 1rem",
+    ]);
+    expect(
+      bodiesAt(css, `${ANCHOR} :where(${node}${GAP} > * + *)`)
+    ).toEqual(["margin-block-start: 0"]);
+    expect(css).not.toContain(BODY.slice(1) + " >");
+  });
+});

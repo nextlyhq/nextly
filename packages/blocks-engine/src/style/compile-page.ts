@@ -110,7 +110,7 @@ import {
 } from "./node-class";
 import { OVERLAY_PREFIX, OVERLAY_RESET } from "./overlay";
 import { paddingPresetStyles } from "./padding-preset";
-import { partRouting } from "./part-routing";
+import { layoutRoutesOf, partRouting, routedSelectors } from "./part-routing";
 import { type CssRule, serializeRules } from "./serialize";
 import { SITE_TEXT_ROOT } from "./site-text";
 import type { StyleTraceEntry } from "./style-trace";
@@ -504,13 +504,20 @@ export function compilePageCss(
     // The type AND the marker, so the marker alone switches the gap off.
     const container = `${typeClass}.${CHILD_GAP_CLASS}`;
     flowGaps.set(type, flow.declarations);
+    // A part that takes the root's `display` holds the blocks it lays out
+    // (an Accordion item's body), so their space is written there too; the
+    // root's own children stay spaced as they were.
+    const laidOut = routedSelectors(container, "", layoutRoutesOf(routing, type));
+    const spacedIn = routedSelectors(typeClass, "", layoutRoutesOf(routing, type));
     rules.push(
       {
-        selector: `${defaultsAnchor} :where(${container} ${FLOW_CHILDREN})`,
+        selector: `${defaultsAnchor} :where(${[container, ...laidOut]
+          .map(box => `${box} ${FLOW_CHILDREN}`)
+          .join(", ")})`,
         declarations: flow.declarations,
       },
       {
-        selector: `${defaultsAnchor} :where(${typeClass})`,
+        selector: `${defaultsAnchor} :where(${[typeClass, ...spacedIn].join(", ")})`,
         declarations: spaced.declarations,
       },
       // A block whose own default lays it out as flex or grid spaces its
@@ -754,7 +761,8 @@ export function compilePageCss(
           contexts,
           defaultsAnchor,
           tokenPrefix,
-          stateSelectorsOfCompile
+          stateSelectorsOfCompile,
+          layoutRoutesOf(routing, type)
         )
       );
     }
@@ -852,7 +860,8 @@ export function compilePageCss(
         flowGaps.has(node.type) ? contexts : [],
         defaultsAnchor,
         tokenPrefix,
-        stateSelectorsOfCompile
+        stateSelectorsOfCompile,
+        layoutRoutesOf(routing, node.type)
       ),
     ];
     // Held out of the sheet when the node can be pruned at read time. Serialized on its own, so
@@ -1244,6 +1253,7 @@ function starredLayoutRules(
     about.contexts,
     about.defaultsAnchor,
     about.tokenPrefix,
-    about.stateSelectors
+    about.stateSelectors,
+    layoutRoutesOf(about.routing, type)
   );
 }

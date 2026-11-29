@@ -17,6 +17,12 @@
  * rule gains the same weight, so the order between tiers is the order it was,
  * and the block type's own defaults stay weightless.
  *
+ * A part that takes the root's `display` is where the block's children are
+ * laid out (an Accordion item's body, inside the `<details>` that keeps its
+ * title on a line of its own), so the space between them follows it: the
+ * compiler spaces the part's children and switches their flow margin for
+ * `gap` where the part is made flex or grid ({@link layoutRoutesOf}).
+ *
  * @module part-routing
  * @experimental
  */
@@ -31,7 +37,9 @@ import type { Declaration } from "./declarations";
 import { blockPartClassName } from "./node-class";
 
 /** Where one routed property goes: the wrappers it leaves, the part it reaches. */
-interface PartRoute {
+export interface PartRoute {
+  /** The block type whose parts these are. */
+  readonly type: string;
   /** The wrapper parts' class selectors, `.nx-bp-…`. */
   readonly wrappers: readonly string[];
   /** The receiving part's class selector. */
@@ -102,7 +110,7 @@ function routeOf(
   if (wrappers.length === 0 || css.size === 0) return undefined;
   return {
     properties: css,
-    route: { wrappers, target: partSelector(type, name) },
+    route: { type, wrappers, target: partSelector(type, name) },
   };
 }
 
@@ -146,6 +154,64 @@ interface RoutedRule {
   readonly declarations: Declaration[];
 }
 
+/**
+ * The selectors a routed group reaches its part with: the part inside each
+ * wrapper (directly, or inside another of the part's wrappers, as a picture
+ * in a link in a figure is), each keeping the root's state.
+ */
+export function routedSelectors(
+  root: string,
+  state: string,
+  routes: readonly PartRoute[]
+): string[] {
+  return routes.flatMap(r =>
+    r.wrappers.flatMap(outer => [
+      `${root}${outer}${state} > ${r.target}`,
+      ...r.wrappers
+        .filter(inner => inner !== outer)
+        .map(inner => `${root}${outer}${state} > ${inner} > ${r.target}`),
+    ])
+  );
+}
+
+/** The wrappers a set of routes leaves, each once, for a root's `:not()`. */
+function wrappersOf(routes: readonly PartRoute[]): string[] {
+  return [...new Set(routes.flatMap(r => r.wrappers))];
+}
+
+/**
+ * The routes that take one block type's `display`: the parts its children
+ * are laid out in, while its root is one of their wrappers. None for a block
+ * whose root lays its children out itself, which is every block that routes
+ * no `display`.
+ */
+export function layoutRoutesOf(
+  routing: PartRouting,
+  type: string
+): readonly PartRoute[] {
+  return (routing.get("display") ?? []).filter(route => route.type === type);
+}
+
+/**
+ * The boxes a container's children are laid out in, as selectors over the
+ * container's (each followed by a state): the container itself where no part
+ * takes its `display`; otherwise the container while it is no wrapper, and
+ * the part inside each wrapper. Asked by every rule that spaces children or
+ * switches their flow margin for `gap`, so those rules reach the box the
+ * `display` itself is written on.
+ */
+export function layoutBoxes(
+  container: string,
+  state: string,
+  routes: readonly PartRoute[]
+): string[] {
+  if (routes.length === 0) return [`${container}${state}`];
+  return [
+    `${container}:not(${wrappersOf(routes).join(", ")})${state}`,
+    ...routedSelectors(container, state, routes),
+  ];
+}
+
 /** The routes of one declaration list, as a key two lists can share. */
 function routesKey(routes: readonly PartRoute[]): string {
   return routes.map(r => `${r.target}<${r.wrappers.join(",")}`).join("|");
@@ -186,20 +252,14 @@ export function routeDeclarations(
   }
   const routed: RoutedRule[] = [];
   for (const { routes, declarations: group } of groups.values()) {
-    const wrappers = [...new Set(routes.flatMap(r => r.wrappers))];
     routed.push({
-      selector: `${root}:not(${wrappers.join(", ")})${state}`,
+      selector: `${root}:not(${wrappersOf(routes).join(", ")})${state}`,
       declarations: group,
     });
-    const targets = routes.flatMap(r =>
-      r.wrappers.flatMap(outer => [
-        `${root}${outer}${state} > ${r.target}`,
-        ...r.wrappers
-          .filter(inner => inner !== outer)
-          .map(inner => `${root}${outer}${state} > ${inner} > ${r.target}`),
-      ])
-    );
-    routed.push({ selector: targets.join(", "), declarations: group });
+    routed.push({
+      selector: routedSelectors(root, state, routes).join(", "),
+      declarations: group,
+    });
   }
   return { kept, routed };
 }
