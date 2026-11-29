@@ -119,7 +119,7 @@ async function region(page: Page, area: "header" | "footer"): Promise<Locator> {
 }
 
 function settings(page: Page): Locator {
-  return page.getByRole("region", { name: "Header & footer set" });
+  return page.getByRole("region", { name: "Header & footer" });
 }
 
 /** The set's areas as saved now, as the caller reads its working draft. */
@@ -194,7 +194,7 @@ test("+ New header & footer offers a copy of the site default", async ({
   const dialog = page.getByRole("dialog", { name: "New header & footer" });
   await dialog.getByRole("textbox", { name: "Name" }).fill(`Copy set ${STAMP}`);
   await dialog
-    .getByRole("radio", { name: new RegExp(`A copy of ${defaultTitle ?? ""}`) })
+    .getByRole("radio", { name: "A copy of the site default" })
     .click();
   await dialog.getByRole("button", { name: "Create" }).click();
   await expectSetView(page);
@@ -222,7 +222,7 @@ test("Also used by, and Make a separate copy points only this set at a copy", as
 }) => {
   const { first, second, header } = await seed(page);
   await openSetView(page, first);
-  await expect(settings(page)).toContainText(`Also used by ${SECOND}`);
+  await expect(settings(page)).toContainText(`Also used by Header & footer: ${SECOND}`);
   await settings(page)
     .getByRole("button", { name: "Make a separate copy" })
     .click();

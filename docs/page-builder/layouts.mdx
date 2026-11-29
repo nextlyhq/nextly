@@ -4,7 +4,8 @@ description: Choose which header and footer wrap your pages, set the site's defa
 ---
 
 A header & footer set says which components fill the areas around a page, such as its header and
-footer. Header & footer sets live under **Page Builder → Header & footer** in the admin. A header & footer set is
+footer. Header & footer sets live under **Page Builder → Header & footer** in the admin, where each
+one's form has a **Header** picker and a **Footer** picker. A header & footer set is
 published like a component: its draft can change without the site seeing it until you
 publish.
 
@@ -39,11 +40,12 @@ in the entry form, and reads the same in each. Every item has a small picture of
 header above its footer, drawn from the published set as a visitor gets it, then its name and a
 short note. It offers, in order:
 
-- **Site default**, with the default set's name, such as **Site default (Main)**, and the note
-  "Follows the site if the default changes". It reads **Site default (none set)** when the site has
-  no published default. The default set is not listed again under its own name.
-- Each other published set, noted "Header and footer", "Header only" or "Footer only". A set that
-  holds no header and no footer is not offered: choose **None** instead.
+- **Site default**, noted "Follows the site if the default changes", or "None yet: no header or
+  footer shows" when the site has no published default. It is never named by the default's own
+  name, and the default is not listed again under it.
+- Each other published one by its name, such as **Header & footer: Landing**, noted "Header and
+  footer", "Header only" or "Footer only". One that holds no header and no footer is not offered:
+  choose **None** instead.
 - Each set that is not published yet, noted "Not published: the site default shows until it is"
   (or "…no header or footer shows…" when the site has no usable default).
 - **None**, noted "No header or footer".
@@ -55,9 +57,9 @@ A page that already names a set the menu would not offer, such as the default se
 or an empty set, keeps it shown and selected. With more than ten sets, the menu has a **Search
 headers & footers** field above the list, matched by the database as the site's own search is.
 
-The line under the menu says which header & footer set is in effect and why, for example "Follows
-the site default, Main, because this page doesn't choose its own header & footer set." or "Landing
-(not published, so the site default shows)". A page naming a set the author cannot see, or one that
+The line under the menu says which header & footer is in effect and why, for example "Follows
+the site default, because this page doesn't choose its own header & footer." or "Header & footer:
+Landing (not published, so the site default shows)". A page naming a set the author cannot see, or one that
 was deleted, says so. When the sets can't be loaded the menu says "Couldn't load headers & footers"
 with **Try again**. An author who may not read header & footer sets sees the choice but cannot
 change it.
@@ -109,7 +111,7 @@ panel's **Header & footer** group, or from **Open in builder** on the admin's He
 list or in a set's form. **+ New header & footer**, at the end of the group, asks for a name and
 what the set starts from, then opens it the same way, as a draft:
 
-- **A copy of Main**: the site default's header and footer.
+- **A copy of the site default**: the site default's header and footer.
 - **The starter header and footer**: a new plain header and footer of its own, published, to edit.
 - **Empty**: no header or footer yet. The builder draws the set's header and footer around a grey **Page
   content goes here** box, where any page using the set goes. They are the set's working header
@@ -120,13 +122,14 @@ With nothing selected, the right panel shows the set's settings:
 - **Name**, the set's name.
 - **Header** and **Footer**, each a menu with a picture of every published component you can
   choose. The components marked **Use as: Header** (or **Footer**) come first, then **Other
-  components**, then **None**, which leaves that area empty in this set. A component another set
-  uses too says so, "Also used by Landing". Last comes **+ Create a header** (or **+ Create a
+  components**, then **None**, which leaves that part empty. A component another header & footer
+  uses too says so, "Also used by Header & footer: Landing". Last comes **+ Create a header** (or **+ Create a
   footer**). It makes a new header like the plain starter header (or footer), marked **Use as: Header** and
   published, and chooses it here; the toast's **Edit header** edits it in place. Only your own
   rights to create and publish components are needed, since the set itself changes only when you
   save or publish it.
-- Under a header another set also uses: "Also used by Landing", with **Make a separate copy**.
+- Under a header another set also uses: "Also used by Header & footer: Landing", with **Make a
+  separate copy**.
   It copies the header, as **Duplicate** does on a component, and points only this set at the
   copy, so you can change it without changing the other set's pages.
 - **Used on 11 pages**: how many pages show this set, including the pages that follow the site
@@ -137,7 +140,8 @@ With nothing selected, the right panel shows the set's settings:
 - A **⋯** menu with **Rename**, which puts you in the **Name** field, **Duplicate**, which makes
   a draft copy, and **Delete**, which works as [Removing a header & footer
   set](#removing-a-header--footer-set) describes. The site default can't be deleted until another
-  set is the default.
+  set is the default: "This is the site default. Make another header & footer the default before
+  deleting it."
 
 Changes to the name, the header and the footer are the set's own: **Save** stores them as the
 set's draft, and pages using the set keep showing it as published. **Publish** asks "Publish to
@@ -285,13 +289,13 @@ header & footer set's next save on its own drops it.
 
 ## Removing a header & footer set
 
-Delete or unpublish a header & footer set with **Remove header & footer set…**, in the bar at the top of the header & footer set's
+Delete or unpublish a header & footer set with **Remove header & footer…**, in the bar at the top of the header & footer set's
 edit screen, beside **History**. The header & footer set's own delete and unpublish are refused with
-"Use Remove header & footer set… on the set's screen to take it down safely.", from the admin's
+"Use Remove header & footer… on its own screen to take it down safely.", from the admin's
 menu, the Header & footer list and the API alike, and so is a scheduled release that would
 unpublish a header & footer set.
 
-Remove header & footer set first checks what stands in the way:
+Remove header & footer first checks what stands in the way:
 
 - **The site's default** can't be removed. Make another header & footer set the default first.
 - **Pages that use the header & footer set**: published pages, unpublished pages, and unpublished edits
@@ -340,7 +344,7 @@ Pages are moved as you, and your own rights decide each one:
 
 The dialog moves the pages a batch at a time, with a progress bar, and needs to stay open.
 **Stop**, or closing the dialog, stops the move: the pages already moved stay on the site
-default, the rest stay on the header & footer set, and the header & footer set is kept. Open Remove header & footer set again to
+default, the rest stay on the header & footer set, and the header & footer set is kept. Open Remove header & footer again to
 move the others. While the move runs, no page can be put on the header & footer set and it can't be made
 the default; the header & footer set itself can still be edited.
 
@@ -351,7 +355,7 @@ While a removal runs, which takes moments:
 - no page can be put on it ("This header & footer set is being removed, so pages can't choose it.
   Choose another header & footer set."). A page that already uses it can still be saved.
 
-A header & footer set unpublished with Remove header & footer set can't be made the default, or chosen for a page,
+A header & footer set unpublished with Remove header & footer can't be made the default, or chosen for a page,
 until it is published again. A page's header & footer set picker shows such a header & footer set greyed out, with
 the reason beside its name. If a page save lands at the very moment its header & footer set is removed,
 the page's choice is cleared and it uses the site's default header & footer set; a published page's live
@@ -409,7 +413,7 @@ it too (see [Publishing or unpublishing every
 language](/docs/configuration/collections#publishing-or-unpublishing-every-language)).
 
 A batch write with hooks turned off skips them. None of the checks above reach it, so
-such a write can take a header & footer set down without Remove header & footer set's checks. Two things are
+such a write can take a header & footer set down without Remove header & footer's checks. Two things are
 repaired afterwards: the background repair points the site's default back at a
 published header & footer set if the default was taken down this way, and a header & footer set published again
 this way can be made the default once the next background check has run.
@@ -427,7 +431,7 @@ npx nextly migrate
 
 In development you can use `npx nextly db:sync` instead.
 
-Remove header & footer set keeps its records in a table of the plugin's own,
+Remove header & footer keeps its records in a table of the plugin's own,
 `page_builder__layout_removals`. The plugin ships the migration that creates it, and
 `npx nextly migrate` applies it with your app's own migrations.
 
