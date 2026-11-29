@@ -199,6 +199,20 @@ export interface DrawnDocument {
   readonly components?: ComponentLookup | undefined;
 }
 
+/**
+ * The documents the canvas draws with the editor's addresses, which the rules
+ * about one block are read from: a header or footer while it is edited in
+ * place, else the page. Never both: the page under an edited region carries
+ * no addresses, and the two may share ids, so its rules would land on the
+ * region's blocks.
+ */
+export function addressedDocuments(
+  page: DrawnDocument,
+  region: DrawnDocument | undefined
+): DrawnDocument[] {
+  return [region ?? page];
+}
+
 /** The rules about one block: a bound value, and a value not drawn in place. */
 function blockRules(node: BlockNode, blocks: BlockResolver): string[] {
   const rules: string[] = [];

@@ -32,7 +32,7 @@ import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
 import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
 import { PagePlaceholder } from "./page-placeholder";
-import { textPlaceholderRules } from "./text-placeholders";
+import { addressedDocuments, textPlaceholderRules } from "./text-placeholders";
 
 // Moved beside `revealedForCanvas`, so a reader with no React (the page
 // checks) composes the page from the same definitions; kept importable here.
@@ -194,14 +194,15 @@ export function useDrawnPage({
     () =>
       textPlaceholderRules(
         allBlocks(),
-        // The page, and a header or footer edited in place, which is drawn
-        // from its own document beside the page's.
-        [
+        // The page, or a header or footer while it is edited in place: it is
+        // drawn from its own document, and the page under it then carries
+        // no addresses.
+        addressedDocuments(
           { document: drawable, components: drawnRender?.definitions },
-          ...(region === undefined
-            ? []
-            : [{ document: region.document, components: region.definitions }]),
-        ],
+          region === undefined
+            ? undefined
+            : { document: region.document, components: region.definitions }
+        ),
         drawnRender?.blocks ?? registeredBlocks()
       ),
     [drawable, drawnRender, region]

@@ -26,6 +26,7 @@ import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
 
 import {
   type DrawnDocument,
+  addressedDocuments,
   announcePlaceholder,
   markEditedEmpty,
   placeholderWordsAt,
@@ -391,6 +392,35 @@ describe("the canvas's placeholder rules", () => {
 
     expect(wordsDrawnOn(sheet, heading)).toEqual([]);
     expect(wordsDrawnOn(sheet, quote)).toEqual(["Who said it"]);
+  });
+
+  it("judge only the document drawn with addresses: an edited region, never the page under it", async () => {
+    // The page and the header share an id, as two documents may: the page's
+    // Heading is bound, the header's is not.
+    const shared = (bound: boolean): BlockNode[] => [
+      {
+        id: "same",
+        type: "core/heading",
+        version: 1,
+        props: { text: "" },
+        ...(bound ? { bindings: { text: { $bind: "title" } } } : {}),
+      },
+    ];
+    const page = pageOf(shared(true))[0]!;
+    const header = pageOf(shared(false))[0]!;
+    const region = await drawn(shared(false), true);
+    const heading = region.querySelector('[data-nx-node="same"]');
+    if (heading === null) throw new Error("not drawn");
+    const sheet = textPlaceholderRules(
+      coreBlocks,
+      addressedDocuments(page, header),
+      CORE
+    );
+
+    expect(addressedDocuments(page, header)).toEqual([header]);
+    expect(addressedDocuments(page, undefined)).toEqual([page]);
+    // The page's binding says nothing of the header's Heading.
+    expect(wordsDrawnOn(sheet, heading)).toEqual(["Type a heading…"]);
   });
 
   it("write a block's words as a string that cannot end the rule or its style element", () => {
