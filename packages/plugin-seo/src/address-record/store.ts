@@ -350,32 +350,47 @@ export async function rowsAt(
 }
 
 /**
- * The exact addresses the pages `ids` of `collection` hold, in every
- * language: one read for a whole batch of pages.
+ * The exact addresses the pages `holders` hold, in every language: one read
+ * for a whole batch of pages, of one type or of several, such as a run of
+ * Singles, which each hold one page of a type of their own. A read naming
+ * several types asks for every pairing of their types and ids, and keeps
+ * only the rows of the pages asked for.
  */
 export async function addressesOf(
   ctx: PluginContext,
-  collection: string,
-  ids: readonly string[]
+  holders: readonly AddressHolder[]
 ): Promise<RecordRow[]> {
-  if (ids.length === 0) return [];
+  if (holders.length === 0) return [];
   await recordReady(ctx);
   const columns = ctx.db.table(addressClaims);
   const found: RecordRow[] = [];
-  for (let at = 0; at < ids.length; at += PAGE) {
+  for (let at = 0; at < holders.length; at += PAGE) {
+    const asked = holders.slice(at, at + PAGE);
+    const wanted = new Set(asked.map(heldPageKey));
+    const collections = [...new Set(asked.map(holder => holder.collection))];
+    const [only] = collections;
+    const rows = await claimsWhere(
+      ctx.db,
+      allOf(
+        eq(columns.kind, "address"),
+        only !== undefined && collections.length === 1
+          ? eq(columns.holderCollection, only)
+          : inArray(columns.holderCollection, collections),
+        inArray(columns.holderId, [...new Set(asked.map(holder => holder.id))])
+      )
+    );
     found.push(
-      ...(await claimsWhere(
-        ctx.db,
-        allOf(
-          eq(columns.kind, "address"),
-          eq(columns.holderCollection, collection),
-          inArray(columns.holderId, ids.slice(at, at + PAGE))
-        )
-      ))
+      ...rows.filter(
+        row => row.holder !== null && wanted.has(heldPageKey(row.holder))
+      )
     );
   }
   return found;
 }
+
+/** The key a page is told apart by among pages of several types. */
+const heldPageKey = (holder: AddressHolder): string =>
+  `${holder.collection}|${holder.id}`;
 
 /** The claim key of every row a holder of `collection` keeps. */
 export async function keysHeldBy(

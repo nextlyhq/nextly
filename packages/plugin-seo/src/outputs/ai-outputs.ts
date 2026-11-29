@@ -222,14 +222,15 @@ async function listedHeads(
   readRules: ReadRules
 ): Promise<(at: number) => ListedHead> {
   const codeSlug = codePagesSlug(ctx);
-  const readable = await publicDocuments(
-    pages.filter(page => page.holder.collection !== codeSlug)
-  );
+  // Read at once: none of the three needs another's answer.
+  const [readable, codeHeads, renders] = await Promise.all([
+    publicDocuments(pages.filter(page => page.holder.collection !== codeSlug)),
+    codeHeadsOf(ctx, config, readRules),
+    // Whether pages may be rendered, read once for every page built in code.
+    rendersPages(ctx, config),
+  ]);
   const heads = await publicHeads(ctx, pages, readable, readRules);
-  const codeHeads = await codeHeadsOf(ctx, config, readRules);
-  // Each page built in code whose copy is served, decided as serving it is,
-  // whether pages may be rendered read once for them all.
-  const renders = await rendersPages(ctx, config);
+  // Each page built in code whose copy is served, decided as serving it is.
   const codeCopies = new Set<string>();
   for (const page of pages) {
     if (
@@ -372,8 +373,11 @@ export async function llmsTxtWithGroups(
     folder
   );
   const pages = listed.map(each => each.page);
-  const linked = await linkedCopies(ctx, pages, rules, config);
-  const headOf = await listedHeads(ctx, pages, config, readRules);
+  // Read at once: which copies are linked needs nothing of the heads.
+  const [linked, headOf] = await Promise.all([
+    linkedCopies(ctx, pages, rules, config),
+    listedHeads(ctx, pages, config, readRules),
+  ]);
   const entries: LlmsEntry[] = listed.map(({ page, section }, at) => {
     const head = headOf(at);
     return {
@@ -814,7 +818,9 @@ async function publicEntries(
  * reads them: the Public role's grants, the type's read rule and each
  * field's read rule decide what is in each, so nothing an output publishes
  * holds more than the public may read. A page the public may not read has
- * none. One read per type and language, a hundred pages at a time.
+ * none. One read per type and language, a hundred pages at a time, every
+ * type and language read at once: each is its own read, and none waits on
+ * another's.
  */
 export async function publicDocuments(
   pages: readonly ListedPage[]
@@ -828,17 +834,19 @@ export async function publicDocuments(
     groups.set(group, list);
   }
   const nextly = await getCachedNextly();
-  for (const group of groups.values()) {
-    const [first] = group;
-    if (first === undefined) continue;
-    try {
-      await (first.holder.collection.startsWith("single:")
-        ? publicSingle(nextly, first, found)
-        : publicEntries(nextly, group, found));
-    } catch (error) {
-      if (!refusedToPublic(error)) throw error;
-    }
-  }
+  await Promise.all(
+    [...groups.values()].map(async group => {
+      const [first] = group;
+      if (first === undefined) return;
+      try {
+        await (first.holder.collection.startsWith("single:")
+          ? publicSingle(nextly, first, found)
+          : publicEntries(nextly, group, found));
+      } catch (error) {
+        if (!refusedToPublic(error)) throw error;
+      }
+    })
+  );
   return found;
 }
 
@@ -1196,11 +1204,15 @@ async function copyOf(
       descriptionCopyFor(page, head)
     );
   }
-  const document = (await publicDocuments([page])).get(readingKey(page));
+  // Read at once: what its route last supplied is used only once the
+  // public's reading says the page is the public's to read.
+  const [readable, routes] = await Promise.all([
+    publicDocuments([page]),
+    readRouteRecords(ctx, [routePageOf(page)]),
+  ]);
+  const document = readable.get(readingKey(page));
   if (document === undefined) return null;
-  const route = (await readRouteRecords(ctx, [routePageOf(page)])).get(
-    routeValuesKey(routePageOf(page))
-  );
+  const route = routes.get(routeValuesKey(routePageOf(page)));
   const head = await publicHead(ctx, page, document, readRules, route);
   // The stored copy without front matter, so a page whose stored fields
   // hold no words can be copied from its rendered page instead.
@@ -1733,11 +1745,14 @@ export function plainCopyProxyHandler(
       const asked = copyAskedFor(request);
       if (asked === undefined) return;
       const { url, atPage } = asked;
+      // The site's settings read once a language for the whole answer:
+      // every step of it asks them, and none can see them change.
+      const reading = { ...config, readRules: onceEach(config.readRules) };
       if (!addressRecordReady()) {
-        const waited = await waitForRecord(ctx, url, atPage, config);
+        const waited = await waitForRecord(ctx, url, atPage, reading);
         if (waited !== "ready") return waited;
       }
-      const copy = await plainCopyAt(ctx, url, config, atPage);
+      const copy = await plainCopyAt(ctx, url, reading, atPage);
       if (copy === null) return;
       return {
         response: new Response(request.method === "HEAD" ? null : copy.body, {
