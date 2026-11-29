@@ -221,6 +221,12 @@ export interface PlainControls {
    * section mid-edit; next time the block is selected, it is in its section.
    */
   readonly added?: ReadonlySet<string> | undefined;
+  /**
+   * The rows the block's family keeps out of view that were drawn in their
+   * section while the block has been selected. Cleared, one stays where it
+   * is, so the field the author is in doesn't vanish under them.
+   */
+  readonly kept?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -264,10 +270,19 @@ export function arrangeCssProperties(
     const drawnHere = drawnByPlainControls(section, plain);
     for (const property of section.properties) {
       const { home, fields } = splitFields(property);
-      const addedHere =
-        home.folded === "add" && plain.added?.has(home.property) === true;
+      const folds = home.folded === "add";
+      const addedHere = folds && plain.added?.has(home.property) === true;
+      const keptHere =
+        folds && !addedHere && plain.kept?.has(home.property) === true;
       if ((home.tierShows && !addedHere) || drawnHere.has(home.property)) {
         kept.push(home);
+      } else if (keptHere) {
+        // Drawn as a row its tier shows, wherever it has an effect.
+        kept.push({
+          ...home,
+          tierShows: true,
+          common: home.set || home.applies,
+        });
       } else extras.push(cssRow(home.property, home, [], section));
       for (const { field, row } of fields) {
         extras.push(cssRow(`${row.property}.${field}`, row, [field], section));

@@ -165,8 +165,8 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // element, so a box never shows them. A child's share of a Row or a Grid
     // is in "Inside its parent".
     properties: [
-      ["objectFit", "common-on-media"],
-      ["objectPosition", "common-on-media"],
+      ["objectFit", "common"],
+      ["objectPosition", "common"],
       ["width", "common"],
       ["height", "common"],
       ["minWidth", "common"],
@@ -377,8 +377,9 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
  *   has a size, and space around it. A block offering Spacing alone has no
  *   size of its own to be space with.
  * - `line`: a line, supporting Border but neither Text nor Background, and
- *   known to draw no picture. An embed supports the same groups and draws
- *   one, which is what tells the two apart.
+ *   drawing a rule (an `<hr>`), as the canvas reads it. An embed supports the
+ *   same groups and draws a frame, or a placeholder while it has no link,
+ *   which is what tells the two apart.
  * - `content`: every other block: text, pictures, buttons, icons.
  */
 export type BlockFamily = "container" | "content" | "line" | "space";
@@ -395,13 +396,15 @@ const DRAWN_GROUPS: readonly StyleGroup[] = [
 
 /**
  * A block's family, from the engine groups its `supports` offers and whether
- * it draws a picture (`undefined` until the canvas has said). `undefined`
- * where it can't be told: a block offering no group, or a line-shaped one
- * whose picture isn't known yet, which shows every row as before.
+ * it draws a rule (`undefined` until the canvas has said what it draws).
+ * `undefined` where it can't be told: a block offering no group, or a
+ * line-shaped one whose drawing isn't known yet (before the canvas reads it,
+ * or in a block-style editor, which has no canvas), which shows every row as
+ * before.
  */
 export function blockFamilyOf(
   groups: ReadonlySet<StyleGroup>,
-  replaced: boolean | undefined
+  drawsRule: boolean | undefined
 ): BlockFamily | undefined {
   if (groups.size === 0) return undefined;
   if (groups.has("layout")) return "container";
@@ -413,8 +416,8 @@ export function blockFamilyOf(
   }
   const draws = DRAWN_GROUPS.some(group => groups.has(group));
   if (groups.has("border") && !draws) {
-    if (replaced === undefined) return undefined;
-    return replaced ? "content" : "line";
+    if (drawsRule === undefined) return undefined;
+    return drawsRule ? "line" : "content";
   }
   return "content";
 }

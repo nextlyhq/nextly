@@ -20,6 +20,7 @@ import {
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import * as React from "react";
 import {
   afterEach,
   beforeAll,
@@ -63,7 +64,19 @@ function mount(
   renderedTag: string,
   base?: StyleValues,
   props: Record<string, unknown> = {}
-): void {
+): (base?: StyleValues) => void {
+  const view = render(panelFor(type, renderedTag, base, props));
+  // The same block once its values change, as an edit leaves it.
+  return next => view.rerender(panelFor(type, renderedTag, next, props));
+}
+
+/** The Style panel over one block of a type holding these base values. */
+function panelFor(
+  type: string,
+  renderedTag: string,
+  base: StyleValues | undefined,
+  props: Record<string, unknown>
+): React.JSX.Element {
   const styles: NodeStyles | undefined =
     base === undefined ? undefined : { base: { [BASE_BREAKPOINT]: base } };
   const document = {
@@ -105,7 +118,7 @@ function mount(
     lockRefusalFor: () => undefined,
     composed: () => undefined,
   } as unknown as EditorState;
-  render(
+  return (
     <StyleInspectorPanel
       editor={editor}
       sideOrientation={LTR}
@@ -147,6 +160,35 @@ describe("a Divider's corner radius", () => {
     expect(
       [...(row?.querySelectorAll("input") ?? [])].map(input => input.value)
     ).toContain("8");
+  });
+});
+
+describe("a row kept out of view, once cleared", () => {
+  it("stays drawn in its group while the block stays selected", () => {
+    const edit = mount("core/divider", "hr", { borderRadius: "8px" });
+    expect(draws(open("Border"), "borderRadius")).toBe(true);
+    edit(undefined);
+    expect(draws(open("Border"), "borderRadius")).toBe(true);
+  });
+
+  it("keeps a Button's image rows when its image is removed", () => {
+    const edit = mount(
+      "core/button",
+      "a",
+      { background: { url: "https://example.com/a.png" } },
+      { label: "Go" }
+    );
+    expect(draws(open("Background"), "background")).toBe(true);
+    edit(undefined);
+    expect(draws(open("Background"), "background")).toBe(true);
+    expect(screen.queryByRole("button", { name: "+ Image" })).toBeNull();
+  });
+});
+
+describe("an Embed with no link yet", () => {
+  it("keeps its corner radius: its placeholder is no line", () => {
+    mount("core/embed", "div");
+    expect(draws(open("Border"), "borderRadius")).toBe(true);
   });
 });
 

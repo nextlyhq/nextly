@@ -325,7 +325,7 @@ export function inspectStyle(
   // rows make no sense on it, and so stay out of view until they hold one.
   const family = blockFamilyOf(
     new Set(supported.map(entry => entry.group)),
-    context.replaced
+    drawsRule(options, at)
   );
   const inspected = [...allowed].flatMap(property => {
     const entry = getStyleProperty(property);
@@ -349,10 +349,12 @@ export function inspectStyle(
     }
     const has = applies(property, context);
     const folded = familyFold(family, property);
-    // One the family adds from "Add CSS property" is out of view until it
-    // holds a value here, then drawn in its section like any other.
+    // One the family adds from "Add CSS property" is out of view until the
+    // target holds a value for it, at this device and state or any other,
+    // then drawn in its section like any other.
     const shows =
-      tierShows(placement.tier, tiers) && (folded !== "add" || row.set);
+      tierShows(placement.tier, tiers) &&
+      (folded !== "add" || storedAnywhere(styles, property));
     const fields = fieldAnswers(property, context);
     return [
       {
@@ -395,6 +397,31 @@ export function inspectStyle(
     ...(objectFit === undefined ? {} : { objectFit }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * Whether the block draws a rule (an `<hr>`), as the canvas reads it:
+ * `undefined` until it has, and false for a picture.
+ */
+function drawsRule(
+  options: StyleInspectionOptions | undefined,
+  at: ReadAt
+): boolean | undefined {
+  if (options?.media === true) return false;
+  const tag = at.cascade?.subject.tag;
+  return tag === undefined ? undefined : asciiLower(tag) === "hr";
+}
+
+/** Whether a target stores a property at any state and device. */
+function storedAnywhere(
+  styles: NodeStyles | undefined,
+  property: string
+): boolean {
+  return Object.values(styles ?? {}).some(byBreakpoint =>
+    Object.values(byBreakpoint ?? {}).some(
+      values => values !== undefined && Object.hasOwn(values, property)
+    )
+  );
 }
 
 /**

@@ -30,7 +30,12 @@ import { inspectStyle } from "./inspector/style-inspector/style-inspector";
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());
 
-const PICTURES: ReadonlySet<string> = new Set(["core/image", "core/embed"]);
+/** The element each block draws where it isn't a box, as the canvas reads it. */
+const DRAWN: Readonly<Record<string, string>> = {
+  "core/image": "img",
+  "core/embed": "iframe",
+  "core/divider": "hr",
+};
 
 /** A newly added block, read as the canvas reads it. */
 function inspected(block: (typeof coreBlocks)[number]) {
@@ -41,12 +46,13 @@ function inspected(block: (typeof coreBlocks)[number]) {
       { id: "a", type: block.name, version: block.version, props: {} },
     ] as BlockNode[],
   };
-  const media = PICTURES.has(block.name);
+  const tag = DRAWN[block.name] ?? "div";
+  const media = tag === "img" || tag === "iframe";
   const inspection = inspectStyle(document, "a", {
     media,
     cascade: {
       trace: [],
-      subject: { nodeId: "a", tag: media ? "img" : "div" },
+      subject: { nodeId: "a", tag },
     },
   });
   if (inspection === null) throw new Error(`${block.name} has no Style tab`);

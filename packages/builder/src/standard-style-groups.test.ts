@@ -16,6 +16,7 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  getStyleProperty,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -32,8 +33,21 @@ import {
 
 afterEach(() => clearBlocks());
 
-/** The blocks that draw a picture, as the canvas reads them. */
-const PICTURES: ReadonlySet<string> = new Set(["core/image", "core/embed"]);
+/** The element each block draws where it isn't a box, as the canvas reads it. */
+const DRAWN: Readonly<Record<string, string>> = {
+  "core/image": "img",
+  "core/embed": "iframe",
+  "core/divider": "hr",
+};
+
+/**
+ * Whether a row has an effect only on a picture (an image's fit and focal
+ * point), by the engine's catalog: listed only where the block draws one.
+ */
+function onlyOnPictures(property: string): boolean {
+  const when = getStyleProperty(property)?.appliesWhen ?? [];
+  return when.length > 0 && when.every(each => each === "replaced");
+}
 
 /** How the block is read: on the canvas (what it draws known), or not yet. */
 interface Reading {
@@ -76,6 +90,7 @@ function shownGroups(type: string, reading: Reading = {}): ShownGroup[] {
       group: section.label,
       rows: section.properties
         .filter(each => !behind.includes(each))
+        .filter(each => each.applies || !onlyOnPictures(each.property))
         .map(each => each.property),
       ...(behind.length === 0
         ? {}
@@ -87,7 +102,7 @@ function shownGroups(type: string, reading: Reading = {}): ShownGroup[] {
 /** A core block as the canvas draws it. */
 function onCanvas(type: string, state?: StyleState): ShownGroup[] {
   return shownGroups(type, {
-    tag: PICTURES.has(type) ? "img" : "div",
+    tag: DRAWN[type] ?? "div",
     ...(state === undefined ? {} : { state }),
   });
 }
@@ -169,6 +184,12 @@ describe("the standard Style groups of the core blocks", () => {
     expect(rowsOf(onCanvas("core/embed", "focus"))).toContain("outline");
   });
 
+  it("keeps an Embed's corner radius while it has no link and draws a placeholder", () => {
+    expect(rowsOf(shownGroups("core/embed", { tag: "div" }))).toContain(
+      "borderRadius"
+    );
+  });
+
   it("shows a Divider everything before the canvas has read what it draws", () => {
     // Not yet known to be a line (and in a block-style editor, which has no
     // canvas): every row shows, as it did before.
@@ -183,7 +204,12 @@ describe("a row a family keeps out of view, once it holds a value", () => {
   beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 
   /** Where a Divider holding a corner radius draws it. */
-  function radiusOf(added?: ReadonlySet<string>) {
+  function radiusOf(
+    added?: ReadonlySet<string>,
+    state: StyleState = "base",
+    holds = true,
+    kept?: ReadonlySet<string>
+  ) {
     const document: BlockDocument = {
       ...pageWith("core/divider"),
       nodes: [
@@ -192,17 +218,21 @@ describe("a row a family keeps out of view, once it holds a value", () => {
           type: "core/divider",
           version: 1,
           props: {},
-          styles: { base: { base: { borderRadius: "8px" } } },
+          ...(holds
+            ? { styles: { base: { base: { borderRadius: "8px" } } } }
+            : {}),
         } as BlockNode,
       ],
     };
     const inspection = inspectStyle(document, "a", {
       media: false,
+      state,
       cascade: { trace: [], subject: { nodeId: "a", tag: "hr" } },
     });
     const arranged = arrangeCssProperties(inspection?.sections ?? [], {
       blockType: "core/divider",
       added,
+      kept,
     });
     return {
       inBorder: arranged.sections
@@ -214,6 +244,25 @@ describe("a row a family keeps out of view, once it holds a value", () => {
 
   it("is drawn in its own group", () => {
     expect(radiusOf()).toEqual({ inBorder: true, inCssProperties: false });
+  });
+
+  it("is drawn in its group while another state is edited", () => {
+    // The radius is at the base state; the Hover state shows it inherited.
+    expect(radiusOf(undefined, "hover")).toEqual({
+      inBorder: true,
+      inCssProperties: false,
+    });
+  });
+
+  it("stays in its group once cleared, while the block stays selected", () => {
+    expect(
+      radiusOf(undefined, "base", false, new Set(["borderRadius"]))
+    ).toEqual({ inBorder: true, inCssProperties: false });
+    // And without having been drawn there, it is one to add.
+    expect(radiusOf(undefined, "base", false)).toEqual({
+      inBorder: false,
+      inCssProperties: true,
+    });
   });
 
   it("stays in CSS properties while the author who added it there sets it", () => {

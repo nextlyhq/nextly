@@ -549,7 +549,10 @@ export function styleEntries(
   parent?: ParentArrangement,
   flow?: PlainFlow,
   arranges?: boolean,
-  added?: ReadonlySet<string>
+  held?: {
+    readonly added?: ReadonlySet<string> | undefined;
+    readonly kept?: ReadonlySet<string> | undefined;
+  }
 ): SettingEntry[] {
   const props = inspection?.sections.styleProps ?? [];
   // Arranged as the tab draws them, so a search finds a row where it is
@@ -558,7 +561,8 @@ export function styleEntries(
   const arranged = arrangeCssProperties(sections, {
     blockType: shortcuts?.node?.type,
     arranges,
-    added,
+    added: held?.added,
+    kept: held?.kept,
   });
   return [
     ...arranged.sections.flatMap(section => {

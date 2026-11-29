@@ -105,6 +105,8 @@ export function StyleSections({
   // Layout is Arrange's to keep.
   const arranges = reading !== undefined && reading.arrange.mode !== "custom";
   const added = useAddedProperties(surroundings.nodeId);
+  const kept = useKeptRows(surroundings.nodeId, sections);
+  const revealed = useRevealedRows(surroundings.nodeId);
   const arranged = arrangeCssProperties(sections, {
     blockType:
       target.kind === "block"
@@ -113,6 +115,7 @@ export function StyleSections({
         : undefined,
     arranges,
     added: added.added,
+    kept,
   });
   // What the panel's filter keeps in Style: what these controls draw.
   useReportStyle(
@@ -122,7 +125,8 @@ export function StyleSections({
     report.styles,
     report.parent,
     arranges,
-    added.added
+    added.added,
+    kept
   );
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
@@ -145,33 +149,70 @@ export function StyleSections({
         ]),
   ]);
   return (
-    <FocalFrame.Provider value={{ picture, position, fit }}>
-      <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-        {arranged.sections.map(section => (
-          <StyleSectionItem
-            // Keyed by group alone, so a closed section whose heading reads
-            // the same is kept as it is for the next block. What a field
-            // holds is keyed by node inside it (`SectionBody`).
-            key={section.key}
-            section={section}
-            open={open.includes(section.key)}
-            hidden={!sectionShown(match, "style", section.key)}
-            readOnlyReason={readOnlyReason}
-            {...surroundings}
-          />
-        ))}
-        {css === undefined ? null : (
-          <CssPropertiesSection
-            extras={css}
-            added={added}
-            readOnlyReason={readOnlyReason}
-            surroundings={surroundings}
-          />
-        )}
-      </Accordion>
-    </FocalFrame.Provider>
+    <RevealedRows.Provider value={revealed}>
+      <FocalFrame.Provider value={{ picture, position, fit }}>
+        <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
+          {arranged.sections.map(section => (
+            <StyleSectionItem
+              // Keyed by group alone, so a closed section whose heading reads
+              // the same is kept as it is for the next block. What a field
+              // holds is keyed by node inside it (`SectionBody`).
+              key={section.key}
+              section={section}
+              open={open.includes(section.key)}
+              hidden={!sectionShown(match, "style", section.key)}
+              readOnlyReason={readOnlyReason}
+              {...surroundings}
+            />
+          ))}
+          {css === undefined ? null : (
+            <CssPropertiesSection
+              extras={css}
+              added={added}
+              readOnlyReason={readOnlyReason}
+              surroundings={surroundings}
+            />
+          )}
+        </Accordion>
+      </FocalFrame.Provider>
+    </RevealedRows.Provider>
   );
 }
+
+/**
+ * The rows the block's family keeps out of view that have been drawn in
+ * their section, holding a value, while this block is selected: cleared, they
+ * stay drawn, so the field the author is using doesn't vanish under them.
+ * Panel state, like the folds; it starts empty for the next block.
+ */
+function useKeptRows(
+  nodeId: string,
+  sections: readonly StyleSection[]
+): ReadonlySet<string> {
+  const [kept, setKept] = React.useState<{
+    readonly nodeId: string;
+    readonly ids: ReadonlySet<string>;
+  }>(() => ({ nodeId, ids: new Set() }));
+  const held = sections
+    .flatMap(section => section.properties)
+    .filter(property => property.folded === "add" && property.tierShows)
+    .map(property => property.property);
+  const signature = held.join(",");
+  React.useEffect(() => {
+    if (signature === "") return;
+    setKept(current => {
+      const ids = new Set(current.nodeId === nodeId ? current.ids : []);
+      const before = ids.size;
+      for (const id of signature.split(",")) ids.add(id);
+      return current.nodeId === nodeId && ids.size === before
+        ? current
+        : { nodeId, ids };
+    });
+  }, [nodeId, signature]);
+  return kept.nodeId === nodeId ? kept.ids : EMPTY_SET;
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
 
 /**
  * The elements whose content is an external resource the box fits, which is
@@ -335,9 +376,7 @@ function SectionBody({
     breakpoints,
   };
   const { shown, arrange } = useSectionRows(section, surroundings);
-  // The rows its own button brought into view ("+ Image"), for this block
-  // while it stays selected: the body is keyed by node.
-  const [revealed, setRevealed] = React.useState<ReadonlySet<string>>(NONE);
+  const { revealed, reveal } = React.useContext(RevealedRows);
   return (
     <SectionFields
       sectionKey={section.key}
@@ -346,14 +385,44 @@ function SectionBody({
       surroundings={surroundings}
       arrange={arrange}
       revealed={revealed}
-      onReveal={property =>
-        setRevealed(current => new Set([...current, property]))
-      }
+      onReveal={reveal}
     />
   );
 }
 
 const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The rows a section's own button brought into view ("+ Image"), or that
+ * were drawn holding a value, for the selected block: held above the
+ * sections, so a section closing and opening again keeps them.
+ */
+const RevealedRows: React.Context<{
+  readonly revealed: ReadonlySet<string>;
+  readonly reveal: (property: string) => void;
+}> = React.createContext({ revealed: NONE, reveal: (_property: string) => {} });
+
+/** The rows brought into view on one block, while it stays selected. */
+function useRevealedRows(
+  nodeId: string
+): React.ContextType<typeof RevealedRows> {
+  const [held, setHeld] = React.useState<{
+    readonly nodeId: string;
+    readonly ids: ReadonlySet<string>;
+  }>(() => ({ nodeId, ids: NONE }));
+  const reveal = React.useCallback(
+    (property: string) =>
+      setHeld(current => {
+        const ids = current.nodeId === nodeId ? current.ids : NONE;
+        return ids.has(property)
+          ? current
+          : { nodeId, ids: new Set([...ids, property]) };
+      }),
+    [nodeId]
+  );
+  const revealed = held.nodeId === nodeId ? held.ids : NONE;
+  return React.useMemo(() => ({ revealed, reveal }), [revealed, reveal]);
+}
 
 /**
  * Whether a row waits behind its section's own button: the block's kind
@@ -577,6 +646,21 @@ function SectionFields({
 }): React.JSX.Element {
   const target = React.useContext(StyleTargetContext);
   const fields = React.useRef<HTMLFieldSetElement>(null);
+  // A row drawn in place of its button stays drawn while the block is
+  // selected, so removing the image doesn't take the field from under focus.
+  const shownFolds = shown
+    .filter(
+      property =>
+        property.folded === "reveal" &&
+        !(revealed ?? NONE).has(property.property) &&
+        !waitsBehindButton(property, revealed ?? NONE, surroundings, target)
+    )
+    .map(property => property.property)
+    .join(",");
+  React.useEffect(() => {
+    if (shownFolds === "") return;
+    for (const property of shownFolds.split(",")) onReveal?.(property);
+  }, [shownFolds, onReveal]);
   const [focusRow, setFocusRow] = React.useState<string | undefined>();
   // Focus goes to the row the button brought in, which took its place.
   React.useEffect(() => {
