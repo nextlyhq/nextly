@@ -1,5 +1,5 @@
 /**
- * "Make this a setting of the component", from a placement's inspector: the
+ * "Make this a property of the component", from a placement's inspector: the
  * component's own props a field could fill that are not settings yet, and
  * the host service that adds one.
  *
