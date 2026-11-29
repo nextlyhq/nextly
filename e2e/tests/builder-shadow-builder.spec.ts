@@ -16,6 +16,7 @@ import { expect, type Page } from "@playwright/test";
 import { openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -79,6 +80,8 @@ async function openSpacing(page: Page): Promise<void> {
       .click();
   }
   await panel.getByRole("tab", { name: /^Spacing/ }).click();
+  // Shadows is not the tab's first group, which alone a first visit opens.
+  await openDesignGroup(panel, "Shadows");
 }
 
 /** Types into a field and presses Enter. */

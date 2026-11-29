@@ -1,14 +1,17 @@
 /**
  * One variable's row in the Design panel: a swatch, a type specimen or a
- * kind icon, its name, a value chip for what is not a colour, and a ⋯ menu.
+ * kind icon, its name, its value (a colour's hex), and a ⋯ menu. Nothing on
+ * the row is cut: a long name wraps onto a second line, and where the row is
+ * too narrow for both, the value sits under the name. Only a name longer
+ * than two lines is cut, and the row's tooltip says it whole.
  * The row opens the variable's editor beside it; F2 or the menu's Rename
  * edits the name in place in the row, and Shift+F10 or the menu key opens
  * the menu, as they do in a file list.
  *
  * A colour shows one swatch, split corner to corner, light at the top left
- * and dark at the bottom right, where its dark value differs. How widely a
- * variable is used is said in the row's tooltip and in its name to a screen
- * reader, not drawn on the row.
+ * and dark at the bottom right, where its dark value differs. The row's
+ * tooltip says its whole name and how widely it is used, which its name
+ * says to a screen reader too.
  *
  * @module variable-row
  */
@@ -129,6 +132,7 @@ export function VariableRow({
               tokens={tokens}
               mode={mode}
               reach={reach}
+              counted={usage !== undefined}
               marked={fresh?.marked === true}
               builtIn={builtIn}
               open={open}
@@ -218,6 +222,7 @@ function RowTrigger({
   tokens,
   mode,
   reach,
+  counted,
   marked,
   builtIn,
   open,
@@ -230,6 +235,8 @@ function RowTrigger({
   tokens: SiteTokenSet;
   mode: TokenMode;
   reach: VariableReach | undefined;
+  /** Whether the host counts usage, so an unread count says so. */
+  counted: boolean;
   marked: boolean;
   /** Marked "Built-in"; see {@link VariableRowProps.builtIn}. */
   builtIn: boolean;
@@ -240,7 +247,12 @@ function RowTrigger({
   onKeyDown: ((event: React.KeyboardEvent) => void) | undefined;
 }): React.JSX.Element {
   return (
-    <CountTip reach={reach} quiet={quiet}>
+    <CountTip
+      name={shownName(entry)}
+      reach={reach}
+      counted={counted}
+      quiet={quiet}
+    >
       <PopoverTrigger asChild>
         <button
           ref={button}
@@ -401,19 +413,23 @@ function RowFace({
   return (
     <>
       <RowLead entry={entry} token={token} tokens={tokens} mode={mode} />
-      <RowName entry={entry} />
-      {builtIn ? (
-        <span className="nx-vars__built-in" aria-hidden="true">
-          Built-in
-        </span>
-      ) : null}
-      {marked ? (
-        <span className="nx-vars__new" aria-hidden="true">
-          New
-        </span>
-      ) : (
-        <RowTail entry={entry} token={token} tokens={tokens} mode={mode} />
-      )}
+      {/* The name and its value wrap as one: the value goes under the name
+          where the row has no room for both. */}
+      <span className="nx-vars__words">
+        <RowName entry={entry} />
+        {builtIn ? (
+          <span className="nx-vars__built-in" aria-hidden="true">
+            Built-in
+          </span>
+        ) : null}
+        {marked ? (
+          <span className="nx-vars__new" aria-hidden="true">
+            New
+          </span>
+        ) : (
+          <RowTail entry={entry} token={token} tokens={tokens} mode={mode} />
+        )}
+      </span>
     </>
   );
 }
@@ -742,10 +758,11 @@ function siteFamily(tokens: SiteTokenSet, mode: TokenMode): string | undefined {
   return family === "" || /var\s*\(/i.test(family) ? undefined : family;
 }
 
-/** The row's trailing value chip; none on a colour row. */
+/** The row's value: a colour's hex, or a chip for any other kind. */
 function RowTail({
   entry,
   token,
+  tokens,
   mode,
 }: {
   entry: VariableEntry;
@@ -753,9 +770,15 @@ function RowTail({
   tokens: SiteTokenSet;
   mode: TokenMode;
 }): React.JSX.Element | null {
-  // A colour's one swatch says its values; nothing follows its name.
-  if (token === undefined || entry.row.kind === "color") return null;
+  if (token === undefined) return null;
   const own = valueFor(token, mode);
+  if (entry.row.kind === "color") {
+    return (
+      <span className="nx-vars__hex" aria-hidden="true">
+        {colourText(own, tokens, mode)}
+      </span>
+    );
+  }
   const words = tailWords(entry, own);
   const chip = (
     <span
@@ -787,6 +810,19 @@ function RowTail({
       {chip}
     </span>
   );
+}
+
+/**
+ * A colour's value as its row shows it: its hex for the mode shown, in
+ * capitals as designers write it, or the value as written where it names
+ * something no hex can say.
+ */
+function colourText(
+  own: string,
+  tokens: SiteTokenSet,
+  mode: TokenMode
+): string {
+  return colourHexOf(own, tokens, mode)?.toUpperCase() ?? own;
 }
 
 /**

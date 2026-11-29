@@ -8,9 +8,15 @@
  * page builder serves its collection nowhere, so no entry is a page yet.
  *
  * "+ New collection template" is offered only while some collection has no
- * template and the author may make one, and offers only those collections;
- * choosing one makes its template and opens it. With no template yet, the
- * group says what one is for.
+ * template and the author may make one, and offers only those collections:
+ * first the ones that have pages (`collectionHasPages`: an address in code
+ * or the site's own route), then every other one a template could draw under
+ * "Other collections", so a Schema Builder collection meant for pages gets
+ * its first template here. Choosing one makes its template and opens it.
+ *
+ * With no template yet, the group says what one is, in the same line and
+ * picture as an entry's Design card, with "+ Design how each post looks"
+ * for each collection that has pages.
  *
  * Hidden from an author who may not read templates: the read is refused, and
  * the group is not drawn at all.
@@ -23,7 +29,9 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   toast,
 } from "@nextlyhq/ui";
@@ -38,16 +46,20 @@ import {
 } from "../../templates/template-actions-contract";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
+  type CollectionWithPages,
   type PanelTemplate,
   type TemplatesPanelResponse,
 } from "../../templates/templates-panel-contract";
 import {
   builderHref,
+  OWN_DESIGN_WORDS,
   reasonOf,
   runTemplateAction,
+  TEMPLATE_INTRO_WORDS,
 } from "../entry-designs-client";
 import { useDocumentPictures } from "../header-footer-pictures";
 import { useRefreshOnReturn } from "../refresh-on-return";
+import { TemplateIntro } from "../TemplateIntro";
 
 /** The group's key in the panel's fold memory. */
 const TEMPLATES_GROUP = "collection-templates";
@@ -61,6 +73,27 @@ function noteOf(template: PanelTemplate): string {
   const use = `Used by ${String(entries)} ${entries === 1 ? "entry" : "entries"}`;
   const state = template.published ? use : `${use} · Draft`;
   return template.address === null ? `${state} · No address` : state;
+}
+
+/**
+ * Make `collection`'s template and open it in the builder, or say why it
+ * could not be made: what every offer of a new template in the group runs.
+ */
+function makeTemplate(
+  collection: string,
+  templatesCollection: string
+): Promise<void> {
+  return runTemplateAction({ kind: "create-template", collection }).then(
+    result => {
+      const id = result?.template?.id;
+      if (id !== undefined) navigateTo(builderHref(templatesCollection, id));
+    },
+    (error: unknown) => {
+      toast.error(
+        reasonOf(error, "The collection template could not be made.")
+      );
+    }
+  );
 }
 
 /** Whether a failed read was the author being refused. */
@@ -152,21 +185,30 @@ function GroupBody({
   }
   if (read.data === undefined) return null;
   const { items, meta } = read.data;
+  const paged = new Set(meta.withPages.map(entry => entry.collection));
   // Offered to an author who may create a template, for the collections
-  // that have none.
+  // that have none: those with pages first, then the others.
   const add =
     !meta.canCreateTemplates || without.length === 0 ? null : (
       <NewTemplateMenu
-        collections={without}
+        withPages={without.filter(choice => paged.has(choice.slug))}
+        others={without.filter(choice => !paged.has(choice.slug))}
         templatesCollection={meta.templatesCollection}
       />
     );
   if (items.length === 0) {
+    const offerable = new Set(without.map(choice => choice.slug));
     return (
-      <div className="grid justify-items-start gap-1.5 px-1.5 text-sm text-muted-foreground">
-        <p>Design every entry of a collection at once.</p>
-        {add}
-      </div>
+      <EmptyGroup
+        withPages={meta.withPages}
+        offered={
+          meta.canCreateTemplates
+            ? meta.withPages.filter(entry => offerable.has(entry.collection))
+            : []
+        }
+        templatesCollection={meta.templatesCollection}
+        add={add}
+      />
     );
   }
   return (
@@ -224,28 +266,85 @@ function TemplateRow({
 }
 
 /**
- * "+ New collection template": the collections with no template, and the
- * one chosen given its template, then opened in the builder.
+ * The group with no template yet: what a collection template is, named for
+ * the first collection that has pages (or any entry, where none has), and
+ * "+ Design how each post looks" for each collection with pages the author
+ * may give one, then the menu of every collection.
  */
-function NewTemplateMenu({
-  collections,
+function EmptyGroup({
+  withPages,
+  offered,
   templatesCollection,
+  add,
 }: {
-  collections: readonly TemplateCollectionChoice[];
+  withPages: readonly CollectionWithPages[];
+  offered: readonly CollectionWithPages[];
   templatesCollection: string;
+  add: React.ReactNode;
 }): React.JSX.Element {
+  const named = withPages[0];
+  // One template is made at a time: a second press would ask for the
+  // collection's template again, which the site refuses.
+  const [making, setMaking] = React.useState(false);
   const make = (collection: string) => {
-    void runTemplateAction({ kind: "create-template", collection }).then(
-      result => {
-        const id = result?.template?.id;
-        if (id !== undefined) navigateTo(builderHref(templatesCollection, id));
-      },
-      (error: unknown) =>
-        toast.error(
-          reasonOf(error, "The collection template could not be made.")
-        )
+    setMaking(true);
+    void makeTemplate(collection, templatesCollection).finally(() =>
+      setMaking(false)
     );
   };
+  return (
+    <div className="grid gap-2 px-1.5 pb-1">
+      <TemplateIntro
+        singular={named?.label ?? TEMPLATE_INTRO_WORDS.anyEntry}
+        address={named?.address ?? null}
+        place="panel"
+      />
+      {offered.length === 0 ? null : (
+        <div className="grid justify-items-start gap-1">
+          {offered.map(entry => (
+            <Button
+              key={entry.collection}
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-auto whitespace-normal py-1 text-left"
+              disabled={making}
+              onClick={() => make(entry.collection)}
+            >
+              <Plus aria-hidden="true" className="size-3.5" />
+              {OWN_DESIGN_WORDS.designEach(entry.label)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {add}
+    </div>
+  );
+}
+
+/**
+ * "+ New collection template": the collections with no template, those
+ * with pages first and the rest under "Other collections", and the one
+ * chosen given its template, then opened in the builder.
+ */
+function NewTemplateMenu({
+  withPages,
+  others,
+  templatesCollection,
+}: {
+  withPages: readonly TemplateCollectionChoice[];
+  others: readonly TemplateCollectionChoice[];
+  templatesCollection: string;
+}): React.JSX.Element {
+  const othersHeading = React.useId();
+  const item = (choice: TemplateCollectionChoice) => (
+    <DropdownMenuItem
+      key={choice.slug}
+      onSelect={() => void makeTemplate(choice.slug, templatesCollection)}
+    >
+      {choice.label}
+    </DropdownMenuItem>
+  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -258,14 +357,20 @@ function NewTemplateMenu({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {collections.map(choice => (
-          <DropdownMenuItem
-            key={choice.slug}
-            onSelect={() => make(choice.slug)}
-          >
-            {choice.label}
-          </DropdownMenuItem>
-        ))}
+        {withPages.map(item)}
+        {others.length === 0 ? null : (
+          // A group named by its heading, so a screen reader announces the
+          // heading as the arrow keys enter the other collections.
+          <DropdownMenuGroup aria-labelledby={othersHeading}>
+            <DropdownMenuLabel
+              id={othersHeading}
+              className="text-xs text-muted-foreground"
+            >
+              {TEMPLATE_INTRO_WORDS.otherCollections}
+            </DropdownMenuLabel>
+            {others.map(item)}
+          </DropdownMenuGroup>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

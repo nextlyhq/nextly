@@ -3,8 +3,10 @@
  * The Pages panel's "Collection templates" group: a row per template with
  * its picture, its collection's name and the entries it draws, opening it in
  * the builder; "+ New collection template" only for collections with none,
- * to an author who may make one; the empty state; folding; and hidden from
- * an author who may not read templates.
+ * to an author who may make one, those with pages first and the rest under
+ * "Other collections"; the empty state, which explains templates and offers
+ * one for each collection with pages; folding; and hidden from an author who
+ * may not read templates.
  */
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -119,6 +121,10 @@ beforeEach(() => {
         templatesCollection: "templates",
         canCreateTemplates: mayCreate,
         definitions: {},
+        withPages: [
+          { collection: "events", label: "Event", address: null },
+          { collection: "posts", label: "Blog post", address: "/blog" },
+        ],
       },
     },
   };
@@ -166,6 +172,7 @@ describe("the Collection templates group", () => {
           templatesCollection: "templates",
           canCreateTemplates: true,
           definitions: {},
+          withPages: [],
         },
       },
     };
@@ -234,6 +241,7 @@ describe("the Collection templates group", () => {
           templatesCollection: "templates",
           canCreateTemplates: false,
           definitions: {},
+          withPages: [],
         },
       },
     };
@@ -243,24 +251,200 @@ describe("the Collection templates group", () => {
     ).toBeNull();
   });
 
-  it("says what a template is for when there are none", () => {
+  it("explains templates when there are none, and offers one for each collection that has pages", async () => {
     panel = {
       data: {
         items: [],
         meta: {
           templatesCollection: "templates",
-          canCreateTemplates: mayCreate,
+          canCreateTemplates: true,
           definitions: {},
+          withPages: [
+            { collection: "articles", label: "Article", address: "/articles" },
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    choices = {
+      data: {
+        items: [
+          { slug: "articles", label: "Articles" },
+          { slug: "posts", label: "Blog posts" },
+          { slug: "products", label: "Products" },
+        ],
+        meta: {},
+      },
+    };
+    const { container } = render(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      screen.getByText(
+        "Each article can have its own page on your site, all with one shared design. Design it once, and every article follows."
+      )
+    ).toBeTruthy();
+    // The picture: the form, the shared design, and the page at the first
+    // collection's real address.
+    const picture = container.querySelector("[data-template-intro-picture]");
+    expect(picture?.textContent).toBe(
+      "Article formShared design/articles/helloIts page"
+    );
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Design how each/ })
+        .map(button => button.textContent)
+    ).toEqual([
+      "Design how each article looks",
+      "Design how each blog post looks",
+    ]);
+    expect(
+      screen.queryByText("Design every entry of a collection at once.")
+    ).toBeNull();
+    // The create is held open, to press again while it runs.
+    let finish: (value: unknown) => void = () => {};
+    actions.run.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        }) as ReturnType<typeof actions.run>
+    );
+    const offer = screen.getByRole("button", {
+      name: "Design how each blog post looks",
+    });
+    await userEvent.click(offer);
+    // One template is made at a time.
+    expect(offer.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(offer);
+    expect(actions.run).toHaveBeenCalledTimes(1);
+    expect(actions.run).toHaveBeenCalledWith({
+      kind: "create-template",
+      collection: "posts",
+    });
+    finish({
+      dryRun: false,
+      kind: "create-template",
+      template: {
+        id: "new-posts",
+        title: "x",
+        collection: "posts",
+        status: "draft",
+      },
+      refusals: [],
+    });
+    await vi.waitFor(() =>
+      expect(navigated).toEqual([
+        "/admin/collections/templates/new-posts/builder",
+      ])
+    );
+    // Every collection stays on offer from the menu.
+    expect(
+      screen.getByRole("button", { name: /New collection template/ })
+    ).toBeTruthy();
+  });
+
+  it("explains templates for any entry, with no offer, where no collection has pages", () => {
+    panel = {
+      data: {
+        items: [],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [],
+        },
+      },
+    };
+    const { container } = render(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      screen.getByText(
+        "Each entry can have its own page on your site, all with one shared design. Design it once, and every entry follows."
+      )
+    ).toBeTruthy();
+    expect(
+      container.querySelector("[data-template-intro-picture]")?.textContent
+    ).toBe("Entry formShared design/…/helloIts page");
+    expect(
+      screen.queryByRole("button", { name: /^Design how each/ })
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /New collection template/ })
+    ).toBeTruthy();
+  });
+
+  it("offers no ‘Design how each’ button to an author who may not make a template", () => {
+    panel = {
+      data: {
+        items: [],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: false,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
         },
       },
     };
     render(<CollectionTemplatesGroup folds={folds} />);
     expect(
-      screen.getByText("Design every entry of a collection at once.")
+      screen.getByText(/Each blog post can have its own page/)
     ).toBeTruthy();
     expect(
+      screen.queryByRole("button", { name: /^Design how each/ })
+    ).toBeNull();
+  });
+
+  it("lists collections with pages first in the menu, then the others under ‘Other collections’, and none that has a template", async () => {
+    // Posts has a template; Articles' address is declared in code; Products
+    // has neither.
+    panel = {
+      data: {
+        items: [template("t1", "posts", "Blog post")],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "articles", label: "Article", address: "/articles" },
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    choices = {
+      data: {
+        items: [
+          { slug: "articles", label: "Articles" },
+          { slug: "posts", label: "Blog posts" },
+          { slug: "products", label: "Products" },
+        ],
+        meta: {},
+      },
+    };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    await userEvent.click(
       screen.getByRole("button", { name: /New collection template/ })
-    ).toBeTruthy();
+    );
+    const menu = screen.getByRole("menu");
+    // Collections with pages first, then the others in a group the
+    // heading names.
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(entry => entry.textContent)
+    ).toEqual(["Articles", "Products"]);
+    const others = within(menu).getByRole("group", {
+      name: "Other collections",
+    });
+    expect(
+      within(others)
+        .getAllByRole("menuitem")
+        .map(entry => entry.textContent)
+    ).toEqual(["Products"]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
+    expect(actions.run).toHaveBeenCalledWith({
+      kind: "create-template",
+      collection: "products",
+    });
   });
 
   it("is hidden from an author who may not read templates", () => {

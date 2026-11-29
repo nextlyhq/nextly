@@ -15,6 +15,7 @@ import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { CANVAS_FRAME, canvasFrame } from "./support/canvas-frame";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -75,12 +76,15 @@ async function openDesign(page: Page): Promise<void> {
     .waitFor({ timeout: 3_000 })
     .then(() => true)
     .catch(() => false);
-  if (restored) return;
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Design", exact: true })
-    .click();
-  await expect(panel).toBeVisible();
+  if (!restored) {
+    await page
+      .getByRole("navigation", { name: "Editor panels" })
+      .getByRole("button", { name: "Design", exact: true })
+      .click();
+    await expect(panel).toBeVisible();
+  }
+  // Every group of the tab open: a first visit opens only the first.
+  await openDesignGroups(panel);
 }
 
 /** Fill one field of the open editor and wait for the save it makes. */

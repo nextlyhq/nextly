@@ -1714,6 +1714,69 @@ describe("a Design tab's view of the variables", () => {
     expect(row(/^Brand/)).toBeTruthy();
   });
 
+  it("sums up a folded group beside its name: a size range, each corner, the font names, the shadows", () => {
+    const KIT: SiteTokenSet = {
+      tokens: [
+        { name: "space.sm", kind: "dimension", values: { light: "4px" } },
+        {
+          name: "space.section",
+          kind: "dimension",
+          values: { light: "clamp(48px, 5vw + 2rem, 120px)" },
+        },
+        { name: "radius.sm", kind: "dimension", values: { light: "4px" } },
+        { name: "radius.md", kind: "dimension", values: { light: "8px" } },
+        { name: "radius.pill", kind: "dimension", values: { light: "9999px" } },
+        {
+          name: "font-size.small",
+          kind: "dimension",
+          values: { light: "12px" },
+        },
+        { name: "font-size.h1", kind: "dimension", values: { light: "56px" } },
+        {
+          name: "font.body",
+          kind: "fontFamily",
+          values: { light: '"Inter", sans-serif' },
+        },
+        {
+          name: "shadow.card",
+          kind: "shadow",
+          values: { light: "0 1px 2px rgb(0 0 0 / 10%)" },
+        },
+        {
+          name: "shadow.pop",
+          kind: "shadow",
+          values: { light: "0 8px 24px rgb(0 0 0 / 20%)" },
+        },
+      ],
+    };
+    render(
+      <Hosted
+        tokens={KIT}
+        folds={{ folded: { has: () => true }, onFold: () => undefined }}
+      />
+    );
+    const summaryOf = (group: string): string | null | undefined =>
+      document.querySelector(`[data-group="${group}"] .nx-vars__group-summary`)
+        ?.textContent;
+    expect(summaryOf("spacing")).toBe("4 → 120px");
+    expect(summaryOf("radius")).toBe("4 · 8 · pill");
+    expect(summaryOf("type")).toBe("12 → 56px");
+    expect(summaryOf("fonts")).toBe("Inter");
+    expect(summaryOf("shadows")).toBe("2 shadows");
+    // For sight only: the heading's button says the name and the count.
+    expect(
+      document
+        .querySelector('[data-group="spacing"] .nx-vars__group-summary')
+        ?.getAttribute("aria-hidden")
+    ).toBe("true");
+  });
+
+  it("draws no summary on an open group", () => {
+    render(<Folding />);
+    expect(document.querySelector(".nx-vars__group-summary")).toBeNull();
+    expect(document.querySelector(".nx-vars__group-strip")).toBeNull();
+  });
+
   it("takes its search from the host, opens every group it matches in, and folds none", () => {
     const { rerender } = render(<Folding />);
     fireEvent.click(screen.getByRole("button", { name: "Colors, 2" }));
@@ -1749,12 +1812,24 @@ describe("a Design tab's view of the variables", () => {
 
   it("folds a group's add row away with its rows, and brings it back on opening", () => {
     render(<Folding />);
-    const toggle = screen.getByRole("button", { name: "Colors, 2" });
+    const toggle = screen.getByRole("button", { name: /^Spacing, \d+$/ });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add spacing" })).toBeNull();
     fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Add spacing" })).toBeTruthy();
+  });
+
+  it("keeps Add color and New group at the colours' end while the last group is folded", () => {
+    render(<Folding />);
+    const toggle = screen.getByRole("button", { name: "Colors, 2" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    // Folded: its rows are gone, its end stays.
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^Brand/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });
 
   it("keeps the host's search when a variable is added, its row held in view", async () => {
