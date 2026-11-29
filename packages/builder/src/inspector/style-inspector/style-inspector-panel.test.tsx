@@ -3835,6 +3835,22 @@ describe("where a control's value came from", () => {
     ).toContain("336699");
   });
 
+  it("names where an inherited colour comes from on the picker's Not set", () => {
+    mountCarded([fromCard({ value: "#336699" })], { color: true });
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    const unset = within(
+      screen.getByRole("listbox", { name: "Site colors" })
+    ).getByRole("option", { name: /^Not set/ });
+    // The caption's own words, beside the colour it paints.
+    expect(unset.textContent).toBe(`Not set${sourceIn("color")}`);
+    expect(unset.textContent).toContain("From .card");
+    expect(
+      unset
+        .querySelector<HTMLElement>('[data-row="unset"]')
+        ?.style.getPropertyValue("--nx-swatch")
+    ).toBe("#336699");
+  });
+
   it("paints an inherited colour in its swatch, marked as inherited", () => {
     mountCarded([fromCard({ value: "#123456" })], { color: true });
     const swatch = document.querySelector<HTMLElement>(
