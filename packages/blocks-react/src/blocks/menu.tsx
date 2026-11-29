@@ -234,7 +234,7 @@ function MenuAnchor({
   );
 }
 
-export async function renderMenu({
+async function renderMenu({
   props,
   className,
   partClass,

@@ -313,17 +313,48 @@ async function visibleEntries(args: {
 }): Promise<Map<string, string | undefined>> {
   const { config, isPublic, reader, refs, take } = args;
   const visible = new Map<string, string | undefined>();
+  const rows = visitorRows(config, take);
+  for (const [collection, ids] of idsByCollection(refs)) {
+    const naming = await declaredTitleField(
+      reader,
+      config,
+      isPublic,
+      collection
+    );
+    for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
+      const read = await titledRowsOf(rows, collection, chunk, naming);
+      if (read === "spent") return visible;
+      for (const [id, title] of read) {
+        visible.set(entryKey(collection, id), title);
+      }
+    }
+  }
+  return visible;
+}
+
+/** One claimed visitor read of `chunk`'s rows, or `spent` once refused. */
+type VisitorRows = (
+  collection: string,
+  chunk: readonly string[],
+  select: readonly string[] | undefined
+) => Promise<
+  | "spent"
+  | { readonly items: readonly Readonly<Record<string, unknown>>[] }
+  | undefined
+>;
+
+/** The visitor's reads of entries by id, each claimed before it is made. */
+function visitorRows(
+  config: BlocksPageConfig,
+  take: () => boolean
+): VisitorRows {
   const publicReader = publicReaderFor(
     config,
     config.locale,
     config.revalidate
   );
-  const rowsOf = async (
-    collection: string,
-    chunk: readonly string[],
-    select: readonly string[] | undefined
-  ) => {
-    if (!take()) return "spent" as const;
+  return async (collection, chunk, select) => {
+    if (!take()) return "spent";
     return await publicReader
       .find({
         collection,
@@ -333,43 +364,46 @@ async function visibleEntries(args: {
       })
       .catch(() => undefined);
   };
-  for (const [collection, ids] of idsByCollection(refs)) {
-    const naming = await declaredTitleField(
-      reader,
-      config,
-      isPublic,
-      collection
-    );
-    for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
-      let field = naming.field;
-      let found = await rowsOf(
-        collection,
-        chunk,
-        naming.declared
-          ? ["id", ...(field === undefined ? [] : [field])]
-          : undefined
-      );
-      if (found === undefined && field !== undefined) {
-        field = undefined;
-        found = await rowsOf(collection, chunk, ["id"]);
-      }
-      if (found === "spent") return visible;
-      const asked = new Set(chunk);
-      for (const item of found?.items ?? []) {
-        const id: unknown = item.id;
-        if (typeof id !== "string" && typeof id !== "number") continue;
-        if (!asked.has(String(id))) continue;
-        const named = naming.declared
-          ? field
-          : entryTitleField(undefined, Object.keys(item));
-        visible.set(
-          entryKey(collection, String(id)),
-          named === undefined ? undefined : readableTitleText(item[named])
-        );
-      }
-    }
+}
+
+/**
+ * The ids of `chunk` the visitor read, each with its title: the id and the
+ * declared title field selected, asked again for the ids alone where the
+ * visitor may not read that field; every field, and the rule asked of them,
+ * where no definition names one.
+ */
+async function titledRowsOf(
+  rows: VisitorRows,
+  collection: string,
+  chunk: readonly string[],
+  naming: { readonly declared: boolean; readonly field?: string }
+): Promise<"spent" | Map<string, string | undefined>> {
+  let field = naming.field;
+  const select = (named: string | undefined) =>
+    naming.declared
+      ? ["id", ...(named === undefined ? [] : [named])]
+      : undefined;
+  let found = await rows(collection, chunk, select(field));
+  if (found === undefined && field !== undefined) {
+    field = undefined;
+    found = await rows(collection, chunk, select(field));
   }
-  return visible;
+  if (found === "spent") return "spent";
+  const asked = new Set(chunk);
+  const titled = new Map<string, string | undefined>();
+  for (const item of found?.items ?? []) {
+    const id: unknown = item.id;
+    if (typeof id !== "string" && typeof id !== "number") continue;
+    if (!asked.has(String(id))) continue;
+    const named = naming.declared
+      ? field
+      : entryTitleField(undefined, Object.keys(item));
+    titled.set(
+      String(id),
+      named === undefined ? undefined : readableTitleText(item[named])
+    );
+  }
+  return titled;
 }
 
 /**
