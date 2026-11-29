@@ -337,27 +337,37 @@ function emptyPicture({
   )
     return null;
   const reason: ImageEmptyReason = missing ? "missing" : "empty";
-  const inRow = node?.id !== undefined && ctx.rowItems?.includes(node.id);
-  const parts =
-    inRow === true
-      ? [
-          "in-row",
-          // A minimum outweighs any width or height, whatever its selector,
-          // so each floor is left off where the block sizes that side.
-          ...(setsOwnSize(node?.styles, LEAST_WIDTH_GIVES_WAY_TO)
-            ? []
-            : ["in-row-least-width"]),
-          ...(setsOwnSize(node?.styles, LEAST_HEIGHT_GIVES_WAY_TO)
-            ? []
-            : ["in-row-least-height"]),
-        ]
-      : ["empty"];
+  const parts = emptyBoxParts(ctx, node);
   return (
     <div
       className={[className, ...parts.map(partClass)].filter(Boolean).join(" ")}
       {...{ [IMAGE_EMPTY_ATTRIBUTE]: reason }}
     />
   );
+}
+
+/**
+ * The parts the empty box wears: the 16:9 box, or in a row the logo-sized
+ * one with each floor the block does not size itself. A minimum outweighs
+ * any width or height, whatever its selector, so a floor is left off where
+ * the block sets that side.
+ */
+function emptyBoxParts(
+  ctx: PageContext,
+  node: BlockNode | undefined
+): readonly string[] {
+  if (node?.id === undefined || ctx.rowItems?.includes(node.id) !== true) {
+    return ["empty"];
+  }
+  return [
+    "in-row",
+    ...(setsOwnSize(node.styles, LEAST_WIDTH_GIVES_WAY_TO)
+      ? []
+      : ["in-row-least-width"]),
+    ...(setsOwnSize(node.styles, LEAST_HEIGHT_GIVES_WAY_TO)
+      ? []
+      : ["in-row-least-height"]),
+  ];
 }
 
 /** The sizes of its own that take the place of the in-row box's least width. */
