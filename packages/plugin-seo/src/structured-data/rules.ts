@@ -70,6 +70,20 @@ export interface StructuredDataEmployer {
 }
 
 /**
+ * A qualification a person holds, such as a degree, a licence or a
+ * certification, described as an `EducationalOccupationalCredential`.
+ */
+export interface StructuredDataCredential {
+  name: string;
+  /** A page about it, or one that verifies it, absolute. */
+  url?: string;
+  /** What kind of credential it is, such as `degree` or `certification`. */
+  credentialCategory?: string;
+  /** The organisation that awards or recognises it. */
+  recognizedBy?: StructuredDataEmployer;
+}
+
+/**
  * A person the site names, such as its founder or one of its authors: one
  * entry of the site's People, described as one node wherever the site names
  * them. A team account, such as "Editorial team", is an entry of type
@@ -103,6 +117,12 @@ export interface StructuredDataPerson {
   knowsAbout?: readonly string[];
   /** The organisation they work for, where it is not the site's own. */
   worksFor?: StructuredDataEmployer;
+  /** The country they are a national of, by its name, such as `Canada`. */
+  nationality?: string;
+  /** The awards they have won, each by its name. */
+  awards?: readonly string[];
+  /** The qualifications they hold, such as a degree or a certification. */
+  credentials?: readonly StructuredDataCredential[];
   /** Whether they founded the organisation that owns the site. */
   founder?: boolean;
 }

@@ -31,7 +31,18 @@ export interface PersonDraft {
   worksForName: string;
   worksForUrl: string;
   founder: boolean;
+  /**
+   * The facts the form has no field for (a nationality, awards,
+   * credentials), as stored or as the code gives them, written back as they
+   * are so saving the tab keeps them. Absent where the person holds none.
+   */
+  unshown?: Readonly<Partial<Record<UnshownFact, unknown>>>;
 }
+
+/** The facts of a person the People tab keeps without showing them. */
+const UNSHOWN_FACTS = ["nationality", "awards", "credentials"] as const;
+
+type UnshownFact = (typeof UNSHOWN_FACTS)[number];
 
 /** A person with nothing typed yet, as "Add a person" makes one. */
 export const EMPTY_PERSON: PersonDraft = {
@@ -58,6 +69,19 @@ const texts = (value: unknown): string[] =>
     ? value.filter((each): each is string => typeof each === "string")
     : [];
 
+/** The facts of `person` the form has no field for, where it holds any. */
+function unshownOf(
+  person: Record<string, unknown>
+): Pick<PersonDraft, "unshown"> {
+  const unshown = Object.fromEntries(
+    UNSHOWN_FACTS.filter(fact => person[fact] !== undefined).map(fact => [
+      fact,
+      person[fact],
+    ])
+  );
+  return Object.keys(unshown).length === 0 ? {} : { unshown };
+}
+
 /** The form's values for one person as stored or as the code gives them. */
 export function personDraftOf(person: Record<string, unknown>): PersonDraft {
   const employer = isRecord(person.worksFor) ? person.worksFor : {};
@@ -75,6 +99,7 @@ export function personDraftOf(person: Record<string, unknown>): PersonDraft {
     worksForName: text(employer.name),
     worksForUrl: text(employer.url),
     founder: person.founder === true,
+    ...unshownOf(person),
   };
 }
 
@@ -141,6 +166,8 @@ function storedPerson(draft: PersonDraft): StructuredDataPerson {
             ...kept("url", draft.worksForUrl),
           },
         }),
+    // Checked with the rest by the settings' rule before they are saved.
+    ...(draft.unshown as Partial<StructuredDataPerson> | undefined),
     ...(draft.founder ? { founder: true } : {}),
   };
 }
