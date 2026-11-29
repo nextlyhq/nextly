@@ -718,7 +718,9 @@ function typedColourValue(text: string): TypedColourValue | undefined {
   if (named !== undefined) return { hex: named.hex, word: named.name };
   const engine = colourHexOf(trimmed, undefined);
   if (engine !== undefined) return { hex: engine.toLowerCase(), word: undefined };
-  const read = parseColour(trimmed);
+  // `hsl()` only: the picker's reader also takes hex without its "#", and
+  // "acc" or "bad" typed as a name is no colour.
+  const read = /^hsla?\(/i.test(trimmed) ? parseColour(trimmed) : null;
   return read === null
     ? undefined
     : { hex: toHex(read, read.alpha).toLowerCase(), word: undefined };

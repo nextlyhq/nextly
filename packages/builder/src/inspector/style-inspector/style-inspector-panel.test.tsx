@@ -3822,9 +3822,9 @@ describe("where a control's value came from", () => {
   it("opens the picker on the inherited colour it paints", () => {
     // From the fallback, a small adjustment committed an unrelated colour.
     mountCarded([fromCard({ value: "#336699" })], { color: true });
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
     // The raw picker sits under Custom colour, after the site's variables.
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const picker = document.querySelector<HTMLElement>(
       ".nx-style-inspector__picker"
     );

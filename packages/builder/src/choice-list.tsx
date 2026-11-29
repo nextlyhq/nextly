@@ -102,6 +102,16 @@ export interface ChoiceListProps<C extends ListedChoice> {
    * said where its rows would be.
    */
   readonly leading?: React.ReactNode;
+  /**
+   * The rows a search shows, in order, where a list matches by more than the
+   * words on each row: the colour picker reads "white" as a colour, and
+   * offers rows of its own for it. Handed the list's entries and the search
+   * as typed, empty included. Without it, the entries whose words hold the
+   * search, ignoring case, in the order given.
+   */
+  readonly filter?: (choices: readonly C[], query: string) => readonly C[];
+  /** The search changed, for a picker drawing more than the list from it. */
+  readonly onQuery?: (query: string) => void;
 }
 
 /**
@@ -236,6 +246,8 @@ export function ChoiceList<C extends ListedChoice>({
   choiceClassName,
   searchFrom = SEARCH_FROM,
   leading,
+  filter = matchingChoices,
+  onQuery,
 }: ChoiceListProps<C>): React.JSX.Element {
   const listId = React.useId();
   const [query, setQuery] = React.useState("");
@@ -246,7 +258,7 @@ export function ChoiceList<C extends ListedChoice>({
   const searchable = choices.length > searchFrom;
   const isFolded = (group: ChoiceGroup): boolean =>
     group.fold !== undefined && query.trim() === "" && !opened.has(group.group);
-  const matching = matchingChoices(choices, query);
+  const matching = filter(choices, query);
   const shown = drawnRows(matching, groups, isFolded);
   const [active, setActive] = React.useState(() =>
     Math.max(
@@ -399,6 +411,7 @@ export function ChoiceList<C extends ListedChoice>({
             onChange={event => {
               setQuery(event.target.value);
               setActive(0);
+              onQuery?.(event.target.value);
             }}
             onKeyDown={onKeyDown}
           />

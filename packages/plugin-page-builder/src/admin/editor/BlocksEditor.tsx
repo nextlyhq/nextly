@@ -84,6 +84,7 @@ import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import { useEditorTopBar } from "./editor-top-bar";
 import type { CardVerbs, EditorView } from "./editor-view";
+import { EditorColourSaving } from "./colour-saving";
 import { EditorHiddenColours } from "./hidden-colours";
 import {
   useMediaSearchReader,
@@ -1216,8 +1217,9 @@ function shellExit(
  * The editor's area: the whole of it for a page, and under the banner for a
  * component's own view, so the banner takes its height and the shell the rest.
  * The author's Recent colours are provided here, around the whole editor, so
- * the Design panel's colour pickers and the inspector's read one list; and
- * the built-in colours the site hides, which every one of them leaves out.
+ * the Design panel's colour pickers and the inspector's read one list; the
+ * built-in colours the site hides, which every one of them leaves out; and
+ * where a block's picker stores a colour saved as one of the site's.
  */
 function EditorFrame({
   banner,
@@ -1239,7 +1241,9 @@ function EditorFrame({
   const body = (
     <RecentColoursStore.Provider value={recentColours}>
       <InsertUsageContext.Provider value={insertCounts}>
-        <EditorHiddenColours view={view}>{children}</EditorHiddenColours>
+        <EditorHiddenColours view={view}>
+          <EditorColourSaving view={view}>{children}</EditorColourSaving>
+        </EditorHiddenColours>
       </InsertUsageContext.Provider>
     </RecentColoursStore.Provider>
   );

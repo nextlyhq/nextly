@@ -1156,7 +1156,7 @@ describe("a colour a picker's search reads as a value", () => {
     expect(holding("#fffffe")).toEqual([]);
   });
 
-  it.each(["yellow 500", "yellow", "red", "Paper", "#ff", "rgb(0 0)", ""])(
+  it.each(["yellow 500", "yellow", "red", "Paper", "#ff", "rgb(0 0)", "", "acc", "bad", "fff", "cafe12"])(
     "reads %j as no colour: names are the list's to match",
     text => {
       expect(searchedColour(text, OFFERED)).toBeUndefined();
