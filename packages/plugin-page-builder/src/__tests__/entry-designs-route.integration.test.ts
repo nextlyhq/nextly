@@ -381,7 +381,9 @@ describe.each(getConfiguredTestDialects())(
       // Posts declares its address in code; Articles has none anywhere.
       current = await createTestNextly({
         dialect,
-        plugins: [pageBuilder({ templates: { addresses: { posts: "/blog" } } })],
+        plugins: [
+          pageBuilder({ templates: { addresses: { posts: "/blog" } } }),
+        ],
         collections: [
           addressed("posts", "Post", "Posts"),
           addressed("articles", "Article", "Articles"),

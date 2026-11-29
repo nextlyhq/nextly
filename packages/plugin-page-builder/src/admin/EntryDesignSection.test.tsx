@@ -527,7 +527,9 @@ describe("a collection with no address", () => {
         "Someone who manages template routing can set the address."
       )
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Set the address" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
   });
 
   it("offers nothing to set until the routing answer is in, and says who can when it fails", () => {
@@ -535,13 +537,17 @@ describe("a collection with no address", () => {
     routing = { data: undefined, error: null };
     section();
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Set the address" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
     expect(screen.queryByText(/Someone who manages/)).toBeNull();
     cleanup();
 
     routing = { data: undefined, error: new Error("offline") };
     section();
-    expect(screen.queryByRole("button", { name: "Set the address" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
     expect(
       screen.getByText(
         "Someone who manages template routing can set the address."
@@ -556,7 +562,9 @@ describe("a collection with no address", () => {
     };
     section();
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
-    expect(screen.queryByText(/Visitors see this post's own design/)).toBeNull();
+    expect(
+      screen.queryByText(/Visitors see this post's own design/)
+    ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Set the address" }));
     expect(navigated).toEqual(["/admin/collections/templates/t1"]);
   });
@@ -570,7 +578,9 @@ describe("a collection with no address", () => {
       )
     ).toBeTruthy();
     expect(screen.queryByText(NOT_SHOWN)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set the address" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
     expect(asked).not.toContain("/templates/routing");
   });
 
