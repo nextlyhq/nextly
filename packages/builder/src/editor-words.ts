@@ -154,3 +154,14 @@ export const DESIGN_ACTION_WORDS = {
   figmaStyles:
     "Figma keeps these as effect styles and text styles; the variables they use are in the file",
 } as const;
+
+/**
+ * The Style tab's words for what a block's kind keeps out of view: the button
+ * that brings a background image's rows back on a block holding no other
+ * blocks, and the heading of a menu's rarer choices.
+ */
+export const STYLE_FOLD_WORDS = {
+  addImage: "+ Image",
+  addImageHint: "Add a background image",
+  more: "More",
+} as const;
