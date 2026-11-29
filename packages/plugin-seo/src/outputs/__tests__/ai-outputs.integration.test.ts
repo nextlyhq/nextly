@@ -8,7 +8,6 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -25,11 +24,10 @@ import {
 import {
   contentPageMetadata,
   createDynamicHandlers,
-  createNextlyProxy,
   type ContentEntry,
 } from "nextly/runtime";
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   catchUp,
@@ -42,6 +40,8 @@ import { SEO_SETTINGS_SLUG } from "../../settings/contract";
 import { recordRouteValues } from "../../route-values/store";
 import { readSeoRules } from "../../settings/rules";
 import { llmsFullTxtOf } from "../ai-outputs";
+
+import { servedSite, siteAnswersFetches } from "./served-site";
 
 /** How many pages' plain-text copies have been built since last reset. */
 const copies = vi.hoisted(() => ({ built: 0 }));
@@ -84,11 +84,13 @@ const body = (...children: unknown[]) => ({
  * The SEO plugin as the site configures it, keeping the context it starts
  * with, so a test can call an output with the plugin's own reads.
  */
-function seoHandingOverContext(): ReturnType<typeof seoPlugin> {
+function seoHandingOverContext(
+  baseUrl: string | undefined
+): ReturnType<typeof seoPlugin> {
   const plugin = seoPlugin({
     collections: ["posts", "members", "guides"],
     singles: ["home"],
-    baseUrl: SITE,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
   });
   return {
     ...plugin,
@@ -99,12 +101,16 @@ function seoHandingOverContext(): ReturnType<typeof seoPlugin> {
   };
 }
 
-async function boot(dialect: TestDialect) {
+async function boot(
+  dialect: TestDialect,
+  // Whether the plugin is given the site's address (`baseUrl`).
+  { addressed = true }: { addressed?: boolean } = {}
+) {
   current = await createTestNextly({
     dialect,
     // The Public role a real boot makes, which judges every visitor's read.
     seedPublic: true,
-    plugins: [seoHandingOverContext()],
+    plugins: [seoHandingOverContext(addressed ? SITE : undefined)],
     collections: [
       defineCollection({
         slug: "posts",
@@ -202,10 +208,20 @@ async function llmsLinks(): Promise<string[]> {
   return [...file.matchAll(/^- \[[^\]]*\]\(([^)]*)\)/gm)].map(m => m[1] ?? "");
 }
 
-/** The site's Proxy, as an app wires it, on the Nextly the test started. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
+/**
+ * The site's Proxy, as an app wires it, on the Nextly the test started, with
+ * the rewrite to a copy's route followed as Next.js follows it.
+ */
+const proxy = servedSite();
+
+// The page at a copy's address, which the copy route asks for where it
+// serves no copy, is the site's, as the Proxy passes it on.
+beforeEach(() => {
+  siteAnswersFetches(SITE, proxy);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 /** What the site's Proxy answers for `path`, as a given reader asks. */
@@ -559,7 +575,7 @@ describe.each(getConfiguredTestDialects())(
       await switches(t, { plainTextCopies: true, productionAddresses: [SITE] });
       expect(await servedWith("/blog/hello.md")).toEqual({
         vary: "Accept",
-        cache: "public, max-age=300",
+        cache: "public, max-age=300, s-maxage=300, stale-while-revalidate=300",
         robots: "noindex",
       });
 
@@ -571,6 +587,43 @@ describe.each(getConfiguredTestDialects())(
       expect((await ask("/blog/hello.md")).link).toBe(
         `<${SITE}/blog/hello>; rel="canonical", <${SITE}/llms.txt>; rel="describedby"; type="text/plain"`
       );
+    });
+
+    it("keeps a copy naming the host a request named out of every cache", async () => {
+      // No address of the site's own: the copy names the page at the host
+      // the request reached, which anyone sending the request chooses.
+      const t = await boot(dialect, { addressed: false });
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true });
+
+      expect((await ask("/blog/hello.md")).link).toBe(
+        `<${SITE}/blog/hello>; rel="canonical"`
+      );
+      expect(await servedWith("/blog/hello.md")).toEqual({
+        vary: "Accept",
+        cache: "no-store",
+        robots: "noindex",
+      });
+    });
+
+    it("answers HEAD at a copy's own address with the copy's headers and no body", async () => {
+      const t = await boot(dialect);
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true, productionAddresses: [SITE] });
+
+      const head = await proxy(
+        new Request(`${SITE}/blog/hello.md`, { method: "HEAD" })
+      );
+      expect(head?.status).toBe(200);
+      expect(head?.headers.get("content-type")).toBe(
+        "text/markdown; charset=utf-8"
+      );
+      expect(head?.headers.get("cache-control")).toBe(
+        "public, max-age=300, s-maxage=300, stale-while-revalidate=300"
+      );
+      expect(await head?.text()).toBe("");
+      // GET of the same address carries the copy.
+      expect((await ask("/blog/hello.md")).body).toContain("# Post hello");
     });
 
     it("answers a page's own address with its copy only where Markdown is asked for over HTML", async () => {
