@@ -291,9 +291,11 @@ describe("a folded group's heading", () => {
     );
     const head = folded?.querySelector(".nx-vars__group-head");
     expect(
-      within(head as HTMLElement).getByRole("button", {
-        name: "Text and surfaces, 2",
-      }).getAttribute("aria-expanded")
+      within(head as HTMLElement)
+        .getByRole("button", {
+          name: "Text and surfaces, 2",
+        })
+        .getAttribute("aria-expanded")
     ).toBe("false");
     const strip = head?.querySelector(".nx-vars__group-strip");
     expect(strip?.getAttribute("aria-hidden")).toBe("true");

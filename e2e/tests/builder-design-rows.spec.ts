@@ -12,10 +12,13 @@
  * - "+ Add colour" at the end of the list, on a site with 30 colours and a
  *   search on, keeps the search and the list where it is, and opens the new
  *   colour beside its row, marked "New", with its name focused.
+ * - At the panel's narrowest, 240px, no spacing row and no Site text row
+ *   cuts its name or its value: a long name wraps, a value goes under it.
  */
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -289,4 +292,75 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
   await expect(code).toHaveText("--site-color-tide");
   await page.keyboard.press("Escape");
   await expect.poll(() => storedNames(page)).toContain("color.tide=Lagoon");
+});
+
+/**
+ * Each element matching `selector` in `scope` whose text is cut: wider than
+ * its box, or taller than it, as a clamped or ellipsed text is.
+ */
+async function cutTexts(
+  scope: ReturnType<Page["locator"]>,
+  selector: string
+): Promise<string[]> {
+  return scope
+    .locator(selector)
+    .evaluateAll(elements =>
+      elements
+        .filter(
+          element =>
+            element.scrollWidth > element.clientWidth + 1 ||
+            element.scrollHeight > element.clientHeight + 1
+        )
+        .map(element => element.textContent ?? "")
+    );
+}
+
+test("at the panel's narrowest, no spacing row or Site text row cuts its name or its value", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openEditorWith(page, NODES, "rows-text");
+  await openDesign(page, "Spacing");
+  const divider = page.getByRole("separator", { name: "Panel and canvas" });
+  await divider.focus();
+  await page.keyboard.press("Home");
+  const panel = page.locator('section[aria-label="Design panel"]');
+  await expect
+    .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+    .toBeLessThanOrEqual(240);
+  await openDesignGroups(panel);
+  // The built-in spacing list, every row in view of the check.
+  const spacing = panel.locator('[data-group="spacing"]');
+  await expect(spacing.locator(".nx-vars__row").first()).toBeVisible();
+  expect(await cutTexts(spacing, ".nx-vars__name")).toEqual([]);
+  expect(await cutTexts(spacing, ".nx-vars__chip")).toEqual([]);
+  // A value too long for the name's line sits under it, not beside it cut.
+  const wrapped = await spacing.locator(".nx-vars__words").evaluateAll(
+    blocks =>
+      blocks.filter(block => {
+        const name = block.querySelector(".nx-vars__name");
+        const tail = block.lastElementChild;
+        if (name === null || tail === null || tail === name) return false;
+        return (
+          tail.getBoundingClientRect().top >=
+          name.getBoundingClientRect().bottom - 1
+        );
+      }).length
+  );
+  expect(wrapped, "some rows put their value under the name").toBeGreaterThan(
+    0
+  );
+
+  // The Site text rows, on the Type tab.
+  await panel.getByRole("tab", { name: /^Type/ }).click();
+  const siteText = panel.locator(".nx-site-text");
+  await expect(siteText.locator(".nx-site-text__row").first()).toBeVisible();
+  for (const part of [
+    ".nx-vars__name",
+    ".nx-vars__chip",
+    ".nx-site-text__preview",
+  ]) {
+    expect(await cutTexts(siteText, part), part).toEqual([]);
+  }
 });

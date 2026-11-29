@@ -267,7 +267,13 @@ describe("the Design panel's search and folds", () => {
   }
 
   /** One foldable group, drawn as a Design group is, with its rows. */
-  function Group({ id, rows }: { id: string; rows: string }): React.JSX.Element {
+  function Group({
+    id,
+    rows,
+  }: {
+    id: string;
+    rows: string;
+  }): React.JSX.Element {
     const { search, folds } = useDesignBrowse();
     const folded = search.trim() === "" && folds?.folded.has(id) === true;
     return (

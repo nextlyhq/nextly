@@ -119,7 +119,8 @@ export function blockStyleOffers(
 export function offersAny(offers: BlockStyleOffers): boolean {
   // The reasons say why an action is grayed; they offer nothing themselves.
   return Object.entries(offers).some(
-    ([key, offer]) => key !== "reasons" && offer !== false && offer !== undefined
+    ([key, offer]) =>
+      key !== "reasons" && offer !== false && offer !== undefined
   );
 }
 
@@ -193,10 +194,7 @@ export function BlockStyleMenu({
             </DesignMenuItem>
           ) : null}
           {offers.duplicate ? (
-            <DesignMenuItem
-              icon={Copy}
-              onSelect={handOff(actions.onDuplicate)}
-            >
+            <DesignMenuItem icon={Copy} onSelect={handOff(actions.onDuplicate)}>
               {BLOCK_STYLE_WORDS.duplicate}
             </DesignMenuItem>
           ) : null}

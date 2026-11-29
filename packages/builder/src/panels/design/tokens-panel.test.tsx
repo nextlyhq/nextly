@@ -1726,7 +1726,11 @@ describe("a Design tab's view of the variables", () => {
         { name: "radius.sm", kind: "dimension", values: { light: "4px" } },
         { name: "radius.md", kind: "dimension", values: { light: "8px" } },
         { name: "radius.pill", kind: "dimension", values: { light: "9999px" } },
-        { name: "font-size.small", kind: "dimension", values: { light: "12px" } },
+        {
+          name: "font-size.small",
+          kind: "dimension",
+          values: { light: "12px" },
+        },
         { name: "font-size.h1", kind: "dimension", values: { light: "56px" } },
         {
           name: "font.body",
@@ -1742,8 +1746,7 @@ describe("a Design tab's view of the variables", () => {
       />
     );
     const summaryOf = (group: string): string | null | undefined =>
-      document
-        .querySelector(`[data-group="${group}"] .nx-vars__group-summary`)
+      document.querySelector(`[data-group="${group}"] .nx-vars__group-summary`)
         ?.textContent;
     expect(summaryOf("spacing")).toBe("4 → 120px");
     expect(summaryOf("radius")).toBe("4 · 8 · pill");

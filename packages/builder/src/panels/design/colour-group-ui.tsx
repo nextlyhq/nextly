@@ -33,8 +33,8 @@ import {
   removeColourGroup,
   renameColourGroup,
 } from "./colour-groups";
-import { useInPlaceField } from "./in-place-field";
 import { DesignMenuItem } from "./design-menu-item";
+import { useInPlaceField } from "./in-place-field";
 
 /** What the Colours tab's groups share: the set, its writes, and the drafts. */
 export interface ColourGroupHost {

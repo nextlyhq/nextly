@@ -165,9 +165,10 @@ describe("a colour row", () => {
     expect(brand.querySelector("[data-split]")).not.toBeNull();
     // The name, then the hex, in the one block that wraps.
     const words = brand.querySelector(".nx-vars__words");
-    expect(
-      [...(words?.children ?? [])].map(child => child.className)
-    ).toEqual(["nx-vars__name", "nx-vars__hex"]);
+    expect([...(words?.children ?? [])].map(child => child.className)).toEqual([
+      "nx-vars__name",
+      "nx-vars__hex",
+    ]);
     cleanup();
     // Shown dark: its dark hex.
     render(<Hosted tokens={SITE} prefersDark />);

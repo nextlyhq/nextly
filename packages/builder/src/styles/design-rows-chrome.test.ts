@@ -68,7 +68,7 @@ describe("a Design row's ⋯", () => {
   const fade = RULES.find(
     rule =>
       rule.selector.includes(".nx-list-sort__more") &&
-      rule.selector.includes(":not(:hover, :focus-within)") &&
+      /:not\(\s*:hover,\s*:focus-within\s*\)/.test(rule.selector) &&
       /opacity:\s*0\s*;/.test(rule.body)
   );
 

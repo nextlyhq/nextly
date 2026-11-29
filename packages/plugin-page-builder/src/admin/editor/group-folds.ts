@@ -125,7 +125,11 @@ function openRead(store: PreferenceStore | undefined): OpenByTab {
   if (text === null) return {};
   try {
     const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
       return {};
     }
     const open: Record<string, readonly string[]> = {};

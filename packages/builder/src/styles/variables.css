@@ -189,7 +189,7 @@
   height: 12px;
   overflow: hidden;
   border: 1px solid var(--nx-border);
-  border-radius: 3px;
+  border-radius: calc(var(--radius-sm) - 1px);
 }
 
 .nx-vars__group-strip-swatch {
