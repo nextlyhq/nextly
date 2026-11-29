@@ -175,16 +175,18 @@ test.describe("a Fit or Fixed block in a centered Section", () => {
     await choose(page, "Align", "Section's");
     await expect.poll(() => placeOfImage(page)).toBe("center");
 
+    // The Image's own layout width, unscaled by the canvas's zoom: Fit's is
+    // its picture's, so the 300px typed below is seen to take hold.
+    const layoutWidth = () =>
+      canvasBlock(page, IMAGE)
+        .first()
+        .evaluate(node => (node as HTMLElement).offsetWidth);
+    expect(await layoutWidth()).not.toBe(300);
     await choose(page, "Width", "Fixed");
     const size = page.getByTestId("inspector").getByLabel("Width set");
     await size.fill("300px");
     await size.press("Enter");
-    await expect
-      .poll(
-        async () =>
-          (await canvasBlock(page, IMAGE).first().boundingBox())?.width ?? 0
-      )
-      .toBeGreaterThan(0);
+    await expect.poll(layoutWidth).toBe(300);
     await expect.poll(() => placeOfImage(page)).toBe("center");
 
     await choose(page, "Width", "Fill");

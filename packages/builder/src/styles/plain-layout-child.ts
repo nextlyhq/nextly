@@ -250,23 +250,39 @@ export function planChildSize(
     role === "flow" && choice === "fill" && contentSized(tiers, editing)
       ? { [SIZE_OF[axis].size]: "100%" }
       : roleWrites(role, axis)[choice];
-  if (axis !== "width" || !placedHere(tiers, editing, role)) {
+  if (
+    axis !== "width" ||
+    !placedHere(tiers, editing, role) ||
+    placeKept(tiers, editing, parent, choice)
+  ) {
     return childWrites(tiers, editing, writes, size);
   }
-  // Fit and Fixed keep the place a Fit or Fixed block had (a block coming
-  // from Fill starts at the parent's); Fill has no place, and takes Align's.
-  const place =
-    choice === "fill"
-      ? "parent"
-      : (readChildPlace(tiers, editing, parent) ?? "parent");
+  // A block coming from Fill or Custom starts at the parent's place; Fill
+  // has no place, and takes Align's away.
   return childWrites(
     tiers,
     editing,
     {
-      ...placeWrites(role, place, tiers.inForce(editing), tiers.flow),
+      ...placeWrites(role, "parent", tiers.inForce(editing), tiers.flow),
       ...writes,
     },
     size
+  );
+}
+
+/**
+ * Whether a width choice leaves the place as it is: between Fit and Fixed,
+ * the place in force stays, the device's own or a wider one's, so a width
+ * changed at a smaller device doesn't pin a place there.
+ */
+function placeKept(
+  tiers: LayoutTiers,
+  editing: string,
+  parent: ParentArrangement,
+  choice: ChildFit
+): boolean {
+  return (
+    choice !== "fill" && readChildPlace(tiers, editing, parent) !== undefined
   );
 }
 
@@ -403,6 +419,9 @@ const SELF_SIDES: ReadonlyMap<string, LineSide | "left" | "right"> = new Map<
   ["flex-start", "start"],
   ["self-start", "start"],
   ["stretch", "start"],
+  // Unlike auto, normal doesn't take the parent's alignment: it stretches,
+  // and a block with a width of its own sits at the start.
+  ["normal", "start"],
   ["center", "center"],
   ["end", "end"],
   ["flex-end", "end"],
@@ -494,12 +513,36 @@ export function planChildPlace(
 ): LayoutWrite[] {
   const role = roleOf(parent, "width", tiers.flow);
   if (role === null || !placedHere(tiers, editing, role)) return [];
-  return childWrites(
-    tiers,
-    editing,
-    placeWrites(role, place, tiers.inForce(editing), tiers.flow),
-    undefined
-  );
+  const writes = placeWrites(role, place, tiers.inForce(editing), tiers.flow);
+  return [
+    ...childWrites(tiers, editing, writes, undefined),
+    ...(role === "flow" ? smallerPlacesKept(tiers, editing, writes) : []),
+  ];
+}
+
+/**
+ * What keeps a smaller device's own place in a Stack's flow when a wider
+ * one's changes. An auto margin set at the wider device reaches every
+ * smaller one; where one holds its own auto on the other side, the two
+ * would center it. That device keeps the side it had there.
+ */
+function smallerPlacesKept(
+  tiers: LayoutTiers,
+  editing: string,
+  writes: ChoiceWrites
+): LayoutWrite[] {
+  const kept: LayoutWrite[] = [];
+  for (const device of tiers.order.slice(tiers.order.indexOf(editing) + 1)) {
+    const own = tiers.own(device);
+    if (!INLINE_MARGINS.some(side => own[side] === "auto")) continue;
+    const before = tiers.inForce(device);
+    for (const side of INLINE_MARGINS) {
+      if (writes[side] !== "auto" || own[side] !== undefined) continue;
+      if (before[side] === "auto") continue;
+      kept.push({ device, property: side, value: before[side] ?? RESET[side] });
+    }
+  }
+  return kept;
 }
 
 /** Whether a length is the automatic one, which no choice sets. */
@@ -607,7 +650,10 @@ const ZERO_BASES: ReadonlySet<string> = new Set(["0", "0%", "0px"]);
 function mainSize(size: string | undefined, values: LayoutValues): ChildSize {
   if (grownFromNothing(values) && automatic(size)) return { choice: "fill" };
   if (!naturalOnMain(values)) return { choice: "custom" };
-  return automatic(size) ? { choice: "fit" } : fixedOf(size);
+  // A Fit width set under a Stack (`fit-content`) is its content's here too.
+  return automatic(size) || size === "fit-content"
+    ? { choice: "fit" }
+    : fixedOf(size);
 }
 
 /** Whether a block grows from nothing along the main axis, as Fill writes. */

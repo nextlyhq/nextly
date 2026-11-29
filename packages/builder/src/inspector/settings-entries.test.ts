@@ -163,7 +163,6 @@ describe("Inside its parent's Align, found where it is drawn", () => {
 
   it("offers no Align words under a Row, which places its blocks by Spread", async () => {
     const width = await widthUnder("row");
-    expect(width?.options).not.toContain("Align");
-    expect(width?.options).not.toContain("Center");
+    expect(width?.options).toEqual(["Fill", "Fit", "Fixed"]);
   });
 });
