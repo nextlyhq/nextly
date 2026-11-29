@@ -203,6 +203,9 @@ export const list: BlockDefinition<ListProps, PageContext> = defineBlock({
       type: "array",
       of: "text",
       inline: true,
+      // A new List starts with one empty item showing this on the canvas,
+      // never with the example's words.
+      placeholder: "List item",
     },
     // Only a numbered list counts, so the number it starts at is offered only
     // while the list is one; a stored start on a bulleted list is kept.

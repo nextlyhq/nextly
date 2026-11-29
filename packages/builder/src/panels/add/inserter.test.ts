@@ -195,6 +195,80 @@ describe("catalogFrom", () => {
     });
   });
 
+  it("places a prop that names a placeholder empty, and keeps the rest of the example", () => {
+    const entries = catalog([
+      {
+        ...base,
+        name: "acme/teaser",
+        props: {
+          title: { type: "text", placeholder: "Type a title…" },
+          cta: { type: "text" },
+        },
+        defaultProps: { title: "", cta: "", tone: "plain" },
+        example: { props: { title: "A worked title", cta: "Read more" } },
+        editor: { variations: [{ name: "loud", props: { tone: "shout" } }] },
+      },
+    ]);
+
+    // The example's words for the placeholder's prop are never placed; its
+    // other values are, so the block still starts visible.
+    expect(entry(entries, "acme/teaser").props).toEqual({
+      title: "",
+      cta: "Read more",
+      tone: "plain",
+    });
+    // A variation places the same starting words.
+    expect(entry(entries, "acme/teaser#loud").props).toEqual({
+      title: "",
+      cta: "Read more",
+      tone: "shout",
+    });
+  });
+
+  it("places a list of words that names a placeholder with one empty item", () => {
+    const entries = catalog([
+      {
+        ...base,
+        name: "acme/steps",
+        props: {
+          steps: {
+            type: "array",
+            of: "text",
+            inline: true,
+            placeholder: "A step",
+          },
+        },
+        defaultProps: { steps: [] },
+        example: { props: { steps: ["One", "Two"] } },
+      },
+    ]);
+
+    expect(entry(entries, "acme/steps").props).toEqual({ steps: [""] });
+  });
+
+  it("places new core Text, Heading, List and Quote blocks with no words, and a Button with its label and no link", () => {
+    const entries = catalogFrom(coreBlocks);
+    const placed = (name: string) => entry(entries, name).props;
+
+    expect(placed("core/text")).toEqual({
+      text: {
+        root: {
+          type: "root",
+          children: [{ type: "paragraph", children: [] }],
+        },
+      },
+    });
+    expect(placed("core/heading")).toEqual({ text: "", level: "h2" });
+    // One empty item to type into.
+    expect(placed("core/list")).toEqual({ kind: "unordered", items: [""] });
+    // The citation stays empty too.
+    expect(placed("core/quote")).toEqual({ text: "" });
+    expect(placed("core/button")).toEqual({
+      label: "Get started",
+      type: "button",
+    });
+  });
+
   it("overlays a variation's props onto the block's defaults", () => {
     const entries = catalog([
       {

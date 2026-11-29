@@ -144,7 +144,15 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
     keywords: ["title", "headline", "h1", "h2"],
   },
   props: {
-    text: { label: "Text", role: "content", type: "text", inline: true },
+    // Shown on the canvas while it is empty, so a new Heading is placed with
+    // no words of its own (the example below is for previews).
+    text: {
+      label: "Text",
+      role: "content",
+      type: "text",
+      inline: true,
+      placeholder: "Type a heading…",
+    },
     level: {
       label: "Level",
       hint: "Use Heading 1 once per page.",

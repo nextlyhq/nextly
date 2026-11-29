@@ -17,6 +17,10 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+
+import { catalogFrom } from "../panels/add/inserter";
+
 import {
   builderChecklist,
   checklistComplete,
@@ -73,6 +77,17 @@ function register() {
         editor: {
           variations: [{ name: "hero", props: { text: "Hero title" } }],
         },
+      },
+      // Placed EMPTY, its example's words kept for previews: it names a
+      // placeholder, as core/text does.
+      {
+        ...base,
+        name: "acme/placeheld",
+        props: {
+          text: { type: "text", inline: true, placeholder: "Type text…" },
+        },
+        defaultProps: { text: "" },
+        example: { props: { text: "A paragraph of text." } },
       },
       // A one-paragraph Text, placed with its example's words as core/text is.
       {
@@ -222,6 +237,41 @@ describe("builderChecklist", () => {
     expect(step(documentOf([exampled("About us")]), "write-text")?.done).toBe(
       true
     );
+  });
+
+  it("counts a block placed empty for its placeholder as not written, nor an older one holding its example's words", () => {
+    const placeheld = (text: string) =>
+      ({
+        id: "p",
+        type: "acme/placeheld",
+        version: 1,
+        props: { text },
+      }) as BlockNode;
+    // Placed today: empty, its placeholder only drawn.
+    expect(step(documentOf([placeheld("")]), "write-text")?.done).toBe(false);
+    // Placed before placeholders: the example's words, which nobody typed.
+    expect(
+      step(documentOf([placeheld("A paragraph of text.")]), "write-text")?.done
+    ).toBe(false);
+    expect(
+      step(documentOf([placeheld("Browse by category")]), "write-text")?.done
+    ).toBe(true);
+  });
+
+  it("counts a new core Text, placed from the Add panel, as not written until words are typed", () => {
+    registerBlocks(coreBlocks, { source: "onboarding-core-test" });
+    const placed = catalogFrom(coreBlocks).find(
+      entry => entry.id === "core/text"
+    );
+    if (placed === undefined) throw new Error("core/text is not offered");
+    const newText = {
+      id: "t",
+      type: "core/text",
+      version: 2,
+      props: structuredClone(placed.props),
+    } as BlockNode;
+    const page = { formatVersion: 1, kind: "page", nodes: [newText] };
+    expect(step(page as BlockDocument, "write-text")?.done).toBe(false);
   });
 
   it("does not count the text a block is placed with as one of its variations", () => {
