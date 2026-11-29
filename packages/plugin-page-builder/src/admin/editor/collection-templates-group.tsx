@@ -4,7 +4,8 @@
  * The Pages panel's "Collection templates" group: every collection template,
  * beside the pages and the header & footer sets, each with a small picture of
  * its published design, its collection's name and how many entries it draws.
- * A row opens the template in the builder.
+ * A row opens the template in the builder, and says "No address" while the
+ * page builder serves its collection nowhere, so no entry is a page yet.
  *
  * "+ New collection template" is offered only while some collection has no
  * template and the author may make one, and offers only those collections;
@@ -44,6 +45,7 @@ import {
   builderHref,
   reasonOf,
   runTemplateAction,
+  useEntryDesigns,
 } from "../entry-designs-client";
 import { useDocumentPictures } from "../header-footer-pictures";
 import { useRefreshOnReturn } from "../refresh-on-return";
@@ -51,11 +53,26 @@ import { useRefreshOnReturn } from "../refresh-on-return";
 /** The group's key in the panel's fold memory. */
 const TEMPLATES_GROUP = "collection-templates";
 
-/** How many entries a template draws, said as an author reads it. */
-function noteOf(template: PanelTemplate): string {
+/**
+ * How many entries a template draws, said as an author reads it, and that
+ * its collection has no address where it has none.
+ */
+function noteOf(template: PanelTemplate, noAddress: boolean): string {
   const { entries } = template.use;
   const use = `Used by ${String(entries)} ${entries === 1 ? "entry" : "entries"}`;
-  return template.published ? use : `${use} · Draft`;
+  const state = template.published ? use : `${use} · Draft`;
+  return noAddress ? `${state} · No address` : state;
+}
+
+/**
+ * Whether `collection` has no address, from the read every entry surface
+ * shares, which works it out on the server (an address declared in code is
+ * known only there). False until it answers, and where it withholds the
+ * templates, so the mark is never a guess.
+ */
+function useHasNoAddress(collection: string): boolean {
+  const meta = useEntryDesigns(collection).data?.meta;
+  return meta?.templateReadable === true && meta.address === null;
 }
 
 /** Whether a failed read was the author being refused. */
@@ -193,7 +210,7 @@ function TemplateRow({
   picture: React.ReactNode;
   onOpen: () => void;
 }): React.JSX.Element {
-  const note = noteOf(template);
+  const note = noteOf(template, useHasNoAddress(template.collection));
   return (
     <li>
       <button

@@ -111,6 +111,17 @@ export interface EntryDesignsMeta extends PaginationMeta {
    * where they are shown.
    */
   readonly servedBySite: { readonly address: string | null } | null;
+  /**
+   * Where the page builder serves the collection's entries: the template
+   * address declared in code, else the one stored on its template, else
+   * null. Without one, no entry of the collection is a page drawn by the
+   * page builder, published template or own design alike. Null too where
+   * the templates were withheld (`templateReadable` false), as the template
+   * itself is.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly address: string | null;
   /** The one entry the read was asked about, or null for the collection's list. */
   readonly entry: string | null;
   /** The templates collection's slug as the site resolved it. */

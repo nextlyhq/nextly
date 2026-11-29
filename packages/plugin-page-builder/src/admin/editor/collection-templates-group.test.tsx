@@ -18,14 +18,30 @@ const routeReads: RouteRead[] = [];
 const refetch = vi.fn();
 let panel: { data?: unknown; error?: unknown } = {};
 let choices: { data?: unknown; error?: unknown } = {};
+/** Each collection's address as the entry designs read answers it. */
+let addresses: Record<string, string | null> = {};
 const navigated: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: (read: RouteRead) => {
     routeReads.push(read);
-    const answer = read.path.startsWith("/templates/collection-choices")
-      ? choices
-      : panel;
+    const designs = /^\/templates\/entry-designs\?collection=([^&]+)$/.exec(
+      read.path
+    );
+    const answer =
+      designs !== null
+        ? {
+            data: {
+              items: [],
+              meta: {
+                templateReadable: true,
+                address: addresses[designs[1] ?? ""] ?? null,
+              },
+            },
+          }
+        : read.path.startsWith("/templates/collection-choices")
+          ? choices
+          : panel;
     return {
       data: answer.data,
       error: answer.error ?? null,
@@ -97,6 +113,7 @@ let mayCreate = true;
 
 beforeEach(() => {
   mayCreate = true;
+  addresses = { posts: "/blog", events: "/events" };
   routeReads.length = 0;
   navigated.length = 0;
   folds.folded = new Set();
@@ -147,6 +164,21 @@ describe("the Collection templates group", () => {
       expect.stringContaining("New collection template"),
     ]);
     expect(screen.getAllByTestId("template-picture")).toHaveLength(2);
+  });
+
+  it("marks a template whose collection has no address", () => {
+    addresses = { posts: null, events: "/events" };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining("Blog postUsed by 10 entries · No address"),
+      expect.stringContaining("EventUsed by 1 entry · Draft"),
+      expect.stringContaining("New collection template"),
+    ]);
+    expect(rows()[1]?.textContent).not.toContain("No address");
+    // Asked of the read every entry surface shares, by collection.
+    expect(routeReads.map(r => r.path)).toContain(
+      "/templates/entry-designs?collection=posts"
+    );
   });
 
   it("opens a template in the builder", async () => {

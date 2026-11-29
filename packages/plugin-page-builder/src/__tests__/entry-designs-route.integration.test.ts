@@ -377,6 +377,37 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(true);
     });
 
+    it("gives the collection's address only to a caller who may read templates", async () => {
+      // Posts declares its address in code; Articles has none anywhere.
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder({ templates: { addresses: { posts: "/blog" } } })],
+        collections: [
+          addressed("posts", "Post", "Posts"),
+          addressed("articles", "Article", "Articles"),
+          guides,
+        ],
+        seedPublic: true,
+      });
+      const t = current;
+      await person(t, "owner");
+      const { cookie } = await holding(t, DESIGNER);
+      await site(t, cookie);
+
+      expect((await read(cookie, "?collection=posts")).meta.address).toBe(
+        "/blog"
+      );
+      // A published template with no address serves no entry.
+      expect(
+        (await read(cookie, "?collection=articles")).meta.address
+      ).toBeNull();
+
+      const reader = await holding(t, ["read-posts"]);
+      const withheld = await read(reader.cookie, "?collection=posts");
+      expect(withheld.meta.templateReadable).toBe(false);
+      expect(withheld.meta.address).toBeNull();
+    });
+
     it("refuses deleting an own design whose entry the caller may not read, dry run included", async () => {
       const t = await boot();
       const { cookie } = await holding(t, DESIGNER);

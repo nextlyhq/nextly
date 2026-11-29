@@ -230,6 +230,16 @@ export const OWN_DESIGN_WORDS = {
   heading: (template: string): string => `Design: ${template}`,
   everyUses: (singular: string, plural: string): string =>
     `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
+  /**
+   * Said in place of `everyUses`, and of what visitors see of an own design,
+   * while the collection has no address: no entry is a page yet, whatever
+   * its design.
+   */
+  noAddress: (plural: string): string =>
+    `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
+  setAddress: "Set the address",
+  /** Said instead of "Set the address" to someone who may not set it. */
+  whoSetsAddress: "Someone who manages template routing can set the address.",
   preview: "Preview",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",

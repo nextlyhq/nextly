@@ -18,6 +18,12 @@
  * - **Uses the template**: "Design: <template>", that every entry of the
  *   collection uses it, Preview, and an offer to give the entry its own
  *   design, a copy of the published template.
+ * - **No address**: the template is published, but the page builder serves
+ *   the collection nowhere (no address in code nor on the template) and the
+ *   site declares no page of its own, so no entry is a page yet. The card
+ *   says so instead of "every entry uses it", with "Set the address", which
+ *   opens the template's form, to someone who may manage template routing,
+ *   and who can set it to anyone else. An own design says the same.
  * - **Own design, not published**: visitors still see the template, said
  *   plainly; Edit design, Preview, and Remove own design… behind a
  *   confirmation. The confirmation runs the removal as a dry run as it opens,
@@ -49,6 +55,7 @@
  */
 import {
   useDocumentPreview,
+  usePluginRoute,
   type DocumentPanelSectionProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -69,18 +76,25 @@ import {
   Eye,
   Info,
   LayoutTemplate,
+  MapPin,
   Plus,
   TriangleAlert,
 } from "lucide-react";
 import { Children, useMemo, useState, type JSX, type ReactNode } from "react";
 
-import type { TemplateAction } from "../templates/template-actions-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
+import {
+  TEMPLATE_ROUTING_ROUTE_PATH,
+  type TemplateAction,
+  type TemplateRoutingAccess,
+} from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
 import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   builderHref,
   designOf,
+  entryHref,
   OWN_DESIGN_WORDS as WORDS,
   openInAdmin,
   reasonOf,
@@ -90,10 +104,12 @@ import {
   type EntryDesignsResponse,
 } from "./entry-designs-client";
 import { OwnDesignPill } from "./OwnDesignPill";
+import { routingAnswerOf } from "./TemplateAddressField";
 
 /** Which of its states the section is in. */
 export type EntryDesignState =
   | { readonly kind: "uses-template" }
+  | { readonly kind: "no-address" }
   | { readonly kind: "own"; readonly design: EntryDesignItem }
   | { readonly kind: "no-published-template" }
   | { readonly kind: "served-by-site"; readonly address: string | null }
@@ -104,9 +120,12 @@ export type EntryDesignState =
  * collection's capped list. Where the templates were withheld from the
  * reader, it says nothing: "no template" would be a claim about what is
  * stored. An own design stands whatever the template's state; without one,
- * a published template draws the entry, a draft one or none leaves it off
- * the site unless the site's own route shows it, and a collection that may
- * not have a template gets no section.
+ * a published template draws the entry where the page builder has an
+ * address for the collection, a draft one or none leaves it off the site
+ * unless the site's own route shows it, and a collection that may not have
+ * a template gets no section. A published template with no address draws
+ * no entry: the site's own route shows them where it declares one, and
+ * nothing does otherwise.
  */
 export function entryDesignStateOf(
   answer: EntryDesignsResponse,
@@ -115,15 +134,28 @@ export function entryDesignStateOf(
   if (!answer.meta.templateReadable) return { kind: "not-drawn" };
   const design = designOf(answer, entryId);
   if (design !== undefined) return { kind: "own", design };
-  const { template, templateAllowed } = answer.meta;
-  if (template?.status === "published") return { kind: "uses-template" };
+  const { template, templateAllowed, address } = answer.meta;
+  const site = answer.meta.servedBySite;
+  if (template?.status === "published") {
+    if (address !== null) return { kind: "uses-template" };
+    return site === null
+      ? { kind: "no-address" }
+      : { kind: "served-by-site", address: site.address };
+  }
   if (template !== null || templateAllowed) {
-    const site = answer.meta.servedBySite;
     return site === null
       ? { kind: "no-published-template" }
       : { kind: "served-by-site", address: site.address };
   }
   return { kind: "not-drawn" };
+}
+
+/**
+ * Whether no entry of the collection is a page: the page builder has no
+ * address for it and the site declares no page of its own.
+ */
+function shownNowhere(answer: EntryDesignsResponse): boolean {
+  return answer.meta.address === null && answer.meta.servedBySite === null;
 }
 
 /** The template visitors see, by its own title, while it is published. */
@@ -164,6 +196,7 @@ export function EntryDesignSection({
   const refresh = read.refetch;
   switch (state.kind) {
     case "uses-template":
+    case "no-address":
       return (
         <UsesTemplate
           answer={answer}
@@ -171,6 +204,7 @@ export function EntryDesignSection({
           entryId={entryId}
           held={held}
           onChanged={refresh}
+          noAddress={state.kind === "no-address"}
         />
       );
     case "own":
@@ -339,18 +373,79 @@ function GiveOwnDesign({
   );
 }
 
+/**
+ * What the card says while the collection has no address: no entry is a
+ * page yet, and "Set the address" to someone who may manage template
+ * routing, or who can to anyone else. Asked of the routing read only here,
+ * so a collection with an address asks nothing more.
+ */
+function NoAddressSays({
+  answer,
+}: {
+  answer: EntryDesignsResponse;
+}): JSX.Element {
+  const { meta } = answer;
+  const template = meta.template;
+  const routing = routingAnswerOf(
+    usePluginRoute<TemplateRoutingAccess>({
+      plugin: PAGE_BUILDER_PLUGIN_NAME,
+      path: TEMPLATE_ROUTING_ROUTE_PATH,
+      // Fresh on every mount, as the Address field asks it.
+      staleTime: 0,
+    })
+  );
+  let action: ReactNode = null;
+  // The address is set on the collection's template: with none, there is
+  // nothing to set it on.
+  if (template !== null && routing.state === "answered") {
+    action = routing.mayManageRouting ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={OFFER_BUTTON_CLASS}
+        // The template's own form, where its Address is set.
+        onClick={() =>
+          openInAdmin(entryHref(meta.templatesCollection, template.id))
+        }
+      >
+        <MapPin className="h-4 w-4" aria-hidden="true" />
+        {WORDS.setAddress}
+      </Button>
+    ) : (
+      <p className="text-xs text-muted-foreground">{WORDS.whoSetsAddress}</p>
+    );
+  } else if (template !== null && routing.state === "failed") {
+    // Whether this author may set it is unknown; who can set it is not.
+    action = (
+      <p className="text-xs text-muted-foreground">{WORDS.whoSetsAddress}</p>
+    );
+  }
+  return (
+    <>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {WORDS.noAddress(meta.names.plural)}
+      </p>
+      {action}
+    </>
+  );
+}
+
 function UsesTemplate({
   answer,
   collection,
   entryId,
   held,
   onChanged,
+  noAddress,
 }: {
   answer: EntryDesignsResponse;
   collection: string;
   entryId: string;
   held: boolean;
   onChanged: () => void;
+  /** The collection has no address, so no entry is a page yet. */
+  noAddress: boolean;
 }): JSX.Element {
   const showPreview = usePreviewOpener();
   const { meta } = answer;
@@ -360,9 +455,13 @@ function UsesTemplate({
   return (
     <DesignCard>
       <CardHeading>{WORDS.heading(title)}</CardHeading>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {WORDS.everyUses(meta.names.singular, meta.names.plural)}
-      </p>
+      {noAddress ? (
+        <NoAddressSays answer={answer} />
+      ) : (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {WORDS.everyUses(meta.names.singular, meta.names.plural)}
+        </p>
+      )}
       <ActionsRow>
         {showPreview === null ? null : <PreviewButton show={showPreview} />}
         {meta.mayGiveDesign ? (
@@ -489,11 +588,16 @@ function OwnDesign({
       <div className="flex min-w-0 items-center">
         <OwnDesignPill published={published} template={template} />
       </div>
-      <OwnDesignSays
-        published={published}
-        singular={meta.names.singular}
-        template={template}
-      />
+      {/* What visitors see means nothing while no entry is a page. */}
+      {shownNowhere(answer) ? (
+        <NoAddressSays answer={answer} />
+      ) : (
+        <OwnDesignSays
+          published={published}
+          singular={meta.names.singular}
+          template={template}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
