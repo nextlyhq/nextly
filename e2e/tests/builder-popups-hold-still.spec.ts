@@ -34,6 +34,7 @@ import {
   structure,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -414,6 +415,9 @@ test.describe("a builder popup holds still while its content changes", () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Colou?rs/ }).click();
+      // Every group open, so the last colour sits low in the window: a first
+      // visit opens only the first group.
+      await openDesignGroups(panel);
       const row = panel.locator(".nx-vars__row").last();
       await lowered(panel.locator(".nx-vars__body").first(), row);
 

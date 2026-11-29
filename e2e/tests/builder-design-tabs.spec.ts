@@ -225,7 +225,11 @@ test("reaches every row's ⋯ from the keyboard", async ({ page }) => {
     const label = await page.evaluate(
       () => document.activeElement?.getAttribute("aria-label") ?? ""
     );
-    if (label.startsWith("More actions for ")) {
+    // A row's ⋯; the next group's heading has a ⋯ of its own.
+    if (
+      label.startsWith("More actions for ") &&
+      !label.startsWith("More actions for group ")
+    ) {
       reached.add(label);
       // Shown while it has the keyboard's focus.
       await expect(page.locator(":focus")).toHaveCSS("opacity", "1");

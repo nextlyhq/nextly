@@ -274,8 +274,10 @@
   min-width: 0;
 }
 
+/* The name keeps room for about two lines of a long name before its value
+   joins it on the line; narrower, the value goes under it. */
 .nx-vars__words > .nx-vars__name {
-  flex: 1 1 6rem;
+  flex: 1 1 9rem;
 }
 
 /* A colour's value: its hex, quiet beside the name, or the expression a
@@ -420,6 +422,9 @@
 /* A value in full: one that is longer than the row wraps inside its chip
    rather than being cut. */
 .nx-vars__chip {
+  /* Kept whole where the row has room for it: it moves under its bar
+     before it breaks, and breaks only when longer than the row itself. */
+  min-width: min(100%, max-content);
   max-width: 100%;
   padding: 0 4px;
   overflow-wrap: anywhere;
@@ -673,8 +678,9 @@
    held to the row's room, before its value. */
 .nx-vars__tail {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.25rem 0.375rem;
   min-width: 0;
 }
 

@@ -39,10 +39,13 @@ export async function openDesignGroups(scope: Page | Locator): Promise<void> {
   const folded = scope.locator('.nx-vars__group-toggle[aria-expanded="false"]');
   for (let left = await folded.count(); left > 0; left -= 1) {
     const next = folded.first();
-    const name = (await next.getAttribute("aria-label")) ?? "";
+    // By its name alone: the count beside it can change as it opens.
+    const label = (await next.getAttribute("aria-label")) ?? "";
     await next.click();
     await expect(
-      scope.getByRole("button", { name, exact: true })
+      scope.getByRole("button", {
+        name: headingName(label.replace(/, \d+$/, "")),
+      })
     ).toHaveAttribute("aria-expanded", "true");
   }
   await expect(folded).toHaveCount(0);

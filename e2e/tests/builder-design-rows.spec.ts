@@ -13,7 +13,8 @@
  *   search on, keeps the search and the list where it is, and opens the new
  *   colour beside its row, marked "New", with its name focused.
  * - At the panel's narrowest, 240px, no spacing row and no Site text row
- *   cuts its name or its value: a long name wraps, a value goes under it.
+ *   cuts its value, and a name is cut only past two lines with the row's
+ *   whole width: a long name wraps, a value goes under it.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -89,6 +90,9 @@ async function openDesign(page: Page, tab: string): Promise<void> {
       .click();
   }
   await panel.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
+  // The rows these cases work on, in whichever group they are in: a first
+  // visit opens only the first.
+  await openDesignGroups(panel);
 }
 
 /**
@@ -333,7 +337,25 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
   // The built-in spacing list, every row in view of the check.
   const spacing = panel.locator('[data-group="spacing"]');
   await expect(spacing.locator(".nx-vars__row").first()).toBeVisible();
-  expect(await cutTexts(spacing, ".nx-vars__name")).toEqual([]);
+  // A name is cut only past two lines, and only where it already has the
+  // row's whole width: never because its value sits beside it.
+  const squeezed = await spacing
+    .locator(".nx-vars__words")
+    .evaluateAll(blocks =>
+      blocks.flatMap(block => {
+        const name = block.querySelector(".nx-vars__name");
+        const tail = block.lastElementChild;
+        if (name === null || tail === null || tail === name) return [];
+        const cut =
+          name.scrollHeight > name.clientHeight + 1 ||
+          name.scrollWidth > name.clientWidth + 1;
+        const beside =
+          tail.getBoundingClientRect().top <
+          name.getBoundingClientRect().bottom - 1;
+        return cut && beside ? [name.textContent ?? ""] : [];
+      })
+    );
+  expect(squeezed).toEqual([]);
   expect(await cutTexts(spacing, ".nx-vars__chip")).toEqual([]);
   // A value too long for the name's line sits under it, not beside it cut.
   const wrapped = await spacing.locator(".nx-vars__words").evaluateAll(

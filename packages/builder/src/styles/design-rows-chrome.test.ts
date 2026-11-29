@@ -44,7 +44,9 @@ describe("a Design row's name and value", () => {
     expect(words).toMatch(/display:\s*flex/);
     expect(words).toMatch(/flex-wrap:\s*wrap/);
     // The name takes the room there is; the value follows it.
-    expect(bodyOf(".nx-vars__words > .nx-vars__name")).toMatch(/flex:\s*1 1/);
+    expect(bodyOf(".nx-vars__words > .nx-vars__name")).toMatch(
+      /flex:\s*1 1 9rem/
+    );
   });
 
   it("never cuts a value", () => {
@@ -52,6 +54,9 @@ describe("a Design row's name and value", () => {
     expect(chip).not.toMatch(/text-overflow:\s*ellipsis/);
     expect(chip).not.toMatch(/max-width:\s*6rem/);
     expect(chip).toMatch(/overflow-wrap:\s*anywhere/);
+    // Whole where the row has room: it moves under its bar before it breaks.
+    expect(chip).toMatch(/min-width:\s*min\(100%, max-content\)/);
+    expect(bodyOf(".nx-vars__tail")).toMatch(/flex-wrap:\s*wrap/);
     // A colour shown as its expression where no hex says it
     // (color-mix(...)) wraps within the row too.
     const hex = bodyOf(".nx-vars__hex");

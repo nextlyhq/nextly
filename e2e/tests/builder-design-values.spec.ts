@@ -229,6 +229,9 @@ test("a duration changes unit keeping its number, and a custom value that would 
     await openDesign(page, "Spacing");
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
+    // A duration and a custom value sit in a group a first visit leaves
+    // folded.
+    await openDesignGroup(panel, "Other values");
 
     await panel.getByRole("button", { name: /^Fast/ }).click();
     await expect(editor.getByLabel("Light", { exact: true })).toHaveValue(
