@@ -2,8 +2,9 @@
 
 /**
  * The Design panel: the site's look, as four tabs by kind under one header —
- * Colours, Type, Spacing and Styles — with one search across them and groups
- * that fold and stay folded for the author.
+ * Colors, Type, Spacing and Styles — with one search across them and groups
+ * that fold. A tab opened for the first time shows only its first group
+ * open; the groups an author opens after that stay open for them.
  *
  * One place for the site's look rather than three rail items: an author
  * setting up a page's style moves between them, and three panels made each
@@ -18,6 +19,7 @@
  */
 import type { PanelView, PreferenceStore } from "@nextlyhq/builder";
 import {
+  DESIGN_SEARCH_WORDS,
   EDITOR_WORDS,
   FontChoicesContext,
   GroupToggle,
@@ -30,7 +32,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useGroupFolds } from "./group-folds";
+import { useDesignFolds } from "./group-folds";
 import {
   RemountOnStyleReplay,
   StyleRevisionContext,
@@ -313,7 +315,8 @@ export function DesignPanel({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
-  const folds = useGroupFolds(foldStore);
+  const first = useFirstGroup(root, current, fontsOpen);
+  const folds = useDesignFolds(foldStore, current, first);
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
     setMatches(current =>
@@ -404,7 +407,7 @@ export function DesignPanel({
               ref={searchRef}
               type="search"
               aria-label={`Search ${EDITOR_WORDS.design}`}
-              placeholder="Search"
+              placeholder={DESIGN_SEARCH_WORDS[current]}
               value={search}
               onChange={event => setSearch(event.target.value)}
             />
@@ -432,6 +435,40 @@ export function DesignPanel({
       </Tabs>
     </section>
   );
+}
+
+/**
+ * The group drawn first in the open tab, by the id its fold is kept under:
+ * the one a first visit opens. Read from what the tab draws, since a tab is
+ * drawn by several parts (the Fonts header, the variables, the text
+ * styles), some of which draw their groups only once their reads land, and
+ * looked for again whenever the tab draws more.
+ */
+function useFirstGroup(
+  root: React.RefObject<HTMLElement | null>,
+  tab: DesignView,
+  fontsOpen: boolean
+): string | undefined {
+  const [first, setFirst] = React.useState<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    const element = root.current;
+    if (element === null || fontsOpen) return;
+    const look = (): void => setFirst(firstGroupIn(element));
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(element, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [root, tab, fontsOpen]);
+  return first;
+}
+
+/**
+ * The first group drawn in `element`: its fold's id where it names one apart
+ * from its group (a named group of colors), else its group.
+ */
+function firstGroupIn(element: HTMLElement): string | undefined {
+  const group = element.querySelector<HTMLElement>("[data-group]");
+  return group?.dataset.fold ?? group?.dataset.group;
 }
 
 /**

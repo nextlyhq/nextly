@@ -12,6 +12,13 @@
  *   tooltip itself still keeps it (WCAG 1.4.13), and so does keyboard focus on
  *   its control: for an icon-only control the tooltip is its only visible
  *   name, and the author is still on it.
+ * - **Focus handed back is not the author arriving.** A control keeps its
+ *   tooltip closed (`disabled`) while the popup or menu it opened is up;
+ *   closing, that popup hands focus back to it. Opened by that focus, the
+ *   tooltip covered the list the author had come back to, and with no
+ *   pointer on it and nothing to blur it, it stayed. So once `disabled`
+ *   ends, the tooltip waits for the pointer to move on its control, or for
+ *   focus to leave it and come back, before it opens again.
  * - **Rows sit close.** Below its control by default, over the next row, which
  *   the author is not reading while pointing here; above, it covered the value
  *   of the row before. Kept clear of the panel's edges.
@@ -40,9 +47,29 @@ export interface ChromeTooltipProps {
   className?: string;
   /**
    * Keeps the tooltip closed while its control stays wrapped: a control whose
-   * tooltip comes and goes keeps one element, so focus on it survives.
+   * tooltip comes and goes keeps one element, so focus on it survives. Set
+   * while the control's own popup or menu is open; see above for what
+   * follows once it is cleared.
    */
   disabled?: boolean;
+}
+
+/**
+ * Whether the tooltip is held closed after `disabled` ended, and what lets
+ * it go: the pointer moving on its control, or focus leaving it.
+ */
+function useHeldAfterDisabled(disabled: boolean): {
+  held: boolean;
+  release: () => void;
+} {
+  const [held, setHeld] = React.useState(false);
+  const was = React.useRef(disabled);
+  React.useLayoutEffect(() => {
+    if (was.current && !disabled) setHeld(true);
+    was.current = disabled;
+  }, [disabled]);
+  const release = React.useCallback(() => setHeld(false), []);
+  return { held, release };
 }
 
 /**
@@ -83,9 +110,14 @@ export function ChromeTooltip({
   disabled = false,
 }: ChromeTooltipProps): React.JSX.Element {
   const { trigger, open, onOpenChange } = useClosedByFrames();
+  const { held, release } = useHeldAfterDisabled(disabled);
   return (
-    <Tooltip open={open && !disabled} onOpenChange={onOpenChange}>
-      <TooltipTrigger asChild ref={trigger}>
+    <Tooltip open={open && !disabled && !held} onOpenChange={onOpenChange}>
+      <TooltipTrigger
+        asChild
+        ref={trigger}
+        {...(held ? { onPointerMove: release, onBlur: release } : {})}
+      >
         {children}
       </TooltipTrigger>
       <TooltipContent

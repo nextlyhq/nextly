@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The Colours tab's named groups, and moving a colour by its ⋯ menu and by
- * Alt+Up and Alt+Down.
+ * The Colours tab's named groups, a folded group's heading with its count
+ * and its strip of swatches, the group's ⋯ menu, and moving a colour by its
+ * ⋯ menu and by Alt+Up and Alt+Down.
  */
 import {
   MAX_TOKEN_LABEL_LENGTH,
@@ -70,14 +71,19 @@ let saved: SiteTokenSet = SITE;
 function Host({
   readOnly = false,
   folding = false,
+  startFolded = [],
 }: {
   readOnly?: boolean;
   /** Whether the groups fold, as the Design panel's do. */
   folding?: boolean;
+  /** The groups folded to begin with, by what their folds are kept under. */
+  startFolded?: readonly string[];
 }): React.JSX.Element {
   const [set, setSet] = React.useState(SITE);
   const latest = React.useRef(set);
-  const [folded, setFolded] = React.useState<ReadonlySet<string>>(new Set());
+  const [folded, setFolded] = React.useState<ReadonlySet<string>>(
+    () => new Set(startFolded)
+  );
   const folds = {
     folded,
     onFold: (group: string, fold: boolean) =>
@@ -276,6 +282,77 @@ const dataTransfer = () => {
     dropEffect: "move",
   };
 };
+
+describe("a folded group's heading", () => {
+  it("shows its name, its count and a strip of its swatches; an open one shows no strip", () => {
+    render(<Host folding startFolded={["colour-group:Text and surfaces"]} />);
+    const folded = document.querySelector<HTMLElement>(
+      '[data-colour-group="Text and surfaces"]'
+    );
+    const head = folded?.querySelector(".nx-vars__group-head");
+    expect(
+      within(head as HTMLElement).getByRole("button", {
+        name: "Text and surfaces, 2",
+      }).getAttribute("aria-expanded")
+    ).toBe("false");
+    const strip = head?.querySelector(".nx-vars__group-strip");
+    expect(strip?.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      [
+        ...(strip?.querySelectorAll<HTMLElement>(
+          ".nx-vars__group-strip-swatch"
+        ) ?? []),
+      ].map(swatch => swatch.style.getPropertyValue("--nx-swatch"))
+    ).toEqual(["#3b3f46", "#6b7280"]);
+    // Its rows are not drawn while it is folded.
+    expect(folded?.querySelector(".nx-vars__row")).toBeNull();
+    // The open group lists its rows, with no strip.
+    const open = document.querySelector('[data-colour-group="Brand"]');
+    expect(open?.querySelector(".nx-vars__group-strip")).toBeNull();
+    expect(open?.querySelectorAll(".nx-vars__row")).toHaveLength(2);
+  });
+
+  it("is marked with what its fold is kept under, for the panel finding its first group", () => {
+    render(<Host folding />);
+    expect(
+      [...document.querySelectorAll<HTMLElement>("[data-colour-group]")].map(
+        section => section.dataset.fold
+      )
+    ).toEqual(["colour-group:Brand", "colour-group:Text and surfaces"]);
+  });
+});
+
+describe("how a group's ⋯ menu is drawn", () => {
+  it("gives each item an icon and ends with Remove group in the danger color, after a line", async () => {
+    render(<Host />);
+    const menu = await openGroupMenu("Brand");
+    const drawn = [...menu.children].map(child =>
+      child.getAttribute("role") === "separator" ? "—" : child.textContent
+    );
+    expect(drawn).toEqual(["Rename group", "—", "Remove group"]);
+    const entries = within(menu).getAllByRole("menuitem");
+    for (const entry of entries) {
+      expect(entry.querySelector("svg.nx-vars__menu-icon")).not.toBeNull();
+    }
+    expect(entries.at(-1)?.hasAttribute("data-danger")).toBe(true);
+  });
+
+  it("grays Remove group on the only group, saying why", async () => {
+    render(<Host />);
+    fireEvent.click(
+      within(await openGroupMenu("Text and surfaces")).getByRole("menuitem", {
+        name: "Remove group",
+      })
+    );
+    const remove = within(await openGroupMenu("Brand")).getByRole("menuitem", {
+      name: /^Remove group/,
+    });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(remove.textContent).toBe(
+      "Remove group. The only group can't be removed"
+    );
+  });
+});
 
 describe("a group's ⋯ menu", () => {
   it("renames a group in place", async () => {

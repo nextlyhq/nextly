@@ -3,6 +3,8 @@
  * value, and Remove or, for a variable the site's code supplies, Reset to
  * built-in.
  *
+ * Drawn as every Design ⋯ menu is ({@link design-menu-item}).
+ *
  * Remove opens the row's editor at its confirm rather than removing from the
  * menu, so the one removal there is, with its check of where the variable
  * is used, is the one that runs. The menu is told when an item hands focus
@@ -15,13 +17,14 @@ import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
-import { Ellipsis } from "lucide-react";
+import { Copy, Ellipsis, Moon, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import { ColourMoveItems } from "./colour-move-items";
+import { DesignMenuItem } from "./design-menu-item";
 import {
   clearDarkValue,
   setTokenValue,
@@ -39,6 +42,9 @@ export interface RowMenuActions {
   /** Open the row's editor; `removing` starts its Remove. */
   readonly onEdit: (removing: boolean) => void;
 }
+
+/** Why Reset to built-in is grayed: there is nothing of the site's own. */
+const RESET_NOTHING = "Already the built-in value";
 
 /** The kinds a dark value is offered on: what reads differently in dark. */
 const DARK_KINDS: ReadonlySet<string> = new Set(["color", "shadow"]);
@@ -103,29 +109,35 @@ export function RowMenu({
           event.preventDefault();
         }}
       >
-        <DropdownMenuItem onSelect={handOff(actions.onRename)}>
+        <DesignMenuItem icon={Pencil} onSelect={handOff(actions.onRename)}>
           Rename
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={handOff(actions.onDuplicate)}>
+        </DesignMenuItem>
+        <DesignMenuItem icon={Copy} onSelect={handOff(actions.onDuplicate)}>
           Duplicate
-        </DropdownMenuItem>
+        </DesignMenuItem>
         {entry.row.kind === "color" ? (
+          // Its own line above it, as a kind of action of its own.
           <ColourMoveItems
             row={entry.row}
             tokens={tokens}
             onChange={onChange}
           />
         ) : null}
+        {dark || DARK_KINDS.has(entry.row.kind) ? (
+          <DropdownMenuSeparator />
+        ) : null}
         {dark ? (
           // Offered on any kind that holds one, as an import can leave on
           // a size, so it can be taken away; it is used until it is.
-          <DropdownMenuItem
+          <DesignMenuItem
+            icon={Moon}
             onSelect={() => onChange(clearDarkValue(tokens, at))}
           >
             Remove dark value
-          </DropdownMenuItem>
+          </DesignMenuItem>
         ) : DARK_KINDS.has(entry.row.kind) ? (
-          <DropdownMenuItem
+          <DesignMenuItem
+            icon={Moon}
             onSelect={handOff(() => {
               // Starts as light, so nothing changes until the author picks
               // the dark value in the editor that opens.
@@ -134,20 +146,26 @@ export function RowMenu({
             })}
           >
             Add dark value
-          </DropdownMenuItem>
+          </DesignMenuItem>
         ) : null}
-        {builtIn ? null : (
-          <DropdownMenuItem onSelect={handOff(() => actions.onEdit(true))}>
-            {plan.label}
-          </DropdownMenuItem>
-        )}
+        <DropdownMenuSeparator />
         {plan.changed.length === 0 && !builtIn ? null : (
-          <DropdownMenuItem
-            disabled={plan.changed.length === 0}
+          <DesignMenuItem
+            icon={RotateCcw}
+            reason={plan.changed.length === 0 ? RESET_NOTHING : undefined}
             onSelect={() => onChange(resetParts(tokens, plan.changed))}
           >
             Reset to built-in
-          </DropdownMenuItem>
+          </DesignMenuItem>
+        )}
+        {builtIn ? null : (
+          <DesignMenuItem
+            icon={Trash2}
+            danger
+            onSelect={handOff(() => actions.onEdit(true))}
+          >
+            {plan.label}
+          </DesignMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

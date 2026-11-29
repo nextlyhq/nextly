@@ -61,6 +61,7 @@ import {
 import { colourGroups } from "./colour-groups";
 import { ColoursTabEnd, useColoursOfView } from "./colours-of-view";
 import {
+  GroupSummary,
   GroupToggle,
   OwnSearch,
   ViewBody,
@@ -222,7 +223,8 @@ export interface TokensPanelProps {
  * for that author across reloads.
  */
 export interface GroupFolds {
-  readonly folded: ReadonlySet<string>;
+  /** Whether a group is folded, by its id: a set, or a rule over the ids. */
+  readonly folded: Pick<ReadonlySet<string>, "has">;
   readonly onFold: (group: string, folded: boolean) => void;
 }
 
@@ -650,6 +652,14 @@ function VariableGroups({
               openKey={rows.openKey}
               onAdd={onAdd}
               named={section.named}
+              summary={
+                <GroupSummary
+                  group={section.group}
+                  entries={section.entries}
+                  tokens={rows.tokens}
+                  mode={rows.mode}
+                />
+              }
             >
               {(entry: VariableEntry) => (
                 <VariableRow
@@ -1040,7 +1050,10 @@ function statedMode(prefersDark: boolean | undefined): TokenMode | null {
   return prefersDark ? "dark" : "light";
 }
 
-/** One group: its heading, its "+", and its rows, a page at a time. */
+/**
+ * One group: its heading, with what it holds summed up while it is folded,
+ * its "+", and its rows, a page at a time.
+ */
 function Group({
   group,
   heading,
@@ -1051,6 +1064,7 @@ function Group({
   openKey,
   onAdd,
   named,
+  summary,
   children,
 }: {
   group: VariableGroup;
@@ -1068,6 +1082,8 @@ function Group({
   /** The row whose editor is open, which is drawn even past the page. */
   openKey: string | null;
   onAdd: OnAddTo;
+  /** What the heading shows of the group while it is folded. */
+  summary: React.ReactNode;
   children: (entry: VariableEntry) => React.ReactNode;
 }): React.JSX.Element {
   const id = React.useId();
@@ -1080,6 +1096,8 @@ function Group({
       aria-labelledby={id}
       // Which group this is, for a host bringing one into view.
       data-group={group}
+      // What its fold is kept under, for the panel finding the first group.
+      data-fold={foldKey}
       data-colour-group={named?.name}
       data-folded={folded ? "" : undefined}
     >
@@ -1092,6 +1110,7 @@ function Group({
         folds={folds}
         folded={folded}
         searching={searching}
+        summary={folded ? summary : null}
       />
       {folded ? null : (
         <GroupRows
@@ -1148,6 +1167,7 @@ function GroupHead({
   folds,
   folded,
   searching,
+  summary,
 }: {
   id: string;
   /** A named group of colours' name. */
@@ -1158,6 +1178,8 @@ function GroupHead({
   folds: GroupFolds | undefined;
   folded: boolean;
   searching: boolean;
+  /** What a folded group shows of what it holds, between name and ⋯. */
+  summary: React.ReactNode;
 }): React.JSX.Element {
   // A colour dropped on a named group's heading goes to its end.
   const dropOnHead = useColourGroupDrop(name ?? "");
@@ -1177,6 +1199,7 @@ function GroupHead({
             searching={searching}
           />
         </h3>
+        {summary}
       </ColourGroupHeadIf>
     </div>
   );

@@ -455,8 +455,8 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 }
 
 /*
- * A row's actions, the "Connect to a field" button on a setting and the ⋯
- * on a sort key, shown while the row is pointed at or anything in it has
+ * A row's actions, the "Connect to a field" button on a setting, the ⋯
+ * on a sort key, and the ⋯ on a Design row or group heading, shown while the row is pointed at or anything in it has
  * focus (a tap focuses it), and while the button's own popup or menu is
  * open; a connected setting draws its chip in the button's place, always.
  * At rest they are faded, never hidden, as the value dot above is: each
@@ -465,20 +465,25 @@ label[data-named-above] .nx-style-inspector__field-label-text {
  * named in the selector, so this outweighs a button's own disabled fade,
  * which applies again once the row is pointed at.
  */
-:is(.nx-binding-row, .nx-list-sort):not(:hover, :focus-within)
-  :is(.nx-binding-row__bind, .nx-list-sort__more):not(
+:is(
+    .nx-binding-row,
+    .nx-list-sort,
+    .nx-vars__line,
+    .nx-vars__group-head
+  ):not(:hover, :focus-within)
+  :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not(
     [data-open],
     [data-state="open"]
   ) {
   opacity: 0;
 }
 
-:is(.nx-binding-row__bind, .nx-list-sort__more) {
+:is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more) {
   transition: opacity 120ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.nx-binding-row__bind, .nx-list-sort__more) {
+  :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more) {
     transition: none;
   }
 }

@@ -6,7 +6,9 @@
  * style can be edited and made the default again; a built-in style (one a
  * block or a plugin supplies in code) can be edited, duplicated, made the
  * default and hidden, never renamed or removed; a style the site made can be
- * edited, made the default, renamed, duplicated and removed.
+ * edited, made the default, renamed, duplicated and removed. Where Set as
+ * default, Rename or Remove does not apply, it stays in the menu grayed,
+ * saying why, as every Design ⋯ menu draws it (`design-menu-item`).
  *
  * @module block-style-row-menu
  * @experimental Settles with the Styles tab's Block styles.
@@ -15,16 +17,26 @@
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
 } from "@nextlyhq/ui";
-import { Ellipsis } from "lucide-react";
+import {
+  Copy,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  Pencil,
+  SquarePen,
+  Star,
+  Trash2,
+} from "lucide-react";
 import * as React from "react";
 
 import { commitOnEnter } from "../../inspector/commit-on-enter";
 import { BLOCK_STYLE_WORDS } from "../../styles/block-style-actions";
+
+import { DesignMenuItem } from "./design-menu-item";
 
 /** What a row's menu offers, from what the style is. */
 export interface BlockStyleOffers {
@@ -35,7 +47,25 @@ export interface BlockStyleOffers {
   /** "Hide" or "Show", or nothing for a style that can't be hidden. */
   readonly hide: "hide" | "show" | undefined;
   readonly remove: boolean;
+  /** Why Set as default, Rename or Remove is grayed, where it is. */
+  readonly reasons: BlockStyleReasons;
 }
+
+/** Why an action a block style's menu lists does not apply to it. */
+export interface BlockStyleReasons {
+  readonly setDefault?: string;
+  readonly rename?: string;
+  readonly remove?: string;
+}
+
+/** What a grayed block style action says. */
+const WHY = {
+  starred: "Already the default",
+  builtInName: "Built-in styles keep their name",
+  ownName: "The block's own style keeps its name",
+  builtInRemove: "Built-in styles can be hidden, not removed",
+  ownRemove: "The block's own style can't be removed",
+} as const;
 
 /** One block style as its menu reads it. */
 export interface BlockStyleKind {
@@ -55,6 +85,7 @@ const NO_OFFERS: BlockStyleOffers = {
   duplicate: false,
   hide: undefined,
   remove: false,
+  reasons: {},
 };
 
 /** The actions a style offers; a read-only role is offered none. */
@@ -72,13 +103,23 @@ export function blockStyleOffers(
     duplicate: !style.own,
     hide: builtInWorn ? (style.hidden ? "show" : "hide") : undefined,
     remove: siteMade,
+    reasons: {
+      ...(style.starred ? { setDefault: WHY.starred } : {}),
+      ...(siteMade
+        ? {}
+        : {
+            rename: style.own ? WHY.ownName : WHY.builtInName,
+            remove: style.own ? WHY.ownRemove : WHY.builtInRemove,
+          }),
+    },
   };
 }
 
 /** Whether a style's menu has anything to offer. */
 export function offersAny(offers: BlockStyleOffers): boolean {
-  return Object.values(offers).some(
-    offer => offer !== false && offer !== undefined
+  // The reasons say why an action is grayed; they offer nothing themselves.
+  return Object.entries(offers).some(
+    ([key, offer]) => key !== "reasons" && offer !== false && offer !== undefined
   );
 }
 
@@ -128,40 +169,58 @@ export function BlockStyleMenu({
       {handOff => (
         <>
           {offers.edit ? (
-            <DropdownMenuItem onSelect={handOff(actions.onEdit)}>
+            <DesignMenuItem icon={SquarePen} onSelect={handOff(actions.onEdit)}>
               {BLOCK_STYLE_WORDS.edit}
-            </DropdownMenuItem>
+            </DesignMenuItem>
           ) : null}
-          {offers.setDefault ? (
-            <DropdownMenuItem onSelect={actions.onSetDefault}>
+          {offers.setDefault || offers.reasons.setDefault !== undefined ? (
+            <DesignMenuItem
+              icon={Star}
+              reason={offers.reasons.setDefault}
+              onSelect={actions.onSetDefault}
+            >
               {BLOCK_STYLE_WORDS.setDefault}
-            </DropdownMenuItem>
+            </DesignMenuItem>
           ) : null}
-          {offers.rename ? (
-            <DropdownMenuItem onSelect={handOff(actions.onRename)}>
+          <DropdownMenuSeparator />
+          {offers.rename || offers.reasons.rename !== undefined ? (
+            <DesignMenuItem
+              icon={Pencil}
+              reason={offers.reasons.rename}
+              onSelect={handOff(actions.onRename)}
+            >
               {BLOCK_STYLE_WORDS.rename}
-            </DropdownMenuItem>
+            </DesignMenuItem>
           ) : null}
           {offers.duplicate ? (
-            <DropdownMenuItem onSelect={handOff(actions.onDuplicate)}>
+            <DesignMenuItem
+              icon={Copy}
+              onSelect={handOff(actions.onDuplicate)}
+            >
               {BLOCK_STYLE_WORDS.duplicate}
-            </DropdownMenuItem>
+            </DesignMenuItem>
           ) : null}
           {offers.hide === undefined ? null : (
-            <DropdownMenuItem
+            <DesignMenuItem
+              icon={offers.hide === "hide" ? EyeOff : Eye}
               onSelect={() => actions.onHidden(offers.hide === "hide")}
             >
               {offers.hide === "hide"
                 ? BLOCK_STYLE_WORDS.hide
                 : BLOCK_STYLE_WORDS.show}
-            </DropdownMenuItem>
+            </DesignMenuItem>
           )}
-          {offers.remove ? (
+          {offers.remove || offers.reasons.remove !== undefined ? (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={actions.onRemove}>
+              <DesignMenuItem
+                icon={Trash2}
+                danger={offers.remove}
+                reason={offers.reasons.remove}
+                onSelect={actions.onRemove}
+              >
                 {BLOCK_STYLE_WORDS.remove}
-              </DropdownMenuItem>
+              </DesignMenuItem>
             </>
           ) : null}
         </>

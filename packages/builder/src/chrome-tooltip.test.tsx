@@ -20,6 +20,7 @@ import {
 } from "@testing-library/react";
 import { TooltipProvider } from "@nextlyhq/ui";
 import type { Node as AstNode } from "oxc-parser";
+import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChromeTooltip } from "./chrome-tooltip";
@@ -113,6 +114,41 @@ describe("ChromeTooltip", () => {
     enterFrame();
 
     expect(screen.getByRole("tooltip")).toBeTruthy();
+  });
+
+  it("does not open on the focus its control's own popup hands back, until the pointer moves on it or focus leaves", async () => {
+    // The control keeps its tooltip closed while its popup is open, as a
+    // Design row does while its editor is, and the popup closing hands
+    // focus back to it.
+    function Held({ popup }: { popup: boolean }): React.JSX.Element {
+      return (
+        <TooltipProvider delayDuration={0}>
+          <ChromeTooltip content="Brand" disabled={popup}>
+            <button type="button">brand</button>
+          </ChromeTooltip>
+        </TooltipProvider>
+      );
+    }
+    const { rerender } = render(<Held popup />);
+    const button = screen.getByRole("button", { name: "brand" });
+    rerender(<Held popup={false} />);
+    await act(async () => {
+      button.focus();
+      await new Promise(resolve => window.setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // The pointer moving on it brings the tooltip back.
+    fireEvent.pointerMove(button, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Brand");
+    // As does focus that left and came back, once the popup is shut.
+    rerender(<Held popup />);
+    rerender(<Held popup={false} />);
+    await act(async () => {
+      button.blur();
+      button.focus();
+      await new Promise(resolve => window.setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
   });
 
   it("opens below its control unless told otherwise", async () => {

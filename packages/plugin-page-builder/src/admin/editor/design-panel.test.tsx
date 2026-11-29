@@ -266,9 +266,27 @@ describe("the Design panel's search and folds", () => {
     };
   }
 
-  /** A tab that reports a count per tab and lists one foldable group. */
+  /** One foldable group, drawn as a Design group is, with its rows. */
+  function Group({ id, rows }: { id: string; rows: string }): React.JSX.Element {
+    const { search, folds } = useDesignBrowse();
+    const folded = search.trim() === "" && folds?.folded.has(id) === true;
+    return (
+      <section data-group={id}>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          onClick={() => folds?.onFold(id, !folded)}
+        >
+          {`${id} group`}
+        </button>
+        {folded ? null : <p>{rows}</p>}
+      </section>
+    );
+  }
+
+  /** A tab that reports a count per tab and lists two foldable groups. */
   function Reporting(): React.JSX.Element {
-    const { search, folds, reportMatches } = useDesignBrowse();
+    const { search, reportMatches } = useDesignBrowse();
     React.useEffect(() => {
       const needle = search.trim();
       reportMatches({
@@ -277,32 +295,24 @@ describe("the Design panel's search and folds", () => {
         spacing: 0,
       });
     }, [search, reportMatches]);
-    const folded =
-      search.trim() === "" && folds?.folded.has("colours") === true;
     return (
       <div>
-        <button
-          type="button"
-          aria-expanded={!folded}
-          onClick={() => folds?.onFold("colours", !folded)}
-        >
-          Colours group
-        </button>
-        {folded ? null : <p>colour rows</p>}
+        <Group id="brand" rows="brand rows" />
+        <Group id="surfaces" rows="surface rows" />
       </div>
     );
   }
 
-  function renderBrowsing(store = memoryStore()) {
+  function renderBrowsing(store = memoryStore(), current = "colours") {
     const tabs = {
       colours: () => <Reporting />,
-      type: () => null,
+      type: () => <Group id="type" rows="type rows" />,
       spacing: () => null,
       styles: () => null,
     };
     const view = render(
       <DesignPanel
-        view={{ current: "colours", choose: vi.fn() }}
+        view={{ current, choose: vi.fn() }}
         tabs={tabs}
         foldStore={store}
       />
@@ -328,29 +338,100 @@ describe("the Design panel's search and folds", () => {
     expect(tabText("Colors")).toBe("Colors");
   });
 
-  it("opens a folded group while a search is on, and folds it again once cleared", () => {
-    renderBrowsing();
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(screen.queryByText("colour rows")).toBeNull();
-    const search = screen.getByRole("searchbox", { name: "Search Design" });
-    fireEvent.change(search, { target: { value: "brand" } });
-    expect(screen.getByText("colour rows")).toBeTruthy();
-    fireEvent.change(search, { target: { value: "" } });
-    expect(screen.queryByText("colour rows")).toBeNull();
+  it("says in each tab's search what that tab lists", () => {
+    const placeholder = () =>
+      screen
+        .getByRole("searchbox", { name: "Search Design" })
+        .getAttribute("placeholder");
+    const expected = {
+      colours: "Search colors",
+      type: "Search text",
+      spacing: "Search spacing",
+      styles: "Search styles",
+    } as const;
+    for (const [tab, words] of Object.entries(expected)) {
+      renderBrowsing(memoryStore(), tab);
+      expect(placeholder(), tab).toBe(words);
+      cleanup();
+    }
   });
 
-  it("keeps a folded group folded for the author across a reload, and opens every group on a fresh store", () => {
+  it("opens only a tab's first group on a first visit", () => {
+    renderBrowsing();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.queryByText("surface rows")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "surfaces group" })
+        .getAttribute("aria-expanded")
+    ).toBe("false");
+  });
+
+  it("opens a folded group while a search is on, and folds it again once cleared", () => {
+    renderBrowsing();
+    expect(screen.queryByText("surface rows")).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "Search Design" });
+    fireEvent.change(search, { target: { value: "brand" } });
+    expect(screen.getByText("surface rows")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("surface rows")).toBeNull();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+  });
+
+  it("keeps the groups the author opened, as many as they like, across a reload", () => {
     const { store, view } = renderBrowsing();
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(store.held()).toBe('["colours"]');
+    fireEvent.click(screen.getByRole("button", { name: "surfaces group" }));
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      colours: ["brand", "surfaces"],
+    });
     view.unmount();
     // The same author's store, read again as a reload reads it.
     renderBrowsing(store);
-    expect(screen.queryByText("colour rows")).toBeNull();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.getByText("surface rows")).toBeTruthy();
     cleanup();
-    // A fresh profile: nothing stored, every group open.
+    // A fresh profile: nothing stored, the first group alone open.
     renderBrowsing();
-    expect(screen.getByText("colour rows")).toBeTruthy();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.queryByText("surface rows")).toBeNull();
+  });
+
+  it("keeps the first group closed once the author closes it", () => {
+    const { store, view } = renderBrowsing();
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    expect(screen.queryByText("brand rows")).toBeNull();
+    view.unmount();
+    renderBrowsing(store);
+    expect(screen.queryByText("brand rows")).toBeNull();
+    expect(screen.queryByText("surface rows")).toBeNull();
+  });
+
+  it("keeps each tab's first visit its own", () => {
+    const store = memoryStore();
+    const { view } = renderBrowsing(store);
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    view.unmount();
+    // The Type tab, never changed, opens on its first group.
+    renderBrowsing(store, "type");
+    expect(screen.getByText("type rows")).toBeTruthy();
+  });
+
+  it("reads anything stored that is not a record of open groups as nothing, and shows the first visit", () => {
+    for (const stored of [
+      '["brand"]',
+      "{not json",
+      "null",
+      "42",
+      '"brand"',
+      '{"colours":"brand"}',
+    ]) {
+      const store = memoryStore();
+      store.write(stored);
+      expect(() => renderBrowsing(store), stored).not.toThrow();
+      expect(screen.getByText("brand rows"), stored).toBeTruthy();
+      expect(screen.queryByText("surface rows"), stored).toBeNull();
+      cleanup();
+    }
   });
 
   it("reads the author's folds when their store arrives after the panel opened, and builds on them", () => {
@@ -362,15 +443,19 @@ describe("the Design panel's search and folds", () => {
     };
     const view = { current: "colours", choose: vi.fn() };
     const { rerender } = render(<DesignPanel view={view} tabs={tabs} />);
-    expect(screen.getByText("colour rows")).toBeTruthy();
-    // The author becomes known: their store holds a folded group.
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    // The author becomes known: their store holds the groups they opened.
     const store = memoryStore();
-    store.write('["colours","fonts"]');
+    store.write(JSON.stringify({ colours: ["surfaces"], type: ["fonts"] }));
     rerender(<DesignPanel view={view} tabs={tabs} foldStore={store} />);
-    expect(screen.queryByText("colour rows")).toBeNull();
+    expect(screen.queryByText("brand rows")).toBeNull();
+    expect(screen.getByText("surface rows")).toBeTruthy();
     // A toggle keeps what the store already held.
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(store.held()).toBe('["fonts"]');
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      colours: ["surfaces", "brand"],
+      type: ["fonts"],
+    });
   });
 
   it("counts the Styles tab's matches beside its name, whichever tab is open", () => {
@@ -653,8 +738,8 @@ describe("a group asked for from outside the panel", () => {
     request: { view: "styles"; group: string; count: number } | undefined,
     onRevealed = vi.fn()
   ) {
-    // Folded by the author earlier.
-    let folded = JSON.stringify([GROUP]);
+    // Folded by the author earlier: the tab kept with nothing open.
+    let folded = JSON.stringify({ styles: [] });
     const store = {
       read: () => folded,
       write: (next: string) => {

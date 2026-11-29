@@ -20,10 +20,10 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
-import { Ellipsis, Plus } from "lucide-react";
+import { Ellipsis, Pencil, Plus, Trash2 } from "lucide-react";
 import * as React from "react";
 
 import {
@@ -34,6 +34,7 @@ import {
   renameColourGroup,
 } from "./colour-groups";
 import { useInPlaceField } from "./in-place-field";
+import { DesignMenuItem } from "./design-menu-item";
 
 /** What the Colours tab's groups share: the set, its writes, and the drafts. */
 export interface ColourGroupHost {
@@ -243,7 +244,10 @@ export function ColourGroupHead({
   );
 }
 
-/** The group's ⋯: "Rename group" and "Remove group". */
+/** Why "Remove group" is grayed: a kit's colors are always in a group. */
+const ONLY_GROUP = "The only group can't be removed";
+
+/** The group's ⋯: "Rename group" and "Remove group", drawn as Design's are. */
 function GroupMenu({
   host,
   name,
@@ -285,23 +289,27 @@ function GroupMenu({
           event.preventDefault();
         }}
       >
-        <DropdownMenuItem
+        <DesignMenuItem
+          icon={Pencil}
           onSelect={() => {
             renamed.current = true;
             host.setRenaming(name);
           }}
         >
           Rename group
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={only}
+        </DesignMenuItem>
+        <DropdownMenuSeparator />
+        <DesignMenuItem
+          icon={Trash2}
+          danger
+          reason={only ? ONLY_GROUP : undefined}
           onSelect={() => {
             if (pending) host.dropPending(name);
             else host.commit(removeColourGroup(host.tokens, name));
           }}
         >
           Remove group
-        </DropdownMenuItem>
+        </DesignMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
