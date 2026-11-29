@@ -89,7 +89,7 @@ import { withLanguageLinks } from "./languages/head";
 import { notFoundCollection } from "./not-found/collection";
 import { moveLoggedRows } from "./not-found/log";
 import { keepSeoContext } from "./not-found/report";
-import { plainCopyProxyHandler } from "./outputs/ai-outputs";
+import { plainCopyProxyHandler, plainCopyRoute } from "./outputs/ai-outputs";
 import { withCopyLink } from "./outputs/copy-link";
 import { listPages, type ListedPagesService } from "./outputs/listing";
 import type { AiCrawlerChoice } from "./outputs/robots";
@@ -1195,7 +1195,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // and redirects answer before the page is served. Only a redirect
     // answers, so the order changes nothing a visitor gets.
     // A page's plain-text copy and the IndexNow key, once switched on, are
-    // answered here too, each at its own address only.
+    // answered here too, each at its own address only: a copy's `.md`
+    // address by sending it to the copy route, which reads what it needs.
     // Each notes that the Proxy runs, through one note-taker, so a Proxy
     // running any of them is seen, whatever it is matched for.
     proxy: [
@@ -1353,6 +1354,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
         feeds,
       }
     ),
+    // Each page's plain-text copy at its `.md` address, which the Proxy
+    // rewrites there, so its reads run beside the site's database.
+    plainCopyRoute(plainCopies),
     shareImageRoute(options.baseUrl),
     // The cards a page's own picture is served as where networks would not
     // show the picture in full, cut when first fetched.

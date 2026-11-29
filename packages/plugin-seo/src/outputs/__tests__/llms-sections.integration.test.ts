@@ -9,7 +9,6 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -17,7 +16,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { defineCollection, defineSingle, richText, text } from "nextly";
-import { createDynamicHandlers, createNextlyProxy } from "nextly/runtime";
+import { createDynamicHandlers } from "nextly/runtime";
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +37,8 @@ import { noSocialCardRules } from "../../social/card";
 import { rulesFromOptions } from "../../structured-data/rules";
 import { llmsFullTxtOf } from "../ai-outputs";
 import { fullFileCuts } from "../full-file-cut";
+
+import { servedSite } from "./served-site";
 
 /** How many times the site's pages have been listed since last reset. */
 const listings = vi.hoisted(() => ({ count: 0 }));
@@ -165,10 +166,7 @@ async function sitemapLocs(): Promise<string[]> {
 }
 
 /** The site's Proxy, as an app wires it. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
-});
+const proxy = servedSite();
 
 /** A page's plain-text copy, as the Proxy serves it. */
 async function copyAt(path: string): Promise<string> {
