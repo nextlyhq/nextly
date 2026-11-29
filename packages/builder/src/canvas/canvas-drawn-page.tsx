@@ -187,8 +187,9 @@ export function useDrawnPage({
     () =>
       textPlaceholderRules(
         allBlocks(),
-        drawable.nodes,
-        drawnRender?.blocks ?? registeredBlocks()
+        drawable,
+        drawnRender?.blocks ?? registeredBlocks(),
+        drawnRender?.definitions
       ),
     [drawable, drawnRender]
   );

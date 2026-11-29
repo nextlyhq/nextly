@@ -31,9 +31,12 @@ import {
   findNode,
   isInlineItemsProp,
   itemOfPropName,
+  resolveComponentInstances,
   walkNodes,
   type AnyBlockDefinition,
+  type BlockDocument,
   type BlockNode,
+  type ComponentLookup,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -167,14 +170,22 @@ function emptyValue(node: BlockNode, prop: string): boolean {
  *
  * @param definitions - every block the canvas may draw, for the values drawn
  *   in place
- * @param nodes - the page as drawn, for the values that are not
+ * @param page - the page as drawn, for the rules about one block
  * @param blocks - how a node's definition is found
+ * @param components - the definitions its component placements are drawn
+ *   from: each placement is read as the blocks it draws, under the ids the
+ *   renderer gives them, so a component's bound or empty block is judged too
  */
 export function textPlaceholderRules(
   definitions: Iterable<AnyBlockDefinition>,
-  nodes: BlockNode[],
-  blocks: BlockResolver
+  page: BlockDocument,
+  blocks: BlockResolver,
+  components?: ComponentLookup
 ): string {
+  const nodes =
+    components === undefined
+      ? page.nodes
+      : resolveComponentInstances(page, components).document.nodes;
   const rules: string[] = [];
   for (const definition of definitions) {
     for (const [name, schema] of Object.entries(definition.props ?? {})) {

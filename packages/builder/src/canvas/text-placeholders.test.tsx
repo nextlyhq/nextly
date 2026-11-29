@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   type AnyBlockDefinition,
+  type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 import { PageRenderer, type BlockResolver } from "@nextlyhq/blocks-react";
@@ -89,7 +90,8 @@ function wordsDrawnOn(sheet: string, element: Element): string[] {
 /** The page drawn inside a builder's canvas, addressed or not. */
 async function drawn(
   nodes: BlockNode[],
-  addressed: boolean
+  addressed: boolean,
+  definitions?: ReadonlyMap<string, BlockDocument>
 ): Promise<HTMLElement> {
   const view = render(
     <div className={BUILDER_CHROME_CLASS}>
@@ -98,6 +100,7 @@ async function drawn(
           document={{ formatVersion: 1, kind: "page", nodes } as never}
           blocks={CORE}
           nodeAttribute={addressed}
+          {...(definitions === undefined ? {} : { definitions })}
         />
       </div>
     </div>
@@ -106,6 +109,11 @@ async function drawn(
     expect(view.container.querySelector(".nx-pb-page")).not.toBeNull()
   );
   return view.container;
+}
+
+/** A page holding `nodes`. */
+function pageOf(nodes: BlockNode[]): BlockDocument {
+  return { formatVersion: 1, kind: "page", nodes } as BlockDocument;
 }
 
 const EMPTY_TEXT = {
@@ -132,7 +140,7 @@ const NEW_BLOCKS: BlockNode[] = [
 describe("the canvas's placeholder rules", () => {
   it("draw each new block's words in its empty text, and the Quote's citation under it", async () => {
     const page = await drawn(NEW_BLOCKS, true);
-    const sheet = textPlaceholderRules(coreBlocks, NEW_BLOCKS, CORE);
+    const sheet = textPlaceholderRules(coreBlocks, pageOf(NEW_BLOCKS), CORE);
     const at = (selector: string) => {
       const element = page.querySelector(selector);
       if (element === null) throw new Error(`nothing drawn at ${selector}`);
@@ -164,7 +172,7 @@ describe("the canvas's placeholder rules", () => {
       },
     ];
     const page = await drawn(written, true);
-    const sheet = textPlaceholderRules(coreBlocks, written, CORE);
+    const sheet = textPlaceholderRules(coreBlocks, pageOf(written), CORE);
     const items = [...page.querySelectorAll('[data-nx-node="l"] li')];
 
     expect(
@@ -184,7 +192,7 @@ describe("the canvas's placeholder rules", () => {
 
   it("never reach a page drawn without the editor's addresses, as a published page is", async () => {
     const page = await drawn(NEW_BLOCKS, false);
-    const sheet = textPlaceholderRules(coreBlocks, NEW_BLOCKS, CORE);
+    const sheet = textPlaceholderRules(coreBlocks, pageOf(NEW_BLOCKS), CORE);
 
     expect(
       [...page.querySelectorAll("*")].flatMap(element =>
@@ -203,7 +211,7 @@ describe("the canvas's placeholder rules", () => {
     text?.append(document.createElement("p"));
     text?.firstElementChild?.append(document.createElement("br"));
     document.body.append(scope);
-    const sheet = textPlaceholderRules(coreBlocks, [], CORE);
+    const sheet = textPlaceholderRules(coreBlocks, pageOf([]), CORE);
 
     expect(wordsDrawnOn(sheet, text!)).toEqual(["Type text…"]);
     // The control: once a letter is typed, the editor draws it in a span of
@@ -232,7 +240,7 @@ describe("the canvas's placeholder rules", () => {
     scope.className = BUILDER_CHROME_CLASS;
     scope.innerHTML = `<div class="${CANVAS_ROOT_CLASS}"><div class="nx-bt-acme--box" data-nx-node="b"><span data-nx-prop="text"></span><h2 class="nx-bt-core--heading" data-nx-node="h" data-nx-prop="text"></h2></div></div>`;
     document.body.append(scope);
-    const sheet = textPlaceholderRules([...coreBlocks, box], [], CORE);
+    const sheet = textPlaceholderRules([...coreBlocks, box], pageOf([]), CORE);
 
     expect(wordsDrawnOn(sheet, scope.querySelector("span")!)).toEqual([
       "Box words",
@@ -255,7 +263,7 @@ describe("the canvas's placeholder rules", () => {
       { id: "h2", type: "core/heading", version: 1, props: { text: "" } },
     ];
     const page = await drawn(bound, true);
-    const sheet = textPlaceholderRules(coreBlocks, bound, CORE);
+    const sheet = textPlaceholderRules(coreBlocks, pageOf(bound), CORE);
 
     expect(
       wordsDrawnOn(sheet, page.querySelector('[data-nx-node="h"]')!)
@@ -264,6 +272,54 @@ describe("the canvas's placeholder rules", () => {
     expect(
       wordsDrawnOn(sheet, page.querySelector('[data-nx-node="h2"]')!)
     ).toEqual(["Type a heading…"]);
+  });
+
+  it("judge a placed component's blocks as the canvas draws them", async () => {
+    // A component holding a Heading bound to a field and an empty Quote,
+    // placed on the page: its blocks are drawn under ids of their own.
+    const card: BlockDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "card-heading",
+          type: "core/heading",
+          version: 1,
+          props: { text: "" },
+          bindings: { text: { $bind: "title" } },
+        },
+        {
+          id: "card-quote",
+          type: "core/quote",
+          version: 2,
+          props: { text: "" },
+        },
+      ],
+    };
+    const definitions = new Map([["card", card]]);
+    const placed: BlockNode[] = [
+      {
+        id: "placed",
+        type: "nextly/component-instance",
+        version: 1,
+        props: { componentId: "card" },
+      },
+    ];
+    const page = await drawn(placed, true, definitions);
+    const sheet = textPlaceholderRules(
+      coreBlocks,
+      pageOf(placed),
+      CORE,
+      definitions
+    );
+    const heading = page.querySelector(".nx-bt-core--heading");
+    const quote = page.querySelector(".nx-bt-core--quote");
+    if (heading === null || quote === null) throw new Error("not drawn");
+
+    // The field fills the Heading, so it shows none of the words.
+    expect(wordsDrawnOn(sheet, heading)).toEqual([]);
+    // The Quote's citation, a value it does not draw in place, shows its own.
+    expect(wordsDrawnOn(sheet, quote)).toEqual(["Who said it"]);
   });
 
   it("write a block's words as a string that cannot end the rule or its style element", () => {
@@ -281,7 +337,7 @@ describe("the canvas's placeholder rules", () => {
       },
       render: () => null,
     } as unknown as AnyBlockDefinition;
-    const sheet = textPlaceholderRules([hostile], [], CORE);
+    const sheet = textPlaceholderRules([hostile], pageOf([]), CORE);
 
     expect(sheet).not.toContain("</style>");
     // Its two rules: empty, and empty while edited.
