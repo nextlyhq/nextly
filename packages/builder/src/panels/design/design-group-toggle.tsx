@@ -66,7 +66,8 @@ export function GroupToggle({
  * What a folded group shows beside its name, so the author can tell its
  * groups apart without opening them: a strip of its swatches for a group of
  * colors; for sizes, the smallest and largest ("12 → 56px"), and for a few
- * corners each one ("4 · 8 · 16 · pill"); the font names. For sight only:
+ * corners each one ("4 · 8 · 16 · pill"); the font names; how many shadows
+ * ("2 shadows"). For sight only:
  * the group's name and count say what it is, and opening it lists the rest.
  */
 export function GroupSummary({
@@ -120,6 +121,9 @@ function summaryWords(
   entries: readonly VariableEntry[]
 ): string | undefined {
   if (group === "fonts") return fontNames(entries);
+  if (group === "shadows") {
+    return `${String(entries.length)} ${entries.length === 1 ? "shadow" : "shadows"}`;
+  }
   if (group === "radius") return cornerWords(entries);
   if (group === "type" || group === "spacing" || group === "content") {
     return sizeRange(entries);

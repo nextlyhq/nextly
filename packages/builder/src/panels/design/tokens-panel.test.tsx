@@ -1714,7 +1714,7 @@ describe("a Design tab's view of the variables", () => {
     expect(row(/^Brand/)).toBeTruthy();
   });
 
-  it("sums up a folded group beside its name: a size range, each corner, the font names", () => {
+  it("sums up a folded group beside its name: a size range, each corner, the font names, the shadows", () => {
     const KIT: SiteTokenSet = {
       tokens: [
         { name: "space.sm", kind: "dimension", values: { light: "4px" } },
@@ -1737,6 +1737,16 @@ describe("a Design tab's view of the variables", () => {
           kind: "fontFamily",
           values: { light: '"Inter", sans-serif' },
         },
+        {
+          name: "shadow.card",
+          kind: "shadow",
+          values: { light: "0 1px 2px rgb(0 0 0 / 10%)" },
+        },
+        {
+          name: "shadow.pop",
+          kind: "shadow",
+          values: { light: "0 8px 24px rgb(0 0 0 / 20%)" },
+        },
       ],
     };
     render(
@@ -1752,6 +1762,7 @@ describe("a Design tab's view of the variables", () => {
     expect(summaryOf("radius")).toBe("4 · 8 · pill");
     expect(summaryOf("type")).toBe("12 → 56px");
     expect(summaryOf("fonts")).toBe("Inter");
+    expect(summaryOf("shadows")).toBe("2 shadows");
     // For sight only: the heading's button says the name and the count.
     expect(
       document
