@@ -378,8 +378,10 @@ function placeWrites(
   const side = place === "parent" ? undefined : sideOfPlace(place, flow);
   if (role === "flow") return marginWrites(side, values);
   const property = role === "inline" ? "justifySelf" : "alignSelf";
+  // Auto margins kept from a Stack's flow outrank the self-alignment here.
   return {
     [property]: side === undefined ? null : SELF_KEYWORDS[property][side],
+    ...marginWrites(undefined, values),
   };
 }
 
@@ -464,10 +466,13 @@ export function readChildPlace(
   const width = readChildSize(tiers, editing, parent, "width", items);
   if (width.choice !== "fit" && width.choice !== "fixed") return undefined;
   const values = tiers.inForce(editing);
+  // Inline auto margins place a block first, under a flex column or a Grid
+  // too, where they outrank its self-alignment.
   const side =
-    role === "flow"
-      ? marginSide(values)
-      : selfSide(role === "inline" ? values.justifySelf : values.alignSelf);
+    marginSide(values) ??
+    (role === "flow"
+      ? undefined
+      : selfSide(role === "inline" ? values.justifySelf : values.alignSelf));
   if (side === undefined) return "parent";
   if (side === "left" || side === "right" || side === "center") return side;
   return (side === "start") !== (tiers.flow ?? LTR).rtl ? "left" : "right";

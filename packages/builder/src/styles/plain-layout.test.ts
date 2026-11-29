@@ -1194,6 +1194,42 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(readChildPlace(block.tiers(), "md", "flow")).toBe("left");
   });
 
+  it("reads and clears inline auto margins a block kept from a Stack's flow, under a flex column or a Grid", () => {
+    // Auto margins outrank a self-alignment, so they say where it sits.
+    for (const [parent, property, left] of [
+      ["column", "alignSelf", "flex-start"],
+      ["grid", "justifySelf", "start"],
+    ] as const) {
+      const block = new Block({
+        width: "fit-content",
+        marginInlineStart: "auto",
+        marginInlineEnd: "16px",
+      });
+      expect(readChildPlace(block.tiers(), "base", parent)).toBe("right");
+      block.apply(planChildPlace(block.tiers(), "base", parent, "left"));
+      // The auto side is cleared; the author's 16px stays.
+      expect(block.own.base).toEqual({
+        width: "fit-content",
+        marginInlineEnd: "16px",
+        [property]: left,
+      });
+      expect(readChildPlace(block.tiers(), "base", parent)).toBe("left");
+    }
+    const centred = new Block({
+      width: "fit-content",
+      marginInlineStart: "auto",
+      marginInlineEnd: "auto",
+    });
+    expect(readChildPlace(centred.tiers(), "base", "column")).toBe("center");
+    expect(childPlaceHint(centred.tiers(), "base", "column", "parent")).toEqual(
+      [
+        { device: "", property: "alignSelf", value: "auto" },
+        { device: "", property: "marginInlineStart", value: "0" },
+        { device: "", property: "marginInlineEnd", value: "0" },
+      ]
+    );
+  });
+
   it("offers Align only where the parent places the block across the screen", () => {
     expect(offersChildPlace("flow")).toBe(true);
     expect(offersChildPlace("column")).toBe(true);
