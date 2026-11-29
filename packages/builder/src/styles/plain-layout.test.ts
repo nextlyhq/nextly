@@ -1346,7 +1346,10 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     spaced.apply(planChildPlace(spaced.tiers(), "base", "flow", "right"));
     expect(spaced.own.sm).toEqual({ marginInlineEnd: "24px" });
     expect(readChildPlace(spaced.tiers(), "sm", "flow")).toBe("right");
-    // A 0 on a side no wider auto reaches changes nothing either.
+  });
+
+  it("lets a wider device's flow place through a smaller one's 0 where no wider auto reaches", () => {
+    // A 0 on a side no wider auto reaches undoes nothing: it is spacing.
     const zeroed = placed("flow", "fit", "parent");
     zeroed.own.sm = { marginInlineEnd: "0" };
     zeroed.apply(planChildPlace(zeroed.tiers(), "base", "flow", "right"));

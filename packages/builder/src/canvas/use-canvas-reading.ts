@@ -40,6 +40,7 @@ import {
 } from "../styles/side-orientation";
 import { markedElementOf } from "../styles/style-subject";
 
+import { layoutParentOf } from "./geometry-dom";
 import { observeRenderedTree } from "./rendered-tree";
 
 /**
@@ -230,7 +231,9 @@ function same(a: CanvasReading, b: CanvasReading): boolean {
     a.orientation?.direction === b.orientation?.direction &&
     // The layout too: alignment icons follow it, and it can change alone.
     a.orientation?.display === b.orientation?.display &&
-    a.orientation?.flexDirection === b.orientation?.flexDirection
+    a.orientation?.flexDirection === b.orientation?.flexDirection &&
+    // The parent's direction too: Align's Left and Right resolve by it.
+    a.orientation?.parentDirection === b.orientation?.parentDirection
   );
 }
 
@@ -247,12 +250,28 @@ function readSelected(
   const image = ownImage(element);
   return {
     tag: element?.tagName.toLowerCase(),
-    orientation: orientationOfElement(element),
+    orientation: withParentDirection(orientationOfElement(element), element),
     picture: addressOf(image),
     picturePosition: positionOf(image),
     words: quotationOf(element),
     lengths: lengthsOf(element),
   };
+}
+
+/**
+ * The element's orientation with the direction of the box that lays it out,
+ * which its self-alignment keywords resolve against. Left as measured where
+ * either can't be read: an unread parent says nothing, not left to right.
+ */
+function withParentDirection(
+  orientation: SideOrientation | undefined,
+  element: Element | undefined | null
+): SideOrientation | undefined {
+  if (orientation === undefined || element == null) return orientation;
+  const parent = orientationOfElement(layoutParentOf(element));
+  return parent === undefined
+    ? orientation
+    : { ...orientation, parentDirection: parent.direction };
 }
 
 /**
