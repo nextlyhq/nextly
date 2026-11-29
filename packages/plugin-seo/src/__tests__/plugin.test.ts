@@ -190,6 +190,8 @@ describe("seoPlugin", () => {
       ["GET", "/llms-files/:section/llms.txt", "root", true],
       ["GET", "/llms-files/:section/llms-full.txt", "root", true],
       ["GET", "/sitemap.xml", undefined, true],
+      // Each page's plain-text copy, which the Proxy rewrites `.md` to.
+      ["GET", "/plain-copy-files", "root", true],
       ["POST", "/share-image", undefined, undefined],
       // The cards a page's own picture is served as, fetched by networks.
       ["GET", "/share-card/:media/:file", undefined, true],
@@ -313,6 +315,7 @@ describe("seoPlugin", () => {
       "/llms-full.txt",
       "/llms-files/:section/llms.txt",
       "/llms-files/:section/llms-full.txt",
+      "/plain-copy-files",
       "/share-image",
       "/share-card/:media/:file",
       "/settings/content-types",
@@ -368,6 +371,7 @@ describe("seoPlugin", () => {
       "/llms-full.txt",
       "/llms-files/:section/llms.txt",
       "/llms-files/:section/llms-full.txt",
+      "/plain-copy-files",
       "/share-image",
       "/share-card/:media/:file",
       "/settings/content-types",
