@@ -273,8 +273,9 @@ describe("the copy route", () => {
   });
 
   it("answers HEAD with the page's status and headers alone", async () => {
+    // A server that sends a body to HEAD all the same: the route never does.
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(null, {
+      new Response("<p>Not found</p>", {
         status: 404,
         headers: { "content-type": "text/html" },
       })
