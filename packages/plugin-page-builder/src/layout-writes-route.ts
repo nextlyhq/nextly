@@ -222,7 +222,7 @@ export async function createLayout(
     const defaultId = await writes.defaultLayout();
     if (defaultId === null) {
       throw NextlyError.notFound({
-        message: "This site has no default header & footer set to copy.",
+        message: "This site has no default header & footer to copy.",
         logContext: { route: LAYOUT_NEW_ROUTE_PATH, collection },
       });
     }
@@ -378,9 +378,13 @@ export function layoutWriteRoutes(
         // The path first, then the body, so a bad address is refused before
         // anything else is read.
         const { id } = parseRouteParams(ctx.params, LayoutParams, "set route");
-        const { title } = await readBodyWith(req, TitleBody, "rename set");
+        const { title } = await readBodyWith(
+          req,
+          TitleBody,
+          "rename header & footer"
+        );
         return respondMutation<WrittenLayout>(
-          "The header & footer set was renamed.",
+          "The header & footer was renamed.",
           await renameLayout(setsOf(ctx), id, title, directLayoutWrites(ctx))
         );
       },
@@ -392,7 +396,7 @@ export function layoutWriteRoutes(
       handler: async (_req, ctx) => {
         const { id } = parseRouteParams(ctx.params, LayoutParams, "set route");
         return respondMutation<WrittenLayout>(
-          "The header & footer set was copied.",
+          "The header & footer was copied.",
           await duplicateLayout(setsOf(ctx), id, directLayoutWrites(ctx))
         );
       },
@@ -402,9 +406,9 @@ export function layoutWriteRoutes(
       path: LAYOUT_NEW_ROUTE_PATH,
       checksAccess: true, // Core judges each write, as the caller.
       handler: async (req, ctx) => {
-        const request = await readBodyWith(req, NewBody, "new set");
+        const request = await readBodyWith(req, NewBody, "new header & footer");
         return respondMutation<WrittenLayout>(
-          "The header & footer set was made.",
+          "The header & footer was made.",
           await createLayout(
             setsOf(ctx),
             request,

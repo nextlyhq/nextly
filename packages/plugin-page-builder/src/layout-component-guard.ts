@@ -180,7 +180,7 @@ async function refuseWhileALayoutNamesIt(
   if (isInsideACallerTransaction(context)) {
     throw refusal(
       `This component cannot be ${removal.done} in a bulk operation, because ` +
-        `whether a header & footer set still uses it cannot be checked safely there. ` +
+        `whether a header & footer still uses it cannot be checked safely there. ` +
         `${removal.alone} on its own and the check will run.`
     );
   }
@@ -206,7 +206,7 @@ async function refuseWhileALayoutNamesIt(
   // direction is not.
   if (!usage.complete) {
     throw refusal(
-      `This component cannot be ${removal.done}: there are too many header & footer sets ` +
+      `This component cannot be ${removal.done}: there are too many headers & footers ` +
         `to check, so whether one still uses it could not be established.`
     );
   }
@@ -216,11 +216,9 @@ async function refuseWhileALayoutNamesIt(
   const named = layoutsNamed(usage.references);
   throw refusal(
     `This component cannot be ${removal.done} because ${describeLayouts(named)}. ` +
-      `A header & footer set appears on every page assigned to it, so ${removal.doing} a ` +
+      `A header & footer appears on every page assigned to it, so ${removal.doing} a ` +
       `component it uses would leave a gap on all of them. Remove it from ${
-        named.length === 1
-          ? "that header & footer set"
-          : "those header & footer sets"
+        named.length === 1 ? "that header & footer" : "those headers & footers"
       } first.`
   );
 }
@@ -322,8 +320,8 @@ function layoutsNamed(
 /** How those Layouts read in the refusal, so an author knows where to go. */
 function describeLayouts(named: readonly string[]): string {
   return named.length === 1
-    ? `the header & footer set "${named[0]}" uses it`
-    : `${String(named.length)} header & footer sets use it: ${named.map(n => `"${n}"`).join(", ")}`;
+    ? `the header & footer "${named[0]}" uses it`
+    : `${String(named.length)} headers & footers use it: ${named.map(n => `"${n}"`).join(", ")}`;
 }
 
 /**

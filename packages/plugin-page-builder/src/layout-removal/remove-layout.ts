@@ -308,8 +308,8 @@ async function dryRun(
     !check.complete;
   return {
     message: blocked
-      ? "This header & footer set can't be removed yet."
-      : "This header & footer set can be removed.",
+      ? "This header & footer can't be removed yet."
+      : "This header & footer can be removed.",
     item: { ...request, check },
   };
 }
@@ -635,8 +635,8 @@ async function settle(
   const still = await stillUsedAfterTheDelete(deps, layoutId, settled.live);
   const done =
     request.action === "delete"
-      ? "The header & footer set was deleted."
-      : "The header & footer set was unpublished.";
+      ? "The header & footer was deleted."
+      : "The header & footer was unpublished.";
   if (still !== null) {
     return {
       message: movedPages ? done : still.message,

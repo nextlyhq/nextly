@@ -86,7 +86,7 @@ function send(body: ImportRequest): Promise<Envelope | undefined> {
 const KIND_WORDS: Record<ImportConflictKind, [one: string, many: string]> = {
   component: ["component", "components"],
   pattern: ["saved section", "saved sections"],
-  layout: ["header & footer set", "header & footer sets"],
+  layout: ["header & footer", "headers & footers"],
   class: ["shared style", "shared styles"],
   token: ["variable", "variables"],
   media: ["media file", "media files"],
@@ -123,7 +123,7 @@ export function TransferImport(): React.JSX.Element {
   return (
     <div className="nx-pb-transfer-bar">
       <p className="nx-pb-transfer-bar__hint">
-        Bring in a saved section, component or header & footer set exported from
+        Bring in a saved section, component or header & footer exported from
         another site.
       </p>
       <Button

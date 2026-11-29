@@ -115,7 +115,7 @@ function documentWord(entry: SiteBreakpointUndoSkipped): string {
     pages: "page",
     components: "component",
     patterns: "saved section",
-    layouts: "header & footer set",
+    layouts: "header & footer",
   };
   return words[entry.slug] ?? "entry";
 }
