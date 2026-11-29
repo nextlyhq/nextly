@@ -209,7 +209,7 @@ async function collectionsWithPages(
     eligible.filter(
       ({ slug }) => !reads.declaredAddresses.has(slug) && !stored.has(slug)
     ),
-    reads.typesWithoutAddress
+    () => reads.typesWithoutAddress()
   );
   return eligible
     .filter(entry =>

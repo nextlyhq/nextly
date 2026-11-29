@@ -535,7 +535,7 @@ export async function readEntryDesigns(
     !(
       await servedBySiteAmong(
         [{ slug: collection, siteType: isSiteType(record) }],
-        reads.typesWithoutAddress
+        () => reads.typesWithoutAddress()
       )
     ).has(collection)
       ? null
