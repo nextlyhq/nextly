@@ -47,6 +47,8 @@ class Block {
   /** A shared style's values the block wears, beneath its own. */
   shared: Record<Device, Record<string, string>> = { base: {}, md: {}, sm: {} };
   flow: PlainFlow | undefined;
+  /** Whether the box that lays the block out runs right to left, measured. */
+  parentRtl: boolean | undefined;
 
   constructor(base: LayoutValues = {}) {
     this.own.base = { ...base } as Record<string, string>;
@@ -78,6 +80,7 @@ class Block {
       inForce: device => this.merged(device, [this.shared, this.own]),
       beneath: device => this.merged(device, [this.shared]),
       ...(this.flow === undefined ? {} : { flow: this.flow }),
+      ...(this.parentRtl === undefined ? {} : { parentRtl: this.parentRtl }),
     };
   }
 
@@ -1317,6 +1320,118 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     block.apply(planChildPlace(block.tiers(), "base", "flow", "right"));
     expect(readChildPlace(block.tiers(), "base", "flow")).toBe("right");
     expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("center");
+  });
+
+  it("keeps a smaller device's parent choice when a wider device's flow place moves to the other side", () => {
+    // Desktop Left gives the end side auto; Mobile's parent choice resets
+    // that end to 0 at Mobile, which is all it stores.
+    const block = placed("flow", "fit", "left");
+    block.apply(planChildPlace(block.tiers(), "sm", "flow", "parent"));
+    expect(block.own.sm).toEqual({ marginInlineEnd: "0" });
+    expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("parent");
+    // Desktop Right gives the start side auto, which would reach Mobile and
+    // move it to the end there; Mobile keeps its parent's place.
+    block.apply(planChildPlace(block.tiers(), "base", "flow", "right"));
+    expect(readChildPlace(block.tiers(), "base", "flow")).toBe("right");
+    expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("parent");
+    // A device with no place of its own follows Desktop's.
+    expect(readChildPlace(block.tiers(), "md", "flow")).toBe("right");
+  });
+
+  it("lets a wider device's flow place through a smaller one's Spacing that undoes no auto", () => {
+    // A Spacing margin other than 0 over the wider auto is spacing, not a
+    // place: Desktop's next Align still reaches Mobile.
+    const spaced = placed("flow", "fit", "left");
+    spaced.own.sm = { marginInlineEnd: "24px" };
+    spaced.apply(planChildPlace(spaced.tiers(), "base", "flow", "right"));
+    expect(spaced.own.sm).toEqual({ marginInlineEnd: "24px" });
+    expect(readChildPlace(spaced.tiers(), "sm", "flow")).toBe("right");
+    // A 0 on a side no wider auto reaches changes nothing either.
+    const zeroed = placed("flow", "fit", "parent");
+    zeroed.own.sm = { marginInlineEnd: "0" };
+    zeroed.apply(planChildPlace(zeroed.tiers(), "base", "flow", "right"));
+    expect(zeroed.own.sm).toEqual({ marginInlineEnd: "0" });
+    expect(readChildPlace(zeroed.tiers(), "sm", "flow")).toBe("right");
+  });
+
+  it("reads an automatic width kept from stretching by an auto margin as Fit, with its place", () => {
+    // Under a parent that stretches, an inline auto margin set in Spacing
+    // stops the stretch: the block is as wide as its content.
+    for (const [parent, items, property, left] of [
+      ["column", { alignItems: "stretch" }, "alignSelf", "flex-start"],
+      ["grid", { justifyItems: "stretch" }, "justifySelf", "start"],
+    ] as const) {
+      const block = new Block({ marginInlineStart: "auto" });
+      expect(
+        readChildSize(block.tiers(), "base", parent, "width", items)
+      ).toEqual({ choice: "fit" });
+      expect(readChildPlace(block.tiers(), "base", parent, items)).toBe(
+        "right"
+      );
+      // Left clears the auto margin and keeps it Fit by Fit's own width.
+      block.apply(planChildPlace(block.tiers(), "base", parent, "left"));
+      expect(block.own.base).toEqual({
+        width: "fit-content",
+        [property]: left,
+      });
+      expect(
+        readChildSize(block.tiers(), "base", parent, "width", items)
+      ).toEqual({ choice: "fit" });
+      expect(readChildPlace(block.tiers(), "base", parent, items)).toBe(
+        "left"
+      );
+      // With no auto margin the same width stretches, and reads Fill.
+      expect(
+        readChildSize(new Block().tiers(), "base", parent, "width", items)
+      ).toEqual({ choice: "fill" });
+    }
+  });
+
+  it("resolves Left and Right self-alignment by the parent's direction, and margins by the block's", () => {
+    // A right-to-left block in a left-to-right flex column or Grid: the
+    // self-alignment keywords name the parent's sides.
+    for (const [parent, property, start, end] of [
+      ["column", "alignSelf", "flex-start", "flex-end"],
+      ["grid", "justifySelf", "start", "end"],
+    ] as const) {
+      const block = new Block({ width: "fit-content" });
+      block.flow = { writingMode: "horizontal-tb", rtl: true };
+      block.parentRtl = false;
+      block.apply(planChildPlace(block.tiers(), "base", parent, "left"));
+      expect(block.own.base).toEqual({
+        width: "fit-content",
+        [property]: start,
+      });
+      expect(readChildPlace(block.tiers(), "base", parent)).toBe("left");
+      expect(
+        childPlaceHint(block.tiers(), "base", parent, "right").find(
+          write => write.property === property
+        )?.value
+      ).toBe(end);
+      // A left-to-right block in a right-to-left parent, the other way.
+      const mirrored = new Block({ width: "fit-content" });
+      mirrored.parentRtl = true;
+      mirrored.apply(planChildPlace(mirrored.tiers(), "base", parent, "left"));
+      expect(mirrored.own.base).toEqual({
+        width: "fit-content",
+        [property]: end,
+      });
+      expect(readChildPlace(mirrored.tiers(), "base", parent)).toBe("left");
+    }
+    // Inline margins are the block's own sides, by its own direction: its
+    // end margin auto keeps a right-to-left block to its start, the right.
+    const kept = new Block({ width: "fit-content", marginInlineEnd: "auto" });
+    kept.flow = { writingMode: "horizontal-tb", rtl: true };
+    kept.parentRtl = false;
+    expect(readChildPlace(kept.tiers(), "base", "column")).toBe("right");
+    const flowing = new Block({ width: "fit-content" });
+    flowing.flow = { writingMode: "horizontal-tb", rtl: true };
+    flowing.parentRtl = false;
+    flowing.apply(planChildPlace(flowing.tiers(), "base", "flow", "left"));
+    expect(flowing.own.base).toEqual({
+      width: "fit-content",
+      marginInlineStart: "auto",
+    });
   });
 
   it("offers Align only where the parent places the block across the screen", () => {

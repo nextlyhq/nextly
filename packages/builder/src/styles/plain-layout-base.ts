@@ -124,6 +124,13 @@ export interface LayoutTiers {
   readonly beneath?: (device: string) => LayoutValues;
   /** Which way the container's lines run, so a point is placed on screen. */
   readonly flow?: PlainFlow;
+  /**
+   * Whether the box that lays the block out runs right to left, as the
+   * canvas measured it. A self-alignment's start and end are that box's
+   * sides, while the block's own margins follow {@link flow}; where it isn't
+   * measured, the block's own direction stands in.
+   */
+  readonly parentRtl?: boolean;
 }
 
 /** A container's writing mode and inline direction. */
