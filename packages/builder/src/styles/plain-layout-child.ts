@@ -14,6 +14,7 @@ import {
   LTR,
   RESET,
   settled,
+  surviving,
   vertical,
   type LayoutProperty,
   type LayoutTiers,
@@ -274,7 +275,7 @@ export function planChildSize(
     tiers,
     editing,
     {
-      ...placeWrites(role, "parent", tiers.inForce(editing), tiers.flow),
+      ...placeWrites(role, "parent", tiers.inForce(editing), tiers),
       ...writes,
     },
     size
@@ -360,10 +361,30 @@ export function offersChildPlace(
 /** A place on screen as a side of the line, which runs right to left in RTL. */
 function sideOfPlace(
   place: Exclude<ChildPlace, "parent">,
-  flow: PlainFlow
+  rtl: boolean
 ): LineSide {
   if (place === "center") return "center";
-  return (place === "left") !== flow.rtl ? "start" : "end";
+  return (place === "left") !== rtl ? "start" : "end";
+}
+
+/** A side of the line as a place on screen, the other way round. */
+function placeOfSide(side: LineSide, rtl: boolean): ChildPlace {
+  if (side === "center") return "center";
+  return (side === "start") !== rtl ? "left" : "right";
+}
+
+/** Whether the block's own line, which its inline margins follow, runs right to left. */
+function ownRtl(tiers: Pick<LayoutTiers, "flow">): boolean {
+  return (tiers.flow ?? LTR).rtl;
+}
+
+/**
+ * Whether the line a self-alignment's start and end name runs right to left:
+ * the parent box's, which `align-self` and `justify-self` resolve against,
+ * where the canvas measured it; the block's own otherwise.
+ */
+function selfRtl(tiers: Pick<LayoutTiers, "flow" | "parentRtl">): boolean {
+  return tiers.parentRtl ?? ownRtl(tiers);
 }
 
 /** What each side of the line is, by the property that places the block. */
@@ -384,9 +405,11 @@ function placeWrites(
   role: AxisRole,
   place: ChildPlace,
   values: LayoutValues,
-  flow: PlainFlow = LTR
+  tiers: Pick<LayoutTiers, "flow" | "parentRtl">
 ): ChoiceWrites {
-  const side = place === "parent" ? undefined : sideOfPlace(place, flow);
+  // Margins are the block's own sides; a self-alignment's are the parent's.
+  const rtl = role === "flow" ? ownRtl(tiers) : selfRtl(tiers);
+  const side = place === "parent" ? undefined : sideOfPlace(place, rtl);
   if (role === "flow") return marginWrites(side, values);
   const property = role === "inline" ? "justifySelf" : "alignSelf";
   // Auto margins kept from a Stack's flow outrank the self-alignment here.
@@ -478,15 +501,23 @@ export function readChildPlace(
   if (width.choice !== "fit" && width.choice !== "fixed") return undefined;
   const values = tiers.inForce(editing);
   // Inline auto margins place a block first, under a flex column or a Grid
-  // too, where they outrank its self-alignment.
-  const side =
-    marginSide(values) ??
-    (role === "flow"
+  // too, where they outrank its self-alignment. They are the block's own
+  // sides, and its self-alignment's are the parent's.
+  const margins = marginSide(values);
+  if (margins !== undefined) return placeOfSide(margins, ownRtl(tiers));
+  const self =
+    role === "flow"
       ? undefined
-      : selfSide(role === "inline" ? values.justifySelf : values.alignSelf));
+      : role === "inline"
+        ? values.justifySelf
+        : values.alignSelf;
+  const side = selfSide(self);
   if (side === undefined) return "parent";
-  if (side === "left" || side === "right" || side === "center") return side;
-  return (side === "start") !== (tiers.flow ?? LTR).rtl ? "left" : "right";
+  if (side === "left" || side === "right") return side;
+  // `self-start` and `self-end` name the block's own sides, the rest the
+  // parent's.
+  const own = self?.startsWith("self-") === true;
+  return placeOfSide(side, own ? ownRtl(tiers) : selfRtl(tiers));
 }
 
 /**
@@ -505,7 +536,7 @@ export function childPlaceHint(
   if (role === null || !placeable(role, tiers.flow)) return [];
   const values = tiers.inForce(editing);
   const writes = {
-    ...placeWrites(role, place, values, tiers.flow),
+    ...placeWrites(role, place, values, tiers),
     ...fitKept(tiers, editing, parent, role),
   };
   // In a Stack's flow both margins, as the choice leaves them: a margin it
@@ -533,7 +564,7 @@ export function planChildPlace(
   const role = roleOf(parent, "width", tiers.flow);
   if (role === null || !placedHere(tiers, editing, role)) return [];
   const writes = {
-    ...placeWrites(role, place, tiers.inForce(editing), tiers.flow),
+    ...placeWrites(role, place, tiers.inForce(editing), tiers),
     ...fitKept(tiers, editing, parent, role),
   };
   return [
@@ -560,13 +591,31 @@ function fitKept(
     : {};
 }
 
-/** Whether a device's own values place the block: an auto margin or a self-alignment. */
-function ownPlace(own: LayoutValues): boolean {
+/**
+ * Whether a device's own values place the block: an auto margin, a
+ * self-alignment, or a margin of 0 (in any unit) on a side where an auto would be in force
+ * without it (a wider device's, or a shared style's beneath), read as
+ * `settled` reads what survives a clear. That 0 is what the parent's choice
+ * writes there to undo the auto, and nothing stored tells it from a 0 typed
+ * in Spacing; either one already moved the block at this device, so both
+ * count. Any other margin is spacing.
+ */
+function ownPlace(tiers: LayoutTiers, device: string): boolean {
+  const own = tiers.own(device);
   return (
-    INLINE_MARGINS.some(side => own[side] === "auto") ||
+    INLINE_MARGINS.some(
+      side =>
+        own[side] === "auto" ||
+        (zeroLength(own[side]) && surviving(tiers, device)[side] === "auto")
+    ) ||
     own.alignSelf !== undefined ||
     own.justifySelf !== undefined
   );
+}
+
+/** A zero length in any unit, as Spacing may store one: `0`, `0px`, `0.0rem`. */
+function zeroLength(value: string | undefined): boolean {
+  return value !== undefined && /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/i.test(value);
 }
 
 /**
@@ -574,8 +623,9 @@ function ownPlace(own: LayoutValues): boolean {
  * one's changes. An auto margin set at the wider device reaches every
  * smaller one, and a cleared one stops reaching it; where one holds its
  * own place (an auto margin, or a self-alignment where it lays out as a
- * flex column or a Grid, which an auto margin outranks), either would move
- * the block there. That device keeps each side as it had it.
+ * flex column or a Grid, which an auto margin outranks, or a 0 undoing a
+ * wider auto), either would move the block there. That device keeps each
+ * side as it had it.
  */
 function smallerPlacesKept(
   tiers: LayoutTiers,
@@ -584,8 +634,8 @@ function smallerPlacesKept(
 ): LayoutWrite[] {
   const kept: LayoutWrite[] = [];
   for (const device of tiers.order.slice(tiers.order.indexOf(editing) + 1)) {
+    if (!ownPlace(tiers, device)) continue;
     const own = tiers.own(device);
-    if (!ownPlace(own)) continue;
     const before = tiers.inForce(device);
     for (const side of INLINE_MARGINS) {
       // A side the wider device changes and this one doesn't store: it
@@ -759,20 +809,44 @@ export function readChildSize(
       return mainSize(size, values);
     case "cross":
     case "block":
-      return crossSize(
+      return placedSize(
         size,
+        values,
         values.alignSelf,
         items?.alignItems,
         axis === "width" && placeable(role, tiers.flow)
       );
     case "inline":
-      return crossSize(
+      return placedSize(
         size,
+        values,
         values.justifySelf,
         items?.justifyItems,
         placeable(role, tiers.flow)
       );
   }
+}
+
+/**
+ * A size across a flex column or a Grid, where Align places the block
+ * (`placed`) or not. An inline auto margin, set in Spacing or kept from a
+ * Stack's flow, keeps an automatic width from stretching under a parent that
+ * stretches: the block is as wide as its content, and reads Fit, its place
+ * read from that margin.
+ */
+function placedSize(
+  size: string | undefined,
+  values: LayoutValues,
+  ownSelf: string | undefined,
+  items: string | undefined,
+  placed: boolean
+): ChildSize {
+  // Fit, as Fit's own width reads, unless its self-alignment is one Align has
+  // no word for: that stays Custom, whatever the width.
+  if (placed && automatic(size) && marginSide(values) !== undefined) {
+    return fitContentSize(ownSelf, placed);
+  }
+  return crossSize(size, ownSelf, items, placed);
 }
 
 /** The alignment a parent gives its items, which its children defer to. */

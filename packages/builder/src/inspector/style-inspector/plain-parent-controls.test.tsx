@@ -25,7 +25,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { useEditorState, type EditorState } from "../../editor-state";
 import { InspectorPanel } from "../inspector-panel";
@@ -99,7 +107,13 @@ function pageOf(
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
-function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+function Host({
+  page,
+  canvasRoot,
+}: {
+  page: BlockDocument;
+  canvasRoot?: HTMLElement;
+}): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
   return (
@@ -107,6 +121,7 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
       editor={state}
       breakpoints={BREAKPOINTS}
       breakpoint={BASE_BREAKPOINT}
+      canvasRoot={canvasRoot}
     />
   );
 }
@@ -120,8 +135,8 @@ function mount(
 }
 
 /** The Button of a page selected, Inside its parent open. */
-function mountPage(page: BlockDocument): void {
-  render(<Host page={page} />);
+function mountPage(page: BlockDocument, canvasRoot?: HTMLElement): void {
+  render(<Host page={page} canvasRoot={canvasRoot} />);
   act(() => editor().select("button"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = document.querySelector<HTMLElement>(
@@ -363,6 +378,66 @@ describe("Align, for a Fit or Fixed block", () => {
     expect(stored().alignSelf).toBe("flex-end");
     choose("Align", "Box's");
     expect(stored()).toEqual({ width: "fit-content" });
+  });
+
+  it("resolves Left and Right by the direction of the box that lays the block out, measured on the canvas", () => {
+    // A right-to-left Button in a left-to-right Box: its align-self names the
+    // Box's sides. jsdom computes no direction, so the canvas's elements are
+    // given theirs.
+    const canvasRoot = document.createElement("div");
+    canvasRoot.innerHTML =
+      '<div data-nx-node="box"><span style="display: contents">' +
+      '<button data-nx-node="button">Go</button></span></div>';
+    document.body.append(canvasRoot);
+    const box = canvasRoot.querySelector('[data-nx-node="box"]');
+    const button = canvasRoot.querySelector('[data-nx-node="button"]');
+    const wrapper = box?.firstElementChild;
+    let boxDirection: string | undefined = "ltr";
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(((
+      element: Element,
+      pseudo?: string | null
+    ) => {
+      if (element === button) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: "rtl",
+          display: "inline-block",
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (element === wrapper) {
+        return { display: "contents" } as unknown as CSSStyleDeclaration;
+      }
+      if (element === box && boxDirection !== undefined) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: boxDirection,
+          display: "flex",
+          flexDirection: "column",
+        } as unknown as CSSStyleDeclaration;
+      }
+      return real(element, pseudo);
+    }) as typeof window.getComputedStyle);
+    try {
+      mountPage(pageOf(CENTRED_COLUMN), canvasRoot);
+      choose("Width", "Fit");
+      choose("Align", "Left");
+      expect(stored()).toEqual({
+        width: "fit-content",
+        alignSelf: "flex-start",
+      });
+      expect(choices()[1]).toEqual({ name: "Left", on: true });
+      cleanup();
+      // Where the Box's direction can't be read, the Button's own stands in.
+      boxDirection = undefined;
+      mountPage(pageOf(CENTRED_COLUMN), canvasRoot);
+      choose("Width", "Fit");
+      choose("Align", "Left");
+      expect(stored().alignSelf).toBe("flex-end");
+    } finally {
+      vi.restoreAllMocks();
+      canvasRoot.remove();
+    }
   });
 
   it("shows the CSS each choice writes on hover, the parent's as the clear it is", async () => {

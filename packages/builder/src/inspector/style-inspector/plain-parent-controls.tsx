@@ -77,9 +77,15 @@ function useParentSizing(
     layout.nodeId === undefined
       ? undefined
       : findNode(surroundings.editor.document.nodes, layout.nodeId);
+  // Align's Left and Right name the laying-out box's sides, by its own
+  // direction, measured on the canvas; the block's stands in where it isn't.
+  const parentDirection = surroundings.orientation?.parentDirection;
   return {
     parent: layout.arrangement,
-    tiers,
+    tiers:
+      parentDirection === undefined
+        ? tiers
+        : { ...tiers, parentRtl: parentDirection === "rtl" },
     items: { alignItems: layout.alignItems, justifyItems: layout.justifyItems },
     // A block at the top of the page sits in the page itself.
     parentName: holder === undefined ? "Page" : blockLabel(holder.type),
