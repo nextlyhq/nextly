@@ -116,7 +116,12 @@ function mount(
   parentStyles: Record<string, string>,
   parentType?: string
 ): void {
-  render(<Host page={pageOf(parentStyles, parentType)} />);
+  mountPage(pageOf(parentStyles, parentType));
+}
+
+/** The Button of a page selected, Inside its parent open. */
+function mountPage(page: BlockDocument): void {
+  render(<Host page={page} />);
   act(() => editor().select("button"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = document.querySelector<HTMLElement>(
@@ -325,6 +330,27 @@ describe("Align, for a Fit or Fixed block", () => {
     mount({ display: "grid" }, "core/box");
     choose("Width", "Fit");
     expect(choices()[0]).toEqual({ name: "Box's", on: true });
+  });
+
+  it("names the block that lays it out, past a Box that draws no box of its own", () => {
+    // The Box is `display: contents`, so the Section places the Button.
+    const page = pageOf(CENTRED_COLUMN, "core/section");
+    const section = page.nodes[0]!;
+    const button = section.slots!.children![0]!;
+    const wrapper = {
+      id: "wrapper",
+      type: "core/box",
+      version: versionOf("core/box"),
+      props: { as: "div" },
+      styles: { base: { base: { display: "contents" } } },
+      slots: { children: [button] },
+    } as BlockNode;
+    mountPage({
+      ...page,
+      nodes: [{ ...section, slots: { children: [wrapper] } } as BlockNode],
+    });
+    choose("Width", "Fit");
+    expect(choices()[0]).toEqual({ name: "Section's", on: true });
   });
 
   it("places this block only with Left, Center or Right, and gives it back with the first", () => {

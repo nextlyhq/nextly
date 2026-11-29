@@ -12,7 +12,7 @@
  *
  * @module plain-parent-controls
  */
-import { locateNode } from "@nextlyhq/blocks-engine";
+import { findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { blockLabel } from "../../panels/add/inserter";
@@ -71,10 +71,12 @@ function useParentSizing(
   const target = React.useContext(StyleTargetContext);
   const tiers = useLayoutTiers(surroundings);
   if (layout === undefined || target.kind === "shared") return undefined;
-  const holder = locateNode(
-    surroundings.editor.document.nodes,
-    surroundings.nodeId
-  )?.parent;
+  // The block whose box lays this one out: past a `display: contents`
+  // parent, the ancestor the parent's place comes from.
+  const holder =
+    layout.nodeId === undefined
+      ? undefined
+      : findNode(surroundings.editor.document.nodes, layout.nodeId);
   return {
     parent: layout.arrangement,
     tiers,
@@ -156,7 +158,7 @@ export function InsideParentFields({
           <PlaceRow
             place={place}
             parentName={parentName}
-            hint={choice => childPlaceHint(parent, choice, tiers.flow)}
+            hint={choice => childPlaceHint(tiers, editing, parent, choice)}
             onChoose={choice =>
               apply(planChildPlace(tiers, editing, parent, choice))
             }
@@ -253,6 +255,12 @@ function AxisRow({
 
 const PLACES = ["parent", "left", "center", "right"] as const;
 
+/** Align's name and its own choices, as the row and the settings search say them. */
+export const ALIGN_WORDS = {
+  name: "Align",
+  choices: { left: "Left", center: "Center", right: "Right" },
+} as const;
+
 /**
  * Align, under a Fit or Fixed Width: the parent's place first, named after
  * the parent ("Section's"), then this block's own Left, Center and Right,
@@ -270,12 +278,7 @@ function PlaceRow({
   onChoose: (choice: ChildPlace) => void;
 }): React.JSX.Element {
   const labelId = React.useId();
-  const labels = {
-    parent: `${parentName}'s`,
-    left: "Left",
-    center: "Center",
-    right: "Right",
-  };
+  const labels = { parent: `${parentName}'s`, ...ALIGN_WORDS.choices };
   const writes = {
     parent: layoutWritesText(hint("parent")),
     left: layoutWritesText(hint("left")),
@@ -287,7 +290,7 @@ function PlaceRow({
   return (
     <div className="nx-inspector__field nx-inspector__field--stacked">
       <span className="nx-inspector__field-name" id={labelId}>
-        Align
+        {ALIGN_WORDS.name}
       </span>
       <SegmentChoices
         options={PLACES}

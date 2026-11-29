@@ -307,6 +307,21 @@ function placedHere(
   return role !== "flow" || !inlineLevel(tiers, editing);
 }
 
+/**
+ * The properties Align places a block by under the parent: its inline
+ * margins in a Stack's flow, else its own self-alignment. None where Align
+ * isn't offered.
+ */
+export function childPlaceRows(
+  parent: ParentArrangement,
+  flow?: PlainFlow
+): LayoutProperty[] {
+  const role = roleOf(parent, "width", flow);
+  if (role === null || !placeable(role, flow)) return [];
+  if (role === "flow") return [...INLINE_MARGINS];
+  return [role === "inline" ? "justifySelf" : "alignSelf"];
+}
+
 /** Whether the parent offers Align for a Fit or Fixed width. */
 export function offersChildPlace(
   parent: ParentArrangement,
@@ -345,35 +360,62 @@ function placeWrites(
   flow: PlainFlow = LTR
 ): ChoiceWrites {
   const side = place === "parent" ? undefined : sideOfPlace(place, flow);
-  if (role === "flow") {
-    const writes: Partial<Record<LayoutProperty, string | null>> = {};
-    const auto = {
-      marginInlineStart: side === "end" || side === "center",
-      marginInlineEnd: side === "start" || side === "center",
-    };
-    for (const property of ["marginInlineStart", "marginInlineEnd"] as const) {
-      if (auto[property]) writes[property] = "auto";
-      else if (values[property] === "auto") writes[property] = null;
-    }
-    return writes;
-  }
+  if (role === "flow") return marginWrites(side, values);
   const property = role === "inline" ? "justifySelf" : "alignSelf";
   return {
     [property]: side === undefined ? null : SELF_KEYWORDS[property][side],
   };
 }
 
+/** A flowing block's inline margins, by the place they put it. */
+const INLINE_MARGINS = ["marginInlineStart", "marginInlineEnd"] as const;
+
+/**
+ * The inline margins that put a flowing block at a side of its line: auto on
+ * the side it moves away from, both for the center. An auto margin no longer
+ * wanted is cleared; any other margin is the author's spacing, kept.
+ */
+function marginWrites(
+  side: LineSide | undefined,
+  values: LayoutValues
+): ChoiceWrites {
+  const auto = {
+    marginInlineStart: side === "end" || side === "center",
+    marginInlineEnd: side === "start" || side === "center",
+  };
+  const writes: Partial<Record<LayoutProperty, string | null>> = {};
+  for (const property of INLINE_MARGINS) {
+    if (auto[property]) writes[property] = "auto";
+    else if (values[property] === "auto") writes[property] = null;
+  }
+  return writes;
+}
+
+/**
+ * The side of the line each self-alignment Align reads puts a block. A
+ * stretched one that keeps to its own width sits at the start.
+ */
+const SELF_SIDES: ReadonlyMap<string, LineSide | "left" | "right"> = new Map<
+  string,
+  LineSide | "left" | "right"
+>([
+  ["start", "start"],
+  ["flex-start", "start"],
+  ["self-start", "start"],
+  ["stretch", "start"],
+  ["center", "center"],
+  ["end", "end"],
+  ["flex-end", "end"],
+  ["self-end", "end"],
+  ["left", "left"],
+  ["right", "right"],
+]);
+
 /** The side of the line a self-alignment puts a block, if it says one. */
 function selfSide(
   value: string | undefined
 ): LineSide | "left" | "right" | undefined {
-  if (value === undefined) return undefined;
-  if (atStart(value) || value === "stretch") return "start";
-  if (value === "center") return "center";
-  if (value === "end" || value === "flex-end" || value === "self-end") {
-    return "end";
-  }
-  return value === "left" || value === "right" ? value : undefined;
+  return value === undefined ? undefined : SELF_SIDES.get(value);
 }
 
 /** The side of the line a flowing block's inline auto margins put it. */
@@ -415,26 +457,31 @@ export function readChildPlace(
 /**
  * What an Align choice writes, for its hover hint: every property it places
  * by, a cleared one at its default, so the parent's choice reads as the
- * clear it is rather than as nothing. Derived from the writes themselves.
+ * clear it is rather than as nothing. Derived from the same writes the
+ * choice makes from the block's values at the edited device.
  */
 export function childPlaceHint(
+  tiers: LayoutTiers,
+  editing: string,
   parent: ParentArrangement,
-  place: ChildPlace,
-  flow?: PlainFlow
+  place: ChildPlace
 ): LayoutWrite[] {
-  const role = roleOf(parent, "width", flow);
-  if (role === null || !placeable(role, flow)) return [];
-  // Margins taken as auto, so a side the choice leaves at 0 says so.
-  const writes = placeWrites(
-    role,
-    place,
-    { marginInlineStart: "auto", marginInlineEnd: "auto" },
-    flow
-  );
-  return (Object.keys(writes) as LayoutProperty[]).map(property => ({
+  const role = roleOf(parent, "width", tiers.flow);
+  if (role === null || !placeable(role, tiers.flow)) return [];
+  const values = tiers.inForce(editing);
+  const writes = placeWrites(role, place, values, tiers.flow);
+  // In a Stack's flow both margins, as the choice leaves them: a margin it
+  // doesn't write is the author's, and stays.
+  const shown: readonly LayoutProperty[] =
+    role === "flow"
+      ? INLINE_MARGINS
+      : (Object.keys(writes) as LayoutProperty[]);
+  return shown.map(property => ({
     device: "",
     property,
-    value: writes[property] ?? RESET[property],
+    value:
+      (property in writes ? writes[property] : values[property]) ??
+      RESET[property],
   }));
 }
 
@@ -490,23 +537,51 @@ function crossSize(
 ): ChildSize {
   // Fit's own width, which keeps it to its content under a parent that
   // stretches; Align says where it sits.
-  if (placed && size === "fit-content") return { choice: "fit" };
+  if (placed && size === "fit-content") return fitContentSize(ownSelf);
   const deferred = automaticSelf(ownSelf);
-  const self = deferred ? itemsSelf(items) : ownSelf;
-  // Where Align is offered, a block centred or at the end (its own or the
-  // parent's) is as wide as its content there, or its own width: a place
-  // Align reads back, not a size no choice writes.
-  const chosen =
-    atStart(self) ||
-    stretched(self) ||
-    (placed && selfSide(self) !== undefined);
-  if (!automatic(size) && (chosen || deferred)) {
-    return { choice: "fixed", size: size ?? "" };
-  }
+  const self = selfInForce(ownSelf, items);
+  const chosen = choiceSelf(self, placed);
+  if (!automatic(size) && (chosen || deferred)) return fixedOf(size);
   // A self-alignment no choice writes (centred, at the end) is Custom, so
   // its row stays drawn to say it.
   if (!chosen) return { choice: "custom" };
   return stretched(self) ? { choice: "fill" } : { choice: "fit" };
+}
+
+/**
+ * A Fit width's own `fit-content` where Align is offered: Fit, unless its
+ * self-alignment is one Align has no word for (a baseline), which stays
+ * Custom so its row is drawn and the next choice doesn't clear it unseen.
+ */
+function fitContentSize(ownSelf: string | undefined): ChildSize {
+  return choiceSelf(ownSelf, true) || automaticSelf(ownSelf)
+    ? { choice: "fit" }
+    : { choice: "custom" };
+}
+
+/**
+ * Whether a self-alignment is one a choice writes or Align reads: at the
+ * start, stretched, or where Align is offered, centred or at the end (its
+ * own or the parent's), a place Align reads back rather than a size no
+ * choice writes.
+ */
+function choiceSelf(self: string | undefined, placed: boolean): boolean {
+  return (
+    atStart(self) || stretched(self) || (placed && selfSide(self) !== undefined)
+  );
+}
+
+/** The self-alignment in force: the block's own, or the parent's it defers to. */
+function selfInForce(
+  ownSelf: string | undefined,
+  items: string | undefined
+): string | undefined {
+  return automaticSelf(ownSelf) ? itemsSelf(items) : ownSelf;
+}
+
+/** A Fixed size, read back from a size that isn't automatic. */
+function fixedOf(size: string | undefined): ChildSize {
+  return { choice: "fixed", size: size ?? "" };
 }
 
 /** Whether a self-alignment defers to the parent's for its items. */
@@ -530,16 +605,21 @@ const ZERO_BASES: ReadonlySet<string> = new Set(["0", "0%", "0px"]);
  * grow of 2) is Custom, so its rows stay drawn to say it.
  */
 function mainSize(size: string | undefined, values: LayoutValues): ChildSize {
-  const grow = values.flexGrow ?? "0";
-  const basis = values.flexBasis ?? "auto";
-  const natural = grow === "0" && basis === "auto";
-  if (grow === "1" && ZERO_BASES.has(basis) && automatic(size)) {
-    return { choice: "fill" };
-  }
-  if (!natural) return { choice: "custom" };
-  return automatic(size)
-    ? { choice: "fit" }
-    : { choice: "fixed", size: size ?? "" };
+  if (grownFromNothing(values) && automatic(size)) return { choice: "fill" };
+  if (!naturalOnMain(values)) return { choice: "custom" };
+  return automatic(size) ? { choice: "fit" } : fixedOf(size);
+}
+
+/** Whether a block grows from nothing along the main axis, as Fill writes. */
+function grownFromNothing(values: LayoutValues): boolean {
+  return values.flexGrow === "1" && ZERO_BASES.has(values.flexBasis ?? "auto");
+}
+
+/** Whether a block takes its own size along the main axis: no grow, no basis. */
+function naturalOnMain(values: LayoutValues): boolean {
+  return (
+    (values.flexGrow ?? "0") === "0" && (values.flexBasis ?? "auto") === "auto"
+  );
 }
 
 /**
@@ -549,9 +629,7 @@ function mainSize(size: string | undefined, values: LayoutValues): ChildSize {
 function flowSize(size: string | undefined, inline: boolean): ChildSize {
   if (size === "100%") return { choice: "fill" };
   if (automatic(size)) return { choice: inline ? "fit" : "fill" };
-  return size === "fit-content"
-    ? { choice: "fit" }
-    : { choice: "fixed", size: size ?? "" };
+  return size === "fit-content" ? { choice: "fit" } : fixedOf(size);
 }
 
 /**

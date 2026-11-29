@@ -46,6 +46,7 @@ export type {
 export {
   childAxisRows,
   childPlaceHint,
+  childPlaceRows,
   offersChildAxis,
   offersChildPlace,
   planChildHeight,

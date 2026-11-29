@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  childPlaceHint,
   offersChildPlace,
   planChildPlace,
   planChildSize,
@@ -1072,6 +1073,54 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(planChildPlace(button.tiers(), "base", "flow", "center")).toEqual(
       []
     );
+  });
+
+  it("keeps a Fit width beside an alignment Align has no word for as Custom", () => {
+    // Read as Fit, the alignment would hide behind the parent's choice, and
+    // the next Width choice would clear it.
+    const column = new Block({ width: "fit-content", alignSelf: "baseline" });
+    expect(readChildWidth(column.tiers(), "base", "column")).toEqual({
+      choice: "custom",
+    });
+    expect(readChildPlace(column.tiers(), "base", "column")).toBeUndefined();
+    const cell = new Block({ width: "fit-content", justifySelf: "baseline" });
+    expect(readChildWidth(cell.tiers(), "base", "grid")).toEqual({
+      choice: "custom",
+    });
+    // An alignment Align does say still reads as Fit with its place.
+    const centred = new Block({ width: "fit-content", alignSelf: "center" });
+    expect(readChildWidth(centred.tiers(), "base", "column")).toEqual({
+      choice: "fit",
+    });
+    expect(readChildPlace(centred.tiers(), "base", "column")).toBe("center");
+  });
+
+  it("hints each place's margins from the block's own, as applying it leaves them", () => {
+    const block = new Block({
+      width: "fit-content",
+      marginInlineStart: "16px",
+    });
+    const hint = (place: ChildPlace) =>
+      childPlaceHint(block.tiers(), "base", "flow", place);
+    const margins = (start: string, end: string) => [
+      { device: "", property: "marginInlineStart", value: start },
+      { device: "", property: "marginInlineEnd", value: end },
+    ];
+    // The author's 16px stays, so no hint claims that side becomes 0.
+    expect(hint("left")).toEqual(margins("16px", "auto"));
+    expect(hint("parent")).toEqual(margins("16px", "0"));
+    expect(planChildPlace(block.tiers(), "base", "flow", "left")).toEqual([
+      { device: "base", property: "marginInlineEnd", value: "auto" },
+    ]);
+    // Placed left, the parent's choice clears the auto side, and says so.
+    block.apply(planChildPlace(block.tiers(), "base", "flow", "left"));
+    expect(hint("parent")).toEqual(margins("16px", "0"));
+    expect(hint("center")).toEqual(margins("auto", "auto"));
+    // Under a flex column the self-alignment is hinted, cleared as auto.
+    const flexed = new Block({ width: "fit-content" });
+    expect(childPlaceHint(flexed.tiers(), "base", "column", "parent")).toEqual([
+      { device: "", property: "alignSelf", value: "auto" },
+    ]);
   });
 
   it("offers Align only where the parent places the block across the screen", () => {
