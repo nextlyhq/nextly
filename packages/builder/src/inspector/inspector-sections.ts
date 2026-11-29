@@ -435,7 +435,7 @@ export type FamilyFold = "add" | "reveal";
  * The rows each family keeps out of view until they hold a value. Everything
  * else follows the tiers above, the same for every family.
  */
-export const FAMILY_FOLDS: Readonly<
+const FAMILY_FOLDS: Readonly<
   Record<BlockFamily, Readonly<Record<string, FamilyFold>>>
 > = {
   // A container's background image is often its look: shown up front.
