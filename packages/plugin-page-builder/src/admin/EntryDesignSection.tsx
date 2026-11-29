@@ -526,6 +526,38 @@ function OwnDesignSays({
   );
 }
 
+/**
+ * The template visitors see where an entry has no published design of its
+ * own: the live one, or none while no entry is a page at all.
+ */
+function seenTemplate(answer: EntryDesignsResponse): string | null {
+  return shownNowhere(answer) ? null : liveTemplate(answer);
+}
+
+/**
+ * What an own design's card says of it: a published one is ready, and said
+ * to be shown nowhere while no entry is a page; otherwise what visitors see,
+ * a draft still told to publish first.
+ */
+function OwnDesignNote({
+  answer,
+  published,
+}: {
+  answer: EntryDesignsResponse;
+  published: boolean;
+}): JSX.Element {
+  if (published && shownNowhere(answer)) {
+    return <NoAddressSays answer={answer} />;
+  }
+  return (
+    <OwnDesignSays
+      published={published}
+      singular={answer.meta.names.singular}
+      template={seenTemplate(answer)}
+    />
+  );
+}
+
 function OwnDesign({
   answer,
   collection,
@@ -544,11 +576,8 @@ function OwnDesign({
   const showPreview = usePreviewOpener();
   const { meta } = answer;
   const template = liveTemplate(answer);
+  const seen = seenTemplate(answer);
   const published = design.status === "published";
-  // While no entry is a page, no visitor sees the template either: the
-  // pill and the draft's warning then name none.
-  const nowhere = shownNowhere(answer);
-  const seen = nowhere ? null : template;
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -592,17 +621,7 @@ function OwnDesign({
       <div className="flex min-w-0 items-center">
         <OwnDesignPill published={published} template={seen} />
       </div>
-      {/* A published own design is ready, and shown nowhere while no entry
-        is a page; a draft one still says to publish it first. */}
-      {nowhere && published ? (
-        <NoAddressSays answer={answer} />
-      ) : (
-        <OwnDesignSays
-          published={published}
-          singular={meta.names.singular}
-          template={seen}
-        />
-      )}
+      <OwnDesignNote answer={answer} published={published} />
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
