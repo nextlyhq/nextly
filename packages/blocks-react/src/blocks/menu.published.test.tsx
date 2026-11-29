@@ -229,6 +229,9 @@ describe("a Menu on the pages route", () => {
           pick("pages", "p2"),
           pick("pages", "p3"),
           pick("pages", "p4"),
+          // Named by the author, so only the visitor's read can leave it out:
+          // the route's own address read is a trusted one, and finds it.
+          { ...pick("pages", "p4"), id: "named", label: "Members" },
         ])
       )
     );
@@ -246,8 +249,10 @@ describe("a Menu on the pages route", () => {
     const titled = reads.filter(args =>
       JSON.stringify(args.where ?? {}).includes('"id":{"in"')
     );
-    // The visitor's batch, and the route's own batch for the addresses.
-    expect(titled.some(isVisitorRead)).toBe(true);
+    // One visitor's batch for the titles, beside the route's own batch for
+    // the addresses, which is never mistaken for it.
+    expect(titled.filter(isVisitorRead)).toHaveLength(1);
+    expect(titled.filter(args => !isVisitorRead(args))).toHaveLength(1);
   });
 
   it("names an entry by the field its collection names entries with, not a field called title", async () => {
