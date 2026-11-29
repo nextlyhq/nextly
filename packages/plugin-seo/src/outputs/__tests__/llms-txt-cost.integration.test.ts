@@ -30,7 +30,10 @@ import {
 import { createDynamicHandlers, createNextlyProxy } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { eq } from "@nextlyhq/plugin-sdk/db";
+
 import { lastCatchUp } from "../../address-record/catch-up";
+import { claimKey } from "../../address-record/rows";
 import {
   holdNextStatement,
   statementsOf,
@@ -39,6 +42,7 @@ import {
 import { seoPlugin } from "../../plugin";
 import { checkedInTurn } from "../../problems/check";
 import { SEO_SETTINGS_SLUG } from "../../settings/contract";
+import { addressClaims } from "../../schema/tables";
 import { readSeoRules } from "../../settings/rules";
 import { listPages } from "../listing";
 
@@ -250,19 +254,31 @@ async function readsOfEach(
       body = await rootFile(file);
     });
     // Fewer reads count for nothing where a page went unlisted: the file
-    // counted names every page of the site.
-    const missing = listed.filter(
-      address => !new RegExp(`${escaped(address)}(?![\\w-])`).test(body)
+    // counted names every page of the site, each by its whole address.
+    expect([...pagesNamedIn(file, body)].sort(), file).toEqual(
+      [...listed].sort()
     );
-    expect(missing, file).toEqual([]);
     counts[file] = sent.filter(sql => !bookkeeping(sql)).length;
   }
   return counts;
 }
 
-/** `text`, its characters a regular expression reads as syntax escaped. */
-const escaped = (text: string): string =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The address of every page `file` names, whole: the sitemap's `<loc>`s,
+ * llms.txt's links, a copy's address read as its page's (`/index.md` is
+ * the home page's), and llms-full.txt's `Source:` lines.
+ */
+function pagesNamedIn(file: (typeof FILES)[number], body: string): string[] {
+  if (file === "sitemap.xml") {
+    return [...body.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1] ?? "");
+  }
+  if (file === "llms.txt") {
+    return [...body.matchAll(/^- \[[^\]]*\]\(([^)\s]*)\)/gm)].map(m =>
+      (m[1] ?? "").replace(/\.md$/, "").replace(/\/index$/, "/")
+    );
+  }
+  return [...body.matchAll(/^Source: (\S+)$/gm)].map(m => m[1] ?? "");
+}
 
 /**
  * The address of every page a site from `boot` and `publish` lists: each
@@ -276,7 +292,7 @@ function addressesOf(site: { singles: number; pages: number }): string[] {
     `/members/c${at}`,
     `/blog/p${at}`,
   ]).flat();
-  return [SITE, ...[...singles, ...pages].map(path => `${SITE}${path}`)];
+  return ["/", ...singles, ...pages].map(path => `${SITE}${path}`);
 }
 
 /**
@@ -308,6 +324,120 @@ async function copyAt(path: string): Promise<string> {
 /** The statements of `statements` that read the SEO settings. */
 const settingsReads = (statements: readonly string[]) =>
   statements.filter(sql => /\bfrom ["`]single_seo_settings["`]/i.test(sql));
+
+/**
+ * A site in English and German with two Singles and a collection, each
+ * page published in both languages: whatever the plugin's context is, it
+ * is kept in `seoContext`.
+ */
+async function bootInTwoLanguages(dialect: TestDialect) {
+  const plugin = seoPlugin({
+    collections: ["categories"],
+    singles: ["s0", "s1"],
+    baseUrl: SITE,
+  });
+  current = await createTestNextly({
+    dialect,
+    seedPublic: true,
+    localization: { locales: ["en", "de"], defaultLocale: "en" },
+    plugins: [
+      {
+        ...plugin,
+        init(ctx) {
+          seoContext = ctx;
+          return plugin.init?.(ctx);
+        },
+      },
+    ],
+    collections: [
+      defineCollection({
+        slug: "categories",
+        localized: true,
+        status: true,
+        access: open,
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "slug", localized: true }),
+        ],
+        publicAddress: "/blog/category/{slug}",
+      }),
+    ],
+    singles: ["s0", "s1"].map(slug =>
+      defineSingle({
+        slug,
+        localized: true,
+        access: open,
+        fields: [text({ name: "title", localized: true })],
+        publicAddress: `/${slug}`,
+      })
+    ),
+  });
+  const t = current;
+  const saved: [string, string][] = [];
+  for (const slug of ["s0", "s1"]) {
+    for (const locale of ["en", "de"]) {
+      const single = await t.nextly.updateSingle({
+        slug,
+        locale,
+        data: { _overwrite: true, title: `${slug} ${locale}` },
+      });
+      saved.push([`single:${slug}`, String((single as { id: unknown }).id)]);
+    }
+  }
+  const categories: string[] = [];
+  for (const at of [0, 1]) {
+    const created = await t.nextly.create({
+      collection: "categories",
+      locale: "en",
+      data: { title: `c${at} en`, slug: `c${at}`, status: "published" },
+    });
+    const id = String(created.item.id);
+    await t.nextly.update({
+      collection: "categories",
+      id,
+      locale: "de",
+      data: {
+        title: `c${at} de`,
+        slug: `k${at}`,
+        status: "published",
+        _overwrite: true,
+      },
+    });
+    categories.push(id);
+    saved.push(["categories", id]);
+  }
+  await settled(saved);
+  return { t, categories };
+}
+
+/**
+ * Move every address the record keeps for `holder`, in every language, to
+ * a path of its own beside it: the page no longer holds the address it is
+ * listed at, so each of its versions is left out as a problem.
+ */
+async function moveRecordedAddresses(
+  ctx: PluginContext,
+  holder: { collection: string; id: string }
+): Promise<void> {
+  const columns = ctx.db.table(addressClaims);
+  const rows = (await ctx.db
+    .select(addressClaims)
+    .where(eq(columns.holderId, holder.id))
+    .all()) as unknown as Record<string, unknown>[];
+  for (const row of rows) {
+    if (row.holderCollection !== holder.collection) continue;
+    const moved = `${String(row.path)}-moved`;
+    await ctx.db.delete(addressClaims).where(eq(columns.id, row.id));
+    await ctx.db.insert(addressClaims, {
+      claimKey: claimKey("address", String(row.locale), moved),
+      kind: "address",
+      locale: String(row.locale),
+      path: moved,
+      holderCollection: holder.collection,
+      holderId: holder.id,
+    });
+  }
+}
 
 describe.each(getConfiguredTestDialects())(
   "the reads of the sitemap and the llms files (%s)",
@@ -421,5 +551,49 @@ describe.each(getConfiguredTestDialects())(
       // A copy reads its own page alone: a bigger site costs it nothing.
       expect(counts.slice(3)).toEqual(counts.slice(0, 3));
     }, 240_000);
+
+    it("keeps every Single's problems and a type's, in each language, in the order read in turn", async () => {
+      const { categories } = await bootInTwoLanguages(dialect);
+      const ctx = seoContext;
+      if (ctx === undefined) throw new Error("the SEO plugin never started");
+      const singleIds = new Map<string, string>();
+      for (const row of (await ctx.db
+        .select(addressClaims)
+        .all()) as unknown as Record<string, unknown>[]) {
+        const collection = String(row.holderCollection);
+        if (collection.startsWith("single:")) {
+          singleIds.set(collection, String(row.holderId));
+        }
+      }
+      const moved = [
+        { collection: "categories", id: categories[0] ?? "" },
+        { collection: "single:s0", id: singleIds.get("single:s0") ?? "" },
+        { collection: "single:s1", id: singleIds.get("single:s1") ?? "" },
+      ];
+      for (const holder of moved) await moveRecordedAddresses(ctx, holder);
+      const options = { origin: SITE, readRules: readSeoRules };
+      const inTurn = await listPages(ctx, {
+        ...options,
+        limit: Number.MAX_SAFE_INTEGER,
+      });
+      // Each moved page's versions, a type at a time, each type's in the
+      // order its languages are read: the default first.
+      expect(
+        inTurn.problems.map(problem => [
+          problem.kind,
+          problem.holder.collection,
+          problem.language,
+        ])
+      ).toEqual([
+        ["not-recorded", "categories", "en"],
+        ["not-recorded", "categories", "de"],
+        ["not-recorded", "single:s0", "en"],
+        ["not-recorded", "single:s0", "de"],
+        ["not-recorded", "single:s1", "en"],
+        ["not-recorded", "single:s1", "de"],
+      ]);
+      // Read at once, the Singles together: the same pages and problems.
+      expect(await listPages(ctx, options)).toEqual(inTurn);
+    }, 120_000);
   }
 );
