@@ -15,7 +15,7 @@ import {
   type DoubleRow,
 } from "../../address-record/__tests__/record-double";
 import type { SeoAnswer } from "../../resolver/order";
-import { listPages } from "../listing";
+import { joinParts, listPages, type Found } from "../listing";
 
 const answers = new Map<string, SeoAnswer>();
 /**
@@ -626,6 +626,45 @@ describe("each page's language versions", () => {
     expect(pages.map(page => [page.loc, page.alternates])).toEqual([
       [`${SITE}/en/about`, undefined],
       [`${SITE}/es-419/about`, undefined],
+    ]);
+  });
+});
+
+describe("joining the listing's parts", () => {
+  it("keeps every page of a type too large to pass as one call's arguments, in order", () => {
+    const page = (id: string) => ({
+      loc: `${SITE}/blog/${id}`,
+      path: `/blog/${id}`,
+      language: "en",
+      holder: { collection: "posts", id },
+      images: [],
+    });
+    const large = 200_000;
+    const parts: Found[] = [
+      {
+        pages: [page("first")],
+        problems: [
+          {
+            kind: "not-recorded",
+            holder: { collection: "posts", id: "first" },
+            path: "/blog/first",
+            language: "en",
+          },
+        ],
+      },
+      {
+        pages: Array.from({ length: large }, (_, at) => page(`p${at}`)),
+        problems: [],
+      },
+    ];
+    const found: Found = { pages: [], problems: [] };
+    joinParts(found, parts);
+    expect(found.pages).toHaveLength(large + 1);
+    expect(found.pages[0]?.path).toBe("/blog/first");
+    expect(found.pages[1]?.path).toBe("/blog/p0");
+    expect(found.pages[large]?.path).toBe(`/blog/p${large - 1}`);
+    expect(found.problems.map(problem => problem.path)).toEqual([
+      "/blog/first",
     ]);
   });
 });

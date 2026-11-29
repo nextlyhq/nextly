@@ -275,14 +275,23 @@ function partsOf(types: readonly PublicAddressType[]): ListingPart[] {
   return parts;
 }
 
-/** The pages of `part`, a read at a time. */
-function batchesOf(
+/**
+ * The pages of `part`, a read at a time: a run of Singles read `together`
+ * as one batch, else a Single at a time, so a listing that stops short
+ * reads no Single past where it stops.
+ */
+async function* batchesOf(
   ctx: PluginContext,
-  part: ListingPart
+  part: ListingPart,
+  together: boolean
 ): AsyncGenerator<Candidate[]> {
-  return part.kind === "singles"
-    ? singlesPages(part.types)
-    : collectionPages(ctx, part.type);
+  if (part.kind === "collection") {
+    yield* collectionPages(ctx, part.type);
+  } else if (together) {
+    yield* singlesPages(part.types);
+  } else {
+    for (const type of part.types) yield* singlePages(type);
+  }
 }
 
 /**
@@ -305,9 +314,21 @@ async function problemOf(
 }
 
 /** What a listing finds: the pages it lists, and the problems that left any out. */
-interface Found {
+export interface Found {
   pages: ListedPage[];
   problems: ListingProblem[];
+}
+
+/**
+ * `parts` appended to `found`, in their order, an item at a time: a part
+ * holds every page of its type, and spread into one call a large type's
+ * pages would pass more arguments than a call may take.
+ */
+export function joinParts(found: Found, parts: readonly Found[]): void {
+  for (const part of parts) {
+    for (const page of part.pages) found.pages.push(page);
+    for (const problem of part.problems) found.problems.push(problem);
+  }
 }
 
 /**
@@ -325,16 +346,13 @@ async function listAtOnce(
   const listed = await Promise.all(
     parts.map(async part => {
       const into: Found = { pages: [], problems: [] };
-      for await (const batch of batchesOf(ctx, part)) {
+      for await (const batch of batchesOf(ctx, part, true)) {
         await listBatch(ctx, batch, reading, into);
       }
       return into;
     })
   );
-  for (const into of listed) {
-    found.pages.push(...into.pages);
-    found.problems.push(...into.problems);
-  }
+  joinParts(found, listed);
 }
 
 /**
@@ -349,7 +367,7 @@ async function listUntil(
   limit: number
 ): Promise<void> {
   for (const part of parts) {
-    for await (const batch of batchesOf(ctx, part)) {
+    for await (const batch of batchesOf(ctx, part, false)) {
       await listBatch(ctx, batch, reading, found);
       if (found.pages.length >= limit) return;
     }
@@ -582,7 +600,9 @@ async function listBatch(
       standing
     );
   }
-  found.problems.push(...inTypeOrder(batch, problems));
+  for (const problem of inTypeOrder(batch, problems)) {
+    found.problems.push(problem);
+  }
   const site = new URL(options.origin).origin;
   for (const candidate of batch) {
     const versions = standing.get(holderKeyOf(candidate.holder)) ?? [];

@@ -237,14 +237,46 @@ async function rootFile(file: string): Promise<string> {
 const bookkeeping = (sql: string): boolean => /\bfrom ["`]nextly_/i.test(sql);
 
 /** How many statements each file's answer sends, asked once before to warm. */
-async function readsOfEach(dialect: TestDialect) {
+async function readsOfEach(
+  dialect: TestDialect,
+  site: { singles: number; pages: number }
+) {
+  const listed = addressesOf(site);
   const counts: Record<string, number> = {};
   for (const file of FILES) {
     await rootFile(file);
-    const sent = await statementsOf(dialect, () => rootFile(file));
+    let body = "";
+    const sent = await statementsOf(dialect, async () => {
+      body = await rootFile(file);
+    });
+    // Fewer reads count for nothing where a page went unlisted: the file
+    // counted names every page of the site.
+    const missing = listed.filter(
+      address => !new RegExp(`${escaped(address)}(?![\\w-])`).test(body)
+    );
+    expect(missing, file).toEqual([]);
     counts[file] = sent.filter(sql => !bookkeeping(sql)).length;
   }
   return counts;
+}
+
+/** `text`, its characters a regular expression reads as syntax escaped. */
+const escaped = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The address of every page a site from `boot` and `publish` lists: each
+ * Single's, and each published page's of every collection.
+ */
+function addressesOf(site: { singles: number; pages: number }): string[] {
+  const singles = Array.from({ length: site.singles }, (_, at) => `/s${at}`);
+  const pages = Array.from({ length: site.pages }, (_, at) => [
+    `/blog/category/c${at}`,
+    `/blog/tag/c${at}`,
+    `/members/c${at}`,
+    `/blog/p${at}`,
+  ]).flat();
+  return [SITE, ...[...singles, ...pages].map(path => `${SITE}${path}`)];
 }
 
 /**
@@ -283,10 +315,12 @@ describe.each(getConfiguredTestDialects())(
     it("reads more pages of a type in no more statements, and a Single more in its own documents' reads alone", async () => {
       const t = await boot(dialect, 2);
       await publish(t, 0, 3);
-      const fewer = await readsOfEach(dialect);
+      const fewer = await readsOfEach(dialect, { singles: 2, pages: 3 });
       // Three times the pages of every collection: not one read more.
       await publish(t, 3, 9);
-      expect(await readsOfEach(dialect)).toEqual(fewer);
+      expect(await readsOfEach(dialect, { singles: 2, pages: 9 })).toEqual(
+        fewer
+      );
 
       // Four Singles more, each a type of its own. The sitemap reads each
       // Single's document once; the llms files once more, as the public
@@ -294,7 +328,7 @@ describe.each(getConfiguredTestDialects())(
       // and when its content changed are read once for every Single.
       await current?.destroy();
       await publish(await boot(dialect, 6), 0, 3);
-      const more = await readsOfEach(dialect);
+      const more = await readsOfEach(dialect, { singles: 6, pages: 3 });
       const added = 4;
       expect(more["sitemap.xml"]).toBeLessThanOrEqual(
         (fewer["sitemap.xml"] ?? 0) + added
