@@ -67,6 +67,11 @@ export interface SetAreaPickerProps {
    * then chosen. Absent, the row is not offered.
    */
   readonly onCreate?: () => void;
+  /**
+   * The id of a refusal said under the picker, which the trigger is then
+   * described by and marked invalid with. Absent, there is none.
+   */
+  readonly errorId?: string;
 }
 
 /** The regions a choice draws in its picture: one instance, or none. */
@@ -96,6 +101,7 @@ export function SetAreaPicker({
   disabled,
   usedByOf,
   onCreate,
+  errorId,
 }: SetAreaPickerProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const listRoot = useRef<HTMLDivElement>(null);
@@ -125,7 +131,14 @@ export function SetAreaPicker({
       open={open}
       onOpenChange={setOpen}
       listRoot={listRoot}
-      trigger={{ id, disabled, controls: listId }}
+      trigger={{
+        id,
+        disabled,
+        controls: listId,
+        ...(errorId === undefined
+          ? {}
+          : { describedBy: errorId, invalid: true }),
+      }}
       face={
         <>
           <span className="nx-pb-hf-picture" aria-hidden="true">
@@ -265,7 +278,7 @@ function ChoiceGroups({
           option={{
             value: NONE_VALUE,
             label: "None",
-            note: `No ${area} in this set`,
+            note: `No ${area} in this header & footer`,
             picture: [],
           }}
           current={value === undefined}
