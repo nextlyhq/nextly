@@ -169,58 +169,50 @@ export function BlockStyleMenu({
     >
       {handOff => (
         <>
-          {offers.edit ? (
-            <DesignMenuItem icon={SquarePen} onSelect={handOff(actions.onEdit)}>
-              {BLOCK_STYLE_WORDS.edit}
-            </DesignMenuItem>
-          ) : null}
-          {offers.setDefault || offers.reasons.setDefault !== undefined ? (
-            <DesignMenuItem
-              icon={Star}
-              reason={offers.reasons.setDefault}
-              onSelect={actions.onSetDefault}
-            >
-              {BLOCK_STYLE_WORDS.setDefault}
-            </DesignMenuItem>
-          ) : null}
+          <OfferedItem
+            offered={offers.edit}
+            icon={SquarePen}
+            onSelect={handOff(actions.onEdit)}
+          >
+            {BLOCK_STYLE_WORDS.edit}
+          </OfferedItem>
+          <OfferedItem
+            offered={offers.setDefault}
+            reason={offers.reasons.setDefault}
+            icon={Star}
+            onSelect={actions.onSetDefault}
+          >
+            {BLOCK_STYLE_WORDS.setDefault}
+          </OfferedItem>
           <DropdownMenuSeparator />
-          {offers.rename || offers.reasons.rename !== undefined ? (
-            <DesignMenuItem
-              icon={Pencil}
-              reason={offers.reasons.rename}
-              onSelect={handOff(actions.onRename)}
-            >
-              {BLOCK_STYLE_WORDS.rename}
-            </DesignMenuItem>
-          ) : null}
-          {offers.duplicate ? (
-            <DesignMenuItem icon={Copy} onSelect={handOff(actions.onDuplicate)}>
-              {BLOCK_STYLE_WORDS.duplicate}
-            </DesignMenuItem>
-          ) : null}
-          {offers.hide === undefined ? null : (
-            <DesignMenuItem
-              icon={offers.hide === "hide" ? EyeOff : Eye}
-              onSelect={() => actions.onHidden(offers.hide === "hide")}
-            >
-              {offers.hide === "hide"
-                ? BLOCK_STYLE_WORDS.hide
-                : BLOCK_STYLE_WORDS.show}
-            </DesignMenuItem>
-          )}
+          <OfferedItem
+            offered={offers.rename}
+            reason={offers.reasons.rename}
+            icon={Pencil}
+            onSelect={handOff(actions.onRename)}
+          >
+            {BLOCK_STYLE_WORDS.rename}
+          </OfferedItem>
+          <OfferedItem
+            offered={offers.duplicate}
+            icon={Copy}
+            onSelect={handOff(actions.onDuplicate)}
+          >
+            {BLOCK_STYLE_WORDS.duplicate}
+          </OfferedItem>
+          <HideItem hide={offers.hide} onHidden={actions.onHidden} />
           {offers.remove || offers.reasons.remove !== undefined ? (
-            <>
-              <DropdownMenuSeparator />
-              <DesignMenuItem
-                icon={Trash2}
-                danger={offers.remove}
-                reason={offers.reasons.remove}
-                onSelect={actions.onRemove}
-              >
-                {BLOCK_STYLE_WORDS.remove}
-              </DesignMenuItem>
-            </>
+            <DropdownMenuSeparator />
           ) : null}
+          <OfferedItem
+            offered={offers.remove}
+            reason={offers.reasons.remove}
+            icon={Trash2}
+            danger={offers.remove}
+            onSelect={actions.onRemove}
+          >
+            {BLOCK_STYLE_WORDS.remove}
+          </OfferedItem>
         </>
       )}
     </RowMenuFrame>
@@ -228,8 +220,44 @@ export function BlockStyleMenu({
 }
 
 /**
+ * One action of a block style's menu: drawn where the style offers it,
+ * grayed with its reason where it says why it does not, else left out.
+ */
+function OfferedItem({
+  offered,
+  reason,
+  ...item
+}: Omit<React.ComponentProps<typeof DesignMenuItem>, "reason"> & {
+  offered: boolean;
+  reason?: string | undefined;
+}): React.JSX.Element | null {
+  if (offered) return <DesignMenuItem {...item} />;
+  if (reason === undefined) return null;
+  return <DesignMenuItem {...item} danger={false} reason={reason} />;
+}
+
+/** Hide or Show, for a built-in style; nothing for any other. */
+function HideItem({
+  hide,
+  onHidden,
+}: {
+  hide: BlockStyleOffers["hide"];
+  onHidden: BlockStyleMenuActions["onHidden"];
+}): React.JSX.Element | null {
+  if (hide === undefined) return null;
+  return (
+    <DesignMenuItem
+      icon={hide === "hide" ? EyeOff : Eye}
+      onSelect={() => onHidden(hide === "hide")}
+    >
+      {hide === "hide" ? BLOCK_STYLE_WORDS.hide : BLOCK_STYLE_WORDS.show}
+    </DesignMenuItem>
+  );
+}
+
+/**
  * A row's ⋯ button and its menu, whose items the caller draws: shared by
- * the Block styles and the Text styles rows. The menu key and Shift+F10 on
+ * the variables', the Block styles' and the Text styles' rows. The menu key and Shift+F10 on
  * a row open it too, through `open`, and closing it then hands focus back
  * to the row (`returnTo`) rather than the ⋯. An item that hands focus
  * elsewhere runs through `handOff`, so closing the menu takes focus nowhere.
