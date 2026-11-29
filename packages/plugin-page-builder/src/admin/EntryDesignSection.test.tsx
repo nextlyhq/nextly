@@ -97,6 +97,7 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
 const { EntryDesignSection, entryDesignStateOf } = await import(
   "./EntryDesignSection"
 );
+const { TemplateIntro } = await import("./TemplateIntro");
 
 /** A read's answer for Posts, with the template and own designs given. */
 function answer(
@@ -109,6 +110,7 @@ function answer(
     mayGiveDesign?: boolean;
     servedBySite?: EntryDesignsResponse["meta"]["servedBySite"];
     address?: string | null;
+    hasPages?: boolean;
   } = {}
 ): EntryDesignsResponse {
   const { items = [], template: given, ...rest } = overrides;
@@ -141,6 +143,13 @@ function answer(
       collection: "posts",
       // What the test states, over the route's answers above.
       ...rest,
+      // As the route derives it: an address (Posts' is declared in code),
+      // the site's own route, or a template give the collection pages.
+      hasPages:
+        rest.hasPages ??
+        ((rest.address === undefined ? "/blog" : rest.address) !== null ||
+          (rest.servedBySite ?? null) !== null ||
+          template !== null),
     },
   };
 }
@@ -411,24 +420,35 @@ describe("the entry's Design section", () => {
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
   });
 
-  it("offers to create the template where there is none, and opens it", async () => {
+  it("explains collection templates where there is none, with the picture at the collection's address, and makes one", async () => {
     read = { data: answer({ template: null }), error: null };
     writeAnswer = () =>
       Promise.resolve({
         message: "",
         item: { template: { id: "t7", title: "Post template" } },
       });
-    section();
-    expect(screen.getByText("Design: none yet")).toBeTruthy();
+    const { container } = section();
+    expect(
+      screen.getByRole("heading", { name: "Design: none yet" })
+    ).toBeTruthy();
     expect(
       screen.getByText(
-        "Posts have no collection template yet, so this post isn't shown as a page on the site."
+        "Each post can have its own page on your site, all with one shared design. Design it once, and every post follows."
       )
     ).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Create a collection template for posts",
+    expect(screen.queryByText(/isn't shown as a page on the site/)).toBeNull();
+    // Post form → shared design → the page at the declared address.
+    expect(
+      container.querySelector("[data-template-intro-picture]")?.textContent
+    ).toBe("Post formShared design/blog/hello/blog/hello");
+    // Read aloud as one image, with the page's address.
+    expect(
+      screen.getByRole("img", {
+        name: "Post form, then one shared design, then the post's page at /blog/hello",
       })
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Design how each post looks" })
     );
     await waitFor(() =>
       expect(navigated).toEqual(["/admin/collections/templates/t7/builder"])
@@ -438,10 +458,47 @@ describe("the entry's Design section", () => {
     ]);
   });
 
-  it("says the site's own page shows the entry, at its address, rather than that it is off the site", () => {
+  it("draws the picture without an address where none is known", () => {
+    render(<TemplateIntro singular="Post" address={null} place="card" />);
+    expect(
+      screen.getByRole("img", {
+        name: "Post form, then one shared design, then the post's page at /…/hello",
+      })
+    ).toBeTruthy();
+  });
+
+  it("explains, without the offer, to an author who may not create a template", () => {
+    read = {
+      data: answer({ template: null, mayCreateTemplate: false }),
+      error: null,
+    };
+    section();
+    expect(screen.getByText(/Each post can have its own page/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Design how each post looks" })
+    ).toBeNull();
+  });
+
+  it("draws no card on a collection with no pages, such as Categories", () => {
     read = {
       data: answer({
         template: null,
+        address: null,
+        hasPages: false,
+      }),
+      error: null,
+    };
+    const { container } = section();
+    expect(container.textContent).toBe("");
+  });
+
+  it("keeps the site's own page card on a collection with only a public address in code, at the entry's address", () => {
+    // No template address in code and no template: the site's own route
+    // is what gives the collection pages.
+    read = {
+      data: answer({
+        template: null,
+        address: null,
         servedBySite: { address: "/blog/field-notes" },
       }),
       error: null,
@@ -460,9 +517,7 @@ describe("the entry's Design section", () => {
     expect(link.getAttribute("href")).toBe("/blog/field-notes");
     // The template stays on offer, as the way to design posts here instead.
     expect(
-      screen.getByRole("button", {
-        name: "Create a collection template for posts",
-      })
+      screen.getByRole("button", { name: "Design how each post looks" })
     ).toBeTruthy();
   });
 
@@ -800,6 +855,22 @@ describe("entryDesignStateOf", () => {
         "p1"
       )
     ).toEqual({ kind: "served-by-site", address: "/stories/a" });
+  });
+
+  it("reads a collection with no pages as drawing nothing, unless an entry has its own design", () => {
+    const categories = answer({
+      template: null,
+      address: null,
+      hasPages: false,
+    });
+    expect(entryDesignStateOf(categories, "p1").kind).toBe("not-drawn");
+    expect(
+      entryDesignStateOf({ ...categories, items: [design("draft")] }, "p1").kind
+    ).toBe("own");
+    // Posts, whose address is declared in code, has pages.
+    expect(entryDesignStateOf(answer({ template: null }), "p1").kind).toBe(
+      "no-published-template"
+    );
   });
 
   it("reads another entry's own design as no own design of this one", () => {

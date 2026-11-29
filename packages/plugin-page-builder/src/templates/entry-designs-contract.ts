@@ -122,6 +122,15 @@ export interface EntryDesignsMeta extends PaginationMeta {
    * @experimental Settles when collection templates ship.
    */
   readonly address: string | null;
+  /**
+   * Whether the collection has pages (`collectionHasPages`): an address
+   * declared in code, the page builder's or the site's own, or a template
+   * already. Only then is the entry's Design card drawn. False where the
+   * templates were withheld, as the template itself is.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly hasPages: boolean;
   /** The one entry the read was asked about, or null for the collection's list. */
   readonly entry: string | null;
   /** The templates collection's slug as the site resolved it. */
