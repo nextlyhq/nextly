@@ -11,9 +11,9 @@
  *
  * A block inside the selection is measured against the toolbar too. One that
  * sticks out past the selection's box (a negative margin, a positioned
- * layout) can lie under a toolbar drawn above or beside the selection, and a
- * press there is meant for it; one clear of the toolbar is where a pointer
- * heading for the buttons comes from.
+ * layout) can lie under a toolbar drawn above the selection, and a press
+ * there is meant for it; one clear of the toolbar is where a pointer heading
+ * for the buttons comes from.
  *
  * @module canvas/toolbar-beneath
  */
@@ -223,8 +223,13 @@ function liesUnderBar(
  * can.
  *
  * Only asked of a block inside the selection, never the selection itself, and
- * only while the bar is drawn outside the selection's own corner: a bar drawn
- * inside sits over the selection's own content and stays where it is.
+ * only while the bar is drawn above the selection. A bar drawn inside its
+ * corner, or pinned to the screen's top over a tall selection scrolled past
+ * its own, sits over the selection's own content: every block at the top of
+ * the selection lies under it without sticking out of anything, and letting
+ * the pointer through there would leave the bar out of reach from inside the
+ * selection. A child moving on its own while it stays hovered (a transition
+ * still running) is measured again only when the bar is next placed.
  * Measured after the bar is placed, and again whenever it is placed anew, which
  * it is after every edit, scroll or zoom.
  */
@@ -238,7 +243,7 @@ export function useHoveredAgainstBar(
   const asked =
     hovered !== null &&
     placement !== null &&
-    placement.side !== "inside" &&
+    placement.side === "above" &&
     !selectedIds.includes(hovered) &&
     withinSelection(document, hovered, selectedIds)
       ? hovered

@@ -1721,8 +1721,8 @@ describe("BlockToolbar", () => {
           },
         } as BlockNode,
       ]);
-    /** The boxes the page draws, with the badge's top and height as given. */
-    function heroBoxes(badge: { y: number; height: number }) {
+    /** The boxes the page draws, with the badge's place and height as given. */
+    function heroBoxes(badge: { x?: number; y: number; height: number }) {
       return vi
         .spyOn(Element.prototype, "getBoundingClientRect")
         .mockImplementation(function (this: Element) {
@@ -1732,8 +1732,10 @@ describe("BlockToolbar", () => {
           if (this.matches(".nx-canvas")) return box(0, 1000, 3000);
           if (this.matches('[data-nx-node="intro"]')) return box(0, 1000, 100);
           if (this.matches('[data-nx-node="hero"]')) return box(100, 1000, 300);
-          if (this.matches('[data-nx-node="badge"]'))
-            return box(badge.y, 1000, badge.height);
+          if (this.matches('[data-nx-node="badge"]')) {
+            const x = badge.x ?? 0;
+            return new DOMRect(x, badge.y, 1000 - x, badge.height);
+          }
           if (this.matches('[data-nx-node="title"]')) return box(160, 1000, 60);
           if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
           // The page's own wrappers as large as the page, so the overflow
@@ -1793,11 +1795,57 @@ describe("BlockToolbar", () => {
       expect(bar.hasAttribute("data-lets-through")).toBe(false);
     });
 
+    it("keeps them pressable over one that sticks out beside the bar, clear of it", () => {
+      // Pulled up past the Section as far as the first case, but at its right,
+      // clear of the 200px bar.
+      heroBoxes({ x: 600, y: 70, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one that only meets the strip's edge, by less than a pixel", () => {
+      // The sums that place a bar leave slivers like this one at the strip's
+      // foot: 0.3px is touching, not lying under the bar.
+      heroBoxes({ y: 99.7, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
     it("keeps them pressable over one whose part under the bar the selection clips away", () => {
       // The Section clips what sticks out of it, so none of the badge shows
       // under the bar: the page there is the block before the Section.
       heroBoxes({ y: 70, height: 20 });
       const bar = barOverHero("badge", true);
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over a block at the top of a tall selection its bar is pinned over", () => {
+      // A 2000px Section scrolled 700px past its top: the bar is pinned to the
+      // screen's top, over the Section's own content, and so over the badge
+      // that heads it, which sticks out of nothing.
+      let scrolled = 0;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        function (this: Element) {
+          const box = (y: number, width: number, height: number) =>
+            new DOMRect(0, y, width, height);
+          if (this.matches("[data-scroller]")) return box(0, 1000, 900);
+          if (this.matches(".nx-canvas")) return box(-scrolled, 1000, 3000);
+          if (this.matches('[data-nx-node="hero"]'))
+            return box(100 - scrolled, 1000, 2000);
+          if (this.matches('[data-nx-node="badge"]'))
+            return box(700 - scrolled, 1000, 60);
+          if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
+          return box(-scrolled, 1000, 3000);
+        }
+      );
+      const bar = barOverHero("badge");
+      scrolled = 700;
+      const scroller = document.querySelector("[data-scroller]");
+      if (scroller === null) throw new Error("no scroller");
+      fireEvent.scroll(scroller);
+      expect(bar.getAttribute("data-side")).toBe("pinned");
       expect(bar.hasAttribute("data-faded")).toBe(true);
       expect(bar.hasAttribute("data-lets-through")).toBe(false);
     });

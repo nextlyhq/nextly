@@ -186,9 +186,9 @@ function typingMark(aside: boolean): { "data-typing"?: "" } {
  * Over any other block, above, beside or below the selection, it also lets
  * the pointer through its buttons: that block may sit under the bar, and a
  * press there selects it rather than pressing a button the author cannot
- * see. So does a block inside the selection that lies under the bar
- * (`covered`), as one sticking out past the selection's box can. One rule for
- * every side the bar is drawn on.
+ * see. So does a block inside the selection that lies under a bar drawn
+ * above it (`covered`), as one sticking out past the selection's box can. One
+ * rule for every side the bar is drawn on.
  */
 function fadedAside(
   hovered: string | null,
