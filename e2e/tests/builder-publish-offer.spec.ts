@@ -333,7 +333,9 @@ test("asks about a Layout chosen on the form while the question was out", async 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await asked;
   await picker.click();
-  await page.getByRole("option", { name: new RegExp(`^Late ${s}`) }).click();
+  await page
+    .getByRole("option", { name: new RegExp(`^Header & footer: Late ${s}`) })
+    .click();
   release();
 
   await expect(offer(page)).toContainText(
@@ -377,7 +379,7 @@ test("makes a set the site default from the Header & footer list, asking first a
       .getByRole("button", { name: "Publish it, then make default" })
       .click();
     await expect(
-      page.getByText(`Site ${s} is now the site default header & footer.`)
+      page.getByText(`Header & footer: Site ${s} is now the site default.`)
     ).toBeVisible({ timeout: 15_000 });
     expect(await statusOf(api, "components", header)).toBe("published");
     const after = (await (

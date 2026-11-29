@@ -153,7 +153,9 @@ test.describe("a component's exposed fields", () => {
       ["Call to action", "Link"],
     ] as const) {
       const item = list.getByRole("listitem").filter({
-        has: page.getByRole("textbox", { name: `Name of the property ${name}` }),
+        has: page.getByRole("textbox", {
+          name: `Name of the property ${name}`,
+        }),
       });
       await expect(item).toHaveCount(1);
       // The type is the row's icon, named for a screen reader.
@@ -212,7 +214,7 @@ test.describe("a component's exposed fields", () => {
     await dialog.getByRole("button", { name: "Remove property" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(list.getByRole("listitem")).toHaveCount(0);
-    await expect(list).toContainText("No fields yet");
+    await expect(list).toContainText("No properties yet");
   });
 
   test("never gives a new field the id of one a published removal retired", async ({

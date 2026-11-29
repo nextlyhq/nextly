@@ -90,14 +90,29 @@ test("a refused save puts the server's reason on its field and keeps the edit", 
   await expect(main.getByRole("combobox", { name: "Area" })).toHaveCount(0);
 
   // The edit the server will refuse: the header names a component that is
-  // deleted before the save reaches it.
+  // gone by the time the save reaches the server. A component is deleted
+  // only through Delete component, so the save names an id that never
+  // existed in its place, as a component deleted meanwhile would read.
   await header.click();
   await page.getByRole("option", { name: new RegExp(goneTitle) }).click();
   await expect(header).toContainText(goneTitle);
-  const deleted = await api.delete(
-    `${API}/collections/components/entries/${goneId}`
+  const missing = `missing-${RUN}`;
+  await page.route(
+    `**/collections/layouts/entries/${layoutId}**`,
+    async route => {
+      try {
+        const request = route.request();
+        const body = request.postData();
+        if (request.method() !== "PATCH" || body === null) {
+          await route.continue();
+          return;
+        }
+        await route.continue({ postData: body.split(goneId).join(missing) });
+      } catch {
+        // The page went away with the request held: nothing is left to answer.
+      }
+    }
   );
-  expect(deleted.ok(), await deleted.text()).toBe(true);
 
   const answer = page.waitForResponse(
     response =>
