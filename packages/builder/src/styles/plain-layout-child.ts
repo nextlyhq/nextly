@@ -593,7 +593,7 @@ function fitKept(
 
 /**
  * Whether a device's own values place the block: an auto margin, a
- * self-alignment, or a margin of 0 on a side where an auto would be in force
+ * self-alignment, or a margin of 0 (in any unit) on a side where an auto would be in force
  * without it (a wider device's, or a shared style's beneath), read as
  * `settled` reads what survives a clear. That 0 is what the parent's choice
  * writes there to undo the auto, and nothing stored tells it from a 0 typed
@@ -606,11 +606,16 @@ function ownPlace(tiers: LayoutTiers, device: string): boolean {
     INLINE_MARGINS.some(
       side =>
         own[side] === "auto" ||
-        (own[side] === RESET[side] && surviving(tiers, device)[side] === "auto")
+        (zeroLength(own[side]) && surviving(tiers, device)[side] === "auto")
     ) ||
     own.alignSelf !== undefined ||
     own.justifySelf !== undefined
   );
+}
+
+/** A zero length in any unit, as Spacing may store one: `0`, `0px`, `0.0rem`. */
+function zeroLength(value: string | undefined): boolean {
+  return value !== undefined && /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/i.test(value);
 }
 
 /**
@@ -836,8 +841,10 @@ function placedSize(
   items: string | undefined,
   placed: boolean
 ): ChildSize {
+  // Fit, as Fit's own width reads, unless its self-alignment is one Align has
+  // no word for: that stays Custom, whatever the width.
   if (placed && automatic(size) && marginSide(values) !== undefined) {
-    return { choice: "fit" };
+    return fitContentSize(ownSelf, placed);
   }
   return crossSize(size, ownSelf, items, placed);
 }

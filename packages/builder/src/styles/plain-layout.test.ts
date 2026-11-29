@@ -1338,6 +1338,15 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(readChildPlace(block.tiers(), "md", "flow")).toBe("right");
   });
 
+  it("counts a 0 with a unit as the same 0 undoing a wider auto", () => {
+    // Spacing may store a zero as 0px: it undoes the wider auto just the same.
+    const block = placed("flow", "fit", "left");
+    block.own.sm = { marginInlineEnd: "0px" };
+    block.apply(planChildPlace(block.tiers(), "base", "flow", "right"));
+    expect(readChildPlace(block.tiers(), "base", "flow")).toBe("right");
+    expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("parent");
+  });
+
   it("lets a wider device's flow place through a smaller one's Spacing that undoes no auto", () => {
     // A Spacing margin other than 0 over the wider auto is spacing, not a
     // place: Desktop's next Align still reaches Mobile.
@@ -1406,6 +1415,23 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
       expect(
         readChildSize(new Block().tiers(), "base", parent, "width", items)
       ).toEqual({ choice: "fill" });
+    }
+  });
+
+  it("keeps a self-alignment Align has no word for Custom beside an auto margin, whatever the width", () => {
+    // A baseline reads Custom with a width of its own, and with Fit's own
+    // width; an automatic width beside an auto margin reads the same.
+    for (const width of [undefined, "fit-content", "200px"]) {
+      const block = new Block({
+        marginInlineStart: "auto",
+        alignSelf: "baseline",
+        ...(width === undefined ? {} : { width }),
+      });
+      expect(
+        readChildSize(block.tiers(), "base", "column", "width", {
+          alignItems: "stretch",
+        })
+      ).toEqual({ choice: "custom" });
     }
   });
 
