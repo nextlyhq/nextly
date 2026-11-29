@@ -14,13 +14,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, text, type SanitizedNextlyConfig } from "nextly";
-import { createNextlyProxy } from "nextly/runtime";
+import { defineCollection, text } from "nextly";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
 import { seoPlugin } from "../../plugin";
 import { SEO_SETTINGS_SLUG } from "../../settings/contract";
+
+import { servedSite } from "./served-site";
 
 const SITE = "https://acme.example";
 
@@ -84,10 +85,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 }
 
 /** The site's Proxy, as an app wires it. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
-});
+const proxy = servedSite();
 
 async function ask(address: string) {
   const response = await proxy(new Request(address));

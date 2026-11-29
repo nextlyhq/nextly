@@ -1,12 +1,14 @@
 /**
- * The Proxy handler for plain-text copies while the address record is not
- * ready: a copy's own address is asked to come back once the wait for the
- * record runs out, rather than passed to a site that serves no page there,
- * and a catch-up that failed is tried again, so a site whose only reader is
- * a copy's does not stay without copies until something else asks.
+ * The Proxy handler for plain-text copies, and the route it sends a copy's
+ * own address to. The handler reads nothing for a `.md` address: it rewrites
+ * it to the copy route, which runs beside the site's database. The route
+ * waits for the address record, asking the reader to come back once the
+ * wait runs out rather than answering not found, and tries a failed
+ * catch-up again; where it serves no copy, the page at the address answers,
+ * as the Proxy once passed such a request on to it.
  */
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const record = vi.hoisted(() => ({ ready: false, waited: 0, holdersRead: 0 }));
 
@@ -21,7 +23,7 @@ vi.mock("../../address-record/catch-up", () => ({
 }));
 
 // The record holds no page at any address here: each read of it is the
-// handler's question whether the site serves a copy's address itself.
+// question whether the site serves a copy's address itself.
 vi.mock("../../address-record/participant", () => ({
   addressHolders: async () => {
     record.holdersRead += 1;
@@ -35,38 +37,70 @@ vi.mock("../../address-record/participant", () => ({
   ) => run(),
 }));
 
-import { plainCopyProxyHandler, prefersMarkdown } from "../ai-outputs";
+import {
+  plainCopyProxyHandler,
+  plainCopyResponse,
+  prefersMarkdown,
+} from "../ai-outputs";
+import { RENDERING_HEADER } from "../rendered-fetch";
+
+const SITE = "https://acme.example";
 
 beforeEach(() => {
   record.waited = 0;
   record.holdersRead = 0;
 });
 
-describe("a copy asked for before the address record is ready", () => {
-  it("asks the reader to come back, never kept, and tries a failed catch-up again", async () => {
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** The copy route asked, as the Proxy's rewrite reaches it, for `path`. */
+const routeRequest = (
+  path: string | null,
+  init: RequestInit = {},
+  at = SITE
+): Request => {
+  const query = path === null ? "" : `?${new URLSearchParams({ path })}`;
+  return new Request(`${at}/admin/api/plain-copy-files${query}`, init);
+};
+
+describe("a request at a copy's own address, in the Proxy", () => {
+  it("is sent to the copy route, the address carried, reading nothing", async () => {
     const readRules = vi.fn(async () => ({
       patterns: {},
       plainTextCopies: true,
     }));
     const handler = plainCopyProxyHandler({ readRules });
-    const answer = await handler.handle(
-      new Request("https://acme.example/blog/hello.md"),
-      {} as PluginContext
-    );
-    // Not passed to the site, which serves no page there and would answer
-    // not found: the sitemap's answer while the record catches up.
-    expect(answer?.response?.status).toBe(503);
-    expect(answer?.response?.headers.get("retry-after")).toBe("120");
-    expect(answer?.response?.headers.get("cache-control")).toBe("no-store");
-    // The wait, which runs a failed catch-up again, was asked once.
-    expect(record.waited).toBe(1);
-    // Read while the record is not ready: whether copies are served, and
-    // whether a page of the site holds the address.
-    expect(readRules).toHaveBeenCalledTimes(1);
-    expect(record.holdersRead).toBe(1);
+    const asked = new Request(`${SITE}/blog/hello.md`);
+    const rewrite = {
+      rewrite: "/admin/api/plain-copy-files?path=%2Fblog%2Fhello.md",
+    };
+
+    // Before Nextly has started, from the request alone.
+    expect(handler.answerBeforeStart?.(asked)).toEqual(rewrite);
+    // Once it has, the same.
+    expect(await handler.handle(asked, {} as PluginContext)).toEqual(rewrite);
+    // Neither the settings, the record, nor the wait for it were read.
+    expect(readRules).not.toHaveBeenCalled();
+    expect(record.holdersRead).toBe(0);
+    expect(record.waited).toBe(0);
   });
 
-  it("passes to the site a page the site serves at a copy's address", async () => {
+  it("carries the query the address was asked with", () => {
+    const handler = plainCopyProxyHandler({
+      readRules: async () => ({ patterns: {} }),
+    });
+    expect(
+      handler.answerBeforeStart?.(
+        new Request(`${SITE}/docs/start.md?v=2`, { method: "HEAD" })
+      )
+    ).toEqual({
+      rewrite: "/admin/api/plain-copy-files?path=%2Fdocs%2Fstart.md%3Fv%3D2",
+    });
+  });
+
+  it("passes to the site a page the site's code builds at a copy's address", async () => {
     // A page built in code at `/guide.md`: the site's, whatever the record says.
     const handler = plainCopyProxyHandler({
       readRules: async () => ({ patterns: {}, plainTextCopies: true }),
@@ -74,62 +108,45 @@ describe("a copy asked for before the address record is ready", () => {
         { path: "/guide.md", source: "built", route: "app/guide.md/page.tsx" },
       ],
     });
-    const answer = await handler.handle(
-      new Request("https://acme.example/guide.md"),
-      {} as PluginContext
-    );
-    expect(answer).toBeUndefined();
-    // Before anything has started too: the Proxy never holds it for the start.
-    expect(handler.claims?.(new Request("https://acme.example/guide.md"))).toBe(
-      false
-    );
-    expect(handler.claims?.(new Request("https://acme.example/hello.md"))).toBe(
-      true
-    );
-    // Not held for the record either: nothing is read before it passes.
+    const asked = new Request(`${SITE}/guide.md`);
+    expect(await handler.handle(asked, {} as PluginContext)).toBeUndefined();
+    // Before anything has started too.
+    expect(handler.answerBeforeStart?.(asked)).toBeUndefined();
     expect(record.holdersRead).toBe(0);
   });
 
-  it("passes to the site where copies are switched off", async () => {
-    const handler = plainCopyProxyHandler({
-      readRules: async () => ({ patterns: {} }),
-    });
-    const answer = await handler.handle(
-      new Request("https://acme.example/notes/readme.md"),
-      {} as PluginContext
-    );
-    expect(answer).toBeUndefined();
-  });
-
-  it("passes a page's own address asked for by Accept to the page, reading nothing", async () => {
+  it("passes a page's own address asked for by Accept to the page while the record is not ready, reading nothing", async () => {
     const readRules = vi.fn(async () => ({
       patterns: {},
       plainTextCopies: true,
     }));
     const handler = plainCopyProxyHandler({ readRules });
-    const answer = await handler.handle(
-      new Request("https://acme.example/blog/hello", {
-        headers: { accept: "text/markdown" },
-      }),
-      {} as PluginContext
-    );
-    expect(answer).toBeUndefined();
+    const asked = new Request(`${SITE}/blog/hello`, {
+      headers: { accept: "text/markdown" },
+    });
+    expect(await handler.handle(asked, {} as PluginContext)).toBeUndefined();
+    // Never rewritten, before the start or after: the page's to answer.
+    expect(handler.answerBeforeStart?.(asked)).toBeUndefined();
     expect(readRules).not.toHaveBeenCalled();
   });
+});
 
-  it("leaves an address that is not a copy's alone", async () => {
+describe("an address that is not a copy's, in the Proxy", () => {
+  it("is left alone, nothing waited for", async () => {
     const handler = plainCopyProxyHandler({
       readRules: async () => ({ patterns: {} }),
     });
-    await handler.handle(
-      new Request("https://acme.example/blog/hello"),
-      {} as PluginContext
-    );
+    expect(
+      await handler.handle(
+        new Request(`${SITE}/blog/hello`),
+        {} as PluginContext
+      )
+    ).toBeUndefined();
     expect(record.waited).toBe(0);
   });
 });
 
-describe("which requests the handler claims before the site has started", () => {
+describe("which requests are sent to the copy route", () => {
   const handler = plainCopyProxyHandler({
     readRules: async () => ({ patterns: {} }),
   });
@@ -149,16 +166,151 @@ describe("which requests the handler claims before the site has started", () => 
     [
       "the page a copy is made from",
       "/blog/hello.md",
-      { "x-nextly-plain-copy": "1" },
+      { [RENDERING_HEADER]: "1" },
       "GET",
       false,
     ],
-  ])("%s: %s", (_, path, headers, method, claimed) => {
-    expect(
-      handler.claims?.(
-        new Request(`https://acme.example${path}`, { method, headers })
-      )
-    ).toBe(claimed);
+  ])("%s: %s", (_, path, headers, method, rewritten) => {
+    const answer = handler.answerBeforeStart?.(
+      new Request(`${SITE}${path}`, { method, headers })
+    );
+    expect(answer?.rewrite !== undefined).toBe(rewritten);
+    // Nothing is held for the start: the rewrite needs none.
+    expect(handler.claims).toBeUndefined();
+  });
+});
+
+describe("the copy route", () => {
+  /** Rules with copies on, at the site's own address. */
+  const copiesOn = async () => ({
+    patterns: {},
+    plainTextCopies: true,
+    productionAddresses: [SITE],
+  });
+
+  it("asks the reader to come back while the record catches up, never kept, and tries a failed catch-up again", async () => {
+    const readRules = vi.fn(copiesOn);
+    const answer = await plainCopyResponse(
+      routeRequest("/blog/hello.md"),
+      {} as PluginContext,
+      { readRules }
+    );
+    // Not the not-found page a reader may keep: the sitemap's answer while
+    // the record catches up.
+    expect(answer.status).toBe(503);
+    expect(answer.headers.get("retry-after")).toBe("120");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    // The wait, which runs a failed catch-up again, was asked once.
+    expect(record.waited).toBe(1);
+    // Read while the record is not ready: whether copies are served, and
+    // whether a page of the site holds the address.
+    expect(readRules).toHaveBeenCalledTimes(1);
+    expect(record.holdersRead).toBe(1);
+  });
+
+  it.each([
+    ["no address", null],
+    ["an address that is not a copy's", "/blog/hello"],
+    ["no path", "blog/hello.md"],
+    ["another host, by two slashes", "//other.example/x.md"],
+    ["another host, by a backslash", "/\\other.example/x.md"],
+    ["another origin, whole", "https://other.example/x.md"],
+  ])("answers not found for %s, fetching nothing", async (_, path) => {
+    const fetched = vi.spyOn(globalThis, "fetch");
+    const answer = await plainCopyResponse(
+      routeRequest(path),
+      {} as PluginContext,
+      { readRules: copiesOn }
+    );
+    expect(answer.status).toBe(404);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("answers with the page at the address where copies are off, as the site serves it", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("# The site's own notes", {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown",
+          "cache-control": "public, max-age=60",
+          "content-encoding": "gzip",
+          "set-cookie": "seen=1; Path=/",
+        },
+      })
+    );
+    const answer = await plainCopyResponse(
+      routeRequest("/notes/readme.md?v=2", {
+        headers: {
+          accept: "text/markdown",
+          cookie: "consent=granted",
+          authorization: "Bearer visitor",
+        },
+      }),
+      {} as PluginContext,
+      { readRules: async () => ({ patterns: {}, productionAddresses: [SITE] }) }
+    );
+
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toBe("# The site's own notes");
+    expect(answer.headers.get("content-type")).toBe("text/markdown");
+    expect(answer.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(answer.headers.getSetCookie()).toEqual(["seen=1; Path=/"]);
+    // How it travelled to the route is not passed on.
+    expect(answer.headers.has("content-encoding")).toBe(false);
+    // Asked at the site's own address, as a copy's page is, with the
+    // visitor's own reading headers and nothing more.
+    expect(fetched).toHaveBeenCalledTimes(1);
+    const [address, init] = fetched.mock.calls[0] ?? [];
+    expect(String(address)).toBe(`${SITE}/notes/readme.md?v=2`);
+    const sent = new Headers(init?.headers);
+    expect(sent.get(RENDERING_HEADER)).toBe("1");
+    expect(sent.get("accept")).toBe("text/markdown");
+    expect(sent.get("cookie")).toBe("consent=granted");
+    expect(sent.has("authorization")).toBe(false);
+    expect(init?.redirect).toBe("manual");
+    // Copies off: nothing of the record was read or waited for.
+    expect(record.waited).toBe(0);
+  });
+
+  it("answers HEAD with the page's status and headers alone", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, {
+        status: 404,
+        headers: { "content-type": "text/html" },
+      })
+    );
+    const answer = await plainCopyResponse(
+      routeRequest("/notes/missing.md", { method: "HEAD" }),
+      {} as PluginContext,
+      { readRules: async () => ({ patterns: {}, productionAddresses: [SITE] }) }
+    );
+    expect(answer.status).toBe(404);
+    expect(answer.headers.get("content-type")).toBe("text/html");
+    expect(answer.body).toBeNull();
+    const init = vi.mocked(globalThis.fetch).mock.calls[0]?.[1];
+    expect(init?.method).toBe("HEAD");
+  });
+
+  it("never fetches a host a request names: not found where the site names no address of its own", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch");
+    const answer = await plainCopyResponse(
+      routeRequest("/notes/readme.md", {}, "https://anyone.example"),
+      {} as PluginContext,
+      { readRules: async () => ({ patterns: {} }) }
+    );
+    expect(answer.status).toBe(404);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("asks the reader to come back where the page cannot be reached", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("refused"));
+    const answer = await plainCopyResponse(
+      routeRequest("/notes/readme.md"),
+      {} as PluginContext,
+      { readRules: async () => ({ patterns: {}, productionAddresses: [SITE] }) }
+    );
+    expect(answer.status).toBe(503);
+    expect(answer.headers.get("cache-control")).toBe("no-store");
   });
 });
 

@@ -833,8 +833,11 @@ describe.each(getConfiguredTestDialects())(
         expect(robots.body).toContain(
           "Sitemap: https://acme.example/sitemap.xml"
         );
-        // A fixed list of addresses, not whatever a request says.
-        expect(robots.cacheControl).toBeNull();
+        // A fixed list of addresses, not whatever a request says, so a
+        // cache in front of the site may keep it.
+        expect(robots.cacheControl).toBe(
+          "public, max-age=0, s-maxage=300, stale-while-revalidate=3600"
+        );
         expect((await rootFile("sitemap.xml")).body).toContain(
           "<loc>https://acme.example/blog/hello</loc>"
         );
@@ -843,6 +846,37 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         delete process.env.NEXTLY_PRODUCTION_ADDRESSES;
       }
+    });
+
+    it("lets a cache in front of the site keep each root file naming the site by its own address", async () => {
+      const { t } = await boot(dialect);
+      await create(t, "posts", {
+        title: "Hello",
+        slug: "hello",
+        status: "published",
+      });
+      await saveSettingsToKeep(t, { llmsFullTxt: true });
+      // Five minutes in a shared cache, an hour more while it is fetched
+      // afresh, and never kept by a browser: crawlers are answered from the
+      // cache rather than each rebuilding the file.
+      const cached =
+        "public, max-age=0, s-maxage=300, stale-while-revalidate=3600";
+      for (const file of [
+        "sitemap.xml",
+        "robots.txt",
+        "llms.txt",
+        "llms-full.txt",
+      ]) {
+        const answer = await rootFile(file);
+        expect([file, answer.status]).toEqual([file, 200]);
+        expect([file, answer.cacheControl]).toEqual([file, cached]);
+      }
+      // A file the settings do not serve is not found, and says nothing of
+      // caching.
+      await saveSettingsToKeep(t, { llmsTxt: false });
+      const off = await rootFile("llms.txt");
+      expect(off.status).toBe(404);
+      expect(off.cacheControl).toBeNull();
     });
 
     it("takes the site's address from the request where none is configured, and lets nothing cache it", async () => {

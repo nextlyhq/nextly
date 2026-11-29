@@ -491,8 +491,12 @@ in the types it covers, bypassing per-collection read access. Declaring a public
 states that a type's pages are public. To keep a type's pages out, hide the type
 (`hiddenTypes`), or list only some collections with `sitemap: { collections: [...] }`.
 
-It is built from the database on every request. Set `baseUrl` so the answer can be cached,
-and cache `/sitemap.xml` in front of the site on a large one.
+It is built from the database when asked. Set `baseUrl` so the answer can be cached: naming
+the site by its own address, the sitemap, robots.txt, llms.txt and llms-full.txt are each
+answered with `Cache-Control: public, max-age=0, s-maxage=300, stale-while-revalidate=3600`,
+so a CDN in front of the site (Vercel's, for one) keeps each for five minutes and serves it
+for an hour more while it fetches a fresh one, and crawlers don't each rebuild the file. A
+browser asks again every time. An answer while the record catches up keeps its own headers.
 
 </Callout>
 
@@ -921,7 +925,11 @@ linked as the home page itself. A copy's words are escaped
 where Markdown would read them as markup, so it says what the page shows.
 
 A copy at its `.md` address is served as `text/markdown; charset=utf-8`, cacheable for five
-minutes (`Cache-Control: public, max-age=300`), with `X-Robots-Tag: noindex` and a `Link`
+minutes and five more while a fresh one is fetched
+(`Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=300`), so a page
+changed or taken down loses its old copy within ten. Without `baseUrl` or a production
+address, a copy names the page at the host the request reached, which its sender chooses, and
+is sent with `Cache-Control: no-store` instead. It carries `X-Robots-Tag: noindex` and a `Link`
 header naming its page as canonical, so search engines keep listing the page and not the
 copy; with llms.txt on, the `Link` header also points to it (`rel="describedby"`), as the
 [llms.txt proposal](https://llmstxt.org) suggests.
@@ -935,17 +943,26 @@ default, for one) would otherwise serve Markdown at the page's address. It is ne
 noindex there, so a cache's mistake can never mark the page. A browser never asks for
 Markdown, so it is always served the page.
 
-A copy asked for at its `.md` address on a server that has only just started is still
-answered: the Proxy waits for Nextly's start, and the copy for the address record to catch
-up, each for a few seconds at most. Past that wait, it answers `503` with
-`cache-control: no-store` and a `Retry-After` header, as the sitemap does, rather than the
-not-found page a reader might keep, unless a page of the site is at that address, which is
-then served. Asked for at the page's own address, it is never held: the page is served until
-the copy can be.
+The Proxy reads nothing for a copy at its `.md` address: it serves the request from the
+plugin's copy route, `/admin/api/plain-copy-files`, under the Nextly handler a scaffolded
+project mounts at `/admin/api`, and the visitor's address stays the `.md` one. On a host
+such as Vercel the Proxy runs in the visitor's region, often far from the site's database,
+and its answers are never cached; the route runs beside the site's other functions, where
+its reads are quick and its answer can be cached. A server that has only just started does
+the same at once, with nothing started. The route waits for the address record to catch up,
+for a few seconds at most. Past that wait, it answers `503` with `cache-control: no-store` and
+a `Retry-After` header, as the sitemap does, rather than the not-found page a reader might
+keep. Where no copy is served at the address (copies are off, no listed page is there, or a
+page of the site is at that address), the route answers with what the site serves there: it
+asks the site for the address, at its production address (or `baseUrl`), as a visitor does,
+and passes on the answer, the page's own status and headers included. Without either, it
+answers not found, since it never fetches a host a request names. Asked for at the page's own
+address, a copy is answered by the Proxy and never held: the page is served until the copy can
+be.
 
 No reader is told apart by who it is: neither output looks at the user agent, and every
 reader asking the same way gets the same answer. llms.txt is its own file. A copy is
-answered by the site's [Proxy](/docs/plugins/proxy), so the site needs its `proxy.ts`, as
+reached through the site's [Proxy](/docs/plugins/proxy), so the site needs its `proxy.ts`, as
 [redirects](#redirects) do, with the matcher `nextlyProxyMatcher` holds, which reaches
 addresses ending in `.md`: a matcher that leaves out every address with a dot in its last part
 leaves the copies to the site. Until the Proxy has handled a request, Settings keeps the switch
