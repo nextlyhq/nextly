@@ -12,8 +12,10 @@
  *
  * - a value the block marks where it draws it (`inline`, through `markProp`)
  *   shows its words in that element while the element is empty, so the words
- *   go the moment a key is typed into it. One rule per block type, so a
- *   component's or a region's block shows them as the page's does;
+ *   go the moment a key is typed into it, and stay while the caret sits in
+ *   it with nothing typed. One rule per block type, so a component's or a
+ *   region's block shows them as the page's does; a block whose value a
+ *   field fills shows none, since what it draws is the field's;
  * - a value the block does not draw in place (a Quote's attribution, edited in
  *   the panel) shows its words after the block's content while the stored
  *   value is empty, one rule per block on the page.
@@ -72,23 +74,81 @@ function drawnInPlace(schema: PropSchema): boolean {
 }
 
 /**
- * The selector for the elements of a block type that carry `prop`: the block's
- * root itself, or an element inside it that no nested block owns.
+ * The selectors for the elements of a block type that carry `prop`: the
+ * block's root itself, or an element inside it that is no nested block's
+ * root and lies inside no nested block. `node` narrows them to one block.
  */
 function markedElements(
   type: string,
   name: string,
-  schema: PropSchema
-): string {
+  schema: PropSchema,
+  node = `[${NODE_ID_ATTRIBUTE}]`
+): string[] {
   const block = `.${blockTypeClassName(type)}`;
   // An item of a list of words is marked `items.0`, `items.1`, …
   const marked = isInlineItemsProp(schema)
     ? `[${PROP_ATTRIBUTE}^=${cssString(`${name}.`)}]`
     : `[${PROP_ATTRIBUTE}=${cssString(name)}]`;
   return [
-    `${SCOPE} ${block}[${NODE_ID_ATTRIBUTE}]${marked}:empty::before`,
-    `${SCOPE} ${block}[${NODE_ID_ATTRIBUTE}] ${marked}:not(${block} [${NODE_ID_ATTRIBUTE}] *):empty::before`,
-  ].join(",\n");
+    `${SCOPE} ${block}${node}${marked}`,
+    `${SCOPE} ${block}${node} ${marked}:not([${NODE_ID_ATTRIBUTE}]):not(${block} [${NODE_ID_ATTRIBUTE}] *)`,
+  ];
+}
+
+/** An element with no words: nothing in it at all. */
+const EMPTY = ":empty";
+
+/**
+ * An element a rich-text editor is editing while it holds no words: the
+ * editor fills it with one empty paragraph holding the caret's line break,
+ * so it is never `:empty` then, though nothing has been typed.
+ */
+const EDITED_EMPTY = "[contenteditable]:has(> p:only-child > br:only-child)";
+
+/** The rules for one prop's placeholder in every block of a type. */
+function inPlaceRules(
+  type: string,
+  name: string,
+  schema: PropSchema,
+  words: string
+): string[] {
+  const selectors = markedElements(type, name, schema);
+  const shown =
+    `  content: ${cssString(words)};\n` +
+    `  color: ${PLACEHOLDER_INK};\n` +
+    "  pointer-events: none;\n";
+  return [
+    `${selectors.map(each => `${each}${EMPTY}::before`).join(",\n")} {\n${shown}}`,
+    // Floated with no height while edited, so the words sit on the caret's
+    // line rather than taking a line of their own above the editor's.
+    `${selectors.map(each => `${each}${EDITED_EMPTY}::before`).join(",\n")} {\n` +
+      `${shown}  float: inline-start;\n  height: 0;\n}`,
+  ];
+}
+
+/**
+ * The rule taking the placeholder away from one block whose value a field
+ * fills: what it shows is the field's, empty or not, and nothing to type
+ * over. As specific as the rules above, and after them, so it wins.
+ */
+function boundRule(
+  type: string,
+  name: string,
+  schema: PropSchema,
+  id: string
+): string {
+  const selectors = markedElements(
+    type,
+    name,
+    schema,
+    `[${NODE_ID_ATTRIBUTE}=${cssString(id)}]`
+  );
+  return `${selectors
+    .flatMap(each => [
+      `${each}${EMPTY}::before`,
+      `${each}${EDITED_EMPTY}::before`,
+    ])
+    .join(",\n")} {\n  content: none;\n}`;
 }
 
 /** Whether a stored value holds no words, and no field fills it. */
@@ -121,16 +181,21 @@ export function textPlaceholderRules(
       const words = placeholderOf(schema);
       if (schema === undefined || words === undefined || !drawnInPlace(schema))
         continue;
-      rules.push(
-        `${markedElements(definition.name, name, schema)} {\n` +
-          `  content: ${cssString(words)};\n` +
-          `  color: ${PLACEHOLDER_INK};\n` +
-          `  pointer-events: none;\n}`
-      );
+      rules.push(...inPlaceRules(definition.name, name, schema, words));
     }
   }
   walkNodes(nodes, node => {
     const props = blocks.get(node.type)?.props ?? {};
+    for (const [name, schema] of Object.entries(props)) {
+      if (
+        schema !== undefined &&
+        placeholderOf(schema) !== undefined &&
+        drawnInPlace(schema) &&
+        node.bindings?.[name] !== undefined
+      ) {
+        rules.push(boundRule(node.type, name, schema, node.id));
+      }
+    }
     const words = Object.entries(props).flatMap(([name, schema]) => {
       const placeholder = placeholderOf(schema);
       return schema === undefined ||

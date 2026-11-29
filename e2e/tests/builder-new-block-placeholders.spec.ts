@@ -251,6 +251,10 @@ test("typing into a new Text replaces its placeholder, which a screen reader is 
     timeout: 60_000,
   });
   await expect(element).toHaveAttribute("aria-placeholder", "Type text…");
+  // The gray words stay while the caret is in it and nothing is typed.
+  expect((await drawnPlaceholder(element, "::before")).words).toBe(
+    "Type text…"
+  );
   await page.keyboard.type("Browse by category");
   await page.keyboard.press("Escape");
   await expect(element).toHaveText("Browse by category");

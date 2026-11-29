@@ -35,24 +35,55 @@ const CORE: BlockResolver = {
   get: type => coreBlocks.find(definition => definition.name === type),
 };
 
+interface Rule {
+  /** Each selector, without its pseudo-element, and which one it draws. */
+  selectors: { element: string; pseudo: string }[];
+  /** The words it draws; empty for `content: none`. */
+  words: string;
+}
+
 /** Each rule, as the selectors it is written for and the words it draws. */
-function rulesOf(sheet: string): { selectors: string[]; words: string }[] {
+function rulesOf(sheet: string): Rule[] {
   return [...sheet.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(
     ([, selectors, body]) => ({
-      selectors: (selectors ?? "")
-        .split(",\n")
-        .map(selector => selector.trim().replace(/::(before|after)$/, "")),
+      selectors: (selectors ?? "").split(",\n").map(selector => {
+        const [, element = "", pseudo = ""] =
+          /^(.*?)::(before|after)$/.exec(selector.trim()) ?? [];
+        return { element, pseudo };
+      }),
       // As written: the core blocks' words hold nothing a CSS string escapes.
       words: /content: "([^"]*)";/.exec(body ?? "")?.[1] ?? "",
     })
   );
 }
 
-/** The words every rule matching `element` would draw in or after it. */
+/**
+ * Whether an element matches a selector. jsdom's engine refuses some
+ * selectors a browser takes (`:has()`), which then match nothing here.
+ */
+function matches(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The words drawn before and after `element`, as the cascade leaves them:
+ * the rules are equally specific, so the last one matching each
+ * pseudo-element wins.
+ */
 function wordsDrawnOn(sheet: string, element: Element): string[] {
-  return rulesOf(sheet)
-    .filter(rule => rule.selectors.some(selector => element.matches(selector)))
-    .map(rule => rule.words);
+  const won = new Map<string, string>();
+  for (const rule of rulesOf(sheet)) {
+    for (const { element: selector, pseudo } of rule.selectors) {
+      if (matches(element, selector)) won.set(pseudo, rule.words);
+    }
+  }
+  return [won.get("before"), won.get("after")].filter(
+    (words): words is string => words !== undefined && words !== ""
+  );
 }
 
 /** The page drawn inside a builder's canvas, addressed or not. */
@@ -162,6 +193,79 @@ describe("the canvas's placeholder rules", () => {
     ).toEqual([]);
   });
 
+  it("keep the words in a Text a rich-text editor holds open with nothing typed", () => {
+    // What the editor leaves in an empty Text while the caret is in it: one
+    // paragraph holding its line break, so the Text is never `:empty`.
+    const scope = document.createElement("div");
+    scope.className = BUILDER_CHROME_CLASS;
+    scope.innerHTML = `<div class="${CANVAS_ROOT_CLASS}"><p class="nx-bt-core--text" data-nx-node="t" data-nx-prop="text" contenteditable="true"></p></div>`;
+    const text = scope.querySelector("p");
+    text?.append(document.createElement("p"));
+    text?.firstElementChild?.append(document.createElement("br"));
+    document.body.append(scope);
+    const sheet = textPlaceholderRules(coreBlocks, [], CORE);
+
+    expect(wordsDrawnOn(sheet, text!)).toEqual(["Type text…"]);
+    // The control: once a letter is typed, the editor draws it in a span of
+    // its own where the line break was, and the words go.
+    const typed = document.createElement("span");
+    typed.textContent = "B";
+    text?.firstElementChild?.replaceChildren(typed);
+    expect(wordsDrawnOn(sheet, text!)).toEqual([]);
+    scope.remove();
+  });
+
+  it("give a block nested in another its own words, never the container's", () => {
+    // A contributed container whose own value has the same name as the
+    // Heading's inside it, `text`.
+    const box = {
+      name: "acme/box",
+      version: 1,
+      description: "A box.",
+      example: { props: {} },
+      props: {
+        text: { type: "text", inline: true, placeholder: "Box words" },
+      },
+      render: () => null,
+    } as unknown as AnyBlockDefinition;
+    const scope = document.createElement("div");
+    scope.className = BUILDER_CHROME_CLASS;
+    scope.innerHTML = `<div class="${CANVAS_ROOT_CLASS}"><div class="nx-bt-acme--box" data-nx-node="b"><span data-nx-prop="text"></span><h2 class="nx-bt-core--heading" data-nx-node="h" data-nx-prop="text"></h2></div></div>`;
+    document.body.append(scope);
+    const sheet = textPlaceholderRules([...coreBlocks, box], [], CORE);
+
+    expect(wordsDrawnOn(sheet, scope.querySelector("span")!)).toEqual([
+      "Box words",
+    ]);
+    expect(wordsDrawnOn(sheet, scope.querySelector("h2")!)).toEqual([
+      "Type a heading…",
+    ]);
+    scope.remove();
+  });
+
+  it("draw none in a block whose value a field fills", async () => {
+    const bound: BlockNode[] = [
+      {
+        id: "h",
+        type: "core/heading",
+        version: 1,
+        props: { text: "" },
+        bindings: { text: { $bind: "title" } },
+      },
+      { id: "h2", type: "core/heading", version: 1, props: { text: "" } },
+    ];
+    const page = await drawn(bound, true);
+    const sheet = textPlaceholderRules(coreBlocks, bound, CORE);
+
+    expect(
+      wordsDrawnOn(sheet, page.querySelector('[data-nx-node="h"]')!)
+    ).toEqual([]);
+    // The control: the same Heading, unbound, shows its words.
+    expect(
+      wordsDrawnOn(sheet, page.querySelector('[data-nx-node="h2"]')!)
+    ).toEqual(["Type a heading…"]);
+  });
+
   it("write a block's words as a string that cannot end the rule or its style element", () => {
     const hostile = {
       name: "acme/note",
@@ -180,7 +284,8 @@ describe("the canvas's placeholder rules", () => {
     const sheet = textPlaceholderRules([hostile], [], CORE);
 
     expect(sheet).not.toContain("</style>");
-    expect(rulesOf(sheet)).toHaveLength(1);
+    // Its two rules: empty, and empty while edited.
+    expect(rulesOf(sheet)).toHaveLength(2);
     expect(sheet).toContain('content: "Say \\22 hi\\22  \\3c /style>\\5c ";');
   });
 });
