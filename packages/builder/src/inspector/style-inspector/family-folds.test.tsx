@@ -15,6 +15,7 @@ import {
   registerBlocks,
   type BlockDocument,
   type NodeStyles,
+  type StyleValues,
 } from "@nextlyhq/blocks-engine";
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -60,7 +61,7 @@ const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
 function mount(
   type: string,
   renderedTag: string,
-  base?: Record<string, unknown>,
+  base?: StyleValues,
   props: Record<string, unknown> = {}
 ): void {
   const styles: NodeStyles | undefined =

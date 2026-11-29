@@ -145,7 +145,7 @@ describe("the standard Style groups of the core blocks", () => {
         // Each one is part of the agreed table it waits for.
         expect(
           rowsOf(standardGroupsOf(block).filter(g => g.group === entry.group))
-        ).toEqual(expect.arrayContaining(entry.rows));
+        ).toEqual(expect.arrayContaining([...entry.rows]));
       }
     }
   });
