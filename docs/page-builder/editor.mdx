@@ -1213,7 +1213,10 @@ stacked Row or a Grid, **Align** under Width moves it: the first choice, named a
 parent (**Section's**, **Box's**, **Column's**, **Card's**), leaves it to the parent, and
 **Left**, **Center** and **Right** place this block only. A block shown inline, such as a
 Button, gets no Align in a Stack's normal flow, since its margins can't move it along its
-line; give it a Stack set to an Align, or a Grid, to place it. Like every setting Align
+line; give it a Stack set to an Align, or a Grid, to place it. Left and Right are the
+screen's, whichever way the block's or its parent's text runs. A block kept to its content
+by an `auto` margin set in **Spacing** reads Fit, and Align says where that margin puts
+it. Like every setting Align
 applies at the device you're editing and the smaller ones, until a smaller device sets its
 own. A block saved before Align existed with Fit or Fixed kept to the left still is, and
 reads **Align: Left**.
