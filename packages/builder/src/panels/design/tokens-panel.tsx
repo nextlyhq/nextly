@@ -61,6 +61,7 @@ import {
 import { colourGroups } from "./colour-groups";
 import { ColoursTabEnd, useColoursOfView } from "./colours-of-view";
 import {
+  GroupSummary,
   GroupToggle,
   OwnSearch,
   ViewBody,
@@ -222,7 +223,8 @@ export interface TokensPanelProps {
  * for that author across reloads.
  */
 export interface GroupFolds {
-  readonly folded: ReadonlySet<string>;
+  /** Whether a group is folded, by its id: a set, or a rule over the ids. */
+  readonly folded: Pick<ReadonlySet<string>, "has">;
   readonly onFold: (group: string, folded: boolean) => void;
 }
 
@@ -626,6 +628,7 @@ function VariableGroups({
       value={{
         ...colours,
         onMoved: (row, next) => movedInto(row, next, folds, rows.focus),
+        onNamed: (from, to) => namedOpen(folds, from, to),
       }}
     >
       {shown
@@ -650,6 +653,14 @@ function VariableGroups({
               openKey={rows.openKey}
               onAdd={onAdd}
               named={section.named}
+              summary={
+                <GroupSummary
+                  group={section.group}
+                  entries={section.entries}
+                  tokens={rows.tokens}
+                  mode={rows.mode}
+                />
+              }
             >
               {(entry: VariableEntry) => (
                 <VariableRow
@@ -699,6 +710,23 @@ function movedInto(
   );
   if (into !== undefined) openFold(folds, colourGroupFoldKey(into.name));
   focus(row.key);
+}
+
+/**
+ * A group just made, or renamed while it was open, stays open under its
+ * name: its fold is kept by name, and a name never opened reads as folded.
+ */
+function namedOpen(
+  folds: GroupFolds | undefined,
+  from: string | undefined,
+  to: string
+): void {
+  if (folds === undefined) return;
+  const was = from === undefined ? undefined : colourGroupFoldKey(from);
+  if (was !== undefined && folds.folded.has(was)) return;
+  openFold(folds, colourGroupFoldKey(to));
+  // The old name is no group's now: nothing is kept under it.
+  if (was !== undefined) folds.onFold(was, true);
 }
 
 /** What the Colours tab's group changes commit under: no row's editor. */
@@ -1040,7 +1068,10 @@ function statedMode(prefersDark: boolean | undefined): TokenMode | null {
   return prefersDark ? "dark" : "light";
 }
 
-/** One group: its heading, its "+", and its rows, a page at a time. */
+/**
+ * One group: its heading, with what it holds summed up while it is folded,
+ * its "+", and its rows, a page at a time.
+ */
 function Group({
   group,
   heading,
@@ -1051,6 +1082,7 @@ function Group({
   openKey,
   onAdd,
   named,
+  summary,
   children,
 }: {
   group: VariableGroup;
@@ -1068,6 +1100,8 @@ function Group({
   /** The row whose editor is open, which is drawn even past the page. */
   openKey: string | null;
   onAdd: OnAddTo;
+  /** What the heading shows of the group while it is folded. */
+  summary: React.ReactNode;
   children: (entry: VariableEntry) => React.ReactNode;
 }): React.JSX.Element {
   const id = React.useId();
@@ -1080,6 +1114,8 @@ function Group({
       aria-labelledby={id}
       // Which group this is, for a host bringing one into view.
       data-group={group}
+      // What its fold is kept under, for the panel finding the first group.
+      data-fold={foldKey}
       data-colour-group={named?.name}
       data-folded={folded ? "" : undefined}
     >
@@ -1092,6 +1128,7 @@ function Group({
         folds={folds}
         folded={folded}
         searching={searching}
+        summary={folded ? summary : null}
       />
       {folded ? null : (
         <GroupRows
@@ -1103,10 +1140,11 @@ function Group({
           {children}
         </GroupRows>
       )}
-      {readOnly || folded ? null : (
+      {readOnly ? null : (
         <GroupEnd
           group={group}
           named={named}
+          folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
             onAdd(what, from, named?.name);
@@ -1148,6 +1186,7 @@ function GroupHead({
   folds,
   folded,
   searching,
+  summary,
 }: {
   id: string;
   /** A named group of colours' name. */
@@ -1158,6 +1197,8 @@ function GroupHead({
   folds: GroupFolds | undefined;
   folded: boolean;
   searching: boolean;
+  /** What a folded group shows of what it holds, between name and ⋯. */
+  summary: React.ReactNode;
 }): React.JSX.Element {
   // A colour dropped on a named group's heading goes to its end.
   const dropOnHead = useColourGroupDrop(name ?? "");
@@ -1177,6 +1218,7 @@ function GroupHead({
             searching={searching}
           />
         </h3>
+        {summary}
       </ColourGroupHeadIf>
     </div>
   );
@@ -1190,13 +1232,20 @@ function GroupHead({
 function GroupEnd({
   group,
   named,
+  folded,
   onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
+  /** Folded, a group ends with nothing, but for the colours' last. */
+  folded: boolean;
   onAdd: OnAdd;
 }): React.JSX.Element | null {
   if (named?.last === false) return null;
+  // "Add color" and "+ New group" end the colours whether the last group is
+  // open or not: folded with it, they would be out of reach. Adding opens
+  // the group, so the new colour's row is drawn.
+  if (folded && named === undefined) return null;
   return (
     <>
       <AddRows group={group} onAdd={onAdd} />

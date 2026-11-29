@@ -12,6 +12,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { canvasFrame } from "./support/canvas-frame";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -61,11 +62,14 @@ async function openColours(page: Page): Promise<Locator> {
       .click();
   }
   await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
 /** Each named group and the colours it lists, as the panel draws them. */
 async function listed(panel: Locator): Promise<string[]> {
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   return panel
     .locator("[data-colour-group]")
     .evaluateAll(sections =>

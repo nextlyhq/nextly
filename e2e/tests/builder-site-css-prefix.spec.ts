@@ -17,6 +17,7 @@ import {
 
 import { block } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -269,6 +270,8 @@ test("the prefix changes to --brand- in Settings, and the canvas and the publish
       .click();
   }
   await panel.getByRole("tab", { name: /^Colors/ }).click();
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   // The variable's own row, by its key: colours sit in named groups, and a
   // group's heading can share the variable's name.
   await panel.locator('[data-variable-key="color.brand"]').click();
