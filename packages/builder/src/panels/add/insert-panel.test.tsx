@@ -869,25 +869,29 @@ describe("InsertPanel", () => {
     expect(tile("Gallery")).toBeTruthy();
   });
 
-  it("says nothing matched, and offers no Gallery, for a search that is not for a slider", () => {
-    registerBlocks(
-      [
-        {
-          ...base,
-          name: "core/gallery",
-          editor: { label: "Gallery", keywords: ["images", "grid"] },
-        },
-      ] as never,
-      { source: "acme" }
-    );
-    render(<InsertPanel editor={editorSpy(documentOf())} />);
-    fireEvent.change(
-      screen.getByPlaceholderText("Search blocks and components"),
-      { target: { value: "nonexistent" } }
-    );
-    expect(screen.queryByText(/No slider block yet/)).toBeNull();
-    expect(screen.queryAllByRole("option")).toHaveLength(0);
-  });
+  it.each(["nonexistent", "sliderule", "carouselling"])(
+    "says nothing matched, and offers no Gallery, for %s, which is not a slider search",
+    word => {
+      // A word that only begins like "slider" or "carousel" asks for neither.
+      registerBlocks(
+        [
+          {
+            ...base,
+            name: "core/gallery",
+            editor: { label: "Gallery", keywords: ["images", "grid"] },
+          },
+        ] as never,
+        { source: "acme" }
+      );
+      render(<InsertPanel editor={editorSpy(documentOf())} />);
+      fireEvent.change(
+        screen.getByPlaceholderText("Search blocks and components"),
+        { target: { value: word } }
+      );
+      expect(screen.queryByText(/No slider block yet/)).toBeNull();
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+    }
+  );
 
   it("keeps what the place refuses in view, says why, and inserts none of it", () => {
     /*

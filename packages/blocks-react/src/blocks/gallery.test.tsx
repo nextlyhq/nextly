@@ -17,12 +17,32 @@ import { coreBlocks } from "./index";
 describe("core/gallery", () => {
   it("is not found by a search for a slider, which it is not", () => {
     // A grid with no slider mode: a search for "carousel" or "slider" finds
-    // no block rather than one that is something else.
-    const words = gallery.editor?.keywords ?? [];
-    expect(words).not.toContain("carousel");
-    expect(words).not.toContain("slider");
+    // no block rather than one that is something else. The editor's search
+    // looks for the query INSIDE the block's name, label, description and
+    // keywords, and each variation's name and label (a variation shares the
+    // block's other words), so none may hold either word, even as part of a
+    // longer one ("carousel gallery").
+    const editor = gallery.editor;
+    const searched = [
+      gallery.name,
+      gallery.description,
+      editor?.label,
+      ...(editor?.keywords ?? []),
+      ...(editor?.variations ?? []).flatMap(variation => [
+        variation.name,
+        variation.label,
+      ]),
+    ]
+      .filter(word => word !== undefined)
+      .map(word => word.toLowerCase());
+    for (const query of ["carousel", "slider"]) {
+      expect(
+        searched.filter(word => word.includes(query)),
+        query
+      ).toEqual([]);
+    }
     // The control: it is still found by the words for what it is.
-    expect(words).toContain("grid");
+    expect(searched.some(word => word.includes("grid"))).toBe(true);
   });
 
   it("lays out pictures and refuses anything else", () => {

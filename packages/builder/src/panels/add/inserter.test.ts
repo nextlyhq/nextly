@@ -26,6 +26,7 @@ import {
   type ComponentDocument,
   type ComponentLookup,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import {
   UNCATEGORISED,
@@ -55,6 +56,7 @@ import {
   type SavedComponent,
   type SavedPattern,
 } from "./inserter";
+import { asksForSlider } from "./inserter-palette";
 import { applyOp, type BuilderOp } from "../../ops";
 
 const base = {
@@ -2310,5 +2312,45 @@ describe("the component tier", () => {
     expect(node.slots).toBeUndefined();
     // And a fresh id each time, so two placements are two nodes.
     expect(nodeForComponentEntry(component!).id).not.toBe(node.id);
+  });
+});
+
+/*
+ * Which searches ask for a slider: the words themselves, singular or plural,
+ * anywhere in the query, and not a longer word that only begins like one.
+ */
+describe("asksForSlider", () => {
+  it.each(["slider", "carousel", "Sliders", "carousels", "hero slider"])(
+    "hears %s as a slider search",
+    query => {
+      expect(asksForSlider(query)).toBe(true);
+    }
+  );
+
+  it.each(["sliderule", "carouselling", "slide", "gallery"])(
+    "does not hear %s as one",
+    query => {
+      expect(asksForSlider(query)).toBe(false);
+    }
+  );
+});
+
+/*
+ * Gallery through the search the panel runs, over the real core catalog:
+ * whatever its words say, a search for a slider does not find it, and a
+ * search for what it is still does.
+ */
+describe("Gallery in the core catalog's search", () => {
+  const gallery = (query: string) =>
+    filterEntries(catalogFrom(coreBlocks), query).filter(
+      found => found.blockName === "core/gallery"
+    );
+
+  it.each(["carousel", "slider"])("is not found by %s", query => {
+    expect(gallery(query)).toEqual([]);
+  });
+
+  it("is found by grid, the word for what it is", () => {
+    expect(gallery("grid").length).toBeGreaterThan(0);
   });
 });

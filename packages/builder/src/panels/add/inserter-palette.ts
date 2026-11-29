@@ -43,11 +43,46 @@ export function filterEntries<TEntry extends InsertEntry>(
  * a gallery is the nearest thing an author can place, so it is offered under
  * a line saying what it is rather than found as if it were one.
  */
-export const SLIDER_STAND_IN = "core/gallery";
+const SLIDER_STAND_IN = "core/gallery";
 
-/** Whether a search asks for a slider or a carousel, which no block is. */
+/**
+ * Whether a search asks for a slider or a carousel, which no block is: either
+ * word, singular or plural, as a whole word of the query. A longer word that
+ * only begins like one ("sliderule") asks for neither.
+ */
 export function asksForSlider(query: string): boolean {
-  return /\b(?:carousel|slider)/.test(query.trim().toLowerCase());
+  return /\b(?:carousel|slider)s?\b/.test(query.trim().toLowerCase());
+}
+
+/** What a tab's search shows, and whether it is the stand-in for a slider. */
+export interface SearchedEntries<TEntry extends InsertEntry> {
+  readonly entries: TEntry[];
+  readonly sliderAsked: boolean;
+}
+
+/**
+ * A tab's entries narrowed by the query, as `filterEntries` narrows them,
+ * except that a search for a slider that finds nothing is offered the gallery
+ * itself (not its variations) under a line that says it is not one; only
+ * where the gallery is there to offer.
+ */
+export function searchEntries<TEntry extends InsertEntry>(
+  entries: readonly TEntry[],
+  query: string
+): SearchedEntries<TEntry> {
+  const matched = filterEntries(entries, query);
+  if (matched.length > 0 || !asksForSlider(query)) {
+    return { entries: matched, sliderAsked: false };
+  }
+  const standIn = entries.filter(
+    entry =>
+      entry.kind === "block" &&
+      entry.blockName === SLIDER_STAND_IN &&
+      entry.variationName === undefined
+  );
+  return standIn.length > 0
+    ? { entries: standIn, sliderAsked: true }
+    : { entries: matched, sliderAsked: false };
 }
 
 /**
