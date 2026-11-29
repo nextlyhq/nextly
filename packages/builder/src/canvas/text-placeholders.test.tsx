@@ -25,7 +25,9 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
 
 import {
+  type DrawnDocument,
   announcePlaceholder,
+  markEditedEmpty,
   placeholderWordsAt,
   textPlaceholderRules,
 } from "./text-placeholders";
@@ -71,18 +73,30 @@ function matches(element: Element, selector: string): boolean {
 }
 
 /**
+ * How specific one of these selectors is, as far as they differ: each
+ * attribute and class counts one. They are otherwise built alike.
+ */
+function weight(selector: string): number {
+  return (selector.match(/[[.]/g) ?? []).length;
+}
+
+/**
  * The words drawn before and after `element`, as the cascade leaves them:
- * the rules are equally specific, so the last one matching each
- * pseudo-element wins.
+ * the most specific matching rule for each pseudo-element wins, and among
+ * equals the last.
  */
 function wordsDrawnOn(sheet: string, element: Element): string[] {
-  const won = new Map<string, string>();
+  const won = new Map<string, { words: string; weight: number }>();
   for (const rule of rulesOf(sheet)) {
     for (const { element: selector, pseudo } of rule.selectors) {
-      if (matches(element, selector)) won.set(pseudo, rule.words);
+      if (!matches(element, selector)) continue;
+      const held = won.get(pseudo);
+      if (held === undefined || weight(selector) >= held.weight) {
+        won.set(pseudo, { words: rule.words, weight: weight(selector) });
+      }
     }
   }
-  return [won.get("before"), won.get("after")].filter(
+  return [won.get("before")?.words, won.get("after")?.words].filter(
     (words): words is string => words !== undefined && words !== ""
   );
 }
@@ -111,9 +125,11 @@ async function drawn(
   return view.container;
 }
 
-/** A page holding `nodes`. */
-function pageOf(nodes: BlockNode[]): BlockDocument {
-  return { formatVersion: 1, kind: "page", nodes } as BlockDocument;
+/** A page holding `nodes`, as the canvas draws it. */
+function pageOf(nodes: BlockNode[]): DrawnDocument[] {
+  return [
+    { document: { formatVersion: 1, kind: "page", nodes } as BlockDocument },
+  ];
 }
 
 const EMPTY_TEXT = {
@@ -308,9 +324,13 @@ describe("the canvas's placeholder rules", () => {
     const page = await drawn(placed, true, definitions);
     const sheet = textPlaceholderRules(
       coreBlocks,
-      pageOf(placed),
-      CORE,
-      definitions
+      [
+        {
+          document: { formatVersion: 1, kind: "page", nodes: placed },
+          components: definitions,
+        },
+      ],
+      CORE
     );
     const heading = page.querySelector(".nx-bt-core--heading");
     const quote = page.querySelector(".nx-bt-core--quote");
@@ -319,6 +339,57 @@ describe("the canvas's placeholder rules", () => {
     // The field fills the Heading, so it shows none of the words.
     expect(wordsDrawnOn(sheet, heading)).toEqual([]);
     // The Quote's citation, a value it does not draw in place, shows its own.
+    expect(wordsDrawnOn(sheet, quote)).toEqual(["Who said it"]);
+  });
+
+  it("keep the words in a plain-text value its editor marks as emptied", () => {
+    // A Heading typed into and emptied: the browser keeps a `<br>`.
+    const scope = document.createElement("div");
+    scope.className = BUILDER_CHROME_CLASS;
+    scope.innerHTML = `<div class="${CANVAS_ROOT_CLASS}"><h2 class="nx-bt-core--heading" data-nx-node="h" data-nx-prop="text" contenteditable="plaintext-only"><br></h2></div>`;
+    document.body.append(scope);
+    const heading = scope.querySelector("h2");
+    if (heading === null) throw new Error("not drawn");
+    const sheet = textPlaceholderRules(coreBlocks, pageOf([]), CORE);
+
+    // The control: unmarked, the `<br>` alone draws no words.
+    expect(wordsDrawnOn(sheet, heading)).toEqual([]);
+    markEditedEmpty(heading, true);
+    expect(wordsDrawnOn(sheet, heading)).toEqual(["Type a heading…"]);
+    markEditedEmpty(heading, false);
+    expect(heading.hasAttribute("data-nx-edited-empty")).toBe(false);
+    scope.remove();
+  });
+
+  it("judge a header edited in place from its own document, whatever order the rules land in", async () => {
+    // The region's bound Heading, drawn from the region's document.
+    const header: BlockNode[] = [
+      {
+        id: "region-heading",
+        type: "core/heading",
+        version: 1,
+        props: { text: "" },
+        bindings: { text: { $bind: "title" } },
+      },
+      {
+        id: "region-quote",
+        type: "core/quote",
+        version: 2,
+        props: { text: "" },
+      },
+    ];
+    const region = await drawn(header, true);
+    // Its own rules first, then every block type's: a later, equally
+    // specific rule would put the words back.
+    const sheet =
+      textPlaceholderRules([], [...pageOf([]), ...pageOf(header)], CORE) +
+      "\n" +
+      textPlaceholderRules(coreBlocks, [], CORE);
+    const heading = region.querySelector('[data-nx-node="region-heading"]');
+    const quote = region.querySelector('[data-nx-node="region-quote"]');
+    if (heading === null || quote === null) throw new Error("not drawn");
+
+    expect(wordsDrawnOn(sheet, heading)).toEqual([]);
     expect(wordsDrawnOn(sheet, quote)).toEqual(["Who said it"]);
   });
 

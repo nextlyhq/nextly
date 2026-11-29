@@ -68,7 +68,11 @@ import {
   type ItemCaret,
   type ItemEdit,
 } from "./inline-text";
-import { announcePlaceholder, placeholderWordsAt } from "./text-placeholders";
+import {
+  announcePlaceholder,
+  markEditedEmpty,
+  placeholderWordsAt,
+} from "./text-placeholders";
 
 /** The attribute naming the element an author is currently typing into. */
 export const EDITING_ATTRIBUTE = "data-nx-editing";
@@ -859,6 +863,15 @@ export function useInlineText(
     // In the capture phase: the element below stops a click's propagation.
     summary?.addEventListener("click", keepDisclosure, true);
 
+    // A line emptied by typing keeps a `<br>` for the caret, which `:empty`
+    // never matches: marked, so its placeholder shows again.
+    const markEmpty = () =>
+      markEditedEmpty(
+        element,
+        withoutPlaceholder(element, elementWords(element)) === ""
+      );
+    markEmpty();
+    element.addEventListener("input", markEmpty);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", tryToLeave);
     element.addEventListener("pointerdown", swallow);
@@ -867,6 +880,8 @@ export function useInlineText(
     return () => {
       summary?.removeEventListener("click", keepDisclosure, true);
       stopItemKeys();
+      element.removeEventListener("input", markEmpty);
+      markEditedEmpty(element, false);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", tryToLeave);
       element.removeEventListener("pointerdown", swallow);

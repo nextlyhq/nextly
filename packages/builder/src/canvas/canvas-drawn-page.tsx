@@ -29,6 +29,7 @@ import {
 import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
+import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
 import { PagePlaceholder } from "./page-placeholder";
 import { textPlaceholderRules } from "./text-placeholders";
@@ -141,6 +142,7 @@ export function useDrawnPage({
   applied,
   addressed,
   placeholder,
+  region,
 }: {
   regions: readonly CanvasRegion[] | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
@@ -160,6 +162,11 @@ export function useDrawnPage({
    * document view with no page of its own; absent, none is drawn.
    */
   placeholder?: string | undefined;
+  /**
+   * The header or footer edited in place, drawn with the editor's addresses
+   * from its own document; absent while the page is edited.
+   */
+  region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
   const drawn = useLayoutParts(regions, rendered, sheet);
   // Every conditioned block drawn, whoever the page would show it to, so the
@@ -187,11 +194,17 @@ export function useDrawnPage({
     () =>
       textPlaceholderRules(
         allBlocks(),
-        drawable,
-        drawnRender?.blocks ?? registeredBlocks(),
-        drawnRender?.definitions
+        // The page, and a header or footer edited in place, which is drawn
+        // from its own document beside the page's.
+        [
+          { document: drawable, components: drawnRender?.definitions },
+          ...(region === undefined
+            ? []
+            : [{ document: region.document, components: region.definitions }]),
+        ],
+        drawnRender?.blocks ?? registeredBlocks()
       ),
-    [drawable, drawnRender]
+    [drawable, drawnRender, region]
   );
   const page = useMemo(
     () => (

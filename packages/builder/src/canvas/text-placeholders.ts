@@ -102,11 +102,31 @@ function markedElements(
 const EMPTY = ":empty";
 
 /**
- * An element a rich-text editor is editing while it holds no words: the
- * editor fills it with one empty paragraph holding the caret's line break,
- * so it is never `:empty` then, though nothing has been typed.
+ * The attribute an element being typed into carries while it holds no
+ * words. A browser keeps a `<br>` in an emptied line to hold the caret, so
+ * the element is not `:empty` though its value is; the plain-text editor
+ * says so with this (`markEditedEmpty`).
  */
-const EDITED_EMPTY = "[contenteditable]:has(> p:only-child > br:only-child)";
+const EDITED_EMPTY_ATTRIBUTE = "data-nx-edited-empty";
+
+/**
+ * An element being edited while it holds no words: one the plain-text editor
+ * marks, or one the rich-text editor fills with one empty paragraph holding
+ * the caret's line break (it draws typed words in spans of their own, so a
+ * paragraph holding only a `<br>` has none).
+ */
+const EDITED_EMPTY = [
+  `[${EDITED_EMPTY_ATTRIBUTE}]`,
+  "[contenteditable]:has(> p:only-child > br:only-child)",
+];
+
+/**
+ * Mark an element being typed into as holding no words, or clear the mark
+ * once it holds some, or as the edit ends.
+ */
+export function markEditedEmpty(element: Element, empty: boolean): void {
+  element.toggleAttribute(EDITED_EMPTY_ATTRIBUTE, empty);
+}
 
 /** The rules for one prop's placeholder in every block of a type. */
 function inPlaceRules(
@@ -124,7 +144,7 @@ function inPlaceRules(
     `${selectors.map(each => `${each}${EMPTY}::before`).join(",\n")} {\n${shown}}`,
     // Floated with no height while edited, so the words sit on the caret's
     // line rather than taking a line of their own above the editor's.
-    `${selectors.map(each => `${each}${EDITED_EMPTY}::before`).join(",\n")} {\n` +
+    `${selectors.flatMap(each => EDITED_EMPTY.map(state => `${each}${state}::before`)).join(",\n")} {\n` +
       `${shown}  float: inline-start;\n  height: 0;\n}`,
   ];
 }
@@ -132,7 +152,8 @@ function inPlaceRules(
 /**
  * The rule taking the placeholder away from one block whose value a field
  * fills: what it shows is the field's, empty or not, and nothing to type
- * over. As specific as the rules above, and after them, so it wins.
+ * over. One attribute more specific than the rules above, so it wins
+ * wherever either is written.
  */
 function boundRule(
   type: string,
@@ -144,13 +165,12 @@ function boundRule(
     type,
     name,
     schema,
-    `[${NODE_ID_ATTRIBUTE}=${cssString(id)}]`
+    `[${NODE_ID_ATTRIBUTE}][${NODE_ID_ATTRIBUTE}=${cssString(id)}]`
   );
   return `${selectors
-    .flatMap(each => [
-      `${each}${EMPTY}::before`,
-      `${each}${EDITED_EMPTY}::before`,
-    ])
+    .flatMap(each =>
+      [EMPTY, ...EDITED_EMPTY].map(state => `${each}${state}::before`)
+    )
     .join(",\n")} {\n  content: none;\n}`;
 }
 
@@ -166,26 +186,62 @@ function emptyValue(node: BlockNode, prop: string): boolean {
 }
 
 /**
- * The rules drawing every placeholder for a page.
+ * A document the canvas draws with the editor's addresses: the page, or a
+ * header or footer edited in place.
+ */
+export interface DrawnDocument {
+  readonly document: BlockDocument;
+  /**
+   * The definitions its component placements are drawn from: each placement
+   * is read as the blocks it draws, under the ids the renderer gives them,
+   * so a component's bound or empty block is judged too.
+   */
+  readonly components?: ComponentLookup | undefined;
+}
+
+/** The rules about one block: a bound value, and a value not drawn in place. */
+function blockRules(node: BlockNode, blocks: BlockResolver): string[] {
+  const rules: string[] = [];
+  const props = blocks.get(node.type)?.props ?? {};
+  const after: string[] = [];
+  for (const [name, schema] of Object.entries(props)) {
+    const placeholder = placeholderOf(schema);
+    if (schema === undefined || placeholder === undefined) continue;
+    if (drawnInPlace(schema)) {
+      if (node.bindings?.[name] !== undefined) {
+        rules.push(boundRule(node.type, name, schema, node.id));
+      }
+    } else if (emptyValue(node, name)) {
+      after.push(placeholder);
+    }
+  }
+  if (after.length > 0) {
+    rules.push(
+      `${SCOPE} [${NODE_ID_ATTRIBUTE}=${cssString(node.id)}]::after {\n` +
+        `  content: ${cssString(after.join(" · "))};\n` +
+        "  display: block;\n" +
+        "  margin-block-start: 0.75em;\n" +
+        `  color: ${PLACEHOLDER_INK};\n` +
+        "  pointer-events: none;\n}"
+    );
+  }
+  return rules;
+}
+
+/**
+ * The rules drawing every placeholder for what the canvas draws.
  *
  * @param definitions - every block the canvas may draw, for the values drawn
  *   in place
- * @param page - the page as drawn, for the rules about one block
+ * @param drawn - each document drawn with the editor's addresses, for the
+ *   rules about one block
  * @param blocks - how a node's definition is found
- * @param components - the definitions its component placements are drawn
- *   from: each placement is read as the blocks it draws, under the ids the
- *   renderer gives them, so a component's bound or empty block is judged too
  */
 export function textPlaceholderRules(
   definitions: Iterable<AnyBlockDefinition>,
-  page: BlockDocument,
-  blocks: BlockResolver,
-  components?: ComponentLookup
+  drawn: readonly DrawnDocument[],
+  blocks: BlockResolver
 ): string {
-  const nodes =
-    components === undefined
-      ? page.nodes
-      : resolveComponentInstances(page, components).document.nodes;
   const rules: string[] = [];
   for (const definition of definitions) {
     for (const [name, schema] of Object.entries(definition.props ?? {})) {
@@ -195,37 +251,15 @@ export function textPlaceholderRules(
       rules.push(...inPlaceRules(definition.name, name, schema, words));
     }
   }
-  walkNodes(nodes, node => {
-    const props = blocks.get(node.type)?.props ?? {};
-    for (const [name, schema] of Object.entries(props)) {
-      if (
-        schema !== undefined &&
-        placeholderOf(schema) !== undefined &&
-        drawnInPlace(schema) &&
-        node.bindings?.[name] !== undefined
-      ) {
-        rules.push(boundRule(node.type, name, schema, node.id));
-      }
-    }
-    const words = Object.entries(props).flatMap(([name, schema]) => {
-      const placeholder = placeholderOf(schema);
-      return schema === undefined ||
-        placeholder === undefined ||
-        drawnInPlace(schema) ||
-        !emptyValue(node, name)
-        ? []
-        : [placeholder];
+  for (const { document, components } of drawn) {
+    const nodes =
+      components === undefined
+        ? document.nodes
+        : resolveComponentInstances(document, components).document.nodes;
+    walkNodes(nodes, node => {
+      rules.push(...blockRules(node, blocks));
     });
-    if (words.length === 0) return;
-    rules.push(
-      `${SCOPE} [${NODE_ID_ATTRIBUTE}=${cssString(node.id)}]::after {\n` +
-        `  content: ${cssString(words.join(" · "))};\n` +
-        "  display: block;\n" +
-        "  margin-block-start: 0.75em;\n" +
-        `  color: ${PLACEHOLDER_INK};\n` +
-        "  pointer-events: none;\n}"
-    );
-  });
+  }
   return rules.join("\n");
 }
 
