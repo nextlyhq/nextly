@@ -485,11 +485,15 @@ describe("a site whose stored style still names a spacing model", () => {
     "collection-loop",
   ])("writes the gap of a %s and marks it for the gap", async type => {
     const html = await served(LEFTOVER);
-    expect(html).toContain(
-      `:where(.nx-bt-core--${type}.${CHILD_GAP_CLASS} > * + *) { margin-block-start: var(`
-    );
+    // First in its rule: a question's body, where its blocks sit, follows.
     expect(html).toMatch(
-      new RegExp(`class="[^"]*${CHILD_GAP_CLASS} nx-bt-core--${type}"`)
+      new RegExp(
+        `:where\\(\\.nx-bt-core--${type}\\.${CHILD_GAP_CLASS} > \\* \\+ \\*[,)][^{]*\\{ margin-block-start: var\\(`
+      )
+    );
+    // The marker, and after the type a question's own part class.
+    expect(html).toMatch(
+      new RegExp(`class="[^"]*${CHILD_GAP_CLASS} nx-bt-core--${type}[" ]`)
     );
   });
 
