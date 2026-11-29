@@ -82,22 +82,39 @@ const contentDates = new Map<string, string>();
 const dateReads: string[][] = [];
 
 // The content dates the save hooks keep, as the listing reads them.
-vi.mock("../../content-dates/store", () => ({
-  readContentDates: async (
-    _ctx: unknown,
-    _collection: string,
-    ids: readonly string[],
-    locale: string
-  ) => {
-    dateReads.push([...ids]);
-    const found = new Map<string, string>();
-    for (const id of ids) {
-      const date = contentDates.get(`${id}@${locale}`);
-      if (date !== undefined) found.set(id, date);
-    }
-    return found;
-  },
-}));
+vi.mock("../../content-dates/store", async () => {
+  const { holderKeyOf } = await import("../../languages/versions");
+  return {
+    readContentDates: async (
+      _ctx: unknown,
+      _collection: string,
+      ids: readonly string[],
+      locale: string
+    ) => {
+      dateReads.push([...ids]);
+      const found = new Map<string, string>();
+      for (const id of ids) {
+        const date = contentDates.get(`${id}@${locale}`);
+        if (date !== undefined) found.set(id, date);
+      }
+      return found;
+    },
+    // A batch of pages of one type or several, each by its key.
+    readContentDatesOf: async (
+      _ctx: unknown,
+      holders: readonly { collection: string; id: string }[],
+      locale: string
+    ) => {
+      dateReads.push(holders.map(holder => holder.id));
+      const found = new Map<string, string>();
+      for (const holder of holders) {
+        const date = contentDates.get(`${holder.id}@${locale}`);
+        if (date !== undefined) found.set(holderKeyOf(holder), date);
+      }
+      return found;
+    },
+  };
+});
 
 /** The language each page was resolved in, by id. */
 const resolvedIn = new Map<string, string | undefined>();
