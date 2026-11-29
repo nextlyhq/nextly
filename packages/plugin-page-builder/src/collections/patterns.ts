@@ -44,7 +44,7 @@ export const PATTERNS_SLUG = "patterns";
  * What the form draws the size with: the sizes the save dialog offers, by
  * the same names (`admin/saved-section-size-field`).
  */
-export const SAVED_SECTION_SIZE_FIELD_COMPONENT =
+const SAVED_SECTION_SIZE_FIELD_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
 
 /**

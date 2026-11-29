@@ -79,7 +79,7 @@ export const LAYOUTS_SLUG = "layouts";
  * What the form draws the `areas` rows with: a "Header" picker and a
  * "Footer" picker, writing the same rows (`admin/layout-areas-field`).
  */
-export const LAYOUT_AREAS_FIELD_COMPONENT =
+const LAYOUT_AREAS_FIELD_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
 
 /**
