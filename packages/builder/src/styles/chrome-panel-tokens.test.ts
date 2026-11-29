@@ -447,13 +447,73 @@ describe("the popups the Add surfaces open", () => {
  * A component wears one purple wherever the editor draws it: the canvas's
  * mark, its row in Layers, and its tile in the Add panel all read the one
  * component token, so none can drift to a purple of its own.
+ *
+ * Every colour a rule paints is checked, not one: a rule keeping the token in
+ * its `color` while its background drifted to the accent would still read
+ * the token once.
  */
 describe("the component colour", () => {
+  /** Each colour-painting declaration in a rule, by property. */
+  function paints(body: string): [string, string][] {
+    return body
+      .split(";")
+      .map(declaration => /^\s*([a-z-]+)\s*:\s*([\s\S]+)$/.exec(declaration))
+      .filter(match => match !== null)
+      .map(
+        match => [match[1] ?? "", (match[2] ?? "").trim()] as [string, string]
+      )
+      .filter(([property]) =>
+        /^(?:color|background(?:-color)?|outline(?:-color)?|border(?:-[a-z]+)*-color|border|box-shadow|fill|stroke)$/.test(
+          property
+        )
+      );
+  }
+
+  /** The custom properties one value reads. */
+  const reads = (value: string): string[] =>
+    [...value.matchAll(/var\((--[\w-]+)/g)].map(match => match[1] ?? "");
+
   it.each([
     /^\.nx-canvas-mark\[data-mark="selected"\]\[data-component\]\s*\{/m,
     /^\.nx-layer-row\[data-component\] \.nx-block-icon\s*\{/m,
-    /^\.nx-insert-panel\s+\[cmdk-item\]\[data-kind="component"\]:not\(\[data-refused="true"\]\)\s+> \.nx-block-icon\s*\{/m,
-  ])("is the one component token in %s", prelude => {
-    expect(ruleBody(CHROME, prelude)).toMatch(/var\(--nx-builder-component\)/);
+  ])("is the only colour %s paints", prelude => {
+    const painted = paints(ruleBody(CHROME, prelude));
+    expect(painted.length).toBeGreaterThan(0);
+    for (const [property, value] of painted) {
+      expect(reads(value), property).toEqual(["--nx-builder-component"]);
+    }
+  });
+
+  it("is the colour of an Add tile's mark, in its foreground and its tint", () => {
+    // A component tile hands its mark the token, which the mark paints with
+    // in place of the accent; a refused tile's gray is stated over both.
+    const tile = ruleBody(
+      CHROME,
+      /^\.nx-insert-panel \[data-kind="component"\]\s*\{/m
+    );
+    expect(declarations(tile).get("--nx-insert-mark")).toBe(
+      "var(--nx-builder-component)"
+    );
+    const mark = paints(
+      ruleBody(
+        CHROME,
+        /^\.nx-insert-panel \[cmdk-item\] > \.nx-block-icon\s*\{/m
+      )
+    );
+    expect(mark.map(([property]) => property).sort()).toEqual([
+      "background",
+      "color",
+    ]);
+    for (const [property, value] of mark) {
+      // The tile's mark colour, with the accent only as what a block's mark
+      // falls back to.
+      expect(reads(value), property).toEqual([
+        "--nx-insert-mark",
+        "--nx-primary",
+      ]);
+      expect(value, property).toMatch(
+        /var\(--nx-insert-mark,\s*var\(--nx-primary\)\)/
+      );
+    }
   });
 });

@@ -108,12 +108,11 @@ import type { InsertPanelProps } from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
-  filterEntries,
   paletteGroups,
   UNCATEGORISED,
   type InsertEntry,
 } from "./inserter";
-import { asksForSlider, SLIDER_STAND_IN } from "./inserter-palette";
+import { searchEntries } from "./inserter-palette";
 
 // The panel's props, its library notices, its tiles and what it offers where
 // live in modules of their own beside it; every name this module exported
@@ -181,8 +180,6 @@ export function InsertPanel({
   // Where a dragged block's insert is counted, as a clicked one's is.
   const usage = useInsertUsage();
   const [query, setQuery] = React.useState("");
-  // The search field, which its clear button hands the cursor back to.
-  const searchField = React.useRef<HTMLInputElement | null>(null);
   // Blocks first: what an author adds most. Sections holds the patterns.
   const [tab, setTab] = usePanelTab(summoned, summonedTab);
   /*
@@ -224,24 +221,11 @@ export function InsertPanel({
   const firstBlocksField = blocksFields?.[0]?.name;
   // The tab's share of the catalog, then the query. Refused entries stay, so
   // an empty list means the query matched nothing, or the tab holds nothing.
+  // A search for a slider that finds nothing is offered the gallery, under
+  // a line that says it is not one (`SliderNotice`).
   const tabEntries = catalog.filter(entry => tabOf(entry) === tab);
-  const matched = filterEntries(tabEntries, query);
-  // A search for a slider that finds nothing is offered the gallery itself
-  // (not its variations), under a line that says it is not one
-  // (`SliderNotice`); only where the gallery is there to offer.
-  const standIn = tabEntries.filter(
-    entry =>
-      entry.kind === "block" &&
-      entry.blockName === SLIDER_STAND_IN &&
-      entry.variationName === undefined
-  );
-  const sliderAsked =
-    matched.length === 0 && standIn.length > 0 && asksForSlider(query);
-  const groups = paletteGroups(
-    sliderAsked ? standIn : matched,
-    categoryOrder,
-    blockOrder
-  );
+  const searched = searchEntries(tabEntries, query);
+  const groups = paletteGroups(searched.entries, categoryOrder, blockOrder);
   // Whether the tab's whole library is one group, before a search leaves
   // fewer: the Saved sections tab then draws its list under no heading.
   const oneGroup =
@@ -340,46 +324,11 @@ export function InsertPanel({
         if (movesTheHighlight(event)) setMoved("keyboard");
       }}
     >
-      {/*
-        The search in a box of its own, with a clear button while it holds a
-        query: emptying it by hand is a run of backspaces, and the cursor
-        goes back to the field so the next search can be typed at once.
-      */}
-      <div className="nx-insert-panel__search">
-        <CommandInput
-          ref={searchField}
-          value={query}
-          onValueChange={setQuery}
-          placeholder={SEARCH_PLACEHOLDERS[tab]}
-        />
-        {query === "" ? null : (
-          <button
-            type="button"
-            className="nx-insert-panel__clear"
-            aria-label="Clear search"
-            onClick={() => {
-              setQuery("");
-              searchField.current?.focus();
-            }}
-            // The palette around it takes Enter for its highlighted tile and
-            // the arrows for the highlight; on the button they are its own.
-            onKeyDown={event => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                event.stopPropagation();
-                setQuery("");
-                searchField.current?.focus();
-                return;
-              }
-              if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                event.stopPropagation();
-              }
-            }}
-          >
-            <X aria-hidden="true" size={14} />
-          </button>
-        )}
-      </div>
+      <PanelSearch
+        query={query}
+        onQueryChange={setQuery}
+        placeholder={SEARCH_PLACEHOLDERS[tab]}
+      />
       <PlacementLine
         document={editor.document}
         flash={flash}
@@ -390,7 +339,7 @@ export function InsertPanel({
         offers={offers}
       />
       <LibraryNotices library={library} tier={tierOf(tab)} />
-      <SliderNotice shown={sliderAsked} />
+      <SliderNotice shown={searched.sliderAsked} />
       <CommandList
         className="nx-insert-panel__list"
         // A pointer that leaves the tiles returns the panel to rest; a
@@ -421,6 +370,8 @@ export function InsertPanel({
               // The aside's own id, beside the description's, so the tile
               // is described by the aside first, then what it is.
               const why = token === undefined ? undefined : `${token}-why`;
+              // A saved section's picture, drawn in place of the mark.
+              const picture = tilePicture(entry, renderPicture);
               return (
                 <CommandItem
                   // `value` is what cmdk reports on selection. The entry id is
@@ -432,6 +383,12 @@ export function InsertPanel({
                   // component colour, as its mark on the canvas and its row
                   // in Layers are.
                   data-kind={entry.kind}
+                  // A tile with a picture is laid out as a preview card.
+                  data-insert-tile={
+                    picture === null || picture === undefined
+                      ? undefined
+                      : "picture"
+                  }
                   onSelect={() => insert(offer)}
                   /*
                    * NAMED by the block and DESCRIBED by its sentence, rather
@@ -509,9 +466,7 @@ export function InsertPanel({
                     });
                   }}
                 >
-                  {tilePicture(entry, renderPicture) ?? (
-                    <BlockIconMark icon={entry.icon} size={20} />
-                  )}
+                  {picture ?? <BlockIconMark icon={entry.icon} size={20} />}
                   <span className="nx-insert-panel__label">{entry.label}</span>
                   {/* Kept in the tile and not drawn: `aria-describedby`
                       needs an element to point at, and keeping it here is what
@@ -634,6 +589,67 @@ function usePanelTab(
   }
   return [tab, setTab];
 }
+
+/**
+ * The palette's search, in a box of its own, with a clear button while it
+ * holds a query: emptying it by hand is a run of backspaces, and the cursor
+ * goes back to the field so the next search can be typed at once.
+ */
+function PanelSearch({
+  query,
+  onQueryChange,
+  placeholder,
+}: {
+  query: string;
+  onQueryChange: (query: string) => void;
+  placeholder: string;
+}): React.JSX.Element {
+  // The field, which the clear button hands the cursor back to.
+  const field = React.useRef<HTMLInputElement | null>(null);
+  const clear = (): void => {
+    onQueryChange("");
+    field.current?.focus();
+  };
+  return (
+    <div className="nx-insert-panel__search">
+      <CommandInput
+        ref={field}
+        value={query}
+        onValueChange={onQueryChange}
+        placeholder={placeholder}
+      />
+      {query === "" ? null : (
+        <button
+          type="button"
+          className="nx-insert-panel__clear"
+          aria-label="Clear search"
+          onClick={clear}
+          // The palette around it takes Enter for its highlighted tile and
+          // the arrows for the highlight; on the button they are its own.
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              clear();
+            } else if (CLEAR_KEEPS_KEYS.has(event.key)) {
+              event.stopPropagation();
+            }
+          }}
+        >
+          <X aria-hidden="true" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The keys the clear button keeps from the palette's highlight. */
+const CLEAR_KEEPS_KEYS: ReadonlySet<string> = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "Home",
+  "End",
+]);
 
 /**
  * A saved section's picture for its tile, or nothing to keep the mark: only

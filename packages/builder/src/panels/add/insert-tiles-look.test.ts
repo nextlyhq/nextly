@@ -106,15 +106,50 @@ describe("the Add panel's tiles", () => {
   });
 
   it("draw saved sections as preview cards, one across in a narrow panel and two in a wider one", () => {
-    const cards = rule(
-      ".nx-insert-panel [cmdk-group-items]:has(> [cmdk-item] > .nx-picture)"
-    );
+    // A group holding a tile with a picture lays out cards; the panel marks
+    // such a tile (`data-insert-tile="picture"`, its own test).
+    const cards = rule('[cmdk-group-items]:has([data-insert-tile="picture"])');
     // As many as fit at a card's least width: one in the narrowest panel,
     // two at its default, each wider than a block's tile can be.
     expect(cards).toMatch(
       /grid-template-columns:\s*repeat\(auto-fill, minmax\(8\.5rem, 1fr\)\)/
     );
-    const card = rule(".nx-insert-panel [cmdk-item]:has(> .nx-picture)");
+    const card = rule('.nx-insert-panel [data-insert-tile="picture"]');
     expect(card).toMatch(/align-items:\s*stretch/);
+    // The card's name at the editor's body size, its token rather than a
+    // size of its own.
+    const name = rule('[data-insert-tile="picture"] > .nx-insert-panel__label');
+    expect(name).toMatch(/font-size:\s*var\(--nx-builder-font-size\)/);
+  });
+
+  it("keep a pinned heading to one line, inside the clearance a reached tile keeps from it", () => {
+    // A plugin names its own groups, and a long name wrapping in the narrow
+    // panel would stand taller than the clearance, so a tile the arrows
+    // reach would scroll in under the heading's lower line.
+    const heading = rule(".nx-insert-panel [cmdk-group] [cmdk-group-heading]");
+    expect(heading).toMatch(/white-space:\s*nowrap/);
+    expect(heading).toMatch(/overflow:\s*hidden/);
+    expect(heading).toMatch(/text-overflow:\s*ellipsis/);
+    // Its one line and its padding fit within the list's scroll clearance.
+    const rem = (value: string | undefined): number => {
+      const token = /^var\((--[\w-]+)\)$/.exec(value ?? "")?.[1];
+      const resolved =
+        token === undefined
+          ? value
+          : new RegExp(`${token}:\\s*([^;]+);`).exec(SHEET)?.[1]?.trim();
+      const found = /^([\d.]+)rem$/.exec(resolved ?? "");
+      if (found === null) throw new Error(`not a rem length: ${value}`);
+      return Number(found[1]);
+    };
+    const [top, , bottom] = (/padding:\s*([^;]+);/.exec(heading)?.[1] ?? "")
+      .trim()
+      .split(/\s+/);
+    const line = /line-height:\s*([^;]+);/.exec(heading)?.[1]?.trim();
+    const clearance = /scroll-padding-top:\s*([^;]+);/
+      .exec(rule(".nx-insert-panel .nx-insert-panel__list"))?.[1]
+      ?.trim();
+    expect(rem(top) + rem(line) + rem(bottom)).toBeLessThanOrEqual(
+      rem(clearance)
+    );
   });
 });

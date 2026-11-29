@@ -255,6 +255,32 @@ describe("the Saved sections tab's pictures", () => {
     expect(columns()).toBe("2");
   });
 
+  it("marks a tile drawn with a picture as one, which the stylesheet lays out as a card", () => {
+    // The card layout follows the tiles that have a picture, not the tab: a
+    // host that draws none keeps the mark tiles as every tab lays them out.
+    registerBlocks([TEXT], { source: "acme" });
+    const view = render(
+      <InsertPanel
+        editor={editor()}
+        patterns={SECTIONS}
+        renderPicture={pictures()}
+      />
+    );
+    openTab("Saved sections");
+    expect(tile("Hero").getAttribute("data-insert-tile")).toBe("picture");
+    view.unmount();
+
+    render(
+      <InsertPanel
+        editor={editor()}
+        patterns={SECTIONS}
+        renderPicture={() => false}
+      />
+    );
+    openTab("Saved sections");
+    expect(tile("Hero").hasAttribute("data-insert-tile")).toBe(false);
+  });
+
   it("keeps the mark for a section the host draws no picture for, whatever it returns", () => {
     registerBlocks([TEXT], { source: "acme" });
     render(
