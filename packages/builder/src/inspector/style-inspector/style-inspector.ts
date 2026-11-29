@@ -71,9 +71,12 @@ import { styleProvenance } from "../../styles/style-provenance";
 import { readStyleValue } from "../../styles/style-values";
 import { fieldLabel, selectedNode } from "../inspector";
 import {
+  blockFamilyOf,
+  familyFold,
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
 } from "../inspector-sections";
@@ -195,6 +198,13 @@ export interface InspectedStyleProperty {
    * and it applies, or it holds a value here.
    */
   readonly common: boolean;
+  /**
+   * How the block's family keeps it out of view until it holds a value
+   * (`inspector-sections`, `FAMILY_FOLDS`): added from "Add CSS property",
+   * or revealed by its section's own button. Absent where the family shows
+   * it up front.
+   */
+  readonly folded?: FamilyFold;
 }
 
 /** One section of the Style tab, and the properties this block has in it. */
@@ -271,13 +281,11 @@ export function inspectStyle(
   // block that supports nothing: the retaining pass below still finds every
   // stored property, so the panel offers exactly the properties that ARE on the
   // page and offers each of them clear-only.
-  const offered = new Set(
+  const supported =
     definition === undefined
       ? []
-      : stylePropertiesForSupports(definition.supports).map(
-          entry => entry.property
-        )
-  );
+      : stylePropertiesForSupports(definition.supports);
+  const offered = new Set(supported.map(entry => entry.property));
   // Plus anything this node ALREADY stores here, whether the block still
   // supports it or not. Measured: neither `validation.ts` nor `compile-page.ts`
   // consults `supports`, so a value written before a block update removed the
@@ -313,6 +321,12 @@ export function inspectStyle(
     ),
     state,
   };
+  // What kind of block it is, from what it supports and what it draws: which
+  // rows make no sense on it, and so stay out of view until they hold one.
+  const family = blockFamilyOf(
+    new Set(supported.map(entry => entry.group)),
+    drawsRule(options, at)
+  );
   const inspected = [...allowed].flatMap(property => {
     const entry = getStyleProperty(property);
     const placement = placementOf(property, entry?.group ?? "effects");
@@ -334,7 +348,13 @@ export function inspectStyle(
       return [];
     }
     const has = applies(property, context);
-    const shows = tierShows(placement.tier, tiers);
+    const folded = familyFold(family, property);
+    // One the family adds from "Add CSS property" is out of view until the
+    // target holds a value for it, at this device and state or any other,
+    // then drawn in its section like any other.
+    const shows =
+      tierShows(placement.tier, tiers) &&
+      (folded !== "add" || storedAnywhere(styles, property));
     const fields = fieldAnswers(property, context);
     return [
       {
@@ -345,16 +365,19 @@ export function inspectStyle(
           tierShows: shows,
           ...(fields === undefined ? {} : { fieldApplies: fields }),
           common: row.set || (has && shows),
+          ...(folded === undefined ? {} : { folded }),
         },
       },
     ];
   });
   const sections: StyleSection[] = [];
   for (const section of INSPECTOR_SECTIONS) {
-    const properties = inspected
-      .filter(each => each.placement.section === section.key)
-      .sort((a, b) => a.placement.order - b.placement.order)
-      .map(each => each.row);
+    const properties = withLoneRowShown(
+      inspected
+        .filter(each => each.placement.section === section.key)
+        .sort((a, b) => a.placement.order - b.placement.order)
+        .map(each => each.row)
+    );
     // A section the block has nothing in is not drawn. Rendering an empty one
     // would offer an author somewhere to click that opens onto nothing.
     if (properties.length > 0) {
@@ -374,6 +397,48 @@ export function inspectStyle(
     ...(objectFit === undefined ? {} : { objectFit }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * Whether the block draws a rule (an `<hr>`), as the canvas reads it:
+ * `undefined` until it has, and false for a picture.
+ */
+function drawsRule(
+  options: StyleInspectionOptions | undefined,
+  at: ReadAt
+): boolean | undefined {
+  if (options?.media === true) return false;
+  const tag = at.cascade?.subject.tag;
+  return tag === undefined ? undefined : asciiLower(tag) === "hr";
+}
+
+/** Whether a target stores a property at any state and device. */
+function storedAnywhere(
+  styles: NodeStyles | undefined,
+  property: string
+): boolean {
+  return Object.values(styles ?? {}).some(byBreakpoint =>
+    Object.values(byBreakpoint ?? {}).some(
+      values => values !== undefined && Object.hasOwn(values, property)
+    )
+  );
+}
+
+/**
+ * A section's rows, with a row waiting behind the section's own button shown
+ * up front where no other row of the section is: a Background offering only
+ * an image shows it, rather than a button and nothing else.
+ */
+function withLoneRowShown(
+  rows: readonly InspectedStyleProperty[]
+): InspectedStyleProperty[] {
+  const others = (row: InspectedStyleProperty) =>
+    rows.some(each => each !== row && each.offered && each.tierShows);
+  return rows.map(row => {
+    if (row.folded !== "reveal" || others(row)) return row;
+    const { folded: _shown, ...upFront } = row;
+    return upFront;
+  });
 }
 
 /**
