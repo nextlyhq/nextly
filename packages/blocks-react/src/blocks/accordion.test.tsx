@@ -365,3 +365,87 @@ describe("an accordion's title levels, as offered and as drawn", () => {
     );
   });
 });
+
+describe("a question set to Row, on a published page", () => {
+  const resolver = createBlockResolver([...coreBlocks]);
+  const CONTEXT = {
+    breakpoints: {
+      viewport: [{ id: "base", label: "Desktop" }],
+      container: [],
+    },
+  };
+  const BODY = blockPartClassName(ACCORDION_ITEM_BLOCK, "body");
+  const DISCLOSURE = blockPartClassName(ACCORDION_ITEM_BLOCK, "disclosure");
+  const words = (id: string, text: string) => ({
+    id,
+    type: "core/text",
+    version: 1,
+    props: { text },
+  });
+  /** An accordion of one question holding two blocks, styled as given. */
+  const page = (itemStyles?: unknown): BlockDocument =>
+    ({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "acc",
+          type: ACCORDION_BLOCK,
+          version: 1,
+          props: {},
+          slots: {
+            children: [
+              {
+                id: "q",
+                type: ACCORDION_ITEM_BLOCK,
+                version: 1,
+                props: { title: "Q", open: true },
+                ...(itemStyles === undefined ? {} : { styles: itemStyles }),
+                slots: { children: [words("a", "Left"), words("b", "Right")] },
+              },
+            ],
+          },
+        },
+      ],
+    }) as unknown as BlockDocument;
+  const markup = (document: BlockDocument): string =>
+    renderToStaticMarkup(
+      <PageRenderer
+        document={document}
+        blocks={resolver}
+        styles={resolvePageStyles(document, undefined, CONTEXT, resolver)}
+      />
+    );
+  const row = { base: { base: { display: "flex", flexDirection: "row" } } };
+
+  it("lays its blocks out in a row in its body, under its title", () => {
+    const html = markup(page(row));
+    // Both blocks are in the body, which comes after the summary.
+    expect(html).toMatch(
+      new RegExp(
+        `</summary><div class="${BODY}"><p [^>]*>Left</p><p [^>]*>Right</p></div></details>`
+      )
+    );
+    // The row is written on the body, inside the question's <details>.
+    expect(html).toMatch(
+      new RegExp(
+        `\\.${DISCLOSURE} > \\.${BODY} \\{ display: flex; flex-direction: row \\}`
+      )
+    );
+    // The <details> itself is drawn as the browser draws it: its title
+    // stays on a line of its own above the row.
+    expect(html).toMatch(new RegExp(`\\.${DISCLOSURE} \\{ display: revert \\}`));
+    // And the blocks in the row keep no flow margin, spaced by the gap.
+    expect(html).toMatch(
+      new RegExp(
+        `\\.${DISCLOSURE} > \\.${BODY} > \\* \\+ \\*\\) \\{ margin-block-start: 0 \\}`
+      )
+    );
+  });
+
+  it("writes no arranging for a question that sets none", () => {
+    const html = markup(page());
+    expect(html).not.toContain("flex-direction: row");
+    expect(html).not.toContain("display: revert");
+  });
+});

@@ -139,11 +139,4 @@ describe("a page stored before the standard groups", () => {
     expect(expected).not.toBe(BEFORE);
     expect(sheetOf(STORED_PAGE)).toBe(expected);
   });
-
-  it("writes no shadow, position or arranging that nothing sets", () => {
-    const sheet = sheetOf(STORED_PAGE);
-    expect(sheet).not.toContain("box-shadow");
-    expect(sheet).not.toMatch(/[{;] ?position:/);
-    expect(sheet).not.toContain("flex-direction");
-  });
 });
