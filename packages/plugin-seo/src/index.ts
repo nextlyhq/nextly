@@ -111,6 +111,7 @@ export type {
   DetailSource,
   ReadStructuredDataRules,
   StructuredDataBrand,
+  StructuredDataCredential,
   StructuredDataEmployer,
   StructuredDataOptions,
   StructuredDataOwnerKind,
