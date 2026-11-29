@@ -2148,6 +2148,9 @@ describe("the background image and gradient, which both write background-image",
   it("draws the image picker for the image only, and the gradient as its own field", () => {
     // Both rows set `background-image`; only the image is a file to choose.
     mount({ background: { image: true, gradient: true } });
+    // A block holding no blocks keeps its image behind "+ Image" while a
+    // gradient is up front beside it.
+    fireEvent.click(screen.getByRole("button", { name: "+ Image" }));
     expect(
       fieldsOf("background").getByRole("group", { name: "Image" })
     ).toBeTruthy();

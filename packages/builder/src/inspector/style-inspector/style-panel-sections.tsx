@@ -357,17 +357,48 @@ const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Whether a row waits behind its section's own button: the block's kind
- * keeps it out of view, it holds nothing here, and the author hasn't
- * brought it in.
+ * keeps it out of view, the author hasn't brought it in, and no image is set
+ * for it: none stored here or at another device or state, and none reaching
+ * it from a shared style or the block's defaults.
  */
 function waitsBehindButton(
   property: InspectedStyleProperty,
-  revealed: ReadonlySet<string>
+  revealed: ReadonlySet<string>,
+  surroundings: StyleFieldSurroundings,
+  target: StyleTarget
 ): boolean {
   return (
     property.folded === "reveal" &&
     !property.set &&
-    !revealed.has(property.property)
+    !revealed.has(property.property) &&
+    !imageReaches(surroundings, target)
+  );
+}
+
+/**
+ * Whether a background image is set for what is edited: stored at any device
+ * or state of the target, or the image that wins here naming one. The image
+ * and the gradient both write `background-image`; only an image's value
+ * reads a `url(` (or a variable, which may stand for one).
+ */
+function imageReaches(
+  surroundings: StyleFieldSurroundings,
+  target: StyleTarget
+): boolean {
+  const { styles } = fieldStyles(
+    target,
+    surroundings.editor,
+    surroundings.nodeId
+  );
+  if (anyAddress(styles, values => backgroundAt(values) !== undefined)) {
+    return true;
+  }
+  const answer = surroundings.provenanceOf(BACKGROUND_IMAGE_LEAF);
+  if (answer === undefined || answer.provenance.kind === "unset") return false;
+  const { value } = answer.provenance.entry;
+  return (
+    paintsBackgroundImage("url", value) &&
+    (typeof value !== "string" || /url\(/i.test(value))
   );
 }
 
@@ -593,7 +624,12 @@ function SectionFields({
                 : [property.property]
             }
           >
-            {waitsBehindButton(property, revealed ?? NONE) ? (
+            {waitsBehindButton(
+              property,
+              revealed ?? NONE,
+              surroundings,
+              target
+            ) ? (
               <BackgroundImageReveal
                 onReveal={() => {
                   onReveal?.(property.property);

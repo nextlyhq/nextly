@@ -283,7 +283,7 @@ export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
     rows: ["position"],
   },
   {
-    change: "Layout on the Accordion item, which holds any blocks",
+    change: "Arranging on the Accordion item, which holds any blocks",
     blocks: ["core/accordion-item"],
     group: "Layout",
     rows: [...LAYOUT, ...ARRANGE_GAPS],

@@ -133,8 +133,6 @@ describe("which tier shows without being asked", () => {
       "gap",
       "gridTemplateColumns",
       "gridTemplateRows",
-      "objectFit",
-      "objectPosition",
       "flexGrow",
       "flexShrink",
       "flexBasis",
@@ -161,6 +159,12 @@ describe("which tier shows without being asked", () => {
 
   it("shows an aspect ratio at once on an image, and offers it to add on a box", () => {
     expect(placementOf("aspectRatio", "dimensions").tier).toBe(
+      "common-on-media"
+    );
+    // An image's fit and focal point too: they have an effect only on a
+    // picture, so the tier says what the engine's answer already does.
+    expect(placementOf("objectFit", "dimensions").tier).toBe("common-on-media");
+    expect(placementOf("objectPosition", "dimensions").tier).toBe(
       "common-on-media"
     );
     expect(tierShows("common-on-media", { ...plain, replaced: true })).toBe(

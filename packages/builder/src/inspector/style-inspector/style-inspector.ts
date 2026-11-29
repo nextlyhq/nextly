@@ -370,10 +370,12 @@ export function inspectStyle(
   });
   const sections: StyleSection[] = [];
   for (const section of INSPECTOR_SECTIONS) {
-    const properties = inspected
-      .filter(each => each.placement.section === section.key)
-      .sort((a, b) => a.placement.order - b.placement.order)
-      .map(each => each.row);
+    const properties = withLoneRowShown(
+      inspected
+        .filter(each => each.placement.section === section.key)
+        .sort((a, b) => a.placement.order - b.placement.order)
+        .map(each => each.row)
+    );
     // A section the block has nothing in is not drawn. Rendering an empty one
     // would offer an author somewhere to click that opens onto nothing.
     if (properties.length > 0) {
@@ -393,6 +395,23 @@ export function inspectStyle(
     ...(objectFit === undefined ? {} : { objectFit }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * A section's rows, with a row waiting behind the section's own button shown
+ * up front where no other row of the section is: a Background offering only
+ * an image shows it, rather than a button and nothing else.
+ */
+function withLoneRowShown(
+  rows: readonly InspectedStyleProperty[]
+): InspectedStyleProperty[] {
+  const others = (row: InspectedStyleProperty) =>
+    rows.some(each => each !== row && each.offered && each.tierShows);
+  return rows.map(row => {
+    if (row.folded !== "reveal" || others(row)) return row;
+    const { folded: _shown, ...upFront } = row;
+    return upFront;
+  });
 }
 
 /**

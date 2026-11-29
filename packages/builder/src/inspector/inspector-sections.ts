@@ -373,7 +373,9 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
  * what it supports:
  *
  * - `container`: lays other blocks out (it supports Layout).
- * - `space`: empty space, supporting only Spacing and Size.
+ * - `space`: empty space, supporting Spacing and Size and nothing else: it
+ *   has a size, and space around it. A block offering Spacing alone has no
+ *   size of its own to be space with.
  * - `line`: a line, supporting Border but neither Text nor Background, and
  *   known to draw no picture. An embed supports the same groups and draws
  *   one, which is what tells the two apart.
@@ -381,11 +383,8 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
  */
 export type BlockFamily = "container" | "content" | "line" | "space";
 
-/** The groups an empty space supports, and nothing else. */
-const SPACE_GROUPS: ReadonlySet<StyleGroup> = new Set([
-  "spacing",
-  "dimensions",
-]);
+/** The groups an empty space supports, all of them and nothing else. */
+const SPACE_GROUPS: readonly StyleGroup[] = ["spacing", "dimensions"];
 
 /** The groups that give a block something of its own to draw. */
 const DRAWN_GROUPS: readonly StyleGroup[] = [
@@ -406,7 +405,10 @@ export function blockFamilyOf(
 ): BlockFamily | undefined {
   if (groups.size === 0) return undefined;
   if (groups.has("layout")) return "container";
-  if (groups.has("spacing") && [...groups].every(g => SPACE_GROUPS.has(g))) {
+  if (
+    groups.size === SPACE_GROUPS.length &&
+    SPACE_GROUPS.every(group => groups.has(group))
+  ) {
     return "space";
   }
   const draws = DRAWN_GROUPS.some(group => groups.has(group));
@@ -420,7 +422,9 @@ export function blockFamilyOf(
 /**
  * How a row a family keeps out of view is reached: `add`, from "Add CSS
  * property" and "Find a setting", like a row of the `more` tier; `reveal`, by
- * its own section's button ("+ Image"), where it then shows in place.
+ * its own section's button ("+ Image"), where it then shows in place. A row
+ * to reveal that would be its section's only one shows up front instead: a
+ * section holding nothing but a button would only hide it.
  */
 export type FamilyFold = "add" | "reveal";
 
