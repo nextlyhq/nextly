@@ -382,27 +382,27 @@ export function StyleControlField({
               />
               <InheritedValue.Provider value={inherited}>
                 <InheritedSource.Provider value={inheritedFrom}>
-                {/* Several paths in one edit, for a control that sets more than its own. */}
-                <FieldPathWrites.Provider value={writes.commitPaths}>
-                  <FieldValue
-                    asSide={asSide}
-                    id={id}
-                    labelledBy={labelId}
-                    control={control}
-                    stored={stored}
-                    inherited={inherited}
-                    actionName={actionName}
-                    clearOnly={clearOnly}
-                    tokens={tokens}
-                    prefersDark={prefersDark}
-                    pairedColour={pairedColour}
-                    obscuredBy={obscuredBy}
-                    describedBy={describedBy}
-                    onCommit={commit}
-                    onCommitSides={writes.commitSides}
-                    refusal={issue}
-                  />
-                </FieldPathWrites.Provider>
+                  {/* Several paths in one edit, for a control that sets more than its own. */}
+                  <FieldPathWrites.Provider value={writes.commitPaths}>
+                    <FieldValue
+                      asSide={asSide}
+                      id={id}
+                      labelledBy={labelId}
+                      control={control}
+                      stored={stored}
+                      inherited={inherited}
+                      actionName={actionName}
+                      clearOnly={clearOnly}
+                      tokens={tokens}
+                      prefersDark={prefersDark}
+                      pairedColour={pairedColour}
+                      obscuredBy={obscuredBy}
+                      describedBy={describedBy}
+                      onCommit={commit}
+                      onCommitSides={writes.commitSides}
+                      refusal={issue}
+                    />
+                  </FieldPathWrites.Provider>
                 </InheritedSource.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>

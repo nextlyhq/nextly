@@ -59,6 +59,7 @@ import type { OpenAt } from "./builder-address";
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { listEntryCollectionOf } from "./canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas-source-check";
+import { EditorColourSaving } from "./colour-saving";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
@@ -84,7 +85,6 @@ import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import { useEditorTopBar } from "./editor-top-bar";
 import type { CardVerbs, EditorView } from "./editor-view";
-import { EditorColourSaving } from "./colour-saving";
 import { EditorHiddenColours } from "./hidden-colours";
 import {
   useMediaSearchReader,

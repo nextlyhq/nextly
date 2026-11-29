@@ -28,7 +28,11 @@ import { ColorPicker } from "@nextlyhq/ui";
 import { ChevronRight } from "lucide-react";
 import * as React from "react";
 
-import { ChoiceList, type ChoiceGroup, type ListedChoice } from "../../choice-list";
+import {
+  ChoiceList,
+  type ChoiceGroup,
+  type ListedChoice,
+} from "../../choice-list";
 import { COLOUR_PICKER_WORDS } from "../../editor-words";
 import { colourGroups } from "../../panels/design/colour-groups";
 import { useRecentChoices } from "../../panels/design/recent-colours";
@@ -75,9 +79,10 @@ function currentKeyOf(stored: StyleValue | undefined): string | undefined {
 }
 
 /** Each colour's group name, by identity, as the Design panel groups them. */
-function groupsOf(
-  tokens: SiteTokenSet | undefined
-): { byIdentity: ReadonlyMap<string, string>; groups: ChoiceGroup[] } {
+function groupsOf(tokens: SiteTokenSet | undefined): {
+  byIdentity: ReadonlyMap<string, string>;
+  groups: ChoiceGroup[];
+} {
   const grouped = colourGroups(
     tokens === undefined ? undefined : resolveSiteTokens(tokens)
   );
@@ -116,7 +121,9 @@ function restingRows(
   }
   return [
     ...leading,
-    ...choices.map(token => variableRow(token, choices, byIdentity, fallbackGroup)),
+    ...choices.map(token =>
+      variableRow(token, choices, byIdentity, fallbackGroup)
+    ),
   ];
 }
 
@@ -355,14 +362,15 @@ export function ColourChoices({
   const [query, setQuery] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [refused, setRefused] = React.useState(false);
-  const { byIdentity, groups } = React.useMemo(() => groupsOf(tokens), [tokens]);
+  const { byIdentity, groups } = React.useMemo(
+    () => groupsOf(tokens),
+    [tokens]
+  );
   const fallbackGroup = groups.at(-1)?.group ?? COLOUR_PICKER_WORDS.list;
   const resting = restingRows(choices, offersNone, byIdentity, fallbackGroup);
   const listedGroups: ChoiceGroup[] = [
     { group: LEADING_GROUP, heading: "" },
-    ...(groups.length === 0
-      ? [{ group: fallbackGroup, heading: "" }]
-      : groups),
+    ...(groups.length === 0 ? [{ group: fallbackGroup, heading: "" }] : groups),
   ];
   const choose = (value: StyleValue | null): void => {
     onChoose(value);

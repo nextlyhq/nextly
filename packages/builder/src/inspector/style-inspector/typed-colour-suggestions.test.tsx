@@ -344,9 +344,10 @@ describe("what a colour box says, and where it leaves focus", () => {
     // Picked from the swatch's own list, not typed.
     fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
     fireEvent.click(
-      within(
-        screen.getByRole("listbox", { name: "Site colors" })
-      ).getByRole("option", { name: "Yellow 500" })
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "Yellow 500" }
+      )
     );
     expect(colourOf()).toEqual({ $token: "color.yellow.500" });
     expect(screen.queryByRole("alert")).toBeNull();

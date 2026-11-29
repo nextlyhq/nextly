@@ -240,9 +240,7 @@ describe("the picker leads with the site's colour variables", () => {
     expect(JSON.stringify(editor.applyAll.mock.calls[0])).toContain(
       '{"$token":"color.brand"}'
     );
-    expect(
-      screen.queryByRole("listbox", { name: "Site colors" })
-    ).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
   });
 
   it("shows the chosen variable's swatch and name on the trigger", () => {
@@ -321,9 +319,7 @@ describe("the picker leads with the site's colour variables", () => {
     openPicker();
     fireEvent.keyDown(variables(), { key: "Escape" });
     await settle();
-    expect(
-      screen.queryByRole("listbox", { name: "Site colors" })
-    ).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
 
@@ -348,9 +344,7 @@ describe("the picker leads with the site's colour variables", () => {
     // Nothing that is no site colour: "Not set" does not answer "tone 7".
     expect(found.every(text => text?.startsWith("Tone"))).toBe(true);
     fireEvent.change(search, { target: { value: "zzz" } });
-    expect(
-      screen.getByText("No colors match this search.")
-    ).toBeDefined();
+    expect(screen.getByText("No colors match this search.")).toBeDefined();
   });
 
   it("says the variables are still being read before they arrive, and still offers Custom colour", () => {
@@ -359,12 +353,8 @@ describe("the picker leads with the site's colour variables", () => {
     // none.
     mount(styles(), null);
     openPicker();
-    expect(
-      screen.getByText("Reading this site’s colors…")
-    ).toBeDefined();
-    expect(
-      screen.queryByText("This site has no colors yet.")
-    ).toBeNull();
+    expect(screen.getByText("Reading this site’s colors…")).toBeDefined();
+    expect(screen.queryByText("This site has no colors yet.")).toBeNull();
     // Only what needs no site colour: "Not set".
     expect(
       within(variables())

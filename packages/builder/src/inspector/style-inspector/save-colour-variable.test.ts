@@ -58,9 +58,9 @@ describe("a colour saved from a block's picker", () => {
       .map(token => tokenDisplayLabel(token));
     expect(labels).toEqual(["Brand", "White", "White 2", "white 3"]);
     // Three colours, three identities.
-    expect(
-      new Set([once.identity, twice.identity, thrice.identity]).size
-    ).toBe(3);
+    expect(new Set([once.identity, twice.identity, thrice.identity]).size).toBe(
+      3
+    );
   });
 
   it("checks the name against colours only: a spacing step of the name is no clash", () => {
@@ -79,7 +79,10 @@ describe("a colour saved from a block's picker", () => {
   });
 
   it("adds to a site that has no colours of its own yet", () => {
-    const saved = withSavedColour(undefined, { name: "Black", value: "#000000" });
+    const saved = withSavedColour(undefined, {
+      name: "Black",
+      value: "#000000",
+    });
     expect(saved.tokens.tokens).toHaveLength(1);
     expect(saved.identity).toBe("color.black");
   });

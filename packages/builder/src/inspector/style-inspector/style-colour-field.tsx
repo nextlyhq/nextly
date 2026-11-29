@@ -22,9 +22,9 @@ import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
+import { COLOUR_PICKER_WORDS } from "../../editor-words";
 import { useLiveGesture } from "../../live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
-import { COLOUR_PICKER_WORDS } from "../../editor-words";
 import {
   RecentColoursStore,
   rememberColour,

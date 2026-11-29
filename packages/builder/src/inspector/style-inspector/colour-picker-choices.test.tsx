@@ -348,7 +348,9 @@ describe("a search that is a colour", () => {
     const live = mountLive({ save: SAVE });
     open(BACKGROUND);
     search("white");
-    fireEvent.click(within(list()).getByRole("option", { name: "Use #FFFFFF" }));
+    fireEvent.click(
+      within(list()).getByRole("option", { name: "Use #FFFFFF" })
+    );
     expect(stored(live, "backgroundColor")).toBe("#FFFFFF");
     expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
   });

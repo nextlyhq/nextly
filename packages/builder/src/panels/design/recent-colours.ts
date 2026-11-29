@@ -13,7 +13,11 @@
  *
  * @module recent-colours
  */
-import { isRawColour, isTokenRef, type StyleValue } from "@nextlyhq/blocks-engine";
+import {
+  isRawColour,
+  isTokenRef,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import {
@@ -108,9 +112,7 @@ const textStore = (text: string | null): PreferenceStore => ({
 });
 
 /** The stored list as it stands, redrawn whenever any picker remembers one. */
-function useStoredList(
-  store: PreferenceStore | undefined
-): readonly string[] {
+function useStoredList(store: PreferenceStore | undefined): readonly string[] {
   // The stored text is the snapshot: a string compares by value, so a picker
   // redraws only when the list changed.
   const raw = React.useSyncExternalStore(

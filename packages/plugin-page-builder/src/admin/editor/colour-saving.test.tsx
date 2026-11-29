@@ -92,7 +92,9 @@ describe("Save as color, stored by the editor", () => {
     );
     // The site's own colour is kept, and the save is merged from the set it
     // was made from, without the new one.
-    expect(sent).toContainEqual(expect.objectContaining({ name: "color.brand" }));
+    expect(sent).toContainEqual(
+      expect.objectContaining({ name: "color.brand" })
+    );
     const base = (only?.options as { base: SiteTokenSet }).base.tokens;
     expect(base.some(token => token.name === "color.white")).toBe(false);
     // Not held for a pause: the field connects only once it is stored.

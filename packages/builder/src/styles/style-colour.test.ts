@@ -1105,7 +1105,11 @@ describe("the colour variables a typed colour box suggests", () => {
 
 describe("a colour a picker's search reads as a value", () => {
   /** A colour variable as a picker is offered it, light and dark. */
-  const colour = (label: string, light: string, dark = light): SiteVariable => ({
+  const colour = (
+    label: string,
+    light: string,
+    dark = light
+  ): SiteVariable => ({
     identity: `color.${label.toLowerCase()}`,
     name: `color.${label.toLowerCase()}`,
     label,
@@ -1156,16 +1160,27 @@ describe("a colour a picker's search reads as a value", () => {
     expect(holding("#fffffe")).toEqual([]);
   });
 
-  it.each(["yellow 500", "yellow", "red", "Paper", "#ff", "rgb(0 0)", "", "acc", "bad", "fff", "cafe12"])(
-    "reads %j as no colour: names are the list's to match",
-    text => {
-      expect(searchedColour(text, OFFERED)).toBeUndefined();
-    }
-  );
+  it.each([
+    "yellow 500",
+    "yellow",
+    "red",
+    "Paper",
+    "#ff",
+    "rgb(0 0)",
+    "",
+    "acc",
+    "bad",
+    "fff",
+    "cafe12",
+  ])("reads %j as no colour: names are the list's to match", text => {
+    expect(searchedColour(text, OFFERED)).toBeUndefined();
+  });
 
   it("finds the variables holding a colour word for a typed box too", () => {
     expect(
-      colourVariablesMatching("white", OFFERED).map(match => match.variable.label)
+      colourVariablesMatching("white", OFFERED).map(
+        match => match.variable.label
+      )
     ).toEqual(["Paper", "Snow"]);
     expect(
       colourVariablesMatching("hsl(0 0% 0%)", OFFERED).map(

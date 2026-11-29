@@ -35,10 +35,7 @@ import { offerableTokens } from "./site-style-studios";
 /** What the provider reads from the editor's view. */
 type ColourSavingView = Pick<
   EditorView,
-  | "canvasSiteStyle"
-  | "siteStylePending"
-  | "siteStyleError"
-  | "configSiteStyle"
+  "canvasSiteStyle" | "siteStylePending" | "siteStyleError" | "configSiteStyle"
 >;
 
 /** Provides "Save as color" to every colour picker in `children`. */

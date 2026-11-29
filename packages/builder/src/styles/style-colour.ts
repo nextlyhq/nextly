@@ -691,12 +691,11 @@ export function colourVariablesMatching(
  * word is a name the list matches, since a site's "Red" need not be #ff0000
  * and guessing the nearest colour to a word would offer one nobody asked for.
  */
-const COLOUR_WORDS: Readonly<Record<string, { hex: string; name: string }>> =
-  {
-    white: { hex: "#ffffff", name: "White" },
-    black: { hex: "#000000", name: "Black" },
-    transparent: { hex: "#00000000", name: "Transparent" },
-  };
+const COLOUR_WORDS: Readonly<Record<string, { hex: string; name: string }>> = {
+  white: { hex: "#ffffff", name: "White" },
+  black: { hex: "#000000", name: "Black" },
+  transparent: { hex: "#00000000", name: "Transparent" },
+};
 
 /** A colour as typed text is read: its hex, and the word it was, if one. */
 interface TypedColourValue {
@@ -717,7 +716,8 @@ function typedColourValue(text: string): TypedColourValue | undefined {
   const named = COLOUR_WORDS[trimmed.toLowerCase()];
   if (named !== undefined) return { hex: named.hex, word: named.name };
   const engine = colourHexOf(trimmed, undefined);
-  if (engine !== undefined) return { hex: engine.toLowerCase(), word: undefined };
+  if (engine !== undefined)
+    return { hex: engine.toLowerCase(), word: undefined };
   // `hsl()` only: the picker's reader also takes hex without its "#", and
   // "acc" or "bad" typed as a name is no colour.
   const read = /^hsla?\(/i.test(trimmed) ? parseColour(trimmed) : null;

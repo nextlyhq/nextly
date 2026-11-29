@@ -175,8 +175,7 @@ const openPicker = (): void => {
   fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
 };
 
-const recent = (): HTMLElement =>
-  screen.getByRole("group", { name: "Recent" });
+const recent = (): HTMLElement => screen.getByRole("group", { name: "Recent" });
 
 const follows = (first: Node, second: Node): boolean =>
   (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !==
@@ -334,9 +333,10 @@ describe("a block's colour picker", () => {
     mount(store);
     openPicker();
     fireEvent.click(
-      within(
-        screen.getByRole("listbox", { name: "Site colors" })
-      ).getByRole("option", { name: "Brand" })
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "Brand" }
+      )
     );
     expect(JSON.parse(store.value ?? "[]")).toEqual(["variable:color.brand"]);
   });
