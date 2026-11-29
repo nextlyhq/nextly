@@ -493,7 +493,10 @@ export function childPlaceHint(
   const role = roleOf(parent, "width", tiers.flow);
   if (role === null || !placeable(role, tiers.flow)) return [];
   const values = tiers.inForce(editing);
-  const writes = placeWrites(role, place, values, tiers.flow);
+  const writes = {
+    ...placeWrites(role, place, values, tiers.flow),
+    ...fitKept(tiers, editing, parent, role),
+  };
   // In a Stack's flow both margins, as the choice leaves them: a margin it
   // doesn't write is the author's, and stays.
   const shown: readonly LayoutProperty[] =
@@ -518,7 +521,10 @@ export function planChildPlace(
 ): LayoutWrite[] {
   const role = roleOf(parent, "width", tiers.flow);
   if (role === null || !placedHere(tiers, editing, role)) return [];
-  const writes = placeWrites(role, place, tiers.inForce(editing), tiers.flow);
+  const writes = {
+    ...placeWrites(role, place, tiers.inForce(editing), tiers.flow),
+    ...fitKept(tiers, editing, parent, role),
+  };
   return [
     ...childWrites(tiers, editing, writes, undefined),
     ...(role === "flow" ? smallerPlacesKept(tiers, editing, writes) : []),
@@ -526,10 +532,39 @@ export function planChildPlace(
 }
 
 /**
+ * What keeps a Fit block Fit once Align no longer sizes it: a block stored
+ * with an automatic width and a self-alignment (the old left pin) is Fit
+ * only by that alignment, and would stretch to Fill under a parent that
+ * stretches once it's cleared. It gets Fit's own width.
+ */
+function fitKept(
+  tiers: LayoutTiers,
+  editing: string,
+  parent: ParentArrangement,
+  role: AxisRole
+): ChoiceWrites {
+  if (role === "flow" || !automatic(tiers.inForce(editing).width)) return {};
+  return readChildSize(tiers, editing, parent, "width").choice === "fit"
+    ? roleWrites(role, "width").fit
+    : {};
+}
+
+/** Whether a device's own values place the block: an auto margin or a self-alignment. */
+function ownPlace(own: LayoutValues): boolean {
+  return (
+    INLINE_MARGINS.some(side => own[side] === "auto") ||
+    own.alignSelf !== undefined ||
+    own.justifySelf !== undefined
+  );
+}
+
+/**
  * What keeps a smaller device's own place in a Stack's flow when a wider
  * one's changes. An auto margin set at the wider device reaches every
- * smaller one; where one holds its own auto on the other side, the two
- * would center it. That device keeps the side it had there.
+ * smaller one; where one holds its own place (an auto margin on the other
+ * side, or a self-alignment where it lays out as a flex column or a Grid,
+ * which an auto margin outranks), it would move the block there. That
+ * device keeps the side it had.
  */
 function smallerPlacesKept(
   tiers: LayoutTiers,
@@ -539,7 +574,7 @@ function smallerPlacesKept(
   const kept: LayoutWrite[] = [];
   for (const device of tiers.order.slice(tiers.order.indexOf(editing) + 1)) {
     const own = tiers.own(device);
-    if (!INLINE_MARGINS.some(side => own[side] === "auto")) continue;
+    if (!ownPlace(own)) continue;
     const before = tiers.inForce(device);
     for (const side of INLINE_MARGINS) {
       if (writes[side] !== "auto" || own[side] !== undefined) continue;
@@ -585,7 +620,7 @@ function crossSize(
 ): ChildSize {
   // Fit's own width, which keeps it to its content under a parent that
   // stretches; Align says where it sits.
-  if (placed && size === "fit-content") return fitContentSize(ownSelf);
+  if (size === "fit-content") return fitContentSize(ownSelf, placed);
   const deferred = automaticSelf(ownSelf);
   const self = selfInForce(ownSelf, items);
   const chosen = choiceSelf(self, placed);
@@ -597,12 +632,15 @@ function crossSize(
 }
 
 /**
- * A Fit width's own `fit-content` where Align is offered: Fit, unless its
+ * A Fit width's own `fit-content`: Fit, unless its
  * self-alignment is one Align has no word for (a baseline), which stays
  * Custom so its row is drawn and the next choice doesn't clear it unseen.
  */
-function fitContentSize(ownSelf: string | undefined): ChildSize {
-  return choiceSelf(ownSelf, true) || automaticSelf(ownSelf)
+function fitContentSize(
+  ownSelf: string | undefined,
+  placed: boolean
+): ChildSize {
+  return choiceSelf(ownSelf, placed) || automaticSelf(ownSelf)
     ? { choice: "fit" }
     : { choice: "custom" };
 }
