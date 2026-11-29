@@ -30,6 +30,9 @@
     "Insert column to the left",
     "Insert column to the right"
   ],
+  "packages/admin/src/components/features/releases/ScheduleReleaseDialog.tsx": [
+    "Not a timezone this browser recognises. Use an IANA name such as Europe/Berlin."
+  ],
   "packages/admin/src/components/features/settings/EmailTemplateForm/EmailTemplateForm.tsx": [
     "Click into a heading, text, button label or alt text, then insert the variable."
   ],
@@ -41,6 +44,9 @@
   "packages/admin/src/components/features/settings/EmailTemplateForm/written/WrittenBody.tsx": [
     "Insert an item field: {…}",
     "Click into a block inside this list, then insert the item field."
+  ],
+  "packages/admin/src/components/features/settings/workflows/WorkflowSettingsDetail.tsx": [
+    "Labels and colours"
   ],
   "packages/blocks-engine/src/style/site-tokens.ts": [
     "Space between blocks",
