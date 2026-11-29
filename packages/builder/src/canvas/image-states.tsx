@@ -89,6 +89,7 @@ import {
   GALLERY_STATE_WORDS,
 } from "./gallery-states-model";
 import {
+  boxInFrameViewport,
   layoutFragments,
   overlaySpaceOf,
   renderSkips,
@@ -769,11 +770,21 @@ function asideFit(plate: HTMLElement): { up: boolean; end: boolean } {
   const aside = plate.querySelector(".nx-image-state__aside");
   const layer = plate.closest(".nx-canvas-layer") ?? plate.offsetParent;
   if (aside === null || layer === null) return { up: false, end: false };
-  return asideOpening(
-    plate.getBoundingClientRect(),
-    aside.getBoundingClientRect(),
-    layer.getBoundingClientRect()
-  );
+  // All three are drawn in the editor's own document, so their client
+  // boxes, read through the one module that reads rectangles, compare as
+  // they are.
+  return asideOpening(screenBox(plate), screenBox(aside), screenBox(layer));
+}
+
+/** An element's client box, as `asideOpening` reads one. */
+function screenBox(element: Element): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  const { x, y, width, height } = boxInFrameViewport(element);
+  return { left: x, top: y, width, height };
 }
 
 /** One Image's plate: its box, in the editor's colours, and what it offers. */
