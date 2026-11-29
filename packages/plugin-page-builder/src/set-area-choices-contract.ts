@@ -36,6 +36,13 @@ export const SET_AREA_CHOICES_SELECTED_PARAM = "selected";
  */
 export const SET_AREA_CHOICES_PICTURES_PARAM = "pictures";
 
+/**
+ * The query parameter naming text the components' titles must contain: how a
+ * picker reaches a component past the first ones listed, matched by the
+ * database as the site's own search is.
+ */
+export const SET_AREA_CHOICES_SEARCH_PARAM = "q";
+
 /** The most components one answer lists, sorted by title. */
 export const MAX_SET_AREA_CHOICES = 100;
 
@@ -46,6 +53,7 @@ export function setAreaChoicesPath(
     locale?: string | null;
     selected?: string | null;
     pictures?: boolean;
+    search?: string | null;
   } = {}
 ): string {
   const query = new URLSearchParams({ [SET_AREA_CHOICES_AREA_PARAM]: area });
@@ -56,6 +64,8 @@ export function setAreaChoicesPath(
   if (options.pictures === true) {
     query.set(SET_AREA_CHOICES_PICTURES_PARAM, "1");
   }
+  const search = options.search ?? "";
+  if (search !== "") query.set(SET_AREA_CHOICES_SEARCH_PARAM, search);
   return `${SET_AREA_CHOICES_ROUTE_PATH}?${query.toString()}`;
 }
 

@@ -1,22 +1,25 @@
 /**
  * How much of a page a saved section is, in the words an author reads, and
- * which sizes may be chosen: one answer for the save dialog and the Saved
- * sections admin form, so the two never offer different sizes or call one
+ * which sizes may be chosen: one answer for the save dialog, the Saved
+ * sections admin form and the collection's own option labels (what a list
+ * or a filter shows), so none of them offers different sizes or calls one
  * by two names.
  *
  * Each stored value keeps its spelling (`element`, `group`, `section`,
  * `page`); only what is shown changes. "Section" means the Section block
  * alone, so no size is called that.
  *
- * @module admin/saved-section-sizes
+ * Free of React and of the editor, so the collection's config reads it on
+ * the server. The words are the builder glossary's
+ * (`SAVED_SECTION_SIZE_WORDS`), which this module's test holds them to.
+ *
+ * @module saved-section-sizes
  */
-import { SAVED_SECTION_SIZE_WORDS } from "@nextlyhq/builder";
-
 import {
   PATTERN_GRANULARITIES,
   isInsertableGranularity,
   type PatternGranularity,
-} from "../library-contract";
+} from "./library-contract";
 
 /**
  * Each size's name and the line under it.
@@ -29,21 +32,21 @@ export const SAVED_SECTION_SIZES: Readonly<
   Record<PatternGranularity, { readonly label: string; readonly hint: string }>
 > = {
   element: {
-    label: SAVED_SECTION_SIZE_WORDS.oneBlock,
+    label: "One block",
     hint: "One block, styled the way you want it.",
   },
   group: {
-    label: SAVED_SECTION_SIZE_WORDS.aFewBlocks,
+    label: "A few blocks",
     hint: "A few blocks that belong together, like a heading and a button.",
   },
   section: {
-    label: SAVED_SECTION_SIZE_WORDS.fullWidthBand,
-    hint: SAVED_SECTION_SIZE_WORDS.fullWidthBandHint,
+    label: "A full-width band",
+    hint: "A band across the page, like a hero.",
   },
   // Never offered: the Add panel offers a page-sized saved section nowhere.
   // Named only on a row that already holds it.
   page: {
-    label: SAVED_SECTION_SIZE_WORDS.wholePage,
+    label: "A whole page",
     hint: "A whole page, which the Add panel doesn't offer.",
   },
 };

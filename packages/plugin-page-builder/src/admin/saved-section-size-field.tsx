@@ -21,7 +21,7 @@ import {
   type Path,
 } from "react-hook-form";
 
-import { SAVED_SECTION_SIZES, sizesShownFor } from "./saved-section-sizes";
+import { SAVED_SECTION_SIZES, sizesShownFor } from "../saved-section-sizes";
 
 export interface SavedSectionSizeFieldProps<
   TFieldValues extends FieldValues = FieldValues,

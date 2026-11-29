@@ -53,9 +53,9 @@ import type {
   PatternGranularity,
   SavePatternFields,
 } from "../library-contract";
+import { OFFERED_SIZES, SAVED_SECTION_SIZES } from "../saved-section-sizes";
 
 import { focusAfterClose } from "./library-dialog";
-import { OFFERED_SIZES, SAVED_SECTION_SIZES } from "./saved-section-sizes";
 
 /** Props for {@link SavePatternDialog}. */
 export interface SavePatternDialogProps {

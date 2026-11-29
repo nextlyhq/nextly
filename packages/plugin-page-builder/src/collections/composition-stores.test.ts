@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { SAVED_SECTION_SIZES } from "../admin/saved-section-sizes";
+import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
 import { PATTERN_GRANULARITIES } from "../library-contract";
 import { pageBuilder } from "../plugin";
 

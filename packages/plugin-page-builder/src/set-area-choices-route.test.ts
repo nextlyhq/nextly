@@ -89,6 +89,25 @@ describe("a set's area choices", () => {
     );
   });
 
+  it("reads only the components whose titles hold a search, past the first ones listed", async () => {
+    const api = nextly(ROWS);
+    await readSetAreaChoices(ctx() as never, api as never, {
+      ...ASK,
+      search: "Zeta",
+    });
+    expect(api.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { title: { contains: "Zeta" } },
+        status: "published",
+        overrideAccess: false,
+      })
+    );
+    // Without one, the list reads from the first, unfiltered.
+    const plain = nextly(ROWS);
+    await readSetAreaChoices(ctx() as never, plain as never, ASK);
+    expect(plain.find.mock.calls[0]?.[0]).not.toHaveProperty("where");
+  });
+
   it("answers for the component the set holds past the list's bound", async () => {
     const api = nextly(
       ROWS,

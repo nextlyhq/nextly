@@ -21,7 +21,14 @@ import {
   CommandItem,
   CommandList,
 } from "@nextlyhq/ui";
-import { useMemo, useRef, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import {
   MAX_SET_AREA_CHOICES,
@@ -44,6 +51,19 @@ const PART_APART = "mt-1 border-t pt-1";
 
 /** More choices than this, and the menu offers a search above them. */
 const SEARCH_ABOVE = 10;
+
+/** How long typing pauses before the server is searched. */
+const SEARCH_PAUSE_MS = 200;
+
+/** `typed`, trimmed, once typing has paused. */
+function useSettled(typed: string): string {
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(typed.trim()), SEARCH_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  return settled;
+}
 
 /** What the area is called in the panel and in its rows. */
 const AREA_LABELS: Readonly<Record<RegionArea, string>> = {
@@ -104,6 +124,7 @@ export function SetAreaPicker({
   errorId,
 }: SetAreaPickerProps): JSX.Element {
   const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
   const listRoot = useRef<HTMLDivElement>(null);
   // The current choice's name and picture, without the list's pictures.
   const current = useSetAreaChoices(area, { selected: value });
@@ -112,24 +133,50 @@ export function SetAreaPicker({
     pictures: true,
     enabled: open,
   });
+  // Past the first ones listed, the list is cut, and what is typed is asked
+  // of the server, which matches every published component's title.
+  const cut = listed.data?.meta.more === true;
+  const search = useSettled(typed);
+  const searching = cut && typed.trim() !== "";
+  const found = useSetAreaChoices(area, {
+    selected: value,
+    pictures: true,
+    enabled: open && cut && search !== "",
+    search,
+  });
   const answer = listed.data ?? current.data;
+  // What the list shows: the server's matches for exactly what is typed, or
+  // nothing until they arrive, so no row claims a match it was not.
+  const shown = !searching
+    ? answer
+    : search === typed.trim()
+      ? found.data
+      : undefined;
   const picture = useSetPictures(
-    { ...current.data?.meta.definitions, ...listed.data?.meta.definitions },
+    {
+      ...current.data?.meta.definitions,
+      ...listed.data?.meta.definitions,
+      ...found.data?.meta.definitions,
+    },
     listed.data !== undefined
   );
   const chosen = answer?.items.find(item => item.id === value);
   const listId = `${id}-list`;
   const label = AREA_LABELS[area];
-  const groups = useMemo(() => groupsOf(answer?.items ?? []), [answer]);
+  const groups = useMemo(() => groupsOf(shown?.items ?? []), [shown]);
   const choose = (next: string) => {
     setOpen(false);
+    setTyped("");
     const component = next === NONE_VALUE ? null : next;
     if (component !== (value ?? null)) onChoose(component);
   };
   return (
     <PictureMenuPopover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={next => {
+        setOpen(next);
+        if (!next) setTyped("");
+      }}
       listRoot={listRoot}
       trigger={{
         id,
@@ -155,13 +202,19 @@ export function SetAreaPicker({
         label={`Components to use as the ${area}`}
         defaultValue={chosen === undefined ? NONE_VALUE : rowValue(chosen)}
         className="rounded-md"
-        // Filtered by name, which is what each row's value says.
-        filter={(rowValue, search) =>
-          rowValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0
+        // A cut list is filtered by the server; a whole one here, by name,
+        // which is what each row's value says.
+        shouldFilter={!cut}
+        filter={(rowValue, query) =>
+          rowValue.toLowerCase().includes(query.toLowerCase()) ? 1 : 0
         }
       >
-        {(answer?.items.length ?? 0) > SEARCH_ABOVE ? (
-          <CommandInput placeholder={`Search ${area}s and components`} />
+        {cut || (answer?.items.length ?? 0) > SEARCH_ABOVE ? (
+          <CommandInput
+            placeholder={`Search ${area}s and components`}
+            value={typed}
+            onValueChange={setTyped}
+          />
         ) : null}
         <CommandList
           id={listId}
@@ -183,7 +236,12 @@ export function SetAreaPicker({
             close={() => setOpen(false)}
           />
         </CommandList>
-        <ListNote area={label} answer={answer} failed={listed.error !== null} />
+        <ListNote
+          area={label}
+          answer={searching ? shown : answer}
+          failed={(searching ? found.error : listed.error) !== null}
+          searching={searching}
+        />
       </Command>
     </PictureMenuPopover>
   );
@@ -352,6 +410,7 @@ function ListNote({
   area,
   answer,
   failed,
+  searching,
 }: {
   area: string;
   answer:
@@ -361,12 +420,25 @@ function ListNote({
       }
     | undefined;
   failed: boolean;
+  /** Whether what is typed is asked of the server. */
+  searching: boolean;
 }): JSX.Element | null {
-  const note = listNote(area, answer, failed);
+  const note = searching
+    ? searchNote(answer, failed)
+    : listNote(area, answer, failed);
   if (note === null) return null;
   return (
     <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>
   );
+}
+
+/** What a search of the server says while it is on its way, or fails. */
+function searchNote(
+  answer: { readonly items: readonly SetAreaChoice[] } | undefined,
+  failed: boolean
+): string | null {
+  if (failed) return "Couldn't search the components. Type again to retry.";
+  return answer === undefined ? "Searching…" : null;
 }
 
 /** The words of {@link ListNote}, or none. */

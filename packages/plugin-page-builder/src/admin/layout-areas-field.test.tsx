@@ -20,14 +20,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SetAreaChoicesResponse } from "../set-area-choices-contract";
 
 let areaChoices: Record<string, SetAreaChoicesResponse>;
+/** What the server finds for an area and a search, by "area:search". */
+let found: Record<string, SetAreaChoicesResponse> = {};
+/** Every search the pickers asked the server for. */
+const searched: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: (read: { path: string; enabled?: boolean }) => {
     if (read.enabled === false) {
       return { data: undefined, error: null, refetch: vi.fn() };
     }
-    const area = new URLSearchParams(read.path.split("?")[1]).get("area");
-    return { data: areaChoices[area ?? ""], error: null, refetch: vi.fn() };
+    const query = new URLSearchParams(read.path.split("?")[1]);
+    const area = query.get("area") ?? "";
+    const search = query.get("q");
+    if (search !== null) searched.push(search);
+    return {
+      data:
+        search === null
+          ? areaChoices[area]
+          : (found[`${area}:${search}`] ?? {
+              items: [],
+              meta: { area, more: false, definitions: {} },
+            }),
+      error: null,
+      refetch: vi.fn(),
+    };
   },
   useDocumentLocale: () => null,
 }));
@@ -180,6 +197,35 @@ describe("a header & footer's admin form", () => {
     expect(alert.id).toBe(
       screen.getByLabelText("Header").getAttribute("aria-describedby")
     );
+  });
+
+  it("searches the server for a component past the first ones listed, and chooses it", async () => {
+    // A site with more components than one answer lists: the one wanted is
+    // not among them, and is found by its name on the server.
+    areaChoices.header = {
+      items: [{ id: "ridgeline", title: "Ridgeline header", marked: true }],
+      meta: { area: "header", more: true, definitions: {} },
+    };
+    found = {
+      "header:Zeta": {
+        items: [{ id: "zeta", title: "Zeta header", marked: true }],
+        meta: { area: "header", more: false, definitions: {} },
+      },
+    };
+    render(STORED);
+    await userEvent.click(screen.getByLabelText("Header"));
+    await userEvent.type(
+      screen.getByPlaceholderText("Search headers and components"),
+      "Zeta"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Zeta header/ })
+    );
+    expect(searched).toContain("Zeta");
+    expect(values.areas).toEqual([
+      { id: "r1", area: "header", component: "zeta" },
+      { id: "r2", area: "footer", component: "base" },
+    ]);
   });
 
   it("offers no change on a form being read", () => {

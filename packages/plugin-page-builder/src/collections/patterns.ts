@@ -35,6 +35,7 @@ import {
 
 import { blocks } from "../fields/blocksHelper";
 import { PATTERN_GRANULARITIES } from "../library-contract";
+import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
 
 /** The slug patterns are stored under. */
@@ -46,21 +47,6 @@ export const PATTERNS_SLUG = "patterns";
  */
 const SAVED_SECTION_SIZE_FIELD_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
-
-/**
- * Each stored size's name, where a list or a filter shows the value: the
- * words the form and the save dialog use (`admin/saved-section-sizes`, which
- * the collection's tests hold these to). Never the stored value, and never
- * "Section", which names the Section block alone.
- */
-const SIZE_LABELS: Readonly<
-  Record<(typeof PATTERN_GRANULARITIES)[number], string>
-> = {
-  element: "One block",
-  group: "A few blocks",
-  section: "A full-width band",
-  page: "A whole page",
-};
 
 /**
  * How much of a page one pattern covers.
@@ -120,7 +106,7 @@ export function patternsCollection(): CollectionConfig {
         // no longer offered saves unchanged; the form's control offers only
         // the sizes the dialog does.
         options: PATTERN_GRANULARITIES.map(value => ({
-          label: SIZE_LABELS[value],
+          label: SAVED_SECTION_SIZES[value].label,
           value,
         })),
         label: "Size",
