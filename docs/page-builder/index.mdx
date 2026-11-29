@@ -31,7 +31,10 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
   "Question 3", each with a Text answer to write over. While the accordion or one of its
   questions is selected, **+ Add a question** under the last one adds the next numbered
   question, opens it and puts the cursor in its title, which you type on the canvas. A
-  question's answer holds any blocks: a picture, a button, a list. In its Content tab,
+  question's answer holds any blocks: a picture, a button, a list. Its **Arrange** (Style
+  → Layout) lays them out as a container's does: set to **Row**, they sit side by side
+  under the title. They're held in the question's body, `.nx-bp-core--accordion-item--body`,
+  which a stylesheet of your own reaches them through. In its Content tab,
   Behaviour has **Open** (**One at a time**, the default, where opening one question
   closes the others, or **Many**), **First open** (on by default) and **Titles as**
   (plain text or a heading from level 2 to 6, Heading 3 by default), and **Icon** picks
