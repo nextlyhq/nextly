@@ -29,6 +29,7 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
@@ -78,8 +79,11 @@ function noteOf(template: PanelTemplate): string {
  * Make `collection`'s template and open it in the builder, or say why it
  * could not be made: what every offer of a new template in the group runs.
  */
-function makeTemplate(collection: string, templatesCollection: string): void {
-  void runTemplateAction({ kind: "create-template", collection }).then(
+function makeTemplate(
+  collection: string,
+  templatesCollection: string
+): Promise<void> {
+  return runTemplateAction({ kind: "create-template", collection }).then(
     result => {
       const id = result?.template?.id;
       if (id !== undefined) navigateTo(builderHref(templatesCollection, id));
@@ -276,6 +280,15 @@ function EmptyGroup({
   add: React.ReactNode;
 }): React.JSX.Element {
   const named = withPages[0];
+  // One template is made at a time: a second press would ask for the
+  // collection's template again, which the site refuses.
+  const [making, setMaking] = React.useState(false);
+  const make = (collection: string) => {
+    setMaking(true);
+    void makeTemplate(collection, templatesCollection).finally(() =>
+      setMaking(false)
+    );
+  };
   return (
     <div className="grid gap-2 px-1.5 pb-1">
       <TemplateIntro
@@ -292,9 +305,8 @@ function EmptyGroup({
               size="sm"
               variant="outline"
               className="h-auto whitespace-normal py-1 text-left"
-              onClick={() =>
-                makeTemplate(entry.collection, templatesCollection)
-              }
+              disabled={making}
+              onClick={() => make(entry.collection)}
             >
               <Plus aria-hidden="true" className="size-3.5" />
               {OWN_DESIGN_WORDS.designEach(entry.label)}
@@ -321,10 +333,11 @@ function NewTemplateMenu({
   others: readonly TemplateCollectionChoice[];
   templatesCollection: string;
 }): React.JSX.Element {
+  const othersHeading = React.useId();
   const item = (choice: TemplateCollectionChoice) => (
     <DropdownMenuItem
       key={choice.slug}
-      onSelect={() => makeTemplate(choice.slug, templatesCollection)}
+      onSelect={() => void makeTemplate(choice.slug, templatesCollection)}
     >
       {choice.label}
     </DropdownMenuItem>
@@ -343,11 +356,18 @@ function NewTemplateMenu({
       <DropdownMenuContent align="start">
         {withPages.map(item)}
         {others.length === 0 ? null : (
-          <DropdownMenuLabel className="text-xs text-muted-foreground">
-            {TEMPLATE_INTRO_WORDS.otherCollections}
-          </DropdownMenuLabel>
+          // A group named by its heading, so a screen reader announces the
+          // heading as the arrow keys enter the other collections.
+          <DropdownMenuGroup aria-labelledby={othersHeading}>
+            <DropdownMenuLabel
+              id={othersHeading}
+              className="text-xs text-muted-foreground"
+            >
+              {TEMPLATE_INTRO_WORDS.otherCollections}
+            </DropdownMenuLabel>
+            {others.map(item)}
+          </DropdownMenuGroup>
         )}
-        {others.map(item)}
       </DropdownMenuContent>
     </DropdownMenu>
   );

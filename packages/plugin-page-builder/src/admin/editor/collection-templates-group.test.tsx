@@ -297,12 +297,31 @@ describe("the Collection templates group", () => {
       "Design how each blog post looks",
     ]);
     expect(screen.queryByText("Design every entry of a collection at once.")).toBeNull();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Design how each blog post looks" })
+    // The create is held open, to press again while it runs.
+    let finish: (value: unknown) => void = () => {};
+    actions.run.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        }) as ReturnType<typeof actions.run>
     );
+    const offer = screen.getByRole("button", {
+      name: "Design how each blog post looks",
+    });
+    await userEvent.click(offer);
+    // One template is made at a time.
+    expect(offer.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(offer);
+    expect(actions.run).toHaveBeenCalledTimes(1);
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "posts",
+    });
+    finish({
+      dryRun: false,
+      kind: "create-template",
+      template: { id: "new-posts", title: "x", collection: "posts", status: "draft" },
+      refusals: [],
     });
     await vi.waitFor(() =>
       expect(navigated).toEqual([
@@ -393,12 +412,21 @@ describe("the Collection templates group", () => {
       screen.getByRole("button", { name: /New collection template/ })
     );
     const menu = screen.getByRole("menu");
-    // In the menu's own order: its items and its one heading.
-    expect([...menu.children].map(entry => entry.textContent)).toEqual([
-      "Articles",
-      "Other collections",
-      "Products",
-    ]);
+    // Collections with pages first, then the others in a group the
+    // heading names.
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(entry => entry.textContent)
+    ).toEqual(["Articles", "Products"]);
+    const others = within(menu).getByRole("group", {
+      name: "Other collections",
+    });
+    expect(
+      within(others)
+        .getAllByRole("menuitem")
+        .map(entry => entry.textContent)
+    ).toEqual(["Products"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",

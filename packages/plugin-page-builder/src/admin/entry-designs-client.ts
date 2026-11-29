@@ -231,6 +231,9 @@ export const TEMPLATE_INTRO_WORDS = {
    */
   examplePage: (address: string | null): string =>
     `${address === null ? "/…" : address.replace(/\/+$/, "")}/hello`,
+  /** The picture, read aloud as one image. */
+  pictureLabel: (singular: string, page: string): string =>
+    `${singular} form, then one shared design, then the ${inSentence(singular)}'s page at ${page}`,
   /** The new-template menu's heading over collections with no pages yet. */
   otherCollections: "Other collections",
 } as const;

@@ -11,7 +11,8 @@
  * thing. The card reads the line first and names the page by its address
  * under the picture; the narrower panel draws the picture first and names
  * the last step "Its page", with the address in the picture's address bar.
- * The picture is decoration: the line says everything it shows.
+ * The picture is read aloud as one image, its steps in words, the page's
+ * address with them.
  *
  * @module admin/TemplateIntro
  */
@@ -65,6 +66,7 @@ function Step({
         {children}
       </div>
       <span
+        title={caption}
         className={
           mono
             ? "max-w-full truncate font-mono text-[10px] font-semibold text-foreground"
@@ -102,7 +104,8 @@ export function TemplateFlowPicture({
 }): JSX.Element {
   return (
     <div
-      aria-hidden="true"
+      role="img"
+      aria-label={WORDS.pictureLabel(singular, page)}
       data-template-intro-picture=""
       className="grid grid-cols-[1fr_auto_1fr_auto_1.5fr] items-center gap-1.5 rounded-lg border border-border bg-muted px-2 py-2.5"
     >

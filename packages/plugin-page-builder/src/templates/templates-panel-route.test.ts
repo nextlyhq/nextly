@@ -24,8 +24,8 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     templatesCollection: "templates",
     declaredAddresses: new Map(),
     collections: vi.fn(async () => [
-      { slug: "posts", label: "Blog posts" },
-      { slug: "events", label: "Events" },
+      { slug: "posts", label: "Blog posts", mayHaveTemplate: true },
+      { slug: "events", label: "Events", mayHaveTemplate: true },
     ]),
     templates: vi.fn(async () => [
       {
@@ -48,7 +48,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
-    siteDeclaresAddress: vi.fn(async () => false),
+    collectionsWithoutSiteAddress: vi.fn(async () => new Set<string>()),
     ...over,
   };
 }
@@ -117,14 +117,16 @@ describe("the Pages panel's templates read", () => {
     expect(given.templates).toHaveBeenCalledTimes(1);
   });
 
-  it("names the collections that have pages: an address in code, the site's own route, or a template", async () => {
+  it("names the collections a template could draw that have pages: an address in code, the site's own route, or a template", async () => {
     const given = reads({
       declaredAddresses: new Map([["articles", "/articles"]]),
       collections: vi.fn(async () => [
-        { slug: "posts", label: "Blog post" },
-        { slug: "articles", label: "Article" },
-        { slug: "seo-pages", label: "SEO page" },
-        { slug: "categories", label: "Category" },
+        { slug: "posts", label: "Blog post", mayHaveTemplate: true },
+        { slug: "articles", label: "Article", mayHaveTemplate: true },
+        { slug: "seo-pages", label: "SEO page", mayHaveTemplate: true },
+        { slug: "categories", label: "Category", mayHaveTemplate: true },
+        // Shown by the site's own route, but no template could draw it.
+        { slug: "authors", label: "Author", mayHaveTemplate: false },
       ]),
       templates: vi.fn(async () => [
         {
@@ -135,7 +137,9 @@ describe("the Pages panel's templates read", () => {
           address: null,
         },
       ]),
-      siteDeclaresAddress: vi.fn(async (slug: string) => slug === "seo-pages"),
+      collectionsWithoutSiteAddress: vi.fn(
+        async () => new Set(["posts", "articles", "categories"])
+      ),
     });
     const answer = await readTemplatesPanel(given);
     expect(answer.meta.withPages).toEqual([
@@ -143,11 +147,20 @@ describe("the Pages panel's templates read", () => {
       { collection: "posts", label: "Blog post", address: null },
       { collection: "seo-pages", label: "SEO page", address: null },
     ]);
-    // The site's declaration is asked only where code and templates leave
-    // it open.
-    expect(given.siteDeclaresAddress).toHaveBeenCalledTimes(2);
-    expect(given.siteDeclaresAddress).toHaveBeenCalledWith("seo-pages");
-    expect(given.siteDeclaresAddress).toHaveBeenCalledWith("categories");
+    // One read of the site's declarations, never one per collection.
+    expect(given.collectionsWithoutSiteAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads no site declarations where code and templates decide every collection", async () => {
+    const given = reads({
+      declaredAddresses: new Map([["events", "/events"]]),
+    });
+    const answer = await readTemplatesPanel(given);
+    expect(answer.meta.withPages.map(entry => entry.collection)).toEqual([
+      "posts",
+      "events",
+    ]);
+    expect(given.collectionsWithoutSiteAddress).not.toHaveBeenCalled();
   });
 
   it("never counts fewer than no entries", async () => {

@@ -97,6 +97,7 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
 const { EntryDesignSection, entryDesignStateOf } = await import(
   "./EntryDesignSection"
 );
+const { TemplateIntro } = await import("./TemplateIntro");
 
 /** A read's answer for Posts, with the template and own designs given. */
 function answer(
@@ -136,14 +137,19 @@ function answer(
       servedBySite: null,
       // Served by the page builder unless a test takes the address away.
       address: "/blog",
-      // Posts' address is declared in code, so they have pages.
-      hasPages: true,
       entry: "p1",
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
       collection: "posts",
       // What the test states, over the route's answers above.
       ...rest,
+      // As the route derives it: an address (Posts' is declared in code),
+      // the site's own route, or a template give the collection pages.
+      hasPages:
+        rest.hasPages ??
+        ((rest.address === undefined ? "/blog" : rest.address) !== null ||
+          (rest.servedBySite ?? null) !== null ||
+          template !== null),
     },
   };
 }
@@ -435,6 +441,12 @@ describe("the entry's Design section", () => {
     expect(
       container.querySelector("[data-template-intro-picture]")?.textContent
     ).toBe("Post formShared design/blog/hello/blog/hello");
+    // Read aloud as one image, with the page's address.
+    expect(
+      screen.getByRole("img", {
+        name: "Post form, then one shared design, then the post's page at /blog/hello",
+      })
+    ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", { name: "Design how each post looks" })
     );
@@ -447,13 +459,11 @@ describe("the entry's Design section", () => {
   });
 
   it("draws the picture without an address where none is known", () => {
-    read = { data: answer({ template: null, address: null }), error: null };
-    const { container } = section();
+    render(<TemplateIntro singular="Post" address={null} place="card" />);
     expect(
-      container.querySelector("[data-template-intro-picture]")?.textContent
-    ).toBe("Post formShared design/…/hello/…/hello");
-    expect(
-      screen.getByRole("button", { name: "Design how each post looks" })
+      screen.getByRole("img", {
+        name: "Post form, then one shared design, then the post's page at /…/hello",
+      })
     ).toBeTruthy();
   });
 

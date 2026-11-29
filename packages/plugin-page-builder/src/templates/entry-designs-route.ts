@@ -670,12 +670,11 @@ function directEntryDesignsReads(
 }
 
 /**
- * Whether the site's code declares where `collection`'s entries are shown
- * (core's `publicAddressOf`, asked with no entry, which reads nothing). A
- * collection core does not know is shown nowhere. The one reading of it the
- * Design card's "your site's own page" and the Pages panel's grouping share.
+ * Whether the site declares where `collection`'s entries are shown (core's
+ * `publicAddressOf`, asked with no entry, so no entry is read). A collection
+ * core does not know is shown nowhere.
  */
-export async function siteDeclaresAddress(collection: string): Promise<boolean> {
+async function siteDeclaresAddress(collection: string): Promise<boolean> {
   const declared = await publicAddressOf({
     kind: "collection",
     slug: collection,
