@@ -24,6 +24,7 @@ import {
 } from "./canvas/editor-driver";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
+import { countEveryPage } from "./support/usage-count";
 
 // The homepage Single is reseeded and edited here, as the other builder files
 // do, and the site's shared styles are changed and restored.
@@ -256,6 +257,10 @@ test.describe("shared styles on a block", () => {
     await expect(await block(page, B)).toHaveCSS("color", NAVY.rgb);
 
     // The style becomes the target by keyboard, and says how far it reaches.
+    // Every page counted first: the suite's server runs no scheduler, so a
+    // fresh database's pages are counted only when asked, and until then the
+    // reach is a floor ("at least").
+    await countEveryPage(page.request);
     await targetChip(page).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menu")).toBeVisible();
@@ -268,11 +273,10 @@ test.describe("shared styles on a block", () => {
     await expect(bar(page).getByRole("status")).toHaveText(
       "Now editing shared style Card"
     );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Shared style · 2 blocks on this page"
-    );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Changes here change all of them."
+    // Counted across the site, whole: both blocks, on the one page that
+    // holds them.
+    await expect(bar(page).locator("[data-shared-reach]")).toHaveText(
+      "Shared style · used on 2 blocks on 1 page. Changes here change all of them."
     );
 
     // A change to the style reaches both blocks.
