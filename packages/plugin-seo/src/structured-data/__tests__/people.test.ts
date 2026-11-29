@@ -13,7 +13,10 @@
  * - a team named as an author is an organisation, and the brand's own name
  *   is the site's organisation;
  * - on a person's site, the person publishes the site, the home page is a
- *   profile page about them, and no organisation is described.
+ *   profile page about them, and no organisation is described;
+ * - a person's nationality, awards and credentials, given in the options,
+ *   are written on their node as schema.org names them, and left out where
+ *   none is given or the entry is a team.
  */
 import {
   type PageMetadataAnswer,
@@ -24,7 +27,11 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import { buildStructuredData, type StructuredDataNode } from "../graph";
-import type { StructuredDataRules } from "../rules";
+import {
+  rulesFromOptions,
+  type StructuredDataOptions,
+  type StructuredDataRules,
+} from "../rules";
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
@@ -577,5 +584,132 @@ describe("a person's site", () => {
     );
 
     expect(type).toBe("webPage");
+  });
+});
+
+describe("a person's nationality, awards and credentials", () => {
+  /** The graph of a post naming `writer`, from the options' People. */
+  async function graphOf(
+    people: StructuredDataOptions["people"],
+    writer: string
+  ): Promise<StructuredDataNode[]> {
+    const read = rulesFromOptions(ORIGIN, {
+      brand: { name: "Example Studio" },
+      people,
+      types: { posts: { type: "blogPosting" } },
+    });
+    const given = await read(context(), undefined);
+    return (
+      await buildStructuredData(
+        context(),
+        entryInput("posts", { ...POST, writer }),
+        answerAt("/blog/first-post", "First post"),
+        given
+      )
+    ).nodes;
+  }
+
+  it("writes each on the person's node as schema.org names it, trimmed", async () => {
+    const nodes = await graphOf(
+      [
+        {
+          name: "Sam Rivera",
+          url: "/team/sam",
+          nationality: " Canada ",
+          awards: [" Best Newcomer 2024 ", "Open Source Award"],
+          credentials: [
+            {
+              name: " BSc Computer Science ",
+              url: "https://university.example/degrees/sam",
+              credentialCategory: " degree ",
+              recognizedBy: {
+                name: " Example University ",
+                url: "https://university.example",
+              },
+            },
+            { name: "Certified Cloud Architect" },
+          ],
+        },
+      ],
+      "Sam Rivera"
+    );
+
+    expect(persons(nodes)).toEqual([
+      {
+        "@type": "Person",
+        "@id": `${ORIGIN}/team/sam#person`,
+        name: "Sam Rivera",
+        url: `${ORIGIN}/team/sam`,
+        nationality: { "@type": "Country", name: "Canada" },
+        award: ["Best Newcomer 2024", "Open Source Award"],
+        hasCredential: [
+          {
+            "@type": "EducationalOccupationalCredential",
+            name: "BSc Computer Science",
+            url: "https://university.example/degrees/sam",
+            credentialCategory: "degree",
+            recognizedBy: {
+              "@type": "Organization",
+              name: "Example University",
+              url: "https://university.example/",
+            },
+          },
+          {
+            "@type": "EducationalOccupationalCredential",
+            name: "Certified Cloud Architect",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves each out where none is given, or the lists are empty", async () => {
+    const nodes = await graphOf(
+      [
+        {
+          name: "Sam Rivera",
+          url: "/team/sam",
+          nationality: " ",
+          awards: [],
+          credentials: [],
+        },
+      ],
+      "Sam Rivera"
+    );
+
+    expect(persons(nodes)).toEqual([
+      {
+        "@type": "Person",
+        "@id": `${ORIGIN}/team/sam#person`,
+        name: "Sam Rivera",
+        url: `${ORIGIN}/team/sam`,
+      },
+    ]);
+  });
+
+  it("writes none on a team's node, as it writes no job title there", async () => {
+    const nodes = await graphOf(
+      [
+        {
+          name: "Example Studio Team",
+          type: "organization",
+          url: "/team",
+          jobTitle: "Editors",
+          nationality: "Canada",
+          awards: ["Team of the Year"],
+          credentials: [{ name: "ISO 9001" }],
+        },
+      ],
+      "Example Studio Team"
+    );
+
+    expect(
+      nodes.find(node => node["@id"] === `${ORIGIN}/team#organization`)
+    ).toEqual({
+      "@type": "Organization",
+      "@id": `${ORIGIN}/team#organization`,
+      name: "Example Studio Team",
+      url: `${ORIGIN}/team`,
+    });
   });
 });

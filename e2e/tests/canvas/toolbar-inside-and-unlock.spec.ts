@@ -215,6 +215,35 @@ function toolbarControl(page: Page, name: string): Locator {
     .getByRole("button", { name, exact: true });
 }
 
+/**
+ * Press a toolbar control as a mouse reaches it: straight up from block
+ * `from`, in the selection, then down and up on the control.
+ *
+ * The bar lets a pointer arriving from anywhere but the selection through to
+ * the block beneath it, so a click that jumps onto a control drawn over the
+ * block above presses that block instead. A real pointer comes from the block
+ * it just selected, and so does this one.
+ */
+async function pressFrom(
+  page: Page,
+  control: Locator,
+  from: string
+): Promise<void> {
+  const target = await control.boundingBox();
+  if (target === null) throw new Error("[e2e] the control has no box");
+  const start = await boxOf(page, from);
+  const x = target.x + target.width / 2;
+  expect(
+    x,
+    "the control is above the block it is reached from"
+  ).toBeGreaterThan(start.x);
+  expect(x).toBeLessThan(start.x + start.width);
+  await page.mouse.move(x, start.y + start.height / 2);
+  await page.mouse.move(x, target.y + target.height / 2, { steps: 12 });
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
 /** Select a block with a click on its right edge, clear of the toolbar. */
 async function select(page: Page, id: string): Promise<void> {
   await clickBlock(page, id);
@@ -436,7 +465,9 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     const note = canvasLayer(page).locator("[data-lock-note]");
     await expect(note).toHaveText("Locked by Hero · Select it");
     await expect(toolbarControl(page, "Unlock")).toHaveCount(0);
-    await toolbarControl(page, "Select it").click();
+    // Select it is drawn over the free heading above Hero: reached from the
+    // selected block, it is pressed, and Hero is selected, not the heading.
+    await pressFrom(page, toolbarControl(page, "Select it"), TITLE);
     await expect.poll(() => selection(page)).toEqual([HERO]);
 
     // Hero's own lock: Unlock in its toolbar, not a "Locked" note.
@@ -447,7 +478,7 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
       "aria-disabled",
       "true"
     );
-    await unlock.click();
+    await pressFrom(page, unlock, HERO);
 
     await expect(toolbarControl(page, "Unlock")).toHaveCount(0);
     await expect(toolbarControl(page, "Delete")).not.toHaveAttribute(
