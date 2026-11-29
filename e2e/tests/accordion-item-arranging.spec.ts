@@ -5,7 +5,9 @@
  * - A question that sets no arranging is laid out as before: its title,
  *   then its blocks a site stack apart, the first one stack below the title,
  *   inside the question's own padding and border, whether the question is
- *   styled or not. Measured in the browser, against the site's own stack.
+ *   styled or not; and a first block's own top margin still replaces the
+ *   stack under the title. Measured in the browser, against the site's own
+ *   stack.
  * - A question set to Row lays its blocks side by side under its title, a
  *   stack apart, and a question set to None is hidden whole.
  * - The summary is still the question's first child, and it still opens
@@ -37,8 +39,8 @@ function words(text: string) {
 const id = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-/** A question holding two Texts, styled as given. */
-function question(n: number, styles?: unknown) {
+/** A question holding two Texts, styled as given, the first as `firstStyles`. */
+function question(n: number, styles?: unknown, firstStyles?: unknown) {
   return {
     id: id(10 + n),
     type: "core/accordion-item",
@@ -51,6 +53,7 @@ function question(n: number, styles?: unknown) {
         type: "core/text",
         version: 2,
         props: { text: words(`Answer ${n}.${k}`) },
+        ...(k === 1 && firstStyles !== undefined ? { styles: firstStyles } : {}),
       })),
     },
   };
@@ -170,6 +173,21 @@ test.describe("an Accordion question's blocks, on the live page", () => {
     // The styled question's own padding is the one it stores.
     const styled = await measure(page, 1);
     expect(styled.inset).toEqual({ top: 14, left: 18 });
+  });
+
+  test("keep a first block's own top margin under the title, in place of the stack", async ({
+    page,
+  }) => {
+    const slug = await publish(page.request, [
+      question(1, STYLED, at({ margin: { blockStart: "0px" } })),
+      question(2, undefined, at({ margin: { blockStart: "4px" } })),
+    ]);
+    await page.goto(`/${slug}`);
+    const tight = await measure(page, 0);
+    expect(tight.first.top - tight.title.bottom).toBeCloseTo(0, 0);
+    expect(tight.second.top - tight.first.bottom).toBeCloseTo(tight.stack, 0);
+    const four = await measure(page, 1);
+    expect(four.first.top - four.title.bottom).toBeCloseTo(4, 0);
   });
 
   test("set to Row, lay out side by side under the title, a stack apart", async ({
