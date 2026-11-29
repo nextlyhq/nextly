@@ -1939,18 +1939,70 @@ export function plainCopyRoute(config: AiOutputsConfig): PluginRoute {
 }
 
 /**
+ * How often one server's Proxy reads again whether copies are on: a switch
+ * turned on or off in the settings reaches a copy's address within this.
+ */
+const COPIES_SETTING_EVERY_MS = 60 * 1000;
+
+/**
+ * Whether plain-text copies are on, as one server's Proxy knows it: read in
+ * the background through the plugin's context, never waited for by a
+ * request, and read again at most every {@link COPIES_SETTING_EVERY_MS}.
+ * Unknown until the first read comes back; a read that fails leaves what was
+ * known. `now` is the clock, replaced by tests.
+ */
+function copiesSetting(config: AiOutputsConfig, now: () => number) {
+  let on: boolean | undefined;
+  let readAt: number | undefined;
+  let reading: Promise<void> | undefined;
+  return {
+    /** Whether copies are on, where a read has said; else undefined. */
+    known: (): boolean | undefined => on,
+    /** Read the setting again in the background, where it is due. */
+    refresh(ctx: PluginContext): void {
+      const at = now();
+      if (reading !== undefined) return;
+      if (readAt !== undefined && at - readAt < COPIES_SETTING_EVERY_MS) {
+        return;
+      }
+      readAt = at;
+      reading = config
+        .readRules(ctx, undefined)
+        .then(
+          rules => {
+            on = rules.plainTextCopies === true;
+          },
+          () => undefined
+        )
+        .finally(() => {
+          reading = undefined;
+        });
+    },
+  };
+}
+
+/**
  * The Proxy handler that answers a request for a page's plain-text copy: a
  * GET or HEAD of an address ending in `.md`, served from the copy route
- * ({@link copyRewriteFor}) with nothing read, or of a page's own address
- * whose `Accept` header asks for Markdown over HTML, answered here. Every
- * other request passes untouched, and so does one for a copy that is not
- * served. The copy names its page as canonical, so search engines keep the
- * page.
+ * ({@link copyRewriteFor}) with nothing read on the request, or of a page's
+ * own address whose `Accept` header asks for Markdown over HTML, answered
+ * here. Where copies are known to be off, a `.md` address passes untouched,
+ * so the site's own Proxy or route answers it as it would without the
+ * plugin; known on, or not known yet, it is sent to the copy route, which
+ * answers with the page where it serves no copy. Every other request passes
+ * untouched, and so does one for a copy that is not served. The copy names
+ * its page as canonical, so search engines keep the page. `now` is the
+ * clock the setting is read again by, replaced by tests.
  */
 export function plainCopyProxyHandler(
   config: AiOutputsConfig,
-  seen: ProxySeenNotes = NOT_NOTED
+  seen: ProxySeenNotes = NOT_NOTED,
+  now: () => number = Date.now
 ): PluginProxyHandler {
+  const copies = copiesSetting(config, now);
+  /** The rewrite for `request`, unless copies are known to be off. */
+  const rewriteFor = (request: Request): ProxyAnswer | undefined =>
+    copies.known() === false ? undefined : copyRewriteFor(config, request);
   return {
     name: "plain-text-copies",
     // A copy's own address is served by no page, so a Proxy still starting
@@ -1959,13 +2011,18 @@ export function plainCopyProxyHandler(
     // for by `Accept`, is the page's to answer until Nextly has started, and
     // so is a page the site's code builds at a copy's address, which the
     // build names before anything has started.
-    answerBeforeStart: request => copyRewriteFor(config, request),
+    answerBeforeStart: rewriteFor,
     async handle(request, ctx) {
       // Noted in the background, so the admin can tell the Proxy runs.
       void seen.note(ctx);
       const asked = copyAskedFor(request);
       if (asked === undefined) return;
-      if (!asked.atPage) return copyRewriteFor(config, request);
+      if (!asked.atPage) {
+        // Whether copies are on is learned for the next request, never
+        // waited for by this one.
+        copies.refresh(ctx);
+        return rewriteFor(request);
+      }
       // At the page's own address the page is served until the address
       // record is ready to say which page it is.
       if (!addressRecordReady()) return;

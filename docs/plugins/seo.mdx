@@ -913,7 +913,11 @@ Settings > Search engines and AI**. Few tools read them today, so neither is on 
   where it has one. A page's SEO fields, its address, numbers, dates, code, JSON and
   pictures drawn in SVG (an icon, a logo) are left out. With copies on,
   `/llms.txt` links each page's copy, and each listed page's head links its copy with
-  `<link rel="alternate" type="text/markdown">`.
+  `<link rel="alternate" type="text/markdown">`. Each server's Proxy learns whether copies
+  are on in the background, reading the setting at most once a minute, so switching copies
+  on or off reaches the `.md` addresses within about a minute. With copies off, the Proxy
+  leaves every `.md` address to the site, its own Proxy step or route answering it as
+  without the plugin.
 
 A copy is read as a visitor with no session reads the page: the Public role's grants, the
 type's read rule and each field's read rule decide what is in it, so a field kept from the
@@ -943,8 +947,8 @@ default, for one) would otherwise serve Markdown at the page's address. It is ne
 noindex there, so a cache's mistake can never mark the page. A browser never asks for
 Markdown, so it is always served the page.
 
-The Proxy reads nothing for a copy at its `.md` address: it serves the request from the
-plugin's copy route, `/admin/api/plain-copy-files`, under the Nextly handler a scaffolded
+The Proxy reads nothing on a request for a copy at its `.md` address: where copies are on,
+or a server has not read the setting yet, it serves the request from the plugin's copy route, `/admin/api/plain-copy-files`, under the Nextly handler a scaffolded
 project mounts at `/admin/api`, and the visitor's address stays the `.md` one. On a host
 such as Vercel the Proxy runs in the visitor's region, often far from the site's database,
 and its answers are never cached; the route runs beside the site's other functions, where

@@ -66,11 +66,10 @@ const routeRequest = (
 };
 
 describe("a request at a copy's own address, in the Proxy", () => {
-  it("is sent to the copy route, the address carried, reading nothing", async () => {
-    const readRules = vi.fn(async () => ({
-      patterns: {},
-      plainTextCopies: true,
-    }));
+  it("is sent to the copy route, the address carried, waiting on no read", async () => {
+    // A read of the settings that never comes back: the answer does not
+    // wait for it.
+    const readRules = vi.fn(() => new Promise<never>(() => {}));
     const handler = plainCopyProxyHandler({ readRules });
     const asked = new Request(`${SITE}/blog/hello.md`);
     const rewrite = {
@@ -79,10 +78,9 @@ describe("a request at a copy's own address, in the Proxy", () => {
 
     // Before Nextly has started, from the request alone.
     expect(handler.answerBeforeStart?.(asked)).toEqual(rewrite);
-    // Once it has, the same.
+    // Once it has, the same, whether copies are on not yet known.
     expect(await handler.handle(asked, {} as PluginContext)).toEqual(rewrite);
-    // Neither the settings, the record, nor the wait for it were read.
-    expect(readRules).not.toHaveBeenCalled();
+    // Neither the record nor the wait for it were read.
     expect(record.holdersRead).toBe(0);
     expect(record.waited).toBe(0);
   });
@@ -127,6 +125,116 @@ describe("a request at a copy's own address, in the Proxy", () => {
     expect(await handler.handle(asked, {} as PluginContext)).toBeUndefined();
     // Never rewritten, before the start or after: the page's to answer.
     expect(handler.answerBeforeStart?.(asked)).toBeUndefined();
+    expect(readRules).not.toHaveBeenCalled();
+  });
+});
+
+describe("whether copies are on, as the Proxy knows it", () => {
+  /** Lets the reads begun in the background settle. */
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const copy = () => new Request(`${SITE}/blog/hello.md`);
+  const rewrite = {
+    rewrite: "/admin/api/plain-copy-files?path=%2Fblog%2Fhello.md",
+  };
+
+  it("passes a .md address through, reading nothing for it, once copies are known to be off", async () => {
+    // A site that keeps copies off and serves its own `.md` addresses.
+    const readRules = vi.fn(async () => ({ patterns: {} }));
+    const handler = plainCopyProxyHandler({ readRules });
+
+    // Not known yet: sent to the copy route, which answers with the page.
+    expect(await handler.handle(copy(), {} as PluginContext)).toEqual(rewrite);
+    await settled();
+    expect(readRules).toHaveBeenCalledTimes(1);
+
+    // Known off: left to the site, before the start and after.
+    expect(await handler.handle(copy(), {} as PluginContext)).toBeUndefined();
+    expect(handler.answerBeforeStart?.(copy())).toBeUndefined();
+    // No request read it again: the one read was the background's.
+    expect(readRules).toHaveBeenCalledTimes(1);
+    expect(record.holdersRead).toBe(0);
+  });
+
+  it("sends a .md address to the copy route once copies are known to be on", async () => {
+    const readRules = vi.fn(async () => ({
+      patterns: {},
+      plainTextCopies: true,
+    }));
+    const handler = plainCopyProxyHandler({ readRules });
+    await handler.handle(copy(), {} as PluginContext);
+    await settled();
+
+    expect(await handler.handle(copy(), {} as PluginContext)).toEqual(rewrite);
+    expect(handler.answerBeforeStart?.(copy())).toEqual(rewrite);
+    expect(readRules).toHaveBeenCalledTimes(1);
+  });
+
+  it("is read again only once a minute has passed, and a change then takes effect", async () => {
+    let at = 1_000_000;
+    let on = false;
+    const readRules = vi.fn(async () => ({
+      patterns: {},
+      ...(on ? { plainTextCopies: true } : {}),
+    }));
+    const handler = plainCopyProxyHandler({ readRules }, undefined, () => at);
+    await handler.handle(copy(), {} as PluginContext);
+    await settled();
+    expect(await handler.handle(copy(), {} as PluginContext)).toBeUndefined();
+
+    // Switched on, and asked again within the minute: not read again.
+    on = true;
+    at += 59_000;
+    expect(await handler.handle(copy(), {} as PluginContext)).toBeUndefined();
+    await settled();
+    expect(readRules).toHaveBeenCalledTimes(1);
+
+    // Past the minute: read again in the background, the answer meanwhile
+    // given from what was known, and the change seen from then on.
+    at += 2_000;
+    expect(await handler.handle(copy(), {} as PluginContext)).toBeUndefined();
+    await settled();
+    expect(readRules).toHaveBeenCalledTimes(2);
+    expect(await handler.handle(copy(), {} as PluginContext)).toEqual(rewrite);
+  });
+
+  it("never holds a request for a read still under way, nor begins a second", async () => {
+    let at = 0;
+    const readRules = vi.fn(() => new Promise<never>(() => {}));
+    const handler = plainCopyProxyHandler({ readRules }, undefined, () => at);
+
+    expect(await handler.handle(copy(), {} as PluginContext)).toEqual(rewrite);
+    at += 120_000;
+    expect(await handler.handle(copy(), {} as PluginContext)).toEqual(rewrite);
+    expect(readRules).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what it knew where a read fails", async () => {
+    let at = 0;
+    let fail = false;
+    const readRules = vi.fn(async () => {
+      if (fail) throw new Error("connection reset");
+      return { patterns: {} };
+    });
+    const handler = plainCopyProxyHandler({ readRules }, undefined, () => at);
+    await handler.handle(copy(), {} as PluginContext);
+    await settled();
+
+    fail = true;
+    at += 61_000;
+    await handler.handle(copy(), {} as PluginContext);
+    await settled();
+    expect(readRules).toHaveBeenCalledTimes(2);
+    expect(await handler.handle(copy(), {} as PluginContext)).toBeUndefined();
+  });
+
+  it("reads nothing for a page that asks for no copy", async () => {
+    const readRules = vi.fn(async () => ({ patterns: {} }));
+    const handler = plainCopyProxyHandler({ readRules });
+    await handler.handle(
+      new Request(`${SITE}/blog/hello`),
+      {} as PluginContext
+    );
+    await settled();
     expect(readRules).not.toHaveBeenCalled();
   });
 });
