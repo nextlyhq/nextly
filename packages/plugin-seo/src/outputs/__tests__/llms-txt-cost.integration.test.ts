@@ -17,7 +17,6 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   defineCollection,
   defineSingle,
@@ -27,7 +26,7 @@ import {
   textarea,
   upload,
 } from "nextly";
-import { createDynamicHandlers, createNextlyProxy } from "nextly/runtime";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { eq } from "@nextlyhq/plugin-sdk/db";
@@ -45,6 +44,8 @@ import { SEO_SETTINGS_SLUG } from "../../settings/contract";
 import { addressClaims } from "../../schema/tables";
 import { readSeoRules } from "../../settings/rules";
 import { listPages } from "../listing";
+
+import { servedSite } from "./served-site";
 
 const SITE = "https://acme.example";
 
@@ -309,10 +310,7 @@ async function sentWithin(match: RegExp, ms: number): Promise<boolean> {
 }
 
 /** The site's Proxy, as an app wires it, on the Nextly the test started. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
-});
+const proxy = servedSite();
 
 /** A page's plain-text copy, as the site's Proxy answers it. */
 async function copyAt(path: string): Promise<string> {
