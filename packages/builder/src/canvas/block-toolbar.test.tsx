@@ -1655,6 +1655,171 @@ describe("BlockToolbar", () => {
     });
   });
 
+  describe("over a block inside the selection that sticks out under it", () => {
+    // A Section selected with the bar drawn above it, and inside it a badge
+    // pulled up past its top (a negative margin) and a title clear of the
+    // bar. The bar is 200 x 40 and the Section starts 100px down, so the bar
+    // is drawn at 54 to 94, with the strip under it to 100.
+    function PointAt({ id }: { id: string | null }) {
+      const point = useHoveredBlockSetter();
+      React.useEffect(() => point(id), [id, point]);
+      return null;
+    }
+    function registerHolder() {
+      if (hasBlock("acme/holder")) return;
+      registerBlocks(
+        [
+          {
+            name: "acme/holder",
+            version: 1,
+            description: "A block that draws the blocks it holds.",
+            example: { props: {} },
+            editor: { label: "Holder" },
+            slots: { children: {} },
+            // `clip` draws it as a container that clips what sticks out.
+            // Its overflow is written out on each axis either way: jsdom
+            // computes none from the shorthand, and an unset one reads as a
+            // clip.
+            render: ({
+              className,
+              props,
+              renderSlot,
+            }: {
+              className: string;
+              props: { clip?: boolean };
+              renderSlot: (name: string) => React.ReactNode;
+            }) =>
+              React.createElement(
+                "section",
+                {
+                  className,
+                  style: {
+                    overflowX: props.clip === true ? "hidden" : "visible",
+                    overflowY: props.clip === true ? "hidden" : "visible",
+                  },
+                },
+                renderSlot("children")
+              ),
+          },
+        ] as never,
+        { source: "block-toolbar-test" }
+      );
+    }
+    const doc = (clip = false) =>
+      documentOf([
+        { id: "intro", type: "acme/leaf", version: 1, props: {} } as BlockNode,
+        {
+          id: "hero",
+          type: "acme/holder",
+          version: 1,
+          props: clip ? { clip } : {},
+          slots: {
+            children: [
+              { id: "badge", type: "acme/leaf", version: 1, props: {} },
+              { id: "title", type: "acme/leaf", version: 1, props: {} },
+            ],
+          },
+        } as BlockNode,
+      ]);
+    /** The boxes the page draws, with the badge's top and height as given. */
+    function heroBoxes(badge: { y: number; height: number }) {
+      return vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Element) {
+          const box = (y: number, width: number, height: number) =>
+            new DOMRect(0, y, width, height);
+          if (this.matches("[data-scroller]")) return box(0, 1000, 900);
+          if (this.matches(".nx-canvas")) return box(0, 1000, 3000);
+          if (this.matches('[data-nx-node="intro"]')) return box(0, 1000, 100);
+          if (this.matches('[data-nx-node="hero"]')) return box(100, 1000, 300);
+          if (this.matches('[data-nx-node="badge"]'))
+            return box(badge.y, 1000, badge.height);
+          if (this.matches('[data-nx-node="title"]')) return box(160, 1000, 60);
+          if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
+          // The page's own wrappers as large as the page, so the overflow
+          // jsdom leaves unset on them, which reads as a clip, cuts nothing.
+          return box(0, 1000, 3000);
+        });
+    }
+    function barOverHero(at: string | null, clip = false) {
+      registerHolder();
+      render(
+        <HoveredBlockProvider>
+          <PointAt id={at} />
+          <div data-scroller="" style={{ overflowY: "auto" }}>
+            {tree(editorSpy(doc(clip), "hero"), {})}
+          </div>
+        </HoveredBlockProvider>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("above");
+      expect(bar.style.top).toBe("54px");
+      return bar;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    });
+
+    it("lets the pointer through over a block inside it that lies under the bar", () => {
+      // The badge is pulled 30px above the Section, to 70: under the bar.
+      heroBoxes({ y: 70, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("lets the pointer through over one that reaches only into the strip under the bar", () => {
+      // The strip is the bar's, so a press on it would land on the bar too.
+      heroBoxes({ y: 97, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("keeps its buttons pressable over a block inside it clear of the bar", () => {
+      // The control: a pointer moving up from the title is heading for the
+      // buttons, so the bar keeps catching it.
+      heroBoxes({ y: 70, height: 40 });
+      const bar = barOverHero("title");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one flush with the selection's top, which only touches the strip", () => {
+      heroBoxes({ y: 100, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one whose part under the bar the selection clips away", () => {
+      // The Section clips what sticks out of it, so none of the badge shows
+      // under the bar: the page there is the block before the Section.
+      heroBoxes({ y: 70, height: 20 });
+      const bar = barOverHero("badge", true);
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("steps aside for one it covers whole, met from outside the selection", () => {
+      // The badge lies wholly under the bar, so no move can point at it; a
+      // pointer coming down from the block before the Section looks beneath.
+      heroBoxes({ y: 60, height: 20 });
+      const bar = barOverHero(null);
+      const badge = document.querySelector('[data-nx-node="badge"]');
+      const intro = document.querySelector('[data-nx-node="intro"]');
+      if (badge === null || intro === null) throw new Error("blocks not drawn");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [bar, badge],
+      });
+      fireEvent.pointerMove(intro, { clientX: 5, clientY: 5 });
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 70 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+  });
+
   it("keeps its height clear at the top of the scroller while it is drawn", () => {
     // `scroll-padding-top`, so a block scrolled or focused into view is not
     // left under the bar (WCAG 2.4.11): the bar's 40px and its 6px gap.
