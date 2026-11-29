@@ -17,6 +17,14 @@
  *   code declares, from the plugin's options, else the Address its template
  *   stores, selected in the same templates read as the caller, so it adds no
  *   read and reaches no one the templates themselves do not.
+ * - Which collections have pages (`collectionHasPages`), for the group's
+ *   offer and its explanation: of the readable collections a template could
+ *   draw (the guard's `templateRecordProblem`, judged on the listed record
+ *   already in hand), from the declared addresses and the templates already
+ *   read, and, only where some collection has neither, the site's own
+ *   declarations through `servedBySiteAmong`, the one answer the entry's
+ *   Design card reads too: core's list of the types with no address, read
+ *   once, never a lookup per collection.
  * - "Used by N entries": counted AS THE SYSTEM and answered as numbers only,
  *   as a set's page count is: the collection's entries, less those with a
  *   design of their own. Two counts per listed template, which is one per
@@ -52,6 +60,13 @@ import {
 import { publishedDefinitionsOf } from "../published-definitions";
 
 import {
+  collectionHasPages,
+  isSiteType,
+  servedBySiteAmong,
+  type AddresslessType,
+} from "./collection-pages";
+import { templateRecordProblem } from "./template-guard";
+import {
   TEMPLATE_ADDRESS_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
@@ -59,9 +74,20 @@ import {
 import { servedAddressOf } from "./template-routing";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
+  type CollectionWithPages,
   type PanelTemplate,
   type TemplatesPanelResponse,
 } from "./templates-panel-contract";
+
+/** One readable collection, as the panel's read names it. */
+interface PanelCollection {
+  readonly slug: string;
+  readonly label: string;
+  /** Whether a template could draw it (the guard's record judgement). */
+  readonly mayHaveTemplate: boolean;
+  /** Whether it is one of the site's own types (`isSiteType`). */
+  readonly siteType: boolean;
+}
 
 /** One template row, as the list read answers it. */
 interface TemplateRow {
@@ -81,8 +107,12 @@ export interface TemplatesPanelReads {
   readonly templatesCollection: string;
   /** The addresses the site's code declares, by collection slug. */
   readonly declaredAddresses: ReadonlyMap<string, string>;
-  /** The collections the caller may read, each with its admin name. */
-  collections(): Promise<ReadonlyArray<{ slug: string; label: string }>>;
+  /**
+   * The collections the caller may read, each with its admin name and
+   * whether a template could draw it, as the template guard judges its
+   * listed record.
+   */
+  collections(): Promise<ReadonlyArray<PanelCollection>>;
   /** Those collections' templates, as the caller. */
   templates(collections: readonly string[]): Promise<readonly TemplateRow[]>;
   /** The published documents of these templates, by id, as the caller. */
@@ -95,6 +125,11 @@ export interface TemplatesPanelReads {
   ownDesignCount(collection: string): Promise<number>;
   /** Whether the caller may create a template at all. */
   mayCreateTemplates(): Promise<boolean>;
+  /**
+   * Core's list of the site's types with no public address, read by
+   * `servedBySiteAmong`, the one answer the entry's Design card reads too.
+   */
+  typesWithoutAddress(): Promise<readonly AddresslessType[]>;
   /** The published definitions these documents reach, by id. */
   definitions(
     documents: readonly BlockDocument[]
@@ -112,7 +147,7 @@ export async function readTemplatesPanel(
     canCreateTemplates: await reads.mayCreateTemplates(),
   };
   if (collections.length === 0) {
-    return { items: [], meta: { ...meta, definitions: {} } };
+    return { items: [], meta: { ...meta, definitions: {}, withPages: [] } };
   }
   const rows = (await reads.templates(collections.map(entry => entry.slug)))
     // Only a collection's template: an entry's own design names none.
@@ -149,13 +184,51 @@ export async function readTemplatesPanel(
   const drawn = items.flatMap(item =>
     item.document === null ? [] : [item.document]
   );
-  return {
-    items,
-    meta: {
-      ...meta,
-      definitions: drawn.length === 0 ? {} : await reads.definitions(drawn),
-    },
-  };
+  const [definitions, withPages] = await Promise.all([
+    drawn.length === 0 ? Promise.resolve({}) : reads.definitions(drawn),
+    collectionsWithPages(reads, collections, rows),
+  ]);
+  return { items, meta: { ...meta, definitions, withPages } };
+}
+
+/**
+ * The readable collections a template could draw that have pages, by name.
+ * The site's own declarations are read once, and only where some such
+ * collection has neither a template address in code nor a template, since
+ * either already decides it.
+ */
+async function collectionsWithPages(
+  reads: TemplatesPanelReads,
+  collections: readonly PanelCollection[],
+  rows: readonly TemplateRow[]
+): Promise<CollectionWithPages[]> {
+  const stored = new Map(rows.map(row => [row.collection, row.address]));
+  const eligible = collections.filter(entry => entry.mayHaveTemplate);
+  // Only a collection code and templates leave undecided is asked about.
+  const served = await servedBySiteAmong(
+    eligible.filter(
+      ({ slug }) => !reads.declaredAddresses.has(slug) && !stored.has(slug)
+    ),
+    () => reads.typesWithoutAddress()
+  );
+  return eligible
+    .filter(entry =>
+      collectionHasPages(entry.slug, {
+        declared: reads.declaredAddresses,
+        servedBySite: served.has(entry.slug),
+        templated: stored.has(entry.slug),
+      })
+    )
+    .map(({ slug, label }) => ({
+      collection: slug,
+      label,
+      address: servedAddressOf(reads.declaredAddresses, slug, stored.get(slug)),
+    }))
+    .sort(
+      (a, b) =>
+        a.label.localeCompare(b.label) ||
+        a.collection.localeCompare(b.collection)
+    );
 }
 
 /** A row's text value, or undefined. */
@@ -216,7 +289,8 @@ function directPanelReads(
     templatesCollection: templates,
     declaredAddresses,
     collections: async () => {
-      const readable: Array<{ slug: string; label: string }> = [];
+      const own = new Set(Object.values(ctx.self.collections));
+      const readable: PanelCollection[] = [];
       for (const value of await registryRecords(ctx)) {
         if (typeof value !== "object" || value === null) continue;
         const record = value as Record<string, unknown>;
@@ -229,6 +303,9 @@ function directPanelReads(
           slug,
           // The collection's own name, as a row reads it: "Blog post".
           label: labelOf(record, slug),
+          // Judged on the listed record, with no read per collection.
+          mayHaveTemplate: templateRecordProblem(slug, record, own) === null,
+          siteType: isSiteType(record),
         });
       }
       return readable;
@@ -311,6 +388,10 @@ function directPanelReads(
       ),
     mayCreateTemplates: async () =>
       (await ctx.caller?.can("create", templates, { anyEntry: true })) === true,
+    typesWithoutAddress: async () => {
+      const { typesWithoutAddress } = await import("@nextlyhq/plugin-sdk");
+      return typesWithoutAddress();
+    },
     definitions: async documents =>
       publishedDefinitionsOf(
         nextly,
