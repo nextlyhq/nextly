@@ -64,10 +64,23 @@ function mount(
   renderedTag: string,
   base?: StyleValues,
   props: Record<string, unknown> = {}
-): (base?: StyleValues) => void {
+): (base?: StyleValues, other?: Selected) => void {
   const view = render(panelFor(type, renderedTag, base, props));
-  // The same block once its values change, as an edit leaves it.
-  return next => view.rerender(panelFor(type, renderedTag, next, props));
+  // The same block once its values change, as an edit leaves it, or another
+  // block selected in its place.
+  return (next, other) =>
+    view.rerender(
+      other === undefined
+        ? panelFor(type, renderedTag, next, props)
+        : panelFor(other.type, other.renderedTag, next, {}, other.id)
+    );
+}
+
+/** Another block, selected in the panel in place of the first. */
+interface Selected {
+  readonly type: string;
+  readonly renderedTag: string;
+  readonly id: string;
 }
 
 /** The Style panel over one block of a type holding these base values. */
@@ -75,7 +88,8 @@ function panelFor(
   type: string,
   renderedTag: string,
   base: StyleValues | undefined,
-  props: Record<string, unknown>
+  props: Record<string, unknown>,
+  id = "a"
 ): React.JSX.Element {
   const styles: NodeStyles | undefined =
     base === undefined ? undefined : { base: { [BASE_BREAKPOINT]: base } };
@@ -84,7 +98,7 @@ function panelFor(
     kind: "page",
     nodes: [
       {
-        id: "a",
+        id,
         type,
         version: 1,
         props,
@@ -105,8 +119,8 @@ function panelFor(
   });
   const editor = {
     document,
-    selectedId: "a",
-    selection: { ids: ["a"], primary: "a" },
+    selectedId: id,
+    selection: { ids: [id], primary: id },
     applyAll: vi.fn(() => document),
     select: vi.fn(),
     apply: vi.fn(() => document),
@@ -169,6 +183,25 @@ describe("a row kept out of view, once cleared", () => {
     expect(draws(open("Border"), "borderRadius")).toBe(true);
     edit(undefined);
     expect(draws(open("Border"), "borderRadius")).toBe(true);
+  });
+
+  it("is out of view again once another block was selected in between", () => {
+    const edit = mount("core/divider", "hr", { borderRadius: "8px" });
+    expect(draws(open("Border"), "borderRadius")).toBe(true);
+    edit(undefined);
+    edit(undefined, { type: "core/spacer", renderedTag: "div", id: "b" });
+    edit(undefined);
+    expect(draws(open("Border"), "borderRadius")).toBe(false);
+  });
+
+  it("folds a Button's image rows again once another block was selected", () => {
+    const edit = mount("core/button", "a", undefined, { label: "Go" });
+    open("Background");
+    fireEvent.click(screen.getByRole("button", { name: "+ Image" }));
+    edit(undefined, { type: "core/spacer", renderedTag: "div", id: "b" });
+    edit(undefined);
+    expect(draws(open("Background"), "background")).toBe(false);
+    expect(screen.getByRole("button", { name: "+ Image" })).toBeDefined();
   });
 
   it("keeps a Button's image rows when its image is removed", () => {

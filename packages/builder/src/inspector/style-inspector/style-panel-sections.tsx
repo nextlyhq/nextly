@@ -192,7 +192,10 @@ function useKeptRows(
   const [kept, setKept] = React.useState<{
     readonly nodeId: string;
     readonly ids: ReadonlySet<string>;
-  }>(() => ({ nodeId, ids: new Set() }));
+  }>(() => ({ nodeId, ids: EMPTY_SET }));
+  // Another block selected starts afresh, so coming back to this one later
+  // finds its rows folded again rather than as they were left.
+  if (kept.nodeId !== nodeId) setKept({ nodeId, ids: EMPTY_SET });
   const held = sections
     .flatMap(section => section.properties)
     .filter(property => property.folded === "add" && property.tierShows)
@@ -410,6 +413,8 @@ function useRevealedRows(
     readonly nodeId: string;
     readonly ids: ReadonlySet<string>;
   }>(() => ({ nodeId, ids: NONE }));
+  // Another block selected starts afresh, as the kept rows do.
+  if (held.nodeId !== nodeId) setHeld({ nodeId, ids: NONE });
   const reveal = React.useCallback(
     (property: string) =>
       setHeld(current => {
