@@ -462,6 +462,67 @@ function employerNode(
   });
 }
 
+/** Text with something in it, trimmed; none where it is blank. */
+function textOf(value: string | undefined): string | undefined {
+  const text = value?.trim();
+  return text === undefined || text === "" ? undefined : text;
+}
+
+/** A list of texts, each trimmed and blanks left out; none where none is left. */
+function textsOf(values: readonly string[] | undefined): string[] | undefined {
+  const texts = (values ?? []).flatMap(value => textOf(value) ?? []);
+  return texts.length > 0 ? texts : undefined;
+}
+
+/** A whole address as a node writes it; none where `url` is not one. */
+function wholeAddressOf(url: string | undefined): string | undefined {
+  const address = textOf(url);
+  return address === undefined || originOf(address) === undefined
+    ? undefined
+    : new URL(address).href;
+}
+
+/** The country a person is a national of, as structured data names it. */
+function countryNode(name: string | undefined): Json | undefined {
+  const country = textOf(name);
+  return country === undefined
+    ? undefined
+    : { "@type": "Country", name: country };
+}
+
+/**
+ * The qualifications a person holds, each an
+ * `EducationalOccupationalCredential`, with the organisation that
+ * recognises it where the entry names one.
+ */
+function credentialNodes(
+  credentials: StructuredDataPerson["credentials"]
+): Json[] | undefined {
+  const nodes = (credentials ?? []).flatMap(credential => {
+    const name = textOf(credential.name);
+    if (name === undefined) return [];
+    const issuer = credential.recognizedBy;
+    const issuerName = textOf(issuer?.name);
+    return [
+      node({
+        "@type": "EducationalOccupationalCredential",
+        name,
+        url: wholeAddressOf(credential.url),
+        credentialCategory: textOf(credential.credentialCategory),
+        recognizedBy:
+          issuerName === undefined
+            ? undefined
+            : node({
+                "@type": "Organization",
+                name: issuerName,
+                url: wholeAddressOf(issuer?.url),
+              }),
+      }),
+    ];
+  });
+  return nodes.length > 0 ? nodes : undefined;
+}
+
 /**
  * The node an entry is described by: a person, with every fact the entry
  * holds, or a team or company credited as one. None for the site's own
@@ -507,6 +568,9 @@ export function personEntryNode(
       person.knowsAbout === undefined || person.knowsAbout.length === 0
         ? undefined
         : [...person.knowsAbout],
+    nationality: countryNode(person.nationality),
+    award: textsOf(person.awards),
+    hasCredential: credentialNodes(person.credentials),
     worksFor: employerNode(
       person,
       person.founder === true ? organization : undefined

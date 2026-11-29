@@ -9,7 +9,11 @@
  * @module settings/people-stored
  */
 import { isRecord } from "../plain-values";
-import type { StructuredDataPerson } from "../structured-data/rules";
+import type {
+  StructuredDataCredential,
+  StructuredDataEmployer,
+  StructuredDataPerson,
+} from "../structured-data/rules";
 
 import { webAddressProblem } from "./brand-details";
 
@@ -26,6 +30,9 @@ const FACTS = [
   "sameAs",
   "knowsAbout",
   "worksFor",
+  "nationality",
+  "awards",
+  "credentials",
   "founder",
 ] as const;
 
@@ -74,9 +81,12 @@ const FACT_CHECKS: Partial<
     Array.isArray(value) && value.every(wholeAddress)
       ? null
       : "profiles must each be a whole address, starting with https://",
-  worksFor: value => employerProblem(value),
+  worksFor: value =>
+    organizationProblem(value, "the organization they work for"),
   jobTitle: (value, name) => textProblem(name, value),
   description: (value, name) => textProblem(name, value),
+  nationality: (value, name) => textProblem(name, value),
+  credentials: value => credentialsProblem(value),
 };
 
 /** An address on the site or a whole one, or why a fact is not. */
@@ -98,16 +108,64 @@ function factProblem(name: string, value: unknown): string | null {
   return check === undefined ? namesProblem(name, value) : check(value, name);
 }
 
-/** Why a stored employer is not one: a name, and a whole address if any. */
-function employerProblem(value: unknown): string | null {
-  if (!isRecord(value) || !filled(value.name)) {
-    return "the organization they work for needs a name";
-  }
+/** Why `value`, a whole address, is not one, as `what` is named. */
+const wholeAddressProblem = (what: string, value: unknown): string | null =>
+  wholeAddress(value)
+    ? null
+    : `${what} must have a whole address, starting with https://`;
+
+/**
+ * Why a stored organisation, such as the one a person works for, is not one:
+ * a name, and a whole address if any. `what` names it in the sentence.
+ */
+function organizationProblem(value: unknown, what: string): string | null {
+  if (!isRecord(value) || !filled(value.name)) return `${what} needs a name`;
   for (const [name, fact] of Object.entries(value)) {
     if (name === "name") continue;
-    if (name !== "url") return `the organization they work for has no ${name}`;
-    if (typeof fact !== "string" || webAddressProblem(fact.trim()) !== null) {
-      return "the organization they work for must have a whole address, starting with https://";
+    if (name !== "url") return `${what} has no ${name}`;
+    const problem = wholeAddressProblem(what, fact);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+
+/** Why one fact of the stored credential `named` is not one; null when it is. */
+function credentialFactProblem(
+  named: string,
+  name: string,
+  value: unknown
+): string | null {
+  const what = `the credential ${named}`;
+  if (name === "url") return wholeAddressProblem(what, value);
+  if (name === "credentialCategory") {
+    return typeof value === "string"
+      ? null
+      : `${what}: its category must be text`;
+  }
+  if (name === "recognizedBy") {
+    return organizationProblem(
+      value,
+      `the organization that recognizes ${named}`
+    );
+  }
+  return `${what} has no ${name}`;
+}
+
+/**
+ * Why a stored list of credentials is not one: each a name, with a whole
+ * address, a category and the organisation that recognises it if any.
+ */
+function credentialsProblem(value: unknown): string | null {
+  if (!Array.isArray(value)) return "credentials must be a list";
+  for (const credential of value) {
+    if (!isRecord(credential) || !filled(credential.name)) {
+      return "each credential needs a name";
+    }
+    const named = credential.name.trim();
+    for (const [name, fact] of Object.entries(credential)) {
+      if (name === "name" || fact === undefined) continue;
+      const problem = credentialFactProblem(named, name, fact);
+      if (problem !== null) return problem;
     }
   }
   return null;
@@ -165,10 +223,44 @@ const listIn = (value: unknown): string[] | undefined => {
   return list.length > 0 ? list : undefined;
 };
 
+/** A stored organisation, trimmed, where it has a name. */
+function organizationIn(value: unknown): StructuredDataEmployer | undefined {
+  const organization = isRecord(value) ? value : undefined;
+  const name = textIn(organization?.name);
+  return name === undefined
+    ? undefined
+    : { name, ...defined("url", textIn(organization?.url)) };
+}
+
+/** A stored list of credentials, each fact trimmed, where any is left. */
+function credentialsIn(value: unknown): StructuredDataCredential[] | undefined {
+  const credentials = (Array.isArray(value) ? value : []).flatMap(
+    (credential: unknown) => {
+      if (!isRecord(credential)) return [];
+      const name = textIn(credential.name);
+      return name === undefined
+        ? []
+        : [
+            {
+              name,
+              ...defined("url", textIn(credential.url)),
+              ...defined(
+                "credentialCategory",
+                textIn(credential.credentialCategory)
+              ),
+              ...defined(
+                "recognizedBy",
+                organizationIn(credential.recognizedBy)
+              ),
+            },
+          ];
+    }
+  );
+  return credentials.length > 0 ? credentials : undefined;
+}
+
 /** One stored person, each fact trimmed and blanks left out. */
 function personOf(person: Record<string, unknown>): StructuredDataPerson {
-  const employer = isRecord(person.worksFor) ? person.worksFor : undefined;
-  const employerName = textIn(employer?.name);
   return {
     name: String(person.name).trim(),
     ...defined("otherNames", listIn(person.otherNames)),
@@ -183,12 +275,10 @@ function personOf(person: Record<string, unknown>): StructuredDataPerson {
     ...defined("image", textIn(person.image)),
     ...defined("sameAs", listIn(person.sameAs)),
     ...defined("knowsAbout", listIn(person.knowsAbout)),
-    ...defined(
-      "worksFor",
-      employerName === undefined
-        ? undefined
-        : { name: employerName, ...defined("url", textIn(employer?.url)) }
-    ),
+    ...defined("worksFor", organizationIn(person.worksFor)),
+    ...defined("nationality", textIn(person.nationality)),
+    ...defined("awards", listIn(person.awards)),
+    ...defined("credentials", credentialsIn(person.credentials)),
     ...defined("founder", person.founder === true ? true : undefined),
   };
 }
