@@ -304,6 +304,58 @@ async function problemOf(
     : { kind: "held-by-another", holder: page, path, language, heldBy };
 }
 
+/** What a listing finds: the pages it lists, and the problems that left any out. */
+interface Found {
+  pages: ListedPage[];
+  problems: ListingProblem[];
+}
+
+/**
+ * Every part of `parts` listed into `found`, read at once, each into its
+ * own list, the lists joined in the parts' order: the listing a part at a
+ * time would give, in the time its slowest part takes, not all of theirs
+ * added up.
+ */
+async function listAtOnce(
+  ctx: PluginContext,
+  parts: readonly ListingPart[],
+  reading: ListingOptions & { language: string },
+  found: Found
+): Promise<void> {
+  const listed = await Promise.all(
+    parts.map(async part => {
+      const into: Found = { pages: [], problems: [] };
+      for await (const batch of batchesOf(ctx, part)) {
+        await listBatch(ctx, batch, reading, into);
+      }
+      return into;
+    })
+  );
+  for (const into of listed) {
+    found.pages.push(...into.pages);
+    found.problems.push(...into.problems);
+  }
+}
+
+/**
+ * The parts of `parts` listed into `found` a part at a time, until at least
+ * `limit` pages are: a listing stopped short reads nothing past it.
+ */
+async function listUntil(
+  ctx: PluginContext,
+  parts: readonly ListingPart[],
+  reading: ListingOptions & { language: string },
+  found: Found,
+  limit: number
+): Promise<void> {
+  for (const part of parts) {
+    for await (const batch of batchesOf(ctx, part)) {
+      await listBatch(ctx, batch, reading, found);
+      if (found.pages.length >= limit) return;
+    }
+  }
+}
+
 /**
  * The site's listable pages, in type order, then by id, then by language,
  * the default language first, and the versions left out because they do
@@ -334,37 +386,9 @@ export async function listPages(
       : { readStructuredDataRules }),
   };
   const parts = partsOf(await coveredTypes(ctx, reading));
-  const { limit } = options;
-  if (limit === undefined) {
-    // Every part is read at once, each into its own list, and the lists
-    // joined in the parts' order: the listing is the one it would be read
-    // a part at a time, in the time its slowest part takes, not all of
-    // theirs added up.
-    const listed = await Promise.all(
-      parts.map(async part => {
-        const into = {
-          pages: [] as ListedPage[],
-          problems: [] as ListingProblem[],
-        };
-        for await (const batch of batchesOf(ctx, part)) {
-          await listBatch(ctx, batch, reading, into);
-        }
-        return into;
-      })
-    );
-    for (const into of listed) {
-      found.pages.push(...into.pages);
-      found.problems.push(...into.problems);
-    }
-  } else {
-    // A part at a time, so a listing stopped short reads nothing past it.
-    listing: for (const part of parts) {
-      for await (const batch of batchesOf(ctx, part)) {
-        await listBatch(ctx, batch, reading, found);
-        if (found.pages.length >= limit) break listing;
-      }
-    }
-  }
+  await (options.limit === undefined
+    ? listAtOnce(ctx, parts, reading, found)
+    : listUntil(ctx, parts, reading, found, options.limit));
   // Read only where a limit still leaves room for them.
   const room =
     options.limit === undefined || found.pages.length < options.limit;
@@ -483,6 +507,28 @@ async function documentsOfIn(
 }
 
 /**
+ * `problems`, found for `batch`, a type at a time in the order the batch
+ * holds its types; within a type, in the order they were found (a stable
+ * sort).
+ */
+function inTypeOrder(
+  batch: readonly Candidate[],
+  problems: ListingProblem[]
+): ListingProblem[] {
+  const typeOrder = new Map<string, number>();
+  for (const { holder } of batch) {
+    if (!typeOrder.has(holder.collection)) {
+      typeOrder.set(holder.collection, typeOrder.size);
+    }
+  }
+  return problems.sort(
+    (a, b) =>
+      (typeOrder.get(a.holder.collection) ?? 0) -
+      (typeOrder.get(b.holder.collection) ?? 0)
+  );
+}
+
+/**
  * One read's pages, of one type or a run of Singles, listed into `found` in
  * every language each is published in: the record read once for the whole
  * batch, in every language, and each other language's documents read once
@@ -536,19 +582,7 @@ async function listBatch(
       standing
     );
   }
-  const typeOrder = new Map<string, number>();
-  for (const candidate of batch) {
-    const { collection } = candidate.holder;
-    if (!typeOrder.has(collection)) typeOrder.set(collection, typeOrder.size);
-  }
-  // A stable sort: within a type, problems keep the order they were found.
-  found.problems.push(
-    ...problems.sort(
-      (a, b) =>
-        (typeOrder.get(a.holder.collection) ?? 0) -
-        (typeOrder.get(b.holder.collection) ?? 0)
-    )
-  );
+  found.problems.push(...inTypeOrder(batch, problems));
   const site = new URL(options.origin).origin;
   for (const candidate of batch) {
     const versions = standing.get(holderKeyOf(candidate.holder)) ?? [];
