@@ -52,10 +52,21 @@ function Reader({ root, state }: { root: HTMLElement | null; state?: string }) {
           ? "unknown"
           : `${orientation.display ?? ""}/${orientation.flexDirection ?? ""}`}
       </span>
-      <span data-testid="parent">
-        {orientation?.parentDirection ?? "unknown"}
-      </span>
+      <ParentDirection orientation={orientation} />
     </>
+  );
+}
+
+/** The direction of the box that lays the node out, as read. */
+function ParentDirection({
+  orientation,
+}: {
+  orientation: ReturnType<typeof useCanvasReading>["orientation"];
+}) {
+  return (
+    <span data-testid="parent">
+      {orientation?.parentDirection ?? "unknown"}
+    </span>
   );
 }
 

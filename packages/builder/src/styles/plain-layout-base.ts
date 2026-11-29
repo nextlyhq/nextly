@@ -189,10 +189,7 @@ export function settled(
  * an interaction state), with the target's own values at wider devices, at
  * the edited state, over it, as the page applies them.
  */
-export function surviving(
-  tiers: LayoutTiers,
-  device: string
-): LayoutValues {
+export function surviving(tiers: LayoutTiers, device: string): LayoutValues {
   const merged: Partial<Record<LayoutProperty, string>> = {
     ...(tiers.beneath?.(device) ?? {}),
   };

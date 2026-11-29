@@ -606,8 +606,7 @@ function ownPlace(tiers: LayoutTiers, device: string): boolean {
     INLINE_MARGINS.some(
       side =>
         own[side] === "auto" ||
-        (own[side] === RESET[side] &&
-          surviving(tiers, device)[side] === "auto")
+        (own[side] === RESET[side] && surviving(tiers, device)[side] === "auto")
     ) ||
     own.alignSelf !== undefined ||
     own.justifySelf !== undefined

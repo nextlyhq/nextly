@@ -227,15 +227,22 @@ function same(a: CanvasReading, b: CanvasReading): boolean {
     a.picturePosition === b.picturePosition &&
     a.words === b.words &&
     sameLengths(a.lengths, b.lengths) &&
-    a.orientation?.writingMode === b.orientation?.writingMode &&
-    a.orientation?.direction === b.orientation?.direction &&
-    // The layout too: alignment icons follow it, and it can change alone.
-    a.orientation?.display === b.orientation?.display &&
-    a.orientation?.flexDirection === b.orientation?.flexDirection &&
-    // The parent's direction too: Align's Left and Right resolve by it.
-    a.orientation?.parentDirection === b.orientation?.parentDirection
+    ORIENTATION_KEYS.every(key => a.orientation?.[key] === b.orientation?.[key])
   );
 }
+
+/**
+ * What an orientation says, each of which can change alone: the axes, the
+ * layout (alignment icons follow it), and the parent's direction (Align's
+ * Left and Right resolve by it).
+ */
+const ORIENTATION_KEYS: readonly (keyof SideOrientation)[] = [
+  "writingMode",
+  "direction",
+  "display",
+  "flexDirection",
+  "parentDirection",
+];
 
 /**
  * The selected node's reading, measured once: found by its id, then asked

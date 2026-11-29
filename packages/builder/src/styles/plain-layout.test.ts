@@ -1401,9 +1401,7 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
       expect(
         readChildSize(block.tiers(), "base", parent, "width", items)
       ).toEqual({ choice: "fit" });
-      expect(readChildPlace(block.tiers(), "base", parent, items)).toBe(
-        "left"
-      );
+      expect(readChildPlace(block.tiers(), "base", parent, items)).toBe("left");
       // With no auto margin the same width stretches, and reads Fill.
       expect(
         readChildSize(new Block().tiers(), "base", parent, "width", items)
