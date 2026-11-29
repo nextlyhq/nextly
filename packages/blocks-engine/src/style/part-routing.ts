@@ -32,7 +32,9 @@ import { isPlainRecord } from "../plain-record";
 
 import { STYLE_CATALOG } from "./catalog";
 import type { StyleShape } from "./catalog-types";
+import { asciiLower, decodeIdentifier } from "./css-identifier";
 import { escapeIdentifier } from "./css-value";
+import { trimCssWhitespace } from "./css-value-syntax";
 import type { Declaration } from "./declarations";
 import { blockPartClassName } from "./node-class";
 
@@ -187,7 +189,12 @@ interface RoutedRule {
 function rootShowing(display: Declaration): Declaration {
   return {
     property: "display",
-    value: display.value.trim().toLowerCase() === "none" ? "none" : "revert",
+    // Read as the validator reads a keyword: case, surrounding space and CSS
+    // escapes aside, so every spelling of `none` it accepts hides the block.
+    value:
+      asciiLower(decodeIdentifier(trimCssWhitespace(display.value))) === "none"
+        ? "none"
+        : "revert",
   };
 }
 

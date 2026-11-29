@@ -184,6 +184,18 @@ describe("a part that takes the root's display", () => {
     expect(bodiesAt(css, `${node}${SHELL}`)).toEqual(["display: none"]);
   });
 
+  it("reads None however the validator accepts it spelled", () => {
+    const node = `.nx-pb-page.nx-pb-page .${nodeClassName("n1")}`;
+    for (const spelled of ["\\6e one", " NONE "]) {
+      const css = compile({
+        styles: { base: { base: { display: spelled } } } as never,
+      });
+      expect(bodiesAt(css, `${node}${SHELL}`), spelled).toEqual([
+        "display: none",
+      ]);
+    }
+  });
+
   it("leaves a block whose root lays out its children as it compiled", () => {
     const node = `.${nodeClassName("n1")}`;
     const css = compile({ styles: row as never }, { blockParts: UNROUTED });
