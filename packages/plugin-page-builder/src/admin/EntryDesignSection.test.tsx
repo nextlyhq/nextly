@@ -56,9 +56,18 @@ let documentPreview: {
   openBeside?: ReturnType<typeof vi.fn>;
 } | null = null;
 
+/** What the routing read answers: whether the caller may manage routing. */
+let routing: {
+  data: { mayManageRouting: boolean } | undefined;
+  error: Error | null;
+} = { data: { mayManageRouting: true }, error: null };
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: ({ path }: { path: string }) => {
     asked.push(path);
+    if (path === "/templates/routing") {
+      return { ...routing, pending: false, fetching: false, refetch };
+    }
     return { ...read, pending: false, fetching: false, refetch };
   },
   writePluginRoute: (args: {
@@ -99,6 +108,7 @@ function answer(
     mayCreateTemplate?: boolean;
     mayGiveDesign?: boolean;
     servedBySite?: EntryDesignsResponse["meta"]["servedBySite"];
+    address?: string | null;
   } = {}
 ): EntryDesignsResponse {
   const { items = [], template: given, ...rest } = overrides;
@@ -123,6 +133,8 @@ function answer(
       mayCreateTemplate: template === null,
       mayGiveDesign: template?.status === "published",
       servedBySite: null,
+      // Served by the page builder unless a test takes the address away.
+      address: "/blog",
       entry: "p1",
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
@@ -171,6 +183,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   read = { data: undefined, error: null };
+  routing = { data: { mayManageRouting: true }, error: null };
 });
 
 describe("the entry's Design section", () => {
@@ -484,6 +497,124 @@ describe("the entry's Design section", () => {
   });
 });
 
+describe("a collection with no address", () => {
+  const NOT_SHOWN =
+    "The design is ready, but no posts are shown as pages yet: they have no address.";
+
+  it("says no post is shown as a page yet, and offers to set the address to someone who may", () => {
+    read = { data: answer({ address: null }), error: null };
+    section();
+    expect(
+      screen.getByRole("heading", { name: "Design: Blog post" })
+    ).toBeTruthy();
+    expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
+    // Never the line that says every post is drawn with it.
+    expect(screen.queryByText(/Every post uses it/)).toBeNull();
+    expect(asked).toContain("/templates/routing");
+
+    fireEvent.click(screen.getByRole("button", { name: "Set the address" }));
+    // The template's own form, where its Address is set.
+    expect(navigated).toEqual(["/admin/collections/templates/t1"]);
+  });
+
+  it("says who can set it to someone who may not manage template routing", () => {
+    read = { data: answer({ address: null }), error: null };
+    routing = { data: { mayManageRouting: false }, error: null };
+    section();
+    expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Someone who manages template routing can set the address."
+      )
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
+  });
+
+  it("offers nothing to set until the routing answer is in, and says who can when it fails", () => {
+    read = { data: answer({ address: null }), error: null };
+    routing = { data: undefined, error: null };
+    section();
+    expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
+    expect(screen.queryByText(/Someone who manages/)).toBeNull();
+    cleanup();
+
+    routing = { data: undefined, error: new Error("offline") };
+    section();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        "Someone who manages template routing can set the address."
+      )
+    ).toBeTruthy();
+  });
+
+  it("says the same for an entry with its own published design", () => {
+    read = {
+      data: answer({ address: null, items: [design("published")] }),
+      error: null,
+    };
+    section();
+    expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
+    expect(
+      screen.queryByText(/Visitors see this post's own design/)
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set the address" }));
+    expect(navigated).toEqual(["/admin/collections/templates/t1"]);
+  });
+
+  it("never calls a draft own design ready, nor says visitors see the template", () => {
+    read = {
+      data: answer({ address: null, items: [design("draft")] }),
+      error: null,
+    };
+    section();
+    // No entry is a page, so no visitor sees the template either.
+    expect(
+      screen.getByText("Visitors don't see this design until you publish it.")
+    ).toBeTruthy();
+    expect(screen.queryByText(NOT_SHOWN)).toBeNull();
+    expect(screen.queryByText(/Visitors still see/)).toBeNull();
+  });
+
+  it("keeps its usual words, and asks nothing of routing, where the collection has an address", () => {
+    read = { data: answer({ address: "/blog" }), error: null };
+    section();
+    expect(
+      screen.getByText(
+        "Every post uses it. Edit the template to change all posts."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(NOT_SHOWN)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set the address" })
+    ).toBeNull();
+    expect(asked).not.toContain("/templates/routing");
+  });
+
+  it("says the site's own page shows the entries where the site declares where they are", () => {
+    read = {
+      data: answer({ address: null, servedBySite: { address: "/stories/a" } }),
+      error: null,
+    };
+    section();
+    expect(
+      screen.getByRole("heading", { name: "Design: your site's own page" })
+    ).toBeTruthy();
+    expect(screen.queryByText(NOT_SHOWN)).toBeNull();
+    expect(screen.queryByText(/Every post uses it/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Open the Blog post template" })
+    ).toBeTruthy();
+  });
+});
+
 describe("the card's Preview", () => {
   it("opens the preview beside the form where the editor offers that", () => {
     read = { data: answer(), error: null };
@@ -656,6 +787,19 @@ describe("entryDesignStateOf", () => {
     // A published template still draws the entry where the page builder
     // serves it; the route says nothing of the site's page then.
     expect(entryDesignStateOf(answer(), "p1").kind).toBe("uses-template");
+  });
+
+  it("reads a published template with no address as drawing no entry yet", () => {
+    expect(entryDesignStateOf(answer({ address: null }), "p1").kind).toBe(
+      "no-address"
+    );
+    // The site's own page shows them, so that is what is said.
+    expect(
+      entryDesignStateOf(
+        answer({ address: null, servedBySite: { address: "/stories/a" } }),
+        "p1"
+      )
+    ).toEqual({ kind: "served-by-site", address: "/stories/a" });
   });
 
   it("reads another entry's own design as no own design of this one", () => {

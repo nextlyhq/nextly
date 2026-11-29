@@ -10,7 +10,9 @@
  * Every heading with words carries an id, its anchor in the page outline
  * (`../outline`): unique on the whole page, so a link to a section lands on
  * the right one. A heading an author leaves out of the table of contents
- * (`tocExclude`) keeps its anchor; only the contents list skips it.
+ * (`tocExclude`) keeps its anchor; only the contents list skips it. A heading
+ * with no words draws nothing on a published page or a preview
+ * (`./empty-words`).
  *
  * @module blocks/heading
  */
@@ -22,6 +24,7 @@ import type { BlockRenderArgs, PageContext } from "../context";
 import { headingAnchors } from "../outline";
 
 import { CONTENT } from "./categories";
+import { leftOutEmpty } from "./empty-words";
 import { rankOfTag } from "./heading-anchors";
 import {
   addressLinkFor,
@@ -66,8 +69,12 @@ export interface HeadingProps extends LinkProps {
  */
 export function renderHeading(
   args: BlockRenderArgs<HeadingProps>
-): ReactElement | Promise<ReactElement> {
+): ReactElement | Promise<ReactElement> | null {
   const { props, ctx, node } = args;
+  // A heading with no words is no heading on the page: a screen reader would
+  // announce an empty one. Judged before its link, so it waits on no entry.
+  // The canvas still draws it, for its author to type in.
+  if (leftOutEmpty(text(props.text), ctx)) return null;
   if (linksToEntry(props)) {
     // Claimed as this block's, as every linking block's entry read is.
     return linkFor(props, (collection, id) =>
@@ -144,7 +151,15 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
     keywords: ["title", "headline", "h1", "h2"],
   },
   props: {
-    text: { label: "Text", role: "content", type: "text", inline: true },
+    // Shown on the canvas while it is empty, so a new Heading is placed with
+    // no words of its own (the example below is for previews).
+    text: {
+      label: "Text",
+      role: "content",
+      type: "text",
+      inline: true,
+      placeholder: "Type a heading…",
+    },
     level: {
       label: "Level",
       hint: "Use Heading 1 once per page.",

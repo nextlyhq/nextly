@@ -22,6 +22,7 @@ const doc = (id: string): BlockDocument =>
 function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
   return {
     templatesCollection: "templates",
+    declaredAddresses: new Map(),
     collections: vi.fn(async () => [
       { slug: "posts", label: "Blog posts" },
       { slug: "events", label: "Events" },
@@ -32,8 +33,15 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
         title: "Blog post",
         collection: "posts",
         status: "published",
+        address: "/blog",
       },
-      { id: "t2", title: "Event", collection: "events", status: "draft" },
+      {
+        id: "t2",
+        title: "Event",
+        collection: "events",
+        status: "draft",
+        address: null,
+      },
     ]),
     publishedDocuments: vi.fn(async () => new Map([["t1", doc("n1")]])),
     entryCount: vi.fn(async (slug: string) => (slug === "posts" ? 12 : 3)),
@@ -56,6 +64,7 @@ describe("the Pages panel's templates read", () => {
         published: true,
         document: doc("n1"),
         use: { entries: 10 },
+        address: "/blog",
       },
       {
         id: "t2",
@@ -65,6 +74,7 @@ describe("the Pages panel's templates read", () => {
         published: false,
         document: null,
         use: { entries: 3 },
+        address: null,
       },
     ]);
     expect(answer.meta).toEqual({
@@ -87,6 +97,19 @@ describe("the Pages panel's templates read", () => {
     const answer = await readTemplatesPanel(given);
     expect(answer.items).toEqual([]);
     expect(given.templates).not.toHaveBeenCalled();
+  });
+
+  it("answers each template's address from the one templates read: code first, then the stored one", async () => {
+    const given = reads({
+      declaredAddresses: new Map([["events", "/events"]]),
+    });
+    const answer = await readTemplatesPanel(given);
+    expect(answer.items.map(item => [item.collection, item.address])).toEqual([
+      ["posts", "/blog"],
+      ["events", "/events"],
+    ]);
+    // No read beyond the templates read the panel already makes.
+    expect(given.templates).toHaveBeenCalledTimes(1);
   });
 
   it("never counts fewer than no entries", async () => {
