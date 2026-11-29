@@ -152,6 +152,26 @@ function addTypeRoutes(
 interface RoutedRule {
   readonly selector: string;
   readonly declarations: Declaration[];
+  /**
+   * Left out of a cascade trace: the rule reaches the part, or restates the
+   * root's own showing, so the value the block holds is read from the root
+   * rule alone, as it was before routing.
+   */
+  readonly traced?: false;
+}
+
+/**
+ * What a root whose `display` a part takes is drawn as: not at all while the
+ * block is hidden (`none`), since hiding a block hides all of it, wherever its
+ * children are laid out; otherwise as the browser draws its element
+ * (`revert`), so a later tier showing the block undoes an earlier one hiding
+ * it, as the same `display` on the root would.
+ */
+function rootShowing(display: Declaration): Declaration {
+  return {
+    property: "display",
+    value: display.value.trim().toLowerCase() === "none" ? "none" : "revert",
+  };
 }
 
 /**
@@ -259,7 +279,18 @@ export function routeDeclarations(
     routed.push({
       selector: routedSelectors(root, state, routes).join(", "),
       declarations: group,
+      traced: false,
     });
+    const display = group.findLast(each => each.property === "display");
+    if (display !== undefined) {
+      routed.push({
+        selector: wrappersOf(routes)
+          .map(wrapper => `${root}${wrapper}${state}`)
+          .join(", "),
+        declarations: [rootShowing(display)],
+        traced: false,
+      });
+    }
   }
   return { kept, routed };
 }

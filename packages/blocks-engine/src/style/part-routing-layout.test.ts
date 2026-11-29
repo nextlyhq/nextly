@@ -126,6 +126,24 @@ describe("a part that takes the root's display", () => {
     ).toEqual(["margin-block-start: 0"]);
   });
 
+  it("lays the body out as a row, and draws the root as the browser does", () => {
+    const node = `.nx-pb-page.nx-pb-page .${nodeClassName("n1")}`;
+    const css = compile({ styles: row as never });
+    expect(bodiesAt(css, `${node}${SHELL} > ${BODY}`)).toEqual([
+      "display: flex; flex-direction: row",
+    ]);
+    // The root shows, so a later tier's row undoes an earlier one's hiding.
+    expect(bodiesAt(css, `${node}${SHELL}`)).toEqual(["display: revert"]);
+  });
+
+  it("hides all of the block, not only its body, where it is set to None", () => {
+    const node = `.nx-pb-page.nx-pb-page .${nodeClassName("n1")}`;
+    const css = compile({
+      styles: { base: { base: { display: "none" } } } as never,
+    });
+    expect(bodiesAt(css, `${node}${SHELL}`)).toEqual(["display: none"]);
+  });
+
   it("leaves a block whose root lays out its children as it compiled", () => {
     const node = `.${nodeClassName("n1")}`;
     const css = compile({ styles: row as never }, { blockParts: UNROUTED });

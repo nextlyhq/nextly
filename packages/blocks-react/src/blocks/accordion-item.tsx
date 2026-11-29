@@ -48,10 +48,11 @@ import {
   type BlockDefinition,
   defineBlock,
   DISCLOSURE_ICON_CLASS,
+  stylePropertiesForSupports,
   DISCLOSURE_TITLE_CLASS,
   toOneParagraph,
 } from "@nextlyhq/blocks-engine";
-import type { ReactElement } from "react";
+import { Children, type ReactElement } from "react";
 
 // This package's own render args, not the engine's. The engine leaves
 // `renderSlot`'s return renderer-agnostic; `context.ts` narrows it to
@@ -96,12 +97,13 @@ const STARTING_ANSWER = [
  * styles compile onto a block's own root and the catalog expresses no
  * descendant selector.
  *
- * **`layout` is withheld deliberately.** A `<details>` is not a flex or grid
- * container in any useful sense: its children are a `<summary>` and the flow
- * content the browser reveals, so `display: flex` there sets the title beside
- * the body, which is never what was wanted. The engine would accept it — every
- * key here must be a registered support, and `layout` is one — so withholding
- * it is this block's decision rather than a limitation.
+ * **`layout` arranges the blocks, not the title.** A `<details>` is not a
+ * flex or grid container in any useful sense: its children are a `<summary>`
+ * and the flow content the browser reveals, so `display: flex` there sets the
+ * title beside the body, which is never what was wanted. So the blocks sit in
+ * a body of their own, which takes the item's arranging from its root
+ * ({@link ACCORDION_ITEM_PARTS}): an item set to Row lays its blocks out in a
+ * row under its title, and the space between them follows the body.
  *
  * Every key is a STYLE CATALOG group. The older page-builder's accordion also
  * declared `visibility` and `customAttributes`, which are not groups in this
@@ -112,6 +114,7 @@ const STARTING_ANSWER = [
  */
 export const ACCORDION_ITEM_SUPPORTS = {
   spacing: true,
+  layout: true,
   border: true,
   background: true,
   color: true,
@@ -149,6 +152,19 @@ const TITLE_HEADINGS: ReadonlySet<string> = new Set(
  * title looks as the section is styled whatever level it is.
  */
 const ACCORDION_ITEM_PARTS = {
+  // The `<details>` itself, named so its body can take its arranging.
+  disclosure: {},
+  // The blocks, under the title: the item's arranging (Row, Grid, the gap
+  // between them) is written here rather than on the `<details>`, from every
+  // tier that styles the item. How the box itself is sized stays the item's.
+  body: {
+    takesFromRoot: {
+      properties: stylePropertiesForSupports({ layout: true })
+        .map(entry => entry.property)
+        .filter(property => property !== "boxSizing"),
+      whenRootIs: ["disclosure"],
+    },
+  },
   // The `<summary>`: a target at least 44px tall, and a ring in the text's
   // colour while it has keyboard focus, which a reset stylesheet may have
   // taken away. Drawn just outside the row, so it never covers the title.
@@ -231,9 +247,10 @@ function renderAccordionItem({
   const title = typeof props.title === "string" ? props.title : "";
   const Title = titleTag(ctx.accordionTitles);
   const group = ctx.accordionGroup;
+  const blocks = renderSlot("children");
   return (
     <details
-      className={className}
+      className={`${className} ${partClass("disclosure")}`}
       open={startsOpen(props, node.id, group)}
       {...(group?.name === undefined ? {} : { name: group.name })}
     >
@@ -247,7 +264,12 @@ function renderAccordionItem({
           {title}
         </Title>
       </summary>
-      {renderSlot("children")}
+      {/* The blocks, in a body that lays them out as the item is arranged.
+          None while it holds no block to draw, so an empty question is its
+          title alone, with no space under it, as it always was. */}
+      {Children.toArray(blocks).length === 0 ? null : (
+        <div className={partClass("body")}>{blocks}</div>
+      )}
     </details>
   );
 }

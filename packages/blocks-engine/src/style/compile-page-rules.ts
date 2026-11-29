@@ -302,11 +302,11 @@ function anchoredGroups(
     );
     return [
       ...(kept.length === 0 ? [] : [{ descendant: "", declarations: kept }]),
-      ...routed.map((rule, index) => ({
+      ...routed.map(rule => ({
         descendant: "",
         declarations: rule.declarations,
         selector: rule.selector,
-        ...(index % 2 === 1 ? { traced: false as const } : {}),
+        ...(rule.traced === false ? { traced: false as const } : {}),
       })),
     ];
   });
