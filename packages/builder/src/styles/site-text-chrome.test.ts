@@ -1,7 +1,7 @@
 /**
  * The Site text rows' styles: in the chrome stylesheet, admin tokens for every
- * colour so both themes follow, a row that gives way at the preview rather
- * than scrolling sideways, and choices at least 24px tall.
+ * colour so both themes follow, a row that wraps rather than cutting its
+ * name, its pair or its preview, and choices at least 24px tall.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -38,12 +38,18 @@ describe("the Site text rows' styles", () => {
     }
   });
 
-  it("let the preview give way, so a row never scrolls sideways", () => {
-    expect(bodyOf(".nx-site-text__preview")).toMatch(
-      /text-overflow:\s*ellipsis/
-    );
-    expect(bodyOf(".nx-site-text__preview")).toMatch(/min-width:\s*0/);
-    expect(bodyOf(".nx-site-text__row")).toMatch(/minmax\(0,\s*1fr\)/);
+  it("cut nothing in a row: the name and pair wrap, and the preview goes under them in full", () => {
+    const row = bodyOf(".nx-vars__row.nx-site-text__row");
+    expect(row).toMatch(/display:\s*flex/);
+    expect(row).toMatch(/flex-wrap:\s*wrap/);
+    const preview = bodyOf(".nx-site-text__preview");
+    expect(preview).toMatch(/flex:\s*1 0 100%/);
+    expect(preview).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(preview).toMatch(/min-width:\s*0/);
+    for (const { selector, body } of rules()) {
+      expect(body, selector).not.toMatch(/text-overflow:\s*ellipsis/);
+      expect(body, selector).not.toMatch(/white-space:\s*nowrap/);
+    }
   });
 
   it("make every choice a target of at least 24px", () => {

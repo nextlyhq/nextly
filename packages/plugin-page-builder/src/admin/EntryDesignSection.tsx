@@ -10,8 +10,12 @@
  * panel opens only from the document's menu. It is offered on every
  * collection's entries, including a
  * collection the Schema Builder adds later, which no list of slugs could
- * name. It applies to an entry whose collection has a template or may have
- * one, and draws nothing for any other, which leaves no section behind.
+ * name. It applies to an entry whose collection has pages
+ * (`collectionHasPages`: an address in code, the page builder's or the
+ * site's own, or a template already) and may have a template, and draws
+ * nothing for any other, which leaves no section behind: Categories and
+ * Tags get no card, and a collection meant for pages that has neither yet
+ * gets its first template from the Pages panel.
  *
  * What it shows, from the one read every own-design surface shares:
  *
@@ -30,9 +34,11 @@
  *   so a removal the site would refuse is said before it is offered; the
  *   confirmed removal is judged again by the server.
  * - **Own design, published**: visitors see it; the same actions.
- * - **No published template yet**: the entry is not a page on the site, so
- *   there is nothing to preview; the template to open, or one to create
- *   where the author may.
+ * - **No template yet**: "Design: none yet", what a collection template is,
+ *   in one line and a small picture ending at the collection's address, and
+ *   "Design how each post looks" where the author may create one.
+ * - **Template not published yet**: the entry is not a page on the site, so
+ *   there is nothing to preview; the template to open.
  * - **Shown by the site's own page**: no published template, but the site
  *   declares where the collection's entries are shown and the page builder
  *   has no address for them, so the site's own route shows the entry. The
@@ -105,6 +111,7 @@ import {
 } from "./entry-designs-client";
 import { OwnDesignPill } from "./OwnDesignPill";
 import { routingAnswerOf } from "./TemplateAddressField";
+import { TemplateIntro } from "./TemplateIntro";
 
 /** Which of its states the section is in. */
 export type EntryDesignState =
@@ -122,10 +129,10 @@ export type EntryDesignState =
  * stored. An own design stands whatever the template's state; without one,
  * a published template draws the entry where the page builder has an
  * address for the collection, a draft one or none leaves it off the site
- * unless the site's own route shows it, and a collection that may not have
- * a template gets no section. A published template with no address draws
- * no entry: the site's own route shows them where it declares one, and
- * nothing does otherwise.
+ * unless the site's own route shows it, and a collection that has no pages
+ * or may not have a template gets no section. A published template with no
+ * address draws no entry: the site's own route shows them where it declares
+ * one, and nothing does otherwise.
  */
 export function entryDesignStateOf(
   answer: EntryDesignsResponse,
@@ -134,6 +141,8 @@ export function entryDesignStateOf(
   if (!answer.meta.templateReadable) return { kind: "not-drawn" };
   const design = designOf(answer, entryId);
   if (design !== undefined) return { kind: "own", design };
+  // Only where the collection has pages does the card mean anything.
+  if (!answer.meta.hasPages) return { kind: "not-drawn" };
   const { template, templateAllowed, address } = answer.meta;
   const site = answer.meta.servedBySite;
   if (template?.status === "published") {
@@ -724,6 +733,26 @@ function NoPublishedTemplate({
   held: boolean;
 }): JSX.Element {
   const { meta } = answer;
+  // With no template at all, the card explains what one is; a draft one
+  // says it isn't published yet and is offered to open.
+  if (meta.template === null) {
+    return (
+      <DesignCard>
+        <CardHeading>{WORDS.noDesignHeading}</CardHeading>
+        <TemplateIntro
+          singular={meta.names.singular}
+          address={meta.address}
+          place="card"
+        />
+        <TemplateOffer
+          answer={answer}
+          collection={collection}
+          held={held}
+          primary
+        />
+      </DesignCard>
+    );
+  }
 
   return (
     <DesignCard>
@@ -732,7 +761,7 @@ function NoPublishedTemplate({
         {WORDS.noPublishedTemplate(
           meta.names.singular,
           meta.names.plural,
-          meta.template?.title ?? null
+          meta.template.title
         )}
       </p>
       <TemplateOffer answer={answer} collection={collection} held={held} />
@@ -798,10 +827,13 @@ function TemplateOffer({
   answer,
   collection,
   held,
+  primary = false,
 }: {
   answer: EntryDesignsResponse;
   collection: string;
   held: boolean;
+  /** Drawn as the card's one call to act, where it explains templates. */
+  primary?: boolean;
 }): JSX.Element | null {
   const [busy, setBusy] = useState(false);
   const { meta } = answer;
@@ -843,15 +875,15 @@ function TemplateOffer({
   return (
     <Button
       type="button"
-      variant="outline"
+      variant={primary ? "default" : "outline"}
       size="sm"
       className={OFFER_BUTTON_CLASS}
       disabled={busy || held}
       {...(held ? { title: HELD_REASON } : {})}
       onClick={create}
     >
-      <Plus className="h-4 w-4" aria-hidden="true" />
-      {busy ? WORDS.creatingTemplate : WORDS.createTemplate(meta.names.plural)}
+      {primary ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
+      {busy ? WORDS.creatingTemplate : WORDS.designEach(meta.names.singular)}
     </Button>
   );
 }

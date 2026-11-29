@@ -28,6 +28,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -158,11 +159,16 @@ async function openColours(page: Page): Promise<Locator> {
       .click();
   }
   await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
-/** The colour rows the Colours tab lists, by the name shown. */
-function listed(panel: Locator): Promise<string[]> {
+/**
+ * The colour rows the Colours tab lists, by the name shown, every group
+ * opened first: a first visit opens only the first.
+ */
+async function listed(panel: Locator): Promise<string[]> {
+  await openDesignGroups(panel);
   return panel
     .locator('[data-group="colours"] .nx-vars__row .nx-vars__name')
     .allTextContents();
