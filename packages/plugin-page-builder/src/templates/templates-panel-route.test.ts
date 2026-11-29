@@ -58,7 +58,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
-    collectionsWithoutSiteAddress: vi.fn(async () => new Set<string>()),
+    typesWithoutAddress: vi.fn(async () => []),
     ...over,
   };
 }
@@ -180,8 +180,11 @@ describe("the Pages panel's templates read", () => {
           address: null,
         },
       ]),
-      collectionsWithoutSiteAddress: vi.fn(
-        async () => new Set(["posts", "articles", "categories"])
+      typesWithoutAddress: vi.fn(async () =>
+        ["posts", "articles", "categories"].map(slug => ({
+          kind: "collection",
+          slug,
+        }))
       ),
     });
     const answer = await readTemplatesPanel(given);
@@ -191,7 +194,7 @@ describe("the Pages panel's templates read", () => {
       { collection: "seo-pages", label: "SEO page", address: null },
     ]);
     // One read of the site's declarations, never one per collection.
-    expect(given.collectionsWithoutSiteAddress).toHaveBeenCalledTimes(1);
+    expect(given.typesWithoutAddress).toHaveBeenCalledTimes(1);
   });
 
   it("reads no site declarations where code and templates decide every collection", async () => {
@@ -203,7 +206,7 @@ describe("the Pages panel's templates read", () => {
       "posts",
       "events",
     ]);
-    expect(given.collectionsWithoutSiteAddress).not.toHaveBeenCalled();
+    expect(given.typesWithoutAddress).not.toHaveBeenCalled();
   });
 
   it("never counts fewer than no entries", async () => {

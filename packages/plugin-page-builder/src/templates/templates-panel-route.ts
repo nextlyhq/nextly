@@ -22,8 +22,9 @@
  *   draw (the guard's `templateRecordProblem`, judged on the listed record
  *   already in hand), from the declared addresses and the templates already
  *   read, and, only where some collection has neither, the site's own
- *   declarations, from core's ONE list of the types with no address
- *   (`typesWithoutAddress`), never a lookup per collection.
+ *   declarations through `servedBySiteAmong`, the one answer the entry's
+ *   Design card reads too: core's list of the types with no address, read
+ *   once, never a lookup per collection.
  * - "Used by N entries": counted AS THE SYSTEM and answered as numbers only,
  *   as a set's page count is: the collection's entries, less those with a
  *   design of their own. Two counts per listed template, which is one per
@@ -58,7 +59,12 @@ import {
 } from "../pages-search-route";
 import { publishedDefinitionsOf } from "../published-definitions";
 
-import { collectionHasPages } from "./collection-pages";
+import {
+  collectionHasPages,
+  isSiteType,
+  servedBySiteAmong,
+  type AddresslessType,
+} from "./collection-pages";
 import { templateRecordProblem } from "./template-guard";
 import {
   TEMPLATE_ADDRESS_FIELD,
@@ -79,12 +85,7 @@ interface PanelCollection {
   readonly label: string;
   /** Whether a template could draw it (the guard's record judgement). */
   readonly mayHaveTemplate: boolean;
-  /**
-   * Whether it is one of the site's own types, which alone can declare a
-   * public address: defined in code or in the Schema Builder, never a
-   * plugin's. Core's list of types without an address names only these, so
-   * a type outside it says nothing.
-   */
+  /** Whether it is one of the site's own types (`isSiteType`). */
   readonly siteType: boolean;
 }
 
@@ -125,10 +126,10 @@ export interface TemplatesPanelReads {
   /** Whether the caller may create a template at all. */
   mayCreateTemplates(): Promise<boolean>;
   /**
-   * The collections the site declares no public address for, in one read
-   * of every type: the rest are shown by the site's own route.
+   * Core's list of the site's types with no public address, read by
+   * `servedBySiteAmong`, the one answer the entry's Design card reads too.
    */
-  collectionsWithoutSiteAddress(): Promise<ReadonlySet<string>>;
+  typesWithoutAddress(): Promise<readonly AddresslessType[]>;
   /** The published definitions these documents reach, by id. */
   definitions(
     documents: readonly BlockDocument[]
@@ -191,17 +192,6 @@ export async function readTemplatesPanel(
 }
 
 /**
- * Whether the site's own route shows `entry`: one of the site's own types
- * that core does not list among the types with no address.
- */
-function siteServed(
-  entry: PanelCollection,
-  unserved: ReadonlySet<string>
-): boolean {
-  return entry.siteType && !unserved.has(entry.slug);
-}
-
-/**
  * The readable collections a template could draw that have pages, by name.
  * The site's own declarations are read once, and only where some such
  * collection has neither a template address in code nor a template, since
@@ -214,17 +204,18 @@ async function collectionsWithPages(
 ): Promise<CollectionWithPages[]> {
   const stored = new Map(rows.map(row => [row.collection, row.address]));
   const eligible = collections.filter(entry => entry.mayHaveTemplate);
-  const undecided = eligible.some(
-    ({ slug }) => !reads.declaredAddresses.has(slug) && !stored.has(slug)
+  // Only a collection code and templates leave undecided is asked about.
+  const served = await servedBySiteAmong(
+    eligible.filter(
+      ({ slug }) => !reads.declaredAddresses.has(slug) && !stored.has(slug)
+    ),
+    reads.typesWithoutAddress
   );
-  const unserved = undecided
-    ? await reads.collectionsWithoutSiteAddress()
-    : new Set<string>();
   return eligible
     .filter(entry =>
       collectionHasPages(entry.slug, {
         declared: reads.declaredAddresses,
-        servedBySite: undecided && siteServed(entry, unserved),
+        servedBySite: served.has(entry.slug),
         templated: stored.has(entry.slug),
       })
     )
@@ -314,7 +305,7 @@ function directPanelReads(
           label: labelOf(record, slug),
           // Judged on the listed record, with no read per collection.
           mayHaveTemplate: templateRecordProblem(slug, record, own) === null,
-          siteType: record.source === "code" || record.source === "ui",
+          siteType: isSiteType(record),
         });
       }
       return readable;
@@ -397,13 +388,9 @@ function directPanelReads(
       ),
     mayCreateTemplates: async () =>
       (await ctx.caller?.can("create", templates, { anyEntry: true })) === true,
-    collectionsWithoutSiteAddress: async () => {
+    typesWithoutAddress: async () => {
       const { typesWithoutAddress } = await import("@nextlyhq/plugin-sdk");
-      return new Set(
-        (await typesWithoutAddress()).flatMap(type =>
-          type.kind === "collection" ? [type.slug] : []
-        )
-      );
+      return typesWithoutAddress();
     },
     definitions: async documents =>
       publishedDefinitionsOf(

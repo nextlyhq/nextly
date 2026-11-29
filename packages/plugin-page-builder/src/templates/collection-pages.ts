@@ -11,8 +11,9 @@
  * "Other collections" and gets its first template from the Pages panel.
  *
  * Decided from what the plugin already knows, with no stored setting: the
- * declared addresses from its options, the site's declaration as the entry
- * designs read asks it (`servedBySite`), and the templates as read.
+ * declared addresses from its options, the site's own declarations
+ * ({@link servedBySiteAmong}, the one reading both surfaces share), and the
+ * templates as read.
  *
  * @experimental Settles when collection templates ship.
  * @module templates/collection-pages
@@ -35,5 +36,52 @@ export function collectionHasPages(
 ): boolean {
   return (
     facts.declared.has(collection) || facts.servedBySite || facts.templated
+  );
+}
+
+/** A type core lists as having no public address, as the SDK answers it. */
+export interface AddresslessType {
+  readonly kind: string;
+  readonly slug: string;
+}
+
+/**
+ * Whether a registry record is one of the site's own types, defined in code
+ * or in the Schema Builder: the only types that declare a public address,
+ * and the only ones core's list of types without one covers. A plugin's
+ * collection is never one.
+ */
+export function isSiteType(record: Record<string, unknown> | null): boolean {
+  return record?.source === "code" || record?.source === "ui";
+}
+
+/** A collection asked about, and whether it is one of the site's own types. */
+export interface SiteServedCandidate {
+  readonly slug: string;
+  readonly siteType: boolean;
+}
+
+/**
+ * Which of `candidates` the site's own route shows: each of the site's own
+ * types that core does not list among the types with no address
+ * (`typesWithoutAddress`). The ONE answer the entry's Design card and the
+ * Pages panel both read, from one read of core's list, made only where some
+ * candidate is a site type.
+ */
+export async function servedBySiteAmong(
+  candidates: readonly SiteServedCandidate[],
+  typesWithoutAddress: () => Promise<readonly AddresslessType[]>
+): Promise<ReadonlySet<string>> {
+  const asked = candidates.filter(candidate => candidate.siteType);
+  if (asked.length === 0) return new Set();
+  const without = new Set(
+    (await typesWithoutAddress()).flatMap(type =>
+      type.kind === "collection" ? [type.slug] : []
+    )
+  );
+  return new Set(
+    asked.flatMap(candidate =>
+      without.has(candidate.slug) ? [] : [candidate.slug]
+    )
   );
 }

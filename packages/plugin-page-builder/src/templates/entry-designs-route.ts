@@ -53,9 +53,9 @@
  */
 import {
   getCachedNextly,
-  NextlyError,
   publicAddressOf,
   respondList,
+  typesWithoutAddress,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
@@ -72,7 +72,12 @@ import { readOrNull } from "../composition-route-kit";
 import { readingAsUser } from "../library-route";
 import { parseRouteQuery } from "../route-query";
 
-import { collectionHasPages } from "./collection-pages";
+import {
+  collectionHasPages,
+  isSiteType,
+  servedBySiteAmong,
+  type AddresslessType,
+} from "./collection-pages";
 import {
   ENTRY_DESIGNS_ENTRIES_MAX,
   ENTRY_DESIGNS_MAX,
@@ -227,15 +232,16 @@ export interface EntryDesignsReads {
     ids: readonly string[]
   ): Promise<ReadonlySet<string>>;
   /**
-   * Where the site declares `collection`'s entries are shown
-   * (`publicAddressOf`): null where it declares nothing, else `entry`'s path,
-   * read as the caller, or null for no entry or one with no value yet to
-   * fill the address.
+   * Core's list of the site's types with no public address
+   * (`typesWithoutAddress`), read by {@link servedBySiteAmong}, the one
+   * answer to whether the site's own route shows a collection.
    */
-  siteAddress(
-    collection: string,
-    entry: string | undefined
-  ): Promise<{ readonly address: string | null } | null>;
+  typesWithoutAddress(): Promise<readonly AddresslessType[]>;
+  /**
+   * `entry`'s path where the site's own route shows it (`publicAddressOf`),
+   * read as the caller, or null for one with no value yet to fill it.
+   */
+  entryAddress(collection: string, entry: string): Promise<string | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -522,8 +528,23 @@ export async function readEntryDesigns(
     collection,
     base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
   );
+  // Asked only where the page builder has no address for the entries, of
+  // the one answer the Pages panel reads too.
   const servedBySite =
-    address === null ? await reads.siteAddress(collection, ask.entry) : null;
+    address !== null ||
+    !(
+      await servedBySiteAmong(
+        [{ slug: collection, siteType: isSiteType(record) }],
+        reads.typesWithoutAddress
+      )
+    ).has(collection)
+      ? null
+      : {
+          address:
+            ask.entry === undefined
+              ? null
+              : await reads.entryAddress(collection, ask.entry),
+        };
 
   return {
     items,
@@ -646,13 +667,10 @@ function directEntryDesignsReads(
       );
       return new Set(rows.flatMap(row => idOf(row) ?? []));
     },
-    // Core's one answer for where an entry is shown. Asked first with no
-    // entry, which reads nothing and says whether the site declares an
-    // address at all; only then is the entry read, as the caller, to fill it.
-    siteAddress: async (collection, entry) => {
-      const type = { kind: "collection", slug: collection } as const;
-      if (!(await siteDeclaresAddress(collection))) return null;
-      if (entry === undefined) return { address: null };
+    typesWithoutAddress: async () => typesWithoutAddress(),
+    // Core's one answer for where an entry is shown, filled from the entry
+    // as the caller reads it.
+    entryAddress: async (collection, entry) => {
       const row = await readOrNull(async () =>
         (await getCachedNextly()).findByID({
           collection,
@@ -662,27 +680,14 @@ function directEntryDesignsReads(
           depth: 0,
         })
       );
-      if (!isRecord(row)) return { address: null };
-      const found = await publicAddressOf(type, row);
-      return { address: found.status === "resolved" ? found.path : null };
+      if (!isRecord(row)) return null;
+      const found = await publicAddressOf(
+        { kind: "collection", slug: collection },
+        row
+      );
+      return found.status === "resolved" ? found.path : null;
     },
   };
-}
-
-/**
- * Whether the site declares where `collection`'s entries are shown (core's
- * `publicAddressOf`, asked with no entry, so no entry is read). A collection
- * core does not know is shown nowhere.
- */
-async function siteDeclaresAddress(collection: string): Promise<boolean> {
-  const declared = await publicAddressOf({
-    kind: "collection",
-    slug: collection,
-  }).catch((error: unknown) => {
-    if (NextlyError.isNotFound(error)) return null;
-    throw error;
-  });
-  return declared !== null && declared.status !== "none";
 }
 
 /**

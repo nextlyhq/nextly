@@ -29,6 +29,8 @@ import type { TemplateGuardSetup } from "./template-guard";
 /** A collection record with an address field, so it may have a template. */
 const POSTS = {
   slug: "posts",
+  // One of the site's own types, defined in code.
+  source: "code",
   labels: { singular: "Post", plural: "Posts" },
   fields: [{ name: "slug", type: "text" }],
 };
@@ -88,8 +90,16 @@ function reads(
         )
       )
   );
-  const siteAddress = vi.fn<EntryDesignsReads["siteAddress"]>(() =>
-    Promise.resolve(site)
+  // Core lists Posts among the types with no address unless the site
+  // declares one.
+  const typesWithoutAddress = vi.fn<EntryDesignsReads["typesWithoutAddress"]>(
+    () =>
+      Promise.resolve(
+        site === null ? [{ kind: "collection", slug: "posts" }] : []
+      )
+  );
+  const entryAddress = vi.fn<EntryDesignsReads["entryAddress"]>(() =>
+    Promise.resolve(site?.address ?? null)
   );
   const injected: EntryDesignsReads = {
     can: (action, slug) =>
@@ -104,9 +114,16 @@ function reads(
       ),
     templates,
     readableEntries,
-    siteAddress,
+    typesWithoutAddress,
+    entryAddress,
   };
-  return { injected, templates, readableEntries, siteAddress };
+  return {
+    injected,
+    templates,
+    readableEntries,
+    typesWithoutAddress,
+    entryAddress,
+  };
 }
 
 const POSTS_ASK: EntryDesignsAsk = { collection: "posts" };
@@ -294,7 +311,7 @@ describe("readEntryDesigns", () => {
 
   it("says the site's own route shows a collection the page builder has no address for", async () => {
     const { setup } = guard();
-    const { injected, siteAddress } = reads(ALL_RIGHTS, {}, undefined, {
+    const { injected, entryAddress } = reads(ALL_RIGHTS, {}, undefined, {
       address: "/blog/hello",
     });
     const answer = await readEntryDesigns(
@@ -304,7 +321,7 @@ describe("readEntryDesigns", () => {
     );
 
     expect(answer.meta.servedBySite).toEqual({ address: "/blog/hello" });
-    expect(siteAddress).toHaveBeenCalledWith("posts", "p1");
+    expect(entryAddress).toHaveBeenCalledWith("posts", "p1");
     // A template is still offered: one with an address would draw them.
     expect(answer.meta.mayCreateTemplate).toBe(true);
   });
@@ -318,7 +335,7 @@ describe("readEntryDesigns", () => {
       declared.injected
     );
     expect(inCode.meta.servedBySite).toBeNull();
-    expect(declared.siteAddress).not.toHaveBeenCalled();
+    expect(declared.typesWithoutAddress).not.toHaveBeenCalled();
 
     const stored = reads(
       ALL_RIGHTS,
@@ -336,7 +353,7 @@ describe("readEntryDesigns", () => {
       stored.injected
     );
     expect(onTemplate.meta.servedBySite).toBeNull();
-    expect(stored.siteAddress).not.toHaveBeenCalled();
+    expect(stored.typesWithoutAddress).not.toHaveBeenCalled();
   });
 
   it("says nothing of the site's route where the site declares no address", async () => {
