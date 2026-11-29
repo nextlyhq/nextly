@@ -754,7 +754,8 @@ export function compilePageCss(
           mayFetchUrl,
           routing: routingFor(
             routing,
-            isLook(cls)
+            // A look reaches its own block type alone.
+            isLook(cls) && typeof cls.blockType === "string"
               ? new Set([cls.blockType])
               : (classTypes.get(cls.id) ?? new Set<string>())
           ),

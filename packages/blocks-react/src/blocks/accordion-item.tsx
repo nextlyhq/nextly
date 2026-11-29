@@ -279,8 +279,8 @@ function renderAccordionItem({
         </Title>
       </summary>
       {/* The blocks, in a body that lays them out as the item is arranged.
-          None while it holds no block to draw, so an empty question is its
-          title alone, with no space under it, as it always was. */}
+          None for an emptied question, which the editor then reads as its
+          title alone and draws its start under. */}
       {holdsBlocks(node) ? (
         <div className={partClass("body")}>{renderSlot("children")}</div>
       ) : null}

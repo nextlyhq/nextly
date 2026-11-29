@@ -130,13 +130,26 @@ const BODY = `.${blockPartClassName("core/accordion-item", "body")}`;
 
 describe("a page stored before the standard groups", () => {
   it("compiles as it did, the blocks in a question's body spaced as they were", () => {
-    // The question's blocks moved into its body, so the rule that spaced
-    // them, and the gap a Row would use, reach them there too.
-    const expected = BEFORE.replace(
-      `:where(${ITEM}${GAP} > * + *)`,
-      `:where(${ITEM}${GAP} > * + *, ${ITEM}${GAP}${WRAPPER} > ${BODY} > * + *)`
-    ).replace(`:where(${ITEM})`, `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`);
-    expect(expected).not.toBe(BEFORE);
+    // The question's body draws no box until it is arranged, so its blocks
+    // keep the question's flow: its default, then the rule that spaced them
+    // (and the gap a Row would use) reaching them there too.
+    const body = [
+      `.nx-pb-page :where(${BODY}) { display: contents }`,
+      `.nx-pb-page :where(${BODY} > *) { --nx-sized-item: inherit; --nx-column-flow: inherit }`,
+    ];
+    const flowBefore = `:where(${ITEM}${GAP} > * + *)`;
+    const title = /^\.nx-pb-page :where\(\.nx-bp-core--accordion-item--title/m;
+    const lines = BEFORE.split("\n");
+    const at = lines.findIndex(line => title.test(line));
+    expect(at).toBeGreaterThan(0);
+    const expected = [...lines.slice(0, at), ...body, ...lines.slice(at)]
+      .join("\n")
+      .replace(
+        flowBefore,
+        `:where(${ITEM}${GAP} > * + *, ${ITEM}${GAP}${WRAPPER} > ${BODY} > * + *, ${ITEM}${GAP}${WRAPPER} > * + ${BODY} > :first-child)`
+      )
+      .replace(`:where(${ITEM})`, `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`);
+    expect(BEFORE).toContain(flowBefore);
     expect(sheetOf(STORED_PAGE)).toBe(expected);
   });
 });
