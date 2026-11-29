@@ -1154,11 +1154,13 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(readChildPlace(fixed.tiers(), "base", "column", centred)).toBe(
       "left"
     );
-    const fit = new Block({ width: "fit-content", alignSelf: "normal" });
-    expect(readChildWidth(fit.tiers(), "base", "column")).toEqual({
+    const fitted = new Block({ width: "fit-content", alignSelf: "normal" });
+    expect(readChildWidth(fitted.tiers(), "base", "column")).toEqual({
       choice: "fit",
     });
-    expect(readChildPlace(fit.tiers(), "base", "column", centred)).toBe("left");
+    expect(readChildPlace(fitted.tiers(), "base", "column", centred)).toBe(
+      "left"
+    );
     const cell = new Block({ width: "fit-content", justifySelf: "normal" });
     expect(
       readChildPlace(cell.tiers(), "base", "grid", { justifyItems: "center" })
