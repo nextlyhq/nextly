@@ -23,7 +23,7 @@ const OPEN_BUILDER_ACTION = /^Open in builder$/;
 const PAGE_BUILDER_CARD = '[data-slot="page-builder-card"]';
 
 const recent = (page: Page): Locator =>
-  page.getByRole("group", { name: "Recent colours" });
+  page.getByRole("group", { name: "Recent" });
 
 /**
  * Add a heading from the Add panel; it is selected once added. The editor
@@ -56,7 +56,7 @@ async function showColour(page: Page): Promise<Locator> {
 /** Open the heading's colour picker. */
 async function openPicker(page: Page): Promise<void> {
   const inspector = await showColour(page);
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
   await expect(recent(page)).toBeVisible();
 }
 
@@ -103,15 +103,16 @@ test("the colour picker takes any notation, and Recent colours outlast a reload"
   });
   await reloadEditor(page);
 
-  // Variables, then Recent colours (none yet), then the custom picker.
+  // The search, Recent (none yet), the site's colours, then the custom
+  // picker.
   await openPicker(page);
-  const variables = page.getByRole("listbox", { name: "Colour variables" });
-  const custom = page.getByRole("button", { name: "Custom colour" });
-  await expect(recent(page)).toContainText(
-    "Colours you type or pick show here."
-  );
-  expect(await follows(variables, recent(page))).toBe(true);
-  expect(await follows(recent(page), custom)).toBe(true);
+  const search = page.getByRole("combobox", { name: "Search colors" });
+  const variables = page.getByRole("listbox", { name: "Site colors" });
+  const custom = page.getByRole("button", { name: "Custom color…" });
+  await expect(recent(page)).toContainText("Colors you apply show here.");
+  expect(await follows(search, recent(page))).toBe(true);
+  expect(await follows(recent(page), variables)).toBe(true);
+  expect(await follows(variables, custom)).toBe(true);
 
   // Pasted in each notation, each is read.
   await custom.click();

@@ -89,6 +89,27 @@ describe("composeProxy", () => {
     expect(site).not.toHaveBeenCalled();
   });
 
+  it("serves Nextly's rewrite with Next.js's own NextResponse.rewrite, never calling the site's Proxy", async () => {
+    answering({
+      rewrite: "/admin/api/copies?path=/blog/hello.md",
+      headers: { "x-robots-tag": "noindex" },
+    });
+    const site = consentProxy();
+
+    // The deps name no rewrite: the Proxy reaches Next.js's own.
+    const response = await composeProxy(createNextlyProxy(config, deps), site)(
+      page("/blog/hello.md"),
+      {}
+    );
+
+    expect(response?.headers.get("x-middleware-rewrite")).toBe(
+      "https://example.com/admin/api/copies?path=/blog/hello.md"
+    );
+    expect(response?.headers.get("x-robots-tag")).toBe("noindex");
+    expect(response?.headers.has("x-middleware-next")).toBe(false);
+    expect(site).not.toHaveBeenCalled();
+  });
+
   it("keeps the site's cookie on a page Nextly lets through, with Nextly's headers added", async () => {
     answering({ headers: { "x-robots-tag": "noindex" } });
     const site = consentProxy();

@@ -200,10 +200,10 @@ const selected = (): string | null =>
   screen.getByTestId("selected").textContent;
 
 const trigger = (): HTMLElement =>
-  screen.getByRole("button", { name: /^Colour for Color/ });
+  screen.getByRole("button", { name: /^Color for Color/ });
 
 const variables = (): HTMLElement | null =>
-  screen.queryByRole("listbox", { name: "Colour variables" });
+  screen.queryByRole("listbox", { name: "Site colors" });
 
 /**
  * Press Escape where a real keystroke starts: on the element holding focus,

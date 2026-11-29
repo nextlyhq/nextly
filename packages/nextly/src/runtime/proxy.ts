@@ -33,6 +33,7 @@ import type { SanitizedNextlyConfig } from "../collections/config/define-config"
 import { NextlyError } from "../errors/nextly-error";
 import {
   answerProxyRequest,
+  combineProxyAnswers,
   hasProxyHandlers,
   proxyHandlersReady,
   type CombinedProxyAnswer,
@@ -43,6 +44,12 @@ import { loadNextModule, requireNextApi } from "./next-api";
 
 /** What `NextResponse.next` is called with, as far as this module uses it. */
 type NextResponseNext = (init?: { request?: { headers: Headers } }) => Response;
+
+/** What `NextResponse.rewrite` is called with, as far as this module uses it. */
+type NextResponseRewrite = (
+  destination: URL,
+  init?: { request?: { headers: Headers } }
+) => Response;
 
 /**
  * @experimental What Next.js hands the Proxy beside the request, as far as
@@ -64,6 +71,11 @@ const START_WAIT_MS = 10_000;
 export interface NextlyProxyDeps {
   /** `NextResponse.next` from `next/server`. */
   next: () => NextResponseNext;
+  /**
+   * `NextResponse.rewrite` from `next/server`, for a handler's `rewrite`
+   * answer. Where absent, Next.js's own is used.
+   */
+  rewrite?: () => NextResponseRewrite;
   /**
    * Start Nextly (or find it started) with the site's config, answering the
    * started instance, whose `adapter` the Proxy asks how many connections
@@ -106,26 +118,42 @@ const RELEASE_WAIT_MS = 5000;
 /** How often a Proxy waiting for its connections to close looks again. */
 const RELEASE_POLL_MS = 100;
 
+/** Next.js's `NextResponse`, which the Proxy's answers are made with. */
+function nextResponseClass(): Record<string, unknown> {
+  const mod = loadNextModule("next/server");
+  if (!mod) {
+    // Outside a Next.js app there is no request to continue: refused, as
+    // the not-found helper refuses, rather than pretending to have served.
+    throw NextlyError.internal({
+      logContext: {
+        reason:
+          "createNextlyProxy requires next/server (use it in a Next.js app)",
+      },
+    });
+  }
+  return (mod.NextResponse ?? {}) as Record<string, unknown>;
+}
+
+/** Next.js's own `NextResponse.rewrite`, used where the deps give none. */
+function nextRewrite(): NextResponseRewrite {
+  const nextResponse = nextResponseClass();
+  return requireNextApi<NextResponseRewrite>(
+    nextResponse,
+    "next/server",
+    "rewrite"
+  ).bind(nextResponse);
+}
+
 const defaultDeps: NextlyProxyDeps = {
   next: () => {
-    const mod = loadNextModule("next/server");
-    if (!mod) {
-      // Outside a Next.js app there is no request to continue: refused, as
-      // the not-found helper refuses, rather than pretending to have served.
-      throw NextlyError.internal({
-        logContext: {
-          reason:
-            "createNextlyProxy requires next/server (use it in a Next.js app)",
-        },
-      });
-    }
-    const nextResponse = (mod.NextResponse ?? {}) as Record<string, unknown>;
+    const nextResponse = nextResponseClass();
     return requireNextApi<NextResponseNext>(
       nextResponse,
       "next/server",
       "next"
     ).bind(nextResponse);
   },
+  rewrite: nextRewrite,
   start: async config => {
     // Loaded when first asked, so importing this module does not load the
     // whole start-up graph with it.
@@ -161,18 +189,53 @@ function withHeaders(
 }
 
 /**
+ * Every enabled plugin's handlers, in plugin order, read from the config
+ * rather than the registry the start fills: what is asked before the start.
+ */
+function configuredHandlers(
+  config: SanitizedNextlyConfig
+): PluginProxyHandler[] {
+  return (config.plugins ?? [])
+    .filter(plugin => plugin.enabled !== false)
+    .flatMap(plugin => plugin.contributes?.proxy ?? []);
+}
+
+/**
  * Whether some enabled plugin's handler claims `request`, asked before the
- * start, so read from the config rather than the registry the start fills.
- * A claim that throws claims nothing: the Proxy never takes the site down.
+ * start. A claim that throws claims nothing: the Proxy never takes the site
+ * down.
  */
 function claimedBeforeStart(
   config: SanitizedNextlyConfig,
   request: Request
 ): boolean {
-  return (config.plugins ?? [])
-    .filter(plugin => plugin.enabled !== false)
-    .flatMap(plugin => plugin.contributes?.proxy ?? [])
-    .some(handler => claimsSafely(handler, request));
+  return configuredHandlers(config).some(handler =>
+    claimsSafely(handler, request)
+  );
+}
+
+/**
+ * What the handlers' `answerBeforeStart` answer `request` with, put together
+ * in plugin order as their `handle` answers are, where one is final (a
+ * response or a same-origin rewrite); else none, and the request goes on as
+ * any other before the start. One that throws answers nothing.
+ */
+function answeredBeforeStart(
+  config: SanitizedNextlyConfig,
+  request: Request
+): ProxyDecision {
+  const answers = configuredHandlers(config).map(handler => {
+    try {
+      return handler.answerBeforeStart?.(request);
+    } catch {
+      return undefined;
+    }
+  });
+  const combined = combineProxyAnswers(request, answers);
+  if (combined.response === undefined && combined.rewrite === undefined) {
+    return undefined;
+  }
+  return decisionOf(combined);
 }
 
 /** Whether `handler` claims `request`, a claim that throws claiming nothing. */
@@ -234,7 +297,7 @@ async function beforeStart(
   event: NextlyProxyEvent | undefined,
   deps: NextlyProxyDeps,
   release: Release
-): Promise<Response | undefined | "started"> {
+): Promise<ProxyDecision | "started"> {
   // The handlers come with the start, which is begun or joined here. A start
   // that fails is reported by the page's own read; the Proxy only stands
   // aside.
@@ -255,16 +318,19 @@ async function beforeStart(
   // after the start finishes. On a serverless platform the start is kept
   // running past the answer, or the function could be frozen with it half
   // done and every cold request would begin it again.
-  if (!claimedBeforeStart(config, request)) {
+  // A request a handler can answer from the request alone is answered at
+  // once, the start kept running as for a request no handler claims.
+  const early = answeredBeforeStart(config, request);
+  if (early !== undefined || !claimedBeforeStart(config, request)) {
     event?.waitUntil?.(settled);
-    return undefined;
+    return early;
   }
-  // A request only a handler can answer, such as a page's plain-text copy:
+  // A request only a handler can answer, such as a file the plugin makes:
   // the page would answer not found, so it waits for the start.
   const outcome = await startWithin(start, START_WAIT_MS);
   if (outcome === "waiting") {
     event?.waitUntil?.(settled);
-    return stillStarting();
+    return { kind: "answer", response: stillStarting() };
   }
   return outcome === "started" && proxyHandlersReady() ? "started" : undefined;
 }
@@ -273,6 +339,17 @@ async function beforeStart(
 type ProxyDecision =
   /** Answered by a handler: the page is not served. */
   | { kind: "answer"; response: Response }
+  /**
+   * Served from another address of the site, as a handler asked, with
+   * headers on the answer and on the request that address reads. Final, as
+   * an answer is: the site's own Proxy is not called.
+   */
+  | {
+      kind: "rewrite";
+      url: URL;
+      headers: Record<string, string>;
+      requestHeaders: Record<string, string>;
+    }
   /** Served, with headers on the answer and on the request the page reads. */
   | {
       kind: "continue";
@@ -282,23 +359,39 @@ type ProxyDecision =
   /** Served as it came. */
   | undefined;
 
-/** Continue to the page with what the handlers asked for, or nothing at all. */
-function continueWith(
+/** A decision that serves an address of the site: the page, or a rewrite's. */
+type ServedDecision = Extract<
+  ProxyDecision,
+  { kind: "continue" } | { kind: "rewrite" }
+>;
+
+/**
+ * Serve the page, or the address a rewrite names, with what the handlers
+ * asked for: `NextResponse.next` or `NextResponse.rewrite`, each given the
+ * added request headers and carrying the added response headers.
+ */
+function serve(
   request: Request,
-  decision: Exclude<ProxyDecision, { kind: "answer" } | undefined>,
+  decision: ServedDecision,
   deps: NextlyProxyDeps
 ): Response {
   const requestHeaders = Object.entries(decision.requestHeaders);
-  const next = deps.next();
-  let response: Response;
+  let init: { request: { headers: Headers } } | undefined;
   if (requestHeaders.length > 0) {
     // Next.js replaces the request's headers with the set it is handed, so
     // the request's own are carried over beside the added ones.
     const forwarded = new Headers(request.headers);
     for (const [name, value] of requestHeaders) forwarded.set(name, value);
-    response = next({ request: { headers: forwarded } });
+    init = { request: { headers: forwarded } };
+  }
+  let response: Response;
+  if (decision.kind === "rewrite") {
+    const rewrite = (deps.rewrite ?? nextRewrite)();
+    response =
+      init === undefined ? rewrite(decision.url) : rewrite(decision.url, init);
   } else {
-    response = next();
+    const next = deps.next();
+    response = init === undefined ? next() : next(init);
   }
   for (const [name, value] of Object.entries(decision.headers)) {
     response.headers.set(name, value);
@@ -312,6 +405,14 @@ function decisionOf(answer: CombinedProxyAnswer): ProxyDecision {
     return {
       kind: "answer",
       response: withHeaders(answer.response, answer.headers),
+    };
+  }
+  if (answer.rewrite !== undefined) {
+    return {
+      kind: "rewrite",
+      url: answer.rewrite,
+      headers: answer.headers,
+      requestHeaders: answer.requestHeaders,
     };
   }
   if (
@@ -399,10 +500,7 @@ function releaseFor(deps: NextlyProxyDeps): Release {
 /** How a Proxy `createNextlyProxy` made decides, and answers a decision. */
 interface ProxyParts {
   decide(request: Request, event?: NextlyProxyEvent): Promise<ProxyDecision>;
-  continueWith(
-    request: Request,
-    decision: Exclude<ProxyDecision, { kind: "answer" } | undefined>
-  ): Response;
+  serve(request: Request, decision: ServedDecision): Response;
 }
 
 /** The parts of every Proxy `createNextlyProxy` made, for `composeProxy`. */
@@ -439,8 +537,7 @@ export function createNextlyProxy(
   ): Promise<ProxyDecision> {
     if (!proxyHandlersReady()) {
       const early = await beforeStart(config, request, event, deps, release);
-      if (early === undefined) return undefined;
-      if (early !== "started") return { kind: "answer", response: early };
+      if (early !== "started") return early;
     }
     if (!hasProxyHandlers()) return undefined;
     const decision = decisionOf(await answerProxyRequest(request));
@@ -454,11 +551,11 @@ export function createNextlyProxy(
     const decision = await decide(request, event);
     if (decision === undefined) return undefined;
     if (decision.kind === "answer") return decision.response;
-    return continueWith(request, decision, deps);
+    return serve(request, decision, deps);
   };
   proxyParts.set(proxy, {
     decide,
-    continueWith: (request, decision) => continueWith(request, decision, deps),
+    serve: (request, decision) => serve(request, decision, deps),
   });
   return proxy;
 }
@@ -540,7 +637,7 @@ const REQUEST_HEADER_PREFIX = "x-middleware-request-";
 function withNextlyDecision(
   answered: Response,
   request: Request,
-  decision: Exclude<ProxyDecision, { kind: "answer" } | undefined>
+  decision: Extract<ProxyDecision, { kind: "continue" }>
 ): Response {
   const added: Record<string, string> = {};
   for (const [name, value] of Object.entries(decision.headers)) {
@@ -597,7 +694,8 @@ function requestHeadersAdded(
  *
  * Nextly's handlers are asked first, for the addresses
  * {@link nextlyProxyMatcher} covers. Where one answers (a redirect, a page
- * gone, a plain-text copy, the IndexNow key), that answer is sent and the
+ * gone, the IndexNow key) or serves the request from another address of the
+ * site (a rewrite, as a plain-text copy is), that answer is sent and the
  * site's Proxy is not called. Otherwise the site's Proxy is called with the
  * request and the event, and its answer is sent with Nextly's headers added
  * where it sets none of its own (`X-Robots-Tag` on a staging host, the
@@ -637,9 +735,10 @@ export function composeProxy<
     }
     const decision = await parts.decide(request, event);
     if (decision?.kind === "answer") return decision.response;
+    if (decision?.kind === "rewrite") return parts.serve(request, decision);
     const answered = await ownAnswer(request, event);
     if (decision === undefined) return answered;
-    if (answered === undefined) return parts.continueWith(request, decision);
+    if (answered === undefined) return parts.serve(request, decision);
     return withNextlyDecision(answered, request, decision);
   };
 }
