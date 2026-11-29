@@ -1933,6 +1933,19 @@ seoPlugin({
         sameAs: ["https://github.com/samrivera"],
         knowsAbout: ["TypeScript"],
         worksFor: { name: "Northwind", url: "https://northwind.example" },
+        nationality: "Canada",
+        awards: ["Open Source Award 2024"],
+        credentials: [
+          {
+            name: "BSc Computer Science",
+            credentialCategory: "degree",
+            url: "https://university.example/degrees/sam-rivera",
+            recognizedBy: {
+              name: "Example University",
+              url: "https://university.example",
+            },
+          },
+        ],
         founder: true,
       },
       // A team account is described as an organisation.
@@ -1959,6 +1972,14 @@ seoPlugin({
   `brand.founders` option's are named, each the People entry of the same name where there is one.
   Founders were described only on the About page before, at `<home>#founder`; they now go by
   their People `@id`.
+- **Nationality, awards and credentials.** A person's `nationality` is written as
+  `"nationality": { "@type": "Country", "name": "Canada" }`, their `awards` as `award`, and each of
+  their `credentials` as an `EducationalOccupationalCredential` in `hasCredential`, with its
+  `url`, `credentialCategory` and the `Organization` it is `recognizedBy` where given. A
+  credential needs a name, and its addresses must be whole ones. An empty list writes nothing, and
+  a team (`type: "organization"`) writes none of them, as it writes no `jobTitle`. The People tab
+  has no fields for these three yet: it keeps them as given when a person is edited or the code's
+  People are copied in.
 - **The settings and the code.** The People saved in the settings are one fact: once the
   settings list anyone, the code's list is not read. The People tab shows the code's People
   read-only until then, and adding one copies them in.
