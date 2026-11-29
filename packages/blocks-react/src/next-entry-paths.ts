@@ -28,6 +28,13 @@ import type {
 import { AHEAD_BATCH_SIZE, rowsById } from "./blocks/list-batch";
 import { idsByCollection } from "./blocks/menu-links";
 import type { QueryBudget, ReadClaim } from "./context";
+import {
+  claimEach,
+  MANY_PATHS_BATCH_READS,
+  OWN_RESOLVER_LINK_READS,
+  slugLinkReads,
+  VISITOR_BATCH_READS,
+} from "./link-reads";
 import type { BlocksPageConfig } from "./next-page-config";
 import { publicReaderFor } from "./next-readers";
 
@@ -478,7 +485,11 @@ export function entryPathResolver(
       id,
       claim
     ) => {
-      if (!budget.take({ ...claim, kind: "link" })) return null;
+      if (
+        !claimEach(budget, OWN_RESOLVER_LINK_READS, { ...claim, kind: "link" })
+      ) {
+        return null;
+      }
       return custom(collection, id, language.locale);
     };
     const servedPathsOf = servedPaths.get(custom);
@@ -488,13 +499,13 @@ export function entryPathResolver(
       // links reads as it is drawn, before a later block's read.
       ahead: () => Promise.resolve(false),
       links: async (refs, claim) => {
-        const take = () => budget.take({ ...claim, kind: "link" });
         const visible = await visibleEntries({
           config: inLanguage,
           isPublic,
           reader,
           refs,
-          take,
+          take: () =>
+            claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" }),
         });
         // Any other resolver reads each link as `resolve` does, one claimed
         // read apiece.
@@ -511,7 +522,11 @@ export function entryPathResolver(
             visible.has(entryKey(collection, id))
           ),
           (collection, ids) => servedPathsOf(collection, ids, language.locale),
-          take
+          () =>
+            claimEach(budget, MANY_PATHS_BATCH_READS, {
+              ...claim,
+              kind: "link",
+            })
         );
         return await titledLinks(refs, visible, ({ collection, id }) =>
           Promise.resolve(paths.get(entryKey(collection, id)) ?? null)
@@ -546,7 +561,8 @@ export function entryPathResolver(
         isPublic,
         reader,
         refs: routed,
-        take: () => budget.take({ ...claim, kind: "link" }),
+        take: () =>
+          claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" }),
       });
       // The paths of the ones a visitor may read, in batches as a list's
       // links are, then each answered from them: the route's own ownership
@@ -746,7 +762,7 @@ function slugPathResolver(
    * collection the route searches before it.
    */
   const linkReads = (collection: string): number =>
-    3 + earlierThan(collection).length;
+    slugLinkReads(routeCollections, collection);
 
   /**
    * How many stored rows match, as the database counts them: the count is

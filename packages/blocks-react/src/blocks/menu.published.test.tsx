@@ -14,7 +14,7 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
-import type { requireNextly } from "nextly/runtime";
+import { createPublicReader, type requireNextly } from "nextly/runtime";
 import { createElement, type ReactElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +56,12 @@ vi.mock("nextly/runtime", async importOriginal => {
 });
 
 import { throughBoundary } from "../__tests__/through-boundary";
-import { createStandaloneContext, type PageReadReport } from "../context";
+import {
+  createDefaultDataProvider,
+  createStandaloneContext,
+  type BlocksFieldShapes,
+  type PageReadReport,
+} from "../context";
 import {
   createPublicBlocksPage,
   createPublicContentPage,
@@ -378,70 +383,6 @@ describe("a Menu on the pages route", () => {
     expect(twelve.claimed).toBe(twelve.reads.length);
     expect(twelve.claimed).toBe(one.claimed);
   });
-
-  it("is counted in the editor as the route reads it, at every allowance, a batch it cannot afford read link by link", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const three = TWELVE.slice(0, 3);
-    const document = menuOf(three.map(row => pick("pages", String(row.id))));
-    const published = async (cap: number) => {
-      const page = createPublicBlocksPage({
-        blocks,
-        collections: ["pages", "posts"],
-        field: "content",
-        maxQueries: cap,
-        nextly: instance(site(document, three)) as never,
-      });
-      const element = await throughBoundary<PageRendererProps>(
-        page.ContentPage({ params: { slug: ["journal"] } })
-      );
-      const html = await renderToHtml(
-        createElement(PageRenderer, element.props)
-      );
-      return { html, report: element.props.context?.queries?.report?.() };
-    };
-    const counted = async (cap: number) =>
-      await countPageReads({
-        drawnWith: {
-          blocks,
-          definitions: new Map(),
-          context: createStandaloneContext({
-            entry: { id: "p1" },
-            entryCollection: "pages",
-          }),
-        },
-        document,
-        regions: [],
-        entrySource: "collection",
-        where: {
-          collection: "pages",
-          slug: "journal",
-          page: 1,
-          listPagePath: at => `/journal/page/${String(at)}`,
-        },
-        readBindings: async () => undefined,
-        draw: async element => {
-          await renderToHtml(element);
-        },
-        cap,
-      });
-    const full = await published(500);
-    expect(linksIn(full.html)).toHaveLength(3);
-    const most = full.report?.used ?? 0;
-    // Each allowance from none to past the page's need, compared whole: the
-    // reads made by kind, and whether any was refused.
-    const comparable = (report: PageReadReport | undefined) => ({
-      used: report?.used,
-      refused: (report?.refused ?? 0) > 0,
-      byKind: report?.byKind,
-    });
-    const route: unknown[] = [];
-    const editor: unknown[] = [];
-    for (let cap = 0; cap <= most + 1; cap += 1) {
-      route.push({ cap, ...comparable((await published(cap)).report) });
-      editor.push({ cap, ...comparable(await counted(cap)) });
-    }
-    expect(editor).toEqual(route);
-  });
 });
 
 /**
@@ -451,7 +392,8 @@ describe("a Menu on the pages route", () => {
  */
 function contentRoute(
   nextly: Instance,
-  held: Record<string, string>
+  held: Record<string, string>,
+  options: { readonly maxQueries?: number; readonly batched?: boolean } = {}
 ): {
   route: ReturnType<typeof createPublicContentPage>;
   storeReads: string[][];
@@ -466,18 +408,25 @@ function contentRoute(
       field: "content",
       blocks,
       nextly: nextly as never,
+      ...(options.maxQueries === undefined
+        ? {}
+        : { maxQueries: options.maxQueries }),
     },
     resolveAddress: async (_locale, path) => holders[path] ?? null,
     entryPath: async (collection, id) => {
       storeReads.push([`${collection}:${id}`]);
       return held[`${collection}:${id}`] ?? null;
     },
-    entryPaths: async (collection, ids) => {
-      storeReads.push(ids.map(id => `${collection}:${id}`));
-      return new Map(
-        ids.map(id => [id, held[`${collection}:${id}`] ?? null] as const)
-      );
-    },
+    ...(options.batched === false
+      ? {}
+      : {
+          entryPaths: async (collection: string, ids: readonly string[]) => {
+            storeReads.push(ids.map(id => `${collection}:${id}`));
+            return new Map(
+              ids.map(id => [id, held[`${collection}:${id}`] ?? null] as const)
+            );
+          },
+        }),
     templates: { collection: "templates", read: async () => null },
   });
   return { route, storeReads };
@@ -605,4 +554,238 @@ describe("a Menu on the content route", () => {
     expect(linksIn(drawn.html)).toHaveLength(12);
     expect(drawn.store).toEqual([]);
   });
+});
+
+/** The two ways a page links to entries: a menu's batch, a list's links. */
+type LinkingPart = "menu" | "list";
+
+/**
+ * A page holding `parts`: a Menu of three picked pages, and a list of three
+ * posts each drawing a button that links to its post.
+ */
+function linkingPage(parts: readonly LinkingPart[]): {
+  document: BlockDocument;
+  stored: Record<string, Row[]>;
+  hrefs: string[];
+} {
+  const three = TWELVE.slice(0, 3);
+  const nodes = {
+    menu: {
+      id: "menu",
+      type: "core/menu",
+      version: 1,
+      props: { links: three.map(row => pick("pages", String(row.id))) },
+    },
+    list: {
+      id: "posts",
+      type: "core/collection-loop",
+      version: 1,
+      props: { collection: "posts", limit: 3 },
+      slots: {
+        children: [
+          {
+            id: "more",
+            type: "core/button",
+            version: 1,
+            props: { label: "Read", entryCollection: "posts" },
+            bindings: { entryId: { $bind: "id", source: "item" } },
+          },
+        ],
+      },
+    },
+  };
+  const document = JSON.parse(
+    JSON.stringify({
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: parts.map(part => nodes[part]),
+    })
+  ) as BlockDocument;
+  const posts = ["s1", "s2", "s3"].map(id => ({
+    id,
+    slug: `post-${id}`,
+    title: `Post ${id}`,
+  }));
+  const hrefs = parts.flatMap(part =>
+    part === "menu"
+      ? three.map(row => `/${String(row.slug)}`)
+      : posts.map(row => `/post-${row.id}`)
+  );
+  return { document, stored: { ...site(document, three), posts }, hrefs };
+}
+
+/** Where the content route's store holds each page and post. */
+const STORE_HELD: Record<string, string> = {
+  "pages:p1": "/journal",
+  ...TWELVE_HELD,
+  "posts:s1": "/post-s1",
+  "posts:s2": "/post-s2",
+  "posts:s3": "/post-s3",
+};
+
+/**
+ * `/journal` drawn through `route` under `cap` reads: the page's links, and
+ * the report of what the page claimed.
+ */
+async function drawnUnder(
+  route: "pages" | "store, many at once" | "store, one at a time",
+  nextly: Instance,
+  cap: number
+): Promise<{ hrefs: string[]; report: PageReadReport | undefined }> {
+  const page =
+    route === "pages"
+      ? createPublicBlocksPage({
+          blocks,
+          collections: ["pages", "posts"],
+          field: "content",
+          maxQueries: cap,
+          nextly: nextly as never,
+        })
+      : contentRoute(nextly, STORE_HELD, {
+          maxQueries: cap,
+          batched: route === "store, many at once",
+        }).route;
+  const element = await throughBoundary<PageRendererProps>(
+    page.ContentPage({ params: { slug: ["journal"] } })
+  );
+  const html = await renderToHtml(createElement(PageRenderer, element.props));
+  return {
+    hrefs: linksIn(html).map(([, href]) => href),
+    report: element.props.context?.queries?.report?.(),
+  };
+}
+
+/** How the page builder's meter is told each route finds its links. */
+const ROUTE_LINKS = {
+  pages: { collections: ["pages", "posts"] },
+  "store, many at once": { ownResolver: true, resolvesMany: true },
+  "store, one at a time": { ownResolver: true, resolvesMany: false },
+} as const;
+
+/** The posts' field shapes, the only collection a list here reads. */
+const POST_SHAPES: BlocksFieldShapes = {
+  fieldsOf: ref =>
+    "collection" in ref && ref.collection === "posts"
+      ? [
+          { name: "title", type: "text" },
+          { name: "slug", type: "text" },
+        ]
+      : undefined,
+};
+
+/** What a count reports, as the route's and the editor's are compared. */
+function comparable(report: PageReadReport | undefined) {
+  return {
+    used: report?.used,
+    refused: (report?.refused ?? 0) > 0,
+    byKind: report?.byKind,
+  };
+}
+
+/**
+ * The editor's count of `document`, made as the page builder's meter makes
+ * it: the page drawn at `/journal`, lists read through the public reader.
+ */
+async function editorCount(
+  nextly: Instance,
+  document: BlockDocument,
+  cap: number,
+  links?: Parameters<typeof countPageReads>[0]["links"]
+): Promise<PageReadReport> {
+  const reader = createPublicReader({ find: nextly.find as never }, {});
+  return await countPageReads({
+    drawnWith: {
+      blocks,
+      definitions: new Map(),
+      context: createStandaloneContext({
+        entry: { id: "p1" },
+        entryCollection: "pages",
+        data: createDefaultDataProvider(reader as never),
+      }),
+    },
+    document,
+    regions: [],
+    entrySource: "collection",
+    where: {
+      collection: "pages",
+      slug: "journal",
+      page: 1,
+      listPagePath: at => `/journal/page/${String(at)}`,
+    },
+    // The posts' fields, which a list item's binding is checked against,
+    // as the canvas bindings route answers them.
+    readBindings: async () => ({ bindings: { fieldShapes: POST_SHAPES } }),
+    draw: async element => {
+      await renderToHtml(element);
+    },
+    cap,
+    ...(links === undefined ? {} : { links }),
+  });
+}
+
+/**
+ * The route's report and the editor's at each allowance from none to well
+ * past the page's need, compared whole, so every allowance that differs
+ * shows: under a tight allowance a batch is declined and its links read
+ * one by one, which asks more than the page reads with room to spare.
+ */
+async function atEveryAllowance(
+  published: (cap: number) => Promise<PageReadReport | undefined>,
+  counted: (cap: number) => Promise<PageReadReport>
+): Promise<{ route: unknown[]; editor: unknown[] }> {
+  const route: unknown[] = [];
+  const editor: unknown[] = [];
+  for (let cap = 0; cap <= 30; cap += 1) {
+    route.push({ cap, ...comparable(await published(cap)) });
+    editor.push({ cap, ...comparable(await counted(cap)) });
+  }
+  // The last allowance covers every read the page asks, on both sides.
+  expect(route.at(-1)).toMatchObject({ refused: false });
+  return { route, editor };
+}
+
+describe("the editor's count of a page's links to entries", () => {
+  const routes = Object.keys(ROUTE_LINKS) as (keyof typeof ROUTE_LINKS)[];
+  const pages: [string, LinkingPart[]][] = [
+    ["a menu's batch", ["menu"]],
+    ["a list's links", ["list"]],
+  ];
+
+  it.each(
+    routes.flatMap(route =>
+      pages.map(([name, parts]) => [route, name, parts] as const)
+    )
+  )(
+    "claims what the %s route claims at every allowance, for %s",
+    async (route, _name, parts) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { document, stored, hrefs } = linkingPage(parts);
+      // Every link drawn, so every step of its resolution is counted.
+      expect((await drawnUnder(route, instance(stored), 500)).hrefs).toEqual(
+        hrefs
+      );
+      const { route: routeReports, editor } = await atEveryAllowance(
+        async cap => (await drawnUnder(route, instance(stored), cap)).report,
+        cap => editorCount(instance(stored), document, cap, ROUTE_LINKS[route])
+      );
+      expect(editor).toEqual(routeReports);
+    }
+  );
+
+  // Both on one page: which block's read is claimed first is the renderer's
+  // scheduling, not a cost, so the whole page's reads are compared where
+  // nothing is refused.
+  it.each(routes)(
+    "claims what the %s route claims for a page with both, read whole",
+    async route => {
+      const { document, stored, hrefs } = linkingPage(["menu", "list"]);
+      const drawn = await drawnUnder(route, instance(stored), 500);
+      expect(drawn.hrefs).toEqual(hrefs);
+      expect(
+        comparable(
+          await editorCount(instance(stored), document, 500, ROUTE_LINKS[route])
+        )
+      ).toEqual(comparable(drawn.report));
+    }
+  );
 });
