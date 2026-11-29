@@ -38,10 +38,15 @@ import {
 } from "../../schema/services/schema-hash";
 import { isConfigOwnedSource } from "../../webhooks/recording-provenance";
 import {
+  lookingUpRegistry,
+  notedRegistryName,
+  noteRegistryName,
+} from "../migration/moved-storage";
+import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
 } from "../storage/field-group-field-type";
-import { resolveRegistryTableName } from "../storage/resolve-storage-names";
+import { resolveFieldGroupRegistryName } from "../storage/resolve-storage-names";
 
 import {
   fieldGroupTableNameFor,
@@ -220,6 +225,23 @@ function declaredComponentMetadata(
 }
 
 /**
+ * Whether `config` changes the columns `existing` describes: its fields by
+ * hash, or its localization. The code-first sync writes such a change through
+ * and leaves the row pending; any other rewrite keeps the row's status, as a
+ * collection's does.
+ */
+function codeFirstSchemaChanged(
+  config: CodeFirstComponentConfig,
+  existing: DynamicFieldGroupRecord,
+  schemaHash: string
+): boolean {
+  return (
+    !schemaHashesMatch(schemaHash, existing.schemaHash) ||
+    (config.localized === true) !== (existing.localized === true)
+  );
+}
+
+/**
  * Where a stored table pointer stands against the one a Builder record's own
  * row names: in agreement (or no row yet), or diverged, which no write
  * resolves.
@@ -331,9 +353,49 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * database has *before* that runs and not a fact about the database in front
    * of us. Resolved from the catalog and memoized per adapter, so the answer
    * costs one catalog read per process rather than one per query.
+   *
+   * Never on a transaction: resolving reads the catalog on another
+   * connection, which a pool of one has not got while the transaction holds
+   * it. A lookup there uses the name this process last found, and one that
+   * name fails for finds the other on its own connection (`lookingUp`).
    */
   protected override async resolveRegistryTableName(): Promise<string> {
-    return resolveRegistryTableName(this.adapter);
+    const noted = notedRegistryName(this.adapter);
+    if (noted !== undefined && this.adapter.transactionOpenInFlow()) {
+      return noted;
+    }
+    const name = await resolveFieldGroupRegistryName(this.adapter);
+    noteRegistryName(this.adapter, name);
+    return name;
+  }
+
+  /**
+   * One lookup of the registry, following it when the storage migration moved it
+   * (`lookingUpRegistry`). Here rather than at each caller, since every one of them meets it: a
+   * write asks for definitions long before it reaches the field group's own rows.
+   */
+  private lookingUp<T>(
+    executor: unknown,
+    lookup: () => Promise<T>
+  ): Promise<T> {
+    return lookingUpRegistry({ adapter: this.adapter, executor, lookup });
+  }
+
+  protected override getRecordBySlug(
+    slug: string,
+    executor?: unknown,
+    forRead = false
+  ): Promise<DynamicFieldGroupRecord | null> {
+    return this.lookingUp(executor, () =>
+      super.getRecordBySlug(slug, executor, forRead)
+    );
+  }
+
+  protected override listStored<T>(
+    view: (rows: readonly Readonly<Record<string, unknown>>[]) => T,
+    options: { forWrite?: boolean } = {}
+  ): Promise<T> {
+    return this.lookingUp(undefined, () => super.listStored(view, options));
   }
 
   protected getSearchColumns(): string[] {
@@ -359,7 +421,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * decides from the stored row and re-reads it to learn whether its own write landed.
    */
   async getComponentForWrite(slug: string): Promise<DynamicFieldGroupRecord> {
-    return this.getRecordForWrite(slug);
+    return this.lookingUp(undefined, () => this.getRecordForWrite(slug));
   }
 
   /**
@@ -370,13 +432,13 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   async findComponentForWrite(
     slug: string
   ): Promise<DynamicFieldGroupRecord | null> {
-    return this.findRecordForWrite(slug);
+    return this.lookingUp(undefined, () => this.findRecordForWrite(slug));
   }
 
   async getAllComponents(
     options?: ListComponentsOptions
   ): Promise<DynamicFieldGroupRecord[]> {
-    return this.getAllRecords(options);
+    return this.lookingUp(undefined, () => this.getAllRecords(options));
   }
 
   /**
@@ -384,7 +446,9 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * what a save's cycle check judges the saved definition against.
    */
   async getAllFieldLists(): Promise<DynamicFieldGroupRecord[]> {
-    return this.getAllRecordsWithColumns(["fields"], { forWrite: true });
+    return this.lookingUp(undefined, () =>
+      this.getAllRecordsWithColumns(["fields"], { forWrite: true })
+    );
   }
 
   /**
@@ -393,6 +457,10 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * one, so the read waits on no second connection, and as stored rather than cached.
    */
   async getAllTableNames(executor?: unknown): Promise<string[]> {
+    return this.lookingUp(executor, () => this.storedTableNames(executor));
+  }
+
+  private async storedTableNames(executor?: unknown): Promise<string[]> {
     try {
       const rows = await this.adapter.select<Record<string, unknown>>(
         await this.resolveRegistryTableName(),
@@ -1197,12 +1265,23 @@ export class FieldGroupRegistryService extends BaseRegistryService<
       repairedTableName
     );
     if (step === "update") {
+      // Judged as a collection's row is: only a schema change (hash or localization) leaves the
+      // row pending. Help text or a repaired table pointer changes no column, so the row keeps
+      // the status it had; writing the field list alone would otherwise mark it pending.
+      const schemaChanged = codeFirstSchemaChanged(
+        config,
+        existing,
+        schemaHash
+      );
       await this.updateComponent(
         config.slug,
         {
           ...declaredComponentRow(config, schemaHash, repairedTableName),
           configPath: config.configPath,
           locked: true,
+          ...(schemaChanged
+            ? {}
+            : { migrationStatus: existing.migrationStatus }),
         },
         { source: config.source }
       );
@@ -1276,11 +1355,10 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   ): "update" | "metadata" | "unchanged" {
     if (
       repairedTableName !== undefined ||
-      !schemaHashesMatch(schemaHash, existing.schemaHash) ||
+      codeFirstSchemaChanged(config, existing, schemaHash) ||
       // Field settings the hash omits (help text, placeholder, hidden): the
       // stored field list carries them, so a change to one alone rewrites it.
-      fieldSettingsChanged(config.fields, existing.fields) ||
-      (config.localized === true) !== (existing.localized === true)
+      fieldSettingsChanged(config.fields, existing.fields)
     ) {
       return "update";
     }

@@ -177,15 +177,26 @@ describe("seoPlugin", () => {
       ["GET", "/connections/search-console/callback", undefined, undefined],
       ["POST", "/connections/search-console/disconnect", undefined, undefined],
       ["GET", "/connections/search-console/report", undefined, undefined],
+      // The IndexNow key file at the root, through withNextly's rewrite, and
+      // the Connections tab's check of it.
+      ["GET", "/indexnow-key/:key", "root", true],
+      ["POST", "/connections/indexnow/key-check", undefined, undefined],
       ["GET", "/sitemap.xml", "root", true],
       ["GET", "/robots.txt", "root", true],
       // Registered always; it answers once switched on in the settings.
       ["GET", "/llms.txt", "root", true],
       ["GET", "/llms-full.txt", "root", true],
+      // A folder's own llms files, through withNextly's rewrite.
+      ["GET", "/llms-files/:section/llms.txt", "root", true],
+      ["GET", "/llms-files/:section/llms-full.txt", "root", true],
       ["GET", "/sitemap.xml", undefined, true],
       ["POST", "/share-image", undefined, undefined],
+      // The cards a page's own picture is served as, fetched by networks.
+      ["GET", "/share-card/:media/:file", undefined, true],
       // The settings screen's reads, for a signed-in reader of the settings.
       ["GET", "/settings/content-types", undefined, undefined],
+      // The AI files card's groups and llms.txt preview.
+      ["POST", "/settings/ai-files/preview", undefined, undefined],
       // Which sitemap pages own robots.txt rules being typed would block.
       ["POST", "/settings/robots-rules-check", undefined, undefined],
       ["GET", "/settings/document", undefined, undefined],
@@ -295,11 +306,17 @@ describe("seoPlugin", () => {
       "/connections/search-console/callback",
       "/connections/search-console/disconnect",
       "/connections/search-console/report",
+      "/indexnow-key/:key",
+      "/connections/indexnow/key-check",
       "/robots.txt",
       "/llms.txt",
       "/llms-full.txt",
+      "/llms-files/:section/llms.txt",
+      "/llms-files/:section/llms-full.txt",
       "/share-image",
+      "/share-card/:media/:file",
       "/settings/content-types",
+      "/settings/ai-files/preview",
       "/settings/robots-rules-check",
       "/settings/document",
       "/redirects",
@@ -344,11 +361,17 @@ describe("seoPlugin", () => {
       "/connections/search-console/callback",
       "/connections/search-console/disconnect",
       "/connections/search-console/report",
+      "/indexnow-key/:key",
+      "/connections/indexnow/key-check",
       // Switched on and off in the settings, not by these options.
       "/llms.txt",
       "/llms-full.txt",
+      "/llms-files/:section/llms.txt",
+      "/llms-files/:section/llms-full.txt",
       "/share-image",
+      "/share-card/:media/:file",
       "/settings/content-types",
+      "/settings/ai-files/preview",
       "/settings/robots-rules-check",
       "/settings/document",
       "/redirects",

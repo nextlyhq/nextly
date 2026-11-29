@@ -104,6 +104,13 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
   },
   {
     dialect: "mysql",
+    key: "packages/nextly/src/database/drizzle-kit-lazy.ts#Object.query \u00b7 select fg_*_locales",
+    witness:
+      "packages/nextly/src/domains/i18n/__tests__/archive-entity-kind.integration.test.ts",
+    reason: PIPELINE,
+  },
+  {
+    dialect: "mysql",
     key: "packages/nextly/src/database/drizzle-kit-lazy.ts#Object.query \u00b7 select dc_*_locales",
     witness:
       "packages/nextly/src/domains/i18n/__tests__/archive-entity-kind.integration.test.ts",
@@ -138,9 +145,10 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
   },
   {
     // The same row count, on a field group's shared table: a removed plugin's
-    // column there, whose drop the push then leaves out.
+    // column there, whose drop the push then leaves out. A new site's group
+    // is under the current name.
     dialect: "mysql",
-    key: "packages/nextly/src/database/drizzle-kit-lazy.ts#Object.query \u00b7 select comp_*",
+    key: "packages/nextly/src/database/drizzle-kit-lazy.ts#Object.query \u00b7 select fg_*",
     witness:
       "packages/nextly/src/domains/schema/ownership/__tests__/push-keeps-others-elements.integration.test.ts",
     reason: PIPELINE,
