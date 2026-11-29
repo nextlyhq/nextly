@@ -103,11 +103,7 @@ import {
   useToolbarFocusSlot,
 } from "../shell/keyboard-actions";
 
-import {
-  CANVAS_ROOT_CLASS,
-  CHROME_ATTRIBUTE,
-  outermostElementsOf,
-} from "./canvas";
+import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
 import { nodeAddressOf } from "./canvas-addressing";
 import { BLOCK_TOOLBAR_CLASS } from "./canvas-chrome";
 import { useCanvasFrame, type CanvasFrame } from "./canvas-frame-context";
@@ -118,11 +114,9 @@ import { FormatBar } from "./format-bar";
 import {
   canvasContentRect,
   canvasScroller,
-  drawnBoxes,
   onScreenOf,
   overlaySpaceOf,
 } from "./geometry-dom";
-import { useHoveredBlock } from "./hovered-block";
 import { clearanceWith } from "./scroll-clearance";
 import { useSelectionActions } from "./selection-actions";
 import {
@@ -134,7 +128,12 @@ import {
   type ToolbarScreen,
   unionRect,
 } from "./toolbar-actions";
-import { useLookBeneath } from "./toolbar-beneath";
+import {
+  measuredPartsOf,
+  useHoveredAgainstBar,
+  useLookBeneath,
+  withinSelection,
+} from "./toolbar-beneath";
 import { isTurnIntoAction } from "./turn-into-verb";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
 
@@ -177,32 +176,39 @@ function typingMark(aside: boolean): { "data-typing"?: "" } {
  * pointing at the selected block's own content, so it stays, and stays
  * pressable.
  *
- * Faded but still pressable over the selection's own parents. The bar is
- * always drawn over one of them, so that is where a pointer heading for the
- * bar comes from; its buttons go on catching the pointer there, and reaching
- * one is pointing at chrome, which brings the bar back.
+ * Faded but still pressable over the selection's own parents, and over a
+ * block inside the selection that is clear of the bar. The bar is always
+ * drawn over one of the parents, so that is where a pointer heading for the
+ * bar comes from, often straight up from a block inside the selection; its
+ * buttons go on catching the pointer there, and reaching one is pointing at
+ * chrome, which brings the bar back.
  *
  * Over any other block, above, beside or below the selection, it also lets
  * the pointer through its buttons: that block may sit under the bar, and a
  * press there selects it rather than pressing a button the author cannot
- * see. One rule for every side the bar is drawn on.
+ * see. So does a block inside the selection that lies under a bar drawn
+ * above it (`covered`), as one sticking out past the selection's box can. One
+ * rule for every side the bar is drawn on.
  */
 function fadedAside(
   hovered: string | null,
   selectedIds: readonly string[],
-  over: { inside: boolean; document: EditorState["document"] }
+  over: {
+    inside: boolean;
+    covered: boolean;
+    document: EditorState["document"];
+  }
 ): { "data-faded"?: ""; "data-lets-through"?: "" } {
   if (hovered === null || selectedIds.includes(hovered)) return {};
-  const within = pathTo(over.document, hovered).some(node =>
-    selectedIds.includes(node.id)
-  );
-  if (within) return over.inside ? {} : { "data-faded": "" };
+  const letsThrough = { "data-faded": "", "data-lets-through": "" } as const;
+  if (withinSelection(over.document, hovered, selectedIds)) {
+    if (over.inside) return {};
+    return over.covered ? letsThrough : { "data-faded": "" };
+  }
   const parent = selectedIds.some(id =>
     pathTo(over.document, id).some(node => node.id === hovered)
   );
-  return parent
-    ? { "data-faded": "" }
-    : { "data-faded": "", "data-lets-through": "" };
+  return parent ? { "data-faded": "" } : letsThrough;
 }
 
 /**
@@ -213,31 +219,6 @@ function fadedAside(
  * the scroller's, the bar being drawn at its own size over a frame painted at
  * another. The scroller's own value comes back after.
  */
-/**
- * The elements the bar is placed against for the selected blocks: every
- * outermost element each one draws, not its first — a placement whose
- * definition draws a headline and an intro is both, and a bar placed under the
- * headline alone would sit over the intro's line. Only those that draw a box
- * (`drawnBoxes`), so a part hidden on this device adds no zero rectangle at
- * the canvas origin; a block none of whose elements draws one keeps its
- * elements, as it had before. One list for the measurement and for what is
- * watched for a change of size, so the two cannot disagree.
- */
-function measuredPartsOf(
-  root: HTMLElement,
-  selectedIds: readonly string[]
-): Element[] {
-  const parts: Element[] = [];
-  for (const elements of outermostElementsOf(
-    root,
-    new Set(selectedIds)
-  ).values()) {
-    const drawn = elements.flatMap(drawnBoxes);
-    parts.push(...(drawn.length > 0 ? drawn : elements));
-  }
-  return parts;
-}
-
 function useScrollClearance(
   bar: React.RefObject<HTMLDivElement | null>,
   hidden: boolean,
@@ -809,7 +790,6 @@ export function BlockToolbar({
     return watchScreenBand(space.root, space.frame, measure);
   }, [measure, hidden, selectedId, canvasFrame]);
 
-  const hovered = useHoveredBlock();
   const lookBeneath = useLookBeneath(
     bar,
     selectedIds,
@@ -817,6 +797,12 @@ export function BlockToolbar({
     canvasFrame,
     selectedId,
     !hidden
+  );
+  const { hovered, covered } = useHoveredAgainstBar(
+    bar,
+    selectedIds,
+    document,
+    placement
   );
 
   useScrollClearance(bar, hidden, placement, canvasFrame);
@@ -939,6 +925,7 @@ export function BlockToolbar({
   // lets the hovered block go.
   const faded = fadedAside(hovered, selectedIds, {
     inside: placement?.side === "inside",
+    covered,
     document,
   });
 
