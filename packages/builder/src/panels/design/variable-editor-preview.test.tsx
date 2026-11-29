@@ -288,7 +288,7 @@ describe("a variable's value previews as it is edited", () => {
     const heard: Heard[] = [];
     render(<Hosted heard={heard} valueOf={lightOf("shadow.raised")} />);
     const editor = await open(/^Raised/);
-    const colour = within(editor).getByRole("textbox", { name: "Colour" });
+    const colour = within(editor).getByRole("textbox", { name: "Color" });
 
     fireEvent.change(colour, { target: { value: "#ff" } });
     fireEvent.change(colour, { target: { value: "#ff0000" } });

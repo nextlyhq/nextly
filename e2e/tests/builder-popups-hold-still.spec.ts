@@ -485,7 +485,7 @@ test.describe("a builder popup holds still while its content changes", () => {
       inspector.getByRole("button", { name: /^Text(\s?has changes)?$/ })
     );
     const opener = inspector.getByRole("button", {
-      name: /^Colour for Colou?r/,
+      name: /^Color for Color/,
     });
     await lowered(page.locator(".nx-inspector"), opener);
 
@@ -495,19 +495,25 @@ test.describe("a builder popup holds still while its content changes", () => {
         '[data-slot="popover-content"].nx-style-inspector__picker'
       ),
       using: async popup => {
-        const custom = popup.getByRole("button", { name: "Custom colour" });
+        const custom = popup.getByRole("button", { name: "Custom color…" });
         return {
-          // The list of colour variables above it. The picker makes room for
-          // the custom section by shortening that list, so the button below
-          // it rises within the popup by design; the list itself stays.
-          pointer: popup.getByRole("listbox", { name: "Colour variables" }),
+          // The list of the site's colours above it, which keeps its rows
+          // as the custom section opens: the picker scrolls as a whole.
+          pointer: popup.getByRole("listbox", { name: "Site colors" }),
           change: async () => {
             await custom.click();
-            await expect(popup.getByLabel("Hex colour")).toBeInViewport();
+            await expect(custom).toHaveAttribute("aria-expanded", "true");
+            await expect(popup.getByLabel("Hex colour")).toBeAttached();
           },
         };
       },
     });
+    // Below the list, which kept its rows: reached by scrolling the picker.
+    const hex = page
+      .locator('[data-slot="popover-content"].nx-style-inspector__picker')
+      .getByLabel("Hex colour");
+    await hex.scrollIntoViewIfNeeded();
+    await expect(hex).toBeInViewport();
   });
 
   test("one side of a block's spacing, as a refusal is said in it", async ({

@@ -399,11 +399,11 @@ describe("a block's colour picker while built-in colours are hidden", () => {
         <StyleInspectorPanel editor={editor} tokens={site(false)} />
       </HiddenColours.Provider>
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for Color/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
   }
 
   const offered = (): string[] =>
-    within(screen.getByRole("listbox", { name: "Colour variables" }))
+    within(screen.getByRole("listbox", { name: "Site colors" }))
       .getAllByRole("option")
       .map(option => option.textContent ?? "");
 

@@ -16,8 +16,10 @@ interface RouteRead {
 }
 const routeReads: RouteRead[] = [];
 const refetch = vi.fn();
+
 let panel: { data?: unknown; error?: unknown } = {};
 let choices: { data?: unknown; error?: unknown } = {};
+
 const navigated: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -88,6 +90,7 @@ const template = (
   published: true,
   document: { formatVersion: 1, kind: "template", nodes: [] },
   use: { entries: 10 },
+  address: "/blog",
   ...extra,
 });
 
@@ -147,6 +150,37 @@ describe("the Collection templates group", () => {
       expect.stringContaining("New collection template"),
     ]);
     expect(screen.getAllByTestId("template-picture")).toHaveLength(2);
+  });
+
+  it("marks a template whose collection has no address, from the panel's one read", () => {
+    panel = {
+      data: {
+        items: [
+          template("t1", "posts", "Blog post", { address: null }),
+          template("t2", "events", "Event", {
+            use: { entries: 1 },
+            published: false,
+          }),
+        ],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+        },
+      },
+    };
+    render(<CollectionTemplatesGroup folds={folds} />);
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining("Blog postUsed by 10 entries · No address"),
+      expect.stringContaining("EventUsed by 1 entry · Draft"),
+      expect.stringContaining("New collection template"),
+    ]);
+    expect(rows()[1]?.textContent).not.toContain("No address");
+    // No read per row: the panel's read and the collection choices alone.
+    expect([...new Set(routeReads.map(r => r.path))].sort()).toEqual([
+      "/templates/collection-choices",
+      "/templates/panel",
+    ]);
   });
 
   it("opens a template in the builder", async () => {

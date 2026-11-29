@@ -2148,6 +2148,9 @@ describe("the background image and gradient, which both write background-image",
   it("draws the image picker for the image only, and the gradient as its own field", () => {
     // Both rows set `background-image`; only the image is a file to choose.
     mount({ background: { image: true, gradient: true } });
+    // A block holding no blocks keeps its image behind "+ Image" while a
+    // gradient is up front beside it.
+    fireEvent.click(screen.getByRole("button", { name: "+ Image" }));
     expect(
       fieldsOf("background").getByRole("group", { name: "Image" })
     ).toBeTruthy();
@@ -3822,9 +3825,9 @@ describe("where a control's value came from", () => {
   it("opens the picker on the inherited colour it paints", () => {
     // From the fallback, a small adjustment committed an unrelated colour.
     mountCarded([fromCard({ value: "#336699" })], { color: true });
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
     // The raw picker sits under Custom colour, after the site's variables.
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const picker = document.querySelector<HTMLElement>(
       ".nx-style-inspector__picker"
     );
@@ -3833,6 +3836,22 @@ describe("where a control's value came from", () => {
     expect(
       (hex as HTMLInputElement | undefined)?.value.toLowerCase()
     ).toContain("336699");
+  });
+
+  it("names where an inherited colour comes from on the picker's Not set", () => {
+    mountCarded([fromCard({ value: "#336699" })], { color: true });
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    const unset = within(
+      screen.getByRole("listbox", { name: "Site colors" })
+    ).getByRole("option", { name: /^Not set/ });
+    // The caption's own words, beside the colour it paints.
+    expect(unset.textContent).toBe(`Not set${sourceIn("color")}`);
+    expect(unset.textContent).toContain("From .card");
+    expect(
+      unset
+        .querySelector<HTMLElement>('[data-row="unset"]')
+        ?.style.getPropertyValue("--nx-swatch")
+    ).toBe("#336699");
   });
 
   it("paints an inherited colour in its swatch, marked as inherited", () => {

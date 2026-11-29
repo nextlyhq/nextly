@@ -17,19 +17,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { createDynamicHandlers, createNextlyProxy } from "nextly/runtime";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
 import { seoPlugin } from "../../plugin";
 import { SEO_SETTINGS_SLUG } from "../../settings/contract";
+import { servedSite } from "../../outputs/__tests__/served-site";
 import { seoMetadata } from "../metadata";
 
 const SITE = "https://acme.example";
@@ -125,10 +125,7 @@ async function listed(): Promise<string[]> {
 }
 
 /** The site's Proxy, as an app wires it. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
-});
+const proxy = servedSite();
 
 async function ask(path: string) {
   const response = await proxy(new Request(`${SITE}${path}`));

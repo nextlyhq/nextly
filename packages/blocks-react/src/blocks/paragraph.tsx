@@ -110,6 +110,9 @@ export const paragraph: BlockDefinition<ParagraphProps, PageContext> =
         type: "textarea",
         inline: true,
         [ONE_PARAGRAPH_OPTION]: true,
+        // Shown on the canvas while it is empty, so a new Text is placed
+        // with no words of its own (the example below is for previews).
+        placeholder: "Type text…",
       },
     },
     defaultProps: { text: EMPTY_TEXT },

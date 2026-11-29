@@ -71,6 +71,32 @@ export const CONVERSION_WORDS = {
 } as const;
 
 /**
+ * The colour picker's words, the same in every picker a block's settings
+ * draw: its search, its rows in the order they are listed, and what it says
+ * while it has nothing to show. "Use" and the trigger's "Color for" are
+ * followed by the colour or the setting they name.
+ */
+export const COLOUR_PICKER_WORDS = {
+  trigger: "Color for",
+  search: "Search colors",
+  list: "Site colors",
+  noMatch: "No colors match this search.",
+  reading: "Reading this site’s colors…",
+  noColours: "This site has no colors yet.",
+  recent: "Recent",
+  recentEmpty: "Colors you apply show here.",
+  notSet: "Not set",
+  none: "None (transparent)",
+  use: "Use",
+  saveAs: "Save as color",
+  saving: "Saving…",
+  saveRefused: "This color could not be saved. Try again.",
+  custom: "Custom color…",
+  unrepresented:
+    "This value cannot be shown on the picker. Choosing here replaces it.",
+} as const;
+
+/**
  * The top bar's light and dark preview: its name for assistive technology,
  * which stays the same pressed or not, and its tooltip, which says that
  * nothing a visitor sees changes with it.
@@ -138,4 +164,15 @@ export const DESIGN_ACTION_WORDS = {
   /** Why a shadow or a text style is not in the Figma files. */
   figmaStyles:
     "Figma keeps these as effect styles and text styles; the variables they use are in the file",
+} as const;
+
+/**
+ * The Style tab's words for what a block's kind keeps out of view: the button
+ * that brings a background image's rows back on a block holding no other
+ * blocks, and the heading of a menu's rarer choices.
+ */
+export const STYLE_FOLD_WORDS = {
+  addImage: "+ Image",
+  addImageHint: "Add a background image",
+  more: "More",
 } as const;

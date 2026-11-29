@@ -349,6 +349,44 @@ describe("readEntryDesigns", () => {
     expect(answer.meta.servedBySite).toBeNull();
   });
 
+  it("answers where the page builder serves the entries: code first, then the template's own address", async () => {
+    const base = [
+      { id: 5, title: "Blog post", status: "published", address: "/stories" },
+    ];
+    const inCode = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(inCode.meta.address).toBe("/blog");
+
+    const stored = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(stored.meta.address).toBe("/stories");
+
+    const none = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, {
+        base: [{ id: 5, title: "Blog post", status: "published" }],
+      }).injected
+    );
+    expect(none.meta.address).toBeNull();
+  });
+
+  it("gives no address to a caller who may not read templates", async () => {
+    const answer = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads({ "read-posts": true }).injected
+    );
+    expect(answer.meta.templateReadable).toBe(false);
+    expect(answer.meta.address).toBeNull();
+  });
+
   it("offers no template on a collection that cannot have one", async () => {
     const { setup } = guard({ slug: "tags", fields: [] });
     const { injected } = reads({

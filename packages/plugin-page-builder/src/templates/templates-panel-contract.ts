@@ -32,6 +32,15 @@ export interface PanelTemplate {
   /** Its PUBLISHED document, which its picture draws, or null for none. */
   readonly document: BlockDocument | null;
   readonly use: TemplateUse;
+  /**
+   * Where its collection's entries are served: the address declared in code,
+   * else the one the template stores, else null, while no entry is a page.
+   * Read with the template itself, so only a caller who may read templates
+   * is answered at all.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly address: string | null;
 }
 
 /** What the panel's read answers. */
