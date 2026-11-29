@@ -14,6 +14,7 @@ import {
 import type { ReadCodeRoutes } from "../code-pages/routes";
 import { feedXmlOf } from "../feeds/feed";
 import type { CheckedFeed } from "../feeds/options";
+import { onceEach } from "../languages/versions";
 import type { SiteRules } from "../resolver/page-levels";
 import type { ReadRules } from "../resolver/provider";
 import { servesFolderFiles } from "../settings/ai-files";
@@ -168,10 +169,13 @@ export async function sitemapResponse(
   const url = new URL(req.url);
   const asked = url.searchParams.get("page");
   if (asked !== null && !/^[1-9][0-9]{0,8}$/.test(asked)) return notFound();
+  // The site's settings read once a language for the whole answer: every
+  // step of it asks them, and none can see them change.
+  const readRules = onceEach(config.readRules);
   const site = await originOf(
     req,
     ctx,
-    config,
+    { ...config, readRules },
     "application/xml; charset=utf-8"
   );
   const { origin, headers } = site;
@@ -181,7 +185,7 @@ export async function sitemapResponse(
   if (waiting !== null) return waiting;
   const { pages } = await listPages(ctx, {
     origin,
-    readRules: config.readRules,
+    readRules,
     ...(config.readStructuredDataRules === undefined
       ? {}
       : { readStructuredDataRules: config.readStructuredDataRules }),
@@ -333,7 +337,10 @@ function llmsRoute(
     mount: "root",
     public: true,
     handler: async (req, ctx) => {
-      const rules = await config.readRules(ctx, undefined);
+      // The site's settings read once a language for the whole answer: every
+      // step of it asks them, and none can see them change.
+      const readRules = onceEach(config.readRules);
+      const rules = await readRules(ctx, undefined);
       if (!on(rules)) return notFound();
       const { section } = ctx.params;
       if (section !== undefined && !servesFolderFiles(rules, section)) {
@@ -344,14 +351,14 @@ function llmsRoute(
       const { origin, headers } = await originOf(
         req,
         ctx,
-        config,
+        { ...config, readRules },
         "text/plain; charset=utf-8"
       );
       const body = await write(
         ctx,
         origin,
         {
-          readRules: config.readRules,
+          readRules,
           ...(config.codeRoutes === undefined
             ? {}
             : { codeRoutes: config.codeRoutes }),

@@ -787,9 +787,14 @@ async function listedVersionOf(
   ) {
     return null;
   }
-  const document = (await documentsIn(ctx, type, [holder.id], language)).get(
-    holder.id
-  );
+  // Read at once: the page, when its content last changed, and the record's
+  // word on what it holds, as the listing reads it. None needs another.
+  const [documents, dates, held] = await Promise.all([
+    documentsIn(ctx, type, [holder.id], language),
+    readContentDates(ctx, holder.collection, [holder.id], language),
+    heldLanguages(ctx, holder.collection, [holder.id]),
+  ]);
+  const document = documents.get(holder.id);
   if (document === undefined) return null;
   const own = await publicAddressOf(type, document, language);
   // Held exactly at `path`: a page holding a range above it is not the page
@@ -801,13 +806,9 @@ async function listedVersionOf(
     own,
     language,
     options,
-    (await readContentDates(ctx, holder.collection, [holder.id], language)).get(
-      holder.id
-    )
+    dates.get(holder.id)
   );
   if (outcome === null || "lost" in outcome) return null;
-  // The record's word on what the page holds, as the listing reads it.
-  const held = await heldLanguages(ctx, holder.collection, [holder.id]);
   if (held.get(holder.id)?.get(language)?.has(path) !== true) return null;
   // Only a version on the site's own origin, as the listing keeps.
   const site = new URL(options.origin).origin;

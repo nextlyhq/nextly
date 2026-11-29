@@ -1204,11 +1204,15 @@ async function copyOf(
       descriptionCopyFor(page, head)
     );
   }
-  const document = (await publicDocuments([page])).get(readingKey(page));
+  // Read at once: what its route last supplied is used only once the
+  // public's reading says the page is the public's to read.
+  const [readable, routes] = await Promise.all([
+    publicDocuments([page]),
+    readRouteRecords(ctx, [routePageOf(page)]),
+  ]);
+  const document = readable.get(readingKey(page));
   if (document === undefined) return null;
-  const route = (await readRouteRecords(ctx, [routePageOf(page)])).get(
-    routeValuesKey(routePageOf(page))
-  );
+  const route = routes.get(routeValuesKey(routePageOf(page)));
   const head = await publicHead(ctx, page, document, readRules, route);
   // The stored copy without front matter, so a page whose stored fields
   // hold no words can be copied from its rendered page instead.
@@ -1741,11 +1745,14 @@ export function plainCopyProxyHandler(
       const asked = copyAskedFor(request);
       if (asked === undefined) return;
       const { url, atPage } = asked;
+      // The site's settings read once a language for the whole answer:
+      // every step of it asks them, and none can see them change.
+      const reading = { ...config, readRules: onceEach(config.readRules) };
       if (!addressRecordReady()) {
-        const waited = await waitForRecord(ctx, url, atPage, config);
+        const waited = await waitForRecord(ctx, url, atPage, reading);
         if (waited !== "ready") return waited;
       }
-      const copy = await plainCopyAt(ctx, url, config, atPage);
+      const copy = await plainCopyAt(ctx, url, reading, atPage);
       if (copy === null) return;
       return {
         response: new Response(request.method === "HEAD" ? null : copy.body, {
