@@ -19,7 +19,7 @@ import { isConditionGated } from "../visibility";
 
 import type { BreakpointContext } from "./compile-page-breakpoints";
 import { compileStyleValues, type Declaration } from "./declarations";
-import { layoutBoxes, type PartRoute } from "./part-routing";
+import { flowChildren, type PartRoute } from "./part-routing";
 import type { CssRule } from "./serialize";
 import { pushBoundedWarning, type WarningAllowance } from "./warning-allowance";
 
@@ -221,13 +221,11 @@ export function layoutModeRules(
       if (display === undefined) continue;
       rules.push({
         ...(context.atRule === undefined ? {} : { atRule: context.atRule }),
-        selector: `${anchor} :where(${layoutBoxes(
+        selector: `${anchor} :where(${flowChildren(
           container,
           stateSelectors[state],
           routes
-        )
-          .map(box => `${box} ${FLOW_CHILDREN}`)
-          .join(", ")})`,
+        ).join(", ")})`,
         declarations: [...(spacesWithGap(display) ? NO_FLOW_GAP : flow)],
       });
     }

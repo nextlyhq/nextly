@@ -233,12 +233,24 @@ export function envelopeRules(
           ),
         });
         // The flag for the block's children; not traced, as no one set it.
-        const flags = childFlagRule(
-          rule,
-          `${selector}${stateSelectors[state]} > *`,
-          weightlessAnchor,
-          context.atRule
-        );
+        // A routed rule flags the children of each box it lays out: the
+        // root's while it is no wrapper, the part's inside one.
+        const flags =
+          rule.selector === undefined
+            ? childFlagRule(
+                rule,
+                `${selector}${stateSelectors[state]} > *`,
+                weightlessAnchor,
+                context.atRule
+              )
+            : rule.boxes === undefined
+              ? undefined
+              : childFlagRule(
+                  { descendant: "", declarations: rule.declarations },
+                  rule.boxes.map(box => `${box} > *`).join(", "),
+                  weightlessAnchor,
+                  context.atRule
+                );
         if (flags !== undefined) rules.push(flags);
         // The links inside a container its rule colours; not traced either.
         const links = containerLinkRule(
@@ -289,6 +301,7 @@ function anchoredGroups(
   declarations: Declaration[];
   selector?: string;
   traced?: false;
+  boxes?: readonly string[];
 }[] {
   const groups = groupByDescendant(declarations);
   if (routing === undefined || routing.size === 0) return groups;
@@ -307,6 +320,7 @@ function anchoredGroups(
         declarations: rule.declarations,
         selector: rule.selector,
         ...(rule.traced === false ? { traced: false as const } : {}),
+        ...(rule.boxes === undefined ? {} : { boxes: rule.boxes }),
       })),
     ];
   });

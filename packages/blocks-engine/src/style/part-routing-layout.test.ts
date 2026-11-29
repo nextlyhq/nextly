@@ -24,6 +24,8 @@ import {
 } from "./node-class";
 
 const TYPE = "acme/fold";
+/** A container that lays out its own children, beside it on a page. */
+const BOX_TYPE = "acme/box";
 const TYPE_CLASS = `.${blockTypeClassName(TYPE)}`;
 const SHELL = `.${blockPartClassName(TYPE, "shell")}`;
 const BODY = `.${blockPartClassName(TYPE, "body")}`;
@@ -64,17 +66,21 @@ const rowStyle = {
 
 function compile(
   node: Partial<BlockNode>,
-  ctx: Partial<StyleCompileContext> = {}
+  ctx: Partial<StyleCompileContext> = {},
+  others: Partial<BlockNode>[] = []
 ): string {
   const doc = {
     formatVersion: 1,
     kind: "page",
-    nodes: [{ id: "n1", type: TYPE, version: 1, props: {}, ...node }],
+    nodes: [
+      { id: "n1", type: TYPE, version: 1, props: {}, ...node },
+      ...others.map(each => ({ version: 1, props: {}, ...each })),
+    ],
   } as unknown as BlockDocument;
   return compilePageCss(doc, {
     breakpoints: FIXTURE_BREAKPOINTS,
     blockParts: ROUTED,
-    childGaps: { [TYPE]: "1rem" },
+    childGaps: { [TYPE]: "1rem", [BOX_TYPE]: "1rem" },
     namedClasses: [rowStyle],
     ...ctx,
   } as StyleCompileContext).css;
@@ -93,7 +99,7 @@ describe("a part that takes the root's display", () => {
     expect(
       bodiesAt(
         css,
-        `${ANCHOR} :where(${TYPE_CLASS}${GAP} > * + *, ${TYPE_CLASS}${GAP}${SHELL} > ${BODY} > * + *)`
+        `${ANCHOR} :where(${TYPE_CLASS}${GAP} > * + *, ${TYPE_CLASS}${GAP}${SHELL} > ${BODY} > * + *, ${TYPE_CLASS}${GAP}${SHELL} > * + ${BODY} > :first-child)`
       )
     ).toEqual(["margin-block-start: 1rem"]);
     // And their gap, once the body is made a row.
@@ -108,7 +114,7 @@ describe("a part that takes the root's display", () => {
     expect(
       bodiesAt(
         css,
-        `${ANCHOR} :where(${node}${GAP}:not(${SHELL}) > * + *, ${node}${GAP}${SHELL} > ${BODY} > * + *)`
+        `${ANCHOR} :where(${node}${GAP}:not(${SHELL}) > * + *, ${node}${GAP}${SHELL} > ${BODY} > * + *, ${node}${GAP}${SHELL} > * + ${BODY} > :first-child)`
       )
     ).toEqual(["margin-block-start: 0"]);
     // Not the root's own children: the title keeps its space above the body.
@@ -121,7 +127,7 @@ describe("a part that takes the root's display", () => {
     expect(
       bodiesAt(
         css,
-        `${ANCHOR} :where(${worn}:not(${SHELL}) > * + *, ${worn}${SHELL} > ${BODY} > * + *)`
+        `${ANCHOR} :where(${worn}:not(${SHELL}) > * + *, ${worn}${SHELL} > ${BODY} > * + *, ${worn}${SHELL} > * + ${BODY} > :first-child)`
       )
     ).toEqual(["margin-block-start: 0"]);
   });
@@ -134,6 +140,40 @@ describe("a part that takes the root's display", () => {
     ]);
     // The root shows, so a later tier's row undoes an earlier one's hiding.
     expect(bodiesAt(css, `${node}${SHELL}`)).toEqual(["display: revert"]);
+    // The body's blocks are flagged as a row's items, as a Box's would be.
+    expect(bodiesAt(css, `${node}${SHELL} > ${BODY} > *`)).toEqual([
+      "--nx-sized-item: 1; --nx-column-flow: 0",
+    ]);
+  });
+
+  it("leaves a Box beside it on the page compiling as it would alone", () => {
+    const box = { id: "b1", type: BOX_TYPE, styles: row as never };
+    const own = `.${nodeClassName("b1")}`;
+    const rulesOf = (css: string) =>
+      [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .map(match => `${(match[1] ?? "").trim()} { ${(match[2] ?? "").trim()} }`)
+        .filter(rule => rule.includes(own));
+    const beside = rulesOf(compile({}, {}, [box]));
+    const alone = rulesOf(compile({}, { blockParts: UNROUTED }, [box]));
+    expect(beside).toEqual(alone);
+    // Its display on its own root, and its children flagged as a row's.
+    expect(beside).toContain(
+      `.nx-pb-page.nx-pb-page ${own} { display: flex; flex-direction: row }`
+    );
+    expect(beside).toContain(
+      `.nx-pb-page.nx-pb-page ${own} > * { --nx-sized-item: 1; --nx-column-flow: 0 }`
+    );
+  });
+
+  it("routes a shared style's row only where the block wears it", () => {
+    const css = compile({}, {}, [
+      { id: "b1", type: BOX_TYPE, classes: [rowStyle.id] },
+    ]);
+    // Worn by a Box alone: written on the Box as before, never split.
+    expect(css).toContain(
+      ".nx-pb-page .nx-c-row { display: flex; flex-direction: row }"
+    );
+    expect(css).not.toContain(`.nx-c-row:not(${SHELL})`);
   });
 
   it("hides all of the block, not only its body, where it is set to None", () => {

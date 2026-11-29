@@ -157,7 +157,13 @@ const ACCORDION_ITEM_PARTS = {
   // The blocks, under the title: the item's arranging (Row, Grid, the gap
   // between them) is written here rather than on the `<details>`, from every
   // tier that styles the item. How the box itself is sized stays the item's.
+  // Until it is arranged it draws no box of its own, so its blocks sit in the
+  // `<details>`'s flow beside the title, spaced and laid out exactly as they
+  // were before they had a body: a block's own top margin still replaces the
+  // gap under the title, and a body whose blocks all draw nothing adds no
+  // space.
   body: {
+    baseStyles: { base: { base: { display: "contents" } } },
     takesFromRoot: {
       properties: stylePropertiesForSupports({ layout: true })
         .map(entry => entry.property)

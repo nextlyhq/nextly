@@ -110,7 +110,13 @@ import {
 } from "./node-class";
 import { OVERLAY_PREFIX, OVERLAY_RESET } from "./overlay";
 import { paddingPresetStyles } from "./padding-preset";
-import { layoutRoutesOf, partRouting, routedSelectors } from "./part-routing";
+import {
+  layoutRoutesOf,
+  partRouting,
+  routedFlowChildren,
+  routedSelectors,
+  routingFor,
+} from "./part-routing";
 import { type CssRule, serializeRules } from "./serialize";
 import { SITE_TEXT_ROOT } from "./site-text";
 import type { StyleTraceEntry } from "./style-trace";
@@ -507,13 +513,15 @@ export function compilePageCss(
     // A part that takes the root's `display` holds the blocks it lays out
     // (an Accordion item's body), so their space is written there too; the
     // root's own children stay spaced as they were.
-    const laidOut = routedSelectors(container, "", layoutRoutesOf(routing, type));
-    const spacedIn = routedSelectors(typeClass, "", layoutRoutesOf(routing, type));
+    const routes = layoutRoutesOf(routing, type);
+    const laidOut = routedFlowChildren(container, "", routes);
+    const spacedIn = routedSelectors(typeClass, "", routes);
     rules.push(
       {
-        selector: `${defaultsAnchor} :where(${[container, ...laidOut]
-          .map(box => `${box} ${FLOW_CHILDREN}`)
-          .join(", ")})`,
+        selector: `${defaultsAnchor} :where(${[
+          `${container} ${FLOW_CHILDREN}`,
+          ...laidOut,
+        ].join(", ")})`,
         declarations: flow.declarations,
       },
       {
@@ -541,10 +549,17 @@ export function compilePageCss(
   // class times every container type. Read from the same bounded node walk
   // and the same per-node cap the class list on an element is built from.
   const classWearers = new Map<string, Set<string>>();
+  // And every type each class is worn by, so a part that lays out its own
+  // block's children takes a class's layout only where that block wears it.
+  const classTypes = new Map<string, Set<string>>();
   for (const { node } of nodes) {
-    if (!flowGaps.has(node.type) || !Array.isArray(node.classes)) continue;
+    if (!Array.isArray(node.classes)) continue;
     for (const id of node.classes.slice(0, MAX_CLASSES_PER_NODE)) {
       if (typeof id !== "string") continue;
+      const types = classTypes.get(id) ?? new Set<string>();
+      types.add(node.type);
+      classTypes.set(id, types);
+      if (!flowGaps.has(node.type)) continue;
       const wearers = classWearers.get(id) ?? new Set<string>();
       wearers.add(node.type);
       classWearers.set(id, wearers);
@@ -737,7 +752,12 @@ export function compilePageCss(
           previewStates,
           trace,
           mayFetchUrl,
-          routing,
+          routing: routingFor(
+            routing,
+            isLook(cls)
+              ? new Set([cls.blockType])
+              : (classTypes.get(cls.id) ?? new Set<string>())
+          ),
           linksNarrowing: classLinksNarrowing(
             containers,
             cls.id,
@@ -832,7 +852,7 @@ export function compilePageCss(
           trace,
           mayFetchUrl,
           previewStates,
-          routing,
+          routing: routingFor(routing, new Set([node.type])),
           linksNarrowing: nodeLinksNarrowing(containers, node.id),
         }
       ),
@@ -1222,7 +1242,7 @@ function starredLookRules(
           previewStates: about.previewStates,
           trace: about.trace,
           mayFetchUrl: about.mayFetchUrl,
-          routing: about.routing,
+          routing: routingFor(about.routing, new Set([type])),
           linksNarrowing: typeLinksNarrowing(about.containers, type),
         }
       ),

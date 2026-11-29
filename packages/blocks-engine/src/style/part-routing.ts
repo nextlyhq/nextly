@@ -40,6 +40,12 @@ import { blockPartClassName } from "./node-class";
 export interface PartRoute {
   /** The block type whose parts these are. */
   readonly type: string;
+  /**
+   * Whether the part takes the root's `display`, and so lays out the block's
+   * children: such a route reaches only its own block type's rules
+   * ({@link routingFor}).
+   */
+  readonly laysOut: boolean;
   /** The wrapper parts' class selectors, `.nx-bp-…`. */
   readonly wrappers: readonly string[];
   /** The receiving part's class selector. */
@@ -110,7 +116,12 @@ function routeOf(
   if (wrappers.length === 0 || css.size === 0) return undefined;
   return {
     properties: css,
-    route: { type, wrappers, target: partSelector(type, name) },
+    route: {
+      type,
+      laysOut: css.has("display"),
+      wrappers,
+      target: partSelector(type, name),
+    },
   };
 }
 
@@ -158,6 +169,12 @@ interface RoutedRule {
    * rule alone, as it was before routing.
    */
   readonly traced?: false;
+  /**
+   * The boxes whose layout the rule sets, each one selector, so their
+   * children are flagged as a root rule's are; none for a rule that only
+   * says whether the root shows.
+   */
+  readonly boxes?: readonly string[];
 }
 
 /**
@@ -213,23 +230,75 @@ export function layoutRoutesOf(
 }
 
 /**
- * The boxes a container's children are laid out in, as selectors over the
- * container's (each followed by a state): the container itself where no part
- * takes its `display`; otherwise the container while it is no wrapper, and
- * the part inside each wrapper. Asked by every rule that spaces children or
+ * The routing one tier's rules are split by, for the block types it styles:
+ * every route but those laying out another type's children. A part that lays
+ * out the children takes the layout properties (`display`, `gap`) from its
+ * own block's rules only, so a Box beside an Accordion compiles as it would
+ * alone; a route that takes a picture's corners still splits every rule as
+ * it always has. Answered once per set of types.
+ */
+export function routingFor(
+  routing: PartRouting,
+  types: ReadonlySet<string>
+): PartRouting {
+  const layOut = [...routing.values()].some(routes =>
+    routes.some(route => route.laysOut)
+  );
+  if (!layOut) return routing;
+  const key = [...types].sort().join("\n");
+  const cache = narrowed.get(routing) ?? new Map<string, PartRouting>();
+  narrowed.set(routing, cache);
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const kept = new Map<string, PartRoute[]>();
+  for (const [property, routes] of routing) {
+    const reaching = routes.filter(
+      route => !route.laysOut || types.has(route.type)
+    );
+    if (reaching.length > 0) kept.set(property, reaching);
+  }
+  cache.set(key, kept);
+  return kept;
+}
+
+/** Each routing's narrowings, by the types they were narrowed to. */
+const narrowed = new WeakMap<PartRouting, Map<string, PartRouting>>();
+
+/**
+ * The children a container's child gap spaces, as selectors over the
+ * container's (each with a state): every child after the first, of the box
+ * that lays them out. That is the container itself where no part takes its
+ * `display`; otherwise the container while it is no wrapper, and each part
+ * inside a wrapper, where the part's first child is spaced too when
+ * something comes before the part (an Accordion item's title), as it was
+ * when it sat beside it. Asked by every rule that spaces children or
  * switches their flow margin for `gap`, so those rules reach the box the
  * `display` itself is written on.
  */
-export function layoutBoxes(
+export function flowChildren(
   container: string,
   state: string,
   routes: readonly PartRoute[]
 ): string[] {
-  if (routes.length === 0) return [`${container}${state}`];
+  if (routes.length === 0) return [`${container}${state} > * + *`];
   return [
-    `${container}:not(${wrappersOf(routes).join(", ")})${state}`,
-    ...routedSelectors(container, state, routes),
+    `${container}:not(${wrappersOf(routes).join(", ")})${state} > * + *`,
+    ...routedFlowChildren(container, state, routes),
   ];
+}
+
+/** {@link flowChildren} inside the parts alone, for the type's own gap rule. */
+export function routedFlowChildren(
+  container: string,
+  state: string,
+  routes: readonly PartRoute[]
+): string[] {
+  return routes.flatMap(r =>
+    r.wrappers.flatMap(outer => [
+      `${container}${outer}${state} > ${r.target} > * + *`,
+      `${container}${outer}${state} > * + ${r.target} > :first-child`,
+    ])
+  );
 }
 
 /** The routes of one declaration list, as a key two lists can share. */
@@ -272,14 +341,14 @@ export function routeDeclarations(
   }
   const routed: RoutedRule[] = [];
   for (const { routes, declarations: group } of groups.values()) {
+    const off = `${root}:not(${wrappersOf(routes).join(", ")})${state}`;
+    const onto = routedSelectors(root, state, routes);
+    routed.push({ selector: off, declarations: group, boxes: [off] });
     routed.push({
-      selector: `${root}:not(${wrappersOf(routes).join(", ")})${state}`,
-      declarations: group,
-    });
-    routed.push({
-      selector: routedSelectors(root, state, routes).join(", "),
+      selector: onto.join(", "),
       declarations: group,
       traced: false,
+      boxes: onto,
     });
     const display = group.findLast(each => each.property === "display");
     if (display !== undefined) {
