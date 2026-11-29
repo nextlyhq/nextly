@@ -82,9 +82,10 @@ describe("new text blocks left empty", () => {
   it("publish with none of their placeholders and none of the editor's marks", async () => {
     const html = await published(PLACED_EMPTY);
 
-    // Drawn: each block is on the page.
+    // Drawn: the Text is on the page. A Heading, List or Quote with no words
+    // draws nothing there at all (`./empty-words.test.tsx`).
     expect(html).toContain("nx-bt-core--text");
-    expect(html).toContain("nx-bt-core--quote");
+    expect(html).not.toContain("nx-bt-core--quote");
     for (const words of placeholders()) expect(html).not.toContain(words);
     expect(html).not.toContain("data-nx-");
     expect(html).not.toContain("aria-placeholder");
