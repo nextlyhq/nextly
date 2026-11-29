@@ -221,6 +221,27 @@ describe("a row kept out of view, once cleared", () => {
     expect(draws(open("Border"), "borderRadius")).toBe(true);
   });
 
+  it("is out of view again once added, set and removed in CSS properties", () => {
+    const edit = mount("core/divider", "hr");
+    open("CSS properties");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add CSS property" }));
+    fireEvent.click(screen.getByRole("option", { name: /^border-radius / }));
+    edit({ borderRadius: "8px" });
+    // Remove clears the value and the row in one go: the cleared value
+    // first here, as this panel's editor stores nothing itself.
+    edit(undefined);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove border-radius" })
+    );
+    expect(draws(open("Border"), "borderRadius")).toBe(false);
+    // And offered to add again.
+    open("CSS properties");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add CSS property" }));
+    expect(
+      screen.getByRole("option", { name: /^border-radius / })
+    ).toBeDefined();
+  });
+
   it("keeps a Button's image rows when its image is removed", () => {
     const edit = mount(
       "core/button",

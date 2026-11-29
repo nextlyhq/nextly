@@ -105,7 +105,8 @@ export function StyleSections({
   // Layout is Arrange's to keep.
   const arranges = reading !== undefined && reading.arrange.mode !== "custom";
   const added = useAddedProperties(surroundings.nodeId);
-  const kept = useKeptRows(surroundings.nodeId, sections);
+  const keeping = useKeptRows(surroundings.nodeId);
+  const { kept } = keeping;
   const revealed = useRevealedRows(surroundings.nodeId);
   const arranged = arrangeCssProperties(sections, {
     blockType:
@@ -117,6 +118,9 @@ export function StyleSections({
     added: added.added,
     kept,
   });
+  // Kept from what the sections draw, not from what is set: a row held in
+  // CSS properties was never drawn in its section.
+  useKeepDrawn(keeping, arranged.sections);
   // What the panel's filter keeps in Style: what these controls draw.
   useReportStyle(
     surroundings.nodeId,
@@ -185,34 +189,48 @@ export function StyleSections({
  * stay drawn, so the field the author is using doesn't vanish under them.
  * Panel state, like the folds; it starts empty for the next block.
  */
-function useKeptRows(
-  nodeId: string,
-  sections: readonly StyleSection[]
-): ReadonlySet<string> {
-  const [kept, setKept] = React.useState<{
+function useKeptRows(nodeId: string): KeptRows {
+  const [held, setHeld] = React.useState<{
     readonly nodeId: string;
     readonly ids: ReadonlySet<string>;
   }>(() => ({ nodeId, ids: EMPTY_SET }));
   // Another block selected starts afresh, so coming back to this one later
   // finds its rows folded again rather than as they were left.
-  if (kept.nodeId !== nodeId) setKept({ nodeId, ids: EMPTY_SET });
-  const held = sections
+  if (held.nodeId !== nodeId) setHeld({ nodeId, ids: EMPTY_SET });
+  const keep = React.useCallback(
+    (ids: readonly string[]) =>
+      setHeld(current => {
+        const next = new Set(current.nodeId === nodeId ? current.ids : []);
+        const before = next.size;
+        for (const id of ids) next.add(id);
+        return current.nodeId === nodeId && next.size === before
+          ? current
+          : { nodeId, ids: next };
+      }),
+    [nodeId]
+  );
+  return { kept: held.nodeId === nodeId ? held.ids : EMPTY_SET, keep };
+}
+
+/** The rows kept in their sections, and how to keep more. */
+interface KeptRows {
+  readonly kept: ReadonlySet<string>;
+  readonly keep: (ids: readonly string[]) => void;
+}
+
+/** Keeps the folded rows the arranged sections draw, once drawn. */
+function useKeepDrawn(
+  { keep }: KeptRows,
+  sections: readonly StyleSection[]
+): void {
+  const signature = sections
     .flatMap(section => section.properties)
-    .filter(property => property.folded === "add" && property.tierShows)
-    .map(property => property.property);
-  const signature = held.join(",");
+    .filter(property => property.folded === "add")
+    .map(property => property.property)
+    .join(",");
   React.useEffect(() => {
-    if (signature === "") return;
-    setKept(current => {
-      const ids = new Set(current.nodeId === nodeId ? current.ids : []);
-      const before = ids.size;
-      for (const id of signature.split(",")) ids.add(id);
-      return current.nodeId === nodeId && ids.size === before
-        ? current
-        : { nodeId, ids };
-    });
-  }, [nodeId, signature]);
-  return kept.nodeId === nodeId ? kept.ids : EMPTY_SET;
+    if (signature !== "") keep(signature.split(","));
+  }, [keep, signature]);
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
