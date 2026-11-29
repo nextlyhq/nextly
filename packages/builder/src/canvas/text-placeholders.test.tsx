@@ -19,7 +19,11 @@ import {
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
-import { PageRenderer, type BlockResolver } from "@nextlyhq/blocks-react";
+import {
+  createStandaloneContext,
+  PageRenderer,
+  type BlockResolver,
+} from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
@@ -102,6 +106,12 @@ function wordsDrawnOn(sheet: string, element: Element): string[] {
   );
 }
 
+/**
+ * The context a host draws its canvas with: an author is looking, so a block
+ * with no words is still drawn, as a published page would not draw it.
+ */
+const CANVAS_CONTEXT = createStandaloneContext({ diagnostics: true });
+
 /** The page drawn inside a builder's canvas, addressed or not. */
 async function drawn(
   nodes: BlockNode[],
@@ -114,6 +124,7 @@ async function drawn(
         <PageRenderer
           document={{ formatVersion: 1, kind: "page", nodes } as never}
           blocks={CORE}
+          context={CANVAS_CONTEXT}
           nodeAttribute={addressed}
           {...(definitions === undefined ? {} : { definitions })}
         />
