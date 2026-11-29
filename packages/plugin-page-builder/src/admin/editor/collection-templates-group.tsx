@@ -88,8 +88,11 @@ function makeTemplate(
       const id = result?.template?.id;
       if (id !== undefined) navigateTo(builderHref(templatesCollection, id));
     },
-    (error: unknown) =>
-      toast.error(reasonOf(error, "The collection template could not be made."))
+    (error: unknown) => {
+      toast.error(
+        reasonOf(error, "The collection template could not be made.")
+      );
+    }
   );
 }
 

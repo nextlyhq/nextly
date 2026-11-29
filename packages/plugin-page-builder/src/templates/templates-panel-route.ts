@@ -79,6 +79,13 @@ interface PanelCollection {
   readonly label: string;
   /** Whether a template could draw it (the guard's record judgement). */
   readonly mayHaveTemplate: boolean;
+  /**
+   * Whether it is one of the site's own types, which alone can declare a
+   * public address: defined in code or in the Schema Builder, never a
+   * plugin's. Core's list of types without an address names only these, so
+   * a type outside it says nothing.
+   */
+  readonly siteType: boolean;
 }
 
 /** One template row, as the list read answers it. */
@@ -184,6 +191,17 @@ export async function readTemplatesPanel(
 }
 
 /**
+ * Whether the site's own route shows `entry`: one of the site's own types
+ * that core does not list among the types with no address.
+ */
+function siteServed(
+  entry: PanelCollection,
+  unserved: ReadonlySet<string>
+): boolean {
+  return entry.siteType && !unserved.has(entry.slug);
+}
+
+/**
  * The readable collections a template could draw that have pages, by name.
  * The site's own declarations are read once, and only where some such
  * collection has neither a template address in code nor a template, since
@@ -203,11 +221,11 @@ async function collectionsWithPages(
     ? await reads.collectionsWithoutSiteAddress()
     : new Set<string>();
   return eligible
-    .filter(({ slug }) =>
-      collectionHasPages(slug, {
+    .filter(entry =>
+      collectionHasPages(entry.slug, {
         declared: reads.declaredAddresses,
-        servedBySite: undecided && !unserved.has(slug),
-        templated: stored.has(slug),
+        servedBySite: undecided && siteServed(entry, unserved),
+        templated: stored.has(entry.slug),
       })
     )
     .map(({ slug, label }) => ({
@@ -296,6 +314,7 @@ function directPanelReads(
           label: labelOf(record, slug),
           // Judged on the listed record, with no read per collection.
           mayHaveTemplate: templateRecordProblem(slug, record, own) === null,
+          siteType: record.source === "code" || record.source === "ui",
         });
       }
       return readable;

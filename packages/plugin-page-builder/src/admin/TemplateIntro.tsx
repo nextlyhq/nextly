@@ -70,7 +70,7 @@ function Step({
         className={
           mono
             ? "max-w-full truncate font-mono text-[10px] font-semibold text-foreground"
-            : "max-w-full truncate"
+            : "max-w-full break-words"
         }
       >
         {caption}
