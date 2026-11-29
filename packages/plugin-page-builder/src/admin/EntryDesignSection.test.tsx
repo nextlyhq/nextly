@@ -569,6 +569,20 @@ describe("a collection with no address", () => {
     expect(navigated).toEqual(["/admin/collections/templates/t1"]);
   });
 
+  it("never calls a draft own design ready, nor says visitors see the template", () => {
+    read = {
+      data: answer({ address: null, items: [design("draft")] }),
+      error: null,
+    };
+    section();
+    // No entry is a page, so no visitor sees the template either.
+    expect(
+      screen.getByText("Visitors don't see this design until you publish it.")
+    ).toBeTruthy();
+    expect(screen.queryByText(NOT_SHOWN)).toBeNull();
+    expect(screen.queryByText(/Visitors still see/)).toBeNull();
+  });
+
   it("keeps its usual words, and asks nothing of routing, where the collection has an address", () => {
     read = { data: answer({ address: "/blog" }), error: null };
     section();

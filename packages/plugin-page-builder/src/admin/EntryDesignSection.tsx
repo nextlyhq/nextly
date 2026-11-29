@@ -545,6 +545,10 @@ function OwnDesign({
   const { meta } = answer;
   const template = liveTemplate(answer);
   const published = design.status === "published";
+  // While no entry is a page, no visitor sees the template either: the
+  // pill and the draft's warning then name none.
+  const nowhere = shownNowhere(answer);
+  const seen = nowhere ? null : template;
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -586,16 +590,17 @@ function OwnDesign({
   return (
     <DesignCard own>
       <div className="flex min-w-0 items-center">
-        <OwnDesignPill published={published} template={template} />
+        <OwnDesignPill published={published} template={seen} />
       </div>
-      {/* What visitors see means nothing while no entry is a page. */}
-      {shownNowhere(answer) ? (
+      {/* A published own design is ready, and shown nowhere while no entry
+        is a page; a draft one still says to publish it first. */}
+      {nowhere && published ? (
         <NoAddressSays answer={answer} />
       ) : (
         <OwnDesignSays
           published={published}
           singular={meta.names.singular}
-          template={template}
+          template={seen}
         />
       )}
       <div className="flex flex-wrap gap-2">

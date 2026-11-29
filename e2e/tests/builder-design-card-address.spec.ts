@@ -130,16 +130,25 @@ test("says a collection with no address shows no entry as a page, until its addr
     expect(await served.text()).toContain(story.title);
   } finally {
     // The template first, which names the collection, then the collection,
-    // so a rerun on the same database starts clean.
-    if (template !== undefined) {
+    // so a rerun on the same database starts clean. Each step runs whatever
+    // the one before did, and the first failure is reported at the end.
+    const failures: unknown[] = [];
+    const attempt = async (step: () => Promise<void>): Promise<void> => {
+      await step().catch((error: unknown) => {
+        failures.push(error);
+      });
+    };
+    await attempt(async () => {
+      if (template === undefined) return;
       const removed = await api.delete(
         `/admin/api/collections/templates/entries/${template}`
       );
       if (removed.status() !== 404) {
         await expectOk(removed, "removing the template");
       }
-    }
-    await removeRuntimeCollection(api, slug);
-    await removeMigrationsOf(slug);
+    });
+    await attempt(() => removeRuntimeCollection(api, slug));
+    await attempt(() => removeMigrationsOf(slug));
+    if (failures.length > 0) throw failures[0];
   }
 });

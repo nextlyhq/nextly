@@ -16,10 +16,14 @@ interface RouteRead {
 }
 const routeReads: RouteRead[] = [];
 const refetch = vi.fn();
+/** The paths asked again, each time one is. */
+const refetched: string[] = [];
 let panel: { data?: unknown; error?: unknown } = {};
 let choices: { data?: unknown; error?: unknown } = {};
 /** Each collection's address as the entry designs read answers it. */
 let addresses: Record<string, string | null> = {};
+/** Whether that read says the templates were readable. */
+let readable = true;
 const navigated: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -34,7 +38,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
             data: {
               items: [],
               meta: {
-                templateReadable: true,
+                templateReadable: readable,
                 address: addresses[designs[1] ?? ""] ?? null,
               },
             },
@@ -47,7 +51,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
       error: answer.error ?? null,
       pending: answer.data === undefined && answer.error === undefined,
       fetching: false,
-      refetch,
+      refetch: () => {
+        refetched.push(read.path);
+        refetch();
+      },
     };
   },
   navigateTo: (href: string) => navigated.push(href),
@@ -114,6 +121,8 @@ let mayCreate = true;
 beforeEach(() => {
   mayCreate = true;
   addresses = { posts: "/blog", events: "/events" };
+  refetched.length = 0;
+  readable = true;
   routeReads.length = 0;
   navigated.length = 0;
   folds.folded = new Set();
@@ -179,6 +188,27 @@ describe("the Collection templates group", () => {
     expect(routeReads.map(r => r.path)).toContain(
       "/templates/entry-designs?collection=posts"
     );
+  });
+
+  it("asks each address again when the author comes back, as an address set in another tab moves it", () => {
+    render(<CollectionTemplatesGroup folds={folds} />);
+    refetched.length = 0;
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(refetched).toEqual(
+      expect.arrayContaining([
+        "/templates/entry-designs?collection=posts",
+        "/templates/entry-designs?collection=events",
+      ])
+    );
+  });
+
+  it("marks nothing where the templates were withheld, so the mark is never a guess", () => {
+    addresses = { posts: null, events: null };
+    readable = false;
+    render(<CollectionTemplatesGroup folds={folds} />);
+    expect(screen.queryByText(/No address/)).toBeNull();
   });
 
   it("opens a template in the builder", async () => {

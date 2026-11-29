@@ -71,7 +71,10 @@ function noteOf(template: PanelTemplate, noAddress: boolean): string {
  * templates, so the mark is never a guess.
  */
 function useHasNoAddress(collection: string): boolean {
-  const meta = useEntryDesigns(collection).data?.meta;
+  const read = useEntryDesigns(collection);
+  // An address set in another tab shows on return, as the rows do.
+  useRefreshOnReturn(true, read.refetch);
+  const meta = read.data?.meta;
   return meta?.templateReadable === true && meta.address === null;
 }
 
