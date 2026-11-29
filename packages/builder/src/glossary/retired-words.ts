@@ -185,6 +185,12 @@ function aboutHeaderFooter(text: string, path: string): boolean {
 /** What follows "look" when it is the verb: "looks right", "look at". */
 const LOOK_VERB = String.raw`(?!\s+(?:at|for|like|up|into|through|over|right|wrong|empty|exactly|good|fine|best|better|great|ok|okay|off|as|the same|different|nice|bad)\b)`;
 
+/** What a style's "look" follows: a block, a button, or a named one. */
+const LOOK_SUBJECT = String.raw`(?:\bblock|\bbutton|\{…\}['’]?s?)`;
+
+/** "how", and the determiner that may follow it: "how each", "how the". */
+const LOOK_HOW = String.raw`\bhow\s+(?:(?:each|the|your|a|an|every)\s+)?`;
+
 /**
  * "look" as a noun naming a block style: "a look for buttons", "other
  * looks", "Default look", "Button look", "Looks". Never the verb: "Look
@@ -194,7 +200,10 @@ const LOOK_NOUN = new RegExp(
   [
     String.raw`(?<!\b(?:have|has|had|take|takes|took|give|gives|gave|get|quick)\s+)\b(?:a|an|the|its|each|every|new|saved|another|no|other|your|default|built-in|rename|delete|edit)\s+looks?\b(?!\s+(?:at|tells)\b)`,
     String.raw`\b(?:this|which)\s+look\b(?!\s+(?:at|for|like|up)\b)`,
-    String.raw`(?:\bblock|\bbutton|\{…\}['’]?s?)\s+looks?\b${LOOK_VERB}`,
+    String.raw`(?<!${LOOK_HOW})${LOOK_SUBJECT}\s+looks?\b${LOOK_VERB}`,
+    // After "how", only a clause that goes on names a style ("how the button
+    // look works"); "how each block looks", ending there, is the verb.
+    String.raw`(?<=${LOOK_HOW})${LOOK_SUBJECT}\s+looks?\b${LOOK_VERB}(?!\s*(?:$|[.,;:!?]))`,
     String.raw`^looks?\b${LOOK_VERB}`,
   ].join("|"),
   "i"

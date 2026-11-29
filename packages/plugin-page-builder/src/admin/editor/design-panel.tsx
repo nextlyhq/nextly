@@ -2,8 +2,9 @@
 
 /**
  * The Design panel: the site's look, as four tabs by kind under one header —
- * Colours, Type, Spacing and Styles — with one search across them and groups
- * that fold and stay folded for the author.
+ * Colors, Type, Spacing and Styles — with one search across them and groups
+ * that fold. A tab opened for the first time shows only its first group
+ * open; the groups an author opens after that stay open for them.
  *
  * One place for the site's look rather than three rail items: an author
  * setting up a page's style moves between them, and three panels made each
@@ -18,6 +19,7 @@
  */
 import type { PanelView, PreferenceStore } from "@nextlyhq/builder";
 import {
+  DESIGN_SEARCH_WORDS,
   EDITOR_WORDS,
   FontChoicesContext,
   GroupToggle,
@@ -30,7 +32,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useGroupFolds } from "./group-folds";
+import { useDesignFolds, type FirstGroup } from "./group-folds";
 import {
   RemountOnStyleReplay,
   StyleRevisionContext,
@@ -104,19 +106,25 @@ export function useDesignBrowse(): DesignBrowse {
 
 /**
  * Opens a group of the open tab and brings it into view with focus on its
- * heading, as a part sending the author to it asks: once drawn, since a
- * folded group's rows are not.
+ * heading, as a part sending the author to it asks: once its heading is
+ * drawn, so the tab it opens in is drawn too, and a first visit there keeps
+ * that tab's own first group open beside it.
  */
 function useReveal(
   root: React.RefObject<HTMLElement | null>,
   folds: GroupFolds
 ): Reveal {
+  // The folds as of the latest render, read once the group is found.
+  const latest = React.useRef(folds);
+  latest.current = folds;
   return React.useCallback(
     (group: string, block: ScrollLogicalPosition = "nearest") => {
-      if (folds.folded.has(group)) folds.onFold(group, false);
-      revealWhenDrawn(root, group, block, REVEAL_TRIES);
+      revealWhenDrawn(root, group, block, REVEAL_TRIES, () => {
+        const now = latest.current;
+        if (now.folded.has(group)) now.onFold(group, false);
+      });
     },
-    [root, folds]
+    [root]
   );
 }
 
@@ -130,12 +138,16 @@ type Reveal = (group: string, block?: ScrollLogicalPosition) => void;
  */
 const REVEAL_TRIES = 40;
 
-/** Scroll a group into view and focus its heading, once it is drawn. */
+/**
+ * Open a group, scroll it into view and focus its heading, once it is
+ * drawn.
+ */
 function revealWhenDrawn(
   root: React.RefObject<HTMLElement | null>,
   group: string,
   block: ScrollLogicalPosition,
-  tries: number
+  tries: number,
+  open: () => void
 ): void {
   window.setTimeout(
     () => {
@@ -145,9 +157,10 @@ function revealWhenDrawn(
         ...root.current.querySelectorAll<HTMLElement>("[data-group]"),
       ].find(element => element.dataset.group === group);
       if (section === undefined) {
-        if (tries > 1) revealWhenDrawn(root, group, block, tries - 1);
+        if (tries > 1) revealWhenDrawn(root, group, block, tries - 1, open);
         return;
       }
+      open();
       section.scrollIntoView({ block });
       section.querySelector<HTMLElement>("button")?.focus();
     },
@@ -313,7 +326,8 @@ export function DesignPanel({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
-  const folds = useGroupFolds(foldStore);
+  const first = useFirstGroup(root, current, fontsOpen);
+  const folds = useDesignFolds(foldStore, current, first);
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
     setMatches(current =>
@@ -404,7 +418,7 @@ export function DesignPanel({
               ref={searchRef}
               type="search"
               aria-label={`Search ${EDITOR_WORDS.design}`}
-              placeholder="Search"
+              placeholder={DESIGN_SEARCH_WORDS[current]}
               value={search}
               onChange={event => setSearch(event.target.value)}
             />
@@ -432,6 +446,57 @@ export function DesignPanel({
       </Tabs>
     </section>
   );
+}
+
+/**
+ * The group drawn first in the open tab, by the id its fold is kept under:
+ * the one a first visit opens. Read from what the tab draws, since a tab is
+ * drawn by several parts (the Fonts header, the variables, the text
+ * styles), some of which draw their groups only once their reads land, and
+ * looked for again whenever the tab draws more.
+ */
+function useFirstGroup(
+  root: React.RefObject<HTMLElement | null>,
+  tab: DesignView,
+  fontsOpen: boolean
+): FirstGroup {
+  const [found, setFound] = React.useState<{
+    readonly tab: DesignView;
+    readonly group: string | undefined;
+  }>({ tab, group: undefined });
+  React.useLayoutEffect(() => {
+    const element = root.current;
+    if (element === null || fontsOpen) return;
+    const look = (): void =>
+      setFound(now => {
+        const group = firstGroupIn(element);
+        return now.tab === tab && now.group === group ? now : { tab, group };
+      });
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(element, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [root, tab, fontsOpen]);
+  // Read again when asked, as a reveal sent from another tab asks before
+  // this tab's first look has landed.
+  const now = React.useCallback(
+    () => (root.current === null ? undefined : firstGroupIn(root.current)),
+    [root]
+  );
+  // Only what was found in this tab: one found in the tab before is not it.
+  return React.useMemo(
+    () => ({ shown: found.tab === tab ? found.group : undefined, now }),
+    [found, tab, now]
+  );
+}
+
+/**
+ * The first group drawn in `element`: its fold's id where it names one apart
+ * from its group (a named group of colors), else its group.
+ */
+function firstGroupIn(element: HTMLElement): string | undefined {
+  const group = element.querySelector<HTMLElement>("[data-group]");
+  return group?.dataset.fold ?? group?.dataset.group;
 }
 
 /**
