@@ -52,7 +52,7 @@ import {
   DISCLOSURE_TITLE_CLASS,
   toOneParagraph,
 } from "@nextlyhq/blocks-engine";
-import { Children, type ReactElement } from "react";
+import type { ReactElement } from "react";
 
 // This package's own render args, not the engine's. The engine leaves
 // `renderSlot`'s return renderer-agnostic; `context.ts` narrows it to
@@ -230,6 +230,15 @@ function startsOpen(
   return group?.name === undefined && props.open === true;
 }
 
+/**
+ * Whether a section holds any block, read from the stored node as an Entry
+ * content reads its own: an emptied one draws its title alone.
+ */
+function holdsBlocks(node: BlockRenderArgs<AccordionItemProps>["node"]): boolean {
+  const children = node.slots?.children;
+  return Array.isArray(children) && children.length > 0;
+}
+
 /** A section: its title always visible, its children revealed when open. */
 function renderAccordionItem({
   props,
@@ -247,7 +256,6 @@ function renderAccordionItem({
   const title = typeof props.title === "string" ? props.title : "";
   const Title = titleTag(ctx.accordionTitles);
   const group = ctx.accordionGroup;
-  const blocks = renderSlot("children");
   return (
     <details
       className={`${className} ${partClass("disclosure")}`}
@@ -267,9 +275,9 @@ function renderAccordionItem({
       {/* The blocks, in a body that lays them out as the item is arranged.
           None while it holds no block to draw, so an empty question is its
           title alone, with no space under it, as it always was. */}
-      {Children.toArray(blocks).length === 0 ? null : (
-        <div className={partClass("body")}>{blocks}</div>
-      )}
+      {holdsBlocks(node) ? (
+        <div className={partClass("body")}>{renderSlot("children")}</div>
+      ) : null}
     </details>
   );
 }

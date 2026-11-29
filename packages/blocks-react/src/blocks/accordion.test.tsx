@@ -31,10 +31,20 @@ import {
 import { coreBlocks } from "./index";
 
 /** Render args with only what these blocks read, so a test states its inputs. */
-function args(props: Record<string, unknown>, slot = "BODY") {
+function args(
+  props: Record<string, unknown>,
+  slot = "BODY",
+  stored: unknown[] = [{ id: "c1", type: "core/text", version: 1, props: {} }]
+) {
   return {
     props,
-    node: { id: "n1", type: ACCORDION_ITEM_BLOCK, version: 1, props },
+    node: {
+      id: "n1",
+      type: ACCORDION_ITEM_BLOCK,
+      version: 1,
+      props,
+      slots: { children: stored },
+    },
     className: "cls",
     // Outside any accordion's render, as a section drawn alone is.
     ctx: {},
@@ -110,7 +120,9 @@ describe("the accordion pair", () => {
   });
 
   it("draws no body while the question holds no block, so it is its title alone", () => {
-    const out = accordionItem.render?.(args({ title: "T", open: false }, []));
+    const out = accordionItem.render?.(
+      args({ title: "T", open: false }, "BODY", [])
+    );
     const el = out as { props: { children: unknown[] } };
     const drawn = el.props.children.filter(
       child => child !== null && child !== undefined && child !== false
