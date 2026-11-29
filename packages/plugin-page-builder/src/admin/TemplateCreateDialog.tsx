@@ -61,17 +61,17 @@ import {
   type TemplateStart,
 } from "../templates/template-actions-contract";
 
+import { addressWithReturn } from "./editor/edit-component";
+import {
+  rememberEntry,
+  templatePreviewStore,
+} from "./editor/template-preview-memory";
 import {
   builderHref,
   reasonOf,
   runTemplateAction,
   TEMPLATE_CREATE_WORDS as WORDS,
 } from "./entry-designs-client";
-import { addressWithReturn } from "./editor/edit-component";
-import {
-  rememberEntry,
-  templatePreviewStore,
-} from "./editor/template-preview-memory";
 import { routingAnswerOf, type RoutingAnswer } from "./TemplateAddressField";
 
 /** What the dialog needs to know of the collection it makes a template for. */
@@ -121,7 +121,7 @@ export function addressModeOf(
  * empty segment and no slash or hyphen at either end. `""` for nothing
  * typed, null where nothing usable is left. The server still judges it.
  */
-export function addressOfTyped(typed: string): string | null | "" {
+export function addressOfTyped(typed: string): string | null {
   const raw = typed.trim();
   if (raw === "") return "";
   const path = raw
