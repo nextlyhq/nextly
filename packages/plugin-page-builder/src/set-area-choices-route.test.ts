@@ -98,8 +98,11 @@ describe("a set's area choices", () => {
     expect(api.find).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { title: { contains: "Zeta" } },
+        // As the caller, as the list it extends is read: a search finds
+        // nothing the caller could not already list.
         status: "published",
         overrideAccess: false,
+        user: { id: "ada" },
       })
     );
     // Without one, the list reads from the first, unfiltered.
