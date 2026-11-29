@@ -755,6 +755,28 @@ describe("Inside its parent: Width", () => {
 });
 
 describe("Inside its parent: Height in a Grid with lines running down", () => {
+  it("replaces a self-alignment no choice writes, where Align isn't offered", () => {
+    const vertical = { writingMode: "vertical-rl", rtl: false };
+    const fitted = new Block({ justifySelf: "baseline" });
+    fitted.flow = vertical;
+    fitted.apply(
+      planChildHeight(fitted.tiers(), "base", "fit", undefined, "grid")
+    );
+    expect(readChildHeight(fitted.tiers(), "base", "grid")).toEqual({
+      choice: "fit",
+    });
+    const fixed = new Block({ justifySelf: "baseline" });
+    fixed.flow = vertical;
+    fixed.apply(
+      planChildHeight(fixed.tiers(), "base", "fixed", "80px", "grid")
+    );
+    expect(readChildHeight(fixed.tiers(), "base", "grid")).toEqual({
+      choice: "fixed",
+      size: "80px",
+    });
+    expect(fixed.own.base).toEqual({ height: "80px" });
+  });
+
   it("reads the Fit it writes back as Fit", () => {
     const block = new Block();
     block.flow = { writingMode: "vertical-rl", rtl: false };
@@ -1283,6 +1305,18 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
       alignSelf: "flex-end",
       marginInlineEnd: "0",
     });
+  });
+
+  it("keeps a smaller device's place when a wider device clears an auto margin it relied on", () => {
+    // Desktop Left gives the end side auto; Mobile adds its own start auto,
+    // so it reads Center with the inherited end.
+    const block = placed("flow", "fit", "left");
+    block.own.sm = { marginInlineStart: "auto" };
+    expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("center");
+    // Desktop Right clears the end side; Mobile keeps its Center.
+    block.apply(planChildPlace(block.tiers(), "base", "flow", "right"));
+    expect(readChildPlace(block.tiers(), "base", "flow")).toBe("right");
+    expect(readChildPlace(block.tiers(), "sm", "flow")).toBe("center");
   });
 
   it("offers Align only where the parent places the block across the screen", () => {

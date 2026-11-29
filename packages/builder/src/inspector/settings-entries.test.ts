@@ -151,7 +151,15 @@ describe("Inside its parent's Align, found where it is drawn", () => {
     for (const parent of ["flow", "column", "grid"] as const) {
       const width = await widthUnder(parent);
       expect(width?.options).toEqual(
-        expect.arrayContaining(["Fit", "Align", "Left", "Center", "Right"])
+        expect.arrayContaining([
+          "Fill",
+          "Fit",
+          "Fixed",
+          "Align",
+          "Left",
+          "Center",
+          "Right",
+        ])
       );
     }
     // Found by the CSS each place writes too: a Stack's flow places by margins.

@@ -119,7 +119,8 @@ const SIZE_OF: Readonly<
  */
 function roleWrites(
   role: AxisRole,
-  axis: ChildAxis
+  axis: ChildAxis,
+  placed = true
 ): Readonly<Record<ChildFit, ChoiceWrites>> {
   const { size, min } = SIZE_OF[axis];
   switch (role) {
@@ -163,13 +164,21 @@ function roleWrites(
         fit: { [size]: "fit-content" },
         fixed: { [size]: SIZE },
       };
-    // Stretched itself, so the Grid's own Align can't keep it to its content.
+    // Stretched itself, so the Grid's own Align can't keep it to its
+    // content. Where Align isn't offered (a Height in lines running down),
+    // the self-alignment is the choice's own, kept to the start.
     case "inline":
-      return {
-        fill: { justifySelf: "stretch", [size]: null },
-        fit: { [size]: "fit-content" },
-        fixed: { [size]: SIZE },
-      };
+      return placed
+        ? {
+            fill: { justifySelf: "stretch", [size]: null },
+            fit: { [size]: "fit-content" },
+            fixed: { [size]: SIZE },
+          }
+        : {
+            fill: { justifySelf: "stretch", [size]: null },
+            fit: { justifySelf: "start", [size]: null },
+            fixed: { [size]: SIZE, justifySelf: null },
+          };
     case "block":
       return {
         fill: { alignSelf: "stretch", [size]: null },
@@ -249,7 +258,9 @@ export function planChildSize(
   const writes =
     role === "flow" && choice === "fill" && contentSized(tiers, editing)
       ? { [SIZE_OF[axis].size]: "100%" }
-      : roleWrites(role, axis)[choice];
+      : roleWrites(role, axis, axis === "width" && placeable(role, tiers.flow))[
+          choice
+        ];
   if (
     axis !== "width" ||
     !placedHere(tiers, editing, role) ||
@@ -561,10 +572,10 @@ function ownPlace(own: LayoutValues): boolean {
 /**
  * What keeps a smaller device's own place in a Stack's flow when a wider
  * one's changes. An auto margin set at the wider device reaches every
- * smaller one; where one holds its own place (an auto margin on the other
- * side, or a self-alignment where it lays out as a flex column or a Grid,
- * which an auto margin outranks), it would move the block there. That
- * device keeps the side it had.
+ * smaller one, and a cleared one stops reaching it; where one holds its
+ * own place (an auto margin, or a self-alignment where it lays out as a
+ * flex column or a Grid, which an auto margin outranks), either would move
+ * the block there. That device keeps each side as it had it.
  */
 function smallerPlacesKept(
   tiers: LayoutTiers,
@@ -577,8 +588,10 @@ function smallerPlacesKept(
     if (!ownPlace(own)) continue;
     const before = tiers.inForce(device);
     for (const side of INLINE_MARGINS) {
-      if (writes[side] !== "auto" || own[side] !== undefined) continue;
-      if (before[side] === "auto") continue;
+      // A side the wider device changes and this one doesn't store: it
+      // keeps what it had, an auto it relied on as well as a margin.
+      if (!(side in writes) || own[side] !== undefined) continue;
+      if (writes[side] === before[side]) continue;
       kept.push({ device, property: side, value: before[side] ?? RESET[side] });
     }
   }
