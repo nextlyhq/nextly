@@ -32,6 +32,16 @@
  * icon's position while an icon is drawn. A property holding a value always
  * shows, whatever its tier: a set value is never hidden.
  *
+ * **One standard set per block family.** On top of the tiers, a block's family
+ * keeps out of view the rows that make no sense on it ({@link FAMILY_FOLDS}):
+ * a line's corner radius and outline, empty space's padding, and on a block
+ * that holds no other blocks, its background image behind "+ Image". The
+ * family comes from what the block supports (and, for a line, from what it
+ * draws), never from its name, so a plugin block gets the same rules from its
+ * own `supports`. Nothing is removed: a row kept out of view is still added
+ * from "Add CSS property" or revealed in its section, and one holding a value
+ * is drawn in its section.
+ *
  * @module inspector-sections
  */
 
@@ -155,8 +165,8 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // element, so a box never shows them. A child's share of a Row or a Grid
     // is in "Inside its parent".
     properties: [
-      ["objectFit", "common"],
-      ["objectPosition", "common"],
+      ["objectFit", "common-on-media"],
+      ["objectPosition", "common-on-media"],
       ["width", "common"],
       ["height", "common"],
       ["minWidth", "common"],
@@ -356,4 +366,87 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
     case "content":
       return false;
   }
+}
+
+/**
+ * The kind of block a block is, for which rows it shows up front, read from
+ * what it supports:
+ *
+ * - `container`: lays other blocks out (it supports Layout).
+ * - `space`: empty space, supporting only Spacing and Size.
+ * - `line`: a line, supporting Border but neither Text nor Background, and
+ *   known to draw no picture. An embed supports the same groups and draws
+ *   one, which is what tells the two apart.
+ * - `content`: every other block: text, pictures, buttons, icons.
+ */
+export type BlockFamily = "container" | "content" | "line" | "space";
+
+/** The groups an empty space supports, and nothing else. */
+const SPACE_GROUPS: ReadonlySet<StyleGroup> = new Set([
+  "spacing",
+  "dimensions",
+]);
+
+/** The groups that give a block something of its own to draw. */
+const DRAWN_GROUPS: readonly StyleGroup[] = [
+  "typography",
+  "color",
+  "background",
+];
+
+/**
+ * A block's family, from the engine groups its `supports` offers and whether
+ * it draws a picture (`undefined` until the canvas has said). `undefined`
+ * where it can't be told: a block offering no group, or a line-shaped one
+ * whose picture isn't known yet, which shows every row as before.
+ */
+export function blockFamilyOf(
+  groups: ReadonlySet<StyleGroup>,
+  replaced: boolean | undefined
+): BlockFamily | undefined {
+  if (groups.size === 0) return undefined;
+  if (groups.has("layout")) return "container";
+  if (groups.has("spacing") && [...groups].every(g => SPACE_GROUPS.has(g))) {
+    return "space";
+  }
+  const draws = DRAWN_GROUPS.some(group => groups.has(group));
+  if (groups.has("border") && !draws) {
+    if (replaced === undefined) return undefined;
+    return replaced ? "content" : "line";
+  }
+  return "content";
+}
+
+/**
+ * How a row a family keeps out of view is reached: `add`, from "Add CSS
+ * property" and "Find a setting", like a row of the `more` tier; `reveal`, by
+ * its own section's button ("+ Image"), where it then shows in place.
+ */
+export type FamilyFold = "add" | "reveal";
+
+/**
+ * The rows each family keeps out of view until they hold a value. Everything
+ * else follows the tiers above, the same for every family.
+ */
+export const FAMILY_FOLDS: Readonly<
+  Record<BlockFamily, Readonly<Record<string, FamilyFold>>>
+> = {
+  // A container's background image is often its look: shown up front.
+  container: {},
+  // A button's or a heading's background is a color or a gradient; an image
+  // is there behind "+ Image".
+  content: { background: "reveal" },
+  // A line has no box to round, and no focus to ring.
+  line: { borderRadius: "add", outline: "add" },
+  // Padding inside empty space only makes more of it: its margin is the
+  // space around it.
+  space: { padding: "add" },
+};
+
+/** Whether a block's family keeps a row out of view, and how it's reached. */
+export function familyFold(
+  family: BlockFamily | undefined,
+  property: string
+): FamilyFold | undefined {
+  return family === undefined ? undefined : FAMILY_FOLDS[family][property];
 }

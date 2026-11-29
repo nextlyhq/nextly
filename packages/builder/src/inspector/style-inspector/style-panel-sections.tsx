@@ -31,6 +31,7 @@ import {
 } from "../settings-filter";
 
 import { CssPropertiesSection, useAddedProperties } from "./add-css-property";
+import { BackgroundImageReveal } from "./background-image-control";
 import { SHORTCUT_IDS } from "./block-shortcuts-field";
 import { ContentWidthFields } from "./content-width-fields";
 import {
@@ -103,6 +104,7 @@ export function StyleSections({
   // No reading is no Arrange (Columns draws its own layout), so nothing of
   // Layout is Arrange's to keep.
   const arranges = reading !== undefined && reading.arrange.mode !== "custom";
+  const added = useAddedProperties(surroundings.nodeId);
   const arranged = arrangeCssProperties(sections, {
     blockType:
       target.kind === "block"
@@ -110,6 +112,7 @@ export function StyleSections({
             ?.type
         : undefined,
     arranges,
+    added: added.added,
   });
   // What the panel's filter keeps in Style: what these controls draw.
   useReportStyle(
@@ -118,9 +121,9 @@ export function StyleSections({
     report.shared,
     report.styles,
     report.parent,
-    arranges
+    arranges,
+    added.added
   );
-  const added = useAddedProperties(surroundings.nodeId);
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
   const css = sections.length === 0 ? undefined : arranged.extras;
@@ -332,6 +335,9 @@ function SectionBody({
     breakpoints,
   };
   const { shown, arrange } = useSectionRows(section, surroundings);
+  // The rows its own button brought into view ("+ Image"), for this block
+  // while it stays selected: the body is keyed by node.
+  const [revealed, setRevealed] = React.useState<ReadonlySet<string>>(NONE);
   return (
     <SectionFields
       sectionKey={section.key}
@@ -339,7 +345,29 @@ function SectionBody({
       readOnly={readOnly}
       surroundings={surroundings}
       arrange={arrange}
+      revealed={revealed}
+      onReveal={property =>
+        setRevealed(current => new Set([...current, property]))
+      }
     />
+  );
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * Whether a row waits behind its section's own button: the block's kind
+ * keeps it out of view, it holds nothing here, and the author hasn't
+ * brought it in.
+ */
+function waitsBehindButton(
+  property: InspectedStyleProperty,
+  revealed: ReadonlySet<string>
+): boolean {
+  return (
+    property.folded === "reveal" &&
+    !property.set &&
+    !revealed.has(property.property)
   );
 }
 
@@ -502,6 +530,8 @@ function SectionFields({
   readOnly,
   surroundings,
   arrange,
+  revealed,
+  onReveal,
 }: {
   sectionKey: InspectorSectionKey;
   shown: readonly InspectedStyleProperty[];
@@ -509,14 +539,30 @@ function SectionFields({
   surroundings: StyleFieldSurroundings;
   /** A container's Arrange, with the space fields it draws. */
   arrange?: ArrangedSection["arrange"];
+  /** The rows its own button brought into view. */
+  revealed?: ReadonlySet<string>;
+  /** Bring a row waiting behind its section's button into view. */
+  onReveal?: (property: string) => void;
 }): React.JSX.Element {
   const target = React.useContext(StyleTargetContext);
+  const fields = React.useRef<HTMLFieldSetElement>(null);
+  const [focusRow, setFocusRow] = React.useState<string | undefined>();
+  // Focus goes to the row the button brought in, which took its place.
+  React.useEffect(() => {
+    if (focusRow === undefined) return;
+    setFocusRow(undefined);
+    fields.current
+      ?.querySelector<HTMLElement>(
+        `[data-property="${focusRow}"] :is(button, input, [role="combobox"]):not([disabled])`
+      )
+      ?.focus();
+  }, [focusRow]);
   const rings =
     sectionKey === "spacing"
       ? spacingRings(shown, surroundings.orientation)
       : undefined;
   return (
-    <fieldset className="nx-inspector__fields" disabled={readOnly}>
+    <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
       <SectionHeld.Provider value={readOnly}>
         <SectionLead
           sectionKey={sectionKey}
@@ -547,26 +593,59 @@ function SectionFields({
                 : [property.property]
             }
           >
-            {property.property === "minHeight" ? (
-              <BlockPresetsOver surroundings={surroundings} />
-            ) : null}
-            {property.property === "height" ? (
-              <SpacerHeightPresets
-                surroundings={surroundings}
-                control={property.controls[0]}
-                stored={property.value}
+            {waitsBehindButton(property, revealed ?? NONE) ? (
+              <BackgroundImageReveal
+                onReveal={() => {
+                  onReveal?.(property.property);
+                  setFocusRow(property.property);
+                }}
               />
-            ) : null}
-            <StylePropertyFields
-              property={withOverlayOffered(property, surroundings, target)}
-              namesSection={property.property === sectionKey}
-              {...surroundings}
-            />
+            ) : (
+              <ShownRow
+                property={property}
+                sectionKey={sectionKey}
+                surroundings={surroundings}
+                target={target}
+              />
+            )}
           </SettingSlot>
         ))}
         <NothingSetNote shown={shown.length} arrange={arrange} />
       </SectionHeld.Provider>
     </fieldset>
+  );
+}
+
+/** One shown row: the presets a block draws over it, then its fields. */
+function ShownRow({
+  property,
+  sectionKey,
+  surroundings,
+  target,
+}: {
+  property: InspectedStyleProperty;
+  sectionKey: InspectorSectionKey;
+  surroundings: StyleFieldSurroundings;
+  target: StyleTarget;
+}): React.JSX.Element {
+  return (
+    <>
+      {property.property === "minHeight" ? (
+        <BlockPresetsOver surroundings={surroundings} />
+      ) : null}
+      {property.property === "height" ? (
+        <SpacerHeightPresets
+          surroundings={surroundings}
+          control={property.controls[0]}
+          stored={property.value}
+        />
+      ) : null}
+      <StylePropertyFields
+        property={withOverlayOffered(property, surroundings, target)}
+        namesSection={property.property === sectionKey}
+        {...surroundings}
+      />
+    </>
   );
 }
 

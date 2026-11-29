@@ -71,9 +71,12 @@ import { styleProvenance } from "../../styles/style-provenance";
 import { readStyleValue } from "../../styles/style-values";
 import { fieldLabel, selectedNode } from "../inspector";
 import {
+  blockFamilyOf,
+  familyFold,
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
 } from "../inspector-sections";
@@ -195,6 +198,13 @@ export interface InspectedStyleProperty {
    * and it applies, or it holds a value here.
    */
   readonly common: boolean;
+  /**
+   * How the block's family keeps it out of view until it holds a value
+   * (`inspector-sections`, `FAMILY_FOLDS`): added from "Add CSS property",
+   * or revealed by its section's own button. Absent where the family shows
+   * it up front.
+   */
+  readonly folded?: FamilyFold;
 }
 
 /** One section of the Style tab, and the properties this block has in it. */
@@ -271,13 +281,11 @@ export function inspectStyle(
   // block that supports nothing: the retaining pass below still finds every
   // stored property, so the panel offers exactly the properties that ARE on the
   // page and offers each of them clear-only.
-  const offered = new Set(
+  const supported =
     definition === undefined
       ? []
-      : stylePropertiesForSupports(definition.supports).map(
-          entry => entry.property
-        )
-  );
+      : stylePropertiesForSupports(definition.supports);
+  const offered = new Set(supported.map(entry => entry.property));
   // Plus anything this node ALREADY stores here, whether the block still
   // supports it or not. Measured: neither `validation.ts` nor `compile-page.ts`
   // consults `supports`, so a value written before a block update removed the
@@ -313,6 +321,12 @@ export function inspectStyle(
     ),
     state,
   };
+  // What kind of block it is, from what it supports and what it draws: which
+  // rows make no sense on it, and so stay out of view until they hold one.
+  const family = blockFamilyOf(
+    new Set(supported.map(entry => entry.group)),
+    context.replaced
+  );
   const inspected = [...allowed].flatMap(property => {
     const entry = getStyleProperty(property);
     const placement = placementOf(property, entry?.group ?? "effects");
@@ -334,7 +348,11 @@ export function inspectStyle(
       return [];
     }
     const has = applies(property, context);
-    const shows = tierShows(placement.tier, tiers);
+    const folded = familyFold(family, property);
+    // One the family adds from "Add CSS property" is out of view until it
+    // holds a value here, then drawn in its section like any other.
+    const shows =
+      tierShows(placement.tier, tiers) && (folded !== "add" || row.set);
     const fields = fieldAnswers(property, context);
     return [
       {
@@ -345,6 +363,7 @@ export function inspectStyle(
           tierShows: shows,
           ...(fields === undefined ? {} : { fieldApplies: fields }),
           common: row.set || (has && shows),
+          ...(folded === undefined ? {} : { folded }),
         },
       },
     ];

@@ -977,7 +977,9 @@ function blockEntries(
       parent,
       at.flow,
       // Whether Arrange owns the space rows, as the open Style tab reads it.
-      at.reported?.arranges
+      at.reported?.arranges,
+      // What the author added there, which keeps those rows where added.
+      at.reported?.added
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.

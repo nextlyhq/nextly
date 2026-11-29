@@ -214,6 +214,13 @@ export interface PlainControls {
    * block's Layout is Arrange's at all.
    */
   readonly arranges?: boolean | undefined;
+  /**
+   * What the author added from "Add CSS property" on this block while it is
+   * selected. A row the block's family keeps out of view stays where the
+   * author added it once they give it a value, so it doesn't jump into its
+   * section mid-edit; next time the block is selected, it is in its section.
+   */
+  readonly added?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -257,8 +264,11 @@ export function arrangeCssProperties(
     const drawnHere = drawnByPlainControls(section, plain);
     for (const property of section.properties) {
       const { home, fields } = splitFields(property);
-      if (home.tierShows || drawnHere.has(home.property)) kept.push(home);
-      else extras.push(cssRow(home.property, home, [], section));
+      const addedHere =
+        home.folded === "add" && plain.added?.has(home.property) === true;
+      if ((home.tierShows && !addedHere) || drawnHere.has(home.property)) {
+        kept.push(home);
+      } else extras.push(cssRow(home.property, home, [], section));
       for (const { field, row } of fields) {
         extras.push(cssRow(`${row.property}.${field}`, row, [field], section));
       }
