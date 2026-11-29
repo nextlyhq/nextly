@@ -52,7 +52,13 @@ describe("a Design row's name and value", () => {
     expect(chip).not.toMatch(/text-overflow:\s*ellipsis/);
     expect(chip).not.toMatch(/max-width:\s*6rem/);
     expect(chip).toMatch(/overflow-wrap:\s*anywhere/);
-    expect(bodyOf(".nx-vars__hex")).not.toMatch(/text-overflow/);
+    // A colour shown as its expression where no hex says it
+    // (color-mix(...)) wraps within the row too.
+    const hex = bodyOf(".nx-vars__hex");
+    expect(hex).not.toMatch(/text-overflow/);
+    expect(hex).not.toMatch(/white-space:\s*nowrap/);
+    expect(hex).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(hex).toMatch(/max-width:\s*100%/);
   });
 });
 

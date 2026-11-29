@@ -278,13 +278,15 @@
   flex: 1 1 6rem;
 }
 
-/* A colour's value: its hex, quiet beside the name. */
+/* A colour's value: its hex, quiet beside the name, or the expression a
+   hex cannot say (color-mix(…)), which wraps within the row. */
 .nx-vars__hex {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
   line-height: 16px;
   color: var(--nx-muted-foreground);
-  white-space: nowrap;
 }
 
 .nx-vars__row:hover,
