@@ -386,7 +386,33 @@ const LEAST_HEIGHT_GIVES_WAY_TO = ["height", "aspectRatio"] as const;
  */
 function setsOwnSize(styles: unknown, properties: readonly string[]): boolean {
   const resting = asRecord(asRecord(asRecord(styles).base).base);
-  return properties.some(property => resting[property] !== undefined);
+  return properties.some(property => givesASize(resting[property]));
+}
+
+/**
+ * Keywords that size a box by what it holds, or put back what the cascade
+ * would give: on an empty box they come to nothing, so they take no floor's
+ * place.
+ */
+const NO_SIZE_OF_ITS_OWN = new Set([
+  "",
+  "auto",
+  "none",
+  "fit-content",
+  "min-content",
+  "max-content",
+  "initial",
+  "unset",
+  "inherit",
+  "revert",
+  "revert-layer",
+]);
+
+/** Whether a stored size is one the box keeps when it holds nothing. */
+function givesASize(stored: unknown): boolean {
+  if (stored === undefined || stored === null) return false;
+  if (typeof stored !== "string") return true;
+  return !NO_SIZE_OF_ITS_OWN.has(stored.trim().toLowerCase());
 }
 
 /** A value that is a plain object, or an empty one. */

@@ -323,11 +323,19 @@ describe("the empty box in a row", () => {
     // on its line would have no height at all. And a size set only on one
     // device leaves every other width with none, where the floor still has
     // to hold the box open.
-    for (const styles of [
+    const cases: NonNullable<BlockNode["styles"]>[] = [
       { base: { base: { maxWidth: "40px", maxHeight: "40px" } } },
       { base: { mobile: { width: "40px", height: "1rem" } } },
       { hover: { base: { width: "40px", height: "1rem" } } },
-    ]) {
+      // A keyword that sizes the box by what it holds is no size for an
+      // empty one: `auto`, and the content sizes, come to nothing here.
+      {
+        base: { base: { width: "auto", height: "auto", aspectRatio: "auto" } },
+      },
+      { base: { base: { width: "fit-content", height: "min-content" } } },
+      { base: { base: { width: "initial", height: "unset" } } },
+    ];
+    for (const styles of cases) {
       const html = await draw(
         page(boxOf(HEADER_ROW, imageNode(PLACED, { styles }))),
         "canvas"

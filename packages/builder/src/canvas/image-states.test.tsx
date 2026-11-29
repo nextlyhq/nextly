@@ -452,6 +452,36 @@ describe("an Image on a box a line of text tall", () => {
     }
   });
 
+  it("turns its panel the other way when the canvas scrolls it near an edge", () => {
+    // The plate is placed in the canvas's coordinates, which a scroll does
+    // not change, so the scroll itself has to bring the measure round again.
+    const { editor } = editorOver(page(imageNode("img")));
+    render(
+      <div style={{ overflowY: "auto" }} data-testid="scroller">
+        <div
+          className={`${CANVAS_ROOT_CLASS} nx-canvas-layer`}
+          data-test-rect="0,0,400,1000"
+        >
+          <div dangerouslySetInnerHTML={{ __html: SMALL_EMPTY }} />
+          <ImageStates editor={editor} services={{ MediaPicker: FakePicker }} />
+        </div>
+      </div>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    const plate = screen.getByRole("group", { name: "Image" });
+    const aside = plate.querySelector(".nx-image-state__aside");
+    expect(aside).not.toBeNull();
+    expect(plate.hasAttribute("data-aside-up")).toBe(false);
+
+    // Scrolled to the bottom of what the canvas shows: no room beneath.
+    plate.setAttribute("data-test-rect", "0,950,200,24");
+    aside?.setAttribute("data-test-rect", "0,980,200,60");
+    act(() => {
+      screen.getByTestId("scroller").dispatchEvent(new Event("scroll"));
+    });
+    expect(plate.hasAttribute("data-aside-up")).toBe(true);
+  });
+
   it("keeps its words on a box with room for them", () => {
     mount(page(imageNode("img")), EMPTY_BOX);
     const upload = screen.getByRole("button", { name: "Upload" });

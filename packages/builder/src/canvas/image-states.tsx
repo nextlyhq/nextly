@@ -79,7 +79,7 @@ import { CANVAS_ROOT_CLASS } from "../shell-state";
 import { nodeAddressOf, nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
-import { watchCanvasFor } from "./canvas-geometry-watch";
+import { watchCanvasFor, watchScreenBand } from "./canvas-geometry-watch";
 import { isElement } from "./dom-kind";
 import {
   chosenPictures,
@@ -787,6 +787,35 @@ function screenBox(element: Element): {
   return { left: x, top: y, width, height };
 }
 
+/**
+ * Which way a small plate's aside opens, kept current. Measured again when
+ * the box moves or resizes, or what it shows changes (an aside opening or
+ * closing), which are `changes`; and when the canvas scrolls under it or the
+ * window or a panel resizes (`watchScreenBand`), which move the plate on
+ * screen while its canvas coordinates stay as they were.
+ */
+function useAsideFit(
+  element: React.RefObject<HTMLDivElement | null>,
+  small: boolean,
+  changes: readonly unknown[]
+): { up: boolean; end: boolean } {
+  const [fit, setFit] = React.useState({ up: false, end: false });
+  const refit = React.useCallback(() => {
+    if (!small || element.current === null) return;
+    const next = asideFit(element.current);
+    setFit(now => (now.up === next.up && now.end === next.end ? now : next));
+  }, [element, small]);
+  React.useLayoutEffect(refit, [refit, ...changes]);
+  React.useEffect(() => {
+    const plate = element.current;
+    if (!small || plate === null) return;
+    const space = overlaySpaceOf(plate, CANVAS_ROOT_CLASS);
+    if (space === null) return;
+    return watchScreenBand(space.root, space.frame, refit);
+  }, [element, small, refit]);
+  return fit;
+}
+
 /** One Image's plate: its box, in the editor's colours, and what it offers. */
 function ImagePlate(props: ImagePlateProps): React.JSX.Element {
   const { plate, activity, held, writable, dragging, canUpload, onSelect } =
@@ -798,14 +827,7 @@ function ImagePlate(props: ImagePlateProps): React.JSX.Element {
   // gallery keeps its words: its choices wrap as they always have.
   const small = plate.reason !== "gallery" && plateSize(plate.rect) === "small";
   const element = React.useRef<HTMLDivElement | null>(null);
-  const [fit, setFit] = React.useState({ up: false, end: false });
-  // Measured again whenever the box moves or resizes, or what it shows
-  // changes, which is when an aside opens or closes.
-  React.useLayoutEffect(() => {
-    if (!small || element.current === null) return;
-    const next = asideFit(element.current);
-    setFit(now => (now.up === next.up && now.end === next.end ? now : next));
-  }, [small, x, y, width, height, activity]);
+  const fit = useAsideFit(element, small, [x, y, width, height, activity]);
   return (
     <div
       ref={element}
