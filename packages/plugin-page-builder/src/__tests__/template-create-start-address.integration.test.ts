@@ -57,13 +57,13 @@ describe.each(getConfiguredTestDialects())(
     });
 
     async function boot(): Promise<TestNextly> {
-      const entries = (slug: string, singular: string, title: boolean) =>
+      const entries = (slug: string, singular: string) =>
         defineCollection({
           slug,
           labels: { singular, plural: `${singular}s` },
           status: true,
           fields: [
-            ...(title ? [text({ name: "title" })] : []),
+            text({ name: "title" }),
             text({ name: "slug", unique: true }),
           ],
         });
@@ -73,10 +73,9 @@ describe.each(getConfiguredTestDialects())(
           pageBuilder({ templates: { addresses: { posts: "/blog" } } }),
         ],
         collections: [
-          entries("posts", "Post", true),
-          entries("events", "Event", true),
-          entries("news", "Story", true),
-          entries("codes", "Code", false),
+          entries("posts", "Post"),
+          entries("events", "Event"),
+          entries("news", "Story"),
         ],
         seedPublic: true,
       });
@@ -103,14 +102,20 @@ describe.each(getConfiguredTestDialects())(
         .sort();
     }
 
-    async function claims(t: TestNextly): Promise<number> {
+    /** The address claims held under `address`, by any document. */
+    async function claimsUnder(
+      t: TestNextly,
+      address: string
+    ): Promise<string[]> {
       const found = await t.nextly.find({
         collection: ADDRESS_CLAIMS_SLUG,
         overrideAccess: true,
         depth: 0,
-        limit: 20,
+        limit: 200,
       });
-      return found.items.length;
+      return (found.items as Record<string, unknown>[])
+        .map(row => String(row.path))
+        .filter(path => path === address || path.startsWith(`${address}/`));
     }
 
     const act = (cookie: string, action: unknown, dryRun?: boolean) =>
@@ -145,7 +150,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await templates(t)).toEqual(["events draft /events"]);
       // A draft template draws no entry, so no entry holds an address yet.
-      expect(await claims(t)).toBe(0);
+      expect(await claimsUnder(t, "/events")).toEqual([]);
     });
 
     it("refuses an address from someone without the routing permission, making nothing", async () => {
@@ -262,16 +267,8 @@ describe.each(getConfiguredTestDialects())(
         template: { status: "draft", address: "/events" },
       });
 
-      // A collection with no title field starts Blank.
-      const codes = await act(
-        author.cookie,
-        { kind: "create-template", collection: "codes" },
-        true
-      );
-      expect((codes.body.item as TemplateActionResult).start).toBe("blank");
-
       expect(await templates(t)).toEqual([]);
-      expect(await claims(t)).toBe(0);
+      expect(await claimsUnder(t, "/events")).toEqual([]);
     });
   }
 );

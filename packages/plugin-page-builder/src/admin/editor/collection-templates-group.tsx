@@ -61,8 +61,6 @@ import { useRefreshOnReturn } from "../refresh-on-return";
 import { TemplateCreateDialog } from "../TemplateCreateDialog";
 import { TemplateIntro } from "../TemplateIntro";
 
-import { addressWithoutSection } from "./builder-address";
-
 /** The group's key in the panel's fold memory. */
 const TEMPLATES_GROUP = "collection-templates";
 
@@ -202,9 +200,6 @@ function GroupRows({
           templatesCollection: meta.templatesCollection,
           // From the panel, the builder previews the most recent entry.
           previewEntry: null,
-          returnTo: addressWithoutSection(
-            `${window.location.pathname}${window.location.search}`
-          ),
         }}
       />
     );

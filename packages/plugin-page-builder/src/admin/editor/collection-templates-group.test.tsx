@@ -235,15 +235,17 @@ describe("the Collection templates group", () => {
     });
     expect(actions.run).not.toHaveBeenCalled();
     await userEvent.click(await createButton(dialog));
+    // Another collection, with no address in code: offered filled with its
+    // own name to someone who may manage template routing, and sent.
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "products",
       start: "article",
+      address: "/products",
     });
-    // Back returns to the page the panel was open on.
     await vi.waitFor(() =>
       expect(navigated).toEqual([
-        `/admin/collections/templates/new-products/builder?return=${encodeURIComponent("/")}`,
+        "/admin/collections/templates/new-products/builder",
       ])
     );
   });
@@ -357,7 +359,7 @@ describe("the Collection templates group", () => {
     });
     await vi.waitFor(() =>
       expect(navigated).toEqual([
-        `/admin/collections/templates/new-posts/builder?return=${encodeURIComponent("/")}`,
+        "/admin/collections/templates/new-posts/builder",
       ])
     );
     // Where the builder did not open, the dialog offers the template it

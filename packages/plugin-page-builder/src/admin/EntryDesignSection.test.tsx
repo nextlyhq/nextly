@@ -468,9 +468,7 @@ describe("the entry's Design section", () => {
     await waitFor(() => expect(create.hasAttribute("disabled")).toBe(false));
     fireEvent.click(create);
     await waitFor(() => expect(navigated).toHaveLength(1));
-    expect(navigated[0]).toMatch(
-      /^\/admin\/collections\/templates\/t7\/builder\?return=/
-    );
+    expect(navigated).toEqual(["/admin/collections/templates/t7/builder"]);
     expect(writes).toEqual([
       {
         action: {

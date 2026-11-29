@@ -29,8 +29,7 @@ const dryRuns: {
   answer: (item: Record<string, unknown>) => void;
 }[] = [];
 /** How a dry run is answered unless a test holds it. */
-let answerDryRuns: ((action: Record<string, unknown>) => unknown) | null =
-  null;
+let answerDryRuns: ((action: Record<string, unknown>) => unknown) | null = null;
 const writes: Record<string, unknown>[] = [];
 let writeAnswer: () => Promise<unknown> = () =>
   Promise.resolve({
@@ -90,7 +89,6 @@ const POSTS: TemplateCreateFacts = {
   declaredAddress: "/blog",
   templatesCollection: "templates",
   previewEntry: "p1",
-  returnTo: "/admin/collections/posts/p1",
 };
 
 /** A Schema Builder collection: no address in code. */
@@ -101,7 +99,6 @@ const EVENTS: TemplateCreateFacts = {
   plural: "Events",
   declaredAddress: null,
   previewEntry: null,
-  returnTo: undefined,
 };
 
 /** The site accepts, and starts the template from `start`. */
@@ -182,6 +179,14 @@ describe("the address", () => {
   it("is editable for someone who may manage template routing, and sent as typed in its one spelling", async () => {
     const { dialog } = show(EVENTS);
     const input = within(dialog).getByRole("textbox", { name: "Address" });
+    // Offered filled with the collection's own name.
+    expect((input as HTMLInputElement).value).toBe("events");
+    expect(
+      within(dialog).getByText(
+        "Each event gets a page at /events/<event address>. Only people who manage template routing can change it."
+      )
+    ).toBeTruthy();
+    fireEvent.change(input, { target: { value: "" } });
     expect(
       within(dialog).getByText(
         "Leave it empty to set it later. Events won't get pages until it's set."
@@ -277,7 +282,7 @@ describe("the address", () => {
   it("keeps the newest typed address's answer when an earlier one arrives late", async () => {
     answerDryRuns = null;
     const { dialog } = show(EVENTS);
-    // The opening question, with no address yet.
+    // The opening question, with the address it is offered filled with.
     await waitFor(() => expect(dryRuns).toHaveLength(1));
     dryRuns[0]?.answer({ refusals: [], start: "article" });
     const input = within(dialog).getByRole("textbox");
@@ -325,13 +330,11 @@ describe("the start", () => {
 });
 
 describe("Create and open builder", () => {
-  it("opens the builder with a way back, previewing the entry the dialog was asked from", async () => {
+  it("opens the builder previewing the entry the dialog was asked from", async () => {
     const { dialog } = show(POSTS);
     fireEvent.click(await createEnabled(dialog));
     await waitFor(() => expect(navigated).toHaveLength(1));
-    expect(navigated[0]).toBe(
-      `/admin/collections/templates/t7/builder?return=${encodeURIComponent("/admin/collections/posts/p1")}`
-    );
+    expect(navigated[0]).toBe("/admin/collections/templates/t7/builder");
     expect(remembered.map(value => JSON.parse(value) as unknown)).toEqual([
       [["t7", "p1"]],
     ]);

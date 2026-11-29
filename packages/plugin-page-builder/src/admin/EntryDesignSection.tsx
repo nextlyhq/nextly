@@ -910,16 +910,8 @@ function TemplateOffer({
           declaredAddress: meta.address,
           templatesCollection: meta.templatesCollection,
           previewEntry: entryId,
-          returnTo: currentAddress(),
         }}
       />
     </>
   );
-}
-
-/** Where the author is in the admin, for the builder's Back. */
-function currentAddress(): string | undefined {
-  return typeof window === "undefined"
-    ? undefined
-    : `${window.location.pathname}${window.location.search}`;
 }

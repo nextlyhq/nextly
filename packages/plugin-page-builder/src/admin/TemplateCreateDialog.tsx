@@ -9,7 +9,8 @@
  *
  * - **The address** each entry gets its page under. Read-only where the
  *   collection's address is set in code; editable for someone who may
- *   manage template routing; otherwise "Ask an admin to set the address",
+ *   manage template routing, offered filled with the collection's own name;
+ *   otherwise "Ask an admin to set the address",
  *   and no address is sent. What is typed is shown in its one spelling
  *   ("My Blog" is saved as `/my-blog`), and judged by the server through a
  *   dry run of the create, a moment after typing stops, so the dialog says
@@ -61,7 +62,6 @@ import {
   type TemplateStart,
 } from "../templates/template-actions-contract";
 
-import { addressWithReturn } from "./editor/edit-component";
 import {
   rememberEntry,
   templatePreviewStore,
@@ -90,8 +90,6 @@ export interface TemplateCreateFacts {
   readonly templatesCollection: string;
   /** The entry the builder previews; null for the most recent. */
   readonly previewEntry: string | null;
-  /** The address the builder's Back returns to, if any. */
-  readonly returnTo?: string;
 }
 
 /** How the address is offered, from the facts and the routing answer. */
@@ -289,7 +287,9 @@ function CreateForm({
     })
   );
   const mode = addressModeOf(facts.declaredAddress, routing);
-  const [typed, setTyped] = useState("");
+  // Offered filled with the collection's own name, the address most
+  // collections take; emptied, the template is made with none.
+  const [typed, setTyped] = useState(facts.collection);
   const [attempt, setAttempt] = useState(0);
   const typedAddress = mode === "edit" ? addressOfTyped(typed) : "";
   // What a create would send: an address only where one may be typed.
@@ -315,11 +315,7 @@ function CreateForm({
   const [made, setMade] = useState<{ id: string; title: string } | null>(null);
 
   const open = (id: string): void => {
-    navigateTo(
-      addressWithReturn(builderHref(facts.templatesCollection, id), {
-        returnTo: facts.returnTo,
-      })
-    );
+    navigateTo(builderHref(facts.templatesCollection, id));
   };
 
   const create = (): void => {
