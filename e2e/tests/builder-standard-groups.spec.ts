@@ -116,7 +116,12 @@ async function openGroup(page: Page, label: string) {
   if ((await button.getAttribute("aria-expanded")) !== "true") {
     await button.click();
   }
-  return stylePanel(page).locator("[data-section]", { has: button });
+  // Found by its heading, read from inside the section.
+  return stylePanel(page).locator("[data-section]", {
+    has: page.locator("button[aria-expanded]", {
+      hasText: new RegExp(`^${label}`),
+    }),
+  });
 }
 
 test.describe("the standard Style groups", () => {
