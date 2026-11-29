@@ -54,6 +54,19 @@ export interface ContentAddressService {
     id: string
   ): Promise<string | null>;
   /**
+   * The paths the documents `ids` of `collection` are served at in
+   * `locale`, each as {@link pathHeldBy} answers it, in one read of the
+   * store: what a menu of many links to one collection asks. Every id asked
+   * is a key of the answer.
+   *
+   * @experimental
+   */
+  pathsHeldBy(
+    locale: string | undefined,
+    collection: string,
+    ids: readonly string[]
+  ): Promise<ReadonlyMap<string, string | null>>;
+  /**
    * Up to `limit` of the addresses collections' entries hold in `locale`,
    * as path segments, from `page` (1 first), with how many there are in all,
    * once any start-up pass over the store still running has finished. Pages'
@@ -114,6 +127,42 @@ export function contentAddressService(
   const served = async (collection: string): Promise<boolean> =>
     setup.holders.includes(collection) ||
     (await setup.storesAddress(collection));
+  const pathsHeldBy: ContentAddressService["pathsHeldBy"] = async (
+    locale,
+    collection,
+    ids
+  ) => {
+    const wanted = [...new Set(ids)];
+    const paths = new Map<string, string | null>(wanted.map(id => [id, null]));
+    if (wanted.length === 0 || !(await served(collection))) return paths;
+    const language = locale ?? setup.defaultLocale();
+    // Each holder has one address per language, so the ids asked are the
+    // most rows the read can match; the page is that wide.
+    const { rows } = await committedClaims(
+      setup.claims,
+      {
+        kind: { equals: "address" },
+        holderCollection: { equals: collection },
+        holderId: wanted.length === 1 ? { equals: wanted[0] } : { in: wanted },
+        locale: { equals: language },
+      },
+      { limit: wanted.length }
+    );
+    // Matched again exactly, as every read of the store is.
+    for (const row of rows) {
+      const id = row.holder?.id;
+      if (
+        row.kind === "address" &&
+        row.holder?.collection === collection &&
+        id !== undefined &&
+        paths.get(id) === null &&
+        row.address?.locale === language
+      ) {
+        paths.set(id, pathOf(row.address));
+      }
+    }
+    return paths;
+  };
   return {
     holderAt: async (locale, path) => {
       const address = servedAddress(locale ?? setup.defaultLocale(), path);
@@ -127,29 +176,11 @@ export function contentAddressService(
             kind: held.kind,
           };
     },
-    pathHeldBy: async (locale, collection, id) => {
-      if (!(await served(collection))) return null;
-      const language = locale ?? setup.defaultLocale();
-      const { rows } = await committedClaims(
-        setup.claims,
-        {
-          kind: { equals: "address" },
-          holderCollection: { equals: collection },
-          holderId: { equals: id },
-          locale: { equals: language },
-        },
-        { limit: 1 }
-      );
-      // Matched again exactly, as every read of the store is.
-      const row = rows.find(
-        found =>
-          found.kind === "address" &&
-          found.holder?.collection === collection &&
-          found.holder.id === id &&
-          found.address?.locale === language
-      );
-      return row?.address ? pathOf(row.address) : null;
-    },
+    // One id's path is a batch of one, so a link and a menu of links are
+    // answered by the same read.
+    pathHeldBy: async (locale, collection, id) =>
+      (await pathsHeldBy(locale, collection, [id])).get(id) ?? null,
+    pathsHeldBy,
     addresses: async (locale, { limit, page = 1 }) => {
       // The passes never reject, so joining one only waits for it.
       await setup.startup?.();

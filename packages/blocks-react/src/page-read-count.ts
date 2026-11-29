@@ -280,6 +280,8 @@ function countedLinks(budget: QueryBudget): {
     links: async (refs, claim) => {
       const byCollection = new Map<string, Set<string>>();
       for (const { collection, id } of refs) {
+        // A blank reference names no entry, so the route reads nothing for it.
+        if (collection.trim() === "" || id.trim() === "") continue;
         byCollection.set(
           collection,
           (byCollection.get(collection) ?? new Set<string>()).add(id)

@@ -14,6 +14,7 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
+import type { requireNextly } from "nextly/runtime";
 import { createElement, type ReactElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,10 +22,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // The real public reader, told the fake hides no field (no Nextly services
 // are registered in this process to read a schema from), and no field
 // shapes, which a menu reads none of.
+// Each cached read answered from a store kept by its key, while a test
+// turns it on, as Next's cache answers a read it already holds.
+const cache = vi.hoisted(() => ({
+  kept: null as Map<string, Promise<unknown>> | null,
+}));
 vi.mock("nextly/runtime", async importOriginal => {
   const actual = await importOriginal<typeof import("nextly/runtime")>();
   return {
     ...actual,
+    cachedFind: (
+      read: () => Promise<unknown>,
+      options: Parameters<typeof actual.cachedFind>[1]
+    ) => {
+      if (cache.kept === null) return actual.cachedFind(read, options);
+      const key = JSON.stringify(options.keyParts);
+      const held = cache.kept.get(key) ?? read();
+      cache.kept.set(key, held);
+      return held;
+    },
     createPublicReader: (
       ...[source, binding]: Parameters<typeof actual.createPublicReader>
     ) =>
@@ -55,6 +71,9 @@ import { menu } from "./menu";
 const blocks = createBlockResolver([...coreBlocks, menu]);
 
 type Row = Record<string, unknown>;
+
+/** The Direct API instance the routes read through. */
+type DirectApi = ReturnType<typeof requireNextly>;
 
 /** Whether a stored row matches a Direct API `where`, as the database would. */
 function matches(row: Row, where: unknown): boolean {
@@ -95,7 +114,9 @@ function isVisitorRead(args: Row): boolean {
  */
 function instance(
   stored: Record<string, Row[]>,
-  titles: Record<string, string> = {}
+  titles: Record<string, string> = {},
+  /** Fields each collection keeps from visitors. */
+  hidden: Record<string, readonly string[]> = {}
 ) {
   const find = vi.fn(async (args: Row) => {
     const all = (stored[String(args.collection)] ?? []).filter(
@@ -105,25 +126,56 @@ function instance(
         (args.overrideAccess === true || row.membersOnly !== true)
     );
     const limit = typeof args.limit === "number" ? args.limit : all.length;
-    return { items: all.slice(0, limit), meta: { total: all.length } };
+    // Only the fields selected, as the Direct API answers; selecting a
+    // field the collection keeps from visitors is refused outright.
+    const select = args.select as Record<string, boolean> | undefined;
+    if (
+      select !== undefined &&
+      args.overrideAccess === false &&
+      (hidden[String(args.collection)] ?? []).some(name => select[name])
+    ) {
+      throw new Error("forbidden field");
+    }
+    const items = all
+      .slice(0, limit)
+      .map(row =>
+        select === undefined
+          ? row
+          : Object.fromEntries(
+              Object.entries(row).filter(([key]) => select[key] === true)
+            )
+      );
+    return { items, meta: { total: all.length } };
   });
-  const getCollection = vi.fn(async (slug: string) => {
-    const rows = stored[slug] ?? [];
-    return {
-      slug,
-      admin: titles[slug] === undefined ? {} : { useAsTitle: titles[slug] },
-      fields: [...new Set(rows.flatMap(row => Object.keys(row)))].map(
-        name => ({ name })
-      ),
-    };
-  });
+  // The Direct API's own read of a definition, by its name and argument,
+  // answering in its envelope with the record's `admin` and `fields`.
+  const getCollection = vi.fn(
+    async ({
+      collectionName,
+    }: Parameters<DirectApi["collectionsHandler"]["getCollection"]>[0]) => {
+      const rows = stored[collectionName] ?? [];
+      return {
+        success: true,
+        data: {
+          slug: collectionName,
+          admin:
+            titles[collectionName] === undefined
+              ? {}
+              : { useAsTitle: titles[collectionName] },
+          fields: [...new Set(rows.flatMap(row => Object.keys(row)))].map(
+            name => ({ name })
+          ),
+        },
+      };
+    }
+  );
   return {
     find,
     findByID: vi.fn(async () => null),
     findSingle: vi.fn(async () => null),
     publicSiteSettings: vi.fn(async () => ({ siteName: "Site" })),
     media: { findByID: vi.fn(async () => null) },
-    collections: { getCollection },
+    collectionsHandler: { getCollection },
   };
 }
 
@@ -134,9 +186,7 @@ function menuOf(links: readonly Row[]): BlockDocument {
     JSON.stringify({
       formatVersion: DOCUMENT_FORMAT_VERSION,
       kind: "page",
-      nodes: [
-        { id: "menu", type: "core/menu", version: 1, props: { links } },
-      ],
+      nodes: [{ id: "menu", type: "core/menu", version: 1, props: { links } }],
     })
   ) as BlockDocument;
 }
@@ -176,7 +226,7 @@ function site(document: BlockDocument, extraPages: Row[] = []) {
 /** `/journal` through the public pages route, and the reads it made. */
 async function served(
   nextly: Instance
-): Promise<{ html: string; reads: Row[] }> {
+): Promise<{ html: string; reads: Row[]; claimed: number }> {
   const page = createPublicBlocksPage({
     blocks,
     collections: ["pages", "posts"],
@@ -187,10 +237,13 @@ async function served(
     page.ContentPage({ params: { slug: ["journal"] } })
   );
   const before = nextly.find.mock.calls.length;
+  const usedBefore = element.props.context?.queries?.report?.()?.used ?? 0;
   const html = await renderToHtml(createElement(PageRenderer, element.props));
   return {
     html,
     reads: nextly.find.mock.calls.slice(before).map(([args]) => args),
+    claimed:
+      (element.props.context?.queries?.report?.()?.used ?? 0) - usedBefore,
   };
 }
 
@@ -203,6 +256,7 @@ function linksIn(html: string): [string, string][] {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  cache.kept = null;
 });
 
 describe("a Menu on the pages route", () => {
@@ -262,6 +316,34 @@ describe("a Menu on the pages route", () => {
     expect(linksIn((await served(nextly)).html)).toEqual([["Hello", "/hello"]]);
   });
 
+  it("reads only each entry's id and title field, never its content", async () => {
+    const nextly = instance(site(menuOf([pick("pages", "p2")])));
+    const { reads } = await served(nextly);
+    const visitorBatch = reads.find(
+      args =>
+        isVisitorRead(args) &&
+        JSON.stringify(args.where ?? {}).includes('"id":{"in"')
+    );
+    expect(visitorBatch?.select).toEqual({ id: true, title: true });
+  });
+
+  it("draws a link untitled, by its own label, where its title field is kept from visitors", async () => {
+    const nextly = instance(
+      site(
+        menuOf([
+          { ...pick("posts", "s1"), id: "named", label: "Our post" },
+          pick("posts", "s1"),
+        ])
+      ),
+      { posts: "headline" },
+      { posts: ["headline"] }
+    );
+    // The named link draws; the unnamed one has no title to show.
+    expect(linksIn((await served(nextly)).html)).toEqual([
+      ["Our post", "/hello"],
+    ]);
+  });
+
   it("falls back to the conventional title field where the collection names none", async () => {
     const nextly = instance(site(menuOf([pick("posts", "s1")])));
     expect(linksIn((await served(nextly)).html)).toEqual([
@@ -280,10 +362,7 @@ describe("a Menu on the pages route", () => {
     );
     const twelve = await served(
       instance(
-        site(
-          menuOf(many.map(row => pick("pages", String(row.id)))),
-          many
-        )
+        site(menuOf(many.map(row => pick("pages", String(row.id)))), many)
       )
     );
     expect(linksIn(one.html)).toHaveLength(1);
@@ -293,18 +372,25 @@ describe("a Menu on the pages route", () => {
     // read and its two ownership checks, none of them one per link.
     const pagesReads = twelve.reads.filter(args => args.collection === "pages");
     expect(pagesReads).toHaveLength(4);
+    // Every read made is one claimed: nothing the allowance does not see.
+    expect(twelve.claimed).toBe(twelve.reads.length);
+    expect(twelve.claimed).toBe(one.claimed);
   });
 });
 
-/** An address store over `held`, recording each address asked for. */
+/**
+ * The public content route over an address store holding `held`, which
+ * records each read made of it: one entry's (`entryPath`) or a batch's
+ * (`entryPaths`).
+ */
 function contentRoute(
   nextly: Instance,
   held: Record<string, string>
 ): {
   route: ReturnType<typeof createPublicContentPage>;
-  asked: string[];
+  storeReads: string[][];
 } {
-  const asked: string[] = [];
+  const storeReads: string[][] = [];
   const holders: Record<string, ContentAddressHolder> = {
     "/journal": { collection: "pages", id: "p1", kind: "address" },
   };
@@ -317,12 +403,72 @@ function contentRoute(
     },
     resolveAddress: async (_locale, path) => holders[path] ?? null,
     entryPath: async (collection, id) => {
-      asked.push(`${collection}:${id}`);
+      storeReads.push([`${collection}:${id}`]);
       return held[`${collection}:${id}`] ?? null;
+    },
+    entryPaths: async (collection, ids) => {
+      storeReads.push(ids.map(id => `${collection}:${id}`));
+      return new Map(
+        ids.map(id => [id, held[`${collection}:${id}`] ?? null] as const)
+      );
     },
     templates: { collection: "templates", read: async () => null },
   });
-  return { route, asked };
+  return { route, storeReads };
+}
+
+/** Twelve more pages, each held at its own address. */
+const TWELVE = Array.from({ length: 12 }, (_, at) => ({
+  id: `p${String(at + 10)}`,
+  slug: `page-${String(at + 10)}`,
+  title: `Page ${String(at + 10)}`,
+}));
+const TWELVE_HELD = Object.fromEntries(
+  TWELVE.map(row => [`pages:${String(row.id)}`, `/${String(row.slug)}`])
+);
+
+/**
+ * `/journal` on the content route, drawn with `document`: its links, every
+ * read below the route the menu made (the Direct API's and the store's),
+ * and the reads the page claimed from its allowance for them.
+ */
+async function servedByContent(
+  document: BlockDocument,
+  options: { readonly cached?: boolean } = {}
+): Promise<{
+  html: string;
+  reads: number;
+  claimed: number;
+  store: string[][];
+}> {
+  const nextly = instance(site(document, TWELVE));
+  const { route, storeReads } = contentRoute(nextly, {
+    "pages:p1": "/journal",
+    "pages:p2": "/about-us",
+    ...TWELVE_HELD,
+  });
+  if (options.cached === true) cache.kept = new Map();
+  const draw = async () => {
+    const element = await throughBoundary<PageRendererProps>(
+      route.ContentPage({ params: { slug: ["journal"] } })
+    );
+    const findsBefore = nextly.find.mock.calls.length;
+    const storeBefore = storeReads.length;
+    const usedBefore = element.props.context?.queries?.report?.()?.used ?? 0;
+    const html = await renderToHtml(createElement(PageRenderer, element.props));
+    return {
+      html,
+      reads:
+        nextly.find.mock.calls.length -
+        findsBefore +
+        (storeReads.length - storeBefore),
+      claimed:
+        (element.props.context?.queries?.report?.()?.used ?? 0) - usedBefore,
+      store: storeReads.slice(storeBefore),
+    };
+  };
+  if (options.cached === true) await draw();
+  return await draw();
 }
 
 describe("a Menu on the content route", () => {
@@ -348,7 +494,7 @@ describe("a Menu on the content route", () => {
 
   it("gives a draft or withheld entry neither an address nor a title, and never asks the store for it", async () => {
     const nextly = instance(site(menuOf([])));
-    const { route, asked } = contentRoute(nextly, {
+    const { route, storeReads } = contentRoute(nextly, {
       "pages:p2": "/about",
       "pages:p3": "/secret",
       "pages:p4": "/members",
@@ -362,43 +508,35 @@ describe("a Menu on the content route", () => {
       { collection: "pages", id: "p4" },
     ]);
     expect(links).toEqual([{ path: "/about", title: "About us" }, null, null]);
-    expect(asked).not.toContain("pages:p3");
-    expect(asked).not.toContain("pages:p4");
+    expect(storeReads.flat()).not.toContain("pages:p3");
+    expect(storeReads.flat()).not.toContain("pages:p4");
   });
 
-  it("reads a twelve-link menu's entries in one visitor read, then asks the store for each address", async () => {
-    const many = Array.from({ length: 12 }, (_, at) => ({
-      id: `p${String(at + 10)}`,
-      slug: `page-${String(at + 10)}`,
-      title: `Page ${String(at + 10)}`,
-    }));
-    const nextly = instance(site(menuOf([]), many));
-    const { route, asked } = contentRoute(
-      nextly,
-      Object.fromEntries(
-        many.map(row => [`pages:${String(row.id)}`, `/${String(row.slug)}`])
-      )
+  it("costs what one link does for twelve: one visitor read and one read of the store, each claimed", async () => {
+    const one = await servedByContent(menuOf([pick("pages", "p10")]));
+    const twelve = await servedByContent(
+      menuOf(TWELVE.map(row => pick("pages", String(row.id))))
     );
-    const element = await throughBoundary<PageRendererProps>(
-      route.ContentPage({ params: { slug: ["journal"] } })
+    expect(linksIn(one.html)).toHaveLength(1);
+    expect(linksIn(twelve.html).map(([words]) => words)).toEqual(
+      TWELVE.map(row => row.title)
     );
-    const before = nextly.find.mock.calls.length;
-    const report = element.props.context?.queries?.report?.();
-    const usedBefore = report?.used ?? 0;
-    const links = await element.props.context?.resolveEntryLinks?.(
-      many.map(row => ({ collection: "pages", id: String(row.id) }))
+    // The page's own address joins the batch, so it is asked once too.
+    expect(twelve.store).toHaveLength(1);
+    expect(twelve.store[0]).toHaveLength(13);
+    expect(twelve.reads).toBe(one.reads);
+    expect(twelve.claimed).toBe(one.claimed);
+    // Every read made is one claimed: nothing the allowance does not see.
+    expect(twelve.reads).toBe(twelve.claimed);
+    expect(twelve.reads).toBe(2);
+  });
+
+  it("makes no read of the store for a batch the cache already holds", async () => {
+    const drawn = await servedByContent(
+      menuOf(TWELVE.map(row => pick("pages", String(row.id)))),
+      { cached: true }
     );
-    expect(links?.map(link => link?.title)).toEqual(
-      many.map(row => row.title)
-    );
-    const reads = nextly.find.mock.calls.slice(before).map(([args]) => args);
-    expect(reads).toHaveLength(1);
-    expect(isVisitorRead(reads[0]!)).toBe(true);
-    // One read claimed from the page's allowance for the whole batch.
-    expect((element.props.context?.queries?.report?.()?.used ?? 0) - usedBefore)
-      .toBe(1);
-    expect(asked).toEqual(
-      expect.arrayContaining(many.map(row => `pages:${String(row.id)}`))
-    );
+    expect(linksIn(drawn.html)).toHaveLength(12);
+    expect(drawn.store).toEqual([]);
   });
 });

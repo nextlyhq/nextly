@@ -724,6 +724,19 @@ export interface ContentPageConfig {
     locale: string | undefined
   ) => Promise<string | null>;
   /**
+   * The paths many documents of `collection` are served at in `locale`, in
+   * one read, as `entryPath` answers each: what a menu's links to one
+   * collection are resolved by. Absent, a batch of links asks `entryPath`
+   * for each, one read apiece.
+   *
+   * @experimental
+   */
+  readonly entryPaths?: (
+    collection: string,
+    ids: readonly string[],
+    locale: string | undefined
+  ) => Promise<ReadonlyMap<string, string | null>>;
+  /**
    * How the route answers a path it has nothing for, in place of Next.js's
    * `notFound()`, for a page and an entry alike: a site passes its own to do
    * something for each miss, such as logging the address. The page and

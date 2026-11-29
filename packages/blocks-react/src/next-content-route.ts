@@ -42,7 +42,7 @@ import type {
 import type { ReactElement } from "react";
 
 import { blocksRouteConfig, perRequestNotFound } from "./next-blocks-route";
-import { linkLanguageOf, withServedPath } from "./next-entry-paths";
+import { linkLanguageOf, withServedPaths } from "./next-entry-paths";
 import { FORM_DOCUMENT_KEY } from "./next-forms";
 import type {
   BlocksPageConfig,
@@ -232,35 +232,83 @@ export function buildContentRoute(
       revalidate: await releaseBoundedRevalidate(config.pages.revalidate),
     });
   };
+  /**
+   * The addresses the store holds for many entries of `collection`, in one
+   * read of it, each as {@link servedPathOf} gives one: cached on a public
+   * route under the store's tags, by the whole batch. Asked only of entries
+   * the public may read.
+   */
+  const servedPathsOf = async (
+    held: NonNullable<ContentPageConfig["entryPaths"]>,
+    collection: string,
+    ids: readonly string[],
+    drawnIn: string | undefined
+  ): Promise<ReadonlyMap<string, string | null>> => {
+    const locale = drawnIn ?? config.pages.locale;
+    const language = linkLanguageOf(config.pages.locale, drawnIn);
+    // A record, not a map: the cache keeps values as JSON.
+    const read = async (): Promise<Record<string, string | null>> => {
+      const paths = await held(collection, ids, locale);
+      const served: Record<string, string | null> = {};
+      for (const id of ids) {
+        const path = paths.get(id) ?? null;
+        served[id] = path === null ? null : await servedAddress(path, language);
+      }
+      return served;
+    };
+    const served = !isPublic
+      ? await read()
+      : await cachedFind(read, {
+          tags: await addressTags(),
+          keyParts: [
+            "nextly-content-entry-paths",
+            config.pages.cacheScope ?? "",
+            locale ?? "",
+            language.fromSegment ? "formed" : "",
+            collection,
+            // The batch by its ids in one order, so the same links in
+            // another order are the same batch.
+            ...[...ids].sort(),
+          ],
+          revalidate: await releaseBoundedRevalidate(config.pages.revalidate),
+        });
+    return new Map(ids.map(id => [id, served[id] ?? null]));
+  };
+  const entryPaths = config.entryPaths;
+  /** The route's link resolver: an entry the public may read, at its address. */
+  const resolveThroughStore = (
+    held: NonNullable<typeof entryPath>
+  ): NonNullable<BlocksPageConfig["resolveEntryPath"]> => {
+    const resolve = async (
+      collection: string,
+      id: string,
+      drawnIn?: string
+    ): Promise<string | null> => {
+      // Read in the language the page is drawn in: a target is
+      // published, and holds its address, per language.
+      const locale = drawnIn ?? config.pages.locale;
+      // A read the public is refused outright (a collection it may
+      // not read at all, or one that no longer exists) is no target
+      // either: a link resolver answers null where there is no path
+      // to draw.
+      const target = await publicRead(collection, id, ["id"], locale).catch(
+        () => null
+      );
+      if (target === null) return null;
+      return await servedPathOf(held, collection, id, drawnIn);
+    };
+    // Kept with the store's batch where it has one, so a batch of links
+    // that read their entries as the public does asks the store once.
+    return entryPaths === undefined
+      ? resolve
+      : withServedPaths(resolve, (collection, ids, drawnIn) =>
+          servedPathsOf(entryPaths, collection, ids, drawnIn)
+        );
+  };
   const pages: BlocksPageConfig =
     ownPages.resolveEntryPath !== undefined || entryPath === undefined
       ? ownPages
-      : {
-          ...ownPages,
-          // Kept with its served address, so a batch of links that read
-          // their entries as the public does asks the store alone for each.
-          resolveEntryPath: withServedPath(
-            async (collection: string, id: string, drawnIn?: string) => {
-              // Read in the language the page is drawn in: a target is
-              // published, and holds its address, per language.
-              const locale = drawnIn ?? config.pages.locale;
-              // A read the public is refused outright (a collection it may
-              // not read at all, or one that no longer exists) is no target
-              // either: a link resolver answers null where there is no path
-              // to draw.
-              const target = await publicRead(
-                collection,
-                id,
-                ["id"],
-                locale
-              ).catch(() => null);
-              if (target === null) return null;
-              return await servedPathOf(entryPath, collection, id, drawnIn);
-            },
-            (collection, id, drawnIn) =>
-              servedPathOf(entryPath, collection, id, drawnIn)
-          ),
-        };
+      : { ...ownPages, resolveEntryPath: resolveThroughStore(entryPath) };
   // A page is served by the pages route itself, so it is drawn exactly as
   // `createBlocksPage` draws it: its draft gate, its list's later pages, its
   // tags and metadata.

@@ -144,25 +144,24 @@ describe("core/menu on the published page", () => {
     const nav = within(body).getByRole("navigation", { name: "Menu" });
     const list = within(nav).getByRole("list");
     const links = within(list).getAllByRole("link");
-    expect(links.map(link => [link.textContent, link.getAttribute("href")]))
-      .toEqual([
-        ["Home", "/"],
-        ["Shop", "/shop"],
-      ]);
+    expect(
+      links.map(link => [link.textContent, link.getAttribute("href")])
+    ).toEqual([
+      ["Home", "/"],
+      ["Shop", "/shop"],
+    ]);
   });
 
   it("names a picked page's link by the page's title, and follows a rename", async () => {
     const pages = site();
     const document = menuDocument([pick("about")]);
     expect(
-      within(await drawn(document, host(pages).ctx))
-        .getByRole("link")
+      within(await drawn(document, host(pages).ctx)).getByRole("link")
         .textContent
     ).toBe("About us");
     pages["pages:about"] = { ...pages["pages:about"]!, title: "Who we are" };
     expect(
-      within(await drawn(document, host(pages).ctx))
-        .getByRole("link")
+      within(await drawn(document, host(pages).ctx)).getByRole("link")
         .textContent
     ).toBe("Who we are");
   });
@@ -239,8 +238,29 @@ describe("core/menu on the published page", () => {
     // The menu's list, and one dropdown under "More".
     expect(lists).toHaveLength(2);
     expect(body.textContent).toContain("More");
-    expect(within(body).getAllByRole("link").map(link => link.textContent))
-      .toEqual(["Repairs"]);
+    expect(
+      within(body)
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["Repairs"]);
+  });
+
+  it("keeps a dropdown's sub-links in its place when its top page goes and it has no label", async () => {
+    const body = await drawn(
+      menuDocument([
+        pick("about"),
+        { ...pick("gone"), children: [pick("repairs"), pick("draft")] },
+      ]),
+      host(site()).ctx
+    );
+    const nav = within(body).getByRole("navigation");
+    // No dropdown is left: each remaining sub-link is a top link.
+    expect(within(nav).getAllByRole("list")).toHaveLength(1);
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["About us", "Repairs"]);
   });
 
   it("draws the whole menu as nothing when every link has gone", async () => {
@@ -329,7 +349,10 @@ describe("core/menu's marks for the page being read", () => {
 
   it("marks nothing on a page drawn with no entry", async () => {
     const body = await drawn(
-      menuDocument([pick("about"), { id: "t", label: "About", href: "/about" }]),
+      menuDocument([
+        pick("about"),
+        { id: "t", label: "About", href: "/about" },
+      ]),
       host(site()).ctx
     );
     expect(marks(body)).toEqual({ "About us": "none", About: "none" });
@@ -384,7 +407,10 @@ describe("core/menu's marks for the page being read", () => {
       menuDocument([{ id: "label", label: "Help", children: [pick("about")] }]),
       host(pages, { collection: "pages", id: "about" }).ctx
     );
-    expect(marks(labelled)).toEqual({ Help: "area", "About us": "current+page" });
+    expect(marks(labelled)).toEqual({
+      Help: "area",
+      "About us": "current+page",
+    });
   });
 });
 
@@ -467,7 +493,10 @@ describe("core/menu on a host with no batch of entry links", () => {
       ctx
     );
     expect(asked).toEqual(["pages:about"]);
-    expect(within(body).getAllByRole("link").map(link => link.textContent))
-      .toEqual(["About"]);
+    expect(
+      within(body)
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["About"]);
   });
 });

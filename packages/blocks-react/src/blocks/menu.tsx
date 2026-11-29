@@ -26,7 +26,12 @@ import type { BlockRenderArgs, PageContext } from "../context";
 import { outlineAreaOf } from "../outline";
 
 import { INTERACTIVE } from "./categories";
-import { everyLink, MENU_LINKS_PROP, menuLinksOf, type MenuLink } from "./menu-links";
+import {
+  everyLink,
+  MENU_LINKS_PROP,
+  menuLinksOf,
+  type MenuLink,
+} from "./menu-links";
 import { markOf, topMarkOf, type MenuMark } from "./menu-marks";
 import {
   addressLinkFor,
@@ -170,20 +175,32 @@ interface DrawnItem {
 }
 
 /**
- * A top link as it is drawn, or nothing:
+ * A top link as it is drawn, with its sub-links:
  * - with no sub-links left, a link it can follow, else nothing (a dropdown
  *   whose every sub-link went goes with them);
  * - with sub-links, its link where it has one, else its label alone opens
- *   them, and with neither (a picked page gone, no label) nothing.
+ *   them;
+ * - with sub-links and nothing to name it by (its picked page gone, no
+ *   label), its link is left out and its sub-links stand in its place, so a
+ *   page that goes never takes the pages under it with it.
  */
-function drawnItemOf(top: DrawnLink, children: DrawnLink[]): DrawnItem | null {
+function drawnItemsOf(top: DrawnLink, children: DrawnLink[]): DrawnItem[] {
   const kept = children.filter(isDrawable);
-  if (kept.length === 0) return isDrawable(top) ? { top, children: [] } : null;
-  if (top.label === "") return null;
-  return {
-    top: { ...top, mark: topMarkOf(top.mark, kept.map(child => child.mark)) },
-    children: kept,
-  };
+  if (kept.length === 0) return isDrawable(top) ? [{ top, children: [] }] : [];
+  if (top.label === "")
+    return kept.map(child => ({ top: child, children: [] }));
+  return [
+    {
+      top: {
+        ...top,
+        mark: topMarkOf(
+          top.mark,
+          kept.map(child => child.mark)
+        ),
+      },
+      children: kept,
+    },
+  ];
 }
 
 /** The part classes a link or a label wears for its mark. */
@@ -245,16 +262,14 @@ export async function renderMenu({
   );
   const page = {
     ref: pageRef,
-    own:
-      pageRef === undefined ? undefined : resolved.get(keyOf(pageRef))?.path,
+    own: pageRef === undefined ? undefined : resolved.get(keyOf(pageRef))?.path,
   };
-  const items = links.flatMap(link => {
-    const item = drawnItemOf(
+  const items = links.flatMap(link =>
+    drawnItemsOf(
       drawnLinkOf(link, resolved, page),
       link.children.map(child => drawnLinkOf(child, resolved, page))
-    );
-    return item === null ? [] : [item];
-  });
+    )
+  );
   // Every link gone (each to a deleted or hidden page): nothing, as empty.
   if (items.length === 0) return null;
   const name =

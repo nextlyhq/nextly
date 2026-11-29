@@ -19,7 +19,11 @@ import {
   servedAddress,
   slugToPath,
 } from "nextly/runtime";
-import type { NextlyContentReader, RequestLanguage } from "nextly/runtime";
+import type {
+  NextlyContentReader,
+  RequestLanguage,
+  requireNextly,
+} from "nextly/runtime";
 
 import { AHEAD_BATCH_SIZE, rowsById } from "./blocks/list-batch";
 import type { QueryBudget, ReadClaim } from "./context";
@@ -142,57 +146,80 @@ export function linkLanguageOf(
 }
 
 /**
- * A site resolver's address for an entry the visitor read already found,
- * without that resolver reading the entry again: the content route registers
- * one beside its `resolveEntryPath`, whose own read of the entry is the
- * visitor read `links` makes once per batch. A resolver registered with none
- * is asked for each link, as `resolve` asks it.
+ * A site resolver's addresses for entries the visitor read already found,
+ * many in one read, without that resolver reading the entries again: the
+ * content route registers one beside its `resolveEntryPath`, whose own read
+ * of an entry is the visitor read `links` makes once per batch. A resolver
+ * registered with none is asked for each link, as `resolve` asks it.
  */
-type ServedPathOf = (
+type ServedPathsOf = (
   collection: string,
-  id: string,
+  ids: readonly string[],
   locale: string | undefined
-) => Promise<string | null>;
+) => Promise<ReadonlyMap<string, string | null>>;
 
-const servedPaths = new WeakMap<object, ServedPathOf>();
+const servedPaths = new WeakMap<object, ServedPathsOf>();
 
 /**
- * `resolve`, with the address it gives an entry the visitor may read once
- * that read is made: kept beside the function, so the route config's
+ * `resolve`, with the addresses it gives many entries the visitor may read
+ * once that read is made: kept beside the function, so the route config's
  * public shape is unchanged.
  */
-export function withServedPath<T extends object>(
+export function withServedPaths<T extends object>(
   resolve: T,
-  servedPathOf: ServedPathOf
+  servedPathsOf: ServedPathsOf
 ): T {
-  servedPaths.set(resolve, servedPathOf);
+  servedPaths.set(resolve, servedPathsOf);
   return resolve;
 }
 
-/** The collection service of a Nextly instance, where the reader is one. */
-interface CollectionDefinitions {
-  getCollection(slug: string, context: object): Promise<unknown>;
+/** The ids asked of each collection, each once, leaving out blank ones. */
+function idsByCollection(refs: readonly EntryRef[]): Map<string, Set<string>> {
+  const byCollection = new Map<string, Set<string>>();
+  for (const { collection, id } of refs) {
+    if (collection.trim() === "" || id.trim() === "") continue;
+    byCollection.set(
+      collection,
+      (byCollection.get(collection) ?? new Set<string>()).add(id)
+    );
+  }
+  return byCollection;
 }
 
+/** The Direct API instance a route reads through by default. */
+type DirectApi = ReturnType<typeof requireNextly>;
+
 /**
- * The reader's collection service, or nothing for a reader that is not a
- * Nextly instance (a site's own stand-in). Asked of the value as it is,
- * since the route's reader type names only its reads.
+ * Where the Direct API instance keeps collection definitions: named against
+ * its type, so a rename there fails to compile here.
  */
-function definitionsOf(reader: unknown): CollectionDefinitions | undefined {
-  if (typeof reader !== "object" || reader === null) return undefined;
-  try {
-    const service: unknown = Reflect.get(reader, "collections");
-    if (typeof service !== "object" || service === null) return undefined;
-    const get: unknown = Reflect.get(service, "getCollection");
-    if (typeof get !== "function") return undefined;
-    return {
-      getCollection: async (slug, context) =>
-        (await Reflect.apply(get, service, [slug, context])) as unknown,
-    };
-  } catch {
-    return undefined;
-  }
+const DEFINITIONS: keyof DirectApi = "collectionsHandler";
+
+/** The handler's read of one definition, named against its type too. */
+const READ_DEFINITION: keyof DirectApi["collectionsHandler"] = "getCollection";
+
+/**
+ * The definition of `collection` as the instance holds it (its schema, not
+ * its entries), or `undefined` for a reader that is not a Nextly instance
+ * (a site's own stand-in), a collection it does not know, or a read that
+ * fails. Asked of the value as it is, since the route's reader type names
+ * only its reads.
+ */
+async function definitionOf(
+  reader: NextlyContentReader,
+  collection: string
+): Promise<unknown> {
+  const handler: unknown = Reflect.get(reader, DEFINITIONS);
+  if (typeof handler !== "object" || handler === null) return undefined;
+  const get: unknown = Reflect.get(handler, READ_DEFINITION);
+  if (typeof get !== "function") return undefined;
+  const asked: Parameters<DirectApi["collectionsHandler"]["getCollection"]>[0] =
+    { collectionName: collection };
+  const result: unknown = await Reflect.apply(get, handler, [asked]);
+  if (typeof result !== "object" || result === null) return undefined;
+  return Reflect.get(result, "success") === true
+    ? (Reflect.get(result, "data") as unknown)
+    : undefined;
 }
 
 /** What a collection's definition says names its entries. */
@@ -228,25 +255,22 @@ function namingIn(record: unknown): DeclaredNaming | null {
 /**
  * The field that names `collection`'s entries, by core's own rule
  * (`entryTitleField`: the nominated `useAsTitle`, else the conventional
- * names the admin falls back to), asked of the collection's definition.
- * The definition is the schema, not entries, so no visitor access is asked
- * of this read. Cached on a public route under the collection's tags.
+ * names the admin falls back to), asked of the collection's definition:
+ * `{ declared: true }`, with the field where there is one. The definition is
+ * the schema, not entries, so no visitor access is asked of this read.
+ * Cached on a public route under the collection's tags.
  *
- * Where the reader holds no definitions, the rule is asked of the fields of
- * the row the visitor read; where the definition read fails, too.
+ * `{ declared: false }` where the reader holds no definitions or the read
+ * fails: the rule is then asked of the fields of the rows the visitor read.
  */
-async function titleFieldOf(
+async function declaredTitleField(
   reader: NextlyContentReader,
   config: BlocksPageConfig,
   isPublic: boolean,
-  collection: string,
-  row: Readonly<Record<string, unknown>>
-): Promise<string | undefined> {
-  const definitions = definitionsOf(reader);
+  collection: string
+): Promise<{ readonly declared: boolean; readonly field?: string }> {
   const read = async (): Promise<DeclaredNaming | null> =>
-    definitions === undefined
-      ? null
-      : namingIn(await definitions.getCollection(collection, {}));
+    namingIn(await definitionOf(reader, collection));
   const declared = await (async () => {
     if (!isPublic) return await read();
     return await cachedFind(read, {
@@ -259,9 +283,12 @@ async function titleFieldOf(
       revalidate: await releaseBoundedRevalidate(config.revalidate),
     });
   })().catch(() => null);
-  return declared === null
-    ? entryTitleField(undefined, Object.keys(row))
-    : entryTitleField(declared.useAsTitle ?? undefined, declared.fields);
+  if (declared === null) return { declared: false };
+  const field = entryTitleField(
+    declared.useAsTitle ?? undefined,
+    declared.fields
+  );
+  return field === undefined ? { declared: true } : { declared: true, field };
 }
 
 /**
@@ -271,6 +298,11 @@ async function titleFieldOf(
  * fields left out), one read per collection per batch, each claimed before
  * it is made. An entry missing from the answer, or in a batch whose read was
  * refused or failed, is one no link is drawn to.
+ *
+ * Only the id and the title field are read where the definition names the
+ * field, so a page's whole content is never read to name its link. A read
+ * of a title field the visitor may not see is refused whole, so it is asked
+ * again for the ids alone: those links are drawn, untitled.
  */
 async function visibleEntries(args: {
   readonly config: BlocksPageConfig;
@@ -281,41 +313,91 @@ async function visibleEntries(args: {
 }): Promise<Map<string, string | undefined>> {
   const { config, isPublic, reader, refs, take } = args;
   const visible = new Map<string, string | undefined>();
-  const byCollection = new Map<string, Set<string>>();
-  for (const { collection, id } of refs) {
-    if (collection.trim() === "" || id.trim() === "") continue;
-    byCollection.set(
-      collection,
-      (byCollection.get(collection) ?? new Set<string>()).add(id)
+  const publicReader = publicReaderFor(
+    config,
+    config.locale,
+    config.revalidate
+  );
+  const rowsOf = async (
+    collection: string,
+    chunk: readonly string[],
+    select: readonly string[] | undefined
+  ) => {
+    if (!take()) return "spent" as const;
+    return await publicReader
+      .find({
+        collection,
+        filters: [{ field: "id", op: "in", value: [...chunk] }],
+        limit: chunk.length,
+        ...(select === undefined ? {} : { select: [...select] }),
+      })
+      .catch(() => undefined);
+  };
+  for (const [collection, ids] of idsByCollection(refs)) {
+    const naming = await declaredTitleField(
+      reader,
+      config,
+      isPublic,
+      collection
     );
-  }
-  const publicReader = publicReaderFor(config, config.locale, config.revalidate);
-  for (const [collection, ids] of byCollection) {
-    let titleField: Promise<string | undefined> | undefined;
     for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
-      if (!take()) return visible;
-      const found = await publicReader
-        .find({
-          collection,
-          filters: [{ field: "id", op: "in", value: chunk }],
-          limit: chunk.length,
-        })
-        .catch(() => undefined);
+      let field = naming.field;
+      let found = await rowsOf(
+        collection,
+        chunk,
+        naming.declared
+          ? ["id", ...(field === undefined ? [] : [field])]
+          : undefined
+      );
+      if (found === undefined && field !== undefined) {
+        field = undefined;
+        found = await rowsOf(collection, chunk, ["id"]);
+      }
+      if (found === "spent") return visible;
       const asked = new Set(chunk);
       for (const item of found?.items ?? []) {
         const id: unknown = item.id;
         if (typeof id !== "string" && typeof id !== "number") continue;
         if (!asked.has(String(id))) continue;
-        titleField ??= titleFieldOf(reader, config, isPublic, collection, item);
-        const field = await titleField;
+        const named = naming.declared
+          ? field
+          : entryTitleField(undefined, Object.keys(item));
         visible.set(
           entryKey(collection, String(id)),
-          field === undefined ? undefined : readableTitleText(item[field])
+          named === undefined ? undefined : readableTitleText(item[named])
         );
       }
     }
   }
   return visible;
+}
+
+/**
+ * The addresses of `refs` by their kept keys, asked of `many` in batches
+ * per collection, each claimed before it is made; once one is refused, the
+ * rest have none, as a link refused its read has none.
+ */
+async function servedPathsIn(
+  refs: readonly EntryRef[],
+  many: (
+    collection: string,
+    ids: readonly string[]
+  ) => Promise<ReadonlyMap<string, string | null>>,
+  take: () => boolean
+): Promise<Map<string, string | null>> {
+  const paths = new Map<string, string | null>();
+  for (const [collection, ids] of idsByCollection(refs)) {
+    for (const chunk of chunked([...ids], AHEAD_BATCH_SIZE)) {
+      if (!take()) return paths;
+      const served = await many(collection, chunk).catch(
+        () => new Map<string, string | null>()
+      );
+      for (const id of chunk) {
+        paths.set(entryKey(collection, id), served.get(id) ?? null);
+      }
+    }
+  }
+  return paths;
 }
 
 /**
@@ -369,31 +451,51 @@ export function entryPathResolver(
     // would bound the resolver we wrote and leave unbounded the one a site
     // supplies, which is the wrong way round. It takes one reference, so it
     // has no batch.
-    const resolve: EntryPathReads["resolve"] = async (collection, id, claim) => {
+    const resolve: EntryPathReads["resolve"] = async (
+      collection,
+      id,
+      claim
+    ) => {
       if (!budget.take({ ...claim, kind: "link" })) return null;
       return custom(collection, id, language.locale);
     };
-    const servedPathOf = servedPaths.get(custom);
+    const servedPathsOf = servedPaths.get(custom);
     return {
       resolve,
       // Nothing is read ahead, so the reads ahead stop here: each of these
       // links reads as it is drawn, before a later block's read.
       ahead: () => Promise.resolve(false),
       links: async (refs, claim) => {
+        const take = () => budget.take({ ...claim, kind: "link" });
         const visible = await visibleEntries({
           config: inLanguage,
           isPublic,
           reader,
           refs,
-          take: () => budget.take({ ...claim, kind: "link" }),
+          take,
         });
-        // The visitor read above was the entry's read: a resolver that says
-        // where an entry it found is served is asked only that, so a batch
-        // costs one read; any other reads each link as `resolve` does.
-        return await titledLinks(refs, visible, ({ collection, id }) =>
-          servedPathOf === undefined
-            ? resolve(collection, id, claim)
-            : servedPathOf(collection, id, language.locale)
+        // Any other resolver reads each link as `resolve` does, one claimed
+        // read apiece.
+        if (servedPathsOf === undefined) {
+          return await titledLinks(refs, visible, ({ collection, id }) =>
+            resolve(collection, id, claim)
+          );
+        }
+        // The visitor read above was the entries' read, so a resolver that
+        // says where many entries it found are served is asked only that:
+        // one more claimed read per batch, whatever the batch's length.
+        const paths = await servedPathsIn(
+          refs.filter(({ collection, id }) =>
+            visible.has(entryKey(collection, id))
+          ),
+          (collection, ids) => servedPathsOf(collection, ids, language.locale),
+          take
+        );
+        return await titledLinks(
+          refs,
+          visible,
+          async ({ collection, id }) =>
+            paths.get(entryKey(collection, id)) ?? null
         );
       },
     };

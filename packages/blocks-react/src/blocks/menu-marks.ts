@@ -18,7 +18,8 @@ export type MenuMark = "current" | "area" | undefined;
 /**
  * An address as the marks compare it: its path alone, with the query, the
  * `#` part and any trailing `/` left off, so `/about/`, `/about?x=1` and
- * `/about#team` are all `/about`. `undefined` for an address that names no
+ * `/about#team` are all `/about`, and its escapes read (`/caf%C3%A9` is
+ * `/café`). `undefined` for an address that names no
  * path on this site (`https://…`, `//host`, `mailto:`, `#top`): the page's
  * own address is a path, so only a path can be it.
  */
@@ -26,7 +27,20 @@ export function comparableAddress(address: string): string | undefined {
   if (!address.startsWith("/") || address.startsWith("//")) return undefined;
   const path = address.split(/[?#]/, 1)[0] ?? "";
   const trimmed = path.replace(/\/+$/, "");
-  return trimmed === "" ? "/" : trimmed;
+  return decoded(trimmed === "" ? "/" : trimmed);
+}
+
+/**
+ * A path with its percent-escapes read, so `/café` as an author types it and
+ * `/caf%C3%A9` as a route serves it are one address. A path whose escapes do
+ * not read is compared as written.
+ */
+function decoded(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
 }
 
 /**

@@ -15,22 +15,29 @@ describe("the address a mark compares", () => {
     ["/about/?x=1#team", "/about"],
     ["/", "/"],
     ["/?x=1", "/"],
+    ["/caf%C3%A9", "/café"],
+    ["/café/", "/café"],
+    ["/100%", "/100%"],
   ])("reads %s as %s", (address, expected) => {
     expect(comparableAddress(address)).toBe(expected);
   });
 
-  it.each(["https://example.com/about", "//example.com/about", "#top", "mailto:a@b.c", "about"])(
-    "reads %s as no address on this site",
-    address => {
-      expect(comparableAddress(address)).toBeUndefined();
-    }
-  );
+  it.each([
+    "https://example.com/about",
+    "//example.com/about",
+    "#top",
+    "mailto:a@b.c",
+    "about",
+  ])("reads %s as no address on this site", address => {
+    expect(comparableAddress(address)).toBeUndefined();
+  });
 });
 
 describe("a link's mark", () => {
   it("is current for the drawn entry, whatever its address", () => {
-    expect(markOf({ picksThisPage: true, href: undefined, own: undefined }))
-      .toBe("current");
+    expect(
+      markOf({ picksThisPage: true, href: undefined, own: undefined })
+    ).toBe("current");
   });
 
   it("is current for the page's own address, area for one it sits under", () => {
