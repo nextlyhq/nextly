@@ -9,11 +9,23 @@
  */
 
 /**
- * What a delete or unpublish of the site's default Layout is told, by the
- * default guard and by Remove Layout alike.
+ * What a delete of the site's default Layout is told, by the default guard,
+ * by Remove Layout and by every screen that offers the delete: the same
+ * sentence as the builder's glossary gives it.
  */
 export const DEFAULT_LAYOUT_REFUSAL =
-  "This header & footer is the site's default. Choose another default first.";
+  "This is the site default. Make another header & footer the default before deleting it.";
+
+/** What an unpublish of the site's default Layout is told, by the same places. */
+export const DEFAULT_LAYOUT_UNPUBLISH_REFUSAL =
+  "This is the site default. Make another header & footer the default before unpublishing it.";
+
+/** The default's refusal for a delete or an unpublish. */
+export function defaultLayoutRefusal(action: "delete" | "unpublish"): string {
+  return action === "delete"
+    ? DEFAULT_LAYOUT_REFUSAL
+    : DEFAULT_LAYOUT_UNPUBLISH_REFUSAL;
+}
 
 /**
  * What a move is told while the site has no published default to move its

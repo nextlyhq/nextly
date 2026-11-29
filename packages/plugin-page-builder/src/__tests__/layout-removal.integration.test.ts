@@ -559,7 +559,9 @@ describe.each(getConfiguredTestDialects())(
         const answer = await remove(cookie, fallback, "delete");
 
         expect(answer.status).toBe(409);
-        expect(told(answer)).toContain("Choose another default first");
+        expect(told(answer)).toContain(
+          "Make another header & footer the default before"
+        );
         expect((await layoutRow(t, fallback))?.status).toBe("published");
         expect(await fence().removalOf(fallback)).toBeNull();
       });
@@ -860,7 +862,7 @@ describe.each(getConfiguredTestDialects())(
 
         expect(removal?.status).toBe(409);
         expect(told(removal ?? { status: 0, body: {} })).toContain(
-          "Choose another default first"
+          "Make another header & footer the default before"
         );
         expect(promoted.status).toBe(200);
         expect((await settingsOf(t)).defaultLayout).toBe(other);

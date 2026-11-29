@@ -4,9 +4,11 @@
  *
  * @module layout-removal/words.test
  */
+import { HEADER_FOOTER_WORDS } from "@nextlyhq/builder";
 import { describe, expect, it } from "vitest";
 
 import {
+  defaultLayoutRefusal,
   LAYOUT_EDIT_DURING_REMOVAL,
   pageLayoutRefusal,
   pagesUseItRefusal,
@@ -14,6 +16,17 @@ import {
   REMOVE_LAYOUT_REFUSAL,
   stillUsedAfterDelete,
 } from "./words";
+
+describe("the refusal of the site default", () => {
+  it("says the glossary's sentence for a delete, and the same for an unpublish", () => {
+    expect(defaultLayoutRefusal("delete")).toBe(
+      HEADER_FOOTER_WORDS.defaultDeleteRefusal
+    );
+    expect(defaultLayoutRefusal("unpublish")).toBe(
+      "This is the site default. Make another header & footer the default before unpublishing it."
+    );
+  });
+});
 
 describe("the refusal when pages use the Layout", () => {
   it("names the readable pages and counts the rest", () => {

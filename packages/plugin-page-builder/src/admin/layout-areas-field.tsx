@@ -104,17 +104,23 @@ export function LayoutAreasField<TFieldValues extends FieldValues>({
 }
 
 /**
- * The reason a save refused the component of the row at `index`, as the
- * form holds it: the server names the row by its index
- * (`areas[1].component`), and the form keeps that error under the row.
+ * The reason a save refused the row at `index`, as the form holds it: the
+ * server names the row by its index and the part of it refused
+ * (`areas[1].component`, `areas[1].area`), and the form keeps that error
+ * under the row. Its component's reason first, then its area's.
  */
 function rowRefusal(error: unknown, index: number): string | undefined {
   if (index < 0 || !Array.isArray(error)) return undefined;
   const row: unknown = error[index];
   if (typeof row !== "object" || row === null) return undefined;
-  const component: unknown = (row as { component?: unknown }).component;
-  if (typeof component !== "object" || component === null) return undefined;
-  const message: unknown = (component as { message?: unknown }).message;
+  const parts = row as { component?: unknown; area?: unknown };
+  return messageOf(parts.component) ?? messageOf(parts.area);
+}
+
+/** A form error's message, where `error` is one that holds a message. */
+function messageOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const message: unknown = (error as { message?: unknown }).message;
   return typeof message === "string" && message !== "" ? message : undefined;
 }
 

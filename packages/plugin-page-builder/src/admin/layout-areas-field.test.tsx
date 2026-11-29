@@ -172,6 +172,16 @@ describe("a header & footer's admin form", () => {
     );
   });
 
+  it("says a refusal of a row's part under that part's picker too", async () => {
+    render(STORED);
+    act(() => setError("areas[0].area", "The header is chosen twice"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("The header is chosen twice");
+    expect(alert.id).toBe(
+      screen.getByLabelText("Header").getAttribute("aria-describedby")
+    );
+  });
+
   it("offers no change on a form being read", () => {
     render(STORED, true);
     expect(screen.getByLabelText("Header")).toHaveProperty("disabled", true);

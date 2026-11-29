@@ -590,7 +590,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before deleting it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -608,7 +610,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before unpublishing it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 

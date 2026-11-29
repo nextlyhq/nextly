@@ -366,7 +366,7 @@ async function start(
   const token = deps.newToken();
   await mark(deps, request, token, true);
   await stopOnRefusal(deps, request.layoutId, token, async () => {
-    await refuseIfDefault(deps, request.layoutId);
+    await refuseIfDefault(deps, request.layoutId, request.action);
     await requireUsableDefault(deps, request.layoutId);
     await advanceOrRefuse(deps, {
       layoutId: request.layoutId,

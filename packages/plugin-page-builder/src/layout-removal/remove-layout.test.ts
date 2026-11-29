@@ -561,7 +561,9 @@ describe("what stops a removal", () => {
 
     const error = await refusal(remove(d));
 
-    expect((error as Error).message).toContain("Choose another default first");
+    expect((error as Error).message).toContain(
+      "Make another header & footer the default before"
+    );
     expect(fencedAtRead[0]).toBe(true);
     expect(d.store.rows.size).toBe(0);
     expect(s.layouts.has("landing")).toBe(true);
@@ -2043,7 +2045,9 @@ describe("Move pages, then remove", () => {
 
     const error = await refusal(tick(d));
 
-    expect((error as Error).message).toContain("Choose another default first");
+    expect((error as Error).message).toContain(
+      "Make another header & footer the default before"
+    );
     expect(d.store.rows.size).toBe(0);
     expect(layoutOf(s, "u000")).toBe("landing");
   });
