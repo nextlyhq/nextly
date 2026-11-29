@@ -44,6 +44,17 @@ export const EDITOR_WORDS = {
   page: "Page",
 } as const;
 
+/**
+ * What each Design tab's search box says while it is empty: the search is
+ * one across the tabs, and each says what the tab it sits on lists.
+ */
+export const DESIGN_SEARCH_WORDS = {
+  colours: "Search colors",
+  type: "Search text",
+  spacing: "Search spacing",
+  styles: "Search styles",
+} as const;
+
 /** One place the editor names, by its key in {@link EDITOR_WORDS}. */
 export type EditorWord = keyof typeof EDITOR_WORDS;
 
