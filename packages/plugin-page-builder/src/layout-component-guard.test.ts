@@ -148,6 +148,42 @@ describe("deleting a component a Layout still uses", () => {
     );
   });
 
+  it("calls the site default Site default, never by its stored name, and the others by theirs", async () => {
+    const c = context();
+    registerLayoutComponentGuard({
+      ctx: c.ctx,
+      componentsCollection: "nx_pb_components",
+      layoutsCollection: "nx_pb_layouts",
+      settingsSingle: "page-builder-settings",
+    });
+    const { nextly } = api({
+      layouts: [
+        layout("main", "Main", "cmp"),
+        layout("l1", "Marketing", "cmp"),
+      ],
+    });
+    const asked: string[] = [];
+    const withSettings = {
+      ...nextly,
+      findSingle: async (a: { slug: string }) => {
+        asked.push(a.slug);
+        return { defaultLayout: "main" };
+      },
+    };
+    const refused = c.run(deleting("cmp", withSettings));
+    await expect(refused).rejects.toThrow(
+      /2 headers & footers use it: the site default, "Marketing"/
+    );
+    await expect(refused).rejects.not.toThrow(/Main/);
+    expect(asked).toEqual(["page-builder-settings"]);
+
+    // One alone, the default: named as the site default.
+    const one = api({ layouts: [layout("main", "Main", "cmp")] });
+    await expect(
+      c.run(deleting("cmp", { ...one.nextly, findSingle: withSettings.findSingle }))
+    ).rejects.toThrow(/because the site default uses it/);
+  });
+
   it("allows the delete when no Layout names it", async () => {
     // The control. Without it, a guard that refused everything would satisfy
     // every refusal case here.

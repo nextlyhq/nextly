@@ -13,11 +13,11 @@
  * by Remove Layout and by every screen that offers the delete: the same
  * sentence as the builder's glossary gives it.
  */
-export const DEFAULT_LAYOUT_REFUSAL =
+const DEFAULT_LAYOUT_REFUSAL =
   "This is the site default. Make another header & footer the default before deleting it.";
 
 /** What an unpublish of the site's default Layout is told, by the same places. */
-export const DEFAULT_LAYOUT_UNPUBLISH_REFUSAL =
+const DEFAULT_LAYOUT_UNPUBLISH_REFUSAL =
   "This is the site default. Make another header & footer the default before unpublishing it.";
 
 /** The default's refusal for a delete or an unpublish. */
