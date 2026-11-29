@@ -32,7 +32,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useDesignFolds } from "./group-folds";
+import { useDesignFolds, type FirstGroup } from "./group-folds";
 import {
   RemountOnStyleReplay,
   StyleRevisionContext,
@@ -106,19 +106,25 @@ export function useDesignBrowse(): DesignBrowse {
 
 /**
  * Opens a group of the open tab and brings it into view with focus on its
- * heading, as a part sending the author to it asks: once drawn, since a
- * folded group's rows are not.
+ * heading, as a part sending the author to it asks: once its heading is
+ * drawn, so the tab it opens in is drawn too, and a first visit there keeps
+ * that tab's own first group open beside it.
  */
 function useReveal(
   root: React.RefObject<HTMLElement | null>,
   folds: GroupFolds
 ): Reveal {
+  // The folds as of the latest render, read once the group is found.
+  const latest = React.useRef(folds);
+  latest.current = folds;
   return React.useCallback(
     (group: string, block: ScrollLogicalPosition = "nearest") => {
-      if (folds.folded.has(group)) folds.onFold(group, false);
-      revealWhenDrawn(root, group, block, REVEAL_TRIES);
+      revealWhenDrawn(root, group, block, REVEAL_TRIES, () => {
+        const now = latest.current;
+        if (now.folded.has(group)) now.onFold(group, false);
+      });
     },
-    [root, folds]
+    [root]
   );
 }
 
@@ -132,12 +138,16 @@ type Reveal = (group: string, block?: ScrollLogicalPosition) => void;
  */
 const REVEAL_TRIES = 40;
 
-/** Scroll a group into view and focus its heading, once it is drawn. */
+/**
+ * Open a group, scroll it into view and focus its heading, once it is
+ * drawn.
+ */
 function revealWhenDrawn(
   root: React.RefObject<HTMLElement | null>,
   group: string,
   block: ScrollLogicalPosition,
-  tries: number
+  tries: number,
+  open: () => void
 ): void {
   window.setTimeout(
     () => {
@@ -147,9 +157,10 @@ function revealWhenDrawn(
         ...root.current.querySelectorAll<HTMLElement>("[data-group]"),
       ].find(element => element.dataset.group === group);
       if (section === undefined) {
-        if (tries > 1) revealWhenDrawn(root, group, block, tries - 1);
+        if (tries > 1) revealWhenDrawn(root, group, block, tries - 1, open);
         return;
       }
+      open();
       section.scrollIntoView({ block });
       section.querySelector<HTMLElement>("button")?.focus();
     },
@@ -448,18 +459,35 @@ function useFirstGroup(
   root: React.RefObject<HTMLElement | null>,
   tab: DesignView,
   fontsOpen: boolean
-): string | undefined {
-  const [first, setFirst] = React.useState<string | undefined>(undefined);
+): FirstGroup {
+  const [found, setFound] = React.useState<{
+    readonly tab: DesignView;
+    readonly group: string | undefined;
+  }>({ tab, group: undefined });
   React.useLayoutEffect(() => {
     const element = root.current;
     if (element === null || fontsOpen) return;
-    const look = (): void => setFirst(firstGroupIn(element));
+    const look = (): void =>
+      setFound(now => {
+        const group = firstGroupIn(element);
+        return now.tab === tab && now.group === group ? now : { tab, group };
+      });
     look();
     const watch = new MutationObserver(look);
     watch.observe(element, { childList: true, subtree: true });
     return () => watch.disconnect();
   }, [root, tab, fontsOpen]);
-  return first;
+  // Read again when asked, as a reveal sent from another tab asks before
+  // this tab's first look has landed.
+  const now = React.useCallback(
+    () => (root.current === null ? undefined : firstGroupIn(root.current)),
+    [root]
+  );
+  // Only what was found in this tab: one found in the tab before is not it.
+  return React.useMemo(
+    () => ({ shown: found.tab === tab ? found.group : undefined, now }),
+    [found, tab, now]
+  );
 }
 
 /**

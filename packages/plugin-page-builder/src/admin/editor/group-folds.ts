@@ -58,6 +58,16 @@ function foldsRead(store: PreferenceStore | undefined): ReadonlySet<string> {
 }
 
 /**
+ * A tab's first group, by the id its fold is kept under: as last drawn in
+ * the open tab (`shown`), and as the tab draws it at the moment it is asked
+ * (`now`), for a change made before the tab's drawing has been looked at.
+ */
+export interface FirstGroup {
+  readonly shown: string | undefined;
+  readonly now: () => string | undefined;
+}
+
+/**
  * The groups an author has open in each Design tab, by tab: a tab with no
  * entry is one whose groups they have never opened or closed.
  */
@@ -74,7 +84,7 @@ type OpenByTab = Readonly<Record<string, readonly string[]>>;
 export function useDesignFolds(
   store: PreferenceStore | undefined,
   tab: string,
-  first: string | undefined
+  first: FirstGroup
 ): GroupFolds {
   const [kept, setKept] = React.useState(() => ({
     store,
@@ -87,19 +97,22 @@ export function useDesignFolds(
   }
   const open = kept.store === store ? kept.open : openRead(store);
   const shown = open[tab];
+  const { shown: drawnFirst, now: firstNow } = first;
   const folded = React.useMemo(
     () => ({
       has: (group: string) =>
-        shown === undefined ? group !== first : !shown.includes(group),
+        shown === undefined ? group !== drawnFirst : !shown.includes(group),
     }),
-    [shown, first]
+    [shown, drawnFirst]
   );
   const onFold = React.useCallback(
     (group: string, fold: boolean) => {
       setKept(current => {
-        // The first visit's view is where the author's first change starts.
+        // The first visit's view is where the author's first change starts:
+        // the tab's first group as it is drawn now.
+        const opening = firstNow() ?? drawnFirst;
         const before =
-          current.open[tab] ?? (first === undefined ? [] : [first]);
+          current.open[tab] ?? (opening === undefined ? [] : [opening]);
         const after = fold
           ? before.filter(name => name !== group)
           : before.includes(group)
@@ -110,7 +123,7 @@ export function useDesignFolds(
         return { store, open: next };
       });
     },
-    [store, tab, first]
+    [store, tab, drawnFirst, firstNow]
   );
   return React.useMemo(() => ({ folded, onFold }), [folded, onFold]);
 }

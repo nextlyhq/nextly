@@ -324,6 +324,78 @@ describe("a folded group's heading", () => {
   });
 });
 
+describe("a group's fold, kept by its name", () => {
+  /**
+   * The panel under a host that keeps the open groups, as the Design panel
+   * does after a first visit: a group it has never opened reads as folded.
+   */
+  function OpenListHost(): React.JSX.Element {
+    const [set, setSet] = React.useState(SITE);
+    const latest = React.useRef(set);
+    const [open, setOpen] = React.useState<ReadonlySet<string>>(
+      () => new Set(["colour-group:Brand"])
+    );
+    return (
+      <TokensPanel
+        folds={{
+          folded: { has: group => !open.has(group) },
+          onFold: (group, fold) =>
+            setOpen(now => {
+              const next = new Set(now);
+              if (fold) next.delete(group);
+              else next.add(group);
+              return next;
+            }),
+        }}
+        tokens={set}
+        currentTokens={() => latest.current}
+        groups={["colours"]}
+        onChange={next => {
+          latest.current = next;
+          saved = next;
+          setSet(next);
+        }}
+      />
+    );
+  }
+  const expanded = (name: string) =>
+    screen
+      .getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
+      .getAttribute("aria-expanded");
+
+  it("stays open when an open group is renamed", async () => {
+    render(<OpenListHost />);
+    fireEvent.click(
+      within(await openGroupMenu("Brand")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Accents" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(expanded("Accents")).toBe("true");
+    // A folded one stays folded under its new name.
+    fireEvent.click(
+      within(await openGroupMenu("Text and surfaces")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const other = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(other, { target: { value: "Neutrals" } });
+    fireEvent.keyDown(other, { key: "Enter" });
+    expect(expanded("Neutrals")).toBe("false");
+  });
+
+  it("opens a group just made with + New group", async () => {
+    render(<OpenListHost />);
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Accents" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(expanded("Accents")).toBe("true");
+  });
+});
+
 describe("how a group's ⋯ menu is drawn", () => {
   it("gives each item an icon and ends with Remove group in the danger color, after a line", async () => {
     render(<Host />);

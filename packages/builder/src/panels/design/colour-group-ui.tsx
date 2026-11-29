@@ -49,7 +49,8 @@ export interface ColourGroupHost {
   /** The group whose ⋯ takes focus back once its rename is ended by a key. */
   readonly refocus: string | null;
   readonly setRefocus: (name: string | null) => void;
-  readonly addPending: () => void;
+  /** Adds a group to name, and says the name it starts with. */
+  readonly addPending: () => string;
   readonly renamePending: (from: string, to: string) => void;
   readonly dropPending: (name: string) => void;
   /** The colour being dragged, by identity. */
@@ -63,6 +64,11 @@ export interface ColourGroupHost {
     row: { readonly key: string; readonly identity: string },
     next: SiteTokenSet
   ) => void;
+  /**
+   * After a group is made (`from` absent) or renamed: the panel opens the
+   * group under its new name where it was open, as a new one is.
+   */
+  readonly onNamed?: (from: string | undefined, to: string) => void;
 }
 
 export const ColourGroupHostContext: React.Context<
@@ -107,6 +113,7 @@ export function useColourGroupHost(
       const name = newGroupName([...real, ...pending]);
       setDrafts([...pending, name]);
       setRenaming(name);
+      return name;
     },
     renamePending: (from, to) =>
       setDrafts(pending.map(name => (name === from ? to : name))),
@@ -333,6 +340,13 @@ function acceptedName(
   return refused || next === name || taken.includes(next) ? undefined : next;
 }
 
+/** A group's new name kept: a draft's in the drafts, any other's in the set. */
+function keepName(host: ColourGroupHost, name: string, next: string): void {
+  if (host.pending.includes(name)) host.renamePending(name, next);
+  else host.commit(renameColourGroup(host.tokens, name, next));
+  host.onNamed?.(name, next);
+}
+
 /**
  * The group's name in place: Enter or leaving keeps it, Escape keeps the old
  * one. An empty name, or one another group has, keeps the old one too.
@@ -353,11 +367,7 @@ function GroupNameField({
     done.current = true;
     host.setRenaming(null);
     const next = keep ? acceptedName(host, name, draft) : undefined;
-    if (next !== undefined && host.pending.includes(name)) {
-      host.renamePending(name, next);
-    } else if (next !== undefined) {
-      host.commit(renameColourGroup(host.tokens, name, next));
-    }
+    if (next !== undefined) keepName(host, name, next);
     if (byKey) host.setRefocus(next ?? name);
   };
   return (
@@ -398,7 +408,7 @@ export function NewGroupButton(): React.JSX.Element | null {
     <button
       type="button"
       className="nx-vars__add-row nx-colour-group__new"
-      onClick={host.addPending}
+      onClick={() => host.onNamed?.(undefined, host.addPending())}
     >
       <Plus aria-hidden="true" size={14} />
       New group

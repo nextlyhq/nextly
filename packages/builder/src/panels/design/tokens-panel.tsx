@@ -628,6 +628,7 @@ function VariableGroups({
       value={{
         ...colours,
         onMoved: (row, next) => movedInto(row, next, folds, rows.focus),
+        onNamed: (from, to) => namedOpen(folds, from, to),
       }}
     >
       {shown
@@ -709,6 +710,23 @@ function movedInto(
   );
   if (into !== undefined) openFold(folds, colourGroupFoldKey(into.name));
   focus(row.key);
+}
+
+/**
+ * A group just made, or renamed while it was open, stays open under its
+ * name: its fold is kept by name, and a name never opened reads as folded.
+ */
+function namedOpen(
+  folds: GroupFolds | undefined,
+  from: string | undefined,
+  to: string
+): void {
+  if (folds === undefined) return;
+  const was = from === undefined ? undefined : colourGroupFoldKey(from);
+  if (was !== undefined && folds.folded.has(was)) return;
+  openFold(folds, colourGroupFoldKey(to));
+  // The old name is no group's now: nothing is kept under it.
+  if (was !== undefined) folds.onFold(was, true);
 }
 
 /** What the Colours tab's group changes commit under: no row's editor. */
@@ -1122,10 +1140,11 @@ function Group({
           {children}
         </GroupRows>
       )}
-      {readOnly || folded ? null : (
+      {readOnly ? null : (
         <GroupEnd
           group={group}
           named={named}
+          folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
             onAdd(what, from, named?.name);
@@ -1213,13 +1232,19 @@ function GroupHead({
 function GroupEnd({
   group,
   named,
+  folded,
   onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
+  /** Folded, a group ends with nothing but the colours' "+ New group". */
+  folded: boolean;
   onAdd: OnAdd;
 }): React.JSX.Element | null {
   if (named?.last === false) return null;
+  // "+ New group" ends the colours whether the last group is open or not:
+  // folded with it, it would be out of reach.
+  if (folded) return named === undefined ? null : <NewGroupButton />;
   return (
     <>
       <AddRows group={group} onAdd={onAdd} />

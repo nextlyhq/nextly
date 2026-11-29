@@ -440,6 +440,43 @@ describe("the Design panel's search and folds", () => {
     }
   });
 
+  it("keeps the tab's own first group open when a request from another tab opens a group there on a first visit", async () => {
+    const store = memoryStore();
+    const tabs = {
+      colours: () => <Group id="brand" rows="brand rows" />,
+      type: () => null,
+      spacing: () => null,
+      styles: () => (
+        <>
+          <Group id="buttons" rows="button styles" />
+          <Group id="sections" rows="section styles" />
+        </>
+      ),
+    };
+    const panel = (
+      current: string,
+      request?: { view: "styles"; group: string; count: number }
+    ) => (
+      <DesignPanel
+        view={{ current, choose: vi.fn() }}
+        tabs={tabs}
+        foldStore={store}
+        {...(request === undefined ? {} : { revealRequest: request })}
+      />
+    );
+    // jsdom draws no layout, so the reveal's scroll is answered here.
+    window.Element.prototype.scrollIntoView ??= () => undefined;
+    const { rerender } = render(panel("colours"));
+    rerender(panel("styles", { view: "styles", group: "sections", count: 1 }));
+    await waitFor(() =>
+      expect(screen.getByText("section styles")).toBeTruthy()
+    );
+    expect(screen.getByText("button styles")).toBeTruthy();
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      styles: ["buttons", "sections"],
+    });
+  });
+
   it("reads the author's folds when their store arrives after the panel opened, and builds on them", () => {
     const tabs = {
       colours: () => <Reporting />,

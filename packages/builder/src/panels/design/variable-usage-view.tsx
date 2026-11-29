@@ -137,7 +137,7 @@ export function CountTip({
             )}
           </>
         }
-        disabled={quiet}
+        popupOpen={quiet}
       >
         {children}
       </ChromeTooltip>
