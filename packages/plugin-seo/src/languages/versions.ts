@@ -17,6 +17,7 @@ import {
   getCachedNextly,
   languageAddressOf,
   NextlyError,
+  type AddressHolder,
   type PageMetadataValues,
   type PluginContext,
   type PublicAddressType,
@@ -65,6 +66,13 @@ export async function servedAt(
 export type HeldLanguages = Map<string, Set<string>>;
 
 /**
+ * The key a page is kept under among pages of several types, as a batch of
+ * Singles holds them: its type and its id.
+ */
+export const holderKeyOf = (holder: AddressHolder): string =>
+  `${holder.collection}|${holder.id}`;
+
+/**
  * The paths each of `ids` holds in the record, by id and then by language:
  * every language at once, so a page's versions cost one read for a whole
  * batch of pages.
@@ -74,23 +82,53 @@ export async function heldLanguages(
   collection: string,
   ids: readonly string[]
 ): Promise<Map<string, HeldLanguages>> {
+  const held = await heldLanguagesOf(
+    ctx,
+    ids.map(id => ({ collection, id }))
+  );
+  return new Map(
+    ids.flatMap(id => {
+      const languages = held.get(holderKeyOf({ collection, id }));
+      return languages === undefined ? [] : [[id, languages] as const];
+    })
+  );
+}
+
+/**
+ * The paths each of `holders` holds in the record, by its key
+ * (`holderKeyOf`) and then by language: every language at once, so a
+ * batch of pages costs one read, of one type or of several.
+ */
+export async function heldLanguagesOf(
+  ctx: PluginContext,
+  holders: readonly AddressHolder[]
+): Promise<Map<string, HeldLanguages>> {
   const known = heldKnown.getStore();
-  if (known?.collection === collection && ids.every(id => known.ids.has(id))) {
+  if (
+    known !== undefined &&
+    holders.every(
+      holder =>
+        holder.collection === known.collection && known.ids.has(holder.id)
+    )
+  ) {
     return new Map(
-      ids.flatMap(id => {
-        const languages = known.held.get(id);
-        return languages === undefined ? [] : [[id, languages] as const];
+      holders.flatMap(holder => {
+        const languages = known.held.get(holder.id);
+        return languages === undefined
+          ? []
+          : [[holderKeyOf(holder), languages] as const];
       })
     );
   }
   const held = new Map<string, HeldLanguages>();
-  for (const row of await addressesOf(ctx, collection, ids)) {
+  for (const row of await addressesOf(ctx, holders)) {
     if (row.holder === null || row.address === null) continue;
-    const languages = held.get(row.holder.id) ?? new Map();
+    const key = holderKeyOf(row.holder);
+    const languages = held.get(key) ?? new Map();
     const paths = languages.get(row.address.locale) ?? new Set<string>();
     paths.add(row.address.path);
     languages.set(row.address.locale, paths);
-    held.set(row.holder.id, languages);
+    held.set(key, languages);
   }
   return held;
 }

@@ -11,6 +11,9 @@
  * - A block locked in Layers offers "Unlock" on its toolbar, which unlocks it
  *   as one edit that undo takes back. A block inside a locked one says which
  *   block holds it, with "Select it".
+ * - A block inside a selected Section that sticks out under the bar drawn
+ *   above the Section takes a click there; one clear of the bar still leads
+ *   straight up to the bar's buttons.
  *
  * Each test makes its own page, named uniquely, so no lock is needed.
  */
@@ -608,5 +611,126 @@ test.describe("the block toolbar over a block above the selection", () => {
     await expect(
       page.getByRole("button", { name: "Undo", exact: true })
     ).toBeDisabled();
+  });
+
+  /** A Section with `children`, its padding as given on each side. */
+  function sectionOf(
+    padding: { top: string; rest: string },
+    children: readonly Record<string, unknown>[]
+  ): Record<string, unknown> {
+    return {
+      id: SECTION,
+      type: "core/section",
+      version: 1,
+      name: "Hero section",
+      props: { as: "section", contained: true },
+      styles: {
+        base: {
+          base: {
+            padding: {
+              blockStart: padding.top,
+              blockEnd: padding.rest,
+              inlineStart: padding.rest,
+              inlineEnd: padding.rest,
+            },
+          },
+        },
+      },
+      slots: { children },
+    };
+  }
+
+  test("lets a click through to a block inside the selection that sticks out under it", async ({
+    page,
+  }) => {
+    // A badge pulled up past the top of its Section by a negative margin:
+    // with the Section selected, the bar drawn above it lies over the badge.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      sectionOf({ top: "24px", rest: "24px" }, [
+        {
+          ...text(BADGE, "New"),
+          styles: { base: { base: { margin: { blockStart: "-48px" } } } },
+        },
+        heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+      ]),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, SECTION);
+
+    const bar = await barOn(page, "above");
+    const badge = await boxOf(page, BADGE);
+    const section = await boxOf(page, SECTION);
+    // The case this is about: the badge sticks out of the Section, under
+    // the bar.
+    expect(badge.y).toBeLessThan(section.y);
+    expect(overlaps(bar, badge)).toBe(true);
+
+    // Pointing at the badge where the bar does not reach fades the bar.
+    await page.mouse.move(
+      badge.x + badge.width - 12,
+      badge.y + badge.height / 2
+    );
+    await expect(toolbar(page)).toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveAttribute("data-lets-through", "");
+
+    // On into the bar, right where Duplicate is drawn over the badge: a press
+    // there selects the badge, not Duplicate.
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const top = Math.max(badge.y, duplicate.y);
+    const bottom = Math.min(
+      badge.y + badge.height,
+      duplicate.y + duplicate.height
+    );
+    expect(bottom, "Duplicate is drawn over the badge").toBeGreaterThan(top);
+    await page.mouse.move(
+      duplicate.x + duplicate.width / 2,
+      (top + bottom) / 2,
+      { steps: 8 }
+    );
+    await expect(toolbar(page)).toHaveCSS("opacity", "0");
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => selection(page)).toEqual([BADGE]);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeDisabled();
+  });
+
+  test("still reaches its buttons straight up from a block inside the selection clear of it", async ({
+    page,
+  }) => {
+    // The control: a Heading flush with the top of the selected Section is
+    // not under the bar, so moving up from it onto the bar reaches Duplicate.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      sectionOf({ top: "0px", rest: "24px" }, [
+        heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+      ]),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, SECTION);
+
+    const bar = await barOn(page, "above");
+    const title = await boxOf(page, HERO_TITLE);
+    expect(overlaps(bar, title)).toBe(false);
+
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const x = duplicate.x + duplicate.width / 2;
+    expect(x).toBeGreaterThan(title.x);
+    await page.mouse.move(x, title.y + title.height / 2);
+    await expect(toolbar(page)).toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).not.toHaveAttribute("data-lets-through", "");
+    await page.mouse.move(x, duplicate.y + duplicate.height / 2, { steps: 12 });
+    await expect(toolbar(page)).not.toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "1");
+    await page.mouse.down();
+    await page.mouse.up();
+    // Duplicate ran: there is something to undo.
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeEnabled();
   });
 });
