@@ -345,9 +345,28 @@ describe("the children a container lines up in a row", () => {
     }
   });
 
+  it("are named by a row direction a CSS-wide keyword resolves to", () => {
+    // flex-direction is not inherited, so these resolve to its initial
+    // `row`, as the style compiler reads them too.
+    for (const flexDirection of [
+      "initial",
+      "unset",
+      "revert",
+      "revert-layer",
+    ]) {
+      expect(
+        childImageContext(none, laidOut({ display: "flex", flexDirection }))
+          ?.rowItems
+      ).toEqual(["name", "logo"]);
+    }
+  });
+
   it("are not named by a stack, a grid, or a row set only away from the base", () => {
     for (const container of [
       laidOut({ display: "flex", flexDirection: "column" }),
+      laidOut({ display: "flex", flexDirection: "column-reverse" }),
+      // Takes the parent's direction, which nothing here can know.
+      laidOut({ display: "flex", flexDirection: "inherit" }),
       laidOut({ display: "grid" }),
       laidOut({ display: "block" }),
       laidOut({}),

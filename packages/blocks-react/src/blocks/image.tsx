@@ -338,14 +338,58 @@ function emptyPicture({
     return null;
   const reason: ImageEmptyReason = missing ? "missing" : "empty";
   const inRow = node?.id !== undefined && ctx.rowItems?.includes(node.id);
+  const parts =
+    inRow === true
+      ? [
+          "in-row",
+          // A minimum outweighs any width or height, whatever its selector,
+          // so each floor is left off where the block sizes that side.
+          ...(setsOwnSize(node?.styles, LEAST_WIDTH_GIVES_WAY_TO)
+            ? []
+            : ["in-row-least-width"]),
+          ...(setsOwnSize(node?.styles, LEAST_HEIGHT_GIVES_WAY_TO)
+            ? []
+            : ["in-row-least-height"]),
+        ]
+      : ["empty"];
   return (
     <div
-      className={[className, partClass(inRow === true ? "in-row" : "empty")]
-        .filter(Boolean)
-        .join(" ")}
+      className={[className, ...parts.map(partClass)].filter(Boolean).join(" ")}
       {...{ [IMAGE_EMPTY_ATTRIBUTE]: reason }}
     />
   );
+}
+
+/** The sizes of its own that take the place of the in-row box's least width. */
+const LEAST_WIDTH_GIVES_WAY_TO = ["width", "maxWidth"] as const;
+
+/** The sizes of its own that take the place of its least height. */
+const LEAST_HEIGHT_GIVES_WAY_TO = [
+  "height",
+  "maxHeight",
+  "aspectRatio",
+] as const;
+
+/**
+ * Whether a block sets any of `properties` for itself, on any device or in
+ * any state (`styles` is by state, then breakpoint): a floor kept where the
+ * block sets the size would hold there too, and outweigh it.
+ */
+function setsOwnSize(styles: unknown, properties: readonly string[]): boolean {
+  const byState = asRecord(styles);
+  return Object.values(byState).some(byPoint =>
+    Object.values(asRecord(byPoint)).some(stored => {
+      const values = asRecord(stored);
+      return properties.some(property => values[property] !== undefined);
+    })
+  );
+}
+
+/** A value that is a plain object, or an empty one. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 /** One place a picture may come from: a media id, or an address. */
@@ -838,10 +882,7 @@ const IMAGE_PARTS = {
   // The same box in a row, where a picture is most often a logo: no wider
   // than 200px, nor than the row, and as tall as the row's line, which its
   // other blocks set, so it stands beside them rather than as a 16:9 band
-  // across the header. A line of text tall where it sits alone on a line.
-  // In a row that does not wrap it gives up width with the blocks beside it,
-  // down to the room the editor's three choices need, so the row never runs
-  // past its edge for it. A size or a proportion set on the block still
+  // across the header. A size or a proportion set on the block still
   // outweighs these.
   "in-row": {
     baseStyles: {
@@ -849,13 +890,23 @@ const IMAGE_PARTS = {
         base: {
           display: "block",
           width: "200px",
-          minWidth: "5rem",
           maxWidth: "100%",
-          minHeight: "1.5rem",
           alignSelf: "stretch",
         },
       },
     },
+  },
+  // Its floors, each drawn only where the block sets no size of its own on
+  // that side (`emptyPicture`), since a minimum would outweigh that size. In
+  // a row that does not wrap the box gives up width with the blocks beside
+  // it, down to the room the editor's three choices need, so the row never
+  // runs past its edge for it; and it is a line of text tall where it sits
+  // alone on a line.
+  "in-row-least-width": {
+    baseStyles: { base: { base: { minWidth: "5rem" } } },
+  },
+  "in-row-least-height": {
+    baseStyles: { base: { base: { minHeight: "1.5rem" } } },
   },
   // The caption takes the block's text size itself, inside its figure: set
   // on the figure, a size would reach the caption scaled by its own smaller

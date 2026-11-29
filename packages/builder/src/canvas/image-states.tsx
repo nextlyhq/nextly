@@ -1095,7 +1095,13 @@ function Choice({
       type="button"
       size="sm"
       {...(variant === undefined ? {} : { variant })}
-      className="nx-image-state__choice"
+      // On a small box it is an icon, which the stylesheet gives the 24px
+      // square it is pressed in.
+      className={
+        small
+          ? "nx-image-state__choice nx-image-state__choice--icon"
+          : "nx-image-state__choice"
+      }
       title={small ? words : undefined}
       onClick={onClick}
     >

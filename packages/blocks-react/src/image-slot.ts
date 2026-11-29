@@ -413,12 +413,20 @@ interface SizedNode {
 /** The displays that line a container's children up along one line. */
 const FLEX_DISPLAYS: ReadonlySet<unknown> = new Set(["flex", "inline-flex"]);
 
-/** The flex directions that run along a row; unset, a flex box runs so. */
-const ROW_DIRECTIONS: ReadonlySet<unknown> = new Set([
-  undefined,
-  "row",
-  "row-reverse",
-]);
+/**
+ * Whether a stored flex direction runs along a row, read as the style
+ * compiler reads it (`blocks-engine`'s contain-inset flags): every value but
+ * a column and `inherit` is a row. Unset, a flex box runs so; and since
+ * flex-direction is not inherited, `initial`, `unset` and the reverts resolve
+ * to its initial `row`. `inherit` takes the parent's direction, which nothing
+ * here can know, so it is not read as one.
+ */
+function runsAsRow(direction: unknown): boolean {
+  if (direction === undefined) return true;
+  if (typeof direction !== "string") return false;
+  const value = direction.trim().toLowerCase();
+  return !value.startsWith("column") && value !== "inherit";
+}
 
 /**
  * The ids of the children a container lines up side by side, as Layout ›
@@ -431,7 +439,7 @@ const ROW_DIRECTIONS: ReadonlySet<unknown> = new Set([
 function rowItemsOf(node: SizedNode): readonly string[] | undefined {
   const base = recordOf(recordOf(recordOf(node.styles)?.base)?.base);
   if (base === undefined || !FLEX_DISPLAYS.has(base.display)) return undefined;
-  if (!ROW_DIRECTIONS.has(base.flexDirection)) return undefined;
+  if (!runsAsRow(base.flexDirection)) return undefined;
   const children = recordOf(node.slots)?.children;
   if (!Array.isArray(children)) return undefined;
   return children.flatMap(child => {

@@ -411,6 +411,10 @@ describe("an Image on a box a line of text tall", () => {
       // drawn beside the icon.
       expect(button.querySelector(".nx-sr-only")?.textContent).toBe(name);
       expect(button.getAttribute("title")).toBe(name);
+      // The icon is pressed in the 24px square its class gives it.
+      expect(button.classList.contains("nx-image-state__choice--icon")).toBe(
+        true
+      );
     }
   });
 
@@ -438,11 +442,13 @@ describe("an Image on a box a line of text tall", () => {
       .flatMap(([, selectors]) => (selectors ?? "").split(","))
       .map(selector => selector.trim())
       .filter(selector => selector.includes('[data-plate-size="small"]'));
-    expect(lifted.length).toBeGreaterThan(0);
+    // The aside itself is lifted: without its rule a link's panel would
+    // stay inside the small box, whatever else is positioned.
+    expect(
+      lifted.some(selector => selector.endsWith(".nx-image-state__aside"))
+    ).toBe(true);
     for (const selector of lifted) {
-      expect(selector).toMatch(
-        /(\.nx-image-state__aside|\.nx-image-state__choice::after)$/
-      );
+      expect(selector).toMatch(/\.nx-image-state__aside$/);
     }
   });
 
@@ -451,6 +457,9 @@ describe("an Image on a box a line of text tall", () => {
     const upload = screen.getByRole("button", { name: "Upload" });
     expect(upload.textContent).toBe("Upload");
     expect(upload.querySelector("svg")).toBeNull();
+    expect(upload.classList.contains("nx-image-state__choice--icon")).toBe(
+      false
+    );
   });
 });
 

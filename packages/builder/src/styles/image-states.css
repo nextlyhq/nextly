@@ -242,7 +242,7 @@
   border-radius: var(--radius-sm);
 }
 
-.nx-image-state[data-plate-size="small"] .nx-image-state__choice::after {
+.nx-image-state__choice--icon::after {
   content: "";
   position: absolute;
   inset: -0.25rem;

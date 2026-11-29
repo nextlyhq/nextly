@@ -252,6 +252,20 @@ function boxPart(html: string): string | undefined {
     ?.replace("nx-bp-core--image--", "");
 }
 
+/** The declarations of the part rules the empty box wears, joined. */
+function boxPartDeclarations(html: string): string {
+  const box = /<div class="([^"]*)" data-nx-image-empty/.exec(html)?.[1] ?? "";
+  const parts = box
+    .split(" ")
+    .filter(name => name.startsWith("nx-bp-core--image--"));
+  return rulesIn(html)
+    .filter(({ selector }) =>
+      parts.some(part => new RegExp(`\\.${part}(?![\\w-])`).test(selector))
+    )
+    .map(({ body }) => body)
+    .join(";");
+}
+
 describe("the empty box in a row", () => {
   it("is logo-sized: 200px at most, as tall as the row's line, at no weight", async () => {
     const html = await draw(
@@ -267,10 +281,44 @@ describe("the empty box in a row", () => {
     expect(rule?.body).toMatch(/align-self:\s*stretch/);
     expect(rule?.body).not.toMatch(/aspect-ratio/);
     // It gives up width in a row that does not wrap, down to its choices'.
-    expect(rule?.body).toMatch(/min-width:\s*5rem/);
+    expect(boxPartDeclarations(html)).toMatch(/min-width:\s*5rem/);
+    expect(boxPartDeclarations(html)).toMatch(/min-height:\s*1\.5rem/);
     expect(rule?.body).not.toMatch(/flex-shrink:\s*0/);
     // A size set on the block itself still outweighs it.
     expect(rule?.selector).toMatch(/:where\([^)]*nx-bp-core--image--in-row/);
+  });
+
+  it("keeps a narrow width or a short height the block sets for itself", async () => {
+    // A minimum outweighs any width, whatever its selector, so the floors
+    // are left off a box whose block sets that size: a 40px logo's box is
+    // 40px wide, not the 5rem the editor's choices would take.
+    const narrow = await draw(
+      page(
+        boxOf(
+          HEADER_ROW,
+          imageNode(PLACED, { styles: { base: { base: { width: "40px" } } } })
+        )
+      ),
+      "canvas"
+    );
+    expect(boxPart(narrow)).toBe("in-row");
+    expect(boxPartDeclarations(narrow)).not.toMatch(/min-width/);
+    expect(boxPartDeclarations(narrow)).toMatch(/min-height:\s*1\.5rem/);
+
+    // On any device or state, since the floor would hold there too.
+    const short = await draw(
+      page(
+        boxOf(
+          HEADER_ROW,
+          imageNode(PLACED, {
+            styles: { base: { mobile: { height: "1rem" } } },
+          })
+        )
+      ),
+      "canvas"
+    );
+    expect(boxPartDeclarations(short)).not.toMatch(/min-height/);
+    expect(boxPartDeclarations(short)).toMatch(/min-width:\s*5rem/);
   });
 
   it("is the 16:9 box outside a row: in a stack, a grid, or a plain box", async () => {
