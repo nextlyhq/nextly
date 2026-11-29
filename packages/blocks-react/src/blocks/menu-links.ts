@@ -1,0 +1,118 @@
+/**
+ * A Menu's links as stored: one list of records on the block, each a page
+ * (or another entry with an address of its own) picked by reference, or a
+ * typed link, with an optional label, how it opens, and sub-links one level
+ * deep.
+ *
+ * Stored in the block rather than as a child block per link: a link has
+ * nothing to style of its own beyond the menu's parts, the menu stays one
+ * Layers row, and the one list is drawn for every screen size. A picked
+ * page is stored by reference only, so its title and its address are read
+ * when the page is drawn, and a rename or a new address reaches every menu
+ * without an edit.
+ *
+ * @module blocks/menu-links
+ */
+import { isPlainRecord, type PropSchema } from "@nextlyhq/blocks-engine";
+
+import { LINK_PROPS, text, type LinkProps } from "./props";
+
+/** One of a Menu's links, read from what is stored. */
+export interface MenuLink extends LinkProps {
+  /**
+   * Its id: the stored one, so selecting, undoing and drawing a link names
+   * the same link every time it is read; else one made from its place.
+   */
+  readonly id: string;
+  /** Its label. Empty means "use the picked page's title". */
+  readonly label: string;
+  /** Its sub-links, always empty on a sub-link. */
+  readonly children: readonly MenuLink[];
+}
+
+/** The fields every link has, a top link's and a sub-link's alike. */
+const LINK_FIELDS = {
+  label: {
+    label: "Label",
+    type: "text",
+    hint: "Left empty, the page's title is shown.",
+  },
+  ...LINK_PROPS,
+} as const;
+
+/**
+ * The `links` prop's declaration: top links holding sub-links, and sub-links
+ * declared with no `children` of their own, so a sub-link has nowhere to
+ * hold one. Reading what is stored (`menuLinksOf`) holds the same line for a
+ * value written some other way.
+ */
+export const MENU_LINKS_PROP: PropSchema = {
+  label: "Links",
+  section: "Links",
+  type: "array",
+  of: "object",
+  item: {
+    ...LINK_FIELDS,
+    children: {
+      label: "Sub-links",
+      type: "array",
+      of: "object",
+      item: LINK_FIELDS,
+    },
+  },
+};
+
+/**
+ * A stored list of links, read safely: a record that is not one is skipped,
+ * every field is read as its type or left out, and a sub-link's own
+ * `children` are dropped, so a menu is never more than one level deep
+ * whatever was written. A link keeps its stored id where it has a usable one
+ * not already taken in the menu; otherwise its id is made from its place
+ * (`2`, a sub-link `2.0`), the same each time the same value is read.
+ */
+export function menuLinksOf(value: unknown): MenuLink[] {
+  const taken = new Set<string>();
+  return linksOf(value, "", true, taken);
+}
+
+function linksOf(
+  value: unknown,
+  parent: string,
+  top: boolean,
+  taken: Set<string>
+): MenuLink[] {
+  if (!Array.isArray(value)) return [];
+  const links: MenuLink[] = [];
+  value.forEach((stored: unknown, index) => {
+    if (!isPlainRecord(stored)) return;
+    const own = text(stored.id).trim();
+    const id = own !== "" && !taken.has(own) ? own : `${parent}${index}`;
+    taken.add(id);
+    const target = stored.target;
+    links.push({
+      id,
+      label: text(stored.label).trim(),
+      ...optionalText("href", stored.href),
+      ...optionalText("entryCollection", stored.entryCollection),
+      ...optionalText("entryId", stored.entryId),
+      ...(target === "_blank" || target === "_self" ? { target } : {}),
+      ...optionalText("rel", stored.rel),
+      children: top ? linksOf(stored.children, `${id}.`, false, taken) : [],
+    });
+  });
+  return links;
+}
+
+/** `{ [name]: value }` for usable text, else nothing. */
+function optionalText<K extends string>(
+  name: K,
+  value: unknown
+): Partial<Record<K, string>> {
+  const read = text(value);
+  return read === "" ? {} : ({ [name]: read } as Record<K, string>);
+}
+
+/** Every link of a menu, each top link followed by its sub-links. */
+export function everyLink(links: readonly MenuLink[]): MenuLink[] {
+  return links.flatMap(link => [link, ...link.children]);
+}

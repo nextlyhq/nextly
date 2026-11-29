@@ -225,10 +225,21 @@ function countedLinks(budget: QueryBudget): {
     refs: readonly { readonly collection: string; readonly id: string }[],
     claim: ReadClaim
   ) => Promise<boolean>;
+  /**
+   * Many links with titles, as a Menu asks: one visitor read per batch of
+   * a collection's entries, then their links' batches, as the route reads.
+   */
+  links: NonNullable<PageContext["resolveEntryLinks"]>;
 } {
   const known = new Set<string>();
   const key = (collection: string, id: string) => `${collection}\u0000${id}`;
-  return {
+  const counted: {
+    resolve: PageContext["resolveEntryPath"];
+    ahead: (
+      refs: readonly { readonly collection: string; readonly id: string }[],
+      claim: ReadClaim
+    ) => Promise<boolean>;
+  } = {
     // Settled only once every read it needed was granted: a link refused
     // is asked again by the next block that draws it, and named as unread,
     // as the published page's resolver leaves it.
@@ -262,6 +273,28 @@ function countedLinks(budget: QueryBudget): {
         }
       }
       return Promise.resolve(true);
+    },
+  };
+  return {
+    ...counted,
+    links: async (refs, claim) => {
+      const byCollection = new Map<string, Set<string>>();
+      for (const { collection, id } of refs) {
+        byCollection.set(
+          collection,
+          (byCollection.get(collection) ?? new Set<string>()).add(id)
+        );
+      }
+      for (const ids of byCollection.values()) {
+        for (let at = 0; at < ids.size; at += BATCH_SIZE) {
+          if (!budget.take({ ...claim, kind: "link" })) {
+            return refs.map(() => null);
+          }
+        }
+      }
+      await counted.ahead(refs, claim ?? {});
+      // The editor draws no address for a link to an entry.
+      return refs.map(() => null);
     },
   };
 }
@@ -449,6 +482,7 @@ export async function countPageReads(
     queries: budget,
     resolveMedia: media.resolve,
     resolveEntryPath: links.resolve,
+    resolveEntryLinks: links.links,
   };
   // The route's own relation read, through the editor's data provider, so
   // the rows come back and what a list draws through them (a link or an

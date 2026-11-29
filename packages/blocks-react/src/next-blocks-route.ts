@@ -705,6 +705,9 @@ export function blocksRouteConfig(
         queries: budget,
         resolveMedia: media.resolve,
         resolveEntryPath: entryPaths.resolve,
+        // Many links at once with their entries' titles, read as a visitor
+        // reads the entries: one read per collection for a whole menu.
+        resolveEntryLinks: entryPaths.links,
         // The published page draws the Lucide set, vendored with this package.
         resolveIcon: resolveLucideIcon,
         // A list whose source is a named query runs it as a visitor reads.

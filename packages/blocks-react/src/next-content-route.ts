@@ -42,7 +42,7 @@ import type {
 import type { ReactElement } from "react";
 
 import { blocksRouteConfig, perRequestNotFound } from "./next-blocks-route";
-import { linkLanguageOf } from "./next-entry-paths";
+import { linkLanguageOf, withServedPath } from "./next-entry-paths";
 import { FORM_DOCUMENT_KEY } from "./next-forms";
 import type {
   BlocksPageConfig,
@@ -199,49 +199,67 @@ export function buildContentRoute(
     config.around === undefined || config.pages.around !== undefined
       ? config.pages
       : { ...config.pages, around: config.around };
+  /**
+   * The address the store holds for an entry, at the address the route
+   * serves it at in the language a page is drawn in, as the route's own
+   * redirects and head are: cached on a public route under the store's tags.
+   * Asked only of an entry the public may read.
+   */
+  const servedPathOf = async (
+    held: NonNullable<typeof entryPath>,
+    collection: string,
+    id: string,
+    drawnIn: string | undefined
+  ): Promise<string | null> => {
+    const locale = drawnIn ?? config.pages.locale;
+    const language = linkLanguageOf(config.pages.locale, drawnIn);
+    const read = async () => {
+      const path = await held(collection, id, locale);
+      return path === null ? null : await servedAddress(path, language);
+    };
+    if (!isPublic) return await read();
+    return await cachedFind(read, {
+      tags: await addressTags(),
+      keyParts: [
+        "nextly-content-entry-path",
+        config.pages.cacheScope ?? "",
+        locale ?? "",
+        // Formed for a segment's request, or left as the path.
+        language.fromSegment ? "formed" : "",
+        collection,
+        id,
+      ],
+      revalidate: await releaseBoundedRevalidate(config.pages.revalidate),
+    });
+  };
   const pages: BlocksPageConfig =
     ownPages.resolveEntryPath !== undefined || entryPath === undefined
       ? ownPages
       : {
           ...ownPages,
-          resolveEntryPath: async (collection, id, drawnIn) => {
-            // Read in the language the page is drawn in: a target is
-            // published, and holds its address, per language.
-            const locale = drawnIn ?? config.pages.locale;
-            // A read the public is refused outright (a collection it may not
-            // read at all, or one that no longer exists) is no target either:
-            // a link resolver answers null where there is no path to draw.
-            const target = await publicRead(
-              collection,
-              id,
-              ["id"],
-              locale
-            ).catch(() => null);
-            if (target === null) return null;
-            // The path the store holds, at the address the route serves it
-            // at in that language, as the route's own redirects and head are.
-            const language = linkLanguageOf(config.pages.locale, drawnIn);
-            const read = async () => {
-              const path = await entryPath(collection, id, locale);
-              return path === null ? null : await servedAddress(path, language);
-            };
-            if (!isPublic) return await read();
-            return await cachedFind(read, {
-              tags: await addressTags(),
-              keyParts: [
-                "nextly-content-entry-path",
-                config.pages.cacheScope ?? "",
-                locale ?? "",
-                // Formed for a segment's request, or left as the path.
-                language.fromSegment ? "formed" : "",
+          // Kept with its served address, so a batch of links that read
+          // their entries as the public does asks the store alone for each.
+          resolveEntryPath: withServedPath(
+            async (collection: string, id: string, drawnIn?: string) => {
+              // Read in the language the page is drawn in: a target is
+              // published, and holds its address, per language.
+              const locale = drawnIn ?? config.pages.locale;
+              // A read the public is refused outright (a collection it may
+              // not read at all, or one that no longer exists) is no target
+              // either: a link resolver answers null where there is no path
+              // to draw.
+              const target = await publicRead(
                 collection,
                 id,
-              ],
-              revalidate: await releaseBoundedRevalidate(
-                config.pages.revalidate
-              ),
-            });
-          },
+                ["id"],
+                locale
+              ).catch(() => null);
+              if (target === null) return null;
+              return await servedPathOf(entryPath, collection, id, drawnIn);
+            },
+            (collection, id, drawnIn) =>
+              servedPathOf(entryPath, collection, id, drawnIn)
+          ),
         };
   // A page is served by the pages route itself, so it is drawn exactly as
   // `createBlocksPage` draws it: its draft gate, its list's later pages, its
