@@ -182,7 +182,7 @@ const list = (): HTMLElement =>
   screen.getByRole("listbox", { name: "Site colors" });
 const rows = (): string[] =>
   within(list())
-    .getAllByRole("option")
+    .queryAllByRole("option")
     .map(row => row.textContent ?? "");
 const search = (text: string): void => {
   fireEvent.change(screen.getByRole("combobox", { name: "Search colors" }), {
@@ -421,6 +421,72 @@ describe("Save as color", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "This color could not be saved. Try again."
     );
+  });
+});
+
+describe("what the picker leaves alone", () => {
+  it("connects nothing when the picker is closed before a slow save is stored", async () => {
+    let finish: (identity: string) => void = () => undefined;
+    const save: SaveColourVariable = () =>
+      new Promise(resolve => {
+        finish = resolve;
+      });
+    const live = mountLive({ base: { backgroundColor: "#123456" }, save });
+    open(BACKGROUND);
+    search("white");
+    fireEvent.click(
+      within(list()).getByRole("option", { name: "Save as color" })
+    );
+    // Closed while the save is on its way, and the field set another way.
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search colors" }), {
+      key: "Escape",
+    });
+    await act(async () => {
+      finish("color.white");
+      await Promise.resolve();
+    });
+    expect(stored(live, "backgroundColor")).toBe("#123456");
+  });
+
+  it('offers no "Use transparent" on a text colour, where None is not offered', () => {
+    mountLive({ save: () => Promise.resolve("color.transparent") });
+    open(TEXT);
+    search("transparent");
+    // No site colour here is transparent, so nothing answers.
+    expect(rows()).toEqual([]);
+    expect(screen.getByText("No colors match this search.")).toBeDefined();
+  });
+
+  it("keeps None and Not set out of Recent: neither is a colour", () => {
+    const store = memory();
+    mountLive({ base: { backgroundColor: "#123456" }, store });
+    open(BACKGROUND);
+    fireEvent.click(
+      within(list()).getByRole("option", { name: "None (transparent)" })
+    );
+    open(BACKGROUND);
+    fireEvent.click(within(list()).getByRole("option", { name: /^Not set/ }));
+    expect(store.value).toBeNull();
+  });
+
+  it("holds its height while a search narrows the list, so it does not jump", () => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(312);
+    try {
+      mountLive();
+      open(BACKGROUND);
+      const area = list().closest<HTMLElement>(
+        ".nx-style-inspector__variables"
+      );
+      expect(area?.style.minHeight).toBe("");
+      search("white");
+      expect(area?.style.minHeight).toBe("312px");
+      search("");
+      expect(area?.style.minHeight).toBe("");
+    } finally {
+      height.mockRestore();
+    }
   });
 });
 

@@ -1160,6 +1160,27 @@ describe("a colour a picker's search reads as a value", () => {
     expect(holding("#fffffe")).toEqual([]);
   });
 
+  it("finds a saved colour written as hsl() or a colour word, which no swatch reads", () => {
+    const unread = (label: string, value: string): SiteVariable => ({
+      ...colour(label, value),
+      pair: { light: undefined, dark: undefined },
+      swatch: undefined,
+    });
+    const offered = [
+      unread("Chalk", "hsl(0 0% 100%)"),
+      unread("Snowy", "white"),
+      unread("Clear", "transparent"),
+    ];
+    expect(
+      searchedColour("#fff", offered)?.saved.map(variable => variable.label)
+    ).toEqual(["Chalk", "Snowy"]);
+    expect(
+      searchedColour("transparent", offered)?.saved.map(
+        variable => variable.label
+      )
+    ).toEqual(["Clear"]);
+  });
+
   it.each([
     "yellow 500",
     "yellow",

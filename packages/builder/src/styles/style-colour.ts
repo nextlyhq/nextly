@@ -726,13 +726,17 @@ function typedColourValue(text: string): TypedColourValue | undefined {
     : { hex: toHex(read, read.alpha).toLowerCase(), word: undefined };
 }
 
-/** Whether a variable holds this colour, in light or dark. */
+/**
+ * Whether a variable holds this colour, in light or dark: as its swatches
+ * read it, or, for a value they cannot read (`hsl()`, a colour word), as a
+ * search reads it.
+ */
 function holdsColour(variable: SiteVariable, hex: string | undefined): boolean {
+  if (hex === undefined) return false;
   return (
-    hex !== undefined &&
     [variable.pair.light, variable.pair.dark].some(
       value => value?.toLowerCase() === hex
-    )
+    ) || typedColourValue(variable.value)?.hex === hex
   );
 }
 

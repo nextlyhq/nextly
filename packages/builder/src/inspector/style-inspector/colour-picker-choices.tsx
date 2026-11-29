@@ -153,7 +153,7 @@ function searchedRows(
   query: string,
   resting: readonly PickerRow[],
   choices: readonly SiteVariable[],
-  canSave: boolean
+  offers: { canSave: boolean; none: boolean }
 ): readonly PickerRow[] {
   const text = query.trim();
   if (text === "") return resting;
@@ -163,8 +163,12 @@ function searchedRows(
     return row === undefined ? [] : [row];
   };
   const colour = searchedColour(text, choices);
+  // "transparent" is None by another name, offered only where None is.
+  if (colour !== undefined && colour.value === "transparent" && !offers.none) {
+    return colour.saved.flatMap(listed);
+  }
   if (colour !== undefined) {
-    const offers: PickerRow[] = [
+    const rows: PickerRow[] = [
       {
         key: "\u0000use",
         label: `${COLOUR_PICKER_WORDS.use} ${colour.value}`,
@@ -172,15 +176,15 @@ function searchedRows(
         row: { kind: "use", value: colour.value },
       },
     ];
-    if (canSave) {
-      offers.push({
+    if (offers.canSave) {
+      rows.push({
         key: "\u0000save",
         label: COLOUR_PICKER_WORDS.saveAs,
         group: LEADING_GROUP,
         row: { kind: "save", colour },
       });
     }
-    return [...offers, ...colour.saved.flatMap(listed)];
+    return [...rows, ...colour.saved.flatMap(listed)];
   }
   const needle = text.toLowerCase();
   const leading = resting.filter(
@@ -364,6 +368,19 @@ export function ColourChoices({
   const [query, setQuery] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [refused, setRefused] = React.useState(false);
+  const area = React.useRef<HTMLDivElement>(null);
+  // The height the list had at rest, held while a search narrows it, so the
+  // popover keeps its size and side under the author's typing.
+  const [held, setHeld] = React.useState<number | undefined>(undefined);
+  // Whether this list is still drawn: a save answered after the picker
+  // closed connects nothing, since the author may have set the field since.
+  const drawn = React.useRef(true);
+  React.useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
   const { byIdentity, groups } = React.useMemo(
     () => groupsOf(tokens),
     [tokens]
@@ -390,11 +407,13 @@ export function ColourChoices({
     setRefused(false);
     void save({ name: colour.name, value: colour.value }).then(
       identity => {
+        if (!drawn.current) return;
         setSaving(false);
         if (identity === undefined) setRefused(true);
         else choose({ $token: identity });
       },
       () => {
+        if (!drawn.current) return;
         setSaving(false);
         setRefused(true);
       }
@@ -409,7 +428,11 @@ export function ColourChoices({
     else saveColour(what.colour);
   };
   return (
-    <div className="nx-style-inspector__variables">
+    <div
+      className="nx-style-inspector__variables"
+      ref={area}
+      style={held === undefined ? undefined : { minHeight: `${held}px` }}
+    >
       <ChoiceList<PickerRow>
         choices={resting}
         currentKey={currentKeyOf(stored)}
@@ -423,12 +446,18 @@ export function ColourChoices({
         groups={listedGroups}
         search={{
           filter: (rows, typed) =>
-            searchedRows(typed, rows, choices, save !== undefined).map(row =>
+            searchedRows(typed, rows, choices, {
+              canSave: save !== undefined,
+              none: offersNone,
+            }).map(row =>
               row.row.kind === "save" && saving
                 ? { ...row, label: COLOUR_PICKER_WORDS.saving, disabled: true }
                 : row
             ),
           onQuery: typed => {
+            // Measured as the search starts, while the list is still whole.
+            if (typed.trim() === "") setHeld(undefined);
+            else if (query.trim() === "") setHeld(area.current?.offsetHeight);
             setQuery(typed);
             setRefused(false);
           },

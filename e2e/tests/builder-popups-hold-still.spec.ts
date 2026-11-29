@@ -498,11 +498,18 @@ test.describe("a builder popup holds still while its content changes", () => {
           pointer: popup.getByRole("listbox", { name: "Site colors" }),
           change: async () => {
             await custom.click();
-            await expect(popup.getByLabel("Hex colour")).toBeInViewport();
+            await expect(custom).toHaveAttribute("aria-expanded", "true");
+            await expect(popup.getByLabel("Hex colour")).toBeAttached();
           },
         };
       },
     });
+    // Below the list, which kept its rows: reached by scrolling the picker.
+    const hex = page
+      .locator('[data-slot="popover-content"].nx-style-inspector__picker')
+      .getByLabel("Hex colour");
+    await hex.scrollIntoViewIfNeeded();
+    await expect(hex).toBeInViewport();
   });
 
   test("one side of a block's spacing, as a refusal is said in it", async ({

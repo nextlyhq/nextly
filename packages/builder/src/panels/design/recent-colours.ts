@@ -158,7 +158,10 @@ export function useRecentColours(): readonly [
   // Read by the rule it was written by, so nothing else under the key is
   // offered as a colour.
   const colours = React.useMemo(
-    () => list.filter(colour => isRawColour(colour)),
+    () =>
+      list.filter(
+        colour => !colour.startsWith(VARIABLE_MARK) && isRawColour(colour)
+      ),
     [list]
   );
   const remember = React.useCallback(
