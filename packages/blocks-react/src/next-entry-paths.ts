@@ -334,7 +334,10 @@ type VisitorRows = (
   select: readonly string[] | undefined
 ) => Promise<
   | "spent"
-  | { readonly items: readonly Readonly<Record<string, unknown>>[] }
+  | {
+      readonly items: readonly Readonly<Record<string, unknown>>[];
+      readonly meta?: unknown;
+    }
   | undefined
 >;
 
@@ -365,7 +368,10 @@ function visitorRows(
  * The ids of `chunk` the visitor read, each with its title: the id and the
  * declared title field selected, asked again for the ids alone where the
  * visitor may not read that field; every field, and the rule asked of them,
- * where no definition names one.
+ * where no definition names one. Rows that cannot be matched to the ids
+ * asked (an `afterRead` hook that rewrites or drops ids) settle nothing, so
+ * each id is then read on its own and its one row taken as its answer, as
+ * a link's own address read is.
  */
 async function titledRowsOf(
   rows: VisitorRows,
@@ -373,6 +379,37 @@ async function titledRowsOf(
   chunk: readonly string[],
   naming: { readonly declared: boolean; readonly field?: string }
 ): Promise<"spent" | Map<string, string | undefined>> {
+  const read = await titledRead(rows, collection, chunk, naming);
+  if (read === "spent") return "spent";
+  const matched = matchedRows(read.items, read.total, chunk);
+  if (matched !== undefined) return titlesOf(matched, naming, read.field);
+  const titled = new Map<string, string | undefined>();
+  for (const id of chunk) {
+    const one = await titledRowsOf(rows, collection, [id], naming);
+    if (one === "spent") return "spent";
+    for (const [found, title] of one) titled.set(found, title);
+  }
+  return titled;
+}
+
+/**
+ * One visitor read of `chunk`, the title field selected where the
+ * definition names one, asked again without it where the visitor may not
+ * read that field; with the field the rows carry.
+ */
+async function titledRead(
+  rows: VisitorRows,
+  collection: string,
+  chunk: readonly string[],
+  naming: { readonly declared: boolean; readonly field?: string }
+): Promise<
+  | "spent"
+  | {
+      readonly items: readonly Readonly<Record<string, unknown>>[];
+      readonly total: number | undefined;
+      readonly field: string | undefined;
+    }
+> {
   let field = naming.field;
   const select = (named: string | undefined) =>
     naming.declared
@@ -384,17 +421,47 @@ async function titledRowsOf(
     found = await rows(collection, chunk, select(field));
   }
   if (found === "spent") return "spent";
-  const asked = new Set(chunk);
+  const total = isPlainRecord(found?.meta) ? found.meta.total : undefined;
+  return {
+    items: found?.items ?? [],
+    total: typeof total === "number" ? total : undefined,
+    field,
+  };
+}
+
+/**
+ * The rows of `items` by the id of `chunk` each answers, or `undefined`
+ * where they cannot be matched with certainty. One id asked is answered by
+ * the one row its read found, whatever id that row is returned with.
+ */
+function matchedRows(
+  items: readonly Readonly<Record<string, unknown>>[],
+  total: number | undefined,
+  chunk: readonly string[]
+): Map<string, Readonly<Record<string, unknown>>> | undefined {
+  const [only] = chunk;
+  if (chunk.length === 1 && only !== undefined) {
+    const [row] = items;
+    return items.length === 1 && row !== undefined
+      ? new Map([[only, row]])
+      : new Map();
+  }
+  return rowsById({ items, meta: { total: total ?? items.length } }, chunk);
+}
+
+/** Each matched row's title, by the field `naming` names or the rule. */
+function titlesOf(
+  matched: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+  naming: { readonly declared: boolean },
+  field: string | undefined
+): Map<string, string | undefined> {
   const titled = new Map<string, string | undefined>();
-  for (const item of found?.items ?? []) {
-    const id: unknown = item.id;
-    if (typeof id !== "string" && typeof id !== "number") continue;
-    if (!asked.has(String(id))) continue;
+  for (const [id, item] of matched) {
     const named = naming.declared
       ? field
       : entryTitleField(undefined, Object.keys(item));
     titled.set(
-      String(id),
+      id,
       named === undefined ? undefined : readableTitleText(item[named])
     );
   }

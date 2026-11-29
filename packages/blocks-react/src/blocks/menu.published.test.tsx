@@ -123,7 +123,12 @@ function instance(
   stored: Record<string, Row[]>,
   titles: Record<string, string> = {},
   /** Fields each collection keeps from visitors. */
-  hidden: Record<string, readonly string[]> = {}
+  hidden: Record<string, readonly string[]> = {},
+  /**
+   * The id each row is returned with, as an `afterRead` hook may rewrite
+   * it; matched on the stored id, as the database matches.
+   */
+  shownId: (id: unknown) => unknown = id => id
 ) {
   const find = vi.fn(async (args: Row) => {
     const all = (stored[String(args.collection)] ?? []).filter(
@@ -151,7 +156,8 @@ function instance(
           : Object.fromEntries(
               Object.entries(row).filter(([key]) => select[key] === true)
             )
-      );
+      )
+      .map(row => ({ ...row, id: shownId(row.id) }));
     return { items, meta: { total: all.length } };
   });
   // The Direct API's own read of a definition, by its name and argument,
@@ -280,6 +286,20 @@ describe("a Menu on the pages route", () => {
     stored.pages[1] = { ...stored.pages[1]!, slug: "company" };
     expect(linksIn((await served(nextly)).html)).toEqual([
       ["Who we are", "/company"],
+    ]);
+  });
+
+  it("names a picked page by its title where its collection's reads return rewritten ids, by the id it asked", async () => {
+    // A hook that rewrites every returned id: a batch's rows cannot be
+    // matched to the ids asked, so each is read on its own.
+    const nextly = instance(
+      site(menuOf([pick("pages", "p2"), pick("pages", "p3")])),
+      {},
+      {},
+      id => `public-${String(id)}`
+    );
+    expect(linksIn((await served(nextly)).html)).toEqual([
+      ["About us", "/about"],
     ]);
   });
 
@@ -557,11 +577,13 @@ describe("a Menu on the content route", () => {
 });
 
 /** The two ways a page links to entries: a menu's batch, a list's links. */
-type LinkingPart = "menu" | "list";
+type LinkingPart = "menu" | "list" | "hidden";
 
 /**
- * A page holding `parts`: a Menu of three picked pages, and a list of three
- * posts each drawing a button that links to its post.
+ * A page holding `parts`: a Menu of three picked pages; a list of three
+ * posts each drawing a button that links to its post; and a Menu whose
+ * every link a visitor cannot follow (a draft page, a members-only page, a
+ * deleted page, a draft post), which draws nothing.
  */
 function linkingPage(parts: readonly LinkingPart[]): {
   document: BlockDocument;
@@ -575,6 +597,19 @@ function linkingPage(parts: readonly LinkingPart[]): {
       type: "core/menu",
       version: 1,
       props: { links: three.map(row => pick("pages", String(row.id))) },
+    },
+    hidden: {
+      id: "hidden-menu",
+      type: "core/menu",
+      version: 1,
+      props: {
+        links: [
+          pick("pages", "p3"),
+          pick("pages", "p4"),
+          pick("pages", "p99"),
+          pick("posts", "s9"),
+        ],
+      },
     },
     list: {
       id: "posts",
@@ -606,12 +641,16 @@ function linkingPage(parts: readonly LinkingPart[]): {
     slug: `post-${id}`,
     title: `Post ${id}`,
   }));
-  const hrefs = parts.flatMap(part =>
-    part === "menu"
-      ? three.map(row => `/${String(row.slug)}`)
-      : posts.map(row => `/post-${row.id}`)
-  );
-  return { document, stored: { ...site(document, three), posts }, hrefs };
+  const hrefs = parts.flatMap(part => {
+    if (part === "menu") return three.map(row => `/${String(row.slug)}`);
+    return part === "list" ? posts.map(row => `/post-${row.id}`) : [];
+  });
+  const unfinished = { id: "s9", slug: "post-s9", title: "Soon", draft: true };
+  return {
+    document,
+    stored: { ...site(document, three), posts: [...posts, unfinished] },
+    hrefs,
+  };
 }
 
 /** Where the content route's store holds each page and post. */
@@ -749,6 +788,7 @@ describe("the editor's count of a page's links to entries", () => {
   const pages: [string, LinkingPart[]][] = [
     ["a menu's batch", ["menu"]],
     ["a list's links", ["list"]],
+    ["a menu whose every link a visitor cannot follow", ["hidden"]],
   ];
 
   it.each(

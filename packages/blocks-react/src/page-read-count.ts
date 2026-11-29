@@ -48,6 +48,7 @@ import {
   AHEAD_BATCH_SIZE,
   judgedStep,
   relatedThrough,
+  rowsById,
 } from "./blocks/list-batch";
 import { idsByCollection } from "./blocks/menu-links";
 import { definitionsFor, type ComponentSource } from "./component-source";
@@ -58,6 +59,7 @@ import {
   DEFAULT_MAX_QUERIES,
   emptyDataProvider,
   READ_KINDS,
+  type BlocksDataProvider,
   type ListBatchReads,
   type PageBindings,
   type PageContext,
@@ -245,12 +247,21 @@ interface CountedLinks {
 /** The link reads of the route `links` describes. */
 function countedLinks(
   budget: QueryBudget,
-  links: PageReadCountArgs["links"]
+  links: PageReadCountArgs["links"],
+  data: BlocksDataProvider | undefined
 ): CountedLinks {
+  const visible = (refs: readonly LinkRef[], claim: ReadClaim | undefined) =>
+    visibleLinkIds(budget, data, refs, claim);
   return links?.ownResolver === true
-    ? ownResolverLinks(budget, links.resolvesMany === true)
-    : slugLinks(budget, links?.collections);
+    ? ownResolverLinks(budget, links.resolvesMany === true, visible)
+    : slugLinks(budget, links?.collections, visible);
 }
+
+/** The ids of a menu's links whose entries are there to draw, by collection. */
+type VisibleLinks = (
+  refs: readonly LinkRef[],
+  claim: ReadClaim | undefined
+) => Promise<Map<string, Set<string>>>;
 
 /**
  * Links and a list's batches, counted as the pages route claims them:
@@ -261,7 +272,8 @@ function countedLinks(
  */
 function slugLinks(
   budget: QueryBudget,
-  collections: readonly string[] | undefined
+  collections: readonly string[] | undefined,
+  visibleIds: VisibleLinks
 ): CountedLinks {
   const known = new Set<string>();
   const key = (collection: string, id: string) => `${collection}\u0000${id}`;
@@ -313,8 +325,7 @@ function slugLinks(
     ...counted,
     links: async (refs, claim) => {
       // Only the links into a collection the route searches are read.
-      const visible = visitorReadIds(
-        budget,
+      const visible = await visibleIds(
         refs.filter(({ collection }) => served(collection)),
         claim
       );
@@ -340,7 +351,8 @@ function slugLinks(
  */
 function ownResolverLinks(
   budget: QueryBudget,
-  resolvesMany: boolean
+  resolvesMany: boolean,
+  visibleIds: VisibleLinks
 ): CountedLinks {
   const resolve: PageContext["resolveEntryPath"] = (
     _collection,
@@ -357,7 +369,7 @@ function ownResolverLinks(
     // own step answers: each link reads as it is drawn.
     ahead: () => Promise.resolve(false),
     links: async (refs, claim) => {
-      const visible = visitorReadIds(budget, refs, claim);
+      const visible = await visibleIds(refs, claim);
       if (resolvesMany) {
         claimBatches(budget, visible, MANY_PATHS_BATCH_READS, claim);
       } else {
@@ -371,21 +383,61 @@ function ownResolverLinks(
 }
 
 /**
- * The ids of `refs` the visitor's reads covered: one read per batch of
- * each collection's ids, claimed as the route claims them, and none after
- * the first refused, as the route's read stops.
+ * The ids of `refs` whose entries the page's reads found: one read per
+ * batch of each collection's ids, claimed as the route claims its visitor
+ * read, and none after the first refused, as the route's read stops. Each
+ * granted batch is read for real through the page's data provider, as a
+ * list's entries are, so a link to a deleted entry, or one the provider
+ * does not show, has no address read after it, as on the published page.
+ * A batch the provider cannot answer is kept whole, so the count errs high.
  */
-function visitorReadIds(
+async function visibleLinkIds(
   budget: QueryBudget,
+  data: BlocksDataProvider | undefined,
   refs: readonly LinkRef[],
   claim: ReadClaim | undefined
-): Map<string, Set<string>> {
-  return claimBatches(
+): Promise<Map<string, Set<string>>> {
+  const granted = claimBatches(
     budget,
     idsByCollection(refs),
     VISITOR_BATCH_READS,
     claim
   );
+  if (data === undefined) return granted;
+  const found = new Map<string, Set<string>>();
+  for (const [collection, ids] of granted) {
+    const all = [...ids];
+    for (let at = 0; at < all.length; at += BATCH_SIZE) {
+      const batch = all.slice(at, at + BATCH_SIZE);
+      for (const id of await foundIds(data, collection, batch)) {
+        found.set(collection, (found.get(collection) ?? new Set()).add(id));
+      }
+    }
+  }
+  return found;
+}
+
+/** Which of `ids` the provider finds in `collection`; all, where it fails. */
+async function foundIds(
+  data: BlocksDataProvider,
+  collection: string,
+  ids: readonly string[]
+): Promise<readonly string[]> {
+  const page = await data
+    .find({
+      collection,
+      filters: [{ field: "id", op: "in", value: [...ids] }],
+      limit: ids.length,
+      select: ["id"],
+    })
+    .catch(() => undefined);
+  if (page === undefined) return ids;
+  const rows = rowsById(
+    { items: page.items, meta: { total: page.total ?? page.items.length } },
+    ids
+  );
+  // Rows that cannot be matched to the ids asked settle nothing.
+  return rows === undefined ? ids : [...rows.keys()];
 }
 
 /**
@@ -595,7 +647,7 @@ export async function countPageReads(
     listPage: _listPage,
     ...base
   } = drawnContext ?? createStandaloneContext();
-  const links = countedLinks(budget, args.links);
+  const links = countedLinks(budget, args.links, base.data);
   const media = countedMedia(
     base,
     budget,
