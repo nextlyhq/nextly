@@ -293,6 +293,57 @@ export function menuKeywords(
   });
 }
 
+/** The line styles an author reaches for, first, in this order. */
+const COMMON_LINE_STYLES = ["solid", "dashed", "dotted", "double", "none"];
+
+/** The older 3D and table styles, offered under "More". */
+const MORE_LINE_STYLES = ["groove", "ridge", "inset", "outset", "hidden"];
+
+/**
+ * Menus whose rarer choices sit under "More": each one's common keywords in
+ * the order an author reaches for them, then the rest. An outline's
+ * "Browser's focus ring" is common, after the line styles.
+ */
+const MENU_FOLDS: Readonly<
+  Record<
+    string,
+    { readonly first: readonly string[]; readonly more: readonly string[] }
+  >
+> = {
+  "border-style": { first: COMMON_LINE_STYLES, more: MORE_LINE_STYLES },
+  "outline-style": {
+    first: [...COMMON_LINE_STYLES, "auto"],
+    more: MORE_LINE_STYLES,
+  },
+};
+
+/**
+ * A menu's keywords (as {@link menuKeywords} offers them) split into those
+ * shown first, in their order, and those under "More". A keyword neither
+ * names, such as a stored `inherit`, leads the first ones, as it leads the
+ * menu; a menu with no fold keeps every keyword first, in its order.
+ */
+export function menuGroups(
+  cssProperty: string,
+  offered: readonly string[]
+): { readonly first: readonly string[]; readonly more: readonly string[] } {
+  const fold = MENU_FOLDS[cssProperty];
+  if (fold === undefined) return { first: offered, more: [] };
+  const rank = (list: readonly string[], keyword: string) =>
+    list.indexOf(foldKeyword(keyword));
+  const inOrder = (list: readonly string[]) =>
+    offered
+      .filter(keyword => rank(list, keyword) >= 0)
+      .sort((a, b) => rank(list, a) - rank(list, b));
+  const unnamed = offered.filter(
+    keyword => rank(fold.first, keyword) < 0 && rank(fold.more, keyword) < 0
+  );
+  return {
+    first: [...unnamed, ...inOrder(fold.first)],
+    more: inOrder(fold.more),
+  };
+}
+
 /** A CSS keyword as words: its hyphens as spaces, its first letter capital. */
 function inWords(keyword: string): string {
   const words = keyword.replace(/-/g, " ").replace(/\s+/g, " ").trim();
