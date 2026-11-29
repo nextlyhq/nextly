@@ -139,8 +139,7 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
       await switchTo(page, tab);
     }
     // And once the counts are in, which each row says in its name.
-    await expect(page.locator(".nx-vars__row").first()).toHaveAttribute(
-      "aria-label",
+    await expect(page.locator(".nx-vars__row").first()).toHaveAccessibleName(
       /(Used in|Not used|Not counted yet)/,
       { timeout: 30_000 }
     );
