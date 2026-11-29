@@ -15,6 +15,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
+import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -182,7 +183,9 @@ test("a font variable is picked from the site's and the system's fonts, and a we
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
 
-    // The Heading variable's row, not the Headings font picker above it.
+    // The Heading variable's row, not the Headings font picker above it,
+    // in a group a first visit leaves folded.
+    await openDesignGroup(panel, "Fonts and weights");
     await panel.getByRole("button", { name: /^Heading, / }).click();
     // A picker, with no box to type a family into.
     await expect(editor.getByRole("textbox", { name: "Light" })).toHaveCount(0);
