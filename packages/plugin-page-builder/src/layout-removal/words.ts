@@ -10,8 +10,8 @@
 
 /**
  * What a delete of the site's default Layout is told, by the default guard,
- * by Remove Layout and by every screen that offers the delete: the same
- * sentence as the builder's glossary gives it.
+ * by Remove Layout and by every screen that offers the delete: the one
+ * owner of that sentence, which the API and the admin both say.
  */
 const DEFAULT_LAYOUT_REFUSAL =
   "This is the site default. Make another header & footer the default before deleting it.";

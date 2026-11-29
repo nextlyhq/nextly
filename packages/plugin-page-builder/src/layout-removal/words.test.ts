@@ -4,7 +4,6 @@
  *
  * @module layout-removal/words.test
  */
-import { HEADER_FOOTER_WORDS } from "@nextlyhq/builder";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -18,9 +17,9 @@ import {
 } from "./words";
 
 describe("the refusal of the site default", () => {
-  it("says the glossary's sentence for a delete, and the same for an unpublish", () => {
+  it("says one sentence for a delete, and its twin for an unpublish", () => {
     expect(defaultLayoutRefusal("delete")).toBe(
-      HEADER_FOOTER_WORDS.defaultDeleteRefusal
+      "This is the site default. Make another header & footer the default before deleting it."
     );
     expect(defaultLayoutRefusal("unpublish")).toBe(
       "This is the site default. Make another header & footer the default before unpublishing it."

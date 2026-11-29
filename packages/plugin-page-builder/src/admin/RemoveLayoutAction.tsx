@@ -29,7 +29,6 @@
  *
  * @module admin/RemoveLayoutAction
  */
-import { HEADER_FOOTER_WORDS } from "@nextlyhq/builder";
 import {
   navigateTo,
   useDocumentActions,
@@ -60,7 +59,7 @@ import type {
   RemovalCheck,
   RemoveResult,
 } from "../layout-removal/remove-layout";
-import { PAGES_USE_IT } from "../layout-removal/words";
+import { defaultLayoutRefusal, PAGES_USE_IT } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
@@ -465,7 +464,7 @@ function describe(state: DialogState): string {
     case "removing": {
       const blocked = blockedBy(state.check);
       // The site default is refused in the words every place refuses it in.
-      if (blocked === "default") return HEADER_FOOTER_WORDS.defaultDeleteRefusal;
+      if (blocked === "default") return defaultLayoutRefusal("delete");
       if (blocked === "pages") return PAGES_USE_IT;
       return "No page uses this header & footer. Unpublishing takes it off the site and keeps it here; deleting removes it for good.";
     }

@@ -15,7 +15,7 @@
  * @module admin/editor/set-settings-panel
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
-import { HEADER_FOOTER_WORDS, headerAndFooterNamed } from "@nextlyhq/builder";
+import { headerAndFooterNamed } from "@nextlyhq/builder";
 import {
   navigateTo,
   useDocumentActions,
@@ -39,6 +39,7 @@ import { useCallback, useId, useRef, type JSX } from "react";
 import { useController, type Control, type FieldValues } from "react-hook-form";
 
 import { withArea, withoutArea } from "../../layout-area-rows";
+import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
@@ -465,7 +466,7 @@ function SetMenu({
                   // The default is taken down only once another set is the
                   // default: said here, before any check is asked.
                   if (standing.isDefault) {
-                    toast.error(HEADER_FOOTER_WORDS.defaultDeleteRefusal);
+                    toast.error(defaultLayoutRefusal("delete"));
                     return;
                   }
                   removal.open();

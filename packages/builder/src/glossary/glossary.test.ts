@@ -147,8 +147,6 @@ describe("the glossary", () => {
       siteDefault: "Site default",
       header: "Header",
       footer: "Footer",
-      defaultDeleteRefusal:
-        "This is the site default. Make another header & footer the default before deleting it.",
     });
     expect(headerAndFooterNamed("Landing")).toBe("Header & footer: Landing");
     expect(headerAndFooterLabel("Main", true)).toBe("Site default");

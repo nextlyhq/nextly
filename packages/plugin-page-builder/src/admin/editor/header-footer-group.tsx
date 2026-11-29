@@ -17,7 +17,7 @@
  *
  * @module admin/editor/header-footer-group
  */
-import { HEADER_FOOTER_WORDS, headerAndFooterLabel } from "@nextlyhq/builder";
+import { headerAndFooterLabel } from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -42,6 +42,7 @@ import {
   type LayoutPageCount,
   type LayoutPageCountsResponse,
 } from "../../layout-counts-contract";
+import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
@@ -536,7 +537,7 @@ function SetMenu({
                 // The default is taken down only once another set is the
                 // default: said here, before any check is asked.
                 if (isDefault) {
-                  toast.error(HEADER_FOOTER_WORDS.defaultDeleteRefusal);
+                  toast.error(defaultLayoutRefusal("delete"));
                   return;
                 }
                 onDelete();

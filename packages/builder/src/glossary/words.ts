@@ -170,8 +170,6 @@ export const HEADER_FOOTER_WORDS = {
   // The two pickers of a header & footer's form, and its parts' names.
   header: "Header",
   footer: "Footer",
-  defaultDeleteRefusal:
-    "This is the site default. Make another header & footer the default before deleting it.",
 } as const;
 
 /** "Header & footer: Landing", for any but the site default. */
