@@ -1237,14 +1237,15 @@ function GroupEnd({
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
-  /** Folded, a group ends with nothing but the colours' "+ New group". */
+  /** Folded, a group ends with nothing, but for the colours' last. */
   folded: boolean;
   onAdd: OnAdd;
 }): React.JSX.Element | null {
   if (named?.last === false) return null;
-  // "+ New group" ends the colours whether the last group is open or not:
-  // folded with it, it would be out of reach.
-  if (folded) return named === undefined ? null : <NewGroupButton />;
+  // "Add color" and "+ New group" end the colours whether the last group is
+  // open or not: folded with it, they would be out of reach. Adding opens
+  // the group, so the new colour's row is drawn.
+  if (folded && named === undefined) return null;
   return (
     <>
       <AddRows group={group} onAdd={onAdd} />

@@ -1812,12 +1812,19 @@ describe("a Design tab's view of the variables", () => {
 
   it("folds a group's add row away with its rows, and brings it back on opening", () => {
     render(<Folding />);
-    const toggle = screen.getByRole("button", { name: "Colors, 2" });
+    const toggle = screen.getByRole("button", { name: /^Spacing, \d+$/ });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add spacing" })).toBeNull();
     fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Add spacing" })).toBeTruthy();
+  });
+
+  it("keeps Add color and New group at the colours' end while the last group is folded", () => {
+    render(<Folding />);
+    fireEvent.click(screen.getByRole("button", { name: "Colors, 2" }));
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });
 
   it("keeps the host's search when a variable is added, its row held in view", async () => {

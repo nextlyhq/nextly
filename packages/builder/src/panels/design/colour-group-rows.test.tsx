@@ -386,6 +386,27 @@ describe("a group's fold, kept by its name", () => {
     expect(expanded("Neutrals")).toBe("false");
   });
 
+  it("keeps Add color under a folded last group, and opens it for the new colour", async () => {
+    render(<OpenListHost />);
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    // Read by its element: the new colour's editor hides the rest from the
+    // accessibility tree.
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(
+            '[data-colour-group="Text and surfaces"] .nx-vars__group-toggle'
+          )
+          ?.getAttribute("aria-expanded")
+      ).toBe("true")
+    );
+    expect(
+      colourGroups(saved).find(group => group.name === "Text and surfaces")
+        ?.identities.length
+    ).toBe(3);
+  });
+
   it("opens a group just made with + New group", async () => {
     render(<OpenListHost />);
     fireEvent.click(screen.getByRole("button", { name: "New group" }));
