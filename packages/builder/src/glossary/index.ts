@@ -47,6 +47,7 @@ export {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
   propertyCount,

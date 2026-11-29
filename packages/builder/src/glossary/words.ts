@@ -72,6 +72,8 @@ export const PROPERTY_WORDS = {
   properties: "Properties",
   // The Page settings tab of a page's own extra fields.
   moreDetails: "More details",
+  // Inside a component: what turns a block's setting into a property.
+  makeProperty: "Make this a property of the component",
 } as const;
 
 /** "Feature card · 2 properties". */
@@ -152,6 +154,9 @@ export const SAVED_SECTION_SIZE_WORDS = {
   oneBlock: "One block",
   aFewBlocks: "A few blocks",
   fullWidthBand: "A full-width band",
+  fullWidthBandHint: "A band across the page, like a hero.",
+  // A stored size no longer offered, shown only on a row that holds it.
+  wholePage: "A whole page",
 } as const;
 
 /**
@@ -160,12 +165,29 @@ export const SAVED_SECTION_SIZE_WORDS = {
  */
 export const HEADER_FOOTER_WORDS = {
   headerAndFooter: "Header & footer",
+  headersAndFooters: "Headers & footers",
   siteDefault: "Site default",
+  // The two pickers of a header & footer's form, and its parts' names.
+  header: "Header",
+  footer: "Footer",
+  defaultDeleteRefusal:
+    "This is the site default. Make another header & footer the default before deleting it.",
 } as const;
 
 /** "Header & footer: Landing", for any but the site default. */
 export function headerAndFooterNamed(name: string): string {
   return `${HEADER_FOOTER_WORDS.headerAndFooter}: ${name}`;
+}
+
+/**
+ * What a header & footer is called where it is picked or listed: "Site
+ * default" for the site's own, whatever its stored name, and "Header &
+ * footer: Landing" for any other.
+ */
+export function headerAndFooterLabel(name: string, isDefault: boolean): string {
+  return isDefault
+    ? HEADER_FOOTER_WORDS.siteDefault
+    : headerAndFooterNamed(name);
 }
 
 /** The plain names for choices whose CSS names say nothing to an author. */

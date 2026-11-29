@@ -33,6 +33,7 @@ import {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
   propertyCount,
@@ -67,6 +68,7 @@ function glossaryTexts(): string[] {
     connectedTo("Title"),
     contentThisPageLoads(430, 500),
     headerAndFooterNamed("Landing"),
+    headerAndFooterLabel("Main", true),
     letEachPageChange("Title"),
     propertyCount("Feature card", 2),
   ];
@@ -116,6 +118,7 @@ describe("the glossary", () => {
     expect(PROPERTY_WORDS).toEqual({
       properties: "Properties",
       moreDetails: "More details",
+      makeProperty: "Make this a property of the component",
     });
     expect(propertyCount("Feature card", 2)).toBe(
       "Feature card · 2 properties"
@@ -129,6 +132,8 @@ describe("the glossary", () => {
       oneBlock: "One block",
       aFewBlocks: "A few blocks",
       fullWidthBand: "A full-width band",
+      fullWidthBandHint: "A band across the page, like a hero.",
+      wholePage: "A whole page",
     });
     expect(SIZE_WORDS).toEqual({
       width: "Width",
@@ -138,9 +143,18 @@ describe("the glossary", () => {
     expect(changeForThis("Box")).toBe("Change for this box");
     expect(HEADER_FOOTER_WORDS).toEqual({
       headerAndFooter: "Header & footer",
+      headersAndFooters: "Headers & footers",
       siteDefault: "Site default",
+      header: "Header",
+      footer: "Footer",
+      defaultDeleteRefusal:
+        "This is the site default. Make another header & footer the default before deleting it.",
     });
     expect(headerAndFooterNamed("Landing")).toBe("Header & footer: Landing");
+    expect(headerAndFooterLabel("Main", true)).toBe("Site default");
+    expect(headerAndFooterLabel("Landing", false)).toBe(
+      "Header & footer: Landing"
+    );
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
