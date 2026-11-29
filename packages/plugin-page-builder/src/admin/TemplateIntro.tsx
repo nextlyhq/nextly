@@ -93,7 +93,7 @@ function Arrow(): JSX.Element {
  * The picture: the entry's form, the shared design, and the entry's page at
  * `page`.
  */
-export function TemplateFlowPicture({
+function TemplateFlowPicture({
   singular,
   page,
   place,
