@@ -342,11 +342,12 @@ describe("what a colour box says, and where it leaves focus", () => {
     fireEvent.blur(box);
     expect(screen.getByRole("alert").textContent).toContain("yellow 50");
     // Picked from the swatch's own list, not typed.
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for Color/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
     fireEvent.click(
-      within(
-        screen.getByRole("listbox", { name: "Colour variables" })
-      ).getByRole("option", { name: "Yellow 500" })
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "Yellow 500" }
+      )
     );
     expect(colourOf()).toEqual({ $token: "color.yellow.500" });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -378,7 +379,7 @@ describe("what a colour box says, and where it leaves focus", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await frame();
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /^Colour for Color: Yellow 500/ })
+      screen.getByRole("button", { name: /^Color for Color: Yellow 500/ })
     );
   });
 

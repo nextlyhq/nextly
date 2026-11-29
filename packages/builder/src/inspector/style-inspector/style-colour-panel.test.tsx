@@ -197,12 +197,12 @@ const PAIRED: SiteTokenSet = {
 };
 
 /** Open the picker from whichever trigger the row draws. */
-function openPicker(name = /^Colour for Color/): void {
+function openPicker(name = /^Color for Color/): void {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
 const variables = (): HTMLElement =>
-  screen.getByRole("listbox", { name: "Colour variables" });
+  screen.getByRole("listbox", { name: "Site colors" });
 
 describe("the picker leads with the site's colour variables", () => {
   it("opens on the variables by name, each with its light and dark pair", () => {
@@ -227,7 +227,7 @@ describe("the picker leads with the site's colour variables", () => {
     ).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: "Custom colour" })
+        .getByRole("button", { name: "Custom color…" })
         .getAttribute("aria-expanded")
     ).toBe("false");
   });
@@ -240,15 +240,13 @@ describe("the picker leads with the site's colour variables", () => {
     expect(JSON.stringify(editor.applyAll.mock.calls[0])).toContain(
       '{"$token":"color.brand"}'
     );
-    expect(
-      screen.queryByRole("listbox", { name: "Colour variables" })
-    ).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
   });
 
   it("shows the chosen variable's swatch and name on the trigger", () => {
     mount(styles({ $token: "color.brand" }), PAIRED);
     const trigger = screen.getByRole("button", {
-      name: "Colour for Color: Brand",
+      name: "Color for Color: Brand",
     });
     expect(trigger.textContent).toContain("Brand");
     expect(trigger.style.getPropertyValue("--nx-swatch")).toBe("#1d2b6b");
@@ -263,7 +261,7 @@ describe("the picker leads with the site's colour variables", () => {
   it("opens the raw picker in place from Custom colour", () => {
     mount(styles(), PAIRED);
     openPicker();
-    const custom = screen.getByRole("button", { name: "Custom colour" });
+    const custom = screen.getByRole("button", { name: "Custom color…" });
     fireEvent.click(custom);
     expect(custom.getAttribute("aria-expanded")).toBe("true");
     expect(
@@ -276,28 +274,42 @@ describe("the picker leads with the site's colour variables", () => {
     ).toBeTruthy();
   });
 
-  it("opens with the raw picker showing when the value is already a custom colour", () => {
+  it("keeps Custom color folded when the value is a typed colour, each time it opens", async () => {
     mount(styles("#3b82f6"), PAIRED);
     openPicker();
     expect(variables()).toBeDefined();
+    const custom = (): HTMLElement =>
+      screen.getByRole("button", { name: "Custom color…" });
+    expect(custom().getAttribute("aria-expanded")).toBe("false");
     expect(
-      screen.getByRole("application", { name: /Saturation and brightness/ })
-    ).toBeDefined();
+      screen.queryByRole("application", { name: /Saturation and brightness/ })
+    ).toBeNull();
+    // Opened, closed, and opened again: folded again.
+    fireEvent.click(custom());
+    expect(custom().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(variables(), { key: "Escape" });
+    await settle();
+    openPicker();
+    expect(custom().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("moves through the variables with the arrow keys and picks with Enter", () => {
     const editor = mount(styles(), PAIRED);
     openPicker();
-    const list = variables();
-    expect(document.activeElement).toBe(list);
+    // Every picker has its search, which takes the keys for the list.
+    const search = screen.getByRole("combobox", { name: "Search colors" });
+    expect(document.activeElement).toBe(search);
     const active = () =>
-      document.getElementById(list.getAttribute("aria-activedescendant") ?? "")
-        ?.textContent;
-    const first = active();
-    fireEvent.keyDown(list, { key: "ArrowDown" });
-    const second = active();
-    expect(second).not.toBe(first);
-    fireEvent.keyDown(list, { key: "Enter" });
+      document.getElementById(
+        search.getAttribute("aria-activedescendant") ?? ""
+      )?.textContent;
+    // On "Not set", which the field is.
+    expect(active()).toContain("Not set");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    // The site's first colour, past "Not set" (no "None" on a text colour).
+    expect(active()).not.toContain("Not set");
+    expect(active()).not.toContain("None");
+    fireEvent.keyDown(search, { key: "Enter" });
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(editor.applyAll.mock.calls[0])).toContain("$token");
   });
@@ -307,13 +319,11 @@ describe("the picker leads with the site's colour variables", () => {
     openPicker();
     fireEvent.keyDown(variables(), { key: "Escape" });
     await settle();
-    expect(
-      screen.queryByRole("listbox", { name: "Colour variables" })
-    ).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Site colors" })).toBeNull();
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
 
-  it("offers a search once the list is long, and narrows it by name", () => {
+  it("searches by name, the whole name first, however long the list", () => {
     const many: SiteTokenSet = {
       tokens: Array.from({ length: 10 }, (_, at) => ({
         name: `color.tone-${String(at)}`,
@@ -324,18 +334,17 @@ describe("the picker leads with the site's colour variables", () => {
     mount(styles(), many);
     openPicker();
     const search = screen.getByRole("combobox", {
-      name: "Search colour variables",
+      name: "Search colors",
     });
     fireEvent.change(search, { target: { value: "tone 7" } });
-    expect(
-      within(variables())
-        .getAllByRole("option")
-        .map(option => option.textContent)
-    ).toEqual(["Tone 7"]);
+    const found = within(variables())
+      .getAllByRole("option")
+      .map(option => option.textContent);
+    expect(found[0]).toBe("Tone 7");
+    // Nothing that is no site colour: "Not set" does not answer "tone 7".
+    expect(found.every(text => text?.startsWith("Tone"))).toBe(true);
     fireEvent.change(search, { target: { value: "zzz" } });
-    expect(
-      screen.getByText("No colour variables match this search.")
-    ).toBeDefined();
+    expect(screen.getByText("No colors match this search.")).toBeDefined();
   });
 
   it("says the variables are still being read before they arrive, and still offers Custom colour", () => {
@@ -344,16 +353,15 @@ describe("the picker leads with the site's colour variables", () => {
     // none.
     mount(styles(), null);
     openPicker();
+    expect(screen.getByText("Reading this site’s colors…")).toBeDefined();
+    expect(screen.queryByText("This site has no colors yet.")).toBeNull();
+    // Only what needs no site colour: "Not set".
     expect(
-      screen.getByText("Reading this site’s colour variables…")
-    ).toBeDefined();
-    expect(
-      screen.queryByText("This site has no colour variables yet.")
-    ).toBeNull();
-    expect(
-      screen.queryByRole("listbox", { name: "Colour variables" })
-    ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+      within(variables())
+        .getAllByRole("option")
+        .map(option => option.textContent)
+    ).toEqual(["Not set"]);
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     expect(
       screen.getByRole("application", { name: /Saturation and brightness/ })
     ).toBeDefined();
@@ -366,7 +374,7 @@ describe("a colour leaf draws a colour control", () => {
     // A colour leaf used to fall through to a plain text field, so the swatch
     // beside it is the regression this holds: the control is a colour surface
     // rather than a string box that happens to hold a colour.
-    expect(swatch("Colour for Color")).toBeDefined();
+    expect(swatch("Color for Color")).toBeDefined();
     expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
       "value",
       "#3b82f6"
@@ -376,7 +384,7 @@ describe("a colour leaf draws a colour control", () => {
   it("paints the swatch with the colour the value resolves to", () => {
     mount(styles("#3b82f6"));
     expect(
-      swatch("Colour for Color").style.getPropertyValue("--nx-swatch")
+      swatch("Color for Color").style.getPropertyValue("--nx-swatch")
     ).toBe("#3b82f6");
   });
 
@@ -384,7 +392,7 @@ describe("a colour leaf draws a colour control", () => {
     // `oklch()` is a valid colour the engine stores and `parseColor` declines.
     // The swatch must not guess, and the text must not be rewritten.
     mount(styles("oklch(0.7 0.1 200)"));
-    const button = swatch("Colour for Color");
+    const button = swatch("Color for Color");
     expect(button.style.getPropertyValue("--nx-swatch")).toBe("");
     expect(button.getAttribute("data-empty")).toBe("");
     expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
@@ -399,7 +407,7 @@ describe("a colour leaf draws a colour control", () => {
     // page does not have.
     mount(styles("var(--site-color-primary)"));
     expect(
-      swatch("Colour for Color").style.getPropertyValue("--nx-swatch")
+      swatch("Color for Color").style.getPropertyValue("--nx-swatch")
     ).toBe("");
   });
 
@@ -443,7 +451,7 @@ describe("a stored token reference", () => {
     // every reference — see-it-or-clear-it, with no way to choose another. The
     // swatch is what says a colour reference is now editable.
     mount(styles({ $token: "color.ink" }));
-    expect(swatch("Colour for Color: Ink")).toBeDefined();
+    expect(swatch("Color for Color: Ink")).toBeDefined();
   });
 
   it("shows the token's CURRENT name, not the identity the document holds", () => {
@@ -460,7 +468,7 @@ describe("a stored token reference", () => {
   it("paints the swatch with the colour the token resolves to", () => {
     mount(styles({ $token: "color.ink" }));
     expect(
-      swatch("Colour for Color: Ink").style.getPropertyValue("--nx-swatch")
+      swatch("Color for Color: Ink").style.getPropertyValue("--nx-swatch")
     ).toBe("#111111");
   });
 
@@ -492,7 +500,7 @@ describe("a stored token reference", () => {
 
   it("draws the held variable in green, and says what it is in the trigger's tooltip", async () => {
     mount(styles({ $token: "color.ink" }));
-    const trigger = swatch("Colour for Color: Ink");
+    const trigger = swatch("Color for Color: Ink");
     // Green is the stylesheet's, for this mark: see variable-choice-styles.test.
     expect(trigger.hasAttribute("data-bound")).toBe(true);
     expect(trigger.getAttribute("title")).toBeNull();
@@ -558,7 +566,7 @@ describe("the contrast readout", () => {
     expect(
       screen.getByRole("textbox", { name: "Background color" })
     ).toHaveProperty("value", "#ffffff");
-    expect(swatch("Colour for Background color")).toBeDefined();
+    expect(swatch("Color for Background color")).toBeDefined();
     expect(screen.getAllByText(/Contrast 21\.0:1/).length).toBeGreaterThan(0);
   });
 });
@@ -572,7 +580,7 @@ describe("a value no colour surface can represent", () => {
     mount(styles({ value: "#fff" }));
     expect(screen.queryByRole("textbox", { name: "Color" })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Colour for Color" })
+      screen.queryByRole("button", { name: "Color for Color" })
     ).toBeNull();
     // Shown, and removable.
     expect(screen.getByRole("button", { name: "Clear Color" })).toBeDefined();
@@ -584,7 +592,7 @@ describe("a value no colour surface can represent", () => {
     // nothing else, or every colour would fall back to read-only.
     mount(styles("#3b82f6"));
     expect(
-      screen.getByRole("button", { name: "Colour for Color" })
+      screen.getByRole("button", { name: "Color for Color" })
     ).toBeDefined();
   });
 });
@@ -600,7 +608,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
     expect(noteId).toBeTruthy();
     const field = screen.getByRole("textbox", { name: "Color" });
     const swatchButton = screen.getByRole("button", {
-      name: "Colour for Color",
+      name: "Color for Color",
     });
     expect(field.getAttribute("aria-describedby")).toContain(noteId as string);
     expect(swatchButton.getAttribute("aria-describedby")).toContain(
@@ -635,7 +643,9 @@ describe("a picker gesture is ONE editor operation", () => {
     // The same rule the text fields follow: an op per keystroke would make one
     // undo remove one character.
     const editor = mount(styles("#3b82f6"));
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
 
     /*
      * The SURFACE, not the hex field. The field used to stand in for a drag
@@ -704,7 +714,7 @@ describe("a contrast verdict is not a complaint", () => {
     expect(field.getAttribute("aria-invalid")).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: "Colour for Color" })
+        .getByRole("button", { name: "Color for Color" })
         .getAttribute("aria-invalid")
     ).toBeNull();
   });
@@ -718,7 +728,7 @@ describe("opening the picker on a reference it cannot show", () => {
     // replaces the reference with an unrelated near-black literal.
     mount(styles({ $token: "color.missing" }));
     openPicker();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     expect(screen.getByText(/cannot be shown on the picker/)).toBeDefined();
   });
 
@@ -727,7 +737,7 @@ describe("opening the picker on a reference it cannot show", () => {
     // about being a reference.
     mount(styles({ $token: "color.ink" }));
     openPicker();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     expect(screen.queryByText(/cannot be shown on the picker/)).toBeNull();
   });
 });
@@ -769,12 +779,12 @@ describe("the picker can replace a stored token with a literal", () => {
     // Before any movement the surface shows the token's colour.
     expect(
       screen
-        .getByRole("button", { name: /^Colour for Color/ })
+        .getByRole("button", { name: /^Color for Color/ })
         .style.getPropertyValue("--nx-swatch")
     ).toBe("#111111");
 
     openPicker();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const hex = screen.getAllByRole("textbox")[0];
     expect(hex).toBeDefined();
     if (hex === undefined) return;
@@ -786,7 +796,7 @@ describe("the picker can replace a stored token with a literal", () => {
     // The swatch now follows the draft rather than snapping back to the token.
     expect(
       screen
-        .getByRole("button", { name: /^Colour for Color/ })
+        .getByRole("button", { name: /^Color for Color/ })
         .style.getPropertyValue("--nx-swatch")
     ).toBe("#ff0000");
   });
@@ -800,7 +810,9 @@ describe("a picker gesture survives the field being replaced", () => {
     // field without firing `onOpenChange`. Unflushed, the whole gesture is
     // discarded silently.
     const editor = mount(styles("#3b82f6"));
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     // The PICKER's hex field, not the control's own. Taking the first textbox
     // picks up the main field, whose draft commits on blur and never reaches
     // the pending gesture — so the assertion below would hold whether or not
@@ -825,7 +837,7 @@ describe("a picker gesture survives the field being replaced", () => {
     // The positive control: unmounting must not manufacture an edit, or every
     // click through the inspector would write a history entry.
     const editor = mount(styles("#3b82f6"));
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
     cleanup();
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
@@ -838,7 +850,9 @@ describe("a discrete choice supersedes an unfinished gesture", () => {
     // is dropped as the preset commits, the unmount write lands the older hex
     // on top of the token just picked and the reference becomes a literal.
     const editor = mount(styles("#3b82f6"));
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
 
     const hex = screen
       .getAllByRole("textbox")
@@ -865,7 +879,7 @@ describe("a discrete choice supersedes an unfinished gesture", () => {
   it("does not let one overwrite an UNLINK either", async () => {
     const editor = mount(styles({ $token: "color.ink" }));
     openPicker();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     // Radix attaches its outside-pointerdown listener inside a `setTimeout`, so
     // nothing can dismiss the popover until that has run. Without this the
     // popover never closes, the close path never runs, and the assertions below
@@ -900,7 +914,9 @@ describe("a superseded gesture stays superseded even when the choice is refused"
     // Every write is refused: `apply` answering null is the store declining.
     editor.applyAll.mockReturnValue(null);
 
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const hex = screen
       .getAllByRole("textbox")
       .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
@@ -934,7 +950,7 @@ describe("clearing a token while the picker is open", () => {
     // author never chose. The pointer-down supersede drops the gesture first.
     const editor = mount(styles({ $token: "color.ink" }));
     openPicker();
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     // Radix attaches its outside-pointerdown listener inside a `setTimeout`, so
     // nothing can dismiss the popover until that has run. Without this the
     // popover never closes, the close path never runs, and the assertions below
@@ -998,7 +1014,7 @@ describe("the route a real editor takes to the colour control", () => {
     // assertion below run against the wrong panel.
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
     // The site's own token, reachable only if the set travelled the whole way.
     expect(screen.getByRole("option", { name: "Ink" })).toBeDefined();
   });
@@ -1010,7 +1026,9 @@ describe("a dismissal that is NOT a superseding control", () => {
     // every outside interaction suppressed, clicking anywhere off the picker
     // would silently discard what the author had just done.
     const editor = mount(styles("#3b82f6"));
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     await settle();
     const hex = screen
       .getAllByRole("textbox")
@@ -1156,7 +1174,7 @@ describe("two tokens under one name are told apart", () => {
     render(
       <StyleInspectorPanel editor={editorFor(document_)} tokens={clashing} />
     );
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
 
     // Identical colours, so the swatches themselves cannot tell them apart.
     expect(
@@ -1201,7 +1219,7 @@ describe("a malformed stored document does not take the Style tab down", () => {
       // A live panel, not an error boundary's remains: the control for this
       // leaf is still drawn and still operable.
       expect(
-        screen.getByRole("button", { name: "Colour for Color" })
+        screen.getByRole("button", { name: "Color for Color" })
       ).toBeDefined();
     });
   }
@@ -1333,7 +1351,9 @@ describe("a Reset beside a picker mid-gesture", () => {
 
   /** Move the picker without committing, leaving a gesture pending. */
   const dragTo = async (hex: string): Promise<void> => {
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     // Radix arms its outside-pointerdown listener in a `setTimeout`. Until that
     // has run nothing can dismiss the popover, so a case that presses a button
     // outside it asserts against a picker that never closed.
@@ -1373,7 +1393,9 @@ describe("a Reset beside a picker mid-gesture", () => {
      * the thing in question.
      */
     const editor = mountWithResets([{ property: "color" }]);
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Color" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    // The raw picker is folded until it is opened, whatever is stored.
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     await settle();
 
     const picker = within(screen.getByRole("dialog")).getAllByRole(
