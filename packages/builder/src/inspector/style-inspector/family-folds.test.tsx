@@ -204,6 +204,23 @@ describe("a row kept out of view, once cleared", () => {
     expect(screen.getByRole("button", { name: "+ Image" })).toBeDefined();
   });
 
+  it("leaves CSS properties for its group once another block was selected", () => {
+    // Added from "Add CSS property" and set there, it stays there while the
+    // Divider stays selected; selected again later, it is in Border.
+    const edit = mount("core/divider", "hr");
+    open("CSS properties");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add CSS property" }));
+    fireEvent.click(screen.getByRole("option", { name: /^border-radius / }));
+    edit({ borderRadius: "8px" });
+    const added = () =>
+      window.document.querySelector('[data-css-property="borderRadius"]');
+    expect(added()).not.toBeNull();
+    edit(undefined, { type: "core/spacer", renderedTag: "div", id: "b" });
+    edit({ borderRadius: "8px" });
+    expect(added()).toBeNull();
+    expect(draws(open("Border"), "borderRadius")).toBe(true);
+  });
+
   it("keeps a Button's image rows when its image is removed", () => {
     const edit = mount(
       "core/button",
