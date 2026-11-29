@@ -30,6 +30,7 @@ import {
 import {
   childAxisRows,
   LAYOUT_CSS_NAMES,
+  childPlaceRows,
   offersChildAxis,
   type ChildAxis,
   type ParentArrangement,
@@ -85,7 +86,10 @@ import {
   writtenCss,
   type CssPropertyRow,
 } from "./style-inspector/css-properties";
-import { CHILD_SIZE_IDS } from "./style-inspector/plain-parent-controls";
+import {
+  ALIGN_WORDS,
+  CHILD_SIZE_IDS,
+} from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 import { keywordLabel } from "./style-inspector/style-keyword-labels";
 
@@ -432,7 +436,9 @@ function shortcutRows(
 /**
  * "Inside its parent"'s Width, and its Height under a Row or a Grid, by the
  * words they're drawn with, set where the block holds a share of its own.
- * None where the parent isn't known: nothing draws them.
+ * Width's entry carries Align's words and what it writes too, as Align is
+ * drawn in Width's slot, under it. None where the parent isn't known:
+ * nothing draws them.
  */
 function childSizeRows(
   parent: ParentArrangement | undefined,
@@ -451,12 +457,17 @@ function childSizeRows(
   );
   const holds = (properties: readonly string[]) =>
     properties.some(property => stored.has(property));
+  const place = childPlaceRows(parent, flow);
+  const align =
+    place.length === 0
+      ? []
+      : [ALIGN_WORDS.name, ...Object.values(ALIGN_WORDS.choices)];
   return [
     {
       id: CHILD_SIZE_IDS.width,
       label: "Width",
-      options: choices,
-      css: cssNamesOf(written("width")),
+      options: [...choices, ...align],
+      css: cssNamesOf([...new Set([...written("width"), ...place])]),
       set: holds(written("width")),
     },
     ...(offersChildAxis(parent, "height", flow)
