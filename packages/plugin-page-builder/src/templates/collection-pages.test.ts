@@ -15,9 +15,9 @@ describe("collectionHasPages", () => {
   });
 
   it("is true where the collection already has a template", () => {
-    expect(
-      collectionHasPages("events", { ...none, templated: true })
-    ).toBe(true);
+    expect(collectionHasPages("events", { ...none, templated: true })).toBe(
+      true
+    );
   });
 
   it("is true where the site's own route serves the collection", () => {

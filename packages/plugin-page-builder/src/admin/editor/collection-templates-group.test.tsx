@@ -296,7 +296,9 @@ describe("the Collection templates group", () => {
       "Design how each article looks",
       "Design how each blog post looks",
     ]);
-    expect(screen.queryByText("Design every entry of a collection at once.")).toBeNull();
+    expect(
+      screen.queryByText("Design every entry of a collection at once.")
+    ).toBeNull();
     // The create is held open, to press again while it runs.
     let finish: (value: unknown) => void = () => {};
     actions.run.mockImplementationOnce(
@@ -320,7 +322,12 @@ describe("the Collection templates group", () => {
     finish({
       dryRun: false,
       kind: "create-template",
-      template: { id: "new-posts", title: "x", collection: "posts", status: "draft" },
+      template: {
+        id: "new-posts",
+        title: "x",
+        collection: "posts",
+        status: "draft",
+      },
       refusals: [],
     });
     await vi.waitFor(() =>
@@ -355,7 +362,9 @@ describe("the Collection templates group", () => {
     expect(
       container.querySelector("[data-template-intro-picture]")?.textContent
     ).toBe("Entry formShared design/…/helloIts page");
-    expect(screen.queryByRole("button", { name: /^Design how each/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Design how each/ })
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: /New collection template/ })
     ).toBeTruthy();
@@ -376,8 +385,12 @@ describe("the Collection templates group", () => {
       },
     };
     render(<CollectionTemplatesGroup folds={folds} />);
-    expect(screen.getByText(/Each blog post can have its own page/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Design how each/ })).toBeNull();
+    expect(
+      screen.getByText(/Each blog post can have its own page/)
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /^Design how each/ })
+    ).toBeNull();
   });
 
   it("lists collections with pages first in the menu, then the others under ‘Other collections’, and none that has a template", async () => {

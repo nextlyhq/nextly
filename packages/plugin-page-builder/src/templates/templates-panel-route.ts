@@ -59,12 +59,12 @@ import {
 import { publishedDefinitionsOf } from "../published-definitions";
 
 import { collectionHasPages } from "./collection-pages";
+import { templateRecordProblem } from "./template-guard";
 import {
   TEMPLATE_ADDRESS_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
 } from "./template-preview-contract";
-import { templateRecordProblem } from "./template-guard";
 import { servedAddressOf } from "./template-routing";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,

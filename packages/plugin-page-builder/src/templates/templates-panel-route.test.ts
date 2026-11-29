@@ -24,8 +24,18 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     templatesCollection: "templates",
     declaredAddresses: new Map(),
     collections: vi.fn(async () => [
-      { slug: "posts", label: "Blog posts", mayHaveTemplate: true, siteType: true },
-      { slug: "events", label: "Events", mayHaveTemplate: true, siteType: true },
+      {
+        slug: "posts",
+        label: "Blog posts",
+        mayHaveTemplate: true,
+        siteType: true,
+      },
+      {
+        slug: "events",
+        label: "Events",
+        mayHaveTemplate: true,
+        siteType: true,
+      },
     ]),
     templates: vi.fn(async () => [
       {
@@ -121,15 +131,45 @@ describe("the Pages panel's templates read", () => {
     const given = reads({
       declaredAddresses: new Map([["articles", "/articles"]]),
       collections: vi.fn(async () => [
-        { slug: "posts", label: "Blog post", mayHaveTemplate: true, siteType: true },
-        { slug: "articles", label: "Article", mayHaveTemplate: true, siteType: true },
-        { slug: "seo-pages", label: "SEO page", mayHaveTemplate: true, siteType: true },
-        { slug: "categories", label: "Category", mayHaveTemplate: true, siteType: true },
+        {
+          slug: "posts",
+          label: "Blog post",
+          mayHaveTemplate: true,
+          siteType: true,
+        },
+        {
+          slug: "articles",
+          label: "Article",
+          mayHaveTemplate: true,
+          siteType: true,
+        },
+        {
+          slug: "seo-pages",
+          label: "SEO page",
+          mayHaveTemplate: true,
+          siteType: true,
+        },
+        {
+          slug: "categories",
+          label: "Category",
+          mayHaveTemplate: true,
+          siteType: true,
+        },
         // A plugin's collection: core's list never names it, which says
         // nothing about an address of its own.
-        { slug: "forms", label: "Form", mayHaveTemplate: true, siteType: false },
+        {
+          slug: "forms",
+          label: "Form",
+          mayHaveTemplate: true,
+          siteType: false,
+        },
         // Shown by the site's own route, but no template could draw it.
-        { slug: "authors", label: "Author", mayHaveTemplate: false, siteType: true },
+        {
+          slug: "authors",
+          label: "Author",
+          mayHaveTemplate: false,
+          siteType: true,
+        },
       ]),
       templates: vi.fn(async () => [
         {

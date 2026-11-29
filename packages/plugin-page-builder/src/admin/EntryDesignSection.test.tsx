@@ -858,11 +858,14 @@ describe("entryDesignStateOf", () => {
   });
 
   it("reads a collection with no pages as drawing nothing, unless an entry has its own design", () => {
-    const categories = answer({ template: null, address: null, hasPages: false });
+    const categories = answer({
+      template: null,
+      address: null,
+      hasPages: false,
+    });
     expect(entryDesignStateOf(categories, "p1").kind).toBe("not-drawn");
     expect(
-      entryDesignStateOf({ ...categories, items: [design("draft")] }, "p1")
-        .kind
+      entryDesignStateOf({ ...categories, items: [design("draft")] }, "p1").kind
     ).toBe("own");
     // Posts, whose address is declared in code, has pages.
     expect(entryDesignStateOf(answer({ template: null }), "p1").kind).toBe(
