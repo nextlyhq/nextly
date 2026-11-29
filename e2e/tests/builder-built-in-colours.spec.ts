@@ -180,8 +180,8 @@ async function offered(page: Page): Promise<string[]> {
     await text.click();
   }
   await expect(text).toHaveAttribute("aria-expanded", "true");
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const list = page.getByRole("listbox", { name: "Colour variables" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const list = page.getByRole("listbox", { name: "Site colors" });
   await expect(list).toBeVisible();
   const options = await list.getByRole("option").allTextContents();
   await page.keyboard.press("Escape");

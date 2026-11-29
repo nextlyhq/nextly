@@ -204,15 +204,17 @@ test("colours sit in named groups an author adds to, moves between and removes, 
     }
     await expect(text).toHaveAttribute("aria-expanded", "true");
     const colour = inspector.getByRole("button", {
-      name: /^Colour for Colou?r/,
+      name: /^Color for Color/,
     });
     await colour.click();
     const options = page
-      .getByRole("listbox", { name: "Colour variables" })
+      .getByRole("listbox", { name: "Site colors" })
       .getByRole("option");
     await expect
       .poll(() => options.allTextContents())
       .toEqual([
+        // "Not set" leads; a text colour offers no "None".
+        expect.stringContaining("Not set"),
         expect.stringContaining("Background"),
         expect.stringContaining("Text"),
         expect.stringContaining("Surface"),

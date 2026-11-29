@@ -705,7 +705,7 @@ describe("the mode a field's variables are read in", () => {
     try {
       mount({ color: { text: true } }, {}, NIGHT);
       fireEvent.click(
-        fieldsOf("color").getByRole("button", { name: /^Colour for/ })
+        fieldsOf("color").getByRole("button", { name: /^Color for/ })
       );
       const ink = await screen.findByRole("option", { name: "Ink" });
       await waitFor(() =>
