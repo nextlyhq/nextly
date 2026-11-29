@@ -305,20 +305,36 @@ describe("the empty box in a row", () => {
     expect(boxPartDeclarations(narrow)).not.toMatch(/min-width/);
     expect(boxPartDeclarations(narrow)).toMatch(/min-height:\s*1\.5rem/);
 
-    // On any device or state, since the floor would hold there too.
     const short = await draw(
       page(
         boxOf(
           HEADER_ROW,
-          imageNode(PLACED, {
-            styles: { base: { mobile: { height: "1rem" } } },
-          })
+          imageNode(PLACED, { styles: { base: { base: { height: "1rem" } } } })
         )
       ),
       "canvas"
     );
     expect(boxPartDeclarations(short)).not.toMatch(/min-height/);
     expect(boxPartDeclarations(short)).toMatch(/min-width:\s*5rem/);
+  });
+
+  it("keeps its floors where the block sets only a ceiling, or a size on one device", async () => {
+    // A maximum is a ceiling, not a size: with no floor an empty box alone
+    // on its line would have no height at all. And a size set only on one
+    // device leaves every other width with none, where the floor still has
+    // to hold the box open.
+    for (const styles of [
+      { base: { base: { maxWidth: "40px", maxHeight: "40px" } } },
+      { base: { mobile: { width: "40px", height: "1rem" } } },
+      { hover: { base: { width: "40px", height: "1rem" } } },
+    ]) {
+      const html = await draw(
+        page(boxOf(HEADER_ROW, imageNode(PLACED, { styles }))),
+        "canvas"
+      );
+      expect(boxPartDeclarations(html)).toMatch(/min-width:\s*5rem/);
+      expect(boxPartDeclarations(html)).toMatch(/min-height:\s*1\.5rem/);
+    }
   });
 
   it("is the 16:9 box outside a row: in a stack, a grid, or a plain box", async () => {

@@ -370,29 +370,23 @@ function emptyBoxParts(
   ];
 }
 
-/** The sizes of its own that take the place of the in-row box's least width. */
-const LEAST_WIDTH_GIVES_WAY_TO = ["width", "maxWidth"] as const;
+/** The size of its own that takes the place of the in-row box's least width. */
+const LEAST_WIDTH_GIVES_WAY_TO = ["width"] as const;
 
 /** The sizes of its own that take the place of its least height. */
-const LEAST_HEIGHT_GIVES_WAY_TO = [
-  "height",
-  "maxHeight",
-  "aspectRatio",
-] as const;
+const LEAST_HEIGHT_GIVES_WAY_TO = ["height", "aspectRatio"] as const;
 
 /**
- * Whether a block sets any of `properties` for itself, on any device or in
- * any state (`styles` is by state, then breakpoint): a floor kept where the
- * block sets the size would hold there too, and outweigh it.
+ * Whether a block sets any of `properties` for itself at its base, in its
+ * resting state (`styles` is by state, then breakpoint): the size that holds
+ * at every width, as the layout is desktop-first. A size set only on one
+ * device or in one state leaves the others with none, and a maximum is a
+ * ceiling rather than a size, so neither takes a floor's place: with no
+ * floor an empty box alone on its line would have no height at all.
  */
 function setsOwnSize(styles: unknown, properties: readonly string[]): boolean {
-  const byState = asRecord(styles);
-  return Object.values(byState).some(byPoint =>
-    Object.values(asRecord(byPoint)).some(stored => {
-      const values = asRecord(stored);
-      return properties.some(property => values[property] !== undefined);
-    })
-  );
+  const resting = asRecord(asRecord(asRecord(styles).base).base);
+  return properties.some(property => resting[property] !== undefined);
 }
 
 /** A value that is a plain object, or an empty one. */
