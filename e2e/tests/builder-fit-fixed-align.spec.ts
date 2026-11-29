@@ -125,7 +125,8 @@ async function placeOfImage(page: Page): Promise<string> {
     .evaluate(node => {
       const { x, width } = node.getBoundingClientRect();
       const style = getComputedStyle(node);
-      const zoom = width / node.offsetWidth || 1;
+      // The canvas block is an HTML element; its layout width before zoom.
+      const zoom = width / (node as HTMLElement).offsetWidth || 1;
       return {
         left: x + parseFloat(style.paddingLeft) * zoom,
         right: x + width - parseFloat(style.paddingRight) * zoom,
