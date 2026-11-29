@@ -490,6 +490,53 @@ describe("what the picker leaves alone", () => {
   });
 });
 
+describe("a search across groups", () => {
+  it("lists the best match first, whichever group it is in, and Enter picks it", () => {
+    registerBox();
+    const live: { editor?: EditorState } = {};
+    const grouped: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.accent-muted",
+          kind: "color",
+          label: "Accent muted",
+          group: "Early",
+          values: { light: "#aabbcc" },
+        },
+        {
+          name: "color.accent",
+          kind: "color",
+          label: "Accent",
+          group: "Late",
+          values: { light: "#112233" },
+        },
+      ],
+    };
+    function Live(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [
+            { id: "a", type: "acme/box", version: 1, props: {}, styles: {} },
+          ],
+        } as unknown as BlockDocument,
+      });
+      live.editor = editor;
+      React.useEffect(() => editor.select("a"), []);
+      return <StyleInspectorPanel editor={editor} tokens={grouped} />;
+    }
+    render(<Live />);
+    open(TEXT);
+    search("accent");
+    expect(rows().slice(0, 2)).toEqual(["Accent", "Accent muted"]);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search colors" }), {
+      key: "Enter",
+    });
+    expect(stored(live, "color")).toEqual({ $token: "color.accent" });
+  });
+});
+
 describe("Recent, with the site's colours", () => {
   it("holds three site colours applied, newest first, and applies one connected", () => {
     const store = memory();

@@ -443,7 +443,9 @@ export function ColourChoices({
         // Searched in every picker, however few colours the site has: the
         // search is also where a colour is typed to use or save.
         searchFrom={0}
-        groups={listedGroups}
+        // Grouped at rest; a search lists its answers best first, in one run,
+        // so the best match leads wherever its group is.
+        groups={query.trim() === "" ? listedGroups : undefined}
         search={{
           filter: (rows, typed) =>
             searchedRows(typed, rows, choices, {

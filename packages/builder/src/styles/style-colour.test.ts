@@ -1160,6 +1160,40 @@ describe("a colour a picker's search reads as a value", () => {
     expect(holding("#fffffe")).toEqual([]);
   });
 
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
+    "reads %j as a name, not as a colour word it inherits",
+    text => {
+      expect(searchedColour(text, OFFERED)).toBeUndefined();
+      expect(() => colourVariablesMatching(text, OFFERED)).not.toThrow();
+    }
+  );
+
+  it("finds a saved colour by its value in the mode not shown, as written", () => {
+    const set: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.ink-on-night",
+          kind: "color",
+          values: { light: "#111111", dark: "hsl(0 0% 100%)" },
+        },
+        {
+          name: "color.flip",
+          kind: "color",
+          values: { light: "white", dark: "#000000" },
+        },
+      ],
+    };
+    const own = (mode: "light" | "dark") =>
+      variablesFor(COLOR, set, mode).filter(variable =>
+        ["color.ink-on-night", "color.flip"].includes(variable.name)
+      );
+    for (const mode of ["light", "dark"] as const) {
+      expect(
+        searchedColour("white", own(mode))?.saved.map(variable => variable.name)
+      ).toEqual(["color.ink-on-night", "color.flip"]);
+    }
+  });
+
   it("finds a saved colour written as hsl() or a colour word, which no swatch reads", () => {
     const unread = (label: string, value: string): SiteVariable => ({
       ...colour(label, value),

@@ -148,6 +148,12 @@ export interface SiteVariable {
    * second route. Resolving here means both swatches answer the same way.
    */
   readonly swatch: string | undefined;
+  /**
+   * Its light and dark values as the site wrote them, for matching a typed
+   * colour in either mode, whatever a swatch can paint. Absent where a
+   * variable was made without them.
+   */
+  readonly written?: { readonly light: string; readonly dark?: string };
 }
 
 /** A colour variable's two values, resolved for painting, or `undefined` each. */
@@ -713,7 +719,11 @@ interface TypedColourValue {
  */
 function typedColourValue(text: string): TypedColourValue | undefined {
   const trimmed = text.trim();
-  const named = COLOUR_WORDS[trimmed.toLowerCase()];
+  const word = trimmed.toLowerCase();
+  // Its own words only: "constructor" or "__proto__" is a name.
+  const named = Object.hasOwn(COLOUR_WORDS, word)
+    ? COLOUR_WORDS[word]
+    : undefined;
   if (named !== undefined) return { hex: named.hex, word: named.name };
   const engine = colourHexOf(trimmed, undefined);
   if (engine !== undefined)
@@ -729,14 +739,17 @@ function typedColourValue(text: string): TypedColourValue | undefined {
 /**
  * Whether a variable holds this colour, in light or dark: as its swatches
  * read it, or, for a value they cannot read (`hsl()`, a colour word), as a
- * search reads it.
+ * search reads it, in either mode as the site wrote it.
  */
 function holdsColour(variable: SiteVariable, hex: string | undefined): boolean {
   if (hex === undefined) return false;
   return (
     [variable.pair.light, variable.pair.dark].some(
       value => value?.toLowerCase() === hex
-    ) || typedColourValue(variable.value)?.hex === hex
+    ) ||
+    [variable.value, variable.written?.light, variable.written?.dark].some(
+      value => value !== undefined && typedColourValue(value)?.hex === hex
+    )
   );
 }
 
@@ -817,6 +830,7 @@ function siteVariableOf(token: SiteToken, mode: TokenMode): SiteVariable {
     // is building this record. Unresolvable then means unpainted, which is the
     // honest answer for a value this package cannot follow.
     swatch: colourHexOf(value, undefined),
+    written: token.values,
   };
 }
 
