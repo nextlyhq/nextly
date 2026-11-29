@@ -255,9 +255,6 @@ describe("an address that is not a copy's, in the Proxy", () => {
 });
 
 describe("which requests are sent to the copy route", () => {
-  const handler = plainCopyProxyHandler({
-    readRules: async () => ({ patterns: {} }),
-  });
   it.each([
     ["a copy's own address", "/blog/hello.md", {}, "GET", true],
     ["a copy's own address, by HEAD", "/blog/hello.md", {}, "HEAD", true],
@@ -278,11 +275,34 @@ describe("which requests are sent to the copy route", () => {
       "GET",
       false,
     ],
+    // The app's own navigation to a page at a `.md` address, and its
+    // prefetch: the page answers them as React Server Component payloads.
+    ["an App Router navigation", "/blog/hello.md", { rsc: "1" }, "GET", false],
+    [
+      "an App Router prefetch",
+      "/blog/hello.md",
+      { rsc: "1", "next-router-prefetch": "1" },
+      "GET",
+      false,
+    ],
   ])("%s: %s", (_, path, headers, method, rewritten) => {
+    // Copies on, so nothing the handler learns leaves a copy to the site.
+    const handler = plainCopyProxyHandler({
+      readRules: async () => ({ patterns: {}, plainTextCopies: true }),
+    });
     const answer = handler.answerBeforeStart?.(
       new Request(`${SITE}${path}`, { method, headers })
     );
     expect(answer?.rewrite !== undefined).toBe(rewritten);
+    // Once Nextly has started, the same.
+    return Promise.resolve(
+      handler.handle(
+        new Request(`${SITE}${path}`, { method, headers }),
+        {} as PluginContext
+      )
+    ).then(started => {
+      expect(started?.rewrite !== undefined).toBe(rewritten);
+    });
     // Nothing is held for the start: the rewrite needs none.
     expect(handler.claims).toBeUndefined();
   });
@@ -398,6 +418,24 @@ describe("the copy route", () => {
     expect(answer.body).toBeNull();
     const init = vi.mocked(globalThis.fetch).mock.calls[0]?.[1];
     expect(init?.method).toBe("HEAD");
+  });
+
+  it("never fetches another host through a path that resolves to two slashes", async () => {
+    // `..` folds the path to `//attacker.example/steal.md`, which is still on
+    // the site's origin as a path but names another host as an address.
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("page", { status: 200 }));
+    const answer = await plainCopyResponse(
+      routeRequest("/x/..//attacker.example/steal.md"),
+      {} as PluginContext,
+      { readRules: async () => ({ patterns: {}, productionAddresses: [SITE] }) }
+    );
+    for (const [address] of fetched.mock.calls) {
+      expect(new URL(String(address)).origin).toBe(SITE);
+    }
+    expect(answer.status).toBe(404);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("never fetches a host a request names: not found where the site names no address of its own", async () => {

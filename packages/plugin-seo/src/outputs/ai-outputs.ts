@@ -1648,6 +1648,9 @@ function copyAskedFor(
   if (request.method !== "GET" && request.method !== "HEAD") return undefined;
   // A page asked for to make a copy from is the page, never a copy.
   if (request.headers.has(RENDERING_HEADER)) return undefined;
+  // The app's own navigation or prefetch of a page (an App Router request,
+  // `RSC`) asks for the page's React Server Component payload, never a copy.
+  if (request.headers.has("rsc")) return undefined;
   const url = new URL(request.url);
   if (url.pathname.endsWith(".md")) return { url, atPage: false };
   return prefersMarkdown(request.headers.get("accept"))
@@ -1783,8 +1786,14 @@ function copyAddressAsked(request: Request): URL | undefined {
   } catch {
     return undefined;
   }
-  // A path a browser reads as another host (`//x`, `/\x`) is refused.
-  if (url.origin !== reached.origin || !url.pathname.endsWith(".md")) {
+  // A path a browser reads as another host (`//x`, `/\x`) is refused, and
+  // so is one that folds to such a path (`/x/..//y`), which a later read of
+  // the path alone would take for another host.
+  if (
+    url.origin !== reached.origin ||
+    url.pathname.startsWith("//") ||
+    !url.pathname.endsWith(".md")
+  ) {
     return undefined;
   }
   return url;
@@ -1839,9 +1848,14 @@ async function pageAt(
   const site = await siteOriginFor(url.origin, ctx, config);
   if (site === undefined) return notFound();
   const head = request.method === "HEAD";
+  // The site's origin with the asked path set on it, never the path read as
+  // an address, which a path starting `//` would make another host's.
+  const address = new URL(site);
+  address.pathname = url.pathname;
+  address.search = url.search;
   let answered: Response;
   try {
-    answered = await fetch(new URL(`${url.pathname}${url.search}`, site), {
+    answered = await fetch(address, {
       method: head ? "HEAD" : "GET",
       headers: pageRequestHeaders(request),
       redirect: "manual",
