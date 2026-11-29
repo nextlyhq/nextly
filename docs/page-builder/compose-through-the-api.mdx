@@ -284,17 +284,21 @@ A template is a builder document of kind `template`, stored in the page builder'
 has one template, whatever its state: a second is refused when it is created, naming the
 first by its title, or by its id to someone who may not read it.
 
-| `kind`                 | Fields                                  | Rights on templates                                      |
-| ---------------------- | --------------------------------------- | -------------------------------------------------------- |
-| `create-template`      | `collection`, and `title` and `publish` | **create**, and **publish**                              |
-| `publish-template`     | `id`                                    | **read** and **publish**                                 |
-| `give-entry-design`    | `collection`, `entry`, and `title`      | **create**                                               |
-| `remove-entry-design`  | `collection`, `entry`                   | **delete**                                               |
-| `delete-template`      | `id`                                    | **read** and **delete**                                  |
-| `set-template-address` | `id`, `address`                         | **read** and **update**, and **Manage template routing** |
+| `kind`                 | Fields                                             | Rights on templates                                                       |
+| ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------- |
+| `create-template`      | `collection`, and `title`, `start` and `address`   | **create**, and **Manage template routing** where `address` is given      |
+| `publish-template`     | `id`                                               | **read** and **publish**                                                  |
+| `give-entry-design`    | `collection`, `entry`, and `title`                 | **create**                                                                |
+| `remove-entry-design`  | `collection`, `entry`                              | **delete**                                                                |
+| `delete-template`      | `id`                                               | **read** and **delete**                                                   |
+| `set-template-address` | `id`, `address`                                    | **read** and **update**, and **Manage template routing**                  |
 
-A template is created as a draft unless `publish` is set, and named after its collection
-unless `title` is given. A collection may have a template when it is content the admin
+A template is always created as a draft: publish it with `publish-template`. It is named
+after its collection unless `title` is given. `start` is `"article"` or `"blank"`, by
+default Article where the collection has a title field, else Blank; the answer's `start`
+says which was used, and a dry run answers it too. `address` stores the address the
+collection's entries are served at, judged as `set-template-address` judges one; the
+routing permission is asked before anything else whenever it is sent. A collection may have a template when it is content the admin
 shows and has a `slug` text field, its entries' part of their address. The page
 builder's own collections may not. A template's collection cannot be changed while that
 collection exists. A refused action answers `409` for a collection that already has a
