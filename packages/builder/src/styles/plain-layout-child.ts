@@ -14,6 +14,7 @@ import {
   LTR,
   RESET,
   settled,
+  surviving,
   vertical,
   type LayoutProperty,
   type LayoutTiers,
@@ -504,13 +505,19 @@ export function readChildPlace(
   // sides, and its self-alignment's are the parent's.
   const margins = marginSide(values);
   if (margins !== undefined) return placeOfSide(margins, ownRtl(tiers));
-  const side =
+  const self =
     role === "flow"
       ? undefined
-      : selfSide(role === "inline" ? values.justifySelf : values.alignSelf);
+      : role === "inline"
+        ? values.justifySelf
+        : values.alignSelf;
+  const side = selfSide(self);
   if (side === undefined) return "parent";
   if (side === "left" || side === "right") return side;
-  return placeOfSide(side, selfRtl(tiers));
+  // `self-start` and `self-end` name the block's own sides, the rest the
+  // parent's.
+  const own = self?.startsWith("self-") === true;
+  return placeOfSide(side, own ? ownRtl(tiers) : selfRtl(tiers));
 }
 
 /**
@@ -586,10 +593,12 @@ function fitKept(
 
 /**
  * Whether a device's own values place the block: an auto margin, a
- * self-alignment, or a margin of 0 on a side a wider device's auto reaches.
- * That 0 is what the parent's choice writes there to undo the wider auto,
- * and nothing stored tells it from a 0 typed in Spacing; either one already
- * moved the block at this device, so both count. Any other margin is spacing.
+ * self-alignment, or a margin of 0 on a side where an auto would be in force
+ * without it (a wider device's, or a shared style's beneath), read as
+ * `settled` reads what survives a clear. That 0 is what the parent's choice
+ * writes there to undo the auto, and nothing stored tells it from a 0 typed
+ * in Spacing; either one already moved the block at this device, so both
+ * count. Any other margin is spacing.
  */
 function ownPlace(tiers: LayoutTiers, device: string): boolean {
   const own = tiers.own(device);
@@ -597,26 +606,11 @@ function ownPlace(tiers: LayoutTiers, device: string): boolean {
     INLINE_MARGINS.some(
       side =>
         own[side] === "auto" ||
-        (own[side] === RESET[side] && reachingAt(tiers, device, side) === "auto")
+        (own[side] === RESET[side] &&
+          surviving(tiers, device)[side] === "auto")
     ) ||
     own.alignSelf !== undefined ||
     own.justifySelf !== undefined
-  );
-}
-
-/**
- * What reaches a device on a side from beneath its own value: the next wider
- * device's value in force, else what lies beneath the block's own there.
- */
-function reachingAt(
-  tiers: LayoutTiers,
-  device: string,
-  side: (typeof INLINE_MARGINS)[number]
-): string | undefined {
-  const wider = tiers.order[tiers.order.indexOf(device) - 1];
-  return (
-    (wider === undefined ? undefined : tiers.inForce(wider)[side]) ??
-    tiers.beneath?.(device)[side]
   );
 }
 

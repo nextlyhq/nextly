@@ -1357,6 +1357,27 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(readChildPlace(zeroed.tiers(), "sm", "flow")).toBe("right");
   });
 
+  it("tells a smaller device's 0 from spacing by what reaches it, a shared style's too", () => {
+    // A shared style's own 0 at Mobile stops its Desktop auto there: the
+    // block's 0 undoes nothing, so Desktop's next Align still reaches it.
+    const spaced = placed("flow", "fit", "parent");
+    spaced.shared.base = { marginInlineEnd: "auto" };
+    spaced.shared.sm = { marginInlineEnd: "0" };
+    spaced.own.sm = { marginInlineEnd: "0" };
+    spaced.apply(planChildPlace(spaced.tiers(), "base", "flow", "right"));
+    expect(spaced.own.sm).toEqual({ marginInlineEnd: "0" });
+    expect(readChildPlace(spaced.tiers(), "sm", "flow")).toBe("right");
+    // A shared style's auto at Mobile, undone there by the parent's choice:
+    // Mobile keeps the parent's place when Desktop's Align moves.
+    const kept = placed("flow", "fit", "parent");
+    kept.shared.sm = { marginInlineEnd: "auto" };
+    kept.apply(planChildPlace(kept.tiers(), "sm", "flow", "parent"));
+    expect(kept.own.sm).toEqual({ marginInlineEnd: "0" });
+    kept.apply(planChildPlace(kept.tiers(), "base", "flow", "right"));
+    expect(readChildPlace(kept.tiers(), "base", "flow")).toBe("right");
+    expect(readChildPlace(kept.tiers(), "sm", "flow")).toBe("parent");
+  });
+
   it("reads an automatic width kept from stretching by an auto margin as Fit, with its place", () => {
     // Under a parent that stretches, an inline auto margin set in Spacing
     // stops the stretch: the block is as wide as its content.
@@ -1421,6 +1442,11 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
       });
       expect(readChildPlace(mirrored.tiers(), "base", parent)).toBe("left");
     }
+    // self-start and self-end name the block's own sides, as CSS has them.
+    const own = new Block({ width: "fit-content", alignSelf: "self-start" });
+    own.flow = { writingMode: "horizontal-tb", rtl: true };
+    own.parentRtl = false;
+    expect(readChildPlace(own.tiers(), "base", "column")).toBe("right");
     // Inline margins are the block's own sides, by its own direction: its
     // end margin auto keeps a right-to-left block to its start, the right.
     const kept = new Block({ width: "fit-content", marginInlineEnd: "auto" });
