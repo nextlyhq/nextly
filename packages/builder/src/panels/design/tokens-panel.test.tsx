@@ -1822,7 +1822,12 @@ describe("a Design tab's view of the variables", () => {
 
   it("keeps Add color and New group at the colours' end while the last group is folded", () => {
     render(<Folding />);
-    fireEvent.click(screen.getByRole("button", { name: "Colors, 2" }));
+    const toggle = screen.getByRole("button", { name: "Colors, 2" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    // Folded: its rows are gone, its end stays.
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^Brand/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });

@@ -408,7 +408,11 @@ export function NewGroupButton(): React.JSX.Element | null {
     <button
       type="button"
       className="nx-vars__add-row nx-colour-group__new"
-      onClick={() => host.onNamed?.(undefined, host.addPending())}
+      onClick={() => {
+        // Made first, whether or not anything is told of it.
+        const name = host.addPending();
+        host.onNamed?.(undefined, name);
+      }}
     >
       <Plus aria-hidden="true" size={14} />
       New group

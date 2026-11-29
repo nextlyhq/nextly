@@ -39,13 +39,26 @@ export async function openDesignGroups(scope: Page | Locator): Promise<void> {
   const folded = scope.locator('.nx-vars__group-toggle[aria-expanded="false"]');
   // A bound on the rounds, never reached by a tab's real groups.
   for (let round = 0; round < 50 && (await folded.count()) > 0; round += 1) {
-    const next = folded.first();
     // By its name alone: the count beside it can change as it opens.
-    const label = (await next.getAttribute("aria-label")) ?? "";
-    await next.click();
+    const label =
+      (await folded
+        .first()
+        .getAttribute("aria-label", { timeout: 2_000 })
+        .catch(() => null)) ?? "";
     const heading = scope.getByRole("button", {
       name: headingName(label.replace(/, \d+$/, "")),
     });
+    // Gone already, as a group can leave the list as the tab settles: on to
+    // the next. Otherwise the heading itself is clicked, by its name.
+    if (label === "" || (await heading.count()) === 0) continue;
+    if ((await heading.first().getAttribute("aria-expanded")) === "false") {
+      // A group leaving between the look and the click is not a failure:
+      // the check below takes "gone" as well as "open".
+      await heading
+        .first()
+        .click({ timeout: 5_000 })
+        .catch(() => undefined);
+    }
     // Open, or gone: a group can leave the list as the tab settles, as one
     // holding only built-in colors the site hides does.
     await expect

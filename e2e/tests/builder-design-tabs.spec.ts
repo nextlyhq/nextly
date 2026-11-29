@@ -247,6 +247,13 @@ test("leaves no tooltip on screen after a colour's editor is closed with Escape,
   await openDesign(page);
   const panel = page.getByRole("region", { name: "Design panel" });
   const row = panel.locator("[data-colour-group] .nx-vars__row").first();
+  // The control: the row's tooltip does show, on the pointer, and goes.
+  await row.hover();
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  // Away to the window's edge, in steps as a hand moves it: a pointer that
+  // jumps leaves the tooltip open for it to be reached.
+  await page.mouse.move(5, 500, { steps: 10 });
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   for (let round = 1; round <= 5; round += 1) {
     await row.click();
     await expect(

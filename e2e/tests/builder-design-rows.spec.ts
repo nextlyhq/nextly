@@ -337,6 +337,17 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
   // The built-in spacing list, every row in view of the check.
   const spacing = panel.locator('[data-group="spacing"]');
   await expect(spacing.locator(".nx-vars__row").first()).toBeVisible();
+  // What is measured: every row's name and value, the built-in list's long
+  // names among them.
+  const rows = await spacing.locator(".nx-vars__row").count();
+  expect(rows).toBeGreaterThan(5);
+  await expect(spacing.locator(".nx-vars__name")).toHaveCount(rows);
+  await expect(spacing.locator(".nx-vars__chip")).toHaveCount(rows);
+  await expect(
+    spacing.locator(".nx-vars__name", {
+      hasText: "Section padding, compact (top and bottom)",
+    })
+  ).toHaveCount(1);
   // A name is cut only past two lines, and only where it already has the
   // row's whole width: never because its value sits beside it.
   const squeezed = await spacing
@@ -352,7 +363,10 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
         const beside =
           tail.getBoundingClientRect().top <
           name.getBoundingClientRect().bottom - 1;
-        return cut && beside ? [name.textContent ?? ""] : [];
+        // Cut before its second line is never right.
+        const line = Number.parseFloat(getComputedStyle(name).lineHeight);
+        const short = name.clientHeight < line * 2 - 1;
+        return cut && (beside || short) ? [name.textContent ?? ""] : [];
       })
     );
   expect(squeezed).toEqual([]);
@@ -378,11 +392,15 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
   await panel.getByRole("tab", { name: /^Type/ }).click();
   const siteText = panel.locator(".nx-site-text");
   await expect(siteText.locator(".nx-site-text__row").first()).toBeVisible();
+  const textRows = await siteText.locator(".nx-site-text__row").count();
+  expect(textRows).toBeGreaterThan(5);
   for (const part of [
     ".nx-vars__name",
     ".nx-vars__chip",
     ".nx-site-text__preview",
   ]) {
+    // Each row's part is measured, not an empty selection.
+    await expect(siteText.locator(part), part).toHaveCount(textRows);
     expect(await cutTexts(siteText, part), part).toEqual([]);
   }
 });
