@@ -361,6 +361,28 @@ describe("the children a container lines up in a row", () => {
     }
   });
 
+  it("are named by a display as the style compiler reads it: any case, any spacing", () => {
+    // The stored value is accepted as written, and the compiler trims and
+    // lowercases it before it lays the children out, so these are rows.
+    for (const row of [
+      { display: "FLEX" },
+      { display: " flex " },
+      { display: "Inline-Flex", flexDirection: " ROW-reverse " },
+    ]) {
+      expect(childImageContext(none, laidOut(row))?.rowItems).toEqual([
+        "name",
+        "logo",
+      ]);
+    }
+    // ... and a column, however it is written, is not.
+    expect(
+      childImageContext(
+        none,
+        laidOut({ display: " FLEX", flexDirection: " Column " })
+      )?.rowItems
+    ).toBeUndefined();
+  });
+
   it("are not named by a stack, a grid, or a row set only away from the base", () => {
     for (const container of [
       laidOut({ display: "flex", flexDirection: "column" }),

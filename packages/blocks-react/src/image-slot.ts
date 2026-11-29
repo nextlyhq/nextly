@@ -13,6 +13,8 @@
  */
 import {
   defaultSiteTokens,
+  directionRunsAsColumn,
+  displayLinesUp,
   resolveSiteTokens,
   type BreakpointSet,
   type SiteTokenSet,
@@ -410,22 +412,14 @@ interface SizedNode {
   readonly classes?: unknown;
 }
 
-/** The displays that line a container's children up along one line. */
-const FLEX_DISPLAYS: ReadonlySet<unknown> = new Set(["flex", "inline-flex"]);
-
 /**
- * Whether a stored flex direction runs along a row, read as the style
- * compiler reads it (`blocks-engine`'s contain-inset flags): every value but
- * a column and `inherit` is a row. Unset, a flex box runs so; and since
- * flex-direction is not inherited, `initial`, `unset` and the reverts resolve
- * to its initial `row`. `inherit` takes the parent's direction, which nothing
- * here can know, so it is not read as one.
+ * Whether a stored flex direction runs along a row, as the style compiler
+ * reads it (`directionRunsAsColumn`). Unset, a flex box runs as a row; a
+ * value that is not a string is no direction the compiler writes.
  */
 function runsAsRow(direction: unknown): boolean {
   if (direction === undefined) return true;
-  if (typeof direction !== "string") return false;
-  const value = direction.trim().toLowerCase();
-  return !value.startsWith("column") && value !== "inherit";
+  return typeof direction === "string" && !directionRunsAsColumn(direction);
 }
 
 /**
@@ -438,7 +432,12 @@ function runsAsRow(direction: unknown): boolean {
  */
 function rowItemsOf(node: SizedNode): readonly string[] | undefined {
   const base = recordOf(recordOf(recordOf(node.styles)?.base)?.base);
-  if (base === undefined || !FLEX_DISPLAYS.has(base.display)) return undefined;
+  if (
+    base === undefined ||
+    typeof base.display !== "string" ||
+    !displayLinesUp(base.display)
+  )
+    return undefined;
   if (!runsAsRow(base.flexDirection)) return undefined;
   const children = recordOf(node.slots)?.children;
   if (!Array.isArray(children)) return undefined;
