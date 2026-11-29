@@ -24,7 +24,7 @@ import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { storedPageNodes } from "./support/stored-page";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
 
@@ -341,8 +341,12 @@ test.describe("the Add panel", () => {
     await page.getByRole("button", { name: "Clear search" }).click();
     await expect(search).toHaveValue("");
     await expect(search).toBeFocused();
+    // Gone from the whole document, hidden copies included: the line's
+    // region stays in the page, empty.
     await expect(
-      page.getByText("No slider block yet. Gallery shows pictures in a grid.")
+      includingHidden(page).getByText(
+        "No slider block yet. Gallery shows pictures in a grid."
+      )
     ).toHaveCount(0);
   });
 });
