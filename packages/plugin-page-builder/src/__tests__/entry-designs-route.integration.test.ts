@@ -404,10 +404,32 @@ describe.each(getConfiguredTestDialects())(
         (await read(cookie, "?collection=articles")).meta.address
       ).toBeNull();
 
+      // The Pages panel's one read carries the same addresses.
+      const panel = await call("GET", cookie, ["templates", "panel"], {});
+      expect(panel.status).toBe(200);
+      const listed = (
+        panel.body as unknown as {
+          items: { collection: string; address: string | null }[];
+        }
+      ).items.map(item => [item.collection, item.address]);
+      expect(listed.sort()).toEqual([
+        ["articles", null],
+        ["posts", "/blog"],
+      ]);
+
       const reader = await holding(t, ["read-posts"]);
       const withheld = await read(reader.cookie, "?collection=posts");
       expect(withheld.meta.templateReadable).toBe(false);
       expect(withheld.meta.address).toBeNull();
+      // The panel's read is refused outright: no template, no address.
+      const refused = await call(
+        "GET",
+        reader.cookie,
+        ["templates", "panel"],
+        {}
+      );
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(refused.body)).not.toContain("/blog");
     });
 
     it("refuses deleting an own design whose entry the caller may not read, dry run included", async () => {

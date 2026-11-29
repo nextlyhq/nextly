@@ -16,45 +16,24 @@ interface RouteRead {
 }
 const routeReads: RouteRead[] = [];
 const refetch = vi.fn();
-/** The paths asked again, each time one is. */
-const refetched: string[] = [];
+
 let panel: { data?: unknown; error?: unknown } = {};
 let choices: { data?: unknown; error?: unknown } = {};
-/** Each collection's address as the entry designs read answers it. */
-let addresses: Record<string, string | null> = {};
-/** Whether that read says the templates were readable. */
-let readable = true;
+
 const navigated: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: (read: RouteRead) => {
     routeReads.push(read);
-    const designs = /^\/templates\/entry-designs\?collection=([^&]+)$/.exec(
-      read.path
-    );
-    const answer =
-      designs !== null
-        ? {
-            data: {
-              items: [],
-              meta: {
-                templateReadable: readable,
-                address: addresses[designs[1] ?? ""] ?? null,
-              },
-            },
-          }
-        : read.path.startsWith("/templates/collection-choices")
-          ? choices
-          : panel;
+    const answer = read.path.startsWith("/templates/collection-choices")
+      ? choices
+      : panel;
     return {
       data: answer.data,
       error: answer.error ?? null,
       pending: answer.data === undefined && answer.error === undefined,
       fetching: false,
-      refetch: () => {
-        refetched.push(read.path);
-        refetch();
-      },
+      refetch,
     };
   },
   navigateTo: (href: string) => navigated.push(href),
@@ -111,6 +90,7 @@ const template = (
   published: true,
   document: { formatVersion: 1, kind: "template", nodes: [] },
   use: { entries: 10 },
+  address: "/blog",
   ...extra,
 });
 
@@ -120,9 +100,6 @@ let mayCreate = true;
 
 beforeEach(() => {
   mayCreate = true;
-  addresses = { posts: "/blog", events: "/events" };
-  refetched.length = 0;
-  readable = true;
   routeReads.length = 0;
   navigated.length = 0;
   folds.folded = new Set();
@@ -175,8 +152,23 @@ describe("the Collection templates group", () => {
     expect(screen.getAllByTestId("template-picture")).toHaveLength(2);
   });
 
-  it("marks a template whose collection has no address", () => {
-    addresses = { posts: null, events: "/events" };
+  it("marks a template whose collection has no address, from the panel's one read", () => {
+    panel = {
+      data: {
+        items: [
+          template("t1", "posts", "Blog post", { address: null }),
+          template("t2", "events", "Event", {
+            use: { entries: 1 },
+            published: false,
+          }),
+        ],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+        },
+      },
+    };
     render(<CollectionTemplatesGroup folds={folds} />);
     expect(rows().map(row => row.textContent)).toEqual([
       expect.stringContaining("Blog postUsed by 10 entries · No address"),
@@ -184,31 +176,11 @@ describe("the Collection templates group", () => {
       expect.stringContaining("New collection template"),
     ]);
     expect(rows()[1]?.textContent).not.toContain("No address");
-    // Asked of the read every entry surface shares, by collection.
-    expect(routeReads.map(r => r.path)).toContain(
-      "/templates/entry-designs?collection=posts"
-    );
-  });
-
-  it("asks each address again when the author comes back, as an address set in another tab moves it", () => {
-    render(<CollectionTemplatesGroup folds={folds} />);
-    refetched.length = 0;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    expect(refetched).toEqual(
-      expect.arrayContaining([
-        "/templates/entry-designs?collection=posts",
-        "/templates/entry-designs?collection=events",
-      ])
-    );
-  });
-
-  it("marks nothing where the templates were withheld, so the mark is never a guess", () => {
-    addresses = { posts: null, events: null };
-    readable = false;
-    render(<CollectionTemplatesGroup folds={folds} />);
-    expect(screen.queryByText(/No address/)).toBeNull();
+    // No read per row: the panel's read and the collection choices alone.
+    expect([...new Set(routeReads.map(r => r.path))].sort()).toEqual([
+      "/templates/collection-choices",
+      "/templates/panel",
+    ]);
   });
 
   it("opens a template in the builder", async () => {

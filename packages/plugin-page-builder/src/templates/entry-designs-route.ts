@@ -86,7 +86,7 @@ import {
   templateCollectionProblem,
   type TemplateGuardSetup,
 } from "./template-guard";
-import { storedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
+import { servedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
 
 /**
  * The filter the Direct API's `find` takes, as the plugin SDK's own handle
@@ -515,9 +515,11 @@ export async function readEntryDesigns(
   // in code (which wins) or stored on the template. Without one, a collection
   // that declares a public address is shown by the site's own route, so the
   // card must not say its entries are off the site for want of a template.
-  const address =
-    guard.declaredAddresses.get(collection) ??
-    storedAddressOf(base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]);
+  const address = servedAddressOf(
+    guard.declaredAddresses,
+    collection,
+    base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
+  );
   const servedBySite =
     address === null ? await reads.siteAddress(collection, ask.entry) : null;
 

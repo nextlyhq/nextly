@@ -45,7 +45,6 @@ import {
   builderHref,
   reasonOf,
   runTemplateAction,
-  useEntryDesigns,
 } from "../entry-designs-client";
 import { useDocumentPictures } from "../header-footer-pictures";
 import { useRefreshOnReturn } from "../refresh-on-return";
@@ -55,27 +54,13 @@ const TEMPLATES_GROUP = "collection-templates";
 
 /**
  * How many entries a template draws, said as an author reads it, and that
- * its collection has no address where it has none.
+ * its collection has no address where the panel's read says it has none.
  */
-function noteOf(template: PanelTemplate, noAddress: boolean): string {
+function noteOf(template: PanelTemplate): string {
   const { entries } = template.use;
   const use = `Used by ${String(entries)} ${entries === 1 ? "entry" : "entries"}`;
   const state = template.published ? use : `${use} · Draft`;
-  return noAddress ? `${state} · No address` : state;
-}
-
-/**
- * Whether `collection` has no address, from the read every entry surface
- * shares, which works it out on the server (an address declared in code is
- * known only there). False until it answers, and where it withholds the
- * templates, so the mark is never a guess.
- */
-function useHasNoAddress(collection: string): boolean {
-  const read = useEntryDesigns(collection);
-  // An address set in another tab shows on return, as the rows do.
-  useRefreshOnReturn(true, read.refetch);
-  const meta = read.data?.meta;
-  return meta?.templateReadable === true && meta.address === null;
+  return template.address === null ? `${state} · No address` : state;
 }
 
 /** Whether a failed read was the author being refused. */
@@ -213,7 +198,7 @@ function TemplateRow({
   picture: React.ReactNode;
   onOpen: () => void;
 }): React.JSX.Element {
-  const note = noteOf(template, useHasNoAddress(template.collection));
+  const note = noteOf(template);
   return (
     <li>
       <button
