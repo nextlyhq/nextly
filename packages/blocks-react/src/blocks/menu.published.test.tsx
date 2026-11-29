@@ -56,11 +56,13 @@ vi.mock("nextly/runtime", async importOriginal => {
 });
 
 import { throughBoundary } from "../__tests__/through-boundary";
+import { createStandaloneContext, type PageReadReport } from "../context";
 import {
   createPublicBlocksPage,
   createPublicContentPage,
   type ContentAddressHolder,
 } from "../next";
+import { countPageReads } from "../page-read-count";
 import type { PageRendererProps } from "../page-renderer";
 import { PageRenderer } from "../page-renderer";
 import { createBlockResolver } from "../resolver";
@@ -375,6 +377,70 @@ describe("a Menu on the pages route", () => {
     // Every read made is one claimed: nothing the allowance does not see.
     expect(twelve.claimed).toBe(twelve.reads.length);
     expect(twelve.claimed).toBe(one.claimed);
+  });
+
+  it("is counted in the editor as the route reads it, at every allowance, a batch it cannot afford read link by link", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const three = TWELVE.slice(0, 3);
+    const document = menuOf(three.map(row => pick("pages", String(row.id))));
+    const published = async (cap: number) => {
+      const page = createPublicBlocksPage({
+        blocks,
+        collections: ["pages", "posts"],
+        field: "content",
+        maxQueries: cap,
+        nextly: instance(site(document, three)) as never,
+      });
+      const element = await throughBoundary<PageRendererProps>(
+        page.ContentPage({ params: { slug: ["journal"] } })
+      );
+      const html = await renderToHtml(
+        createElement(PageRenderer, element.props)
+      );
+      return { html, report: element.props.context?.queries?.report?.() };
+    };
+    const counted = async (cap: number) =>
+      await countPageReads({
+        drawnWith: {
+          blocks,
+          definitions: new Map(),
+          context: createStandaloneContext({
+            entry: { id: "p1" },
+            entryCollection: "pages",
+          }),
+        },
+        document,
+        regions: [],
+        entrySource: "collection",
+        where: {
+          collection: "pages",
+          slug: "journal",
+          page: 1,
+          listPagePath: at => `/journal/page/${String(at)}`,
+        },
+        readBindings: async () => undefined,
+        draw: async element => {
+          await renderToHtml(element);
+        },
+        cap,
+      });
+    const full = await published(500);
+    expect(linksIn(full.html)).toHaveLength(3);
+    const most = full.report?.used ?? 0;
+    // Each allowance from none to past the page's need, compared whole: the
+    // reads made by kind, and whether any was refused.
+    const comparable = (report: PageReadReport | undefined) => ({
+      used: report?.used,
+      refused: (report?.refused ?? 0) > 0,
+      byKind: report?.byKind,
+    });
+    const route: unknown[] = [];
+    const editor: unknown[] = [];
+    for (let cap = 0; cap <= most + 1; cap += 1) {
+      route.push({ cap, ...comparable((await published(cap)).report) });
+      editor.push({ cap, ...comparable(await counted(cap)) });
+    }
+    expect(editor).toEqual(route);
   });
 });
 

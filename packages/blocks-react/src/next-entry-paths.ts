@@ -26,6 +26,7 @@ import type {
 } from "nextly/runtime";
 
 import { AHEAD_BATCH_SIZE, rowsById } from "./blocks/list-batch";
+import { idsByCollection } from "./blocks/menu-links";
 import type { QueryBudget, ReadClaim } from "./context";
 import type { BlocksPageConfig } from "./next-page-config";
 import { publicReaderFor } from "./next-readers";
@@ -171,19 +172,6 @@ export function withServedPaths<T extends object>(
 ): T {
   servedPaths.set(resolve, servedPathsOf);
   return resolve;
-}
-
-/** The ids asked of each collection, each once, leaving out blank ones. */
-function idsByCollection(refs: readonly EntryRef[]): Map<string, Set<string>> {
-  const byCollection = new Map<string, Set<string>>();
-  for (const { collection, id } of refs) {
-    if (collection.trim() === "" || id.trim() === "") continue;
-    byCollection.set(
-      collection,
-      (byCollection.get(collection) ?? new Set<string>()).add(id)
-    );
-  }
-  return byCollection;
 }
 
 /** The Direct API instance a route reads through by default. */

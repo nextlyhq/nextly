@@ -116,3 +116,22 @@ function optionalText<K extends string>(
 export function everyLink(links: readonly MenuLink[]): MenuLink[] {
   return links.flatMap(link => [link, ...link.children]);
 }
+
+/**
+ * The entry ids picked links ask of each collection, each once, leaving out
+ * a blank reference, which names no entry: how the published routes batch a
+ * menu's reads and how the editor counts them, so the two group alike.
+ */
+export function idsByCollection(
+  refs: readonly { readonly collection: string; readonly id: string }[]
+): Map<string, Set<string>> {
+  const byCollection = new Map<string, Set<string>>();
+  for (const { collection, id } of refs) {
+    if (collection.trim() === "" || id.trim() === "") continue;
+    byCollection.set(
+      collection,
+      (byCollection.get(collection) ?? new Set<string>()).add(id)
+    );
+  }
+  return byCollection;
+}

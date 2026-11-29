@@ -45,6 +45,7 @@ import {
 import { createElement, Fragment, type ReactElement } from "react";
 
 import { judgedStep, relatedThrough } from "./blocks/list-batch";
+import { idsByCollection } from "./blocks/menu-links";
 import { definitionsFor, type ComponentSource } from "./component-source";
 import {
   componentBatches,
@@ -278,27 +279,40 @@ function countedLinks(budget: QueryBudget): {
   return {
     ...counted,
     links: async (refs, claim) => {
-      const byCollection = new Map<string, Set<string>>();
-      for (const { collection, id } of refs) {
-        // A blank reference names no entry, so the route reads nothing for it.
-        if (collection.trim() === "" || id.trim() === "") continue;
-        byCollection.set(
-          collection,
-          (byCollection.get(collection) ?? new Set<string>()).add(id)
-        );
-      }
-      for (const ids of byCollection.values()) {
-        for (let at = 0; at < ids.size; at += BATCH_SIZE) {
-          if (!budget.take({ ...claim, kind: "link" })) {
-            return refs.map(() => null);
-          }
-        }
+      const byCollection = idsByCollection(refs);
+      if (!claimedVisitorReads(budget, byCollection, claim)) {
+        return refs.map(() => null);
       }
       await counted.ahead(refs, claim ?? {});
+      // Then each link as the route answers it after its batch: one the
+      // batch settled costs nothing more, and one a declined batch left
+      // unsettled reads on its own, so a menu near the page's limit is
+      // counted as the published page reads it.
+      for (const [collection, ids] of byCollection) {
+        for (const id of ids) await counted.resolve(collection, id, claim);
+      }
       // The editor draws no address for a link to an entry.
       return refs.map(() => null);
     },
   };
+}
+
+/**
+ * The visitor's reads of a menu's entries, one per batch of each
+ * collection's ids, claimed as the route claims them; false once one is
+ * refused, when the route draws none of the links.
+ */
+function claimedVisitorReads(
+  budget: QueryBudget,
+  byCollection: ReadonlyMap<string, ReadonlySet<string>>,
+  claim: ReadClaim | undefined
+): boolean {
+  for (const ids of byCollection.values()) {
+    for (let at = 0; at < ids.size; at += BATCH_SIZE) {
+      if (!budget.take({ ...claim, kind: "link" })) return false;
+    }
+  }
+  return true;
 }
 
 /** The links not yet settled, by collection, each by its kept key. */
