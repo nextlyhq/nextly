@@ -2,7 +2,7 @@
  * "Clean up unused…" on the Colours tab, in the browser.
  *
  * - Every colour the site made that nothing uses is listed, ticked, with
- *   "Remove 2 colours", and no built-in colour; confirming removes both in
+ *   "Remove 2 colors", and no built-in colour; confirming removes both in
  *   one step, which Undo and Redo reverse.
  * - A colour a page starts using while the dialog is open is kept, named
  *   with where it is used, and the rest are removed.
@@ -140,7 +140,7 @@ test("lists the colours the site made that nothing uses, removes them in one ste
       0
     );
 
-    await dialog.getByRole("button", { name: "Remove 2 colours" }).click();
+    await dialog.getByRole("button", { name: "Remove 2 colors" }).click();
     await expect(dialog).toBeHidden();
     await expect
       .poll(() => storedNames(page.request))
@@ -202,8 +202,8 @@ test("keeps a colour a page started using while the dialog was open, naming wher
     expect(saved.ok(), await saved.text()).toBe(true);
     created = ((await saved.json()) as { item: { id: string } }).item.id;
 
-    await dialog.getByRole("button", { name: "Remove 2 colours" }).click();
-    await expect(dialog.getByText("Removed 1 colour.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove 2 colors" }).click();
+    await expect(dialog.getByText("Removed 1 color.")).toBeVisible();
     await expect(dialog.getByText("Kept, as it's in use now:")).toBeVisible();
     await expect(
       dialog.getByText(`Spare two is used on ${title}.`)
@@ -252,7 +252,7 @@ test("is reached and used with the keyboard alone", async ({ page }) => {
     await expect(spareOne).toBeFocused();
     await page.keyboard.press("Space");
     await expect(spareOne).toHaveAttribute("aria-checked", "false");
-    const remove = dialog.getByRole("button", { name: "Remove 1 colour" });
+    const remove = dialog.getByRole("button", { name: "Remove 1 color" });
     for (let step = 0; step < 10; step += 1) {
       if (await remove.evaluate(button => button === document.activeElement)) {
         break;
