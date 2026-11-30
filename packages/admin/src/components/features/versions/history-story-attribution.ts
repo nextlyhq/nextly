@@ -20,8 +20,14 @@ export interface ActorAttributionWords {
   agentName?: string | null;
   /** How the call arrived: `local`, `command`, `chat-app`, `rest-key` or `deploy`. */
   door?: string | null;
-  /** Where an approval was given: `phone`, `browser` or `admin`. */
+  /** Where an approval request was decided: `phone`, `browser` or `admin`. */
   approvedVia?: string | null;
+  /**
+   * What was decided there: `approved` or `refused`. Absent or null on a row
+   * that does not record it, which every row written before it did not: such
+   * a row reads as approved, as it always has.
+   */
+  approvalDecision?: string | null;
   /** The deployment's host, or the machine it ran from. */
   deploymentHost?: string | null;
   /** The commit a pipeline deployment built. */
@@ -33,12 +39,42 @@ export interface ActorAttributionWords {
   actorIsKey?: boolean;
 }
 
-/** Where an approval was given, as the sentence says it. */
+/** Where an approval request was decided, as the sentence says it. */
 const APPROVAL_PLACE_WORDS: Readonly<Record<string, string>> = {
-  phone: "approved on phone",
-  browser: "approved in the browser",
-  admin: "approved in the admin",
+  phone: "on phone",
+  browser: "in the browser",
+  admin: "in the admin",
 };
+
+/** What was decided, as the sentence says it; no decision recorded reads as approved. */
+const APPROVAL_DECISION_WORDS: Readonly<Record<string, string>> = {
+  approved: "approved",
+  refused: "refused",
+};
+
+/** The word for `key` in `words`, by the table's own keys only. */
+function wordFor(
+  words: Readonly<Record<string, string>>,
+  key: string | null | undefined
+): string | undefined {
+  return key && Object.hasOwn(words, key) ? words[key] : undefined;
+}
+
+/**
+ * The approval clause: "approved on phone", "refused in the admin", or nothing
+ * when the row names no place, or a place or decision this build has no word
+ * for, rather than calling an unknown decision an approval.
+ */
+function approvalClause(
+  attribution: ActorAttributionWords
+): string | undefined {
+  const place = wordFor(APPROVAL_PLACE_WORDS, attribution.approvedVia);
+  const decision = wordFor(
+    APPROVAL_DECISION_WORDS,
+    attribution.approvalDecision ?? "approved"
+  );
+  return place && decision ? `${decision} ${place}` : undefined;
+}
 
 /** How many characters of a commit are shown, as hosts and git show one. */
 const SHORT_COMMIT_LENGTH = 7;
@@ -62,9 +98,7 @@ function phraseOf(
   actor: string,
   attribution: ActorAttributionWords
 ): { text: string; clauses: boolean } {
-  const approval = attribution.approvedVia
-    ? APPROVAL_PLACE_WORDS[attribution.approvedVia]
-    : undefined;
+  const approval = approvalClause(attribution);
   const deployment = deploymentName(attribution);
   // A deployment is named in place of the actor, with where its approval was
   // given when one was: its own commas are inside its parentheses.

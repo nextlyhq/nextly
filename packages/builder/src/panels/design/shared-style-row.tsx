@@ -13,7 +13,6 @@ import * as React from "react";
 
 import { usePrefersDark } from "../../canvas/prefers-dark";
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
   sharedStyleTile,
   SHARED_STYLE_DARK_UNREADABLE,
@@ -28,6 +27,7 @@ import { activeTokenMode } from "../../styles/style-colour";
 
 import type { TokenMode } from "./font-library";
 import { SharedStyleDetails } from "./shared-style-details";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 
 /** What each row's tile is drawn from: the site's variables, in the canvas's mode. */
 export interface TilePaint {
@@ -90,12 +90,17 @@ export function StyleRow({
   // open: selected text reads as editable. The details take focus instead.
   const fixed = details.readOnly || row.locked || row.inCode;
   const content = React.useRef<HTMLDivElement>(null);
+  const button = React.useRef<HTMLButtonElement>(null);
   return (
     <li>
       <Popover open={open} onOpenChange={onOpenChange} modal>
+        {/* Its details open beside the row, just outside the panel, as
+            every Design editor does. */}
+        <BesidePanelAnchor row={button} />
         <DarkModeTip shown={tile.darkUnreadable}>
           <PopoverTrigger asChild>
             <button
+              ref={button}
               type="button"
               className="nx-vars__row nx-shared-styles__row"
               title={sentence === "" ? undefined : sentence}
@@ -118,10 +123,7 @@ export function StyleRow({
             </button>
           </PopoverTrigger>
         </DarkModeTip>
-        <BuilderPopoverContent
-          side="right"
-          align="start"
-          sideOffset={12}
+        <BesidePanelContent
           className="nx-vars-editor nx-shared-styles__editor"
           aria-label={name}
           ref={content}
@@ -140,7 +142,7 @@ export function StyleRow({
             name={name}
             sentence={sentence}
           />
-        </BuilderPopoverContent>
+        </BesidePanelContent>
       </Popover>
     </li>
   );

@@ -299,11 +299,14 @@ describe("an empty page", () => {
       onStarter,
     });
     await act(async () => undefined);
-    // The picture is still drawn on the tile; only the name leaves it out.
-    const tile = screen.getByRole("button", { name: "Coming soon" });
-    expect(tile.textContent).toContain("Leave this empty");
+    // The picture is still drawn on the tile, beside its button; only the
+    // name leaves it out.
+    const button = screen.getByRole("button", { name: "Coming soon" });
+    const tile = button.closest(".nx-page-start__tile");
+    expect(tile?.textContent).toContain("Leave this empty");
+    expect(button.textContent).toBe("Coming soon");
     expect(screen.getByRole("button", { name: "Contact" })).toBeTruthy();
-    fireEvent.click(tile);
+    fireEvent.click(button);
     expect(onStarter).toHaveBeenCalledWith("coming-soon");
   });
 
@@ -320,12 +323,14 @@ describe("an empty page", () => {
     await act(async () => undefined);
     // Named by its title alone, and still reachable by Tab: aria-disabled,
     // not disabled, so a keyboard user can reach it and hear why.
-    const tile = screen.getByRole("button", { name: "Contact" });
-    expect(tile.getAttribute("aria-disabled")).toBe("true");
-    expect(tile.hasAttribute("disabled")).toBe(false);
+    const button = screen.getByRole("button", { name: "Contact" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    const tile = button.closest(".nx-page-start__tile");
+    if (tile === null) throw new Error("the button is not in a tile");
     expect(tile.textContent).toContain("Not available on this site");
     expect(tile.textContent).toContain(reason);
-    const described = (tile.getAttribute("aria-describedby") ?? "")
+    const described = (button.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map(id => document.getElementById(id)?.textContent ?? "")
       .join(" ");
@@ -340,7 +345,7 @@ describe("an empty page", () => {
     expect(box?.textContent).not.toContain("Contact");
     expect(tile.lastElementChild?.textContent).toBe("Contact");
     // Pressing it, by pointer or by Enter (a button's click), starts nothing.
-    fireEvent.click(tile);
+    fireEvent.click(button);
     expect(onStarter).not.toHaveBeenCalled();
     // The starter it can use is untouched.
     const home = screen.getByRole("button", { name: "Home" });

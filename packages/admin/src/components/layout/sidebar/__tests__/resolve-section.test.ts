@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { NO_RAIL_SECTION } from "@admin/constants/nav-sections";
 import { ROUTES } from "@admin/constants/routes";
+import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
 import type { ApiCollection } from "@admin/types/entities";
 
+import { railItemOf } from "../lib/content-rail";
 import {
   resolveActiveSection,
   type ActiveSectionContext,
 } from "../lib/resolve-section";
+import { MAIN_MENU_ITEMS } from "../sidebar-types";
 
 /**
  * A collection carrying only the fields section resolution reads. The rest of
@@ -193,6 +197,34 @@ describe("resolveActiveSection", () => {
       [ROUTES.DASHBOARD, "dashboard"],
     ])("%s resolves to %s", (pathname, expected) => {
       expect(resolveActiveSection(context({ pathname }))).toBe(expected);
+    });
+  });
+
+  describe("a page that belongs to no rail entry", () => {
+    it("the person's own account page resolves to no rail section, not Settings or Dashboard", () => {
+      // It sits on its own: neither Settings, where it used to land, nor the
+      // Dashboard a path no route serves would fall to.
+      const section = resolveActiveSection(
+        context({ pathname: ROUTES.ACCOUNT })
+      );
+      expect(section).toBe(NO_RAIL_SECTION);
+      expect(railItemOf(section!)).not.toBe("settings");
+      expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
+        railItemOf(section!)
+      );
+    });
+
+    it("a plugin can't place its page there: naming it lands the page under Plugins", () => {
+      // Only a route the admin declares stands apart from every rail entry;
+      // a plugin page always lands in one, and an unknown name means Plugins.
+      expect(pluginSurfaceSection(NO_RAIL_SECTION, undefined, "acme")).toBe(
+        "plugins"
+      );
+      expect(pluginSurfaceSection(undefined, NO_RAIL_SECTION, "acme")).toBe(
+        "plugins"
+      );
+      // The positive control: a section the vocabulary has is kept.
+      expect(pluginSurfaceSection("media", undefined, "acme")).toBe("media");
     });
   });
 

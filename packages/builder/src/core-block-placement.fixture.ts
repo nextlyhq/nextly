@@ -514,6 +514,21 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Button",
     label: "Screen reader label",
   },
+  // A button's icon and where it sits beside the label.
+  {
+    block: "core/button",
+    setting: "icon",
+    tab: "content",
+    section: "Button",
+    label: "Icon",
+  },
+  {
+    block: "core/button",
+    setting: "iconPlace",
+    tab: "content",
+    section: "Button",
+    label: "Place",
+  },
   {
     block: "core/button",
     setting: "rel",

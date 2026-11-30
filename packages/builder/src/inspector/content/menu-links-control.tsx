@@ -621,12 +621,26 @@ export function MenuLinksControl({
   // commits before a menu action runs, and the action builds on that.
   const stored = React.useRef<unknown>(prop.value);
   stored.current = prop.value;
+  // The block's write path as last drawn, and whether the panel is still
+  // here: an action that awaits a read ("Add its sub-pages") writes through
+  // the newest path, which holds every edit made meanwhile, and nothing once
+  // the panel has gone.
+  const commit = React.useRef(onCommit);
+  commit.current = onCommit;
+  const alive = React.useRef(true);
+  React.useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const write = React.useCallback(
     (next: unknown[]) => {
-      const outcome = onCommit(prop.name, next);
+      if (!alive.current) return;
+      const outcome = commit.current(prop.name, next);
       if (outcome !== null) stored.current = next;
     },
-    [onCommit, prop.name]
+    [prop.name]
   );
   const latest = React.useCallback(() => stored.current, []);
   const refs = React.useMemo(

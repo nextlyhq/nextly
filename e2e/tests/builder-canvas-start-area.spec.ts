@@ -258,7 +258,10 @@ test.describe("the start area of an empty page", () => {
       await expect(
         page.getByRole("tab", { name: "Saved sections" })
       ).toHaveAttribute("aria-selected", "true");
-      const search = page.getByRole("combobox", { name: "Insert a block" });
+      // The Saved sections tab names its search for what it adds.
+      const search = page.getByRole("combobox", {
+        name: "Add a saved section",
+      });
       await expect(search).toBeFocused();
       await search.fill(name);
       await page.getByRole("option", { name: new RegExp(name) }).click();
@@ -276,6 +279,11 @@ test.describe("the start area of an empty page", () => {
     ) {
       await railButton(page, "Add").click();
     }
+    // The editor's canvas is mounted into the frame once the frame's page is
+    // ready, after the region and the start area are drawn. A press before
+    // then has no canvas to drag onto and is left alone, so the drag waits
+    // for the canvas itself, not only its region.
+    await expect(await canvasRoot(page)).toBeAttached({ timeout: 60_000 });
     await startArea(page).scrollIntoViewIfNeeded();
     const from = await page
       .getByRole("option", { name: "Heading", exact: true })

@@ -269,7 +269,7 @@ describe("the sections beside CSS properties", () => {
     const zIndex = extras.find(each => each.id === "position.zIndex");
     expect(zIndex).toMatchObject({
       cssName: "z-index",
-      plainName: "Layer order",
+      plainName: "Overlap order",
       path: ["zIndex"],
       row: { set: true, applies: true },
     });

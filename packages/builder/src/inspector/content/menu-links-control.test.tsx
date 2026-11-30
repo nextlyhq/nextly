@@ -664,6 +664,85 @@ describe("Add its sub-pages", () => {
     expect(log.all).toHaveLength(1);
   });
 
+  it("writes through the block's newest write path once the pages are read, and not at all once the panel has gone", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const findSitePages = vi.fn(async (query: SitePagesQuery) => {
+      // The walk for sub-pages waits; the read by reference answers at once.
+      if (query.refs === undefined) await held;
+      return {
+        pages: SITE.filter(
+          page =>
+            query.refs === undefined ||
+            query.refs.some(ref => ref.id === page.id)
+        ),
+      };
+    });
+    const commits: string[] = [];
+    const prop = {
+      name: "links",
+      schema: LINKS_SCHEMA,
+      value: [page("services")] as unknown,
+      supported: true,
+      options: [],
+      offered: true,
+      readOnly: false,
+    };
+    const control = (generation: string) => (
+      <MenuLinksControl
+        id="links"
+        prop={prop}
+        disabled={false}
+        services={{ findSitePages }}
+        onCommit={() => {
+          commits.push(generation);
+          return undefined;
+        }}
+      />
+    );
+    const view = render(control("before"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Services/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add its sub-pages" })
+    );
+    // Another edit of the block lands while the pages are read: the panel is
+    // drawn again with the write path that holds it.
+    view.rerender(control("after"));
+    release();
+    await waitFor(() => expect(commits).toHaveLength(1));
+    expect(commits).toEqual(["after"]);
+  });
+
+  it("writes nothing when the pages land after the panel has gone", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { findSitePages: answer } = sitePages(SITE);
+    const findSitePages = vi.fn(async (query: SitePagesQuery) => {
+      if (query.refs === undefined) await held;
+      return answer(query);
+    });
+    const log = writes();
+    const view = render(
+      <Host
+        initial={[page("services")]}
+        services={{ findSitePages }}
+        onWrite={log.onWrite}
+      />
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Services/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add its sub-pages" })
+    );
+    view.unmount();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(log.all).toHaveLength(0);
+  });
+
   it("isn't offered on the home page, a typed link or a sub-link", async () => {
     const { findSitePages } = sitePages(SITE);
     render(
