@@ -510,12 +510,15 @@ export function ArrangeFields({
         arrange={arrange}
         tiers={tiers}
         editing={editing}
-        editedAs={[
+        // Each part its own field, so no id of one can read as another's:
+        // a shared style may be called anything, "block" included.
+        editedAs={JSON.stringify([
           surroundings.nodeId,
-          target.kind === "shared" ? target.style.id : "block",
+          target.kind,
+          target.kind === "shared" ? target.style.id : null,
           surroundings.state,
           editing,
-        ].join(" ")}
+        ])}
         breakpoints={surroundings.breakpoints}
         apply={apply}
         space={space}
