@@ -97,9 +97,17 @@ async function menuPage(
   return { id, slug, ids };
 }
 
-async function openBuilder(page: Page, id: string): Promise<void> {
+async function openBuilder(
+  page: Page,
+  id: string,
+  theme: "light" | "dark" = "light"
+): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await gotoAdmin(
+    page,
+    `/collections/pages/${id}/builder?field=content`,
+    theme
+  );
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
@@ -152,6 +160,12 @@ test.describe("a Menu edited on the canvas", () => {
     );
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(linkOnCanvas(page, "blog")).toHaveText("Blog");
+    // Its words cleared, the link shows its page's title again.
+    await linkOnCanvas(page, "blog").dblclick();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await expect(linkOnCanvas(page, "blog")).toHaveText(/^Blog \w+$/);
   });
 
   test("the row of a link with sub-links, open, shows its dropdown open on the canvas", async ({
@@ -245,11 +259,17 @@ test.describe("a Menu edited on the canvas", () => {
   for (const scheme of ["light", "dark"] as const) {
     for (const device of ["Desktop", "Mobile"] as const) {
       test(`captures the Menu edited on the canvas, ${device}, ${scheme}`, async ({
-        page,
+        browser,
+        page: signedIn,
       }, testInfo) => {
-        await page.emulateMedia({ colorScheme: scheme });
+        // A fresh context in the scheme, signed in as the suite is.
+        const context = await browser.newContext({
+          colorScheme: scheme,
+          storageState: await signedIn.context().storageState(),
+        });
+        const page = await context.newPage();
         const { id } = await menuPage(page.request);
-        await openBuilder(page, id);
+        await openBuilder(page, id, scheme);
         await devices(page)
           .getByRole("radio", { name: new RegExp(`^${device}`) })
           .click();
@@ -270,6 +290,7 @@ test.describe("a Menu edited on the canvas", () => {
           body: await page.screenshot(),
           contentType: "image/png",
         });
+        await context.close();
       });
     }
   }

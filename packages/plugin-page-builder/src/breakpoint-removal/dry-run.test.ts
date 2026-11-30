@@ -193,12 +193,18 @@ describe("a breakpoint removal counted across the site", () => {
     const run = await countRemoval(
       MOBILE,
       site([
-        { host: entry("pages", "home"), published: page(menu("nav", "mobile")) },
+        {
+          host: entry("pages", "home"),
+          published: page(menu("nav", "mobile")),
+        },
         {
           host: entry("pages", "about"),
           published: page(menu("nav", "mobile"), menu("foot", "mobile")),
         },
-        { host: entry("pages", "other"), published: page(menu("nav", "tablet")) },
+        {
+          host: entry("pages", "other"),
+          published: page(menu("nav", "tablet")),
+        },
       ])
     );
     const [mobile] = run.removed;
@@ -213,6 +219,32 @@ describe("a breakpoint removal counted across the site", () => {
       named: ["pages/home", "pages/about"],
       unnamed: 0,
     });
+  });
+
+  it("finds nothing out of reach in a host the removal can't write that holds only a Menu's choice", async () => {
+    const menu: Node = {
+      id: "nav",
+      type: "core/menu",
+      version: 1,
+      props: { links: [], phoneMenuOn: "mobile" },
+    };
+    const run = await countRemoval(
+      MOBILE,
+      site([
+        {
+          host: entry("pages", "grouped"),
+          access: "read",
+          published: page(menu),
+        },
+        // The control: a style there is out of reach.
+        {
+          host: entry("pages", "styled"),
+          access: "read",
+          published: page(styled("a")),
+        },
+      ])
+    );
+    expect(run.removed[0]?.unaddressable).toBe(1);
   });
 
   it("names only what the caller may read, and lists the locked", async () => {

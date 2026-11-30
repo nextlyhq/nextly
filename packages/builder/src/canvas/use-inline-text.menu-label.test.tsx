@@ -251,4 +251,15 @@ describe("a Menu link's label, edited on the canvas", () => {
     expect(fold.getAttribute("contenteditable")).toBe("plaintext-only");
     expect(document.activeElement).toBe(fold);
   });
+
+  it("shows the page's title again when a label that follows it is cleared, writing nothing", () => {
+    mount();
+    const before = editor?.undoDepth ?? 0;
+    doubleClick("about");
+    type("about", "");
+    press("about", "Enter");
+    expect(stored()).toMatchObject({ about: "" });
+    expect(editor?.undoDepth).toBe(before);
+    expect(label("about").textContent).toBe("About");
+  });
 });

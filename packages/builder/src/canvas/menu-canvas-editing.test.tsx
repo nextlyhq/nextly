@@ -86,6 +86,10 @@ afterEach(() => {
   clearBlocks();
   shown.clear();
   document.body.innerHTML = "";
+  // Each test's stand-in for the wide-screen rules goes with it.
+  document.head
+    .querySelectorAll("style[data-test-wide]")
+    .forEach(style => style.remove());
 });
 
 const DOCUMENT: BlockDocument = {
@@ -120,10 +124,38 @@ const DOCUMENT: BlockDocument = {
   ],
 } as BlockDocument;
 
+/** Whether "Parts" has been moved out of its dropdown, to the top. */
+let moved = false;
+
+/** The page as stored now: "Parts" moved out where it has been. */
+function stored(): BlockDocument {
+  if (!moved) return DOCUMENT;
+  const [menu, text] = DOCUMENT.nodes;
+  const links = (menu?.props?.links ?? []) as Record<string, unknown>[];
+  return {
+    ...DOCUMENT,
+    nodes: [
+      {
+        ...menu,
+        props: {
+          ...menu?.props,
+          links: [
+            ...links.map(link =>
+              link.id === "more" ? { ...link, children: [] } : link
+            ),
+            { id: "parts", label: "Parts", href: "/parts" },
+          ],
+        },
+      },
+      text,
+    ],
+  } as BlockDocument;
+}
+
 async function canvasHtml(): Promise<string> {
   const stream = await renderToReadableStream(
     <PageRenderer
-      document={DOCUMENT}
+      document={stored()}
       blocks={createBlockResolver(coreBlocks)}
       nodeAttribute
       context={createStandaloneContext({ diagnostics: true })}
@@ -151,6 +183,7 @@ async function mount(selectedId: string | null = "m") {
   // As wide screens draw it: each dropdown a popover, its fold hidden.
   const wide = document.createElement("style");
   wide.textContent = "[data-nx-menu-fold]{display:none}";
+  wide.setAttribute("data-test-wide", "");
   document.head.append(wide);
   const layer = document.createElement("div");
   root.append(layer);
@@ -326,6 +359,7 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     const { root, redrawPage } = await mount();
     act(() => holders?.link.set("services"));
     const before = dropdownOf(root, "services");
+    expect(shown.has(before)).toBe(true);
     await redrawPage();
     const after = dropdownOf(root, "services");
     expect(after).not.toBe(before);
@@ -353,5 +387,17 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     act(() => holders?.phone.set(true));
     expect(shown.has(root.querySelector("[data-nx-menu-panel]")!)).toBe(true);
     expect(document.activeElement).toBe(chooser);
+  });
+
+  it("closes the dropdown a link has moved out of, while its row stays open", async () => {
+    const { root, redrawPage } = await mount();
+    act(() => holders?.link.set("parts"));
+    const dropdown = dropdownOf(root, "parts");
+    expect(shown.has(dropdown)).toBe(true);
+    // "Move out of dropdown": the link is now a top link of its own.
+    moved = true;
+    await redrawPage();
+    expect([...shown]).toEqual([]);
+    moved = false;
   });
 });

@@ -631,6 +631,13 @@ export function useInlineText(
     element.removeAttribute("contenteditable");
     element.removeAttribute(EDITING_ATTRIBUTE);
     announcePlaceholder(element, undefined);
+    // A Menu link showing its page's title, its words cleared: it still
+    // stores no label of its own, so nothing is written and nothing draws
+    // it again. The title it showed goes back.
+    const { opened, shown } = session.current;
+    if (opened === "" && shown !== undefined && elementWords(element) === "") {
+      showWords(element, shown);
+    }
     return element;
   }, []);
 

@@ -204,16 +204,21 @@ export function MenuCanvasEditing({
       ? editor.selectedId
       : null;
 
-  // The open row's dropdown, kept open while the canvas draws again.
+  // The open row's dropdown, kept open while the canvas draws again; the one
+  // it opened closed again once the link sits in another, or in none (moved
+  // out of its dropdown).
   React.useEffect(() => {
     if (selected === null || openLink === null) return;
+    let opened: Element | null = null;
     let undo: (() => void) | undefined;
     const apply = (): void => {
       const root = rootOf();
       const menu = root === null ? null : menuElement(root, selected);
       const item = menu === null ? null : dropdownItemOf(menu, openLink);
-      if (item === null) return;
-      undo = openDropdown(item) ?? undo;
+      if (item === opened) return;
+      undo?.();
+      opened = item;
+      undo = item === null ? undefined : openDropdown(item);
     };
     apply();
     const stop = watchCanvasFor(() => layer.current, apply);
