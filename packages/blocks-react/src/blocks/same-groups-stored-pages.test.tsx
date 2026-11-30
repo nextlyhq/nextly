@@ -58,7 +58,16 @@ const block = (
 
 /** A border every block with a Border group could hold. */
 const BORDER = {
-  border: { width: "1px", style: "solid", color: "#d0d5dd" },
+  border: {
+    width: {
+      blockStart: "1px",
+      blockEnd: "1px",
+      inlineStart: "1px",
+      inlineEnd: "1px",
+    },
+    style: "solid",
+    color: "#d0d5dd",
+  },
 };
 
 const STORED_PAGE: BlockDocument = {

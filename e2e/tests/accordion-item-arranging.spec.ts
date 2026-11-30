@@ -68,7 +68,16 @@ const STYLED = at({
     inlineStart: "16px",
     inlineEnd: "16px",
   },
-  border: { width: "2px", style: "solid", color: "#475467" },
+  border: {
+    width: {
+      blockStart: "2px",
+      blockEnd: "2px",
+      inlineStart: "2px",
+      inlineEnd: "2px",
+    },
+    style: "solid",
+    color: "#475467",
+  },
   backgroundColor: "#f8fafc",
 });
 const ROW = at({ display: "flex", flexDirection: "row" });

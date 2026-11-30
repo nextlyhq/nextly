@@ -32,18 +32,32 @@ const PAD = {
   inlineEnd: "24px",
 };
 
-/** A page of one open question, padded to be clickable, holding two Buttons. */
+/** One Text's stored words. */
+function words(text: string) {
+  return {
+    root: {
+      type: "root",
+      children: [
+        { type: "paragraph", children: [{ type: "text", text, format: 0 }] },
+      ],
+    },
+  };
+}
+
+/**
+ * A page of one open question, padded to be clickable, holding two Buttons,
+ * or two Texts, which stack until the question is a row.
+ */
 async function createPage(
   request: APIRequestContext,
-  row: boolean
+  row: boolean,
+  kind: "button" | "text" = "button"
 ): Promise<string> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const button = (id: string, label: string) => ({
-    id,
-    type: "core/button",
-    version: 1,
-    props: { label, href: "/" },
-  });
+  const button = (id: string, label: string) =>
+    kind === "button"
+      ? { id, type: "core/button", version: 1, props: { label, href: "/" } }
+      : { id, type: "core/text", version: 2, props: { text: words(label) } };
   const created = await request.post(ENTRIES, {
     data: {
       title: `Question row ${stamp}`,
@@ -141,7 +155,7 @@ test.describe("an Accordion question set to Row", () => {
   test("is offered Arrange, and Row sets its blocks side by side under its title", async ({
     page,
   }) => {
-    const id = await createPage(page.request, false);
+    const id = await createPage(page.request, false, "text");
     await openEditor(page, id);
     const stacked = [await boxOf(page, FIRST), await boxOf(page, SECOND)];
     expect(stacked[1]!.y).toBeGreaterThan(stacked[0]!.y + stacked[0]!.height - 1);
