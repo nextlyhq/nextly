@@ -477,6 +477,34 @@ describe("a row following a text style", () => {
     );
   });
 
+  it("lists the text styles in the order Design lists them", async () => {
+    const lead = {
+      ...display,
+      id: "ts-lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 1,
+    };
+    render(
+      <Hosted
+        // Lead moved up past Display, whose orderIndex lists it first.
+        tokens={{ ...SITE, order: ["ts-lead", "ts-display"] }}
+        groups={["type", "fonts"]}
+        classes={[display, lead]}
+      />
+    );
+    const popup = await openRow(/^Heading 1/);
+    expect(
+      within(popup)
+        .getAllByRole("radio", { name: /^Text style:/ })
+        .map(
+          radio =>
+            radio.getAttribute("aria-label") ??
+            radio.closest("label")?.textContent
+        )
+    ).toEqual(["Text style: Lead", "Text style: Display"]);
+  });
+
   it("offers no text style to the Links row", async () => {
     render(
       <Hosted tokens={SITE} groups={["type", "fonts"]} classes={[display]} />

@@ -39,6 +39,7 @@
 import {
   checkTokenKind,
   emitTokenBlocks,
+  inStoredOrder,
   tokenDisplayLabel,
   tokenKindExample,
   tokenLabelIssue,
@@ -1086,22 +1087,42 @@ export function variableGroups(
 
 /**
  * A group's rows in the order they are listed: colours in the site's colour
- * order, the one every picker lists them in; any other kind as stored.
+ * order; every other kind in the site's stored order, read by the one rule
+ * every list shares, so a move in one list never reorders another. Spacing
+ * lists its own values first, then the Spacing steps, each in its order.
  */
 function inListedOrder(
   group: VariableGroup,
   entries: VariableEntry[],
   tokens: SiteTokenSet | undefined
 ): VariableEntry[] {
-  if (group !== "colours") return entries;
-  const rank = new Map(
-    colourOrder(tokens).map((identity, at) => [identity, at])
+  if (group === "colours") {
+    const rank = new Map(colourOrder(tokens).map((id, at) => [id, at]));
+    const last = rank.size;
+    return [...entries].sort(
+      (a, b) =>
+        (rank.get(a.row.identity) ?? last) - (rank.get(b.row.identity) ?? last)
+    );
+  }
+  const listed = inStoredOrder(
+    entries,
+    entry => entry.row.identity,
+    tokens?.order
   );
-  return [...entries].sort(
-    (a, b) =>
-      (rank.get(a.row.identity) ?? rank.size) -
-      (rank.get(b.row.identity) ?? rank.size)
-  );
+  if (group !== "spacing") return listed;
+  const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
+  return [...listed.filter(e => !step(e)), ...listed.filter(step)];
+}
+
+/** The display group a spacing value is listed under "Spacing steps" by. */
+export const SPACING_STEPS_GROUP = "Spacing steps";
+
+/** Whether a Spacing row is one of the Spacing steps, by its display group. */
+export function isSpacingStep(
+  tokens: SiteTokenSet | undefined,
+  entry: VariableEntry
+): boolean {
+  return tokens?.tokens[entry.row.at]?.group === SPACING_STEPS_GROUP;
 }
 
 /**

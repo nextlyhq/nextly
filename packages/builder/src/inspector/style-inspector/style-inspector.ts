@@ -50,6 +50,7 @@ import {
   type AppliesContext,
   type BlockDocument,
   type BlockNode,
+  type BlockReplacedContent,
   type BreakpointId,
   type BreakpointSet,
   type NodeStyles,
@@ -127,6 +128,15 @@ export interface StyleInspectionOptions extends StyleControlOptions {
    * style the block wears, chosen as the target. The node's own otherwise.
    */
   readonly styles?: NodeStyles;
+  /**
+   * The block types a style edited on its own is judged by, while `styles`
+   * holds that style: a block style's own type, or the types of the blocks
+   * wearing a shared style, a row showing where it fits any of them. Absent,
+   * the edited block's own type; empty, nothing wears it, and every row
+   * shows. Read only with `styles`: a block's own values are judged by what
+   * the canvas reads of it.
+   */
+  readonly styledTypes?: readonly string[] | undefined;
   /**
    * The site's breakpoints, so the display a tier is judged by can be read
    * through the wider tiers that also apply at this one. Without them only
@@ -340,9 +350,9 @@ export function inspectStyle(
     cascade: options?.cascade,
   };
   const objectFit = cascadedKeyword(styles, at, "object-fit", "objectFit");
-  const context = appliesContextOf(document, node, styles, at, options);
+  const judged = judgedBy(document, node, styles, at, options);
   const tiers: TierContext = {
-    replaced: context.replaced,
+    replaced: judged.replaced,
     // Read as the engine reads the keyword, escapes and all, so the icon a
     // page draws is the one the tier judges.
     disclosureIcon: keywordIdentity(
@@ -383,15 +393,15 @@ export function inspectStyle(
     if (placement.tier === "normal-state" && state !== "base" && !row.set) {
       return [];
     }
-    const has = applies(property, context);
+    const has = judged.applies(property);
     const folded = familyFold(family, property);
-    // One the family adds from "Add CSS property" is out of view until the
-    // target holds a value for it, at this device and state or any other,
-    // then drawn in its section like any other.
-    const shows =
-      tierShows(placement.tier, tiers) &&
-      (folded !== "add" || storedAnywhere(styles, property));
-    const fields = fieldAnswers(property, context);
+    const shows = showsUnasked(property, placement, {
+      tiers,
+      folded,
+      styles,
+      inParent: judged.inParent,
+    });
+    const fields = fieldAnswers(property, judged);
     return [
       {
         placement,
@@ -421,10 +431,13 @@ export function inspectStyle(
     }
   }
 
-  const parentLayout = laidOutBy(document, node, at, options, {
-    position: context.position,
-    sized: offered.has("width"),
-  });
+  // A style edited on its own sits in no parent, so none lays it out.
+  const parentLayout = judged.inParent
+    ? laidOutBy(document, node, at, options, {
+        position: judged.position,
+        sized: offered.has("width"),
+      })
+    : undefined;
   return {
     nodeId: node.id,
     state,
@@ -433,6 +446,31 @@ export function inspectStyle(
     ...(objectFit === undefined ? {} : { objectFit }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * Whether a row shows without being asked for, whether or not it applies:
+ * its tier shows it here. One the family adds from "Add CSS property" is out
+ * of view until the target holds a value for it, at this device and state
+ * or any other, then drawn in its section like any other. A style edited on
+ * its own has no parent to sit in, so what "Inside its parent" holds is
+ * added from "Add CSS property" there, and the section isn't drawn.
+ */
+function showsUnasked(
+  property: string,
+  placement: ReturnType<typeof placementOf>,
+  at: {
+    readonly tiers: TierContext;
+    readonly folded: FamilyFold | undefined;
+    readonly styles: NodeStyles | undefined;
+    readonly inParent: boolean;
+  }
+): boolean {
+  if (!at.inParent && placement.section === "inside-parent") return false;
+  if (at.folded === "add" && !storedAnywhere(at.styles, property)) {
+    return false;
+  }
+  return tierShows(placement.tier, at.tiers);
 }
 
 /**
@@ -483,12 +521,12 @@ function withLoneRowShown(
  */
 function fieldAnswers(
   property: string,
-  context: AppliesContext
+  judged: Judged
 ): Readonly<Record<string, boolean>> | undefined {
   const fields = getStyleProperty(property)?.fieldAppliesWhen;
   if (fields === undefined) return undefined;
   return Object.fromEntries(
-    Object.keys(fields).map(field => [field, applies(property, context, field)])
+    Object.keys(fields).map(field => [field, judged.applies(property, field)])
   );
 }
 
@@ -498,6 +536,126 @@ interface ReadAt {
   readonly breakpoint: BreakpointId;
   readonly breakpoints: BreakpointSet | undefined;
   readonly cascade: StyleInspectionOptions["cascade"];
+}
+
+/**
+ * What the rows are judged by: whether each property has an effect, as the
+ * engine answers it, and the parts of that reading the panel draws by.
+ */
+interface Judged {
+  /** Whether a property (or one of its fields) has an effect here. */
+  readonly applies: (property: string, field?: string) => boolean;
+  /** Whether a replaced element is drawn, `undefined` where not known. */
+  readonly replaced: boolean | undefined;
+  /** The block's own position type, which decides whether its parent lays it out. */
+  readonly position: string | undefined;
+  /** Whether it sits in a parent: false for a style edited on its own. */
+  readonly inParent: boolean;
+}
+
+/**
+ * The block on the page is judged by what it is there, as the canvas reads
+ * it. A style edited on its own (a block style, or a shared style) has no
+ * block on the page to read and no parent, so it is judged by the block
+ * types it styles: a row shows where it has an effect on any of them, and
+ * every row shows where none is known.
+ */
+function judgedBy(
+  document: BlockDocument,
+  node: BlockNode,
+  styles: NodeStyles | undefined,
+  at: ReadAt,
+  options: StyleInspectionOptions | undefined
+): Judged {
+  if (options?.styles === undefined) {
+    const context = appliesContextOf(document, node, styles, at, options);
+    return {
+      applies: (property, field) => applies(property, context, field),
+      replaced: context.replaced,
+      position: context.position,
+      inParent: true,
+    };
+  }
+  const types = options.styledTypes ?? [node.type];
+  // Nothing wears it: nothing is known, and every row shows.
+  const contexts =
+    types.length === 0
+      ? [{}]
+      : [...new Set(types)].map(type => styledTypeContext(type, styles, at));
+  return {
+    applies: (property, field) =>
+      contexts.some(context => applies(property, context, field)),
+    replaced: anyReplaced(contexts),
+    position: undefined,
+    inParent: false,
+  };
+}
+
+/**
+ * What a block of a type is while a style edited on its own styles it, with
+ * no parent:
+ *
+ * - its display, wrap and position: the style's own; else, where a block of
+ *   the type can't set the property itself, the type's base styles' (its own
+ *   default arrangement, as a Button's is a row); else not known, since each
+ *   block of a type that offers the property (a Box made a Row) arranges
+ *   itself, and a row hidden here could then not be added at all;
+ * - whether it renders a replaced element, as the type says
+ *   (`replacedContent`): a registered type that says nothing renders none,
+ *   and a type the site doesn't register is not known at all.
+ */
+function styledTypeContext(
+  type: string,
+  styles: NodeStyles | undefined,
+  at: ReadAt
+): AppliesContext {
+  const definition = getBlock(type);
+  const offered = offeredStyleProperties(type);
+  const keyword = (
+    cssProperty: string,
+    property: string,
+    path: readonly string[] = []
+  ) =>
+    cascadedKeyword(styles, at, cssProperty, property, path) ??
+    (offered.has(property)
+      ? undefined
+      : cascadedKeyword(
+          definition?.baseStyles,
+          at,
+          cssProperty,
+          property,
+          path
+        ));
+  return {
+    display: keyword("display", "display"),
+    flexWrap: keyword("flex-wrap", "flexWrap"),
+    position: keyword("position", "position", ["type"]),
+    parentDisplay: undefined,
+    replaced:
+      definition === undefined
+        ? undefined
+        : REPLACED_CONTENT.has(definition.replacedContent ?? ""),
+  };
+}
+
+/** The replaced content a block type may say it renders. */
+const REPLACED_CONTENT: ReadonlySet<string> = new Set<BlockReplacedContent>([
+  "picture",
+  "video",
+  "embed",
+]);
+
+/**
+ * Whether any of the contexts draws a replaced element: true where one does,
+ * `undefined` where one isn't known, false where none does.
+ */
+function anyReplaced(
+  contexts: readonly AppliesContext[]
+): boolean | undefined {
+  if (contexts.some(context => context.replaced === true)) return true;
+  return contexts.some(context => context.replaced === undefined)
+    ? undefined
+    : false;
 }
 
 /**
