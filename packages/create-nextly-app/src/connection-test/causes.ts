@@ -29,6 +29,9 @@ const LOGIN_REFUSED = new Set([
   "ER_NOT_SUPPORTED_AUTH_MODE",
 ]);
 
+/** A query the server took and did not answer in time: reached, then stalled. */
+const NO_ANSWER = new Set(["PROTOCOL_SEQUENCE_TIMEOUT"]);
+
 /** A database the server does not have. */
 const DATABASE_MISSING = new Set([
   "3D000", // invalid_catalog_name
@@ -50,8 +53,11 @@ export function classify(
   if (code && UNREACHABLE.has(code)) return "unreachable";
   if (code && LOGIN_REFUSED.has(code)) return "login-refused";
   if (code && DATABASE_MISSING.has(code)) return "database-missing";
+  if (code && NO_ANSWER.has(code)) return "no-answer";
   // node-postgres reports its own connection timeout without a code.
   const message = error instanceof Error ? error.message : "";
+  // node-postgres reports its query timeout by message alone too.
+  if (/query read timeout/i.test(message)) return "no-answer";
   if (/connection timeout|timeout expired/i.test(message)) return "unreachable";
   return "other";
 }
@@ -78,6 +84,8 @@ export function failureMessage(
       return errorCode(error) === "ER_DBACCESS_DENIED_ERROR"
         ? `${capitalise(at)} did not let this login use the database${target.database ? ` "${printable(target.database)}"` : ""}. Check that it exists and that the login may use it.`
         : `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
+    case "no-answer":
+      return `${capitalise(at)} let the installer in but did not answer in time. Check that it is not overloaded, and try again.`;
     case "database-missing":
       return target.database
         ? `The database "${printable(target.database)}" doesn't exist on ${at}.`

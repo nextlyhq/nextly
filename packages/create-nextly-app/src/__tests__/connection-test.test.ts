@@ -106,6 +106,18 @@ describe("the real-server tests", () => {
 });
 
 describe("where the server is", () => {
+  it("reads a socketPath of false or 0 as none, as mysql2 does, and keeps the URL's host", () => {
+    for (const value of ["false", "0", ""]) {
+      expect(
+        readTarget(
+          `mysql://root@db.example.com/new_site?socketPath=${value}`,
+          "mysql"
+        ),
+        value
+      ).toMatchObject({ server: "db.example.com:3306", onThisMachine: false });
+    }
+  });
+
   it("takes a MySQL socketPath for a socket on this machine, as mysql2 opens it", () => {
     expect(
       readTarget(
@@ -319,6 +331,19 @@ describe("why a connection failed", () => {
     expect(classify(failure("3D000"))).toBe("database-missing");
     expect(classify(failure("ER_BAD_DB_ERROR"))).toBe("database-missing");
     expect(classify(failure("XX000"))).toBe("other");
+  });
+
+  it("tells a server that let the test in and then went quiet from one it never reached", async () => {
+    expect(classify(new Error("Query read timeout"))).toBe("no-answer");
+    expect(classify(failure("PROTOCOL_SEQUENCE_TIMEOUT"))).toBe("no-answer");
+    const result = await testConnection(
+      "postgresql",
+      SECRET_URL,
+      fakeConnect({ refuse: failure("PROTOCOL_SEQUENCE_TIMEOUT") })
+    );
+    expect(!result.ok && result.message).toBe(
+      "The PostgreSQL server at localhost:5440 let the installer in but did not answer in time. Check that it is not overloaded, and try again."
+    );
   });
 
   it("does not blame the password when MySQL refuses the database to this login", async () => {
@@ -563,6 +588,24 @@ describe("the connection test in a terminal", () => {
       { io: scriptedIO([undefined]).io, connect }
     );
     expect(cancelled).toEqual({ outcome: "cancel" });
+  });
+
+  it("masks the string in the choices too, where a database is named like the password", async () => {
+    const labels: string[] = [];
+    const io: ConnectionPromptIO = {
+      ...scriptedIO([]).io,
+      async choose(_message, options) {
+        labels.push(...options.map(option => option.label));
+        return "back";
+      },
+    };
+    await connectInteractively(
+      "postgresql",
+      "postgresql://app:hunter2db@localhost:5440/hunter2db",
+      { io, connect: fakeConnect({ refuse: failure("3D000") }) }
+    );
+    expect(labels[0]).toMatch(/^Create ".*" on this machine$/);
+    expect(labels.join("\n")).not.toContain("hunter2db");
   });
 
   it("tries again with the same string", async () => {

@@ -5,6 +5,7 @@ export type ServerDialect = "postgresql" | "mysql";
 export type FailureCause =
   | "unreachable"
   | "login-refused"
+  | "no-answer"
   | "database-missing"
   | "version-unsupported"
   | "other";

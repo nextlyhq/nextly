@@ -124,7 +124,13 @@ export async function connectInteractively(
     }
     io.failed(redactConnection(result.message, current));
     const step = await act(
-      await io.choose("What now?", choicesAfter(result)),
+      await io.choose(
+        "What now?",
+        choicesAfter(result).map(choice => ({
+          ...choice,
+          label: redactConnection(choice.label, current),
+        }))
+      ),
       dialect,
       current,
       { io, connect }

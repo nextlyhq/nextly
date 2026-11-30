@@ -72,6 +72,21 @@ function decodedHost(hostname: string): string {
   }
 }
 
+/**
+ * Whether a `socketPath` query value names a socket, read as mysql2 reads
+ * a query value: as JSON where it parses (so `false` and `0` name none), as
+ * text otherwise.
+ */
+function mysqlSocketPath(value: string | null): boolean {
+  if (!value) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "string" && parsed !== "";
+  } catch {
+    return true;
+  }
+}
+
 /** The target for `host`, or a socket when the host is a path. */
 function hostTarget(
   host: string,
@@ -138,7 +153,7 @@ export function readTarget(url: string, dialect: ServerDialect): Target {
 
   // mysql2 opens a `socketPath` from the query instead of the host: a Unix
   // socket or a Windows pipe, either of them on this machine.
-  if (parsed.searchParams.get("socketPath")) {
+  if (mysqlSocketPath(parsed.searchParams.get("socketPath"))) {
     return {
       server: "a socket on this machine",
       database,
