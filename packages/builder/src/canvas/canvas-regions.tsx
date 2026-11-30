@@ -65,6 +65,10 @@ import {
   type RegionMarkPlacement,
 } from "./canvas-region-placement";
 import {
+  REGION_WAITING_ATTRIBUTE,
+  useReservedHeight,
+} from "./canvas-region-reserve";
+import {
   boxInFrameViewport,
   canvasContentRect,
   canvasRootFrom,
@@ -115,6 +119,14 @@ export interface CanvasRegion {
 /** The attribute naming a drawn region's area, for a host scrolling to it. */
 export const REGION_ATTRIBUTE = "data-nx-region";
 
+/**
+ * What a region's async block draws while it waits: an empty `<template>`,
+ * which no page's sheet lays out, so the region is drawn exactly as without
+ * one. It tells the canvas the region is still drawing, which keeps its last
+ * height meanwhile (`canvas-region-reserve`).
+ */
+const WAITING_MARK = <template {...{ [REGION_WAITING_ATTRIBUTE]: "" }} />;
+
 /** The attribute a drawn region carries while it is selected. */
 const REGION_SELECTED_ATTRIBUTE = "data-selected";
 
@@ -159,6 +171,9 @@ export function CanvasRegionFrame({
   dimmed: boolean;
 }): JSX.Element {
   const frame = useRef<HTMLDivElement | null>(null);
+  // As tall as it was last drawn whole while its async blocks are on their
+  // way, so the page below it is painted where it stays.
+  useReservedHeight(frame, region);
   const tag = useRef<HTMLSpanElement | null>(null);
   const canvas = useCanvasFrame();
   const place = useMarkPlace(frame, tag, canvas, selected);
@@ -322,6 +337,10 @@ const RegionContent = memo(function RegionContent({
       {...(definitions === undefined || definitions.size === 0
         ? {}
         : { definitions })}
+      // Each async block draws a mark while it waits, which says the region
+      // is still drawing and keeps its last height; nothing is laid out for
+      // the mark itself.
+      blockFallback={WAITING_MARK}
       // An image or a button already drawn stays drawn when the region is
       // drawn again, rather than blinking out while it runs again. Never on
       // a published page, which this is not.
