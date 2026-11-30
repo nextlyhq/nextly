@@ -32,7 +32,11 @@ import {
   defineNoticeKind,
   registerNoticeKind,
 } from "../notice-kinds";
-import type { NoticesService } from "../notices-service";
+import {
+  NoticesService,
+  type NoticesDb,
+  type NoticesWriter,
+} from "../notices-service";
 
 let current: TestNextly | undefined;
 
@@ -323,6 +327,80 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect((await notices.find({ userId: people.alice! })).total).toBe(1);
   });
 
+  it("files each notice away once when two Done requests for it arrive together", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const { id } = await notices.record({
+      kind: assigned,
+      userId: alice,
+      subjectId: "d1",
+      occurrence: "1",
+      data: { title: "Spring" },
+    });
+    const marked = await Promise.all([
+      notices.markDone({ userId: alice, ids: [id!] }),
+      notices.markDone({ userId: alice, ids: [id!] }),
+    ]);
+    expect(marked[0]! + marked[1]!).toBe(1);
+    expect(
+      (await notices.find({ userId: alice, done: true })).rows.map(r => r.id)
+    ).toEqual([id]);
+  });
+
+  it("refuses Done whole when an alert named is reopened between its check and its write", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const alert = await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    await notices.resolve({ kind: broken, subjectId: "s1" });
+    const activity = await notices.record({
+      kind: assigned,
+      userId: alice,
+      subjectId: "d1",
+      occurrence: "1",
+      data: { title: "Spring" },
+    });
+    // The database as the service sees it, but with the alert reopened, as a
+    // changed repeat committed just then would, the moment Done writes.
+    const base = current!.adapter as unknown as NoticesDb;
+    const reopening = (tx: NoticesWriter): NoticesWriter => ({
+      upsert: tx.upsert.bind(tx),
+      select: tx.select.bind(tx),
+      updateCount: async (table, data, where) => {
+        if ("doneAt" in data) {
+          await tx.updateCount(
+            NOTICES_TABLE,
+            { resolvedAt: null },
+            { and: [{ column: "id", op: "=", value: alert.id! }] }
+          );
+        }
+        return tx.updateCount(table, data, where);
+      },
+    });
+    const db = new Proxy(base, {
+      get(target, prop) {
+        if (prop === "transaction") {
+          return <T>(work: (tx: NoticesWriter) => Promise<T>) =>
+            target.transaction(tx => work(reopening(tx)));
+        }
+        const value: unknown = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const racing = new NoticesService({ db });
+
+    await expect(
+      racing.markDone({ userId: alice, ids: [alert.id!, activity.id!] })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // Nothing filed away: the activity named beside it stays too.
+    expect((await notices.find({ userId: alice, done: true })).total).toBe(0);
+  });
+
   it("changes nothing on an identical repeat, and replaces the item on a changed one", async () => {
     const { notices, people } = await boot(dialect);
     const alice = people.alice!;
@@ -503,8 +581,19 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect(
       await notices.markRead({ userId: alice, ids: [head!.id], open: true })
     ).toBe(1);
-    const all = await notices.find({ userId: alice, tab: "alerts" });
-    const fixed = all.rows.find(row => row.subject.id === "d1");
+    // Read as stored: on the full list it still stands under its group.
+    const [fixed] = await current!.adapter.select<{ readAt: unknown }>(
+      NOTICES_TABLE,
+      {
+        columns: ["readAt"],
+        where: {
+          and: [
+            { column: "userId", op: "=", value: alice },
+            { column: "subjectId", op: "=", value: "d1" },
+          ],
+        },
+      }
+    );
     expect(fixed?.readAt).toBeNull();
   });
 
