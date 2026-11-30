@@ -69,6 +69,7 @@ import { CssHint } from "../css-hint";
 import { useCssNames } from "../css-names-context";
 import { SegmentChoices } from "../segment-choices";
 
+import { alignGridKey } from "./align-grid-key";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
@@ -510,15 +511,12 @@ export function ArrangeFields({
         arrange={arrange}
         tiers={tiers}
         editing={editing}
-        // Each part its own field, so no id of one can read as another's:
-        // a shared style may be called anything, "block" included.
-        editedAs={JSON.stringify([
+        editedAs={alignGridKey(
           surroundings.nodeId,
-          target.kind,
-          target.kind === "shared" ? target.style.id : null,
+          target,
           surroundings.state,
-          editing,
-        ])}
+          editing
+        )}
         breakpoints={surroundings.breakpoints}
         apply={apply}
         space={space}
