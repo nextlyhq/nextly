@@ -899,13 +899,13 @@ export function useInlineText(
     const swallow = (event: Event) => event.stopPropagation();
 
     /*
-     * A value typed inside a disclosure's `<summary>` (a Question's title):
-     * the summary opens and closes its `<details>` on a click, and on the
-     * click the browser makes for Space and Enter, whatever inside it was
-     * pressed. Refused while the title is being typed, so a space or a click
-     * placing the caret leaves the question as it is.
+     * A value typed inside a disclosure's `<summary>` (a Question's title)
+     * or a button (a Menu's top link that opens its dropdown): either acts
+     * on a click, and on the click the browser makes for Space and Enter,
+     * whatever inside it was pressed. Refused while the words are being
+     * typed, so a space or a click placing the caret leaves it as it is.
      */
-    const summary = element.closest("summary");
+    const summary = element.closest("summary, button");
     const keepDisclosure = (event: Event) => event.preventDefault();
     // In the capture phase: the element below stops a click's propagation.
     summary?.addEventListener("click", keepDisclosure, true);

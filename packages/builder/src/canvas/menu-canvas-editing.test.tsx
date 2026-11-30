@@ -43,7 +43,7 @@ import {
   useMenuShownHolders,
   type MenuShown,
 } from "./hovered-block";
-import { MenuCanvasEditing } from "./menu-canvas-editing";
+import { DOUBLE_CLICK_WAIT_MS, MenuCanvasEditing } from "./menu-canvas-editing";
 
 /** Which popovers are open, as the browser would hold them. */
 const shown = new Set<Element>();
@@ -54,6 +54,8 @@ beforeAll(() => {
     unknown
   >;
   proto.showPopover = function showPopover(this: HTMLElement) {
+    // As the browser does: a control marked to take focus as it opens takes it.
+    this.querySelector<HTMLElement>("[autofocus]")?.focus();
     shown.add(this);
     this.dispatchEvent(
       Object.assign(new Event("toggle"), { newState: "open" })
@@ -158,14 +160,19 @@ async function mount(selectedId: string | null = "m") {
     EditorState,
     "document" | "selectedId" | "select" | "askSetting"
   >;
-  render(
+  const drawn = (document: BlockDocument) => (
     <HoveredBlockProvider>
       <Holders />
-      <MenuCanvasEditing editor={editor} />
-    </HoveredBlockProvider>,
-    { container: layer }
+      <MenuCanvasEditing editor={{ ...editor, document }} />
+    </HoveredBlockProvider>
   );
-  return { root, editor, wide };
+  const view = render(drawn(DOCUMENT), { container: layer });
+  return {
+    root,
+    editor,
+    wide,
+    redraw: (document: BlockDocument) => view.rerender(drawn(document)),
+  };
 }
 
 const label = (root: HTMLElement, id: string) =>
@@ -177,6 +184,15 @@ const dropdownOf = (root: HTMLElement, id: string) =>
   label(root, id)
     .closest("[data-nx-menu-sub]")!
     .querySelector(":scope > [data-nx-menu-dropdown]")!;
+
+/** Past the wait a click on a link makes for a double-click. */
+async function afterTheWait(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve =>
+      setTimeout(resolve, DOUBLE_CLICK_WAIT_MS + 20)
+    );
+  });
+}
 
 function click(element: Element, detail = 1): void {
   act(() => {
@@ -190,6 +206,9 @@ describe("a click on a menu link on the canvas", () => {
   it("selects the Menu and opens that link's row in Content › Links", async () => {
     const { root, editor } = await mount(null);
     click(label(root, "services"));
+    // Not at once: a double-click may follow.
+    expect(editor.askSetting).not.toHaveBeenCalled();
+    await afterTheWait();
     expect(editor.askSetting).toHaveBeenCalledWith("m", {
       tab: "content",
       id: "links",
@@ -197,12 +216,14 @@ describe("a click on a menu link on the canvas", () => {
     });
     // A sub-link's own row, and a label-only top's, by the same click.
     click(label(root, "repairs"));
+    await afterTheWait();
     expect(editor.askSetting).toHaveBeenLastCalledWith("m", {
       tab: "content",
       id: "links",
       item: "repairs",
     });
     click(label(root, "more"));
+    await afterTheWait();
     expect(editor.askSetting).toHaveBeenLastCalledWith("m", {
       tab: "content",
       id: "links",
@@ -210,17 +231,19 @@ describe("a click on a menu link on the canvas", () => {
     });
   });
 
-  it("asks nothing again on the second click of a double-click, which edits the label", async () => {
+  it("asks nothing for a double-click, which edits the label in place, so the panel never takes the cursor from it", async () => {
     const { root, editor } = await mount(null);
     click(label(root, "home"), 1);
     click(label(root, "home"), 2);
-    expect(editor.askSetting).toHaveBeenCalledTimes(1);
+    await afterTheWait();
+    expect(editor.askSetting).not.toHaveBeenCalled();
   });
 
   it("asks nothing for a click elsewhere in the Menu, or on another block", async () => {
     const { root, editor } = await mount(null);
     click(root.querySelector("nav")!);
     click(root.querySelector('[data-nx-node="t"]')!);
+    await afterTheWait();
     expect(editor.askSetting).not.toHaveBeenCalled();
   });
 });
@@ -279,5 +302,32 @@ describe("the phone menu's preview", () => {
     act(() => holders?.phone.set(true));
     act(() => holders?.phone.set(null));
     expect(shown.has(panel!)).toBe(false);
+  });
+});
+
+describe("what the canvas shows open, while the page is drawn again", () => {
+  it("keeps the open dropdown open as the document changes, with no blink", async () => {
+    const { root, redraw } = await mount();
+    act(() => holders?.link.set("services"));
+    const dropdown = dropdownOf(root, "services");
+    const toggles: string[] = [];
+    dropdown.addEventListener("toggle", event =>
+      toggles.push((event as Event & { newState?: string }).newState ?? "")
+    );
+    // A label typed in the open row: a new document, the same dropdown.
+    redraw({ ...DOCUMENT });
+    redraw({ ...DOCUMENT });
+    expect(shown.has(dropdown)).toBe(true);
+    expect(toggles).toEqual([]);
+  });
+
+  it("leaves the cursor where the author chose Open, not in the canvas's Close", async () => {
+    const { root } = await mount();
+    const chooser = document.createElement("button");
+    document.body.append(chooser);
+    chooser.focus();
+    act(() => holders?.phone.set(true));
+    expect(shown.has(root.querySelector("[data-nx-menu-panel]")!)).toBe(true);
+    expect(document.activeElement).toBe(chooser);
   });
 });

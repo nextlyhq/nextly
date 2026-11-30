@@ -193,9 +193,16 @@ describe("core/menu's links where an author is looking", () => {
     expect(named("home")?.textContent).toBe("Home");
     expect(named("services")?.tagName).toBe("A");
     expect(named("repairs")?.textContent).toBe("Repairs");
-    // A label-only top's words, inside the button that opens its dropdown.
-    expect(named("more")?.textContent).toBe("More");
-    expect(named("more")?.closest("button")).not.toBeNull();
+    // A label-only top's words, inside the button that opens its dropdown,
+    // and inside the fold the phone menu shows in its place.
+    const more = [
+      ...window.document.body.querySelectorAll(
+        `[data-nx-prop="${menuLabelProp("more")}"]`
+      ),
+    ];
+    expect(more.map(each => each.textContent)).toEqual(["More", "More"]);
+    expect(more[0]?.closest("button")).not.toBeNull();
+    expect(more[1]?.closest("summary")).not.toBeNull();
     // Each inside the Menu's own node.
     expect(
       named("home")?.closest("[data-nx-node]")?.getAttribute("data-nx-node")
@@ -212,6 +219,10 @@ describe("core/menu's links where an author is looking", () => {
       "[data-nx-menu-toggle]:not([aria-label])"
     );
     expect(toggle?.firstChild?.nodeType).toBe(3);
+    const summaries = [
+      ...window.document.body.querySelectorAll("[data-nx-menu-fold] summary"),
+    ].map(summary => summary.innerHTML);
+    expect(summaries).toEqual(["More in Services", "More"]);
   });
 
   it("starts closed on the published page: nothing open, nothing to open it", async () => {

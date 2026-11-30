@@ -254,7 +254,10 @@ async function addForm(
     for (const id of found) tallyOf(tallies, id).unaddressable = true;
     return true;
   }
-  const { uses, complete } = breakpointUsesIn(form.value, ids, limits);
+  // Menus too, so the warning names every block using a size.
+  const { uses, complete } = breakpointUsesIn(form.value, ids, limits, {
+    menus: true,
+  });
   if (!complete) return false;
   for (const [id, use] of uses) {
     const tally = tallyOf(tallies, id);

@@ -38,6 +38,8 @@ afterEach(() => {
 const TITLES: Record<string, string> = { about: "About", team: "Team" };
 
 let editor: EditorState | null = null;
+/** Each press of the button a label-only top opens its dropdown with. */
+const toggled: string[] = [];
 let inline: UseInlineTextResult | null = null;
 
 /** The editor, and the menu drawn from its document as the canvas draws it. */
@@ -48,6 +50,11 @@ function Canvas({ initial }: { initial: BlockDocument }) {
   const node = state.document.nodes[0];
   return (
     <nav data-nx-node="m">
+      {/* A top with no page of its own: its words in the button that opens
+          its dropdown. */}
+      <button type="button" onClick={() => toggled.push("more")}>
+        <span data-nx-prop={menuLabelProp("more")}>More</span>
+      </button>
       {linksOf(node?.props.links)
         .flatMap(link => [link, ...link.children])
         .map(link => (
@@ -73,6 +80,7 @@ function mount(extra: Partial<BlockNode> = {}): void {
         props: {
           links: [
             { id: "home", label: "Home", href: "/" },
+            { id: "more", label: "More", children: [] },
             {
               id: "about",
               label: "",
@@ -199,5 +207,23 @@ describe("a Menu link's label, edited on the canvas", () => {
     doubleClick("home");
     expect(inline?.editing).toBeNull();
     expect(label("home").hasAttribute("contenteditable")).toBe(false);
+  });
+
+  it("keeps a label-only top's dropdown as it is while its words are typed", () => {
+    mount();
+    toggled.length = 0;
+    doubleClick("more");
+    const placing = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      label("more").dispatchEvent(placing);
+    });
+    // The click places the caret; the button's own press is refused.
+    expect(placing.defaultPrevented).toBe(true);
+    type("more", "Shop");
+    press("more", "Enter");
+    expect(stored()).toMatchObject({ more: "Shop" });
   });
 });

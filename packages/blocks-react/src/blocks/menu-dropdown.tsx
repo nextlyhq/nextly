@@ -360,7 +360,15 @@ export function MenuItem({
         <span aria-hidden="true" {...{ [CARET_ATTRIBUTE]: "" }} />
       </button>
       <details {...{ [FOLD_ATTRIBUTE]: "" }}>
-        <summary className={foldClass}>{hasLink ? moreIn : top.label}</summary>
+        <summary className={foldClass}>
+          {hasLink ? (
+            moreIn
+          ) : labelMark === undefined ? (
+            top.label
+          ) : (
+            <span {...labelMark(top.id)}>{top.label}</span>
+          )}
+        </summary>
       </details>
       <ul
         id={id}

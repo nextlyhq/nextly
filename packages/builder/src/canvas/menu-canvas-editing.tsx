@@ -39,6 +39,12 @@ import { isElement, isHTMLElement } from "./dom-kind";
 import { overlaySpaceOf } from "./geometry-dom";
 import { useHeld, useMenuShownHolders } from "./hovered-block";
 
+/**
+ * How long a click on a link waits before its row is asked for: long enough
+ * for the second click of a double-click, which edits the label instead.
+ */
+export const DOUBLE_CLICK_WAIT_MS = 300;
+
 /** The Menu's block type. */
 const MENU_BLOCK = "core/menu";
 
@@ -171,23 +177,39 @@ export function MenuCanvasEditing({
   }, []);
 
   // A click on a link: the Menu selected and the link's row opened. The
-  // canvas's own click selects the Menu as well, as for any block.
+  // canvas's own click selects the Menu as well, as for any block. The row
+  // is asked for once a double-click can no longer follow: the ask puts the
+  // cursor in the row's Label, which would take it from the label a
+  // double-click opens on the canvas.
   React.useEffect(() => {
     const root = rootOf();
     if (root === null) return;
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const clicked = (event: MouseEvent): void => {
+      clearTimeout(pending);
+      pending = undefined;
       if (event.detail > 1) return;
-      const { document, askSetting, select } = latest.current;
-      const found = clickedLink(event.target, document);
+      const found = clickedLink(event.target, latest.current.document);
       if (found === null) return;
-      if (askSetting === undefined) {
-        select(found.menu);
-        return;
-      }
-      askSetting(found.menu, { tab: "content", id: "links", item: found.link });
+      pending = setTimeout(() => {
+        pending = undefined;
+        const { askSetting, select } = latest.current;
+        if (askSetting === undefined) {
+          select(found.menu);
+          return;
+        }
+        askSetting(found.menu, {
+          tab: "content",
+          id: "links",
+          item: found.link,
+        });
+      }, DOUBLE_CLICK_WAIT_MS);
     };
     root.addEventListener("click", clicked);
-    return () => root.removeEventListener("click", clicked);
+    return () => {
+      clearTimeout(pending);
+      root.removeEventListener("click", clicked);
+    };
   }, [rootOf, canvasFrame]);
 
   const selected =
@@ -213,7 +235,7 @@ export function MenuCanvasEditing({
       stop?.();
       undo?.();
     };
-  }, [selected, openLink, rootOf, canvasFrame, editor.document]);
+  }, [selected, openLink, rootOf, canvasFrame]);
 
   // The phone menu, open while the panel's Preview says so; closed on the
   // canvas, the Preview goes back to Closed.
@@ -232,7 +254,11 @@ export function MenuCanvasEditing({
       if (state === "closed" && ours) holders.phone.set(null);
     };
     panel.addEventListener("toggle", toggled);
+    // The panel's Close takes focus as it opens, for a visitor; here the
+    // author stays where they chose Open.
+    const focused = layer.current?.ownerDocument.activeElement;
     show(panel);
+    if (isHTMLElement(focused)) focused.focus({ preventScroll: true });
     return () => {
       ours = false;
       panel.removeEventListener("toggle", toggled);

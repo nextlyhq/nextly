@@ -191,8 +191,8 @@ function countMenu(
 
 /**
  * What a stored blocks value keeps under the breakpoints asked about: each
- * block's styles and own visibility, each Menu showing "☰" at one, and the
- * page's own styles.
+ * block's styles and own visibility, each Menu showing "☰" at one where
+ * `options.menus` asks, and the page's own styles.
  *
  * The blocks are the ones the compiler reads, by the engine's own walk within
  * `limits`, slot content included. A block inside a locked one is held by
@@ -202,7 +202,14 @@ function countMenu(
 export function breakpointUsesIn(
   stored: unknown,
   asked: AskedBreakpoints,
-  limits: DocumentLimits = DEFAULT_LIMITS
+  limits: DocumentLimits = DEFAULT_LIMITS,
+  /**
+   * Whether a Menu's "Show ☰ menu on" counts too: for the removal warning,
+   * which names every block using a size. Left out otherwise, since nothing
+   * of a Menu's is dropped or refused for a size the site no longer has: its
+   * choice falls back to the default where it is drawn.
+   */
+  options: { readonly menus?: boolean } = {}
 ): ValueUses {
   const uses: BreakpointUses = new Map();
   const document = readStoredJson(stored);
@@ -227,7 +234,7 @@ export function breakpointUsesIn(
     const locked = read.locked === true || (lockedAt[parent] ?? false);
     lockedAt[index] = locked;
     countEnvelope(read.styles, asked, uses, locked);
-    countMenu(read, asked, uses);
+    if (options.menus === true) countMenu(read, asked, uses);
     const devices = isPlainRecord(read.visibility)
       ? read.visibility.devices
       : undefined;

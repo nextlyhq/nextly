@@ -108,7 +108,10 @@ describe("a blocks value's use of the breakpoints asked about", () => {
     const menu = (id: string, phoneMenuOn?: unknown, extra: Node = {}): Node =>
       block(id, {
         type: "core/menu",
-        props: phoneMenuOn === undefined ? { links: [] } : { links: [], phoneMenuOn },
+        props:
+          phoneMenuOn === undefined
+            ? { links: [] }
+            : { links: [], phoneMenuOn },
         ...extra,
       });
     const { uses } = breakpointUsesIn(
@@ -123,7 +126,9 @@ describe("a blocks value's use of the breakpoints asked about", () => {
         // Another block's prop of the same name is not a Menu's choice.
         block("f", { props: { phoneMenuOn: "mobile" } }),
       ]),
-      ASKED
+      ASKED,
+      DEFAULT_LIMITS,
+      { menus: true }
     );
     expect(uses.get("mobile")).toEqual({
       styles: 0,
@@ -140,9 +145,16 @@ describe("a blocks value's use of the breakpoints asked about", () => {
     });
     // Asked for every size, a Menu's own one is found too.
     expect(
-      breakpointUsesIn(page([menu("a", "tablet")]), "every").uses.get("tablet")
-        ?.menus
+      breakpointUsesIn(page([menu("a", "tablet")]), "every", DEFAULT_LIMITS, {
+        menus: true,
+      }).uses.get("tablet")?.menus
     ).toBe(1);
+    // Unless asked for, a Menu is no use of a size: a save naming a size the
+    // site no longer has is refused by what is stored there, and a Menu's
+    // choice falls back to the default instead.
+    expect(
+      breakpointUsesIn(page([menu("a", "tablet")]), "every").uses.size
+    ).toBe(0);
   });
 
   it("reads slot content and the page's own styles", () => {
