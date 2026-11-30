@@ -17,8 +17,11 @@
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
 import {
+  publishButtonView,
   saveButtonView,
+  type DocumentLifecycle,
   type DocumentSaveState,
+  type PublishButtonView,
   type SaveButtonView,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -200,8 +203,11 @@ export interface RegionBar {
   readonly saveState: DocumentSaveState;
   /** Whether a publish of the region is under way. */
   readonly publishing: boolean;
-  /** Whether the live region matches what is stored. */
-  readonly liveMatches: boolean;
+  /**
+   * The region's lifecycle, as a document's: whether a version is live and
+   * whether saved changes wait beside it. Publish's state is read from it.
+   */
+  readonly lifecycle: DocumentLifecycle;
   readonly save: () => void;
   readonly publish: () => void;
 }
@@ -227,19 +233,18 @@ function regionSaveView(bar: RegionBar): SaveButtonView {
 }
 
 /**
- * Publish's state, in the order a document's Publish follows: a publish
- * under way; the live region matching what is stored, with nothing unsaved;
- * otherwise behind. A region is never scheduled.
+ * Publish's state, by the rule a document's own Publish follows, so the
+ * region's Publish and the page's can't say different things of the same
+ * situation. Only the words are the region's own: every state that asks
+ * for a publish reads "Publish header". A region is never scheduled.
  */
-type RegionPublishView =
-  | { readonly kind: "publishing" }
-  | { readonly kind: "published" }
-  | { readonly kind: "publish" };
-
-function regionPublishView(bar: RegionBar): RegionPublishView {
-  if (bar.publishing) return { kind: "publishing" };
-  if (bar.liveMatches && !bar.dirty) return { kind: "published" };
-  return { kind: "publish" };
+function regionPublishView(bar: RegionBar): PublishButtonView {
+  return publishButtonView({
+    lifecycle: bar.lifecycle,
+    dirty: bar.dirty,
+    storingAction: bar.publishing ? "publish" : null,
+    scheduled: null,
+  });
 }
 
 /**

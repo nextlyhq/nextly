@@ -14,6 +14,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import type { DocumentLifecycle } from "@nextlyhq/plugin-sdk/admin";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -133,6 +134,22 @@ describe("a publish's question", () => {
   });
 });
 
+/** A region's lifecycle: live with nothing beside it, unless overridden. */
+function lifecycle(
+  overrides: Partial<DocumentLifecycle> = {}
+): DocumentLifecycle {
+  return {
+    hasStatus: true,
+    draftsEnabled: true,
+    canPublish: true,
+    status: "published",
+    everPublished: true,
+    hasWorkingDraft: false,
+    liveSince: null,
+    ...overrides,
+  };
+}
+
 /** The top bar's pair for a region, with what changes per test. */
 function bar(
   area: "header" | "footer",
@@ -151,7 +168,7 @@ function bar(
     busy: false,
     saveState: { kind: "unsaved" },
     publishing: false,
-    liveMatches: false,
+    lifecycle: lifecycle(),
     save: vi.fn(),
     publish: vi.fn(),
     ...overrides,
@@ -288,7 +305,6 @@ for (const area of ["header", "footer"] as const) {
       const shown = bar(area, {
         dirty: false,
         saveState: { kind: "saved", at: null },
-        liveMatches: true,
       });
       const { rerender } = render(<RegionSaveAndPublish bar={shown} />);
       const { publish } = buttons();
@@ -302,12 +318,34 @@ for (const area of ["header", "footer"] as const) {
       expect(await tooltipOf(publish)).toContain(
         `The live ${area} matches this version`
       );
-      rerender(
-        <RegionSaveAndPublish
-          bar={bar(area, { dirty: true, liveMatches: true })}
-        />
-      );
+      rerender(<RegionSaveAndPublish bar={bar(area, { dirty: true })} />);
       expect(buttons().publish.textContent).toBe(`Publish ${area}`);
+    });
+
+    it("reads Publish by the document's own rule: never live, not live now, or changes beside the live version", () => {
+      // Each asks for a publish, as a page's Publish does; only the words
+      // are the region's own.
+      for (const [shown, label] of [
+        [
+          lifecycle({ everPublished: false, status: "draft" }),
+          `Publish ${area}`,
+        ],
+        [lifecycle({ status: "draft" }), `Publish ${area}`],
+        [lifecycle({ hasWorkingDraft: true }), `Publish ${area}`],
+        [lifecycle(), "Published"],
+      ] as const) {
+        cleanup();
+        render(
+          <RegionSaveAndPublish
+            bar={bar(area, {
+              dirty: false,
+              saveState: { kind: "saved", at: null },
+              lifecycle: shown,
+            })}
+          />
+        );
+        expect(buttons().publish.textContent).toBe(label);
+      }
     });
   });
 }

@@ -89,38 +89,53 @@ describe("the region's Publish", () => {
     ).toBe(true);
   });
 
-  it("matches the live region when the opened version is live with nothing unseen", () => {
-    expect(regionStanding(false, QUIET, opened(true, false)).liveMatches).toBe(
-      true
-    );
-    expect(regionStanding(false, QUIET, opened(true, true)).liveMatches).toBe(
-      false
-    );
-    expect(regionStanding(false, QUIET, opened(false, false)).liveMatches).toBe(
-      false
-    );
-    // Unsaved work is never live.
-    expect(regionStanding(true, QUIET, opened(true, false)).liveMatches).toBe(
-      false
-    );
+  it("reads the lifecycle from the opened version: live or not, with changes beside it or not", () => {
+    const of = (published: boolean, unpublishedChanges: boolean) => {
+      const { status, everPublished, hasWorkingDraft } = regionStanding(
+        false,
+        QUIET,
+        opened(published, unpublishedChanges)
+      ).lifecycle;
+      return { status, everPublished, hasWorkingDraft };
+    };
+    expect(of(true, false)).toEqual({
+      status: "published",
+      everPublished: true,
+      hasWorkingDraft: false,
+    });
+    expect(of(true, true)).toEqual({
+      status: "published",
+      everPublished: true,
+      hasWorkingDraft: true,
+    });
+    expect(of(false, false)).toEqual({
+      status: "draft",
+      everPublished: false,
+      hasWorkingDraft: false,
+    });
   });
 
-  it("follows the last store: a publish puts it live, a draft doesn't", () => {
+  it("follows the last store: a publish puts it live with nothing beside it, a draft leaves changes beside it", () => {
     const at = new Date();
-    expect(
-      regionStanding(
-        false,
-        { ...QUIET, lastStored: { intent: "publish", at } },
-        opened(true, true)
-      ).liveMatches
-    ).toBe(true);
-    expect(
-      regionStanding(
-        false,
-        { ...QUIET, lastStored: { intent: "save", at } },
-        opened(true, false)
-      ).liveMatches
-    ).toBe(false);
+    const published = regionStanding(
+      false,
+      { ...QUIET, lastStored: { intent: "publish", at } },
+      opened(false, true)
+    ).lifecycle;
+    expect(published).toMatchObject({
+      status: "published",
+      everPublished: true,
+      hasWorkingDraft: false,
+    });
+    const drafted = regionStanding(
+      false,
+      { ...QUIET, lastStored: { intent: "save", at } },
+      opened(true, false)
+    ).lifecycle;
+    expect(drafted).toMatchObject({
+      status: "published",
+      hasWorkingDraft: true,
+    });
   });
 });
 

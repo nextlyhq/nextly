@@ -51,6 +51,7 @@ import {
   useBeforeDocumentAction,
   useDocumentLocale,
   useDocumentSession,
+  type DocumentLifecycle,
   type DocumentSaveState,
   type DocumentSession,
   type DocumentSessionOutcome,
@@ -976,17 +977,17 @@ function regionTopBar(
 /**
  * Where the region stands, for its buttons to say as a page's do: saving,
  * a failed save with its reason, or saved with when (the last store this
- * time, else the stored version's own time); a publish under way; and
- * whether the live region matches what is stored. A store this time
- * decides that (a publish puts it live, a draft doesn't); before one, the
- * opened version says whether it is live with nothing a visitor doesn't
- * see.
+ * time, else the stored version's own time); a publish under way; and its
+ * lifecycle, which a document's Publish is read from: whether a version is
+ * live, and whether saved changes wait beside it. A store this time decides
+ * that (a publish puts it live with nothing beside it, a draft leaves
+ * changes beside it); before one, the opened version says it.
  */
 export function regionStanding(
   dirty: boolean,
   store: RegionStore,
   opened: DocumentSession["open"]
-): Pick<RegionTopBar, "saveState" | "publishing" | "liveMatches"> {
+): Pick<RegionTopBar, "saveState" | "publishing" | "lifecycle"> {
   const ready = opened.status === "ready" ? opened : null;
   const at =
     store.lastStored?.at ??
@@ -999,14 +1000,28 @@ export function regionStanding(
         : dirty
           ? { kind: "unsaved" }
           : { kind: "saved", at };
-  const live =
-    store.lastStored === null
-      ? ready !== null && ready.published && !ready.unpublishedChanges
-      : store.lastStored.intent === "publish";
+  const stored = store.lastStored?.intent ?? null;
+  const live = stored === "publish" || (ready?.published ?? false);
+  const lifecycle: DocumentLifecycle = {
+    hasStatus: true,
+    // A component keeps a draft beside its live version unless the session
+    // says it can't be stored as one.
+    draftsEnabled: ready?.draftable ?? true,
+    // Publish is drawn only for someone who may publish (`mayPublish`).
+    canPublish: true,
+    status: live ? "published" : "draft",
+    everPublished: live,
+    hasWorkingDraft:
+      stored === null
+        ? (ready?.unpublishedChanges ?? false)
+        : stored === "save",
+    // Not said: the region's Published reads its own words, without when.
+    liveSince: null,
+  };
   return {
     saveState,
     publishing: store.storing === "publish",
-    liveMatches: live && !dirty,
+    lifecycle,
   };
 }
 
