@@ -325,26 +325,38 @@ const BESIDE_EDITOR_GAP = 8;
  * pressed in, the dialog around it, so the editor stays in view; beside
  * the link itself where it is in no dialog.
  */
-function useBesideEditor(
-  link: React.RefObject<HTMLElement | null>
-): React.RefObject<{ getBoundingClientRect: () => DOMRect }> {
+function useBesideEditor(link: React.RefObject<HTMLElement | null>): {
+  readonly current: {
+    getBoundingClientRect: () => DOMRect;
+    readonly contextElement: HTMLElement | undefined;
+  };
+} {
+  // Handed over again once the link is mounted: the popover takes its
+  // anchor when it is first given one, before the link exists to measure.
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
   return React.useMemo(
     () => ({
       current: {
+        // Which handing-over this box is: the first, or the one after mount.
+        handedOverMounted: mounted,
         // Measured when the popover asks, so it is the editor's place now.
         getBoundingClientRect: (): DOMRect => {
           const from = link.current;
-          // Measured only while the popup is open, so the link is there;
-          // the page itself stands in for a link already gone.
+          // The page itself stands in for a link not there yet.
           const editor =
             from?.closest<HTMLElement>('[role="dialog"]') ??
             from ??
             document.body;
           return editor.getBoundingClientRect();
         },
+        // Where the popover listens for the scrolls that move the editor.
+        get contextElement(): HTMLElement | undefined {
+          return link.current ?? undefined;
+        },
       },
     }),
-    [link]
+    [link, mounted]
   );
 }
 
