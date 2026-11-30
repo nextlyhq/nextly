@@ -196,8 +196,7 @@ test.describe("Use light text", () => {
     await page.getByRole("tab", { name: "Style" }).click();
     await page
       .locator('[role="tabpanel"]:not([hidden])')
-      .getByRole("button", { name: /Dark/ })
-      .first()
+      .getByRole("radio", { name: "Dark", exact: true })
       .click();
     await add(page, "Text");
     const [textId] = await childIds(page);
