@@ -16,6 +16,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { RequestActor } from "../../auth/request-actor";
 import { getService } from "../../di/service-access";
 import { TRASH_TABLE } from "../../schemas/trash";
+import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 import { sanitizedChange } from "../webhooks/envelope";
 import {
@@ -123,9 +124,10 @@ export async function moveEntryToTrash(
   }
   // Every field group's table and definition, read on the delete's
   // transaction as the delete's own walk reads the tables.
-  const fieldGroups = await getService(
+  const registry: FieldGroupRegistryService = getService(
     "fieldGroupRegistryService"
-  ).getAllDefinitionsOn(tx.getDrizzle());
+  );
+  const fieldGroups = await registry.getAllDefinitionsOn(tx.getDrizzle());
   const captured = await captureEntry(tx, {
     collection: input.collection,
     tableName: input.tableName,
