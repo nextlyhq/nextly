@@ -29,6 +29,7 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { useEditorState, type EditorState } from "../../editor-state";
+import { CssNamesContext } from "../css-names-context";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -88,6 +89,12 @@ function pageOf(styles?: BlockNode["styles"], type?: string): BlockDocument {
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
+/** Whether "Show CSS names" is on for the next mount; off, as by default. */
+let cssNamesShown = false;
+afterEach(() => {
+  cssNamesShown = false;
+});
+
 function Host({
   page,
   device,
@@ -97,12 +104,18 @@ function Host({
 }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
+  const cssNames = React.useMemo(
+    () => ({ shown: cssNamesShown, set: () => {} }),
+    []
+  );
   return (
-    <InspectorPanel
-      editor={state}
-      breakpoints={BREAKPOINTS}
-      breakpoint={device}
-    />
+    <CssNamesContext.Provider value={cssNames}>
+      <InspectorPanel
+        editor={state}
+        breakpoints={BREAKPOINTS}
+        breakpoint={device}
+      />
+    </CssNamesContext.Provider>
   );
 }
 
@@ -178,9 +191,29 @@ function cssLine(): string | null | undefined {
 
 describe("Arrange on a new Box", () => {
   it("marks Stack, with what it writes under it", () => {
+    cssNamesShown = true;
     mount();
     expect(marked("Arrange", "Stack")).toBe("true");
     expect(cssLine()).toBe("display: block");
+  });
+
+  it("writes no CSS line under it while Show CSS names is off", async () => {
+    mount();
+    choose("Arrange", "Row");
+    expect(arrange().querySelector(".nx-arrange__css")).toBeNull();
+    expect(arrange().textContent).not.toContain("display: flex");
+    // Hover still says what a choice writes.
+    const row = within(group("Arrange")).getByRole("radio", { name: "Row" });
+    fireEvent.pointerMove(row);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("display: flex");
+  });
+
+  it("writes the CSS line under it while Show CSS names is on", () => {
+    cssNamesShown = true;
+    mount();
+    choose("Arrange", "Row");
+    expect(cssLine()).toBe("display: flex · flex-direction: row");
   });
 
   it("takes Display, Direction and Justify out of the raw rows", () => {
@@ -201,6 +234,7 @@ describe("Arrange on a new Box", () => {
 
 describe("Row", () => {
   it("writes a flex row and shows its rows in order", () => {
+    cssNamesShown = true;
     mount();
     choose("Arrange", "Row");
     expect(stored()).toMatchObject({ display: "flex" });
@@ -210,7 +244,7 @@ describe("Row", () => {
       "Stack on",
       "Align",
       "Spread",
-      "Space between",
+      "Gap",
       "Wrap onto new lines",
       "Reverse order",
     ]);
@@ -249,17 +283,13 @@ describe("Row", () => {
 });
 
 describe("Stack", () => {
-  it("offers Align, Space between and Reverse order", () => {
+  it("offers Align, Gap and Reverse order", () => {
     mount();
-    expect(rowNames()).toEqual([
-      "Arrange",
-      "Align",
-      "Space between",
-      "Reverse order",
-    ]);
+    expect(rowNames()).toEqual(["Arrange", "Align", "Gap", "Reverse order"]);
   });
 
   it("becomes a flex column for its Align, and still reads as Stack", () => {
+    cssNamesShown = true;
     mount();
     choose("Align", "Center");
     expect(stored()).toMatchObject({
@@ -318,9 +348,56 @@ describe("Grid", () => {
         name: "Set rows and columns apart",
       })
     );
-    expect(rowNames()).toContain("Between rows");
-    expect(rowNames()).toContain("Between columns");
-    expect(rowNames()).not.toContain("Space between");
+    expect(rowNames()).toContain("Row gap");
+    expect(rowNames()).toContain("Column gap");
+    expect(rowNames()).not.toContain("Gap");
+  });
+});
+
+describe("the space between a container's blocks", () => {
+  /** The hint a row's label shows on hover. */
+  async function hintOf(name: string): Promise<string> {
+    const label = [
+      ...arrange().querySelectorAll<HTMLElement>(
+        ".nx-style-inspector__field-label-text"
+      ),
+    ].find(each => each.textContent?.trim() === name);
+    const field = label?.closest<HTMLElement>(".nx-inspector__field");
+    if (field === null || field === undefined) throw new Error(`no ${name}`);
+    fireEvent.pointerMove(field);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    const text = tip.textContent ?? "";
+    fireEvent.pointerLeave(field);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    return text;
+  }
+
+  it("is called Gap on a Stack, a Row and a Grid, with its hint", async () => {
+    for (const mode of ["Stack", "Row", "Grid"]) {
+      mount();
+      if (mode !== "Stack") choose("Arrange", mode);
+      expect(rowNames()).toContain("Gap");
+      expect(rowNames()).not.toContain("Space between");
+      expect(await hintOf("Gap")).toContain("Space between the blocks inside");
+      cleanup();
+    }
+  });
+
+  it("is called Row gap and Column gap when a Grid sets them apart, with the hint", async () => {
+    mount({ base: { base: { display: "grid" } } });
+    fireEvent.click(
+      within(arrange()).getByRole("button", {
+        name: "Set rows and columns apart",
+      })
+    );
+    expect(rowNames()).toContain("Row gap");
+    expect(rowNames()).toContain("Column gap");
+    expect(await hintOf("Row gap")).toContain(
+      "Space between the blocks inside"
+    );
+    expect(await hintOf("Column gap")).toContain(
+      "Space between the blocks inside"
+    );
   });
 });
 
@@ -384,8 +461,8 @@ describe("rows and columns set apart", () => {
       },
     });
     expect(marked("Arrange", "Row")).toBe("true");
-    expect(rowNames()).toContain("Between rows");
-    expect(rowNames()).toContain("Between columns");
+    expect(rowNames()).toContain("Row gap");
+    expect(rowNames()).toContain("Column gap");
   });
 });
 
@@ -411,7 +488,7 @@ describe("rows and columns set apart with a variable", () => {
         },
       },
     } as never);
-    expect(rowNames()).toContain("Between rows");
+    expect(rowNames()).toContain("Row gap");
   });
 });
 
@@ -472,7 +549,7 @@ describe("a Row's Wrap and Spread, as drawn", () => {
     expect(await hintOn(radios[3]!)).toContain("justify-content: space-evenly");
   });
 
-  it("calls the choice Spread out, and keeps the gap's own name", () => {
+  it("calls the choice Spread out, and the gap Gap", () => {
     mount(ROW);
     choose("Spread", "Spread out");
     expect(marked("Spread", "Spread out")).toBe("true");
@@ -482,8 +559,9 @@ describe("a Row's Wrap and Spread, as drawn", () => {
     expect(
       within(group("Spread")).queryByRole("radio", { name: "Space between" })
     ).toBeNull();
-    // The gap keeps its name until it is renamed with the panel's words.
-    expect(rowNames()).toContain("Space between");
+    // The gap is named Gap, so "Space between" names nothing here.
+    expect(rowNames()).toContain("Gap");
+    expect(rowNames()).not.toContain("Space between");
   });
 
   it("points Packed where the blocks pack: at Align's place, or the row's own start", () => {

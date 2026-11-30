@@ -66,6 +66,7 @@ import type { SideOrientation } from "../../styles/side-orientation";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
+import { useCssNames } from "../css-names-context";
 import { SegmentChoices } from "../segment-choices";
 
 import { IconChoices } from "./icon-choice-field";
@@ -446,7 +447,7 @@ export function useArrangeReading(
 
 /**
  * Arrange and its rows, at the top of a container's Layout section, from the
- * section's reading. `spacing` is the section's own Space between fields,
+ * section's reading. `spacing` is the section's own Gap fields,
  * drawn in the mode's order.
  */
 export function ArrangeFields({
@@ -461,10 +462,11 @@ export function ArrangeFields({
   const target = React.useContext(StyleTargetContext);
   const labelId = React.useId();
   const apply = useApply(surroundings, target);
+  const cssNamesShown = useCssNames().shown;
   const { tiers, editing, arrange } = reading;
   const unused = unusedSettings(tiers, editing);
   const space = (
-    <SpaceBetween
+    <GapFields
       surroundings={surroundings}
       reading={reading}
       properties={spacing}
@@ -486,7 +488,12 @@ export function ArrangeFields({
           onChoose={mode => apply(planArrange(tiers, editing, mode))}
         />
       </div>
-      <p className="nx-arrange__css">{modeLine(arrange)}</p>
+      {/* What the mode writes, as a developer reads it: only with "Show CSS
+          names", as every code name in the panel. Hover says it either way.
+          Custom's line is words, not code, so it stays. */}
+      {cssNamesShown || arrange.mode === "custom" ? (
+        <p className="nx-arrange__css">{modeLine(arrange)}</p>
+      ) : null}
       {arrange.mode === "custom" ? (
         <p className="nx-arrange__custom">
           Arrange: Custom{" · "}
@@ -539,7 +546,7 @@ function ModeRows({
   editing: string;
   breakpoints: BreakpointSet | undefined;
   apply: (writes: readonly LayoutWrite[]) => void;
-  /** Space between, drawn in the mode's order. */
+  /** The gap, drawn in the mode's order. */
   space: React.JSX.Element;
 }): React.JSX.Element | null {
   if (arrange.mode === "custom") return null;
@@ -1069,7 +1076,7 @@ function UnusedLine({
 /** The space properties, in the order the rows draw them. */
 const SPACE_ORDER = ["gap", "rowGap", "columnGap"] as const;
 
-/** The properties Space between draws, out of the section's own fields. */
+/** The properties the gap draws, out of the section's own fields. */
 export const SPACE_PROPERTIES: ReadonlySet<string> = new Set(SPACE_ORDER);
 
 /** Whether styles set any space at the edited address. */
@@ -1177,7 +1184,7 @@ function sharedColumnOnSpace(
 }
 
 /**
- * The editor and target Space between writes through: in a Stack in block
+ * The editor and target the gap writes through: in a Stack in block
  * flow, ones that also write its flex column; elsewhere the panel's own.
  */
 function spaceWriters(
@@ -1200,11 +1207,11 @@ function spaceWriters(
 }
 
 /**
- * Space between: the section's own gap field, so a variable or a token works
+ * Gap: the section's own gap field, so a variable or a token works
  * as on any spacing field, named in plain words. A Grid can set rows and
  * columns apart, which writes `row-gap` and `column-gap`.
  */
-function SpaceBetween({
+function GapFields({
   surroundings,
   reading,
   properties,

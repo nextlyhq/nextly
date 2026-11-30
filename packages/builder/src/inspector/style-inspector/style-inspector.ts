@@ -59,6 +59,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { GAP_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -837,11 +838,11 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   flexGrow: "Grow",
   flexShrink: "Shrink",
   flexBasis: "Starting size",
-  // The room between a container's blocks, as an author asks for it; rows
-  // and columns apart where a Grid sets them separately.
-  gap: "Space between",
-  rowGap: "Between rows",
-  columnGap: "Between columns",
+  // The room between a container's blocks, from the glossary; rows and
+  // columns apart where a Grid sets them separately.
+  gap: GAP_WORDS.gap,
+  rowGap: GAP_WORDS.rowGap,
+  columnGap: GAP_WORDS.columnGap,
   // What it is in an author's words: an entrance animation.
   appear: "Animation when it appears",
 };
@@ -852,6 +853,10 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
  */
 const SUMMARIES: Readonly<Record<string, string>> = {
   opacity: "How solid the element is, from 0 (clear) to 100 percent.",
+  // What a gap is, in the panel's words, set apart or not.
+  gap: GAP_WORDS.hint,
+  rowGap: GAP_WORDS.hint,
+  columnGap: GAP_WORDS.hint,
 };
 
 /**

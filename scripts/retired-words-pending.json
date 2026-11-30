@@ -123,7 +123,6 @@
     "Keep the look on this block only"
   ],
   "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
-    "Space between",
     "How solid the element is, from 0 (clear) to 100 percent."
   ],
   "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts": [
