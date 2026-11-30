@@ -183,6 +183,34 @@ export async function collectionsHoldingItem(
 /** Records removed per transaction, so one emptying never holds a long lock. */
 const REMOVE_BATCH = 100;
 
+/** The most record ids one statement names. */
+const IDS_PER_STATEMENT = 200;
+
+/** Whether `until` has come; never where none is set. */
+function pastDeadline(until: Date | undefined): boolean {
+  return until !== undefined && Date.now() >= until.getTime();
+}
+
+/**
+ * Many named records, taken a bounded number at a time, so no one statement
+ * names more ids than a driver binds.
+ */
+async function removeNamedInChunks(
+  db: Pick<DrizzleAdapter, "select" | "transaction">,
+  selection: TrashSelection & { ids: readonly string[] },
+  options: { until?: Date }
+): Promise<TrashListItem[]> {
+  const removed: TrashListItem[] = [];
+  for (let at = 0; at < selection.ids.length; at += IDS_PER_STATEMENT) {
+    const ids = selection.ids.slice(at, at + IDS_PER_STATEMENT);
+    removed.push(
+      ...(await removeFromTrash(db, { ...selection, ids }, options))
+    );
+    if (pastDeadline(options.until)) break;
+  }
+  return removed;
+}
+
 /**
  * Remove the records `selection` takes for good, in batches. Returns the
  * records removed.
@@ -199,6 +227,10 @@ export async function removeFromTrash(
   } = {}
 ): Promise<TrashListItem[]> {
   if (selectsNothing(selection)) return [];
+  const ids = selection.ids;
+  if (ids !== undefined && ids.length > IDS_PER_STATEMENT) {
+    return removeNamedInChunks(db, { ...selection, ids }, options);
+  }
   const removed: TrashListItem[] = [];
   const where = whereOf(selection);
   for (;;) {
@@ -220,10 +252,7 @@ export async function removeFromTrash(
         removed.push(item);
       }
     });
-    if (batch.length < REMOVE_BATCH) break;
-    if (options.until !== undefined && Date.now() >= options.until.getTime()) {
-      break;
-    }
+    if (batch.length < REMOVE_BATCH || pastDeadline(options.until)) break;
   }
   return removed;
 }

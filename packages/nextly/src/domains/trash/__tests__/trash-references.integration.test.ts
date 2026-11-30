@@ -48,6 +48,8 @@ import { DASHBOARD_PINS_TABLE } from "../../../schemas/dashboard-pins/table-name
 import { TRASH_TABLE, type TrashedEntry } from "../../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
+import { container } from "../../../di/container";
+import type { CacheRevalidator } from "../../../revalidation/types";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import { runWebhookDrain } from "../../webhooks/drain-runner";
 import type { WebhookEndpointRegistry } from "../../webhooks/endpoint-registry";
@@ -105,6 +107,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           text({ name: "note" }),
           text({ name: "token", admin: { hidden: true } }),
           relationship({ name: "badge", relationTo: TAGS }),
+          // Unique across every entry's use of the group.
+          text({ name: "code", unique: true }),
         ],
       }),
       defineFieldGroup({
@@ -996,6 +1000,58 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       unknown
     >;
     expect(document.page ?? null).toBeNull();
+  });
+
+  it("asks again for a unique field-group value taken since, and puts a new one in the group", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Coded group",
+      slug: "coded-group",
+      meta: { note: "n", code: "m-1" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    await make(t, PAGES, {
+      title: "Took the code",
+      slug: "took-code",
+      meta: { code: "m-1" },
+    });
+
+    // The group's text is kept per language on this site.
+    expect(await restoreOf(t, { id })).toEqual({
+      restored: false,
+      conflicts: [{ field: "meta.code", locale: "en" }],
+    });
+    expect(
+      await restoreOf(t, { id, values: { "meta.code": "m-2" } })
+    ).toMatchObject({ restored: true });
+    expect((await read(t, PAGES, id)).meta).toMatchObject({
+      note: "n",
+      code: "m-2",
+    });
+  });
+
+  it("invalidates the cached reads of the other entries a restore writes back into", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, { title: "Cited", slug: "cited" });
+    const direct = await make(t, NOTES, { title: "Direct", page: id });
+    const grouped = await make(t, NOTES, {
+      title: "Grouped",
+      links: { relatedPage: id },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+    const flush = vi.spyOn(revalidator, "flush");
+
+    try {
+      await restoreOf(t, { id });
+      const tags = flush.mock.calls.flatMap(call =>
+        (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+      );
+      expect(tags).toContain(`nextly:${NOTES}:id:${direct}`);
+      expect(tags).toContain(`nextly:${NOTES}:id:${grouped}`);
+    } finally {
+      flush.mockRestore();
+    }
   });
 
   it("never shows a title or a taken value behind a field read rule", async () => {

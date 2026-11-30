@@ -197,12 +197,14 @@ function uniqueFieldNames(
  */
 function withNewValues(
   row: Record<string, unknown>,
-  taken: readonly TrashConflict[],
+  taken: readonly PlacedConflict[],
   values: Readonly<Record<string, unknown>>,
   locale: string | undefined
 ): Record<string, unknown> {
   const out = { ...row };
   for (const conflict of taken) {
+    // A field-group row's own, put in on that row.
+    if (conflict.place !== undefined) continue;
     if (conflict.locale !== locale) continue;
     if (Object.prototype.hasOwnProperty.call(values, conflict.field)) {
       out[conflict.field] = values[conflict.field];
@@ -249,14 +251,44 @@ interface UniquePlace {
   row: KeptRow;
   /** Set for a row of the language table. */
   locale?: string;
+  /**
+   * Set for a field-group row: its group's fields, the field it was written
+   * under (what a conflict names it by, as `<field>.<name>`) and its id.
+   */
+  group?: {
+    fields: readonly RestoreField[];
+    path: string;
+    /** The columns, and their values, that pick this row out of its table. */
+    key: Record<string, string>;
+  };
 }
 
-/** The entry's own row and its rows in each language, where kept. */
+/** A field group's table and fields, as the registry holds them now. */
+interface RestoreFieldGroup {
+  tableName: string;
+  fields: readonly RestoreField[];
+}
+
+/**
+ * A conflict as the restore keeps it: for a field-group row, also which row
+ * and column it is, so a new value is put in there. Never answered as is
+ * (`conflictsAnswered`).
+ */
+type PlacedConflict = TrashConflict & {
+  place?: { table: string; key: Record<string, string>; name: string };
+};
+
+/**
+ * The entry's own row, its rows in each language, and its field-group rows,
+ * where kept.
+ */
 function placesOf(
   record: TrashRecord,
-  collection: RestoreCollection
+  collection: RestoreCollection,
+  groups: readonly RestoreFieldGroup[]
 ): UniquePlace[] {
   const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
+  const groupOf = new Map(groups.map(group => [group.tableName, group]));
   return [
     ...keptRowsOf(record.stored, collection.tableName)
       .slice(0, 1)
@@ -266,7 +298,67 @@ function placesOf(
       row,
       locale: String(keptColumn(row, "_locale")),
     })),
+    ...groupPlaces(record, groupOf),
   ];
+}
+
+/** A kept column as text: a string or a number as itself, else nothing. */
+function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  return typeof value === "number" ? `${value}` : "";
+}
+
+/**
+ * The entry's field-group rows, each with its group's fields, and their rows
+ * per language, where a translated field inside a group keeps its value.
+ */
+function groupPlaces(
+  record: TrashRecord,
+  groupOf: ReadonlyMap<string, RestoreFieldGroup>
+): UniquePlace[] {
+  const pathOf = new Map<string, string>();
+  for (const kept of record.stored.tables) {
+    if (!groupOf.has(kept.table)) continue;
+    for (const row of kept.rows) {
+      pathOf.set(
+        String(keptColumn(row, "id")),
+        textOf(keptColumn(row, "_parent_field"))
+      );
+    }
+  }
+  return record.stored.tables.flatMap((kept): UniquePlace[] => {
+    const own = groupOf.get(kept.table);
+    if (own !== undefined) {
+      return kept.rows.map(row => ({
+        table: kept.table,
+        row,
+        group: {
+          fields: own.fields,
+          path: textOf(keptColumn(row, "_parent_field")),
+          key: { id: String(keptColumn(row, "id")) },
+        },
+      }));
+    }
+    const suffix = STORAGE_FORMAT.companionSuffix;
+    const group = kept.table.endsWith(suffix)
+      ? groupOf.get(kept.table.slice(0, -suffix.length))
+      : undefined;
+    if (group === undefined) return [];
+    return kept.rows.map(row => {
+      const parent = String(keptColumn(row, COMPANION_PARENT_COLUMN));
+      const locale = String(keptColumn(row, "_locale"));
+      return {
+        table: kept.table,
+        row,
+        locale,
+        group: {
+          fields: group.fields,
+          path: pathOf.get(parent) ?? "",
+          key: { [COMPANION_PARENT_COLUMN]: parent, _locale: locale },
+        },
+      };
+    });
+  });
 }
 
 /**
@@ -280,8 +372,35 @@ async function conflictAt(
   name: string,
   value: unknown,
   itemId: string
-): Promise<TrashConflict | undefined> {
+): Promise<PlacedConflict | undefined> {
   if (value === undefined || value === null) return undefined;
+  if (place.group !== undefined) {
+    // Another row of the group's table: the column is unique across every
+    // entry's use of the group. Named by its path, without its value: a
+    // field inside a group can carry a read rule of its own.
+    // On its row per language, in the same language on another row.
+    const notThisRow: NonNullable<WhereClause["and"]> =
+      place.locale === undefined
+        ? [{ column: "id", op: "!=", value: place.group.key.id }]
+        : [
+            { column: "_locale", op: "=", value: place.locale },
+            {
+              column: COMPANION_PARENT_COLUMN,
+              op: "!=",
+              value: place.group.key[COMPANION_PARENT_COLUMN],
+            },
+          ];
+    const taken = await valueTaken(tx, place.table, [
+      { column: name, op: "=", value: asParam(value) },
+      ...notThisRow,
+    ]);
+    if (!taken) return undefined;
+    return {
+      field: `${place.group.path}.${name}`,
+      ...(place.locale === undefined ? {} : { locale: place.locale }),
+      place: { table: place.table, key: place.group.key, name },
+    };
+  }
   const where: NonNullable<WhereClause["and"]> =
     place.locale === undefined
       ? [
@@ -308,25 +427,46 @@ async function conflictsOf(
   tx: TransactionContext,
   record: TrashRecord,
   collection: RestoreCollection,
+  groups: readonly RestoreFieldGroup[],
   values: Readonly<Record<string, unknown>>
-): Promise<TrashConflict[]> {
-  const conflicts: TrashConflict[] = [];
-  const places = placesOf(record, collection);
-  for (const place of places) {
-    for (const name of uniqueFieldNames(
-      collection.fields,
-      place.locale === undefined
-    )) {
-      const asked = Object.prototype.hasOwnProperty.call(values, name);
-      // Asked only of the rows that hold the column: a translated field lives
-      // in the language rows, not the entry's own.
-      if (!(name in place.row)) continue;
-      const value = asked ? values[name] : keptColumn(place.row, name);
+): Promise<PlacedConflict[]> {
+  const conflicts: PlacedConflict[] = [];
+  for (const place of placesOf(record, collection, groups)) {
+    for (const { name, value } of uniqueValuesAt(place, collection, values)) {
       const conflict = await conflictAt(tx, place, name, value, record.itemId);
       if (conflict !== undefined) conflicts.push(conflict);
     }
   }
   return conflicts;
+}
+
+/**
+ * The unique fields `place` holds, each with the value it would put back:
+ * the new one asked for (a field-group field by its path), or its own.
+ * Only the rows that hold the column: a translated field lives in the
+ * language rows, not the entry's own.
+ */
+function uniqueValuesAt(
+  place: UniquePlace,
+  collection: RestoreCollection,
+  values: Readonly<Record<string, unknown>>
+): { name: string; value: unknown }[] {
+  const names =
+    place.group === undefined
+      ? uniqueFieldNames(collection.fields, place.locale === undefined)
+      : uniqueFieldNames(place.group.fields, false);
+  return names
+    .filter(name => name in place.row)
+    .map(name => {
+      const key =
+        place.group === undefined ? name : `${place.group.path}.${name}`;
+      return {
+        name,
+        value: Object.prototype.hasOwnProperty.call(values, key)
+          ? values[key]
+          : keptColumn(place.row, name),
+      };
+    });
 }
 
 /**
@@ -338,11 +478,24 @@ function rowToPutBack(
   kept: KeptRow,
   collection: RestoreCollection & { slug: string },
   asked: {
-    conflicts: readonly TrashConflict[];
+    conflicts: readonly PlacedConflict[];
     values: Readonly<Record<string, unknown>>;
   }
 ): Record<string, unknown> {
   const row = rowGivenBack(kept);
+  for (const conflict of asked.conflicts) {
+    const place = conflict.place;
+    if (
+      place !== undefined &&
+      place.table === table &&
+      Object.entries(place.key).every(
+        ([column, value]) => String(row[column]) === value
+      ) &&
+      Object.prototype.hasOwnProperty.call(asked.values, conflict.field)
+    ) {
+      row[place.name] = asked.values[conflict.field];
+    }
+  }
   const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
   if (table === collection.tableName) {
     asDraft(row, "status", collection.lifecycle);
@@ -414,7 +567,7 @@ async function putBackEntryRows(
   record: TrashRecord,
   collection: RestoreCollection,
   asked: {
-    taken: readonly TrashConflict[];
+    taken: readonly PlacedConflict[];
     values: Readonly<Record<string, unknown>>;
     columns: RelationColumns;
     gone: ReadonlySet<string>;
@@ -697,10 +850,23 @@ function documentAsRestored(
   // The new values that replaced taken ones, as the rows hold them now.
   for (const conflict of restored.taken) {
     if (
-      Object.prototype.hasOwnProperty.call(restored.values, conflict.field) &&
-      conflict.field in document
+      !Object.prototype.hasOwnProperty.call(restored.values, conflict.field)
     ) {
-      document[conflict.field] = restored.values[conflict.field];
+      continue;
+    }
+    const value = restored.values[conflict.field];
+    const place = (conflict as PlacedConflict).place;
+    if (place === undefined) {
+      if (conflict.field in document) document[conflict.field] = value;
+      continue;
+    }
+    // A field-group field, in the group the document shows under its path.
+    const group = document[conflict.field.slice(0, -place.name.length - 1)];
+    if (typeof group === "object" && group !== null && !Array.isArray(group)) {
+      document[conflict.field.slice(0, -place.name.length - 1)] = {
+        ...(group as Record<string, unknown>),
+        [place.name]: value,
+      };
     }
   }
   return document;
@@ -740,7 +906,8 @@ function conflictsAnswered(
   conflicts: readonly TrashConflict[],
   fields: readonly RestoreField[]
 ): TrashConflict[] {
-  return conflicts.map(conflict => {
+  return conflicts.map(placed => {
+    const { place: _where, ...conflict } = placed as PlacedConflict;
     if (!fieldHasReadRule(collection, conflict.field, fields)) return conflict;
     const { value: _hidden, ...rest } = conflict;
     return rest;
@@ -788,7 +955,8 @@ export async function restoreTrashedEntry(
     });
   }
   refusePublishedWithPendingEdits(first, collection, input.trashId);
-  const columns = relationColumnsOf(collection, await deps.fieldGroups());
+  const groups = await deps.fieldGroups();
+  const columns = relationColumnsOf(collection, groups);
   const targetTables = await targetTablesOf(
     deps,
     first,
@@ -819,7 +987,7 @@ export async function restoreTrashedEntry(
     }
     // Asked with the new values put in: a value still taken, the entry's
     // own or a new one, is asked for again, and nothing is written.
-    const conflicts = await conflictsOf(tx, record, collection, values);
+    const conflicts = await conflictsOf(tx, record, collection, groups, values);
     if (conflicts.length > 0) {
       return {
         restored: false,
@@ -831,7 +999,7 @@ export async function restoreTrashedEntry(
       };
     }
     // Where the entry's own values are taken: where the new ones go.
-    const taken = await conflictsOf(tx, record, collection, {});
+    const taken = await conflictsOf(tx, record, collection, groups, {});
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
     const { cleared, clearedOwn } = await putBackEntryRows(

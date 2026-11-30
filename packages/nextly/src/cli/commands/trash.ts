@@ -301,14 +301,20 @@ async function dryRunRestore(
   const found = (await everyTrashed(nextly, collection)).filter(
     item => item.itemId === id
   );
+  // Ambiguous only across collections, as the real restore judges it: an
+  // id deleted more than once in one collection restores its latest record,
+  // the first listed.
+  const ambiguous = new Set(found.map(item => item.scopeSlug)).size > 1;
   reportDryRun(logger, {
-    changes: found
-      .slice(0, 1)
-      .map(item => ({ action: "restore", target: itemTarget(item) })),
+    changes: ambiguous
+      ? []
+      : found
+          .slice(0, 1)
+          .map(item => ({ action: "restore", target: itemTarget(item) })),
     refusals:
       found.length === 0
         ? [`${printable(id)} is not in the trash.`]
-        : found.length > 1
+        : ambiguous
           ? [
               `Two collections have a deleted entry with the id ${printable(id)}: name one with --collection.`,
             ]

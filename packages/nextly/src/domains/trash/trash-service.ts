@@ -29,11 +29,17 @@ import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
 import {
   buildEntryRevalidationIntent,
+  buildSingleRevalidationIntent,
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
+import type { RevalidationIntent } from "../../revalidation/types";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
-import { TRASH_TABLE, type IncomingSourceKind } from "../../schemas/trash";
+import {
+  TRASH_TABLE,
+  type IncomingSourceKind,
+  type KeptIncoming,
+} from "../../schemas/trash";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
@@ -288,6 +294,164 @@ async function slugsOfRestored(
   };
 }
 
+/** An entity a restore may have written a reference back into. */
+interface TouchedSource {
+  kind: "collection" | "single";
+  slug: string;
+  ids: string[];
+}
+
+/** How many field-group levels a row is walked up to find its entry. */
+const MAX_GROUP_DEPTH = 8;
+
+/**
+ * The entry a field-group row of `table` belongs to: its parent row, walked
+ * up through any enclosing group to the collection's or Single's own table.
+ */
+async function entriesHoldingGroupRows(
+  table: string,
+  ids: readonly string[],
+  owners: ReadonlyMap<string, { kind: "collection" | "single"; slug: string }>
+): Promise<TouchedSource[]> {
+  const found: TouchedSource[] = [];
+  let level = [{ table, ids: [...ids] }];
+  for (let depth = 0; depth < MAX_GROUP_DEPTH && level.length > 0; depth += 1) {
+    const next: { table: string; ids: string[] }[] = [];
+    for (const parent of await parentsOf(level)) {
+      const owner = owners.get(parent.table);
+      if (owner !== undefined) found.push({ ...owner, ids: [parent.id] });
+      else if (parent.table !== "")
+        next.push({ table: parent.table, ids: [parent.id] });
+    }
+    level = next;
+  }
+  return found;
+}
+
+/** The parent row of each field-group row named, by its table and id. */
+async function parentsOf(
+  rows: readonly { table: string; ids: string[] }[]
+): Promise<{ table: string; id: string }[]> {
+  const parents: { table: string; id: string }[] = [];
+  for (const { table, ids } of rows) {
+    if (ids.length === 0) continue;
+    const found = await adapter().select<{
+      _parent_table?: unknown;
+      _parent_id?: unknown;
+    }>(table, {
+      columns: ["_parent_table", "_parent_id"],
+      where: { and: [{ column: "id", op: "IN", value: ids }] },
+    });
+    for (const row of found) {
+      parents.push({
+        table: typeof row._parent_table === "string" ? row._parent_table : "",
+        id: typeof row._parent_id === "string" ? row._parent_id : "",
+      });
+    }
+  }
+  return parents;
+}
+
+/**
+ * The other entries whose relation to the restored entry a restore may have
+ * written back, from what its trash record kept: each collection entry and
+ * Single that held it, and for a field group's row, the entry that holds the
+ * row. A reference kept before its source was recorded is passed over.
+ */
+async function touchedSources(
+  incoming: readonly KeptIncoming[]
+): Promise<TouchedSource[]> {
+  const touched: TouchedSource[] = [];
+  let owners:
+    | Map<string, { kind: "collection" | "single"; slug: string }>
+    | undefined;
+  for (const kept of incoming) {
+    const source = kept.source;
+    if (source === undefined) continue;
+    const ids =
+      kept.kind === "links"
+        ? [...kept.sourceIds]
+        : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
+    if (source.kind !== "fieldGroup") {
+      touched.push({ kind: source.kind, slug: source.slug, ids });
+      continue;
+    }
+    owners ??= await entityTables();
+    touched.push(...(await entriesHoldingGroupRows(kept.table, ids, owners)));
+  }
+  return touched;
+}
+
+/** Every collection's and Single's own table, with what it belongs to. */
+async function entityTables(): Promise<
+  Map<string, { kind: "collection" | "single"; slug: string }>
+> {
+  const owners = new Map<
+    string,
+    { kind: "collection" | "single"; slug: string }
+  >();
+  for (const record of await getService(
+    "collectionRegistryService"
+  ).getAllCollections()) {
+    owners.set(collectionTableName(record, record.slug), {
+      kind: "collection",
+      slug: record.slug,
+    });
+  }
+  for (const record of await getService(
+    "singleRegistryService"
+  ).getAllSingles()) {
+    if (typeof record.tableName === "string") {
+      owners.set(record.tableName, { kind: "single", slug: record.slug });
+    }
+  }
+  return owners;
+}
+
+/**
+ * The cached reads of the other entries a restore wrote a reference back
+ * into, invalidated as their own write would invalidate them: a page that
+ * cached one with the relation empty shows it again. Best-effort: a failure
+ * never undoes the restore.
+ */
+async function invalidateTouchedSources(
+  incoming: readonly KeptIncoming[]
+): Promise<void> {
+  try {
+    const intents: RevalidationIntent[] = [];
+    for (const source of await touchedSources(incoming)) {
+      if (source.kind === "single") {
+        const record = await getService(
+          "singleRegistryService"
+        ).getSingleBySlug(source.slug);
+        const intent = buildSingleRevalidationIntent(
+          source.slug,
+          readRevalidateConfig(record ?? {})
+        );
+        if (intent !== undefined) intents.push(intent);
+        continue;
+      }
+      const record = await getService(
+        "collectionRegistryService"
+      ).getCollectionBySlug(source.slug);
+      for (const id of new Set(source.ids)) {
+        const intent = buildEntryRevalidationIntent(
+          source.slug,
+          readRevalidateConfig(record ?? {}),
+          { id }
+        );
+        if (intent !== undefined) intents.push(intent);
+      }
+    }
+    if (intents.length === 0) return;
+    await getService("collectionsHandler")
+      .getEntryService()
+      .flushRevalidationIntents(intents);
+  } catch {
+    // Best-effort, as the restored entry's own invalidation is.
+  }
+}
+
 /**
  * What a committed restore sets going, as any write does: the cached reads
  * of the collection and of the entry, by its id and its slugs, are
@@ -458,6 +622,9 @@ export async function restoreFor(
     });
   }
   await refuseValuesNotWritable(caller, record, values);
+  // What it kept of other entries' references, read before the restore
+  // removes the record: whose cached reads to invalidate once it commits.
+  const kept = await readTrashRecord(adapter(), record.id);
   const result = await restoreTrashedEntry(
     { adapter: adapter(), collectionOf, fieldGroups, entityFieldsOf },
     {
@@ -470,6 +637,7 @@ export async function restoreFor(
   if (result.restored) {
     await afterRestore(result.collection, result.id);
     await announceRestored(result.collection, result.id, caller.user);
+    await invalidateTouchedSources(kept?.stored.incoming ?? []);
   }
   return result;
 }
@@ -488,7 +656,19 @@ async function refuseValuesNotWritable(
   values: Readonly<Record<string, unknown>> | undefined
 ): Promise<void> {
   if (caller.overrideAccess === true || values === undefined) return;
-  const probe: Record<string, unknown> = structuredClone({ ...values });
+  // A field-group field is given by its path (`meta.code`) and judged where
+  // it lives, inside its group, by the group field's own rules.
+  const probe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const [head, ...rest] = key.split(".");
+    if (rest.length === 0) {
+      probe[key] = structuredClone(value);
+      continue;
+    }
+    const group = (probe[head] ?? {}) as Record<string, unknown>;
+    group[rest.join(".")] = structuredClone(value);
+    probe[head] = group;
+  }
   await applyFieldWriteAccess({
     kind: "collection",
     slug: record.scopeSlug,
@@ -499,7 +679,17 @@ async function refuseValuesNotWritable(
     overrideAccess: false,
     id: record.itemId,
   });
-  const refused = Object.keys(values).filter(field => !(field in probe));
+  const kept = (key: string): boolean => {
+    const [head, ...rest] = key.split(".");
+    if (rest.length === 0) return head in probe;
+    const group = probe[head];
+    return (
+      typeof group === "object" &&
+      group !== null &&
+      rest.join(".") in (group as Record<string, unknown>)
+    );
+  };
+  const refused = Object.keys(values).filter(field => !kept(field));
   if (refused.length === 0) return;
   throw NextlyError.validation({
     errors: refused.map(field => ({
