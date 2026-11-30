@@ -1061,6 +1061,16 @@ export interface PageContext {
    */
   listNoteActions?: boolean;
   /**
+   * The editor's canvas, where a block is selected by a click on it. Unlike
+   * {@link diagnostics}, absent in a preview of a working draft, which must
+   * behave as the published page does. A disabled Button is drawn
+   * `aria-disabled` here rather than `disabled`, since a disabled control
+   * receives no clicks and could not be selected.
+   *
+   * @experimental
+   */
+  canvas?: boolean;
+  /**
    * The page of the page's paginated list this render draws, and where each
    * of its pages is served. Given by a route that serves a list's pages at
    * their own addresses; absent, every list shows its first page and draws

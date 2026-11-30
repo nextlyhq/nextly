@@ -48,7 +48,11 @@ import {
   StyleInspectorPanel,
   type StyleInspectorPanelProps,
 } from "./style-inspector/style-inspector-panel";
-import { StyleTargetBar, useStyleTarget } from "./style-inspector/style-target";
+import {
+  type StyleTarget,
+  StyleTargetBar,
+  useStyleTarget,
+} from "./style-inspector/style-target";
 
 /** No sizes read: the block isn't drawn, or not yet. */
 const NO_LENGTHS: RenderedLengthsValue = {};
@@ -86,7 +90,7 @@ function barPlace(
 function stateControlFor(
   state: StyleState,
   styleState: StyleStateBinding | undefined,
-  holder: { styles?: NodeStyles } | null,
+  holder: { styles?: NodeStyles; type?: string } | null,
   breakpoints: BreakpointSet | undefined
 ): React.JSX.Element | undefined {
   if (styleState?.onChange === undefined) return undefined;
@@ -98,6 +102,24 @@ function stateControlFor(
       breakpoints={breakpoints}
     />
   );
+}
+
+/**
+ * What the State menu reads: the block (its type decides whether Disabled is
+ * offered), or the shared style the bar edits instead. A look is worn only
+ * by blocks of its own type, so a look keeps the selected block's type and
+ * a Button's style offers Disabled here as in Design; any other shared style
+ * may be worn by any block, so it carries no type and offers four states.
+ */
+function stateHolderOf(
+  target: StyleTarget,
+  block: { styles?: NodeStyles; type: string } | null
+): { styles?: NodeStyles; type?: string } | null {
+  if (target.kind !== "shared") return block;
+  const { styles, look } = target.style;
+  return look === true && block !== null
+    ? { styles, type: block.type }
+    : { styles };
 }
 
 /**
@@ -165,7 +187,7 @@ export function StyleTab({
   const stateControl = stateControlFor(
     state,
     styleState,
-    target.kind === "shared" ? target.style : styleNode,
+    stateHolderOf(target, styleNode),
     breakpoints
   );
   return (
