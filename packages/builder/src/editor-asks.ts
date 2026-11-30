@@ -23,6 +23,13 @@ export interface AskedSetting {
    * into it. Absent, the setting's own field is reached, as ever.
    */
   readonly item?: string;
+  /**
+   * `false` to show the setting (its item opened) and leave focus where it
+   * is, as a click on a Menu's link on the canvas asks: the author is still
+   * there, and a double-click may be editing the link in place. Absent, the
+   * cursor goes into the setting's field, as ever.
+   */
+  readonly focus?: false;
 }
 
 /** One ask to be taken to a block's setting. */
@@ -34,6 +41,8 @@ export interface SettingAsked {
   readonly setting: string;
   /** The item of the setting's list asked for, where one is. */
   readonly item?: string;
+  /** `false` where focus stays where it is (see {@link AskedSetting}). */
+  readonly focus?: false;
   readonly seq: number;
 }
 
@@ -76,6 +85,7 @@ export function useEditorAsks(
         tab: setting.tab,
         setting: setting.id,
         ...(setting.item === undefined ? {} : { item: setting.item }),
+        ...(setting.focus === false ? { focus: false as const } : {}),
         seq: (current?.seq ?? 0) + 1,
       }));
     },
