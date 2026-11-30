@@ -542,27 +542,42 @@ async function invalidateTouchedSources(
  * the restore.
  */
 async function afterRestore(collection: string, id: string): Promise<void> {
-  const record = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(collection);
   const entries = getService("collectionsHandler").getEntryService();
-  // None where the collection opted out of revalidation.
-  const intent = buildEntryRevalidationIntent(
-    collection,
-    readRevalidateConfig(record ?? {}),
-    {
-      id,
-      ...(await slugsOfRestored(
-        collectionTableName(record ?? {}, collection),
-        id
-      )),
-    }
-  );
-  if (intent !== undefined) await entries.flushRevalidationIntents([intent]);
-  await entries.offerPostCommitTxMaintenance({
-    committedWrite: true,
-    recordedEvent: true,
+  // Each step on its own: a failed invalidation never keeps the drain from
+  // being offered the created event.
+  await bestEffort(async () => {
+    const record = await getService(
+      "collectionRegistryService"
+    ).getCollectionBySlug(collection);
+    // None where the collection opted out of revalidation.
+    const intent = buildEntryRevalidationIntent(
+      collection,
+      readRevalidateConfig(record ?? {}),
+      {
+        id,
+        ...(await slugsOfRestored(
+          collectionTableName(record ?? {}, collection),
+          id
+        )),
+      }
+    );
+    if (intent !== undefined) await entries.flushRevalidationIntents([intent]);
   });
+  await bestEffort(() =>
+    entries.offerPostCommitTxMaintenance({
+      committedWrite: true,
+      recordedEvent: true,
+    })
+  );
+}
+
+/** `step`, run after a committed restore: its failure is not the restore's. */
+async function bestEffort(step: () => Promise<unknown>): Promise<void> {
+  try {
+    await step();
+  } catch {
+    // The restore has committed; what follows it is best-effort.
+  }
 }
 
 /** Every field group's table and fields, as the registry holds them now. */
@@ -730,7 +745,7 @@ export async function restoreFor(
     // The restore has committed: what follows is best-effort, and a failure
     // of it never turns a committed restore into an error its caller could
     // not retry.
-    await afterRestore(result.collection, result.id).catch(() => undefined);
+    await afterRestore(result.collection, result.id);
     await announceRestored(result.collection, result.id, caller.user);
     await invalidateTouchedSources(kept?.stored.incoming ?? []);
   }

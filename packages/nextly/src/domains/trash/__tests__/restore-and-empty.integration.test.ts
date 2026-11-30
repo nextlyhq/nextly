@@ -323,9 +323,37 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(after).toEqual(before);
   });
 
-  it("answers a committed restore as restored, though work after its commit fails", async () => {
+  it("answers a committed restore as restored, and offers the drain, though invalidating its cache fails", async () => {
     const t = await boot(dialect);
     const id = await post(t, "after-commit");
+    await t.nextly.delete({ collection: POSTS, id });
+    const entries = (
+      t.getService("collectionsHandler" as never) as {
+        getEntryService(): {
+          flushRevalidationIntents(...args: unknown[]): Promise<unknown>;
+          offerPostCommitTxMaintenance(...args: unknown[]): Promise<unknown>;
+        };
+      }
+    ).getEntryService();
+    const flush = vi
+      .spyOn(entries, "flushRevalidationIntents")
+      .mockRejectedValue(new Error("the cache is away"));
+    const offer = vi.spyOn(entries, "offerPostCommitTxMaintenance");
+
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true, id });
+      expect(flush).toHaveBeenCalled();
+      expect(offer).toHaveBeenCalled();
+    } finally {
+      flush.mockRestore();
+      offer.mockRestore();
+    }
+    expect(await stored(t, id)).toMatchObject({ slug: "after-commit" });
+  });
+
+  it("answers a committed restore as restored, though offering the drain fails", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "offer-fails");
     await t.nextly.delete({ collection: POSTS, id });
     const entries = (
       t.getService("collectionsHandler" as never) as {
@@ -343,7 +371,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     } finally {
       offer.mockRestore();
     }
-    expect(await stored(t, id)).toMatchObject({ slug: "after-commit" });
   });
 
   it("invalidates the pages cached under the restored entry's slug", async () => {
