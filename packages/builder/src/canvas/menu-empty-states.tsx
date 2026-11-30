@@ -36,10 +36,10 @@ export const MENU_EMPTY_WORDS = {
   addLink: "Add link",
 } as const;
 
-/** One empty Menu on the canvas, where it is drawn. */
+/** One empty Menu on the canvas, where it is drawn; `null` until laid out. */
 interface EmptyMenu {
   readonly nodeId: string;
-  readonly rect: Rect;
+  readonly rect: Rect | null;
 }
 
 /** Every empty Menu the canvas draws, measured in the layer's space. */
@@ -52,9 +52,17 @@ function emptyMenusIn(layer: HTMLElement): EmptyMenu[] {
     ),
   ].flatMap(box => {
     const nodeId = box.getAttribute(NODE_ID_ATTRIBUTE) ?? "";
-    const shown = nodeId === "" ? null : shownRectOf(layer, nodeId);
-    return shown === null ? [] : [{ nodeId, rect: shown.rect }];
+    if (nodeId === "") return [];
+    return [{ nodeId, rect: shownRectOf(layer, nodeId)?.rect ?? null }];
   });
+}
+
+/** Two rectangles at the same place and size, or both not laid out. */
+function sameRect(a: Rect | null, b: Rect | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  );
 }
 
 /** Two lists of empty Menus at the same places. */
@@ -66,10 +74,7 @@ function sameMenus(a: readonly EmptyMenu[], b: readonly EmptyMenu[]): boolean {
       return (
         other !== undefined &&
         other.nodeId === menu.nodeId &&
-        other.rect.x === menu.rect.x &&
-        other.rect.y === menu.rect.y &&
-        other.rect.width === menu.rect.width &&
-        other.rect.height === menu.rect.height
+        sameRect(other.rect, menu.rect)
       );
     })
   );
@@ -122,12 +127,18 @@ export function MenuEmptyStates({
                 key={menu.nodeId}
                 className="nx-menu-empty__plate"
                 data-menu-empty={menu.nodeId}
-                style={{
-                  left: menu.rect.x,
-                  top: menu.rect.y,
-                  width: menu.rect.width,
-                  minHeight: menu.rect.height,
-                }}
+                // Off screen until measured, so nothing is reached that the
+                // author cannot see.
+                style={
+                  menu.rect === null
+                    ? { visibility: "hidden", left: 0, top: 0 }
+                    : {
+                        left: menu.rect.x,
+                        top: menu.rect.y,
+                        width: menu.rect.width,
+                        minHeight: menu.rect.height,
+                      }
+                }
                 // A press on the plate's own text selects the Menu, as a
                 // press on the block does; its button stays its own.
                 onClick={event => {
