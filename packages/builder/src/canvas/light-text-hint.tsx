@@ -79,9 +79,14 @@ const COLOR_ADDRESS = {
   path: [],
 } as const;
 
+/** No landed block. */
+const NONE: readonly string[] = [];
+
 /**
- * The text block that last landed where it can't be read and can be helped,
- * or `null`, and a way to set it.
+ * The text blocks that last landed where they can't be read and can be
+ * helped, in page order, and a way to set them. All of them, not the first
+ * only: one paste can bring text under two dark containers, and fixing the
+ * first lands nothing that would bring up the second.
  *
  * Set by an edit that lands one: a step added to undo, not a typing run
  * joined to the last step. A redo that brings dark text back onto a dark
@@ -92,12 +97,12 @@ const COLOR_ADDRESS = {
 function useLandedBlock(
   editor: EditorState,
   site: LightTextSite
-): readonly [string | null, (id: string | null) => void] {
+): readonly [readonly string[], (ids: readonly string[]) => void] {
   const seen = React.useRef({
     document: editor.document,
     depth: editor.undoDepth,
   });
-  const [landed, setLanded] = React.useState<string | null>(null);
+  const [landed, setLanded] = React.useState<readonly string[]>(NONE);
   React.useEffect(() => {
     const before = seen.current;
     seen.current = { document: editor.document, depth: editor.undoDepth };
@@ -105,14 +110,14 @@ function useLandedBlock(
     // Another document altogether (the editor switched to a header and
     // back): nothing landed, and a hint for the other page goes.
     if (!samePage(before.document, editor.document)) {
-      setLanded(null);
+      setLanded(NONE);
       return;
     }
     if (editor.undoDepth <= before.depth) return;
-    const helped = landedTextBlocks(before.document, editor.document).find(
+    const helped = landedTextBlocks(before.document, editor.document).filter(
       id => lightTextFix(editor.document, id, site) !== undefined
     );
-    if (helped !== undefined) setLanded(helped);
+    if (helped.length > 0) setLanded(helped);
   }, [editor.document, editor.undoDepth, site]);
   // Kept while what is selected is the block or a container holding it (a
   // pasted section is selected whole); gone once anything else is.
@@ -120,11 +125,11 @@ function useLandedBlock(
   const document = editor.document;
   React.useEffect(() => {
     if (
-      landed !== null &&
+      landed.length > 0 &&
       primary !== null &&
-      !contains(document, primary, landed)
+      !landed.some(id => contains(document, primary, id))
     ) {
-      setLanded(null);
+      setLanded(NONE);
     }
   }, [landed, primary, document]);
   return [landed, setLanded] as const;
@@ -287,11 +292,15 @@ export function LightTextHint({
   );
   const layer = React.useRef<HTMLDivElement | null>(null);
   const [landed, setLanded] = useLandedBlock(editor, site);
-  const fix: LightTextFix | undefined = React.useMemo(
-    () =>
-      landed === null ? undefined : lightTextFix(editor.document, landed, site),
-    [editor.document, landed, site]
-  );
+  // The first landed block that still needs help: once it is fixed, the
+  // next one is offered.
+  const fix: LightTextFix | undefined = React.useMemo(() => {
+    for (const id of landed) {
+      const found = lightTextFix(editor.document, id, site);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }, [editor.document, landed, site]);
   // Not offered where a lock refuses the edit, as no other control is.
   const offered =
     fix !== undefined && editor.lockRefusalFor([fix.op]) === undefined
@@ -338,7 +347,7 @@ export function LightTextHint({
           if (op === null || now.apply(op) === null) return;
           // The dark text is back, and so is the hint, on its block.
           now.select(offered.nodeId);
-          setLanded(offered.nodeId);
+          setLanded([offered.nodeId]);
         },
       },
     });

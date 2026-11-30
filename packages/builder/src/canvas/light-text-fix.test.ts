@@ -228,6 +228,68 @@ describe("the edit that makes a just-landed block readable", () => {
     expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
   });
 
+  it("offers nothing where other text in the container sits over a picture, whose reading isn't known", () => {
+    // Dark words over a pale picture inside the dark section: not measured,
+    // so the section-wide light text could make them unreadable unseen.
+    const pictured = node(
+      "pic",
+      "core/box",
+      {},
+      { background: { image: "/pale.jpg" } },
+      [node("c", "core/text", { text: "Over the picture" })]
+    );
+    const document = page([hero("#111827", [newText("t"), pictured])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
+  });
+
+  it("skips a variable whose dark value can't be measured, for a fixed light value", () => {
+    // Background's dark value is a color the check can't read: dark mode
+    // could draw it dark on the dark section, so the fixed white is used.
+    const unread: SiteTokenSet = {
+      tokens: [
+        { name: "color.text", kind: "color", values: { light: "#111827" } },
+        {
+          name: "color.background",
+          kind: "color",
+          values: { light: "#ffffff", dark: "oklch(0.15 0 0)" },
+        },
+      ],
+    } as SiteTokenSet;
+    const document = page([hero("#111827", [newText("t")])]);
+    expect(lightTextFix(document, "t", { tokens: unread })?.op).toMatchObject({
+      patch: { styles: { base: { base: { color: "#ffffff" } } } },
+    });
+  });
+
+  it("offers nothing where the container's colors change at another screen width", () => {
+    // Dark at the base width, light on narrow screens: light text written at
+    // the base would land on the light background there.
+    const narrowLight = {
+      id: "hero",
+      type: "core/section",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          base: { backgroundColor: "#111827" },
+          mobile: { backgroundColor: "#ffffff" },
+        },
+      },
+      slots: { children: [newText("t")] },
+    } as unknown as BlockNode;
+    expect(
+      lightTextFix(page([narrowLight]), "t", { tokens: SITE })
+    ).toBeUndefined();
+    // A text color of its own at another width would beat the write there.
+    const ownNarrow = {
+      ...newText("t"),
+      styles: { base: { mobile: { color: "#1f2937" } } },
+    } as unknown as BlockNode;
+    expect(
+      lightTextFix(page([hero("#111827", [ownNarrow])]), "t", { tokens: SITE })
+    ).toBeUndefined();
+  });
+
   it("offers nothing where the site's colors can't be read", () => {
     // With no variables, no candidate can be measured, so none is offered.
     const document = page([hero("#111827", [newText("t")])]);

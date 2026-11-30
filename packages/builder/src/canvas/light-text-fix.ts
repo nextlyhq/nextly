@@ -240,6 +240,11 @@ export function lightTextFix(
       ? undefined
       : indexOf(document).get(painterId)?.node;
   if (painterId === undefined || painter === undefined) return undefined;
+  // Judged and written at the base width only, so nothing is offered where
+  // the block or a container up to the painter sets colors at another width:
+  // the help could land on a light background there, or be beaten by a
+  // narrower text color.
+  if (colourVariesByWidth(document, nodeId, painterId)) return undefined;
   // Only colors lighter than the background, so the help is always light
   // text, as its words say; a background where only darker text would read
   // gets none.
@@ -287,12 +292,49 @@ function passesAfter(
   // Every other text inside the container inherits the color too: one that
   // read before (a light card on the dark band, say) must still read.
   const before = contrastPageOf(document, site);
-  return textInside(document, painter).every(
-    id =>
-      id === nodeId ||
-      contrastAt(before, id)?.finding !== undefined ||
-      contrastAt(page, id)?.finding === undefined
-  );
+  // Only text already failing a measured check is exempt: text whose
+  // reading isn't known (over a picture) must not have its color changed.
+  return textInside(document, painter).every(id => {
+    if (id === nodeId) return true;
+    const was = contrastAt(before, id)?.finding;
+    if (was !== undefined && was.part === undefined) return true;
+    return contrastAt(page, id)?.finding === undefined;
+  });
+}
+
+/** The style properties that decide a text block's colors. */
+const COLOUR_PROPERTIES = ["color", "backgroundColor", "background"] as const;
+
+/**
+ * Whether the block, or any container from it up to the painter, sets a
+ * color or a background at a width other than the base one.
+ */
+function colourVariesByWidth(
+  document: BlockDocument,
+  nodeId: string,
+  painter: string
+): boolean {
+  const index = indexOf(document);
+  for (
+    let id: string | null = nodeId;
+    id !== null;
+    id = index.get(id)?.parent ?? null
+  ) {
+    const widths = index.get(id)?.node.styles?.base ?? {};
+    const varies = Object.entries(widths).some(
+      ([width, values]) =>
+        width !== BASE_BREAKPOINT &&
+        COLOUR_PROPERTIES.some(
+          property =>
+            (values as Readonly<Record<string, unknown>> | undefined)?.[
+              property
+            ] !== undefined
+        )
+    );
+    if (varies) return true;
+    if (id === painter) return false;
+  }
+  return false;
 }
 
 /** The text blocks inside a container, by id. */
@@ -310,7 +352,10 @@ function textInside(document: BlockDocument, container: string): string[] {
 /** Pure black, the end a color's lightness is measured against. */
 const BLACK: StyleValue = "#000000";
 
-/** Whether a color is lighter than the background, in each mode. */
+/**
+ * Whether a color is lighter than the background, in each mode. A mode where
+ * either can't be measured fails: dark mode could draw it dark on dark.
+ */
 function lighterThan(
   color: StyleValue,
   ground: StyleValue | undefined,
@@ -322,6 +367,6 @@ function lighterThan(
       ground === undefined
         ? undefined
         : contrastOf(ground, BLACK, tokens, mode)?.ratio;
-    return text === undefined || under === undefined || text > under;
+    return text !== undefined && under !== undefined && text > under;
   });
 }

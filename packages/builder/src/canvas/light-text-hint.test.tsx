@@ -493,6 +493,31 @@ describe("the Use light text hint", () => {
     expect(hint()).not.toBeNull();
   });
 
+  it("offers each pasted text in turn, though they sit under different containers", () => {
+    // One paste: text in an inner dark section, and text straight in the
+    // dark section around it. Fixing the inner one lands nothing new, and
+    // the outer one is offered next.
+    const pasted = page(
+      section("hero", "#111827", [
+        section("light", "#1f2937", [text("m", "Inner")]),
+        text("t", "Outer"),
+      ])
+    );
+    const { view, editor } = landOn(page(), pasted, "hero");
+    const shown = () =>
+      document
+        .querySelector("[data-light-text-hint]")
+        ?.getAttribute("data-light-text-hint");
+    expect(shown()).toBe("m");
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const fixed = vi.mocked(editor.apply).mock.results[0]
+      ?.value as BlockDocument;
+    view.rerender(<Canvas editor={editorAt(fixed, 2, "hero")} />);
+    expect(shown()).toBe("t");
+  });
+
   it("clears a showing hint when the editor switches to another document", () => {
     const after = page(section("hero", "#111827", [text("t")]));
     const { view } = landOn(page(section("hero", "#111827", [])), after, "t");
