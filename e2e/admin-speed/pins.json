@@ -102,6 +102,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 590315,
           "requests": 25,
           "bytes": 1150234,
           "reloadRequests": 25,
@@ -120,6 +122,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 584414,
           "requests": 12,
           "bytes": 584414
         }
@@ -140,6 +144,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 590315,
           "requests": 25,
           "bytes": 1150234,
           "reloadRequests": 25,
@@ -250,6 +256,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 590315,
           "requests": 25,
           "bytes": 1150234,
           "reloadRequests": 25,
@@ -268,6 +276,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 584414,
           "requests": 12,
           "bytes": 584414
         }
@@ -288,6 +298,8 @@
         "occasional": [],
         "unanswered": [],
         "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 590315,
           "requests": 25,
           "bytes": 1150234,
           "reloadRequests": 25,
