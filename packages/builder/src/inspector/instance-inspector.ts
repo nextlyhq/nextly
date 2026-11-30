@@ -391,7 +391,10 @@ function heldRows(
  */
 export interface StyleChoice {
   /** The type's styles, its own look first ("" as its value). */
-  readonly options: readonly { readonly value: string; readonly label: string }[];
+  readonly options: readonly {
+    readonly value: string;
+    readonly label: string;
+  }[];
   /** The value in force: a style's id, or "" for the block's own look. */
   readonly shown: string;
   /** Why a stored style isn't worn, when it isn't. */
@@ -444,8 +447,7 @@ export function styleChoiceOf(
     label: tile.name,
   }));
   if (wearable) return { options, shown };
-  const ownName =
-    options.find(option => option.value === own)?.label ?? own;
+  const ownName = options.find(option => option.value === own)?.label ?? own;
   return { options, shown, gone: styleNoLongerOffered(ownName) };
 }
 

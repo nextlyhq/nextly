@@ -91,7 +91,10 @@ export interface BlockStyleIndex {
     value: unknown
   ): string[] | undefined;
   /** The block style a block of this type wears among its classes, or `null`. */
-  worn(classes: readonly string[] | undefined, blockType: string): string | null;
+  worn(
+    classes: readonly string[] | undefined,
+    blockType: string
+  ): string | null;
 }
 
 /**

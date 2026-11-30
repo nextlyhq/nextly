@@ -2737,20 +2737,17 @@ describe("a copy's block style on a write", () => {
     tokenIds: new Set<string>(),
     classes,
   }));
-  const chip = component(
-    [{ ...node("t"), classes: ["text-dark"] }],
-    {
-      exposed: [
-        {
-          id: "look",
-          label: "Style",
-          nodeId: "t",
-          propPath: "blockStyle",
-          type: "style",
-        },
-      ],
-    }
-  );
+  const chip = component([{ ...node("t"), classes: ["text-dark"] }], {
+    exposed: [
+      {
+        id: "look",
+        label: "Style",
+        nodeId: "t",
+        propPath: "blockStyle",
+        type: "style",
+      },
+    ],
+  });
   const styled = (value: unknown) =>
     placing("p", "chip", {
       props: { componentId: "chip", overrides: { look: value } },

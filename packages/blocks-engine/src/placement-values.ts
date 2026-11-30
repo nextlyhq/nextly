@@ -284,10 +284,7 @@ function styleRefusal(
     property.nodeId
   );
   if (target === undefined || typeof target.type !== "string") return undefined;
-  return styleValueRefusal(
-    styles.state(target.type, value),
-    labelOf(property)
-  );
+  return styleValueRefusal(styles.state(target.type, value), labelOf(property));
 }
 
 /**

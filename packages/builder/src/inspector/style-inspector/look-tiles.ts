@@ -28,11 +28,11 @@ import {
   type TokenRef,
 } from "@nextlyhq/blocks-engine";
 
+import { variationLabel } from "../../panels/add/inserter";
 import {
   classDeclarations,
   usableSiteClasses,
 } from "../../styles/class-library";
-import { variationLabel } from "../../panels/add/inserter";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 /** One tile: a look of the block's type, or the block's own (`id: null`). */

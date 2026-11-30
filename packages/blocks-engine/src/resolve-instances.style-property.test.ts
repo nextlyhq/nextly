@@ -150,10 +150,14 @@ describe("resolving a style property", () => {
 
   it("takes the block style off for the block's own look and keeps the shared style", () => {
     expect(
-      wornClasses(page([placement("p", { overrides: { look: OWN_BLOCK_STYLE } })]))
+      wornClasses(
+        page([placement("p", { overrides: { look: OWN_BLOCK_STYLE } })])
+      )
     ).toEqual([["rounded"]]);
     expect(
-      wornClasses(page([placement("p", { overrides: { look: { $unset: true } } })]))
+      wornClasses(
+        page([placement("p", { overrides: { look: { $unset: true } } })])
+      )
     ).toEqual([["rounded"]]);
   });
 
@@ -216,9 +220,9 @@ describe("resolving a style property", () => {
 
   it("says when a copy asked for a block style, with or without the site's styles", () => {
     const doc = page([placement("p", { variant: "active" })]);
-    expect(
-      resolveComponentInstances(doc, definitions()).readsBlockStyles
-    ).toBe(true);
+    expect(resolveComponentInstances(doc, definitions()).readsBlockStyles).toBe(
+      true
+    );
     expect(
       resolveComponentInstances(doc, definitions(), { namedClasses: LIBRARY })
         .readsBlockStyles
@@ -233,8 +237,10 @@ describe("a style property in the editor's views", () => {
       placement("p", { overrides: { look: "chip-outline" } })
     ).properties[0];
     expect(own).toMatchObject({ source: "instance", value: "chip-outline" });
-    const variant = instanceExposure(CHIP, placement("p", { variant: "active" }))
-      .properties[0];
+    const variant = instanceExposure(
+      CHIP,
+      placement("p", { variant: "active" })
+    ).properties[0];
     expect(variant).toMatchObject({ source: "variant", value: "chip-yellow" });
     const none = instanceExposure(CHIP, placement("p")).properties[0];
     expect(none).toMatchObject({ source: "definition", value: undefined });

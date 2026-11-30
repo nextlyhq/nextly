@@ -9,10 +9,7 @@ import type { NamedClass } from "./named-class";
  * block wears once a value is worn.
  */
 
-const style = (
-  id: string,
-  extra: Partial<NamedClass> = {}
-): NamedClass => ({
+const style = (id: string, extra: Partial<NamedClass> = {}): NamedClass => ({
   id,
   slug: id.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""),
   orderIndex: 0,

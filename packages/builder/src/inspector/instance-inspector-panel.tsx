@@ -791,7 +791,10 @@ function ExposedStyleField({
       </Select>
       {choice.gone === undefined ? null : (
         <p id={goneId} className="nx-inspector__style-gone" role="status">
-          <CircleAlert aria-hidden="true" className="nx-inspector__source-icon" />
+          <CircleAlert
+            aria-hidden="true"
+            className="nx-inspector__source-icon"
+          />
           <span>{choice.gone}</span>
         </p>
       )}

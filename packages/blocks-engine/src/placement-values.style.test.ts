@@ -102,9 +102,13 @@ const problems = (
   /** The site's styles, or `null` for a write judged without them. */
   library: readonly NamedClass[] | null = LIBRARY
 ) =>
-  placementValueIssues(doc, LOOKUP, stored, undefined, library ?? undefined).map(
-    issue => issue.problem
-  );
+  placementValueIssues(
+    doc,
+    LOOKUP,
+    stored,
+    undefined,
+    library ?? undefined
+  ).map(issue => issue.problem);
 
 describe("a copy's style value", () => {
   it("takes one of its block's styles, or the block's own look", () => {
@@ -225,14 +229,7 @@ describe("detaching a copy", () => {
     library: readonly NamedClass[] | undefined
   ): string[] | undefined {
     const doc = page(placed({}, { variant: "active" }));
-    const plan = planDetach(
-      doc,
-      "p1",
-      LOOKUP,
-      anyParent,
-      undefined,
-      library
-    );
+    const plan = planDetach(doc, "p1", LOOKUP, anyParent, undefined, library);
     if (plan.pageOps === undefined) {
       throw new Error(`refused: ${String(plan.problem)}`);
     }

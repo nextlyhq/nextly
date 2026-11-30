@@ -24,15 +24,15 @@ import {
 import type { RetiredExposures } from "./retired-exposures";
 import { boundedOwnKeys, defineEntry, ownEntry } from "./safe-record";
 import {
-  OWN_BLOCK_STYLE,
-  STYLE_PROP_PATH,
-  type BlockStyleIndex,
-} from "./style/component-style";
-import {
   followerFills,
   type FollowerFill,
   type FollowerLimits,
 } from "./setting-bindings";
+import {
+  OWN_BLOCK_STYLE,
+  STYLE_PROP_PATH,
+  type BlockStyleIndex,
+} from "./style/component-style";
 import { isConditionGated } from "./visibility";
 
 // ---------------------------------------------------------------------------
@@ -582,7 +582,10 @@ function lastWriteOver(
 /** True when a write to `b` changes the value `a` reads, or vice versa. */
 function reachesSameTarget(a: ExposedProperty, b: ExposedProperty): boolean {
   if (a.nodeId !== b.nodeId) return false;
-  if (nodeLevelPath(a.type) !== undefined || nodeLevelPath(b.type) !== undefined) {
+  if (
+    nodeLevelPath(a.type) !== undefined ||
+    nodeLevelPath(b.type) !== undefined
+  ) {
     return a.type === b.type;
   }
   return (
