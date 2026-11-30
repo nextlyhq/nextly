@@ -238,9 +238,10 @@ const LONG_UNBROKEN_RUN = /[^\s.]{64,}/;
 /**
  * Whether `value` holds a control character, NUL among them: PostgreSQL
  * cannot store a NUL, so a name holding one would fail the write being
- * recorded, and no name a person reads holds one.
+ * recorded, and no name a person reads holds one. Exported so a reader's
+ * filter refuses such a value before it reaches a query.
  */
-function holdsControlCharacter(value: string): boolean {
+export function holdsControlCharacter(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f) return true;

@@ -26,6 +26,7 @@ import { isErrorResponse, requireAuthentication } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
 import {
+  holdsControlCharacter,
   isAttributionDoor,
   isAttributionId,
   storedId,
@@ -189,6 +190,8 @@ const AGENT_FILTER_QUERY = z.object({
     .string()
     .min(1, "Not a user's id.")
     .max(191, "Not a user's id.")
+    // PostgreSQL cannot hold a NUL, so one would fail the query: refused here.
+    .refine(value => !holdsControlCharacter(value), "Not a user's id.")
     .optional(),
   door: z
     .string()

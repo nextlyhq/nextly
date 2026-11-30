@@ -402,6 +402,7 @@ describe("getDashboardActivity", () => {
   it.each([
     ["an agents value other than only", "agents=all"],
     ["an empty person", "for="],
+    ["a person's id holding a NUL", "for=u1%00"],
     ["a person longer than any user's id", `for=${"u".repeat(192)}`],
     ["a door there is none of", "door=fax"],
     ["an empty agent", "agent="],
