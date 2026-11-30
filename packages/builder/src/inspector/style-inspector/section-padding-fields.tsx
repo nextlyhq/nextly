@@ -13,12 +13,18 @@
  * @module section-padding-fields
  */
 import {
+  BASE_BREAKPOINT,
   findNode,
   PADDING_PRESET_PROP,
+  type BlockNode,
+  type NodeStyles,
   type PropSchema,
+  type StyleState,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { shortcutHolds } from "../../styles/block-shortcuts";
+import { declarationsText } from "../code-hints";
 import { inspectSelection, lockViewOf } from "../inspector";
 import { withSectionFold } from "../panel-folds";
 import { usePanelFolds } from "../panel-folds-context";
@@ -62,6 +68,56 @@ function writesOf(
   ) as Record<PaddingChoice, string>;
 }
 
+/** The choice the presets read while a side holds its own value. */
+const CUSTOM = "custom";
+
+/**
+ * Where a side's own padding is: the device and state being edited where it
+ * holds one there, else the first that does, as the reading looks anywhere.
+ */
+function paddingAt(
+  styles: NodeStyles | undefined,
+  state: StyleState,
+  breakpoint: string
+): { state: StyleState; breakpoint: string } {
+  const here = { state, breakpoint };
+  const held = (at: { state: string; breakpoint: string }) =>
+    (
+      styles as
+        | Record<string, Record<string, Record<string, unknown>>>
+        | undefined
+    )?.[at.state]?.[at.breakpoint]?.padding !== undefined;
+  if (held(here)) return here;
+  for (const [each, byBreakpoint] of Object.entries(styles ?? {})) {
+    for (const device of Object.keys(byBreakpoint ?? {})) {
+      if (held({ state: each, breakpoint: device })) {
+        return { state: each as StyleState, breakpoint: device };
+      }
+    }
+  }
+  return { state: "base", breakpoint: BASE_BREAKPOINT };
+}
+
+/** What the sides' own padding holds, as CSS, for "Custom"'s tooltip. */
+function heldPadding(
+  node: BlockNode,
+  state: StyleState,
+  breakpoint: string
+): string {
+  return declarationsText(
+    shortcutHolds(node, paddingAt(node.styles, state, breakpoint), ["padding"])
+  );
+}
+
+/** Each choice's tooltip, and "Custom"'s, saying what the sides hold. */
+function withHeld(
+  writes: Readonly<Record<PaddingChoice, string>> | undefined,
+  held: string | undefined
+): Readonly<Record<PaddingChoice | typeof CUSTOM, string>> | undefined {
+  // "Custom" is drawn only while it reads, so it says nothing otherwise.
+  return writes === undefined ? undefined : { ...writes, custom: held ?? "" };
+}
+
 /**
  * Padding at the top of a Section's Spacing section, or nothing for a block
  * that does not declare it.
@@ -75,7 +131,7 @@ export function SectionPaddingFields({
   const target = React.useContext(StyleTargetContext);
   const sectionHeld = React.useContext(SectionHeld);
   const { change } = usePanelFolds();
-  const { editor, nodeId, state } = surroundings;
+  const { editor, nodeId, state, breakpoint } = surroundings;
   const row = inspectSelection(editor.document, nodeId, lockViewOf(editor))
     ?.sections.styleProps.find(section => section.key === "spacing")
     ?.rows.find(each => each.name === PADDING_PRESET_PROP);
@@ -108,13 +164,24 @@ export function SectionPaddingFields({
         <span className="nx-inspector__field-name" id={labelId}>
           Padding
         </span>
-        <SegmentChoices
-          options={PADDING_CHOICES}
-          on={reading === "custom" ? undefined : reading}
-          labels={PADDING_LABELS}
+        {/* "Custom" while a side holds its own value: chosen, its tooltip
+            saying what the sides hold, and pressing it writes nothing. */}
+        <SegmentChoices<PaddingChoice | typeof CUSTOM>
+          options={
+            reading === CUSTOM ? [...PADDING_CHOICES, CUSTOM] : PADDING_CHOICES
+          }
+          on={reading}
+          labels={{ ...PADDING_LABELS, [CUSTOM]: "Custom" }}
           labelId={labelId}
-          onChoose={choose}
-          writes={writesOf(row.schema)}
+          onChoose={choice => {
+            if (choice !== CUSTOM) choose(choice);
+          }}
+          writes={withHeld(
+            writesOf(row.schema),
+            reading === CUSTOM
+              ? heldPadding(node, state, breakpoint)
+              : undefined
+          )}
         />
       </div>
       <p className="nx-inspector__note">

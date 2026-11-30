@@ -33,11 +33,13 @@ import {
   SIZES,
   sizeOf,
   sizesOffered,
+  shortcutHolds,
   type Reaching,
   type ShortcutAt,
   type SizeChoice,
 } from "../../styles/block-shortcuts";
 import {
+  declarationsText,
   FULL_WIDTH_WRITES,
   fullScreenWrites,
   iconSizeShortcutWrites,
@@ -75,7 +77,20 @@ export const SIZE_LABELS: Readonly<Record<SizeChoice, string>> = {
   large: "Large",
 };
 
-/** A labelled row of choices, with the line that says what they do. */
+/** The choice a shortcut reads while its values are none of its own. */
+const CUSTOM = "custom";
+
+/** "Custom", as a shortcut reads while its values were set another way. */
+const CUSTOM_LABEL = "Custom";
+
+/**
+ * A labelled row of choices, with the line that says what they do. While
+ * the values it writes hold none of its choices (`on` is none), it reads
+ * "Custom", one more choice drawn chosen, whose tooltip says what the values
+ * hold (`holds`); pressing it writes nothing. So the shortcut always says
+ * what the value it shares with the fields beneath is, and the two never
+ * disagree.
+ */
 function ChoiceRow<T extends string>({
   label,
   options,
@@ -84,31 +99,42 @@ function ChoiceRow<T extends string>({
   hint,
   onChoose,
   writes,
+  holds,
 }: {
   label: string;
   options: readonly T[];
   on: T | undefined;
   labels: Readonly<Record<T, string>>;
   /** What each choice writes, for its tooltip. */
-  writes?: Readonly<Record<T, string>> | undefined;
+  writes: Readonly<Record<T, string>>;
+  /** What the shortcut's values hold, as CSS, said by "Custom". */
+  holds: string;
   /** What the choices do, or none where the field beneath already says. */
   hint?: string | undefined;
   onChoose: (choice: T) => void;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const custom = on === undefined;
+  const shown: readonly (T | typeof CUSTOM)[] = custom
+    ? [...options, CUSTOM]
+    : options;
   return (
     <>
       <div className="nx-inspector__field">
         <span className="nx-inspector__field-name" id={labelId}>
           {label}
         </span>
-        <SegmentChoices
-          options={options}
-          on={on}
-          labels={labels}
+        <SegmentChoices<T | typeof CUSTOM>
+          options={shown}
+          on={custom ? CUSTOM : on}
+          labels={{ ...labels, custom: CUSTOM_LABEL }}
           labelId={labelId}
-          onChoose={onChoose}
-          writes={writes}
+          // Custom is a reading, not a value to write.
+          onChoose={choice => {
+            if (choice !== CUSTOM) onChoose(choice);
+          }}
+          // "Custom" is drawn only while it reads, so it says nothing otherwise.
+          writes={{ ...writes, custom: custom ? holds : "" }}
         />
       </div>
       {hint === undefined ? null : <p className="nx-inspector__note">{hint}</p>}
@@ -231,6 +257,9 @@ export function BlockShortcutsControl({
             on={size}
             labels={SIZE_LABELS}
             writes={SIZE_WRITES}
+            holds={declarationsText(
+              shortcutHolds(node, at, ["padding", "fontSize"], reaching)
+            )}
             hint={
               size === undefined
                 ? "Custom: the padding or text size below is set another way."
@@ -287,6 +316,9 @@ function IconSizeRow({
           on={iconSize}
           labels={SIZE_LABELS}
           writes={ICON_SIZE_WRITES}
+          holds={declarationsText(
+            shortcutHolds(node, at, ["fontSize"], reaching)
+          )}
           hint={
             iconSize === undefined
               ? "Custom: the font size below is set another way."
