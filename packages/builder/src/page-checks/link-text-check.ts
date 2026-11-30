@@ -12,6 +12,8 @@
  */
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
+import { iconChosen } from "../inspector/style-inspector/icon-chosen";
+
 import type { PageCheck, PageCheckResult } from "./page-checks";
 import { eachRichTextNode, richTextWords } from "./rich-text-parts";
 
@@ -113,7 +115,7 @@ function buttonFindings(node: BlockNode): PageCheckResult[] {
   // A Button showing only an icon, chosen or bound to a field: the icon is
   // hidden from screen readers, so only a Screen reader label can name it,
   // and that is where it opens.
-  if (label === "" && (textOf(node.props.icon) !== "" || bound(node, "icon"))) {
+  if (label === "" && iconChosen(node)) {
     return [
       {
         nodeId: node.id,

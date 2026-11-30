@@ -81,6 +81,8 @@ import {
   type TierContext,
 } from "../inspector-sections";
 
+import { iconChosen } from "./icon-chosen";
+
 /** Which state × breakpoint the panel reads and writes, and what the site is. */
 export interface StyleInspectionOptions extends StyleControlOptions {
   /**
@@ -319,10 +321,7 @@ export function inspectStyle(
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
-    // Chosen, or bound to a field that gives one: either way an icon draws.
-    iconChosen:
-      (typeof node.props.icon === "string" && node.props.icon !== "") ||
-      node.bindings?.icon !== undefined,
+    iconChosen: iconChosen(node),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which

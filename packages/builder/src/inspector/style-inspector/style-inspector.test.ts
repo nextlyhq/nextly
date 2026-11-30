@@ -97,7 +97,7 @@ describe("a button's Icon section", () => {
       nodes: [
         {
           ...node,
-          bindings: { icon: { source: "entry", path: "badge" } },
+          bindings: { icon: { source: "entry", path: "badge" } as never },
         },
       ],
     } as BlockDocument;
