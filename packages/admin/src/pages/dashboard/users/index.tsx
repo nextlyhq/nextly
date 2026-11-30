@@ -44,10 +44,11 @@ const UsersPage: React.FC = () => {
   // The grant the user fields route itself demands, so the action is offered
   // exactly to the readers that route admits. The fields screen has no entry
   // in the Settings panel; this action is the way to it.
-  // Offered only where the schema builder is on, as the user fields pages
-  // are: they change the database's schema, so production never has them.
-  // Read as the navigation reads it, on until the server says otherwise.
-  const builderOn = useBranding()?.showBuilder ?? true;
+  // Offered only where the server has said the schema builder is on, as the
+  // user fields pages are (their guard opens them on that answer alone): they
+  // change the database's schema, so production never has them, and an answer
+  // still pending or failed offers nothing.
+  const builderOn = useBranding()?.showBuilder === true;
   const canOpenUserFields = builderOn && hasPermission(READ_SETTINGS);
 
   return (

@@ -47,8 +47,9 @@ export function UserBreadcrumbs({
   // first Settings page this reader can open, as the rail's Settings entry
   // does.
   const settingsHref = useSettingsLanding();
-  // Read as the navigation reads it, on until the server says otherwise.
-  const builderOn = useBranding()?.showBuilder ?? true;
+  // Linked only once the server has said the schema builder is on, as the
+  // page's guard opens it on that answer alone.
+  const builderOn = useBranding()?.showBuilder === true;
   const items: BreadcrumbItem[] = [
     { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
     { label: "Settings", href: settingsHref },

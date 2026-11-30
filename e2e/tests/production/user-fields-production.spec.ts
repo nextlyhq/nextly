@@ -80,9 +80,12 @@ test.describe("custom user fields on a production build", () => {
     expect(body.error?.message).toContain("off in production");
     const listed = await page.request.get(`${API}/user-fields`);
     expect(listed.ok()).toBe(true);
-    const fields = JSON.stringify(await listed.json());
-    expect(fields).toContain("jobTitle");
-    expect(fields).not.toContain("qa_probe");
+    const { fields } = (await listed.json()) as {
+      fields: { name: string }[];
+    };
+    const names = fields.map(field => field.name);
+    expect(names).toContain("jobTitle");
+    expect(names).not.toContain("qa_probe");
 
     // 4. The user edit form saves a value in the custom field, kept when the
     // user is opened again (a save returns to the Users list).

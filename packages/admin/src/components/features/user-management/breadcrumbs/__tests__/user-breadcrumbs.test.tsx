@@ -38,10 +38,14 @@ describe("the user fields screens' trail", () => {
     }
   );
 
-  it.each(["fields-create", "fields-edit"] as const)(
-    "shows Fields on %s as a plain label where the builder is off",
-    page => {
-      branding.showBuilder = false;
+  it.each([
+    ["fields-create", false],
+    ["fields-edit", false],
+    ["fields-edit", undefined],
+  ] as const)(
+    "shows Fields on %s as a plain label while the builder is not said to be on (%s)",
+    (page, showBuilder) => {
+      branding.showBuilder = showBuilder;
       render(<UserBreadcrumbs currentPage={page} />);
       expect(screen.queryByRole("link", { name: "Fields" })).toBeNull();
       // The control: the crumb is drawn, as text.

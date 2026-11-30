@@ -90,11 +90,14 @@ describe("the Users page header where the schema builder is off", () => {
     expect(screen.getByRole("link", { name: "Create User" })).toBeTruthy();
   });
 
-  it("offers Fields before the server has said, as the navigation does", () => {
+  it("does not offer Fields before the server has said the builder is on", () => {
+    // Pending, or a failed answer: the page's own guard would not open, so
+    // the action is not offered.
     branding.showBuilder = undefined;
     holding("read-users", String(fieldsGrant));
     render(<UsersPage />);
-    expect(screen.getByRole("link", { name: "Fields" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Fields" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Create User" })).toBeTruthy();
   });
 
   it.each([
