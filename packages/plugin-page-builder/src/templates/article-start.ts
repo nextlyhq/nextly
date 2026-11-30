@@ -72,8 +72,15 @@ interface StoredField {
   readonly type?: unknown;
   readonly hasMany?: unknown;
   readonly mimeTypes?: unknown;
+  readonly relationTo?: unknown;
   readonly admin?: unknown;
 }
+
+/**
+ * The collection a site's pages draw an image's record from unless the site
+ * names its own (`mediaCollection` in its page code): the media library.
+ */
+const MEDIA_LIBRARY = "media";
 
 /** The order the dialog names the parts in, whatever order they sit in. */
 const PART_ORDER: readonly ArticlePart[] = ["title", "image", "date", "body"];
@@ -113,7 +120,7 @@ export function articleStartOf(
 ): ArticleStart {
   const fields = storedFields(record);
   const title = titleOf(record, fields);
-  const image = fields.find(isOneImage);
+  const image = imageFieldOf(fields);
   const date = datedField(fields);
   const { blocksBody, richBody } = bodiesOf(fields);
   const slug = recordOf(record)?.slug;
@@ -196,6 +203,26 @@ function titleOf(
   // A title field holding several values can't fill one heading's text.
   const declared = fields.find(field => field.name === title.name);
   return declared?.hasMany === true ? undefined : title.name;
+}
+
+/**
+ * The upload field the Image connects to: the first one holding one picture
+ * from the media library, which pages draw images from by default; else the
+ * first holding one picture from any collection, which a site may draw its
+ * pages' images from instead.
+ */
+function imageFieldOf(fields: readonly StoredField[]): StoredField | undefined {
+  const images = fields.filter(isOneImage);
+  return images.find(fromMediaLibrary) ?? images[0];
+}
+
+/** Whether `field` holds records of the media library, or names no collection. */
+function fromMediaLibrary(field: StoredField): boolean {
+  const targets = field.relationTo;
+  if (targets === undefined) return true;
+  return typeof targets === "string"
+    ? targets === MEDIA_LIBRARY
+    : Array.isArray(targets) && targets.includes(MEDIA_LIBRARY);
 }
 
 /**

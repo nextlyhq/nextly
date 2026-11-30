@@ -278,6 +278,28 @@ describe("which field fills each part", () => {
     ]);
   });
 
+  it("prefers an image from the media library, which pages draw by default, over one from another collection", () => {
+    expect(
+      partsOf(
+        withFields([
+          { name: "logo", type: "upload", relationTo: "images" },
+          { name: "cover", type: "upload", relationTo: "media" },
+        ])
+      )
+    ).toEqual([
+      { type: "core/image", bindings: { mediaId: { $bind: "cover" } } },
+    ]);
+    // With none from the library, the other collection's is still used: a
+    // site may draw its pages' images from it.
+    expect(
+      partsOf(
+        withFields([{ name: "logo", type: "upload", relationTo: "images" }])
+      )
+    ).toEqual([
+      { type: "core/image", bindings: { mediaId: { $bind: "logo" } } },
+    ]);
+  });
+
   it("takes the first date that is a day, skipping a time of day, and shows a month as one", () => {
     const parts = partsOf(
       withFields([
