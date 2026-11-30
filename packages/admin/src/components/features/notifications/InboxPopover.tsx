@@ -83,8 +83,10 @@ export function InboxPopover({
   const nothingToMark =
     shown === null || shownUnread === 0 || markRead.isPending;
 
+  // Never wider than the screen beside the rail (72px) it opens from, so on a
+  // phone its header and the ends of its rows stay on screen.
   return (
-    <div className="flex max-h-[480px] w-96 flex-col">
+    <div className="flex max-h-[480px] w-96 max-w-[calc(100vw-5rem)] flex-col">
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
         <h2 id={headingId} className="text-sm font-semibold">
           Inbox
