@@ -21,6 +21,10 @@ export interface CoreIndex<K extends string> {
 export const USERS_INDEXES = [
   { name: "users_email_unique", columns: ["email"], unique: true },
   { name: "users_created_at_idx", columns: ["createdAt"] },
+  // The avatar a user holds, which media's Unused view and count ask after for
+  // every item ("is this file someone's avatar?"): a lookup by value, so the
+  // count's work does not grow with items times users.
+  { name: "users_image_idx", columns: ["image"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 // Performance indexes for common queries.

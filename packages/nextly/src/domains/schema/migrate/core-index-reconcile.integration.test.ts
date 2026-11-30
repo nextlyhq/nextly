@@ -29,18 +29,26 @@ import { getSchemaEventsDdl } from "../events/schema-events-ddl";
 import { reconcileCore } from "./core-reconcile";
 
 const DB_NAME = "nextly_core_index";
-const INDEX = "nextly_versions_pending_edits_idx";
+/**
+ * The indexes checked, each on its own core table: the pending-edits index,
+ * and the users' avatar index the media library's Unused view reads.
+ */
+const INDEXES = [
+  { index: "nextly_versions_pending_edits_idx", table: "nextly_versions" },
+  { index: "users_image_idx", table: "users" },
+] as const;
 
 /** The indexes the live database reports on `nextly_versions`. */
 async function liveIndexes(
   adapter: { executeQuery: (sql: string) => Promise<unknown> },
-  dialect: "postgresql" | "mysql"
+  dialect: "postgresql" | "mysql",
+  table: string
 ): Promise<string[]> {
   const sql =
     dialect === "postgresql"
-      ? `SELECT indexname AS name FROM pg_indexes WHERE tablename = 'nextly_versions'`
+      ? `SELECT indexname AS name FROM pg_indexes WHERE tablename = '${table}'`
       : `SELECT DISTINCT index_name AS name FROM information_schema.statistics
-         WHERE table_schema = DATABASE() AND table_name = 'nextly_versions'`;
+         WHERE table_schema = DATABASE() AND table_name = '${table}'`;
   const rows = (await adapter.executeQuery(sql)) as unknown;
   const list = Array.isArray(rows)
     ? rows
@@ -59,7 +67,8 @@ async function liveIndexes(
  */
 async function dropThenReconcile(
   url: string,
-  dialect: "postgresql" | "mysql"
+  dialect: "postgresql" | "mysql",
+  { index, table }: (typeof INDEXES)[number]
 ): Promise<{ before: boolean; reported: boolean; after: boolean }> {
   const prevUrl = process.env.DATABASE_URL;
   const prevDialect = process.env.DB_DIALECT;
@@ -97,16 +106,20 @@ async function dropThenReconcile(
     await run();
     // The control: the database this test then breaks must have had the index,
     // or "it came back" would be a claim about an index that was never there.
-    const before = (await liveIndexes(connected, dialect)).includes(INDEX);
+    const before = (await liveIndexes(connected, dialect, table)).includes(
+      index
+    );
 
     await connected.executeQuery(
       dialect === "postgresql"
-        ? `DROP INDEX "${INDEX}"`
-        : `DROP INDEX ${INDEX} ON nextly_versions`
+        ? `DROP INDEX "${index}"`
+        : `DROP INDEX ${index} ON ${table}`
     );
 
     const reported = (await run()).changed;
-    const after = (await liveIndexes(connected, dialect)).includes(INDEX);
+    const after = (await liveIndexes(connected, dialect, table)).includes(
+      index
+    );
     return { before, reported, after };
   } finally {
     await adapter?.disconnect?.();
@@ -117,52 +130,72 @@ async function dropThenReconcile(
 describe.skipIf(!process.env.TEST_POSTGRES_URL)(
   "core index reconciliation (postgresql)",
   () => {
-    it("restores an index missing from an existing database", async () => {
-      const admin = new Pool({
-        connectionString: process.env.TEST_POSTGRES_URL,
-      });
-      try {
-        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`);
-        await admin.query(`CREATE DATABASE ${DB_NAME}`);
-        const url = new URL(process.env.TEST_POSTGRES_URL as string);
-        url.pathname = `/${DB_NAME}`;
-        const outcome = await dropThenReconcile(url.toString(), "postgresql");
-        expect(outcome).toEqual({
-          before: true,
-          reported: true,
-          after: true,
+    it.each(INDEXES)(
+      "restores $index missing from an existing database",
+      async target => {
+        const admin = new Pool({
+          connectionString: process.env.TEST_POSTGRES_URL,
         });
-      } finally {
-        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`).catch(() => {});
-        await admin.end();
-      }
-    }, 60_000);
+        try {
+          await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`);
+          await admin.query(`CREATE DATABASE ${DB_NAME}`);
+          const url = new URL(process.env.TEST_POSTGRES_URL as string);
+          url.pathname = `/${DB_NAME}`;
+          const outcome = await dropThenReconcile(
+            url.toString(),
+            "postgresql",
+            target
+          );
+          expect(outcome).toEqual({
+            before: true,
+            reported: true,
+            after: true,
+          });
+        } finally {
+          await admin
+            .query(`DROP DATABASE IF EXISTS ${DB_NAME}`)
+            .catch(() => {});
+          await admin.end();
+        }
+      },
+      60_000
+    );
   }
 );
 
 describe.skipIf(!process.env.TEST_MYSQL_URL)(
   "core index reconciliation (mysql)",
   () => {
-    it("restores an index missing from an existing database", async () => {
-      const admin = createPool({
-        uri: process.env.TEST_MYSQL_URL as string,
-        multipleStatements: false,
-      }).promise();
-      try {
-        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`);
-        await admin.query(`CREATE DATABASE ${DB_NAME}`);
-        const url = new URL(process.env.TEST_MYSQL_URL as string);
-        url.pathname = `/${DB_NAME}`;
-        const outcome = await dropThenReconcile(url.toString(), "mysql");
-        expect(outcome).toEqual({
-          before: true,
-          reported: true,
-          after: true,
-        });
-      } finally {
-        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`).catch(() => {});
-        await admin.end();
-      }
-    }, 60_000);
+    it.each(INDEXES)(
+      "restores $index missing from an existing database",
+      async target => {
+        const admin = createPool({
+          uri: process.env.TEST_MYSQL_URL as string,
+          multipleStatements: false,
+        }).promise();
+        try {
+          await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`);
+          await admin.query(`CREATE DATABASE ${DB_NAME}`);
+          const url = new URL(process.env.TEST_MYSQL_URL as string);
+          url.pathname = `/${DB_NAME}`;
+          const outcome = await dropThenReconcile(
+            url.toString(),
+            "mysql",
+            target
+          );
+          expect(outcome).toEqual({
+            before: true,
+            reported: true,
+            after: true,
+          });
+        } finally {
+          await admin
+            .query(`DROP DATABASE IF EXISTS ${DB_NAME}`)
+            .catch(() => {});
+          await admin.end();
+        }
+      },
+      60_000
+    );
   }
 );
