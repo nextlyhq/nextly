@@ -160,7 +160,10 @@ describe("a page stored before the standard groups", () => {
         `:where(${ITEM}${GAP} > * + *, ${ITEM}${GAP}${WRAPPER} > ${BODY} > * + *, ${ITEM}${GAP}${WRAPPER} > * + ${BODY} > :first-child)`
       )
       .replace(`:where(${ITEM})`, `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`);
-    expect(BEFORE).toContain(flowBefore);
+    // Each rewritten rule is in the old sheet exactly once, so the rewrite
+    // reaches the one rule it means and none goes missing.
+    expect(BEFORE.split(flowBefore)).toHaveLength(2);
+    expect(BEFORE.split(`:where(${ITEM})`)).toHaveLength(2);
     expect(sheetOf(STORED_PAGE)).toBe(expected);
   });
 });
