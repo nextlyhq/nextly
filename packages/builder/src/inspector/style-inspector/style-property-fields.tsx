@@ -26,10 +26,12 @@ import {
 import { foldedControlFor } from "../../styles/style-folded";
 import {
   isLogicalSide,
+  linkedSideGroup,
   physicalCornerName,
   physicalSideName,
   sideBoxFor,
   sideOf,
+  type SideBox,
 } from "../../styles/style-sides";
 import {
   readStyleValue,
@@ -42,6 +44,12 @@ import { fieldLabel } from "../inspector";
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
 import { propertyWordsFor, wordedProperty } from "./block-style-words";
 import {
+  isAllOrCorners,
+  LinkedSidesField,
+  useLinkedCorners,
+  type LinkedCorners,
+} from "./linked-sides-field";
+import {
   PositionExtras,
   PositionFrame,
   type FrameNote,
@@ -52,8 +60,10 @@ import { StyleControlField } from "./style-field-shell";
 import {
   type StyleFieldSurroundings,
   NamedAbove,
+  StyleTargetContext,
   type ChooseForm,
 } from "./style-field-surroundings";
+import { LinkedPathsContext, targetKey } from "./style-field-target";
 import type { InspectedStyleProperty } from "./style-inspector";
 import { FoldedUnion, AlignmentFlow } from "./style-value-fields";
 
@@ -118,6 +128,27 @@ export function StylePropertyFields({
    * only.
    */
   const box = sideBoxFor(property.controls, orientation);
+  const surroundings: StyleFieldSurroundings = {
+    orientation,
+    nodeId,
+    state,
+    breakpoint,
+    editor,
+    policy,
+    tokens,
+    prefersDark,
+    provenanceOf,
+    editing,
+    onChooseForm,
+    breakpoints,
+  };
+  // A radius's "All | Corners", which keeps its value as the form changes.
+  const corners = useLinkedCorners(
+    property.property,
+    choices.find(isAllOrCorners),
+    surroundings
+  );
+  const allOverCorners = corners?.allOverCorners;
   const { above, before, toggled } = placeChoices(choices, box.boxed);
   const toggle = (variant: StyleControlVariants) => (
     <FormChoice
@@ -130,6 +161,7 @@ export function StylePropertyFields({
       editor={editor}
       policy={policy}
       onChooseForm={onChooseForm}
+      corners={isAllOrCorners(variant) ? corners : undefined}
     />
   );
   // Position draws, under its scheme, what the scheme does and "Pin to",
@@ -223,27 +255,13 @@ export function StylePropertyFields({
                 <NamedAbove.Provider
                   value={toggled.includes(control.path.join("."))}
                 >
-                  <StyleControlField
+                  <PropertyField
                     control={control}
-                    side={sideOf(box, control)}
-                    label={
-                      words?.labels[control.path.join(".")] ??
-                      (many
-                        ? positionLabel(control, orientation)
-                        : property.label)
-                    }
-                    summary={many ? undefined : property.summary}
-                    propertyLabel={property.label}
-                    clearOnly={!property.offered || control.withheld}
-                    nodeId={nodeId}
-                    state={state}
-                    breakpoint={breakpoint}
-                    editor={editor}
-                    policy={policy}
-                    tokens={tokens}
-                    prefersDark={prefersDark}
-                    provenanceOf={provenanceOf}
-                    editing={editing}
+                    property={property}
+                    labels={words?.labels}
+                    box={box}
+                    allOverCorners={allOverCorners}
+                    surroundings={surroundings}
                   />
                 </NamedAbove.Provider>
                 {position && control.path.join(".") === "type" ? (
@@ -272,6 +290,82 @@ export function StylePropertyFields({
     </PositionFrame>
   ) : (
     drawn(undefined)
+  );
+}
+
+/**
+ * One control's field, as its property draws it: a border's four widths as
+ * their one value with "Same on all sides" (drawn in place of the first, the
+ * others drawing nothing), a radius's four equal corners as their one
+ * value, and any other control as itself.
+ */
+function PropertyField({
+  control,
+  property,
+  labels,
+  box,
+  allOverCorners,
+  surroundings,
+}: {
+  control: StyleControl;
+  property: InspectedStyleProperty;
+  /** The block's own words for the property's fields, by path. */
+  labels: Readonly<Record<string, string>> | undefined;
+  box: SideBox;
+  allOverCorners: LinkedCorners["allOverCorners"];
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element | null {
+  const { orientation, nodeId, state, breakpoint } = surroundings;
+  const target = React.useContext(StyleTargetContext);
+  const many = property.controls.length > 1;
+  // A border's four widths, drawn as one value with "Same on all sides".
+  const linked = property.offered
+    ? linkedSideGroup(property.property, property.controls)
+    : undefined;
+  const labelOf = (each: StyleControl): string =>
+    labels?.[each.path.join(".")] ??
+    (many ? positionLabel(each, orientation) : property.label);
+  const fieldOf = (each: StyleControl, label: string): React.JSX.Element => (
+    <StyleControlField
+      control={each}
+      side={sideOf(box, each)}
+      label={label}
+      summary={many ? undefined : property.summary}
+      propertyLabel={property.label}
+      clearOnly={!property.offered || each.withheld}
+      nodeId={nodeId}
+      state={state}
+      breakpoint={breakpoint}
+      editor={surroundings.editor}
+      policy={surroundings.policy}
+      tokens={surroundings.tokens}
+      prefersDark={surroundings.prefersDark}
+      provenanceOf={surroundings.provenanceOf}
+      editing={surroundings.editing}
+    />
+  );
+  if (allOverCorners !== undefined) {
+    // Four equal corners, shown and set as their one value.
+    if (control !== property.controls[0]) return null;
+    return (
+      <LinkedPathsContext.Provider value={allOverCorners.linked}>
+        {fieldOf(allOverCorners.control, property.label)}
+      </LinkedPathsContext.Provider>
+    );
+  }
+  if (linked === undefined || !linked.sides.includes(control)) {
+    return fieldOf(control, labelOf(control));
+  }
+  if (control !== linked.sides[0]) return null;
+  return (
+    <LinkedSidesField
+      // Opens afresh, as the sides read, for each block, device and state.
+      key={[targetKey(target), nodeId, state, breakpoint].join(".")}
+      group={linked}
+      surroundings={surroundings}
+      sideLabel={labelOf}
+      field={fieldOf}
+    />
   );
 }
 
@@ -389,6 +483,10 @@ function positionLabel(
  * carry across, and leaving the value in place would be worse than clearing:
  * the stored value decides its own arm, so the panel would snap straight back
  * to the form the author just moved away from.
+ *
+ * A radius's "All | Corners" is the exception (`useLinkedCorners`): one
+ * radius is the same on four corners, so its value is kept across the
+ * switch, as a border's width is across "Same on all sides".
  */
 function FormChoice({
   property,
@@ -399,6 +497,7 @@ function FormChoice({
   editor,
   policy,
   onChooseForm,
+  corners,
 }: {
   property: InspectedStyleProperty;
   variant: StyleControlVariants;
@@ -408,11 +507,18 @@ function FormChoice({
   editor: EditorState;
   policy: StylePolicy | undefined;
   onChooseForm: ChooseForm;
+  /** A radius's "All | Corners", which keeps the value rather than clearing it. */
+  corners?: LinkedCorners | undefined;
 }): React.JSX.Element {
   const labelId = React.useId();
   const radios = React.useRef<(HTMLButtonElement | null)[]>([]);
+  const active = corners?.active ?? variant.active;
   const choose = (arm: number) => {
-    if (arm === variant.active) return;
+    if (arm === active) return;
+    if (corners !== undefined) {
+      corners.choose(arm);
+      return;
+    }
     onChooseForm(property.property, variant.path, arm);
     const current = findNode(editor.document.nodes, nodeId);
     if (current === undefined) return;
@@ -440,7 +546,7 @@ function FormChoice({
     const delta = radioGroupStep(event.key);
     if (delta === null) return;
     event.preventDefault();
-    const next = (variant.active + delta + variant.count) % variant.count;
+    const next = (active + delta + variant.count) % variant.count;
     choose(next);
     radios.current[next]?.focus();
   };
@@ -464,7 +570,7 @@ function FormChoice({
         aria-labelledby={labelId}
       >
         {formNamesOf(variant).map((name, index) => {
-          const checked = index === variant.active;
+          const checked = index === active;
           return (
             <button
               key={`${index}:${name}`}
@@ -484,6 +590,12 @@ function FormChoice({
           );
         })}
       </div>
+      {/* A radius's switch writes its value across; a refusal is said here. */}
+      {corners?.issue == null ? null : (
+        <p className="nx-inspector__error" role="alert">
+          {corners.issue}
+        </p>
+      )}
     </div>
   );
 }

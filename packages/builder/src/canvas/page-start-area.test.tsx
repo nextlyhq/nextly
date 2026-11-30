@@ -72,6 +72,10 @@ function mount(onStarter = vi.fn()) {
       onStarter={onStarter}
     />
   );
+  // The tiles open from their folded line.
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Or start from a ready-made page/ })
+  );
   return onStarter;
 }
 

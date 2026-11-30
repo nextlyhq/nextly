@@ -17,6 +17,8 @@
 import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
+  isPlainRecord,
+  MAX_ENVELOPE_ENTRIES,
   resolveComponentInstances,
   type BlockDocument,
   type DocumentLimits,
@@ -360,4 +362,27 @@ export function hostPlacing(self: string, variant?: string): BlockDocument {
       },
     ],
   };
+}
+
+/**
+ * Whether any of these documents is a component with a block style
+ * property: what decides whether a judgement composing them needs the site's
+ * styles to draw them as the page does. A bounded read of each stored
+ * envelope, as stored data reaches here unvalidated.
+ *
+ * @experimental Settles with the component style property.
+ */
+export function holdsStyleProperty(documents: Iterable<unknown>): boolean {
+  for (const document of documents) {
+    const exposed: unknown = isPlainRecord(document)
+      ? document.exposed
+      : undefined;
+    if (!Array.isArray(exposed)) continue;
+    const count = Math.min(exposed.length, MAX_ENVELOPE_ENTRIES);
+    for (let at = 0; at < count; at += 1) {
+      const entry: unknown = exposed[at];
+      if (isPlainRecord(entry) && entry.type === "style") return true;
+    }
+  }
+  return false;
 }

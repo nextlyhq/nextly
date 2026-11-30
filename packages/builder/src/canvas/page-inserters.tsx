@@ -96,8 +96,8 @@ export interface StartOptions {
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
   /**
-   * "Insert a saved section" was pressed. Absent where a saved section cannot
-   * be inserted, and so is the button.
+   * "Add a saved section" was pressed. Absent where a saved section cannot
+   * be added, and so is the button.
    */
   readonly onSavedSection?: () => void;
   /** Starter pages an empty page can begin from; none, no row. */
