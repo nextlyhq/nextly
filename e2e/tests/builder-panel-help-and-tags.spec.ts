@@ -22,7 +22,6 @@ import {
 } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { canvasBlock } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { fileAccount, ownSeat, test } from "./support/test";
 
@@ -163,8 +162,15 @@ async function openBuilder(page: Page, id: string): Promise<Locator> {
   return page.getByRole("complementary", { name: "Inspector" });
 }
 
-/** Select a block through Layers, which reaches one nested in another. */
-async function select(page: Page, id: string): Promise<void> {
+/**
+ * Select a block through Layers, which reaches one nested in another: its
+ * parent's branch is opened from the keyboard first, as an author would.
+ */
+async function select(
+  page: Page,
+  id: string,
+  parentId?: string
+): Promise<void> {
   const layers = page.getByRole("button", { name: "Layers", exact: true });
   if ((await layers.getAttribute("aria-pressed")) !== "true") {
     await layers.click();
@@ -172,10 +178,8 @@ async function select(page: Page, id: string): Promise<void> {
   const tree = page.getByRole("tree", { name: "Layers" });
   await expect(tree).toBeVisible();
   const row = tree.locator(`[data-nx-layer="${id}"]`);
-  if (!(await row.isVisible())) {
-    // Its parent's branch, opened from the keyboard as an author would.
-    const parent = tree.locator(`[data-nx-layer]`).filter({ has: row }).last();
-    await parent.click();
+  if (parentId !== undefined && !(await row.isVisible())) {
+    await tree.locator(`[data-nx-layer="${parentId}"]`).click();
     await page.keyboard.press("ArrowRight");
   }
   await row.click();
@@ -296,7 +300,11 @@ test.describe("the block panel's rows", () => {
       const inspector = await openBuilder(page, id);
       const crashes: string[] = [];
       for (const [index, block] of BLOCKS.entries()) {
-        await select(page, idOf(index));
+        await select(
+          page,
+          idOf(index),
+          block.parent === undefined ? undefined : idOf(index + 100)
+        );
         await chooseStyle(inspector);
         await openSections(inspector);
         for (const width of WIDTHS) {
@@ -325,13 +333,22 @@ test.describe("the block panel's rows", () => {
       await select(page, section);
       await chooseStyle(inspector);
       await openSections(inspector);
+      // Each row's top, from the section's top: rows above the fold read
+      // as negative from the window's.
       const rows = () =>
-        inspector.evaluate(root =>
-          ["minWidth", "maxWidth", "minHeight", "maxHeight"].map(property => {
-            const row = root.querySelector(`[data-property="${property}"]`);
-            return Math.round(row?.getBoundingClientRect().top ?? -1);
-          })
-        );
+        inspector.evaluate(root => {
+          const size = root.querySelector('[data-section="size"]');
+          size?.scrollIntoView({ block: "start" });
+          const from = size?.getBoundingClientRect().top ?? 0;
+          return ["minWidth", "maxWidth", "minHeight", "maxHeight"].map(
+            property => {
+              const row = root.querySelector(`[data-property="${property}"]`);
+              return row === null
+                ? -1
+                : Math.round(row.getBoundingClientRect().top - from);
+            }
+          );
+        });
       expect(
         Math.abs((await setInspectorWidth(page, inspector, 360)) - 360)
       ).toBeLessThanOrEqual(1);
@@ -356,7 +373,7 @@ test.describe("the block panel's rows", () => {
       const heading = idOf(8);
       const id = await createPage(page.request, [nodeOf(BLOCKS[8]!, 8)]);
       const inspector = await openBuilder(page, id);
-      await canvasBlock(page, heading).first().click();
+      await select(page, heading);
       await chooseStyle(inspector);
       await openSections(inspector);
       // The row after Color in its group: rows are the slots' children, the
@@ -370,13 +387,20 @@ test.describe("the block panel's rows", () => {
           ];
           const at = rows.findIndex(row => row.dataset.property === "color");
           const next = rows.slice(at + 1).find(row => row.offsetHeight > 0);
-          return at === -1 || next === undefined
+          const group = root.querySelector('[data-section="typography"]');
+          return at === -1 || next === undefined || group === null
             ? -1
-            : Math.round(next.getBoundingClientRect().top);
+            : Math.round(
+                next.getBoundingClientRect().top -
+                  group.getBoundingClientRect().top
+              );
         });
       const before = await below();
       expect(before).toBeGreaterThan(0);
-      const field = inspector.getByRole("textbox", { name: "Color" });
+      const field = inspector.getByRole("textbox", {
+        name: "Color",
+        exact: true,
+      });
       await field.fill("#1d2b6b");
       await field.press("Enter");
       await expect(
@@ -458,7 +482,7 @@ test.describe("the block panel's rows", () => {
         { ...(nodeOf(BLOCKS[9]!, 9) as object), classes: [LONG.id] },
       ]);
       const inspector = await openBuilder(page, id);
-      await canvasBlock(page, text).first().click();
+      await select(page, text);
       await chooseStyle(inspector);
       await openSections(inspector);
       expect(
