@@ -351,10 +351,14 @@ test("a deleted style draws the component's own, and the copy's panel says so", 
   // One line under the row, across its whole width: below the menu, and
   // starting where the row's label starts rather than beside it.
   const style = inspector.getByRole("combobox", { name: "Style" });
-  const note = inspector.getByText("Shows the component’s style, Secondary.");
+  // Exact: the reason read after it for a screen reader holds these words too.
+  const note = inspector.getByText("Shows the component’s style, Secondary.", {
+    exact: true,
+  });
   await expect(note).toBeVisible();
+  // `has` is read inside the row, so its locator starts from the page.
   const row = inspector.locator(".nx-inspector__field--exposed", {
-    has: style,
+    has: page.getByRole("combobox", { name: "Style" }),
   });
   const [rowBox, menuBox, noteBox] = await Promise.all([
     row.boundingBox(),
