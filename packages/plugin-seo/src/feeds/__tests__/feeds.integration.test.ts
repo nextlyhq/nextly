@@ -25,8 +25,11 @@ import {
   createDynamicHandlers,
   type ContentEntry,
 } from "nextly/runtime";
+import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
+
 import { JSDOM } from "jsdom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
 import { seoPlugin } from "../../plugin";
@@ -39,11 +42,31 @@ const SITE = "https://acme.example";
 /** An XML parser as a feed reader's: jsdom's, since node has none. */
 const xml = new new JSDOM().window.DOMParser();
 
+/** A 1x1 PNG, the smallest file the media library accepts as an image. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+/**
+ * Where an upload lands, and the ignore file local storage writes beside it
+ * on its first upload: both under the package this suite runs in, taken down
+ * after the suite when the suite made them.
+ */
+const UPLOADS = path.resolve("public");
+const IGNORE = path.resolve(".gitignore");
+const madeHere = { uploads: !existsSync(UPLOADS), ignore: !existsSync(IGNORE) };
+
 let current: TestNextly | undefined;
 
 afterEach(async () => {
   await current?.destroy();
   current = undefined;
+});
+
+afterAll(() => {
+  if (madeHere.uploads) rmSync(UPLOADS, { recursive: true, force: true });
+  if (madeHere.ignore) rmSync(IGNORE, { force: true });
 });
 
 const open = { read: () => true };
@@ -180,6 +203,13 @@ function itemsOf(body: string) {
       categories: [...item.getElementsByTagName("category")].map(
         category => category.textContent
       ),
+      enclosures: [...item.getElementsByTagName("enclosure")].map(
+        enclosure => ({
+          url: enclosure.getAttribute("url"),
+          length: enclosure.getAttribute("length"),
+          type: enclosure.getAttribute("type"),
+        })
+      ),
     };
   });
 }
@@ -292,6 +322,38 @@ describe.each(getConfiguredTestDialects())("RSS feeds (%s)", dialect => {
     ]);
     expect(blog.body).toContain(`href="${SITE}/blog/feed.xml"`);
     expect(blog.body).not.toContain("internal.local");
+  });
+
+  it("gives each item its page's own share image as its enclosure, and none to a page with none", async () => {
+    const t = await boot(dialect);
+    const uploaded = await t.nextly.media.upload({
+      file: {
+        data: PNG,
+        name: "feed-cover.png",
+        mimetype: "image/png",
+        size: PNG.length,
+      },
+    });
+    await post(t, "pictured", "published", {
+      publishedAt: "2026-11-25T09:00:00.000Z",
+      seo: { ogImage: String(uploaded.id) },
+    });
+    await post(t, "plain", "published", {
+      publishedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const blog = await feed("/blog/feed.xml");
+    expect(rssProblems(blog.body, `${SITE}/blog/feed.xml`, xml)).toEqual([]);
+    expect(itemsOf(blog.body).map(item => item.enclosures)).toEqual([
+      [
+        {
+          url: new URL(String(uploaded.url), SITE).href,
+          length: "0",
+          type: "image/png",
+        },
+      ],
+      [],
+    ]);
   });
 
   it("answers not found where no feed is", async () => {

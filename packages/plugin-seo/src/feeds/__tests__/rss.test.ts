@@ -30,6 +30,10 @@ const channel: RssChannel = {
       description: "Use <b>bold</b> & ]]> end\u0001 here \uD800now",
       author: "Zoë O'Brien",
       categories: ["News & notes", "Launch"],
+      image: {
+        url: "https://acme.example/uploads/cover.jpg?v=1&w=2",
+        type: "image/jpeg",
+      },
     },
     {
       title: "Plain",
@@ -58,6 +62,7 @@ const GOLDEN = `<?xml version="1.0" encoding="UTF-8"?>
       <dc:creator>Zoë O&apos;Brien</dc:creator>
       <category>News &amp; notes</category>
       <category>Launch</category>
+      <enclosure url="https://acme.example/uploads/cover.jpg?v=1&amp;w=2" length="0" type="image/jpeg"/>
     </item>
     <item>
       <title>Plain</title>
@@ -148,6 +153,21 @@ describe("the validator's rules", () => {
     ]);
     expect(rssProblems(valid, "https://acme.example/feed.xml")).toEqual([
       'SelfDoesntMatchLocation: "https://acme.example/blog/feed.xml" is not "https://acme.example/feed.xml"',
+    ]);
+  });
+
+  it("catch an enclosure with an address that is not whole, no length or no type, and a second one", () => {
+    const enclosure =
+      '<enclosure url="https://acme.example/uploads/cover.jpg?v=1&amp;w=2" length="0" type="image/jpeg"/>';
+    const broken = valid.replace(
+      enclosure,
+      `${enclosure}<enclosure url="/uploads/cover.jpg" length="" type=""/>`
+    );
+    expect(rssProblems(broken, SELF)).toEqual([
+      "DuplicateEnclosure: item 0",
+      'InvalidURLAttribute: item 0 enclosure url "/uploads/cover.jpg"',
+      'InvalidIntegerAttribute: item 0 enclosure length ""',
+      "MissingAttribute: item 0 enclosure type",
     ]);
   });
 
