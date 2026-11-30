@@ -35,7 +35,7 @@ import {
   structure,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { openDesignGroups } from "./support/design-groups";
+import { openDesignGroup, openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 

@@ -20,7 +20,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { setCssNamesShown } from "./support/css-names";
-import { openDesignGroups } from "./support/design-groups";
+import { openDesignGroup, openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
