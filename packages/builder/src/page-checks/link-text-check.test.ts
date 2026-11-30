@@ -116,6 +116,29 @@ describe("the link text check", () => {
     ]);
   });
 
+  it("flags a button whose icon is bound to a field and has no text", () => {
+    // The bound icon draws, hidden from screen readers, as a chosen one does.
+    expect(
+      findings(
+        button(
+          "a",
+          { label: "" },
+          {
+            bindings: {
+              icon: { source: "entry", path: "badge" } as never,
+            },
+          }
+        )
+      )
+    ).toEqual([
+      expect.objectContaining({
+        nodeId: "a",
+        what: "Icon button has no label",
+        fix: { tab: "content", id: "ariaLabel" },
+      }),
+    ]);
+  });
+
   it("leaves an icon button named by its Screen reader label, or by its text", () => {
     expect(
       findings(

@@ -110,9 +110,10 @@ function buttonFindings(node: BlockNode): PageCheckResult[] {
   if (bound(node, "label")) return [];
   const label = textOf(node.props.label);
   const fix = { tab: "content", id: "label" } as const;
-  // A Button showing only an icon: the icon is hidden from screen readers,
-  // so only a Screen reader label can name it, and that is where it opens.
-  if (label === "" && textOf(node.props.icon) !== "") {
+  // A Button showing only an icon, chosen or bound to a field: the icon is
+  // hidden from screen readers, so only a Screen reader label can name it,
+  // and that is where it opens.
+  if (label === "" && (textOf(node.props.icon) !== "" || bound(node, "icon"))) {
     return [
       {
         nodeId: node.id,

@@ -319,7 +319,10 @@ export function inspectStyle(
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
-    iconChosen: typeof node.props.icon === "string" && node.props.icon !== "",
+    // Chosen, or bound to a field that gives one: either way an icon draws.
+    iconChosen:
+      (typeof node.props.icon === "string" && node.props.icon !== "") ||
+      node.bindings?.icon !== undefined,
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which

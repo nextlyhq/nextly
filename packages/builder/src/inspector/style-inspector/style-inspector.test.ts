@@ -89,6 +89,23 @@ describe("a button's Icon section", () => {
     expect(rows.map(row => row.label)).toEqual(["Size", "Gap"]);
   });
 
+  it("offers Size and Gap while the block's icon is bound to a field", () => {
+    const document = iconBlock({});
+    const [node] = document.nodes as BlockNode[];
+    const bound = {
+      ...document,
+      nodes: [
+        {
+          ...node,
+          bindings: { icon: { source: "entry", path: "badge" } },
+        },
+      ],
+    } as BlockDocument;
+    expect(
+      shownIconRows(inspectStyle(bound, "a")).map(row => row.property)
+    ).toEqual(["iconSize", "iconGap"]);
+  });
+
   it("shows neither while the block has no icon, so the section isn't drawn", () => {
     expect(shownIconRows(inspectStyle(iconBlock({}), "a"))).toEqual([]);
     expect(shownIconRows(inspectStyle(iconBlock({ icon: "" }), "a"))).toEqual(
