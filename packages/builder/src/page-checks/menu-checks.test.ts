@@ -202,6 +202,32 @@ describe("two menus with one name", () => {
     expect(found([menu("m", one)], { regions: [header] })).toEqual([]);
   });
 
+  it("leaves out a menu whose every link is left off the page, which draws nothing", () => {
+    expect(
+      found([menu("m1", one), menu("m2", [page("gone"), page("parts")])], {
+        linkedPages: SITE,
+      }).filter(each => each.what.startsWith("Two menus"))
+    ).toEqual([]);
+    // A typed address standing in for a page that is gone still draws.
+    expect(
+      found(
+        [
+          menu("m1", one),
+          menu("m2", [page("gone", { label: "Old", href: "/old" })]),
+        ],
+        { linkedPages: SITE }
+      ).filter(each => each.what.startsWith("Two menus"))
+    ).toHaveLength(1);
+  });
+
+  it("counts a menu whose pages it hasn't read yet, as it may well draw", () => {
+    expect(
+      found([menu("m1", one), menu("m2", [page("gone")])]).map(
+        each => each.what
+      )
+    ).toEqual(["Two menus are both called Menu"]);
+  });
+
   it("leaves out a menu with no links, which draws nothing", () => {
     expect(found([menu("m1", one), menu("m2", [])])).toEqual([]);
   });

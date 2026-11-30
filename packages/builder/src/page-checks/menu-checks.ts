@@ -137,6 +137,26 @@ export const MENU_LINKS_CHECK: PageCheck = {
     ),
 };
 
+/**
+ * Whether a link may be drawn on the published page, as the block decides:
+ * it needs somewhere to go and words to show. A picked page visitors can
+ * read goes to its address and lends its title to an empty label; one that
+ * is gone or not published goes nowhere, so only a typed address and label
+ * stand in. A picked page whose standing wasn't read counts as drawn.
+ */
+function mayDraw(link: MenuLink, page: ResolvedPage): boolean {
+  const typed = link.href !== undefined && link.label !== "";
+  if (link.entryCollection === undefined || link.entryId === undefined) {
+    return typed;
+  }
+  const picked = page.facts.linkedPages?.get(
+    refKey(link.entryCollection, link.entryId)
+  );
+  if (picked === undefined) return true;
+  if (picked === null || !picked.published) return typed;
+  return link.label !== "" || picked.title.trim() !== "";
+}
+
 /** The name screen readers call a menu by, as the block draws it. */
 function spokenName(menu: PlacedMenu): string {
   const own = menu.node.props.ariaLabel;
@@ -149,9 +169,13 @@ export const MENU_NAMES_CHECK: PageCheck = {
   id: "menu-names",
   group: "accessibility",
   run: page => {
-    // A menu with no links draws nothing, so it has no name to share.
-    const drawn = menusOf(page).filter(
-      menu => menuLinksOf(menu.node.props.links).length > 0
+    // A menu none of whose links is drawn draws nothing, so it has no name
+    // to share; a sub-link stands in for a top link that goes, so any one
+    // drawn link draws the menu.
+    const drawn = menusOf(page).filter(menu =>
+      menuLinksOf(menu.node.props.links)
+        .flatMap(link => [link, ...link.children])
+        .some(link => mayDraw(link, page))
     );
     const seen = new Map<string, PlacedMenu>();
     const found: PageCheckResult[] = [];
