@@ -118,6 +118,17 @@ export interface PageBuilderContentProvider {
     id: string,
     locale: string | undefined
   ) => Promise<string | null>;
+  /**
+   * The paths many documents of `collection` are served at, in one read of
+   * the store, as `entryPath` answers each.
+   *
+   * @experimental
+   */
+  readonly entryPaths: (
+    collection: string,
+    ids: readonly string[],
+    locale: string | undefined
+  ) => Promise<ReadonlyMap<string, string | null>>;
   readonly templates: {
     readonly collection: string;
     readonly read: (
@@ -255,6 +266,8 @@ export function pageBuilderContent(
     addressCollections: async () => (await service()).collections(),
     entryPath: async (collection, id, locale) =>
       (await service()).pathHeldBy(locale, collection, id),
+    entryPaths: async (collection, ids, locale) =>
+      (await service()).pathsHeldBy(locale, collection, ids),
     templates: {
       collection: templates,
       read: async (collection, locale) => {
