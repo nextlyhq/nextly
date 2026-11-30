@@ -475,6 +475,17 @@ export function takesLineBreaks(
   return schema !== undefined && schema[LINE_BREAKS_OPTION] === true;
 }
 
+/**
+ * Words read as one line: each run of whitespace, a line break among them,
+ * as one space, with none at either end. How everything that names a
+ * heading in one line reads it (its anchor, the table of contents, the
+ * page's section list, Layers), so a break the author typed reads the same
+ * in each of them.
+ */
+export function asOneLine(words: string): string {
+  return words.replace(/\s+/g, " ").trim();
+}
+
 /** The format bits a one-paragraph value keeps: bold and italic. */
 const ONE_PARAGRAPH_FORMATS = TEXT_FORMAT.BOLD | TEXT_FORMAT.ITALIC;
 

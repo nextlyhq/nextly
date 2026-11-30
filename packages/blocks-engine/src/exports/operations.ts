@@ -137,6 +137,7 @@ export {
  * form of that, and two readers is not.
  */
 export {
+  asOneLine,
   codeTokenClass,
   hasFormat,
   isOneParagraphProp,

@@ -46,6 +46,7 @@
  * @module outline
  */
 import {
+  asOneLine,
   BASE_BREAKPOINT,
   deviceVisibility,
   renderedDomId,
@@ -217,7 +218,7 @@ function headingsOfBlock(node: BlockNode): readonly Found[] {
   const props = node.props ?? {};
   if (node.type === HEADING_BLOCK) {
     // Its words as `core/heading` draws them, spaces as a reader sees them.
-    const words = text(props.text).replace(/\s+/g, " ").trim();
+    const words = asOneLine(text(props.text));
     if (words === "") return [];
     return [
       {
