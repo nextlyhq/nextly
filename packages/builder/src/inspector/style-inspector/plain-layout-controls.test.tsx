@@ -355,6 +355,20 @@ describe("Stack", () => {
 });
 
 describe("Grid", () => {
+  it("shows no made-up width in an empty Minimum width: emptied, it is Auto", () => {
+    mount();
+    choose("Arrange", "Grid");
+    expect(
+      (within(arrange()).getByLabelText("How many") as HTMLInputElement)
+        .placeholder
+    ).toBe("Auto");
+    choose("Columns", "As many as fit");
+    expect(
+      (within(arrange()).getByLabelText("Minimum width") as HTMLInputElement)
+        .placeholder
+    ).toBe("Auto");
+  });
+
   it("offers columns by number or as many as fit, and rows apart", () => {
     mount();
     choose("Arrange", "Grid");

@@ -131,7 +131,7 @@ test("where the SEO plugin edits the page's type, the builder's SEO tab is the e
   // On the form, the entry page's SEO tab holds what was typed, unsaved.
   await openPageSettings(page);
   await settingsDialog(page)
-    .getByRole("button", { name: "Open as form" })
+    .getByRole("button", { name: "Open in the content editor" })
     .click();
   await expect(page).toHaveURL(
     new RegExp(`/admin/collections/seo-pages/${id}(\\?.*)?$`)
