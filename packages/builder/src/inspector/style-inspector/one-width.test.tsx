@@ -541,6 +541,12 @@ describe("a Button's Full width", () => {
   const fullWidth = () =>
     within(section("size")).getByRole("switch", { name: "Full width" });
   const on = () => fullWidth().getAttribute("aria-checked") === "true";
+  /** The switch whether or not the panel's filter hides it. */
+  const anyFullWidth = () =>
+    within(section("size")).getByRole("switch", {
+      name: "Full width",
+      hidden: true,
+    });
 
   it("reads Fill when turned on, and turns off when Width is Fit", () => {
     for (const parent of [STACK, ROW, GRID]) {
@@ -566,6 +572,24 @@ describe("a Button's Full width", () => {
     mountPage(button(GRID));
     expect(chosen("Width")).toBe("Fill");
     expect(on()).toBe(true);
+  });
+
+  it("stays in view under Only changed once turned on, as Width's Fill it writes", () => {
+    for (const parent of [STACK, ROW, GRID]) {
+      mountPage(button(parent));
+      choose("Width", "Fit");
+      fireEvent.click(fullWidth());
+      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      expect(anyFullWidth().closest("[hidden]")).toBeNull();
+      // Found by the CSS it writes in this parent too.
+      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.change(
+        screen.getByRole("searchbox", { name: "Find a setting" }),
+        { target: { value: parent === ROW ? "flex-grow" : "width" } }
+      );
+      expect(anyFullWidth().closest("[hidden]")).toBeNull();
+      cleanup();
+    }
   });
 
   it("writes nothing on an untouched Button", () => {

@@ -492,6 +492,23 @@ function childSizeRows(
   }
 }
 
+/**
+ * A Button's Full width as the value it is: Width's Fill under "Inside its
+ * parent", so it is changed, and found by the CSS it writes, as Width is.
+ * Where no parent is known it sets a width of 100% itself, as listed.
+ */
+function withFullWidthAsFill(
+  shortcuts: readonly IndexedRow[],
+  childRows: readonly IndexedRow[]
+): IndexedRow[] {
+  const width = childRows.find(row => row.id === CHILD_SIZE_IDS.width);
+  return shortcuts.map(row =>
+    row.id === SHORTCUT_IDS.fullWidth && width !== undefined
+      ? { ...row, css: width.css, set: width.set }
+      : row
+  );
+}
+
 /** Layout properties by their CSS names, as a search spells them. */
 function cssNamesOf(properties: readonly string[]): string[] {
   return properties.map(property => LAYOUT_CSS_NAMES[property] ?? property);
@@ -588,7 +605,10 @@ export function styleEntries(
           ? childSizeRows(parent, sections, flow)
           : []),
         ...(section.key === "size" && shortcuts !== undefined
-          ? shortcutRows(shortcuts.node, shortcuts.at)
+          ? withFullWidthAsFill(
+              shortcutRows(shortcuts.node, shortcuts.at),
+              childSizeRows(parent, sections, flow)
+            )
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),
         ...[
