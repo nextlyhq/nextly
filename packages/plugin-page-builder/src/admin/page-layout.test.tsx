@@ -1353,6 +1353,45 @@ describe("the menu on a site with one header & footer", () => {
     expect(values()).toMatchObject({ layout: null });
   });
 
+  it("keeps a choice the author makes while the different header is still being made, and takes the made one back", async () => {
+    answering(oneSet(true));
+    let finish: (made: {
+      id: string;
+      title: string;
+      header: { id: string; title: string };
+    }) => void = () => {};
+    ownHeaderWrites.makeOwnHeader.mockImplementationOnce(
+      (title: string) =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({
+              id: "own",
+              title,
+              header: { id: "own-h", title: `${title} header` },
+            });
+        })
+    );
+    toasts.success.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    // Still being made: the author chooses None meanwhile.
+    await choose("None");
+    await act(async () => {
+      finish({
+        id: "own",
+        title: "Pricing",
+        header: { id: "own-h", title: "Pricing header" },
+      });
+    });
+    expect(values()).toMatchObject({ layout: null, noHeaderFooter: true });
+    expect(toasts.success).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "own" })
+      )
+    );
+  });
+
   it("says the copied header stays because its uses could not be checked, not that another page uses it", async () => {
     answering(oneSet(true));
     ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unchecked");

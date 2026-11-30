@@ -811,6 +811,12 @@ function useOwnHeader<T extends FieldValues>(
     makeOwnHeader(title).then(
       made => {
         setBusy(false);
+        // A choice the author made while it was being made wins: the made
+        // header & footer is taken back, unused, and nothing is opened.
+        if (!sameChoice(handle.read(), before)) {
+          void undoOwnHeader(made).then(announceSetsChanged, () => undefined);
+          return;
+        }
         rememberMadeHeader(made.id, made.header.id);
         handle.write({ layout: made.id, noHeaderFooter: false });
         announceSetsChanged();
