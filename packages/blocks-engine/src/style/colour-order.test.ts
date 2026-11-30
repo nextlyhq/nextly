@@ -103,6 +103,12 @@ describe("orderWithMove", () => {
     );
   });
 
+  it("names an identity listed twice only once", () => {
+    expect(
+      orderWithMove(undefined, ["a", "b", "b", "c"], "c", { by: -1 })
+    ).toEqual(["a", "c", "b"]);
+  });
+
   it("writes an order the site can store", () => {
     const moved = orderWithMove(["color.text"], listed, "space.md", { by: 1 });
     expect(isColourOrder(moved)).toBe(true);

@@ -6,12 +6,17 @@
  */
 import {
   compileSiteSheet,
+  STYLE_CATALOG,
   type SiteToken,
   type SiteTokenSet,
+  type StyleLeaf,
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
+import { variablesFor } from "../../styles/style-colour";
+
 import { colourOrder, moveColour } from "./colour-groups";
+import { textStyleOptions } from "./text-style-choice";
 import {
   SPACING_STEPS_GROUP,
   addVariable,
@@ -135,6 +140,65 @@ describe("each list in the stored order", () => {
   });
 });
 
+describe("names the order keeps after what they named is gone", () => {
+  it("are read by no list and no picker, so none draws an empty row", () => {
+    const stale: SiteTokenSet = {
+      ...SET,
+      order: [
+        "ts-gone",
+        "radius.gone",
+        "color.gone",
+        "radius.lg",
+        "shadow.gone",
+      ],
+    };
+    const identities = (set: SiteTokenSet) =>
+      variableGroups(set)
+        .flatMap(group => group.entries.map(entry => entry.row.identity))
+        .sort();
+    // The same rows as with no order at all: nothing added, nothing blank.
+    expect(identities(stale)).toEqual(identities(SET));
+    for (const gone of [
+      "ts-gone",
+      "radius.gone",
+      "color.gone",
+      "shadow.gone",
+    ]) {
+      expect(listedOrder(stale)).not.toContain(gone);
+      expect(colourOrder(stale)).not.toContain(gone);
+    }
+    expect(listed(stale, "radius")).toEqual(["radius.lg", "radius.sm"]);
+    // A picker offering every length lists only what the site has.
+    const width = (
+      STYLE_CATALOG as unknown as readonly {
+        property: string;
+        shape: unknown;
+      }[]
+    ).find(entry => entry.property === "width")?.shape as StyleLeaf;
+    const offered = variablesFor(width, stale).map(v => v.identity);
+    expect(offered).toEqual(
+      variablesFor(width, { ...SET, order: ["radius.lg"] }).map(v => v.identity)
+    );
+    expect(offered.filter(id => id.endsWith(".gone"))).toEqual([]);
+    expect(
+      textStyleOptions(
+        [
+          {
+            id: "ts-kept",
+            slug: "kept",
+            label: "Kept",
+            orderIndex: 0,
+            role: "text",
+            styles: {},
+          },
+        ],
+        stale,
+        "light"
+      ).map(option => option.id)
+    ).toEqual(["ts-kept"]);
+  });
+});
+
 describe("moving a value", () => {
   it("moves a type size, a spacing, a radius and a shadow one place", () => {
     const cases: [string, string, -1 | 1, string[]][] = [
@@ -216,6 +280,14 @@ describe("adding into Spacing steps", () => {
     const into = inAddedGroup(made.tokens, made.at, SPACING_STEPS_GROUP);
     expect(into.tokens[made.at]?.group).toBe(SPACING_STEPS_GROUP);
     expect(listed(into, "spacing").at(-1)).toBe(into.tokens[made.at]?.name);
+  });
+
+  it("puts a colour added from a colour group called Spacing steps in that group", () => {
+    const made = addVariable(SET, "colour");
+    expect(
+      inAddedGroup(made.tokens, made.at, SPACING_STEPS_GROUP).tokens[made.at]
+        ?.group
+    ).toBe(SPACING_STEPS_GROUP);
   });
 
   it("leaves a spacing added from Spacing's own add row without a group", () => {

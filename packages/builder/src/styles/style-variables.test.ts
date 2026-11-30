@@ -470,12 +470,44 @@ describe("the order a picker lists variables in", () => {
     ]);
     expect(site(moved, GAP)).toEqual(site(moved, PADDING_START));
     expect(site(moved, RADIUS)).toEqual(["radius.large", "radius.small"]);
-    expect(site(moved, BOX_SHADOW)).toEqual(["shadow.mine-deep", "shadow.mine-soft"]);
+    expect(site(moved, BOX_SHADOW)).toEqual([
+      "shadow.mine-deep",
+      "shadow.mine-soft",
+    ]);
     expect(
       variablesFor(COLOR, moved)
         .map(token => token.name)
         .filter(name => name === "color.brand" || name === "color.text")
     ).toEqual(["color.text", "color.brand"]);
+  });
+
+  it("keeps where each family sits in a list of every length, ordering each family in its own places", () => {
+    const mixed: SiteTokenSet = {
+      tokens: [
+        dim("space.tight", "8px"),
+        dim("radius.small", "4px"),
+        dim("space.wide", "24px"),
+        dim("radius.large", "16px"),
+      ],
+    };
+    const lengths = (set: SiteTokenSet) =>
+      variablesFor(WIDTH, set)
+        .map(token => token.name)
+        .filter(name => mixed.tokens.some(token => token.name === name));
+    // Nothing moved: as stored, families interleaved as before.
+    expect(lengths(mixed)).toEqual([
+      "space.tight",
+      "radius.small",
+      "space.wide",
+      "radius.large",
+    ]);
+    // A radius moved: the radii swap within the radii's own places.
+    expect(lengths({ ...mixed, order: ["radius.large"] })).toEqual([
+      "space.tight",
+      "radius.large",
+      "space.wide",
+      "radius.small",
+    ]);
   });
 
   it("lists an older site's values as stored when its order holds colours only", () => {

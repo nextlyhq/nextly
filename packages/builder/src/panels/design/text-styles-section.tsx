@@ -131,7 +131,15 @@ export function TextStylesSection(
       className="nx-vars__group nx-text-styles"
       aria-labelledby={headingId}
     >
-      <div className="nx-vars__group-head">
+      <div
+        className="nx-vars__group-head"
+        // A text style dropped on the heading goes to the list's end.
+        {...(writable
+          ? headingDrop({ dragging, setDragging }, id =>
+              moveTextStyleIn(props, listed, id, { before: undefined })
+            )
+          : {})}
+      >
         <h3 className="nx-vars__group-name" id={headingId}>
           {EDITOR_WORDS.textStyles}
         </h3>
@@ -178,6 +186,34 @@ async function runPlan(
   });
   if (refused !== undefined) return { refused };
   return made === undefined ? { refused: NO_WRITE } : { id: made };
+}
+
+/**
+ * Moves a text style through the host's variable write, one Undo step:
+ * the refusal in words, or nothing once written or where nothing moves.
+ */
+function moveTextStyleIn(
+  panel: TextStylesSectionProps,
+  listed: readonly string[],
+  id: string,
+  to: OrderMove
+): string | undefined {
+  const next = movedTextStyle(panel.tokens, listed, id, to);
+  if (next === undefined) return undefined;
+  if (panel.onTokens === undefined) return NO_WRITE;
+  panel.onTokens(next);
+  return undefined;
+}
+
+/** Where a text style is listed under a set of variables. */
+function textStyleAt(
+  panel: TextStylesSectionProps,
+  tokens: SiteTokenSet,
+  id: string
+): number {
+  return textStyleOptions(panel.library, tokens, panel.mode).findIndex(
+    option => option.id === id
+  );
 }
 
 /**
@@ -287,6 +323,21 @@ function TextStyleRow({
   const renamable = writable && !row.locked;
   // The sample in the style's real font, the site's face loaded for previews.
   const preview = usePanelFontStyle(option.preview);
+  // After a move, focus goes back to this row once it is drawn in its new
+  // place: moved down, the browser takes focus off a row it moves, so it is
+  // put back after each draw until the row has reached its place.
+  const at = listed.indexOf(row.id);
+  const refocusUntil = React.useRef<number | null>(null);
+  const [, setRefocusTick] = React.useState(0);
+  React.useEffect(() => {
+    const target = refocusUntil.current;
+    const own = button.current;
+    if (target === null || own === null) return;
+    // Only taken back from nowhere: focus the author put elsewhere stays.
+    const active = own.ownerDocument.activeElement;
+    if (active === null || active === own.ownerDocument.body) own.focus();
+    if (at === target) refocusUntil.current = null;
+  });
   if (renaming) {
     return (
       <li className="nx-vars__item">
@@ -314,14 +365,18 @@ function TextStyleRow({
   // A move writes the site's variables, one step Undo takes back, and keeps
   // the focus on this row, which stays mounted under its id.
   const moveOne = (id: string, to: OrderMove): void => {
+    const refused = moveTextStyleIn(panel, listed, id, to);
+    setRefusal(refused ?? null);
+    if (refused !== undefined) return;
     const next = movedTextStyle(panel.tokens, listed, id, to);
-    if (next === undefined) return;
-    if (panel.onTokens === undefined) {
-      setRefusal(NO_WRITE);
-      return;
-    }
-    panel.onTokens(next);
+    refocusUntil.current =
+      next === undefined ? null : textStyleAt(panel, next, row.id);
+    // A host that never draws the new order lets go soon after.
+    window.setTimeout(() => {
+      refocusUntil.current = null;
+    }, 1000);
     button.current?.focus();
+    setRefocusTick(tick => tick + 1);
   };
   const move = (to: OrderMove): void => moveOne(row.id, to);
   const dragged = writable ? lineDrag(row.id, drag, moveOne) : {};
@@ -439,6 +494,26 @@ function lineDrag(
       if (dragged === null || dragged === id) return;
       // The dragged style moves, before this one.
       move(dragged, { before: id });
+    },
+  };
+}
+
+/** The heading's drop: a dragged text style goes to the list's end. */
+function headingDrop(
+  drag: TextStyleDrag,
+  move: (id: string) => void
+): React.HTMLAttributes<HTMLDivElement> {
+  return {
+    onDragOver: event => {
+      if (drag.dragging === null) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    },
+    onDrop: event => {
+      event.preventDefault();
+      const dragged = drag.dragging;
+      drag.setDragging(null);
+      if (dragged !== null) move(dragged);
     },
   };
 }

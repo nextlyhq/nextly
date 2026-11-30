@@ -254,11 +254,10 @@ test("values and text styles move by drag, menu and keys, kept for every author 
     panel = await openTab(page, /^(Type|Text)/);
     await menuMove(page, panel, "Heading 1", "Move up");
     await expect.poll(() => names(panel, "Type scale")).toEqual(TYPE);
-    await altMove(
-      page,
-      panel.getByRole("button", { name: /^Text styles: Lead/ }),
-      "ArrowDown"
-    );
+    const lead = panel.getByRole("button", { name: /^Text styles: Lead/ });
+    await altMove(page, lead, "ArrowDown");
+    // Moved down, the row keeps the focus, so the next press moves it again.
+    await expect(lead).toBeFocused();
     await expectOrders(page);
 
     // Stored as display only: the same variables under the same names and

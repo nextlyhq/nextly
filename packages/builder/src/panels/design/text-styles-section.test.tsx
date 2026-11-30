@@ -840,6 +840,28 @@ describe("putting text styles in order", () => {
     expect(listedBy(written(onTokens))).toEqual(["Lead", "Eyebrow", "Quote"]);
   });
 
+  it("goes to the end when dropped on the list's heading", () => {
+    const { onTokens } = mount({ library: LIBRARY, tokens: TOKENS });
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      effectAllowed: "move",
+      dropEffect: "move",
+    };
+    const line = row(/^Text styles: Eyebrow/).closest(".nx-vars__line");
+    const heading = document.querySelector(
+      ".nx-text-styles .nx-vars__group-head"
+    );
+    if (!(line instanceof HTMLElement) || !(heading instanceof HTMLElement)) {
+      throw new Error("no row or heading");
+    }
+    fireEvent.dragStart(line, { dataTransfer });
+    fireEvent.dragOver(heading, { dataTransfer });
+    fireEvent.drop(heading, { dataTransfer });
+    expect(listedBy(written(onTokens))).toEqual(["Quote", "Lead", "Eyebrow"]);
+  });
+
   it("changes not one byte of the site's sheet", () => {
     const { onTokens } = mount({ library: LIBRARY, tokens: TOKENS });
     fireEvent.keyDown(row(/^Text styles: Eyebrow/), {

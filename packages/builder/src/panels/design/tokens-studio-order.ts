@@ -92,7 +92,12 @@ export function inAddedGroup(
   group: string | undefined
 ): SiteTokenSet {
   const token = tokens.tokens[at];
-  if (group !== SPACING_STEPS_GROUP || token === undefined) {
+  // A colour joins its named group, whatever the group is called.
+  if (
+    group !== SPACING_STEPS_GROUP ||
+    token === undefined ||
+    token.kind === "color"
+  ) {
     return inColourGroup(tokens, at, group);
   }
   if (lengthFamilyOf(token) !== "spacing") return tokens;

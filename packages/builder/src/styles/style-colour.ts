@@ -92,6 +92,7 @@ import { parseColour, toHex } from "@nextlyhq/ui/color";
 
 import {
   lengthFamilyOf,
+  variableGroupOf,
   type LengthFamily,
 } from "../panels/design/tokens-studio";
 import { listedOrder } from "../panels/design/tokens-studio-order";
@@ -425,16 +426,38 @@ function offeredTokens(
 }
 
 /**
- * The variables in the order the Design panel lists them (`listedOrder`):
- * colours in the site's colour order, and every other kind in the site's
- * stored order, so a picker lists what Design lists, in its order. A variable
- * Design does not list keeps its place after the ones it does.
+ * The variables with each of Design's lists in the order Design lists it
+ * (`listedOrder`): colours in the site's colour order, every other kind in
+ * the site's stored order. Each list is ordered within the places its
+ * variables already hold, so a field offering several kinds of length lists
+ * them interleaved as stored, as it always did, while each family keeps its
+ * own order.
  */
 function inListedOrder(
   variables: readonly SiteVariable[],
   order: readonly string[]
 ): SiteVariable[] {
-  return inStoredOrder(variables, variable => variable.identity, order);
+  const listOf = (variable: SiteVariable): string => variableGroupOf(variable);
+  const lists = new Map<string, SiteVariable[]>();
+  for (const variable of variables) {
+    const key = listOf(variable);
+    const list = lists.get(key);
+    if (list === undefined) lists.set(key, [variable]);
+    else list.push(variable);
+  }
+  for (const [key, list] of lists) {
+    lists.set(
+      key,
+      inStoredOrder(list, variable => variable.identity, order)
+    );
+  }
+  const taken = new Map<string, number>();
+  return variables.map(variable => {
+    const key = listOf(variable);
+    const at = taken.get(key) ?? 0;
+    taken.set(key, at + 1);
+    return lists.get(key)?.[at] ?? variable;
+  });
 }
 
 /**

@@ -80,6 +80,9 @@ export function orderWithMove(
   identity: string,
   move: OrderMove
 ): string[] | undefined {
+  // Listed once each: two variables can share an identity, and an order
+  // naming one twice is one the site refuses to store.
+  listed = [...new Set(listed)];
   const from = listed.indexOf(identity);
   if (from === -1) return undefined;
   const rest = listed.filter(id => id !== identity);
