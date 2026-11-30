@@ -213,6 +213,21 @@ export const LINK_HINT_WORDS = {
 } as const;
 
 /**
+ * Putting Design's values and text styles in order: the ⋯ menu's moves, why
+ * one is grayed at either end of its list, and Spacing's second group, which
+ * holds the spacing steps a site keeps as a scale.
+ */
+export const DESIGN_ORDER_WORDS = {
+  moveUp: "Move up",
+  moveDown: "Move down",
+  moveToGroup: "Move to group…",
+  atTop: "Already at the top",
+  atBottom: "Already at the bottom",
+  spacingSteps: "Spacing steps",
+  noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.

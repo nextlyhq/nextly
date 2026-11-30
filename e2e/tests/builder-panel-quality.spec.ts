@@ -16,6 +16,9 @@
  *   24 by 24 pixels.
  * - **Focus returns:** a menu or popover closed with Escape gives focus back
  *   to what opened it.
+ * - **A style edited on its own:** a Button style's editor (Design › Styles)
+ *   fits at the narrowest, 320px and the widest, and axe finds nothing on it,
+ *   in light and dark.
  *
  * Each test makes its own page, named uniquely, and reads through its own
  * account, so no lock is needed.
@@ -28,6 +31,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { gotoAdmin } from "./support/admin";
 import { settleTransitions } from "./support/axe-scan.mjs";
 import { canvasBlock } from "./support/canvas-frame";
+import { openDesignGroup } from "./support/design-groups";
 import { ownSeat, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -542,5 +546,87 @@ test.describe("the block panel", () => {
       }
       expect(small).toEqual([]);
     });
+  });
+
+  test.describe("a Button style, edited on its own", () => {
+    ownSeat(8);
+
+    /** The builder on a new page, with Design › Styles › Button › Outline open. */
+    async function openButtonStyle(
+      page: Page,
+      scheme: "light" | "dark" = "light"
+    ): Promise<Locator> {
+      const inspector = await openHeading(page, scheme);
+      await page
+        .getByRole("navigation", { name: "Editor panels" })
+        .getByRole("button", { name: "Design", exact: true })
+        .click();
+      const design = page.getByRole("region", { name: "Design panel" });
+      await design.getByRole("tab", { name: /^Styles/ }).click();
+      const styles = design.getByRole("region", { name: "Block styles" });
+      await openDesignGroup(styles, "Button");
+      await styles
+        .getByRole("list", { name: "Button styles" })
+        .getByRole("button", { name: /^Outline(,|$)/ })
+        .click();
+      await expect(
+        inspector.getByRole("group", { name: "Editing Outline" })
+      ).toBeVisible();
+      await openSections(inspector);
+      return inspector;
+    }
+
+    test("fits at the narrowest, 320px and the widest, with classic scrollbars", async ({
+      page,
+    }) => {
+      const inspector = await openButtonStyle(page);
+      await forceClassicScrollbars(page);
+      const narrowest = await setInspectorWidth(page, inspector, 200);
+      expect(narrowest).toBeLessThanOrEqual(320);
+      for (const target of [narrowest, 320, 520]) {
+        const width = await setInspectorWidth(page, inspector, target);
+        expect(
+          Math.abs(width - target),
+          `reached ${width}px for ${target}px`
+        ).toBeLessThanOrEqual(2);
+        await openSections(inspector);
+        await settleTransitions(page);
+        await settleLayout(inspector);
+        const at = `the Button style at ${width}px`;
+        expect(await overflowOf(inspector), at).toEqual({
+          scrolls: [],
+          past: [],
+        });
+        expect
+          .soft(await clippedWords(inspector), `${at}: words cut`)
+          .toEqual([]);
+      }
+    });
+
+    for (const scheme of ["light", "dark"] as const) {
+      test(`axe finds nothing on it, ${scheme}`, async ({ page }) => {
+        const inspector = await openButtonStyle(page, scheme);
+        await inspector.evaluate(root => {
+          for (const element of [root, ...root.querySelectorAll("*")]) {
+            if (element.scrollTop > 0) element.scrollTop = 0;
+          }
+        });
+        await settleTransitions(page);
+        const results = await new AxeBuilder({ page })
+          .include('[aria-label="Inspector"]')
+          .withTags(AA_TAGS)
+          .analyze();
+        expect(results.passes.length).toBeGreaterThan(10);
+        expect(
+          results.violations.map(violation => ({
+            id: violation.id,
+            targets: violation.nodes
+              .flatMap(node => node.target.map(String))
+              .slice(0, 5),
+          })),
+          scheme
+        ).toEqual([]);
+      });
+    }
   });
 });

@@ -415,3 +415,129 @@ describe("what reads as Fluid", () => {
     });
   });
 });
+
+describe("the order a picker lists variables in", () => {
+  const dim = (name: string, light: string, group?: string) => ({
+    name,
+    kind: "dimension" as const,
+    values: { light },
+    ...(group === undefined ? {} : { group }),
+  });
+  const SET: SiteTokenSet = {
+    tokens: [
+      { name: "color.brand", kind: "color", values: { light: "#123456" } },
+      { name: "color.text", kind: "color", values: { light: "#111111" } },
+      dim("space.tight", "24px"),
+      dim("space.wide", "16px"),
+      dim("space.xs", "8px", "Spacing steps"),
+      dim("space.sm", "12px", "Spacing steps"),
+      dim("radius.small", "4px"),
+      dim("radius.large", "16px"),
+      {
+        name: "shadow.mine-soft",
+        kind: "shadow",
+        values: { light: "0 1px 2px rgb(0 0 0 / 0.1)" },
+      },
+      {
+        name: "shadow.mine-deep",
+        kind: "shadow",
+        values: { light: "0 8px 24px rgb(0 0 0 / 0.2)" },
+      },
+    ],
+  };
+  const site = (set: SiteTokenSet, leaf: StyleLeaf): string[] =>
+    variablesFor(leaf, set)
+      .map(token => token.name)
+      // Only this site's own: the engine's built-in spacing lists too.
+      .filter(name => SET.tokens.some(token => token.name === name));
+
+  it("lists spacing, radius and shadows as Design lists them, in the stored order", () => {
+    const moved: SiteTokenSet = {
+      ...SET,
+      order: [
+        "color.text",
+        "space.wide",
+        "radius.large",
+        "space.sm",
+        "shadow.mine-deep",
+      ],
+    };
+    expect(site(moved, PADDING_START)).toEqual([
+      "space.wide",
+      "space.tight",
+      "space.sm",
+      "space.xs",
+    ]);
+    expect(site(moved, GAP)).toEqual(site(moved, PADDING_START));
+    expect(site(moved, RADIUS)).toEqual(["radius.large", "radius.small"]);
+    expect(site(moved, BOX_SHADOW)).toEqual([
+      "shadow.mine-deep",
+      "shadow.mine-soft",
+    ]);
+    expect(
+      variablesFor(COLOR, moved)
+        .map(token => token.name)
+        .filter(name => name === "color.brand" || name === "color.text")
+    ).toEqual(["color.text", "color.brand"]);
+  });
+
+  it("keeps where each family sits in a list of every length, ordering each family in its own places", () => {
+    const mixed: SiteTokenSet = {
+      tokens: [
+        dim("space.tight", "8px"),
+        dim("radius.small", "4px"),
+        dim("space.wide", "24px"),
+        dim("radius.large", "16px"),
+      ],
+    };
+    const lengths = (set: SiteTokenSet) =>
+      variablesFor(WIDTH, set)
+        .map(token => token.name)
+        .filter(name => mixed.tokens.some(token => token.name === name));
+    // Nothing moved: as stored, families interleaved as before.
+    expect(lengths(mixed)).toEqual([
+      "space.tight",
+      "radius.small",
+      "space.wide",
+      "radius.large",
+    ]);
+    // A radius moved: the radii swap within the radii's own places.
+    expect(lengths({ ...mixed, order: ["radius.large"] })).toEqual([
+      "space.tight",
+      "radius.large",
+      "space.wide",
+      "radius.small",
+    ]);
+  });
+
+  it("keeps a colour in the colour order even where its code name reads like a line height", () => {
+    const odd: SiteTokenSet = {
+      tokens: [
+        dim("font-size.probe", "16px"),
+        { name: "color.accent", kind: "color", values: { light: "#123456" } },
+        {
+          name: "line-height.probe",
+          kind: "color",
+          values: { light: "#654321" },
+        },
+      ],
+      order: ["line-height.probe", "color.accent"],
+    };
+    expect(
+      variablesFor(COLOR, odd)
+        .map(token => token.name)
+        .filter(name => name === "line-height.probe" || name === "color.accent")
+    ).toEqual(["line-height.probe", "color.accent"]);
+  });
+
+  it("lists an older site's values as stored when its order holds colours only", () => {
+    const older: SiteTokenSet = { ...SET, order: ["color.text"] };
+    expect(site(older, PADDING_START)).toEqual([
+      "space.tight",
+      "space.wide",
+      "space.xs",
+      "space.sm",
+    ]);
+    expect(site(older, RADIUS)).toEqual(["radius.small", "radius.large"]);
+  });
+});
