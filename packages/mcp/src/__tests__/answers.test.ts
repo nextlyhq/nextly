@@ -97,6 +97,23 @@ describe("admin links", () => {
     expect(text).toContain("Spring menu (ID `12`)");
   });
 
+  it("builds links on the site's origin alone, so a token in its address never travels", () => {
+    for (const origin of [
+      "https://site.example/?token=secret-token",
+      "https://site.example/base/path?access_token=secret-token#secret-token",
+    ]) {
+      expect(adminLink("/admin/media/m1", origin)).toBe(
+        "https://site.example/admin/media/m1"
+      );
+      const text = answerText(ENTRY, {
+        title: "Get an entry",
+        format: "detailed",
+        adminOrigin: origin,
+      });
+      expect(text).not.toContain("secret-token");
+    }
+  });
+
   it("names a thing without a link when the door gave no site address", () => {
     const text = answerText(ENTRY, {
       title: "Get an entry",
