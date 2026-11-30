@@ -539,6 +539,32 @@ describe("the previews in real fonts and true sizes", () => {
     expect(px(/^Heading 3/)).toBeGreaterThan(px(/^Body/));
   });
 
+  it("draws a row in the font the canvas measures once it is measured", async () => {
+    // The canvas draws Body in Arial (a text style's font at this width, say),
+    // while the row's own base font is Georgia.
+    const page = document.createElement("div");
+    page.className = "nx-pb-page";
+    page.style.fontSize = "16px";
+    page.style.fontFamily = "Arial";
+    document.body.append(page);
+    try {
+      render(
+        <Hosted
+          tokens={{
+            ...SITE,
+            siteText: { body: { fontFamily: "Georgia, serif" } },
+          }}
+          groups={["type", "fonts"]}
+        />
+      );
+      await waitFor(() =>
+        expect(preview(/^Body/).style.fontFamily).toBe("Arial")
+      );
+    } finally {
+      page.remove();
+    }
+  });
+
   it("says what the page measures for a row that writes nothing, with its tooltip", async () => {
     const page = document.createElement("div");
     page.className = "nx-pb-page";

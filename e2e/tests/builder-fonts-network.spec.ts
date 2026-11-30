@@ -16,7 +16,9 @@
  * The Design panel's previews draw the same fonts in the builder's own
  * document: with the Text tab open, every font file still comes from the
  * site, and a site font named like the builder's own leaves the builder's
- * buttons and labels as they were.
+ * buttons and labels as they were. At the panel's narrowest, 240px, every
+ * Site text sample is whole, the headings in the site's font and in the
+ * order of their sizes, a fluid H1 included.
  *
  * @module tests/builder-fonts-network.spec
  */
@@ -521,6 +523,127 @@ test("Design's text previews draw the site's fonts from the site only, and leave
     expect(previews).not.toMatch(
       /font-family:"(Inter|Fixture Sans|Fixture Serif)"/
     );
+  } finally {
+    await writeStyle(page, { tokens: before.tokens, fonts: before.fonts });
+  }
+});
+
+test("at 240px every Site text sample is whole, in the site's Headings font, and in size order", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await gotoAdmin(page, "/");
+  const before = await stored(page);
+  try {
+    await addFromCatalogue(page, {
+      id: "fixture-serif",
+      weights: [400, 700],
+      styles: ["normal"],
+    });
+    const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+    await writeStyle(page, {
+      fonts: (await stored(page)).fonts,
+      tokens: {
+        tokens: [
+          {
+            name: "font.heading",
+            kind: "fontFamily",
+            values: { light: '"Fixture Serif", serif' },
+          },
+          // H1 fluid from 32px on a 360px screen to 48px on a 1280px one.
+          {
+            name: "font-size.h1",
+            kind: "dimension",
+            values: { light: "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)" },
+          },
+          { name: "line-height.h1", kind: "number", values: { light: "1.17" } },
+        ],
+        siteText: Object.fromEntries(
+          headings.map(level => [
+            level,
+            {
+              fontSize: { $token: `font-size.${level}` },
+              lineHeight: { $token: `line-height.${level}` },
+              fontFamily: { $token: "font.heading" },
+            },
+          ])
+        ),
+      },
+    });
+    const created = await page.request.post(PAGES, {
+      data: {
+        title: `Narrow Site text ${STAMP}`,
+        slug: `narrow-site-text-${STAMP}`,
+        status: "draft",
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      },
+    });
+    expect(created.ok(), `seeding the page: ${await created.text()}`).toBe(
+      true
+    );
+    const pageId = ((await created.json()) as { item: { id: string } }).item.id;
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await gotoAdmin(page, `/collections/pages/${pageId}/builder?field=content`);
+    const rail = page.getByRole("navigation", { name: "Editor panels" });
+    await rail.waitFor();
+    const panel = page.getByRole("region", { name: "Design panel" });
+    if (!(await panel.isVisible())) {
+      await rail.getByRole("button", { name: "Design", exact: true }).click();
+    }
+    await panel.getByRole("tab", { name: /^Type/ }).click();
+    const section = panel.getByRole("region", { name: "Site text" });
+    await page.getByRole("separator", { name: "Panel and canvas" }).focus();
+    await page.keyboard.press("Home");
+    await expect
+      .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+      .toBeLessThanOrEqual(240);
+
+    await expect(
+      section.getByRole("button", { name: /^Site text: Heading 1,/ })
+    ).toContainText("H1 · 32 → 48 / 1.17");
+    const samples = section.locator(".nx-site-text__preview");
+    await expect(samples).toHaveCount(10);
+    // Whole: no sample is cut or scrolls.
+    const cut = await samples.evaluateAll(elements =>
+      elements
+        .filter(
+          each =>
+            each.scrollWidth > each.clientWidth + 1 ||
+            getComputedStyle(each).textOverflow === "ellipsis"
+        )
+        .map(each => each.textContent)
+    );
+    expect(cut, "Site text samples cut short").toEqual([]);
+    await expect(samples.first()).toHaveText("Body text reads like this.");
+
+    // The heading samples in Fixture Serif, by its preview-only name.
+    const sample = (level: number) =>
+      section
+        .getByRole("button", {
+          name: new RegExp(`^Site text: Heading ${String(level)},`),
+        })
+        .locator(".nx-site-text__preview");
+    await expect
+      .poll(() =>
+        sample(1).evaluate(element => getComputedStyle(element).fontFamily)
+      )
+      .toMatch(/^"?nx-panel-font-\d+"?,/);
+
+    // In the order of their sizes, the fluid H1 measured at the canvas.
+    const sizes: number[] = [];
+    for (const level of [1, 2, 3, 4, 5, 6]) {
+      sizes.push(
+        await sample(level).evaluate(element =>
+          Number.parseFloat(getComputedStyle(element).fontSize)
+        )
+      );
+    }
+    for (let at = 1; at < sizes.length; at += 1) {
+      expect(
+        sizes[at - 1],
+        `Heading ${String(at)} over Heading ${String(at + 1)}`
+      ).toBeGreaterThan(sizes[at] ?? Infinity);
+    }
   } finally {
     await writeStyle(page, { tokens: before.tokens, fonts: before.fonts });
   }

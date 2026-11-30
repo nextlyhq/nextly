@@ -365,9 +365,7 @@ function chipTip(
 
 /**
  * A row's sample, in its real font and at a size in the order of the sizes
- * the rows draw at. Its font is the one the row writes, else the one the
- * canvas draws it in, else what the site writes for it while the canvas is
- * not measured yet.
+ * the rows draw at.
  */
 function RowSample({
   row,
@@ -383,9 +381,12 @@ function RowSample({
   classes: readonly NamedClass[] | undefined;
 }): React.JSX.Element {
   const width = useCanvasWidth();
+  // The font the canvas measures, once it is measured: what the page draws,
+  // a text style's font at the canvas's width included. Before that, the
+  // font the row writes, else what the site writes for it.
   const family = usePanelFont(
-    rowOwnFontStack(tokens, row.role, mode, classes) ??
-      measured?.family ??
+    measured?.family ??
+      rowOwnFontStack(tokens, row.role, mode, classes) ??
       rowFontStack(tokens, row.role, mode, classes)
   );
   const heading = /^h[1-6]$/.test(row.role);
