@@ -82,17 +82,30 @@ function deviceIcon(
 /**
  * The editor's accent, read off the element the sample is drawn under, for
  * the tile outline inside the frame, where the editor's tokens don't reach.
+ * Read once, and again when the editor's theme changes, which the editor
+ * states on its root's class.
  */
 function useAccent(element: HTMLElement | null): string | undefined {
   const [accent, setAccent] = React.useState<string | undefined>(undefined);
   useIsomorphicLayoutEffect(() => {
     if (element === null) return;
-    const read = element.ownerDocument.defaultView
-      ?.getComputedStyle(element)
-      .getPropertyValue("--nx-builder-accent")
-      .trim();
-    setAccent(read === undefined || read === "" ? undefined : read);
-  });
+    const view = element.ownerDocument.defaultView;
+    const read = (): void => {
+      const value = view
+        ?.getComputedStyle(element)
+        .getPropertyValue("--nx-builder-accent")
+        .trim();
+      setAccent(value === undefined || value === "" ? undefined : value);
+    };
+    read();
+    if (view?.MutationObserver === undefined) return;
+    const observer = new view.MutationObserver(read);
+    observer.observe(element.ownerDocument.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme"],
+    });
+    return () => observer.disconnect();
+  }, [element]);
   return accent;
 }
 

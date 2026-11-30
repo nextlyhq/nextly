@@ -247,7 +247,7 @@ test.describe("a block style's sample", () => {
     await expect(
       border.getByRole("button", { name: "Same on all sides" })
     ).toHaveAttribute("aria-pressed", "true");
-    const width = border.getByLabel("Width");
+    const width = border.getByRole("textbox", { name: "Width" });
     await width.fill("2");
     await width.blur();
 

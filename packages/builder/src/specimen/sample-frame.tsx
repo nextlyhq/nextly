@@ -45,9 +45,11 @@ import {
 /**
  * The sample's own rules inside its frame: the tiles side by side, on the
  * site's ground in the site's ink (the variables the canvas's page surface
- * reads, under the site's prefix), each with its state's name, and the tile
- * being edited outlined in the editor's accent, which the host hands in as
- * a property because the editor's tokens don't reach the frame.
+ * reads, under the site's prefix), each with its state's name in that ink,
+ * which reads on that ground, and the tile being edited outlined in the
+ * editor's accent, which the host hands in as a property because the
+ * editor's tokens don't reach the frame. Its name is bold, not tinted: the
+ * accent on the site's ground may not be readable as text.
  */
 function sampleFrameSheet(tokenPrefix: string | undefined): string {
   const { prefix } = resolveTokenPrefix(tokenPrefix);
@@ -67,11 +69,9 @@ html, body { margin: 0; background: transparent; }
   background: ${ground}; color: ${ink};
 }
 .nx-sample-tile__block { display: flex; justify-content: center; max-width: 100%; }
-.nx-sample-tile__state { font: 500 10.5px/1.2 system-ui, sans-serif; opacity: 0.7; }
+.nx-sample-tile__state { font: 500 10.5px/1.2 system-ui, sans-serif; }
 .nx-sample-tile[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--nx-sample-accent, Highlight); }
-.nx-sample-tile[aria-current="true"] .nx-sample-tile__state {
-  color: var(--nx-sample-accent, Highlight); font-weight: 600; opacity: 1;
-}
+.nx-sample-tile[aria-current="true"] .nx-sample-tile__state { font-weight: 700; }
 `;
 }
 
@@ -100,7 +100,9 @@ function useContentHeight(content: HTMLElement | null): number | undefined {
   const [height, setHeight] = React.useState<number | undefined>(undefined);
   useIsomorphicLayoutEffect(() => {
     if (content === null) return;
-    const read = (): void => setHeight(content.offsetHeight);
+    // Rounded up, so a part of a pixel never scrolls the frame.
+    const read = (): void =>
+      setHeight(Math.ceil(content.getBoundingClientRect().height));
     read();
     const view = content.ownerDocument.defaultView;
     if (view?.ResizeObserver === undefined) return;
@@ -128,14 +130,26 @@ function usePanelWidth(view: HTMLElement | null): number | undefined {
   return width;
 }
 
-/** The canvas's mode marker, stated on the frame's root while it is shown. */
-function useModeMarker(body: HTMLElement | null, marker: string | undefined) {
+/** An attribute of the frame's root, stated or removed. */
+function stateOn(root: HTMLElement, name: string, value: string | undefined) {
+  if (value === undefined || value === "") root.removeAttribute(name);
+  else root.setAttribute(name, value);
+}
+
+/**
+ * The canvas's mode marker, direction and language, stated on the frame's
+ * root, so the sample answers the site's dark rules, its right-to-left
+ * sides and its language rules as the canvas's page does.
+ */
+function usePageMarks(body: HTMLElement | null, mode: CanvasMode): void {
+  const { marker, dir, lang } = mode;
   useIsomorphicLayoutEffect(() => {
     const root = body?.ownerDocument.documentElement;
     if (root === undefined) return;
-    if (marker === undefined) root.removeAttribute(DARK_MODE_ATTRIBUTE);
-    else root.setAttribute(DARK_MODE_ATTRIBUTE, marker);
-  }, [body, marker]);
+    stateOn(root, DARK_MODE_ATTRIBUTE, marker);
+    stateOn(root, "dir", dir);
+    stateOn(root, "lang", lang);
+  }, [body, marker, dir, lang]);
 }
 
 /** The canvas's sheets, as elements of the sample's frame. */
@@ -149,9 +163,16 @@ function CopiedSheets({
       {/* The order is the cascade's, so a sheet is known by its place. */}
       {sheets.map(sheet =>
         sheet.kind === "link" ? (
-          <link key={sheet.at} rel="stylesheet" href={sheet.href} />
+          <link
+            key={sheet.at}
+            rel="stylesheet"
+            href={sheet.href}
+            media={sheet.media}
+          />
         ) : (
-          <style key={sheet.at}>{sheet.css}</style>
+          <style key={sheet.at} media={sheet.media}>
+            {sheet.css}
+          </style>
         )
       )}
     </>
@@ -186,13 +207,21 @@ function frameStyle(
   };
 }
 
-/** The strip the tiles fill: the panel's width, in the editor's accent. */
+/**
+ * The strip the tiles fill: the panel's width, or the device's where the
+ * device is narrower, so no tile is cut off; in the editor's accent.
+ */
 function contentStyle(
   panelWidth: number | undefined,
+  deviceWidth: number | undefined,
   accent: string | undefined
 ): React.CSSProperties {
+  const width =
+    panelWidth === undefined || deviceWidth === undefined
+      ? panelWidth
+      : Math.min(panelWidth, deviceWidth);
   return {
-    ...(panelWidth === undefined ? {} : { width: `${panelWidth}px` }),
+    ...(width === undefined ? {} : { width: `${width}px` }),
     ...(accent === undefined
       ? {}
       : ({ "--nx-sample-accent": accent } as React.CSSProperties)),
@@ -215,7 +244,7 @@ export function SampleFrame({
   const deviceWidth = useCanvasWidth(canvasRoot);
   const panelWidth = usePanelWidth(view);
   const height = useContentHeight(content);
-  useModeMarker(body, mode.marker);
+  usePageMarks(body, mode);
   // The sample's own sheet first, the tiles, then the canvas's sheets, so
   // the site's variables win over the defaults the sample's compile writes.
   const page = (
@@ -224,7 +253,7 @@ export function SampleFrame({
       <div
         ref={setContent}
         className="nx-sample-content"
-        style={contentStyle(panelWidth, accent)}
+        style={contentStyle(panelWidth, deviceWidth, accent)}
       >
         {children}
       </div>

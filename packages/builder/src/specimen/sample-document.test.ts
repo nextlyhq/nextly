@@ -13,6 +13,7 @@ import {
   sampleDocument,
   sampleNodeId,
   sampleStyle,
+  standInBlock,
 } from "./sample-document";
 
 /*
@@ -30,6 +31,15 @@ beforeAll(() => {
         description: "A button.",
         example: { props: { label: "Get started" } },
         defaultProps: { label: "", kind: "button" },
+        props: {},
+        render: () => null,
+      },
+      {
+        name: "acme/card",
+        version: 3,
+        description: "A card whose props are on their third version.",
+        example: { props: { title: "A card" } },
+        migrate: { 1: (p: object) => p, 2: (p: object) => p },
         props: {},
         render: () => null,
       },
@@ -70,6 +80,15 @@ describe("a style's sample document", () => {
         classes: [SAMPLE_STYLE_ID],
       },
     ]);
+  });
+
+  it("draws a stand-in at its type's current version, from the type's example", () => {
+    expect(standInBlock("acme/card", "stand-in")).toEqual({
+      id: "stand-in",
+      type: "acme/card",
+      version: 3,
+      props: { title: "A card" },
+    });
   });
 
   it("carries the working values under the sample's own name, as a look of the type", () => {

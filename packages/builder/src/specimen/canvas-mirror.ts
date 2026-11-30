@@ -17,9 +17,13 @@ import * as React from "react";
 
 /**
  * One stylesheet of the canvas's document, as the sample's frame repeats it,
- * with its place among them: the cascade's order, and what it is known by.
+ * with its place among them (the cascade's order, and what it is known by)
+ * and the media it applies to, where it states one.
  */
-export type CanvasSheet = { readonly at: number } & (
+export type CanvasSheet = {
+  readonly at: number;
+  readonly media: string | undefined;
+} & (
   | { readonly kind: "style"; readonly css: string }
   | { readonly kind: "link"; readonly href: string }
 );
@@ -40,18 +44,42 @@ function isSheetElement(node: Node): node is Element {
   );
 }
 
+/** Whether a stylesheet element is switched off, and so applies nowhere. */
+function isSwitchedOff(element: Element): boolean {
+  const sheet = (element as HTMLStyleElement | HTMLLinkElement).sheet;
+  return (
+    (element as HTMLLinkElement).disabled === true || sheet?.disabled === true
+  );
+}
+
 /**
- * Every stylesheet of a document, in document order, which is the cascade's
- * order. A link is carried by its resolved address, so it loads the same
- * file from the sample's frame.
+ * A style element's rules: its text, or, where a script wrote its rules
+ * through the stylesheet object and left the text empty, those rules.
+ */
+function styleText(element: Element): string {
+  const text = element.textContent ?? "";
+  if (text.trim() !== "") return text;
+  const rules = (element as HTMLStyleElement).sheet?.cssRules;
+  return rules === undefined
+    ? text
+    : Array.from(rules, rule => rule.cssText).join("\n");
+}
+
+/**
+ * Every stylesheet of a document that applies, in document order, which is
+ * the cascade's order. A link is carried by its resolved address, so it
+ * loads the same file from the sample's frame, and each keeps the media it
+ * is limited to, so a dark or print sheet stays one there too.
  */
 function canvasSheetsOf(doc: Document): CanvasSheet[] {
-  return Array.from(doc.querySelectorAll(SHEET_SELECTOR)).map(
-    (element, at): CanvasSheet =>
-      element.tagName === "LINK"
-        ? { at, kind: "link", href: (element as HTMLLinkElement).href }
-        : { at, kind: "style", css: element.textContent ?? "" }
-  );
+  return Array.from(doc.querySelectorAll(SHEET_SELECTOR))
+    .filter(element => !isSwitchedOff(element))
+    .map((element, at): CanvasSheet => {
+      const media = element.getAttribute("media") ?? undefined;
+      return element.tagName === "LINK"
+        ? { at, media, kind: "link", href: (element as HTMLLinkElement).href }
+        : { at, media, kind: "style", css: styleText(element) };
+    });
 }
 
 /** Whether a node added or removed holds a stylesheet. */
@@ -127,6 +155,9 @@ export function useCanvasSheets(
       subtree: true,
       childList: true,
       characterData: true,
+      // A sheet switched, limited or pointed elsewhere.
+      attributes: true,
+      attributeFilter: ["media", "href", "disabled", "rel"],
     });
     return () => observer.disconnect();
   }, [doc]);
@@ -142,21 +173,39 @@ export interface CanvasMode {
   readonly marker: string | undefined;
   /** Whether the canvas shows the page dark. */
   readonly dark: boolean;
+  /** The page's direction and language, as the canvas's page states them. */
+  readonly dir: string;
+  readonly lang: string;
 }
 
-/** The mode the canvas shows, from its nearest marker or its device. */
+/**
+ * The mode the canvas shows, from its nearest marker or its device, and the
+ * page's direction and language.
+ */
 function canvasModeOf(canvasRoot: HTMLElement): CanvasMode {
+  const page = canvasRoot.ownerDocument.documentElement;
+  const { dir, lang } = page;
   const marked = canvasRoot
     .closest(`[${DARK_MODE_ATTRIBUTE}]`)
     ?.getAttribute(DARK_MODE_ATTRIBUTE);
   const marker = marked === null || marked === "" ? undefined : marked;
   if (marker === "dark" || marker === "light") {
-    return { marker, dark: marker === "dark" };
+    return { marker, dark: marker === "dark", dir, lang };
   }
   const view = canvasRoot.ownerDocument.defaultView;
   const dark =
     view?.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
-  return { marker, dark };
+  return { marker, dark, dir, lang };
+}
+
+/** Whether two readings of the canvas's mode say the same. */
+function sameMode(one: CanvasMode, other: CanvasMode): boolean {
+  return (
+    one.marker === other.marker &&
+    one.dark === other.dark &&
+    one.dir === other.dir &&
+    one.lang === other.lang
+  );
 }
 
 /** The canvas's mode, kept current as the author switches it. */
@@ -166,16 +215,14 @@ export function useCanvasMode(
   const [mode, setMode] = React.useState<CanvasMode>({
     marker: undefined,
     dark: false,
+    dir: "",
+    lang: "",
   });
   React.useEffect(() => {
     if (canvasRoot === null || canvasRoot === undefined) return;
     const read = (): void => {
       const next = canvasModeOf(canvasRoot);
-      setMode(current =>
-        current.marker === next.marker && current.dark === next.dark
-          ? current
-          : next
-      );
+      setMode(current => (sameMode(current, next) ? current : next));
     };
     read();
     // The marker moves on the canvas's own document, and a device's scheme
@@ -184,7 +231,7 @@ export function useCanvasMode(
     observer.observe(canvasRoot.ownerDocument.documentElement, {
       subtree: true,
       attributes: true,
-      attributeFilter: [DARK_MODE_ATTRIBUTE],
+      attributeFilter: [DARK_MODE_ATTRIBUTE, "dir", "lang"],
     });
     const scheme = canvasRoot.ownerDocument.defaultView?.matchMedia?.(
       "(prefers-color-scheme: dark)"

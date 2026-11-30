@@ -15,6 +15,7 @@
 import {
   getBlock,
   type BlockDocument,
+  type BlockNode,
   type NamedClass,
   type NodeStyles,
   type StyleState,
@@ -60,20 +61,32 @@ function sampleProps(blockType: string): Record<string, unknown> {
   };
 }
 
+/**
+ * A stand-in block of a type, drawn where no block of the page is behind a
+ * preview: the type at its current version, so its props are read as the
+ * type now writes them, started from the type's own example.
+ *
+ * @experimental Settles with the style editors' samples.
+ */
+export function standInBlock(blockType: string, id: string): BlockNode {
+  return {
+    id,
+    type: blockType,
+    version: getBlock(blockType)?.version ?? 1,
+    props: sampleProps(blockType),
+  };
+}
+
 /** One block of the type per state, in the order given. */
 export function sampleDocument(
   blockType: string,
   states: readonly StyleState[]
 ): BlockDocument {
-  const props = sampleProps(blockType);
   return {
     formatVersion: 1,
     kind: "page",
     nodes: states.map(state => ({
-      id: sampleNodeId(state),
-      type: blockType,
-      version: 1,
-      props: { ...props },
+      ...standInBlock(blockType, sampleNodeId(state)),
       classes: [SAMPLE_STYLE_ID],
     })),
   };

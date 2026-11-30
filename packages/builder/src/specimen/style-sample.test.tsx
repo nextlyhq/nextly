@@ -185,6 +185,50 @@ describe("a style's sample", () => {
     );
   });
 
+  it("keeps the media a canvas sheet is limited to, and leaves out one switched off", async () => {
+    const canvas = canvasInFrame(".site-rule { color: red }");
+    const dark = canvas.doc.createElement("style");
+    dark.setAttribute("media", "(prefers-color-scheme: dark)");
+    dark.textContent = ".site-rule { color: white }";
+    canvas.doc.head.append(dark);
+    const off = canvas.doc.createElement("style");
+    off.textContent = ".site-rule { color: green }";
+    canvas.doc.head.append(off);
+    if (off.sheet !== null) off.sheet.disabled = true;
+    const { container } = render(
+      <StyleSample {...props} canvasRoot={canvas.root} />
+    );
+    const frame = loadedFrame(container);
+    await waitFor(() =>
+      expect(
+        Array.from(frame.querySelectorAll("style")).find(
+          style => style.textContent === ".site-rule { color: white }"
+        )
+      ).toBeDefined()
+    );
+    const copied = Array.from(frame.querySelectorAll("style"));
+    expect(
+      copied
+        .find(style => style.textContent === ".site-rule { color: white }")
+        ?.getAttribute("media")
+    ).toBe("(prefers-color-scheme: dark)");
+    expect(
+      copied.some(style => style.textContent === ".site-rule { color: green }")
+    ).toBe(false);
+  });
+
+  it("states the canvas page's direction and language on the sample's page", async () => {
+    const canvas = canvasInFrame("");
+    canvas.doc.documentElement.setAttribute("dir", "rtl");
+    canvas.doc.documentElement.setAttribute("lang", "ar");
+    const { container } = render(
+      <StyleSample {...props} canvasRoot={canvas.root} />
+    );
+    const frame = loadedFrame(container);
+    await waitFor(() => expect(frame.documentElement.dir).toBe("rtl"));
+    expect(frame.documentElement.lang).toBe("ar");
+  });
+
   it("is drawn in the mode the canvas shows the page in", async () => {
     const canvas = canvasInFrame("");
     canvas.doc.documentElement.setAttribute(DARK_MODE_ATTRIBUTE, "dark");
