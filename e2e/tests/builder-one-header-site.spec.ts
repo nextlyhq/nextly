@@ -229,9 +229,12 @@ test.describe("a site with one header & footer", () => {
     // Made, chosen, and its header edited in place.
     await option(page, "Use a different header on this page").click();
     // Named for the page, and reaching it alone, though no saved page names
-    // it yet.
+    // it yet. The suite's database holds what other specs made, where a
+    // bounded read can stop and say the count as a floor ("at least").
     await expect(bar(page)).toContainText(
-      `Editing the ${title} header · changes show on 1 page`,
+      new RegExp(
+        `Editing the ${title} header · changes show on (at least )?1 page`
+      ),
       { timeout: 60_000 }
     );
     await expect(pageMenu(page).locator('[data-slot="hf-name"]')).toHaveText(
@@ -247,7 +250,12 @@ test.describe("a site with one header & footer", () => {
     // Undo before Save: Done first, then the choice and the set go.
     await bar(page).getByRole("button", { name: "Done" }).click();
     await expect(bar(page)).toHaveCount(0);
-    await page.getByRole("button", { name: "Undo" }).click();
+    // The notice's Undo: the top bar's is the blocks' own history.
+    await page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "now has its own header" })
+      .getByRole("button", { name: "Undo" })
+      .click();
     await expect(pageMenu(page).locator('[data-slot="hf-name"]')).toHaveText(
       "Site header & footer",
       { timeout: 30_000 }
