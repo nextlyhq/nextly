@@ -81,8 +81,12 @@ interface Variant {
 const FLOW = { is: ["flow"], without: [] } as const;
 const SECTIONING = { is: ["flow"], without: ["main"] } as const;
 // A linked container keeps its tag, and its link is an element of its own:
-// it refuses only a heading with a link of its own beneath it.
-const LINKED = { is: ["flow"], without: ["linked-heading"] } as const;
+// its markup holds a link, so it is interactive content, and it refuses
+// only a heading with a link of its own beneath it.
+const LINKED = {
+  is: ["flow", "interactive"],
+  without: ["linked-heading"],
+} as const;
 
 const VARIANTS: readonly Variant[] = [
   {
@@ -129,7 +133,7 @@ const VARIANTS: readonly Variant[] = [
     name: "Linked box as article",
     type: "core/box",
     props: { as: "article", link: "/go" },
-    is: ["flow"],
+    is: ["flow", "interactive"],
     without: ["main", "linked-heading"],
   },
   { name: "Card", type: "core/card", props: { as: "div" }, ...FLOW },
@@ -426,6 +430,37 @@ describe("the cases the spec names", () => {
     ["Heading", "Linked card"],
   ])("allows %s inside %s", (child, parent) => {
     expect(judge(child, parent)).toEqual({ allowed: true });
+  });
+
+  it("refuses a linked Box under a block whose own markup is a link", () => {
+    // A plugin's block drawn as an `<a>` around what it holds: a linked Box's
+    // own link inside it would be a link in a link.
+    registerBlocks(
+      [
+        {
+          // Box's definition, re-pointed: drawn as a link around its blocks.
+          ...box,
+          name: "acme/link-panel",
+          contentModel: () => ({
+            is: ["flow", "interactive"],
+            accepts: { without: ["interactive"] },
+          }),
+        },
+      ] as never,
+      { source: "test" }
+    );
+    expect(
+      canPlace(
+        [node(find("Linked box"))],
+        {
+          kind: "slot",
+          parent: { id: "panel", type: "acme/link-panel", props: {} },
+          slot: "children",
+          inherited: [],
+        },
+        sources()
+      )
+    ).toMatchObject({ reason: "content-model", kind: "interactive" });
   });
 
   it("allows a picture that enlarges inside a linked card", () => {

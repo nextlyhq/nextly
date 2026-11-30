@@ -340,19 +340,20 @@ export function rootTagOf(props: ContainerProps): ContainerTag {
 
 /**
  * A linkable preset's content model: what its tag makes it, and while it is
- * linked, a refusal of a heading with a link of its own anywhere beneath it.
- * The container's own link is a separate element holding none of its
- * blocks, so it is not interactive content and refuses nothing interactive:
- * a Button, a link in a Text, an enlarging picture or an inner linked box
- * may all sit inside, each drawn above its link's area. A linked heading may
- * not, because it would be a second link on what reads as the container's
- * title, which also names the container's link.
+ * linked, interactive content, since its markup holds a link, so nothing
+ * that refuses a link beneath it (a block drawn as a link) may hold it. Its
+ * own link is a separate element holding none of its blocks, so it refuses
+ * nothing interactive: a Button, a link in a Text, an enlarging picture or
+ * an inner linked box may all sit inside, each drawn above its link's area.
+ * It refuses a heading with a link of its own anywhere beneath it, which
+ * would be a second link on what reads as the container's title, which
+ * also names the container's link.
  */
 export function linkableContentModel(props: ContainerProps): ContentModel {
   const own = containerContentModel(props);
   if (!isLinked(props)) return own;
   return {
-    is: own.is,
+    is: [...own.is, "interactive"],
     accepts: {
       ...own.accepts,
       without: [...(own.accepts?.without ?? []), "linked-heading"],
