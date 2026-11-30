@@ -510,9 +510,7 @@ function StyleInspectorBody({
     // and offer what the style stores rather than what the block does.
     styles: targetStyles(target),
     // And judged by the block types wearing it rather than by this block.
-    ...(target.kind === "shared" && target.wornBy !== undefined
-      ? { styledTypes: target.wornBy }
-      : {}),
+    styledTypes: targetWearers(target),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>
@@ -674,6 +672,15 @@ function StyleInspectorBody({
       </TypesLiveContext.Provider>
     </StyleTargetContext.Provider>
   );
+}
+
+/**
+ * The block types a shared target is judged by: those wearing it on the
+ * page, or `undefined` for the block's own values and for a block style,
+ * which is judged by its own type.
+ */
+function targetWearers(target: StyleTarget): readonly string[] | undefined {
+  return target.kind === "shared" ? target.wornBy : undefined;
 }
 
 /**

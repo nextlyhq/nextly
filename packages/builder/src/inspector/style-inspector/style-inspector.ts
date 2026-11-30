@@ -136,7 +136,7 @@ export interface StyleInspectionOptions extends StyleControlOptions {
    * shows. Read only with `styles`: a block's own values are judged by what
    * the canvas reads of it.
    */
-  readonly styledTypes?: readonly string[];
+  readonly styledTypes?: readonly string[] | undefined;
   /**
    * The site's breakpoints, so the display a tier is judged by can be read
    * through the wider tiers that also apply at this one. Without them only
@@ -389,15 +389,12 @@ export function inspectStyle(
     }
     const has = judged.applies(property);
     const folded = familyFold(family, property);
-    // One the family adds from "Add CSS property" is out of view until the
-    // target holds a value for it, at this device and state or any other,
-    // then drawn in its section like any other. A style edited on its own
-    // has no parent to sit in, so what "Inside its parent" holds is added
-    // from "Add CSS property" there, and the section isn't drawn.
-    const shows =
-      tierShows(placement.tier, tiers) &&
-      (folded !== "add" || storedAnywhere(styles, property)) &&
-      (judged.inParent || placement.section !== "inside-parent");
+    const shows = showsUnasked(property, placement, {
+      tiers,
+      folded,
+      styles,
+      inParent: judged.inParent,
+    });
     const fields = fieldAnswers(property, judged);
     return [
       {
@@ -443,6 +440,31 @@ export function inspectStyle(
     ...(objectFit === undefined ? {} : { objectFit }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * Whether a row shows without being asked for, whether or not it applies:
+ * its tier shows it here. One the family adds from "Add CSS property" is out
+ * of view until the target holds a value for it, at this device and state
+ * or any other, then drawn in its section like any other. A style edited on
+ * its own has no parent to sit in, so what "Inside its parent" holds is
+ * added from "Add CSS property" there, and the section isn't drawn.
+ */
+function showsUnasked(
+  property: string,
+  placement: ReturnType<typeof placementOf>,
+  at: {
+    readonly tiers: TierContext;
+    readonly folded: FamilyFold | undefined;
+    readonly styles: NodeStyles | undefined;
+    readonly inParent: boolean;
+  }
+): boolean {
+  if (!at.inParent && placement.section === "inside-parent") return false;
+  if (at.folded === "add" && !storedAnywhere(at.styles, property)) {
+    return false;
+  }
+  return tierShows(placement.tier, at.tiers);
 }
 
 /**
