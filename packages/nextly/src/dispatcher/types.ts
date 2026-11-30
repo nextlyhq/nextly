@@ -46,7 +46,10 @@ export type ServiceType =
   | "identities"
   // What the roles screen shows for each collection and Single; its handler
   // owns its auth.
-  | "rolesScreen";
+  | "rolesScreen"
+  // The command line's sign-in to a site and a person's list of them
+  // (@experimental); its handler owns its auth.
+  | "cliSignIn";
 
 export type OperationType =
   | "single"

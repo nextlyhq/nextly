@@ -2696,6 +2696,150 @@ function parseApiKeyRoutes(
 }
 
 /**
+ * The command line's sign-in routes and a person's list of their sign-ins
+ * (@experimental), as data: each row a verb, a path whose `:name` parts are
+ * read into the route's params, the handler's method and the dispatcher's
+ * operation word. Only a path of exactly a row's length matches, so a longer
+ * path is not mistaken for a shorter route.
+ *
+ * - `POST /cli-sign-in/browser` starts a browser sign-in (the command line);
+ *   `GET /cli-sign-in/browser/:requestId` shows it, and `POST …/approve` and
+ *   `…/deny` decide it (the signed-in person's page); `POST …/token`
+ *   exchanges its code (the command line).
+ * - `POST /cli-sign-in/phone` starts a phone sign-in (the command line);
+ *   `POST /cli-sign-in/phone/find`, `…/approve` and `…/deny` take the typed
+ *   code (the signed-in person's page); `POST …/token` polls (the command
+ *   line).
+ * - `POST /cli-sign-in/sign-out` ends the command line's own sign-in.
+ * - `GET /cli-sign-ins` lists the person's sign-ins and agent passes, and
+ *   `DELETE /cli-sign-ins/:credentialId` ends one.
+ */
+const CLI_SIGN_IN_ROUTES: ReadonlyArray<{
+  verb: string;
+  path: readonly string[];
+  method: string;
+  operation: OperationType;
+}> = [
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser"],
+    method: "startBrowserSignIn",
+    operation: "create",
+  },
+  {
+    verb: "GET",
+    path: ["cli-sign-in", "browser", ":requestId"],
+    method: "describeBrowserSignIn",
+    operation: "single",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "approve"],
+    method: "approveBrowserSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "deny"],
+    method: "denyBrowserSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "token"],
+    method: "exchangeBrowserSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone"],
+    method: "startPhoneSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "find"],
+    method: "findPhoneSignIn",
+    operation: "single",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "approve"],
+    method: "approvePhoneSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "deny"],
+    method: "denyPhoneSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "token"],
+    method: "pollPhoneSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "sign-out"],
+    method: "signOutCli",
+    operation: "delete",
+  },
+  {
+    verb: "GET",
+    path: ["cli-sign-ins"],
+    method: "listCliSignIns",
+    operation: "list",
+  },
+  {
+    verb: "DELETE",
+    path: ["cli-sign-ins", ":credentialId"],
+    method: "revokeCliSignIn",
+    operation: "delete",
+  },
+];
+
+/** The `:name` parts of `path` read from `params`, or null when it does not match. */
+function matchRoutePath(
+  path: readonly string[],
+  params: readonly string[]
+): Record<string, string> | null {
+  if (path.length !== params.length) return null;
+  const named: Record<string, string> = {};
+  for (const [index, part] of path.entries()) {
+    const value = params[index];
+    if (part.startsWith(":") && value !== "") {
+      named[part.slice(1)] = value;
+    } else if (part !== value) {
+      return null;
+    }
+  }
+  return named;
+}
+
+function parseCliSignInRoutes(
+  params: readonly string[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  for (const route of CLI_SIGN_IN_ROUTES) {
+    if (route.verb !== httpMethod) continue;
+    const named = matchRoutePath(route.path, params);
+    if (named === null) continue;
+    // The path's own parts win over a query parameter of the same name.
+    Object.assign(routeParams, named);
+    return {
+      service: "cliSignIn",
+      operation: route.operation,
+      method: route.method,
+      routeParams,
+    };
+  }
+  return null;
+}
+
+/**
  * The `/api/releases` route table.
  *
  * Declared as data rather than as a branch per route. Eight routes written as
@@ -3931,6 +4075,12 @@ export function parseRestRoute(
   // Handle API Keys endpoints
   if (resource === "api-keys") {
     const result = parseApiKeyRoutes(id, subresource, httpMethod, routeParams);
+    if (result) return result;
+  }
+
+  // The command line's sign-in, and a person's list of their sign-ins.
+  if (resource === "cli-sign-in" || resource === "cli-sign-ins") {
+    const result = parseCliSignInRoutes(params, httpMethod, routeParams);
     if (result) return result;
   }
 

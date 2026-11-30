@@ -441,6 +441,31 @@ export interface SanitizedApiKeysConfig {
 // ============================================================
 
 /**
+ * How the command line and agents may reach this site.
+ *
+ * @experimental
+ */
+export interface AgentsConfig {
+  /**
+   * Whether the command line may sign in by phone: `nextly login --device`,
+   * or where no browser can be opened, shows a short code and a link that a
+   * person signed in to the admin on another device enters and approves.
+   * On unless set to `false`, which refuses it, including a phone sign-in
+   * already started, at its next step. Signing in through the browser is
+   * not affected.
+   *
+   * @default true
+   * @experimental
+   */
+  phoneSignIn?: boolean;
+}
+
+/** {@link AgentsConfig} once defaults are applied. @experimental */
+export interface SanitizedAgentsConfig {
+  phoneSignIn: boolean;
+}
+
+/**
  * Security configuration for Nextly.
  *
  * Controls security headers, CORS, file upload restrictions, and
@@ -1011,6 +1036,18 @@ export interface NextlyConfig {
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
 
+  /**
+   * How the command line and agents may reach this site.
+   *
+   * @example
+   * ```typescript
+   * agents: { phoneSignIn: false }
+   * ```
+   *
+   * @experimental
+   */
+  agents?: AgentsConfig;
+
   /** Admin UI customization. */
   admin?: AdminConfig;
 
@@ -1185,6 +1222,9 @@ export interface SanitizedNextlyConfig {
 
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
+
+  /** @experimental How the command line and agents may reach this site, defaults applied. */
+  agents?: SanitizedAgentsConfig;
 
   /** Admin UI customization config. */
   admin?: AdminConfig;
@@ -1562,6 +1602,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     permissions: config.permissions,
     presetGrants: config.presetGrants,
     security: config.security,
+    // Resolved so readers need no default of their own: only `false` turns
+    // phone sign-in off.
+    agents: { phoneSignIn: config.agents?.phoneSignIn !== false },
     admin: config.admin,
     // Carried explicitly, because this object is ENUMERATED rather than spread:
     // a field the sanitizer does not name is dropped before anything downstream

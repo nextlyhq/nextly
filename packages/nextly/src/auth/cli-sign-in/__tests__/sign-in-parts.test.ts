@@ -62,11 +62,14 @@ describe("the redirect back to the command line", () => {
     ["another machine", "http://192.168.1.10:49152/callback"],
     ["https, which no loopback listener serves", "https://127.0.0.1:49152/cb"],
     ["no port", "http://127.0.0.1/callback"],
-    ["a privileged port", "http://127.0.0.1:80/callback"],
+    ["a privileged port", "http://127.0.0.1:1023/callback"],
     ["a user name", "http://user@127.0.0.1:49152/callback"],
     ["a query of its own", "http://127.0.0.1:49152/callback?next=x"],
     ["a fragment", "http://127.0.0.1:49152/callback#x"],
-    ["a decimal spelling of a public address", "http://2130706433:49152/cb"],
+    [
+      "the loopback address spelled as a number, which the parser rewrites",
+      "http://2130706433:49152/cb",
+    ],
     [
       "127.0.0.2, a loopback the listener does not bind",
       "http://127.0.0.2:49152/cb",
