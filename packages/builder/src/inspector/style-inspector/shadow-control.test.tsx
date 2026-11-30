@@ -69,6 +69,15 @@ function layer(n: number): HTMLElement {
 }
 
 beforeAll(() => {
+  // The colour picker scrolls its list and captures the pointer; jsdom does
+  // neither.
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => {};
   // Radix measures its slider; jsdom has no ResizeObserver.
   (window as unknown as Record<string, unknown>).ResizeObserver =
     class ResizeObserver {
@@ -333,5 +342,48 @@ describe("the sliders", () => {
     expect(onWrite).toHaveBeenLastCalledWith(
       "0 4px 12px color-mix(in srgb, #ff0000 10%, transparent)"
     );
+  });
+});
+
+describe("a layer's Color, None and Not set", () => {
+  /** Opens the first layer's colour picker. */
+  const openPicker = (): HTMLElement => {
+    fireEvent.click(
+      within(layer(1)).getByRole("button", { name: /^Color for layer 1/ })
+    );
+    return screen.getByRole("listbox", { name: "Site colors" });
+  };
+
+  it("None stores no colour to draw, transparent", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(
+      within(openPicker()).getByRole("option", { name: "None (transparent)" })
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px transparent");
+  });
+
+  it("Not set stores no colour at all, so the layer takes the one it inherits", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(
+      within(openPicker()).getByRole("option", { name: /^Not set/ })
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px");
+  });
+
+  it("reads a stored colour at an opacity back from Edit as CSS", () => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit as CSS" }));
+    const typed =
+      "0 2px 6px color-mix(in srgb, var(--site-color-text) 10%, transparent)";
+    enter(screen.getByRole("textbox", { name: "Shadow as CSS" }), typed);
+    expect(onWrite).toHaveBeenLastCalledWith(typed);
+    expect(
+      within(layer(1))
+        .getByRole("slider", { name: "Opacity of layer 1's color" })
+        .getAttribute("aria-valuetext")
+    ).toBe("10 percent");
   });
 });
