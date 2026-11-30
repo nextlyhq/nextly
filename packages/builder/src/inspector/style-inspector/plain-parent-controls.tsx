@@ -49,7 +49,6 @@ import { SettingSlot } from "../settings-filter";
 import { DraftInput, useApply, useLayoutTiers } from "./plain-layout-controls";
 import { RenderedLengths } from "./rendered-lengths";
 import {
-  NamedAbove,
   StyleTargetContext,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
@@ -292,9 +291,13 @@ function AxisRow({
   const labelId = React.useId();
   const { size } = axis;
   const fixed = size.choice === "fixed" ? size.size : undefined;
+  // The field stays drawn while it is being typed in: a number on its way
+  // to another (100 of 100.5%) can read as Fill and would take the field,
+  // and the text being typed, from under the author.
+  const [typing, setTyping] = React.useState(false);
   const fieldShown =
     field !== undefined &&
-    (size.choice === "fixed" || size.choice === "custom");
+    (typing || widthFieldPlace(size.choice, true) === "inside-parent");
   const writes = {
     fill: layoutWritesText(axis.plan("fill")),
     fit: layoutWritesText(axis.plan("fit")),
@@ -327,9 +330,19 @@ function AxisRow({
       </div>
       <p className="nx-inspector__note">{axis.lines[size.choice]}</p>
       {fieldShown ? (
-        // Named for screen readers, not again on screen: the choices above
-        // already say Width.
-        <NamedAbove.Provider value>{field}</NamedAbove.Provider>
+        // Size's own field, its label and where its value comes from as it
+        // draws them there.
+        <div
+          className="nx-inside-parent__field"
+          onFocus={() => setTyping(true)}
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setTyping(false);
+            }
+          }}
+        >
+          {field}
+        </div>
       ) : (
         <FixedSizeBox axis={axis} fixed={fixed} apply={apply} />
       )}

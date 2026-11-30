@@ -361,6 +361,25 @@ describe("the width field, found by Find a setting where it is drawn", () => {
   }
 });
 
+describe("the Width field while it is typed in", () => {
+  it("stays drawn while focused, though a value typed reads as Fill, and goes on leaving it", () => {
+    mountPage(pageOf(STACK, "core/text", { width: "50%" }));
+    const input = widthField()!.querySelector<HTMLInputElement>("input")!;
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "100" } });
+    // Written as it is typed: 100% in a Stack is Fill.
+    expect(stored().width).toBe("100%");
+    expect(chosen("Width")).toBe("Fill");
+    expect(widthField()?.querySelector("input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "100.5" } });
+    expect(stored().width).toBe("100.5%");
+    act(() => input.blur());
+    fireEvent.blur(input);
+    expect(chosen("Width")).toBe("Fixed");
+  });
+});
+
 describe("where the Width field is drawn", () => {
   it("is one answer: Size with no parent, none for Fill or Fit, else under Width", () => {
     expect(widthFieldPlace("fixed", false)).toBe("size");
@@ -698,6 +717,22 @@ describe("Width's reset at a device", () => {
     expect(writes).toEqual([
       { device: "md", property: "width", value: null },
       { device: "md", property: "marginInlineStart", value: null },
+    ]);
+  });
+
+  it("clears the zero margins Fill wrote there to undo a wider device's centering", () => {
+    const writes = planChildWidthReset(
+      tiersOf(
+        { width: "300px", marginInlineStart: "auto", marginInlineEnd: "auto" },
+        { width: "auto", marginInlineStart: "0", marginInlineEnd: "0px" }
+      ),
+      "md",
+      "flow"
+    );
+    expect(writes).toEqual([
+      { device: "md", property: "width", value: null },
+      { device: "md", property: "marginInlineStart", value: null },
+      { device: "md", property: "marginInlineEnd", value: null },
     ]);
   });
 

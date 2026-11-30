@@ -859,7 +859,8 @@ export interface ParentItems {
  * What resets Width at the edited device, so it follows what lies beneath
  * again (a wider device's width, a shared style's): a clear of each
  * property Width's choices write that the target stores here, and of an
- * auto inline margin Align put here. Any other margin is the author's
+ * inline margin Align or a choice put here: an auto one, or a 0 undoing an
+ * auto beneath (as `ownPlace` reads it). Any other margin is the author's
  * spacing, and stays. Empty where nothing beneath would show through, as at
  * the widest device of a block wearing nothing: there a choice is the
  * block's own, changed by choosing another.
@@ -876,13 +877,14 @@ export function planChildWidthReset(
     ...childAxisRows(parent, "width", tiers.flow),
     ...childPlaceRows(parent, tiers.flow),
   ]);
+  const beneath = surviving(tiers, editing);
   const held = [...rows].filter(
     property =>
       own[property] !== undefined &&
       (!(INLINE_MARGINS as readonly string[]).includes(property) ||
-        own[property] === "auto")
+        own[property] === "auto" ||
+        (zeroLength(own[property]) && beneath[property] === "auto"))
   );
-  const beneath = surviving(tiers, editing);
   if (!held.some(property => beneath[property] !== undefined)) return [];
   return held.map(property => ({ device: editing, property, value: null }));
 }

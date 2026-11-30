@@ -584,10 +584,11 @@ function usePlacedWidth(
 }
 
 /**
- * The sections with the Width field where {@link useWidthPlace} says it is
- * drawn: moved from Size into "Inside its parent", whose Width draws it, or
- * taken out of Size while Width's Fill or Fit is the width. Size keeps the
- * rest of its rows (Min width and Max width among them).
+ * The sections with the Width field where {@link useWidthPlace} says it
+ * belongs: in Size where "Inside its parent" draws no Width, else moved into
+ * "Inside its parent", whose Width draws it while it reads Fixed or Custom
+ * (and while it is being typed in). Size keeps the rest of its rows (Min
+ * width and Max width among them).
  */
 function withWidthPlaced(
   sections: readonly StyleSection[],
@@ -606,7 +607,7 @@ function withWidthPlaced(
       // A section with nothing left in it is not drawn.
       return properties.length === 0 ? [] : [{ ...section, properties }];
     }
-    if (section.key === "inside-parent" && place === "inside-parent") {
+    if (section.key === "inside-parent") {
       return [{ ...section, properties: [...section.properties, field] }];
     }
     return [section];
