@@ -193,7 +193,7 @@ test("the first header published in the builder takes the starter's place in Mai
       .getByRole("button", { name: "Pages" })
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("list", { name: "Header & footer sets" })
+    page.getByRole("list", { name: "Headers & footers" })
   ).toBeVisible();
 });
 

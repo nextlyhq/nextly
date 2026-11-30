@@ -110,7 +110,7 @@ export function fillNoticesRoute(): {
       return respondMutation<FillNoticesResult>(
         result.fills.length === 0
           ? "Nothing is waiting to be told."
-          : "The default header & footer set was filled.",
+          : "The default header & footer was filled.",
         result
       );
     },

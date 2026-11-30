@@ -233,10 +233,10 @@ function option(page: Page, name: string): Locator {
 test("the starter's card offers the components marked for the header, with pictures, and the one chosen replaces it everywhere", async ({
   page,
 }) => {
-  const { page: id, setTitle } = await seed(page);
+  const { page: id } = await seed(page);
   const header = await openBuilder(page, id);
   await expect(header).toHaveAccessibleName(
-    `Starter header, from the ${setTitle} header & footer`
+    "Starter header, from the site default"
   );
 
   await header.click();
@@ -261,7 +261,7 @@ test("the starter's card offers the components marked for the header, with pictu
   await option(page, CHOSEN).click();
   await expect(
     page.getByText(
-      `${CHOSEN} is now the header of every page that uses the ${setTitle} header & footer.`
+      `${CHOSEN} is now the header of every page that uses this header & footer.`
     )
   ).toBeVisible();
 
@@ -270,7 +270,7 @@ test("the starter's card offers the components marked for the header, with pictu
   await expect(header).toContainText(CHOSEN_TEXT, { timeout: 30_000 });
   await expect(header).not.toContainText("Contact us");
   await expect(header).toHaveAccessibleName(
-    `Site header, from the ${setTitle} header & footer`
+    "Site header, from the site default"
   );
   await expect(card(page)).toBeVisible();
   await expect(
@@ -283,7 +283,7 @@ test("the starter's card offers the components marked for the header, with pictu
   expect(await published.text()).toContain(CHOSEN_TEXT);
 });
 
-test.describe("for an author who may not publish header & footer sets", () => {
+test.describe("for an author who may not publish headers & footers", () => {
   let admin: APIRequestContext;
   let author: LimitedUser;
 

@@ -20,6 +20,7 @@ import {
 } from "@testing-library/react";
 import { TooltipProvider } from "@nextlyhq/ui";
 import type { Node as AstNode } from "oxc-parser";
+import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChromeTooltip } from "./chrome-tooltip";
@@ -113,6 +114,73 @@ describe("ChromeTooltip", () => {
     enterFrame();
 
     expect(screen.getByRole("tooltip")).toBeTruthy();
+  });
+
+  it("does not open on the focus its control's own popup hands back, until the pointer moves on it or a later focus", async () => {
+    // The control keeps its tooltip closed while its popup is open, as a
+    // Design row does while its editor is, and the popup closing hands
+    // focus back to it.
+    function Held({ popup }: { popup: boolean }): React.JSX.Element {
+      return (
+        <TooltipProvider delayDuration={0}>
+          <ChromeTooltip content="Brand" popupOpen={popup}>
+            <button type="button">brand</button>
+          </ChromeTooltip>
+        </TooltipProvider>
+      );
+    }
+    const wait = (ms: number) =>
+      act(async () => {
+        await new Promise(resolve => window.setTimeout(resolve, ms));
+      });
+    const { rerender } = render(<Held popup />);
+    const button = screen.getByRole("button", { name: "brand" });
+    rerender(<Held popup={false} />);
+    await act(async () => {
+      button.focus();
+    });
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // The pointer moving on it brings the tooltip back.
+    fireEvent.pointerMove(button, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Brand");
+
+    // Focus already on it as the popup closes: closed, and held.
+    rerender(<Held popup />);
+    rerender(<Held popup={false} />);
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // A later focus, as Tab away and back is, opens it again.
+    await wait(450);
+    await act(async () => {
+      button.blur();
+      button.focus();
+    });
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
+  });
+
+  it("keeps a disabled tooltip's later focus working: only a popup's close holds it", async () => {
+    // A control whose tooltip is offered once there is something to say
+    // (a value cut short) opens it on the first focus after.
+    function Offered({ cut }: { cut: boolean }): React.JSX.Element {
+      return (
+        <TooltipProvider delayDuration={0}>
+          <ChromeTooltip content="A long value" disabled={!cut}>
+            <button type="button">value</button>
+          </ChromeTooltip>
+        </TooltipProvider>
+      );
+    }
+    const { rerender } = render(<Offered cut={false} />);
+    rerender(<Offered cut />);
+    const button = screen.getByRole("button", { name: "value" });
+    await act(async () => {
+      button.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "A long value"
+    );
   });
 
   it("opens below its control unless told otherwise", async () => {

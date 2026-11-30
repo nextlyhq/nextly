@@ -298,7 +298,7 @@ describe("a save that committed and then partly failed", () => {
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: name },
     });
-    fireEvent.click(screen.getByRole("radio", { name: "Section" }));
+    fireEvent.click(screen.getByRole("radio", { name: "A full-width band" }));
     fireEvent.click(screen.getByRole("button", { name: /save section/i }));
     await vi.waitFor(() =>
       expect(
