@@ -17,14 +17,20 @@ import {
   type StyleLeaf,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
-import { Popover, PopoverTrigger } from "@nextlyhq/ui";
+import { Popover, PopoverTrigger, TooltipProvider } from "@nextlyhq/ui";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
-import { COLOUR_PICKER_WORDS } from "../../editor-words";
+import { ChromeTooltip } from "../../chrome-tooltip";
+import {
+  COLOUR_PICKER_WORDS,
+  CONTRAST_DETAIL_WORDS,
+  DARK_MODE_NOTE_WORDS,
+} from "../../editor-words";
 import { useLiveGesture } from "../../live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
+import { contrastWords } from "../../panels/design/variable-contrast";
 import {
   RecentColoursStore,
   rememberColour,
@@ -46,7 +52,7 @@ import {
   variablesFor,
   contrastAtLeaf,
   contrastPartnerOf,
-  contrastRatioText,
+  contrastRoleOf,
   offersNoColour,
   type SiteVariable,
 } from "../../styles/style-colour";
@@ -514,9 +520,20 @@ export function ColourField({
         refused={refused}
         connected={reference !== null}
       />
-      <ContrastNote id={noteId} contrast={contrast} />
-      {/* Advice about the stored colour, not about text that was refused. */}
-      {invalid ? null : <RawColourNote stored={stored} />}
+      {/*
+       * The notes a change can bring, in room kept for them, so a note that
+       * appears moves nothing below: a line for the dark-mode note on every
+       * colour, and one more for the contrast readout on a colour with a
+       * partner to be read against.
+       */}
+      <div
+        className="nx-style-inspector__colour-notes"
+        data-reserve={contrastRoleOf(control.leaf) === undefined ? "1" : "2"}
+      >
+        <ContrastNote id={noteId} contrast={contrast} />
+        {/* Advice about the stored colour, not about text that was refused. */}
+        {invalid ? null : <RawColourNote stored={stored} />}
+      </div>
     </>
   );
 }
@@ -1148,9 +1165,16 @@ function RawColourNote({
   stored: StyleValue | undefined;
 }): React.JSX.Element | null {
   if (!isRawColour(stored)) return null;
+  // One line in its row, the advice in its tooltip and, for a screen reader
+  // reading on, after it.
   return (
     <p className="nx-inspector__note">
-      Not adapted to dark mode. Choose a variable to follow light and dark.
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content={DARK_MODE_NOTE_WORDS.advice}>
+          <span>{DARK_MODE_NOTE_WORDS.note}</span>
+        </ChromeTooltip>
+      </TooltipProvider>
+      <span className="nx-sr-only"> {DARK_MODE_NOTE_WORDS.advice}</span>
     </p>
   );
 }
@@ -1182,13 +1206,31 @@ function ContrastNote({
       // out of the accessibility tree and stop it announcing at all.
       {...(contrast === undefined ? {} : { "data-level": contrast.level })}
     >
-      {contrast === undefined
-        ? ""
-        : `Contrast ${contrastRatioText(contrast)} — ${
-            contrast.passesBodyText
-              ? `passes AA for body text (${contrast.level})`
-              : "below AA for body text"
-          }`}
+      {contrast === undefined ? null : <ContrastWords contrast={contrast} />}
     </p>
+  );
+}
+
+/**
+ * A verdict in the Design panel's words, the ratio after them ("Low contrast
+ * · 1.30:1"), read through the one wording both panels share, with the WCAG
+ * detail in its tooltip and, for a screen reader, after it.
+ */
+function ContrastWords({
+  contrast,
+}: {
+  contrast: ContrastResult;
+}): React.JSX.Element {
+  const { band, ratio } = contrastWords(contrast);
+  const detail = CONTRAST_DETAIL_WORDS[contrast.level];
+  return (
+    <>
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content={detail}>
+          <span data-contrast-words="">{`${band} · ${ratio}`}</span>
+        </ChromeTooltip>
+      </TooltipProvider>
+      <span className="nx-sr-only"> {detail}</span>
+    </>
   );
 }
