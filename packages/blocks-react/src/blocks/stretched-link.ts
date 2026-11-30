@@ -102,7 +102,7 @@ function firstHeadingWords(node: BlockNode): string | undefined {
   for (const children of Object.values(node.slots ?? {})) {
     for (const child of children) {
       if (child.type === HEADING_BLOCK && !filledByList(child)) {
-        const words = asOneLine(text(child.props.text)).trim();
+        const words = asOneLine(text(child.props.text));
         if (words !== "") return words;
       }
       const inner = firstHeadingWords(child);
@@ -110,6 +110,23 @@ function firstHeadingWords(node: BlockNode): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * What names a container's link from what the author wrote: its "Screen
+ * reader label" where set, else the first heading inside it; `undefined`
+ * where neither does, and the link would be named by its entry's title or
+ * its address. Page checks and the editor's Link section ask this too, so
+ * the container they call unnamed is the one the page names by its address.
+ *
+ * @experimental Settles with linked containers.
+ */
+export function writtenLinkName(
+  node: BlockNode,
+  label: unknown
+): string | undefined {
+  const own = asOneLine(text(label));
+  return own !== "" ? own : firstHeadingWords(node);
 }
 
 /** What names a container's link, in the order they are asked. */
@@ -125,27 +142,16 @@ export interface StretchedLinkNaming {
 }
 
 /**
- * Whether a container's link needs the linked entry's title to be named:
- * neither a label nor a heading names it. Asked before the entry is read, so
- * the title costs a read only where it is the name.
- */
-export function needsTitle(naming: Omit<StretchedLinkNaming, "title" | "address">): boolean {
-  return text(naming.label).trim() === "" && firstHeadingWords(naming.node) === undefined;
-}
-
-/**
  * The name a screen reader reads for a container's link: its "Screen reader
  * label" where set, else the first heading inside it, else the linked
- * entry's title, else the address itself.
+ * entry's title, else the address itself. The editor shows the same name in
+ * the empty label field.
  *
  * @experimental Settles with linked containers.
  */
 export function stretchedLinkName(naming: StretchedLinkNaming): string {
-  const label = asOneLine(text(naming.label)).trim();
-  if (label !== "") return label;
-  const heading = firstHeadingWords(naming.node);
-  if (heading !== undefined) return heading;
-  const title = asOneLine(naming.title ?? "").trim();
-  if (title !== "") return title;
-  return naming.address;
+  const written = writtenLinkName(naming.node, naming.label);
+  if (written !== undefined) return written;
+  const title = asOneLine(naming.title ?? "");
+  return title !== "" ? title : naming.address;
 }

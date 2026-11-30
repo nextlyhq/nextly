@@ -211,3 +211,12 @@ export const LIGHT_TEXT_WORDS = {
 export const LINK_HINT_WORDS = {
   linkWords: "To link words, select them on the page and press Link",
 } as const;
+
+/**
+ * Under a linked Box, Card or Column's Link, where neither a "Screen reader
+ * label" nor a heading inside names the link, so a screen reader would read
+ * its address; Page checks list the same block.
+ */
+export const LINK_NAME_WORDS = {
+  addLinkText: "Add link text so screen readers can name this link.",
+} as const;

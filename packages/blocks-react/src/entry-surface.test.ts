@@ -835,6 +835,9 @@ describe("the root entry", () => {
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
+      // What a linked container's link is named, in the page's order, which
+      // the editor shows in its empty label and Page checks judge by.
+      "stretchedLinkName",
       "styleTextForInjection",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
@@ -845,6 +848,7 @@ describe("the root entry", () => {
       // editor's panel shows.
       "whenClickedOf",
       "withTypographyDefaults",
+      "writtenLinkName",
     ]);
   });
 

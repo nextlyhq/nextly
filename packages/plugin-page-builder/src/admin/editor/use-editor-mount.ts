@@ -35,9 +35,11 @@ import {
   type ComponentVerbsHost,
   type EditingTargetState,
   type RegionStateArgs,
+  type RefusedEdit,
   type TurnIntoChoice,
   type InlineEditOutcome,
   useEditingTarget,
+  headingLinkMove,
 } from "@nextlyhq/builder/shell";
 import {
   loadInlineRichTextEditor,
@@ -705,20 +707,48 @@ function useJudgedEdits(
       // An edit that would put a block where it may not go is refused by the
       // op store whichever surface asked for it, so the author is told why
       // here rather than seeing the edit silently not happen.
-      onPlacementRefused: refusal => raise(placementSentence(refusal)),
+      onPlacementRefused: (refusal, edit) =>
+        raise(placementSentence(refusal), placementOffer(refusal, edit)),
     }),
     [limits, raise, components, definitions]
   );
 }
+
+/** What the editor calls a block type, by its registered label. */
+const labelOfType = (type: string): string =>
+  blockLabelFrom(type, getBlock(type));
 
 /**
  * A placement refusal as the author reads it: the engine's wording, which the
  * server uses for the same refusal on a save, with the editor's block labels.
  */
 function placementSentence(refusal: LocatedPlacementBreak): string {
-  return placementRefusalMessage(refusal.verdict, {
-    labelOf: type => blockLabelFrom(type, getBlock(type)),
-  });
+  return placementRefusalMessage(refusal.verdict, { labelOf: labelOfType });
+}
+
+/**
+ * What a placement refusal offers beside its sentence, where it offers
+ * anything: a heading's link used for the linked box around it, applied in
+ * place of the refused edit, as one edit an Undo reverses. The notice stays
+ * until it is pressed or dismissed, so a keyboard reaches it.
+ */
+function placementOffer(
+  refusal: LocatedPlacementBreak,
+  edit: RefusedEdit | undefined
+): { action?: { label: string; run: () => void } } {
+  const offer =
+    edit === undefined
+      ? undefined
+      : headingLinkMove(refusal, edit, labelOfType);
+  if (offer === undefined || edit === undefined) return {};
+  return {
+    action: {
+      label: offer.label,
+      run: () => {
+        edit.applyInstead(offer.ops);
+      },
+    },
+  };
 }
 
 /**

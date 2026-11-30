@@ -192,7 +192,10 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       topBarEnd?: React.ReactNode;
       children?: React.ReactNode;
       notices?: {
-        notices: readonly { message: string }[];
+        notices: readonly {
+          message: string;
+          action?: { label: string; run: () => void };
+        }[];
         raise: (message: string) => void;
       };
       renderPanel?: (panel: string) => React.ReactNode;
@@ -220,6 +223,18 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
         <div data-recorder="notices">
           {notices?.notices.map(notice => notice.message).join(" | ")}
         </div>
+        {notices?.notices.map(notice =>
+          notice.action === undefined ? null : (
+            <button
+              key={notice.message}
+              type="button"
+              data-recorder="notice-action"
+              onClick={notice.action.run}
+            >
+              {notice.action.label}
+            </button>
+          )
+        )}
       </div>
     ),
     BreakpointManager: record("breakpoints"),
@@ -813,6 +828,75 @@ describe("what the editor reads before anyone asks for it", () => {
     expect(
       document.querySelector('[data-recorder="notices"]')?.textContent
     ).toContain("Heading can't hold blocks.");
+  });
+
+  it("offers a linked heading's refusal a button that uses its link for the card instead", () => {
+    openEditor();
+    const onPlacementRefused = editorOptions?.onPlacementRefused as (
+      r: unknown,
+      edit: unknown
+    ) => void;
+    const typed = {
+      kind: "update",
+      id: "h",
+      patch: { props: { text: "Plans", href: "/plans" } },
+    };
+    const applyInstead = vi.fn(() => null);
+    act(() => {
+      onPlacementRefused(
+        {
+          id: "h",
+          verdict: {
+            allowed: false,
+            reason: "content-model",
+            blockType: "core/heading",
+            kind: "linked-heading",
+            refusedBy: { kind: "linked-heading", type: "core/card", id: "k" },
+          },
+        },
+        {
+          ops: [typed],
+          result: {
+            formatVersion: 1,
+            kind: "page",
+            nodes: [
+              {
+                id: "k",
+                type: "core/card",
+                version: 1,
+                props: { link: "/pricing" },
+                slots: {
+                  children: [
+                    {
+                      id: "h",
+                      type: "core/heading",
+                      version: 1,
+                      props: { text: "Plans", href: "/plans" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          applyInstead,
+        }
+      );
+    });
+    expect(
+      document.querySelector('[data-recorder="notices"]')?.textContent
+    ).toContain("A linked heading can't sit in a linked card.");
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-recorder="notice-action"]'
+    );
+    expect(button?.textContent).toBe("Use this heading's link for the card");
+    act(() => button?.click());
+    // The refused edit, then the card's link and the heading's cleared: one
+    // group, so one Undo.
+    expect(applyInstead).toHaveBeenCalledWith([
+      typed,
+      { kind: "update", id: "k", patch: { props: { link: "/plans" } } },
+      { kind: "update", id: "h", patch: { props: { text: "Plans" } } },
+    ]);
   });
 
   it("builds the editor under the same caps the canvas draws under, so an apply agrees with the preflight", () => {

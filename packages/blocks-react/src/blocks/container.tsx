@@ -55,11 +55,11 @@ import {
 } from "./props";
 import {
   LINKED_ATTRIBUTE,
-  needsTitle,
   STRETCHED_LINK_ATTRIBUTE,
   STRETCHED_LINK_CSS,
   STRETCHED_LINK_STYLE_KEY,
   stretchedLinkName,
+  writtenLinkName,
 } from "./stretched-link";
 
 /** What both presets store. */
@@ -462,7 +462,7 @@ export function renderLinkableContainer(
   const resolveLinks = args.ctx.resolveEntryLinks;
   if (
     resolveLinks !== undefined &&
-    needsTitle({ node: args.node, label: args.props.linkLabel })
+    writtenLinkName(args.node, args.props.linkLabel) === undefined
   ) {
     let title: string | undefined;
     return linkFor(link, async (collection, id) => {

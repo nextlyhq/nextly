@@ -54,7 +54,13 @@ import {
   type RepairPlan,
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useFirstAdd, type FirstAdd } from "./canvas/first-add";
 import {
@@ -428,7 +434,10 @@ export interface UseEditorStateArgs {
    * (insert, drag, keyboard, toolbar, paste) ends in an op group here, so this
    * is the one check none of them can miss, whatever a surface asked first.
    */
-  onPlacementRefused?: (refusal: LocatedPlacementBreak) => void;
+  onPlacementRefused?: (
+    refusal: LocatedPlacementBreak,
+    edit?: RefusedEdit
+  ) => void;
   /**
    * Which editing session this is. A different value starts the state again
    * from `initialDocument`: nothing selected and an empty history, as a fresh
@@ -450,6 +459,20 @@ export interface UseEditorStateArgs {
 }
 
 /**
+ * An edit the placement rule refused: its ops, the page they would have
+ * made, and a way to apply a different group in its place as one fresh
+ * edit, for a refusal that offers to do what was meant another way (a
+ * heading's link used for the linked box around it).
+ *
+ * @experimental Settles with linked containers.
+ */
+export interface RefusedEdit {
+  readonly ops: readonly BuilderOp[];
+  readonly result: BlockDocument;
+  readonly applyInstead: (ops: readonly BuilderOp[]) => BlockDocument | null;
+}
+
+/**
  * Whether an edit that turned `before` into `after` puts a block where the
  * placement rule forbids — telling the host which, when it does. A break the
  * page already held is not the edit's, so it is not refused here.
@@ -463,7 +486,8 @@ function refusedForPlacement(
   before: BlockDocument,
   after: BlockDocument,
   { onPlacementRefused }: Pick<UseEditorStateArgs, "onPlacementRefused">,
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  edit: Omit<RefusedEdit, "result">
 ): boolean {
   const refusal = placementRefusal(
     before,
@@ -472,7 +496,7 @@ function refusedForPlacement(
     limits
   );
   if (refusal === undefined) return false;
-  onPlacementRefused?.(refusal);
+  onPlacementRefused?.(refusal, { ...edit, result: after });
   return true;
 }
 
@@ -1232,6 +1256,14 @@ function useDocumentState({
    * a refused op does, which is nothing at all: no state change, no history
    * entry, and the caller told.
    */
+  // The newest `run`, for an offer a refusal makes (`RefusedEdit`).
+  const runRef = useRef<
+    | ((
+        ops: readonly BuilderOp[],
+        into: "undo" | "redo" | "new" | "none"
+      ) => BlockDocument | null)
+    | null
+  >(null);
   /**
    * Apply a GROUP of ops as one action.
    *
@@ -1333,7 +1365,11 @@ function useDocumentState({
           latestDocument.current,
           group.document,
           composition.current,
-          limits
+          limits,
+          {
+            ops,
+            applyInstead: instead => runRef.current?.(instead, "new") ?? null,
+          }
         )
       ) {
         return null;
@@ -1365,6 +1401,12 @@ function useDocumentState({
     // The setters too, stable, listed since they arrive from a hook here.
     [limits, composerNow, push, setDocument, setSelection]
   );
+
+  // For a refused edit's offer, pressed long after the render that made it:
+  // the newest `run`, taken once its render is committed.
+  useLayoutEffect(() => {
+    runRef.current = run;
+  }, [run]);
 
   const apply = useCallback((op: BuilderOp) => run([op], "new"), [run]);
 
