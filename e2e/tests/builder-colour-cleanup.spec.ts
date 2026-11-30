@@ -2,7 +2,7 @@
  * "Clean up unused…" on the Colours tab, in the browser.
  *
  * - Every colour the site made that nothing uses is listed, ticked, with
- *   "Remove 2 colours", and no built-in colour; confirming removes both in
+ *   "Remove 2 colors", and no built-in colour; confirming removes both in
  *   one step, which Undo and Redo reverse.
  * - A colour a page starts using while the dialog is open is kept, named
  *   with where it is used, and the rest are removed.
@@ -22,6 +22,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -90,12 +91,15 @@ async function openColours(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Colours/ }).click();
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
 /** The colour rows the Colours tab lists, by the name shown. */
-function listed(panel: ReturnType<Page["getByRole"]>): Promise<string[]> {
+async function listed(panel: ReturnType<Page["getByRole"]>): Promise<string[]> {
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   return panel
     .locator('[data-group="colours"] .nx-vars__row .nx-vars__name')
     .allTextContents();
@@ -105,7 +109,7 @@ function listed(panel: ReturnType<Page["getByRole"]>): Promise<string[]> {
 async function openCleanUp(page: Page) {
   const panel = await openColours(page);
   await panel.getByRole("button", { name: "Clean up unused…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Clean up unused colours" });
+  const dialog = page.getByRole("dialog", { name: "Clean up unused colors" });
   await expect(dialog.getByRole("checkbox", { name: "Spare two" })).toBeVisible(
     { timeout: 30_000 }
   );
@@ -140,7 +144,7 @@ test("lists the colours the site made that nothing uses, removes them in one ste
       0
     );
 
-    await dialog.getByRole("button", { name: "Remove 2 colours" }).click();
+    await dialog.getByRole("button", { name: "Remove 2 colors" }).click();
     await expect(dialog).toBeHidden();
     await expect
       .poll(() => storedNames(page.request))
@@ -202,8 +206,8 @@ test("keeps a colour a page started using while the dialog was open, naming wher
     expect(saved.ok(), await saved.text()).toBe(true);
     created = ((await saved.json()) as { item: { id: string } }).item.id;
 
-    await dialog.getByRole("button", { name: "Remove 2 colours" }).click();
-    await expect(dialog.getByText("Removed 1 colour.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove 2 colors" }).click();
+    await expect(dialog.getByText("Removed 1 color.")).toBeVisible();
     await expect(dialog.getByText("Kept, as it's in use now:")).toBeVisible();
     await expect(
       dialog.getByText(`Spare two is used on ${title}.`)
@@ -234,7 +238,7 @@ test("is reached and used with the keyboard alone", async ({ page }) => {
     await expect(open).toBeFocused();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", {
-      name: "Clean up unused colours",
+      name: "Clean up unused colors",
     });
     const spareOne = dialog.getByRole("checkbox", { name: "Spare one" });
     await expect(spareOne).toBeVisible({ timeout: 30_000 });
@@ -252,7 +256,7 @@ test("is reached and used with the keyboard alone", async ({ page }) => {
     await expect(spareOne).toBeFocused();
     await page.keyboard.press("Space");
     await expect(spareOne).toHaveAttribute("aria-checked", "false");
-    const remove = dialog.getByRole("button", { name: "Remove 1 colour" });
+    const remove = dialog.getByRole("button", { name: "Remove 1 color" });
     for (let step = 0; step < 10; step += 1) {
       if (await remove.evaluate(button => button === document.activeElement)) {
         break;
@@ -319,7 +323,7 @@ test("at the panel's narrowest the control fits and the dialog stays in the wind
       });
       await open.click();
       const dialog = page.getByRole("dialog", {
-        name: "Clean up unused colours",
+        name: "Clean up unused colors",
       });
       await expect(
         dialog.getByRole("checkbox", { name: "Spare two" })
@@ -373,7 +377,7 @@ test("a role that may read Design but not change it is offered no clean-up, and 
     // The control: the filter is drawn, so the clean-up's absence is the
     // role's doing.
     await expect(
-      panel.getByRole("radiogroup", { name: "Show colours" })
+      panel.getByRole("radiogroup", { name: "Show colors" })
     ).toBeVisible();
     await expect(
       panel.getByRole("button", { name: "Clean up unused…" })

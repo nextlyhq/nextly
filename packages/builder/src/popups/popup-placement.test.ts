@@ -244,14 +244,28 @@ describe("how a planned popup is held", () => {
 
   it("keeps a popup below or beside as it was planned", () => {
     expect(
-      holdFor({ side: "bottom", alignOffset: -5 }, anchor, SIZE, 8, INSETS)
+      holdFor(
+        { side: "bottom", alignOffset: -5 },
+        anchor,
+        SIZE,
+        8,
+        INSETS,
+        WINDOW
+      )
     ).toEqual({
       side: "bottom",
       sideOffset: 8,
       alignOffset: -5,
     });
     expect(
-      holdFor({ side: "right", alignOffset: -5 }, anchor, SIZE, 8, INSETS)
+      holdFor(
+        { side: "right", alignOffset: -5 },
+        anchor,
+        SIZE,
+        8,
+        INSETS,
+        WINDOW
+      )
     ).toEqual({
       side: "right",
       sideOffset: 8,
@@ -265,7 +279,8 @@ describe("how a planned popup is held", () => {
       anchor,
       SIZE,
       8,
-      INSETS
+      INSETS,
+      WINDOW
     );
     expect(hold.side).toBe("bottom");
     // Its bottom 8 px above the anchor, so its top is 300 px higher still.
@@ -278,10 +293,67 @@ describe("how a planned popup is held", () => {
       anchor,
       SIZE,
       8,
-      INSETS
+      INSETS,
+      WINDOW
     );
     expect(hold.side).toBe("right");
     expect(corner(hold)).toEqual({ left: 400 - 8 - 240, top: 500 });
+  });
+
+  it("keeps a popup above an anchor below the window's bottom inside it", () => {
+    // A short window can leave the control the popup opened from below its
+    // bottom edge. Held from the anchor alone, the popup would start so low
+    // that its own height ran past that edge, and the room it is limited to
+    // would squeeze its content to nothing.
+    const short = { width: WINDOW.width, height: 480 };
+    const low = box(400, 600, 24, 24);
+    const plan = planPopup({
+      anchor: low,
+      size: SIZE,
+      viewport: short,
+      insets: INSETS,
+      side: "bottom",
+      align: "start",
+      sideOffset: 8,
+    });
+    expect(plan.side).toBe("top");
+    const hold = holdFor(plan, low, SIZE, 8, INSETS, short);
+    const top = low.top + low.height + hold.sideOffset;
+    expect(top + SIZE.height).toBe(short.height - INSETS.bottom);
+  });
+
+  it("keeps a popup below an anchor above the top bar inside the window", () => {
+    // Scrolled up behind the top bar, the anchor would put a popup held
+    // below it under the bar.
+    const high = box(400, 10, 24, 24);
+    const hold = holdFor(
+      { side: "bottom", alignOffset: 0 },
+      high,
+      SIZE,
+      8,
+      INSETS,
+      WINDOW
+    );
+    expect(hold.side).toBe("bottom");
+    expect(high.top + high.height + hold.sideOffset).toBe(INSETS.top);
+  });
+
+  it("keeps a popup left of an anchor past the window's right edge inside it", () => {
+    // The same across: a narrower window can leave the anchor past its
+    // right edge.
+    const narrow = { width: 900, height: WINDOW.height };
+    const far = box(1000, 300, 24, 24);
+    const hold = holdFor(
+      { side: "left", alignOffset: 0 },
+      far,
+      SIZE,
+      8,
+      INSETS,
+      narrow
+    );
+    expect(hold.side).toBe("right");
+    const left = far.left + far.width + hold.sideOffset;
+    expect(left + SIZE.width).toBe(narrow.width - INSETS.right);
   });
 
   it("starts a popup taller than the room above at the window's inset", () => {
@@ -291,7 +363,8 @@ describe("how a planned popup is held", () => {
       anchor,
       tall,
       8,
-      INSETS
+      INSETS,
+      WINDOW
     );
     expect(corner(hold).top).toBe(INSETS.top);
   });

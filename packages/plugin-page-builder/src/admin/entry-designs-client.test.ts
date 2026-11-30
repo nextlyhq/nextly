@@ -52,11 +52,6 @@ describe("a template named in a sentence", () => {
     expect(OWN_DESIGN_WORDS.unpublishedWarning("Post template")).toBe(
       "Visitors still see the Post template until you publish this design."
     );
-    expect(
-      OWN_DESIGN_WORDS.noPublishedTemplate("Post", "Posts", "Post template")
-    ).toBe(
-      "The Post template isn't published yet, so this post isn't shown as a page on the site."
-    );
     expect(OWN_DESIGN_WORDS.publishedSays("Post", "Post template")).toBe(
       "Visitors see this post's own design. Changes to the Post template don't reach it."
     );

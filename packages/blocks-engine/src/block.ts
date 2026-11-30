@@ -89,6 +89,20 @@ export interface PropSchema {
    */
   label?: string;
   /**
+   * For a prop holding words, what an editor shows, grayed, while it is empty
+   * ("Type text…"), so a new block is visible without holding words its
+   * author never wrote. Never stored and never drawn on a published page.
+   *
+   * Naming one also means the block is ADDED without the example's value for
+   * this prop: it starts empty and shows these words instead, while every
+   * other example value is still placed and the example stays whole for
+   * previews. For a list of words (an `array` of `text`), a new block starts
+   * with one empty item, and each empty item shows the words.
+   *
+   * @experimental
+   */
+  placeholder?: string;
+  /**
    * What an author calls each of a select's `options`, keyed by the stored
    * value: `{ lazy: "Load when near the screen" }`. An option left out is
    * shown as its value. The stored value never changes with its name.

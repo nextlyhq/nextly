@@ -110,7 +110,7 @@ export async function createInDefaultArea(
     throw NextlyError.conflict({
       reason: "state",
       message:
-        "This site has no default header & footer set. Choose one in Header & footer first.",
+        "This site has no default header & footer. Choose one in Header & footer first.",
       logContext: { reason: "default-area-no-default" },
     });
   }
@@ -295,7 +295,9 @@ export function createInAreaRoute(
         directCreateInAreaWrites(ctx, store)
       );
       return respondMutation<WrittenArea>(
-        `${written.component.title} was created. It is now the ${area} of every page that uses the ${written.set.title} header & footer.`,
+        // Always the site default's area, so it is called that, never by its
+        // stored name.
+        `${written.component.title} was created. It is now the ${area} of every page that uses the site default.`,
         written
       );
     },

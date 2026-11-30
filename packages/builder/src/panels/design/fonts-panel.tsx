@@ -35,14 +35,12 @@ import {
   DropdownMenuTrigger,
   Input,
   Popover,
-  PopoverAnchor,
   PopoverTrigger,
 } from "@nextlyhq/ui";
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../editor-words";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 
 import { FontCatalogueView, type FontCatalogue } from "./font-catalogue-view";
 import {
@@ -68,7 +66,9 @@ import {
   type FamilyUsesHere,
 } from "./font-uses-view";
 import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
+import { usePanelFont } from "./panel-fonts";
 import type { FontRole } from "./site-font-roles-model";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import type { VariablesAccess } from "./variable-usage";
 
 export type { FontFaceUpload } from "./font-upload-editor";
@@ -425,6 +425,8 @@ function FontsList({
 }): React.JSX.Element {
   const [query, setQuery] = React.useState("");
   const search = React.useRef<HTMLInputElement>(null);
+  // The group's heading, which the upload editor opens beside.
+  const siteHead = React.useRef<HTMLDivElement>(null);
   const needle = query.trim().toLowerCase();
   const shownFamilies = families.filter(family =>
     family.family.toLowerCase().includes(needle)
@@ -455,18 +457,17 @@ function FontsList({
         <ListNotes readOnly={readOnly} issue={issue} />
         <Popover open={uploading} onOpenChange={setUploading} modal>
           <section className="nx-vars__group" aria-labelledby="nx-fonts-site">
-            <PopoverAnchor asChild>
-              <div className="nx-vars__group-head">
-                <h3 className="nx-vars__group-name" id="nx-fonts-site">
-                  On this site
-                </h3>
-                <AddFontMenu
-                  trigger={addButton}
-                  onBrowse={onBrowse}
-                  onUpload={openUpload}
-                />
-              </div>
-            </PopoverAnchor>
+            <BesidePanelAnchor row={siteHead} />
+            <div className="nx-vars__group-head" ref={siteHead}>
+              <h3 className="nx-vars__group-name" id="nx-fonts-site">
+                On this site
+              </h3>
+              <AddFontMenu
+                trigger={addButton}
+                onBrowse={onBrowse}
+                onUpload={openUpload}
+              />
+            </div>
             <SiteFamilies
               families={shownFamilies}
               searching={needle !== ""}
@@ -510,10 +511,7 @@ function UploadEditor({
 }): React.JSX.Element | null {
   if (upload === undefined) return null;
   return (
-    <BuilderPopoverContent
-      side="right"
-      align="start"
-      sideOffset={12}
+    <BesidePanelContent
       className="nx-vars-editor"
       aria-label="Upload a font file"
     >
@@ -522,7 +520,7 @@ function UploadEditor({
         onAddFace={upload.onAddFace}
         acceptFiles={upload.acceptFiles}
       />
-    </BuilderPopoverContent>
+    </BesidePanelContent>
   );
 }
 
@@ -739,13 +737,30 @@ function SiteFamilies({
   );
 }
 
+/**
+ * A family as a stack, escaped as the site sheet writes the same name, or a
+ * legal family with a quote in it would draw in the fallback.
+ */
+function familyStack(family: string): string {
+  return `"${cssString(family)}"`;
+}
+
+/**
+ * A family's font as previews draw it: the site's face, loaded into the
+ * builder under a name only previews use (`panel-fonts`).
+ */
+function useFamilyFont(family: SiteFamily): string {
+  return (
+    usePanelFont(familyStack(family.family), family.faces) ??
+    familyStack(family.family)
+  );
+}
+
 /** A face's own descriptors, so a specimen draws in that exact face. */
-function faceStyle(face: FontFaceDef): React.CSSProperties {
+function faceStyle(face: FontFaceDef, drawn: string): React.CSSProperties {
   const weight = specimenWeight(face.weight);
   return {
-    // Escaped as the site sheet writes the same name, or a legal family with
-    // a quote in it would draw in the fallback.
-    fontFamily: `"${cssString(face.family)}"`,
+    fontFamily: drawn,
     ...(weight === undefined ? {} : { fontWeight: weight }),
     ...(face.style === undefined ? {} : { fontStyle: face.style }),
   };
@@ -767,11 +782,16 @@ function FamilyRow({
   opens: UsesOpeners;
   onRemove: (() => Promise<string | undefined>) | undefined;
 }): React.JSX.Element {
+  const row = React.useRef<HTMLButtonElement>(null);
+  const drawn = useFamilyFont(family);
   return (
     <li>
       <Popover open={open} onOpenChange={onOpenChange} modal>
+        {/* Its details open beside the row, just outside the panel. */}
+        <BesidePanelAnchor row={row} />
         <PopoverTrigger asChild>
           <button
+            ref={row}
             type="button"
             className="nx-vars__row"
             aria-label={familyDescription(family)}
@@ -780,7 +800,7 @@ function FamilyRow({
             <span
               className="nx-vars__specimen nx-fonts__lead"
               aria-hidden="true"
-              style={{ fontFamily: `"${cssString(family.family)}"` }}
+              style={{ fontFamily: drawn }}
             >
               Aa
             </span>
@@ -793,10 +813,7 @@ function FamilyRow({
             </span>
           </button>
         </PopoverTrigger>
-        <BuilderPopoverContent
-          side="right"
-          align="start"
-          sideOffset={12}
+        <BesidePanelContent
           className="nx-vars-editor"
           aria-label={family.family}
         >
@@ -806,7 +823,7 @@ function FamilyRow({
             opens={opens}
             onRemove={onRemove}
           />
-        </BuilderPopoverContent>
+        </BesidePanelContent>
       </Popover>
     </li>
   );
@@ -834,6 +851,7 @@ function FamilyDetails({
   onRemove: (() => Promise<string | undefined>) | undefined;
 }): React.JSX.Element {
   const first = family.faces[0];
+  const drawn = useFamilyFont(family);
   const cuts = new Map<string, FontFaceDef>();
   for (const face of family.faces) {
     const name = cutName(face.weight, face.style);
@@ -844,13 +862,13 @@ function FamilyDetails({
       <div className="nx-fonts__heading">
         <span
           className="nx-fonts__title"
-          style={first === undefined ? undefined : faceStyle(first)}
+          style={first === undefined ? undefined : faceStyle(first, drawn)}
         >
           {family.family}
         </span>
         <span
           className="nx-fonts__sample"
-          style={first === undefined ? undefined : faceStyle(first)}
+          style={first === undefined ? undefined : faceStyle(first, drawn)}
         >
           {first === undefined ? SPECIMEN : specimenText(first)}
         </span>
@@ -859,7 +877,7 @@ function FamilyDetails({
         <span className="nx-vars-editor__label">Styles</span>
         <ul className="nx-fonts__styles">
           {[...cuts].map(([name, face]) => (
-            <li key={name} style={faceStyle(face)}>
+            <li key={name} style={faceStyle(face, drawn)}>
               {name}
             </li>
           ))}
@@ -1032,6 +1050,7 @@ function FontVariables({
 /** One font variable: drawn in its whole stack, with its first family named. */
 function VariableRow({
   row,
+  faces,
   onOpenTokens,
 }: {
   row: FontTokenRow;
@@ -1042,13 +1061,15 @@ function VariableRow({
   const first = row.reading.firstChoice?.family ?? row.token.values.light;
   const notes = tokenNotes(row);
   const named = row.darkReading !== undefined;
+  // The whole stack, the site's faces in it loaded for previews.
+  const drawn = usePanelFont(row.token.values.light, faces);
   const content = (
     <>
       {/* The whole stack, so what is drawn is what the page draws. */}
       <span
         className="nx-vars__specimen nx-fonts__lead"
         aria-hidden="true"
-        style={{ fontFamily: row.token.values.light }}
+        style={drawn === undefined ? undefined : { fontFamily: drawn }}
       >
         Aa
       </span>

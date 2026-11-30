@@ -1,0 +1,359 @@
+/**
+ * The Menu block: a site's navigation, drawn as a named landmark holding a
+ * list of links, with no script.
+ *
+ * Its links are stored in the block (`menu-links.ts`). A picked page's
+ * title and address are read when the page is drawn, all of a menu's
+ * entries in one batch per collection, as the visitor reads them, so a
+ * renamed page shows its new title and address, and a deleted, unpublished
+ * or withheld page's link is left out. The link to the page being read is
+ * marked for sight and for screen readers, and a link the page sits under
+ * gets the "Current area" look (`menu-marks.ts`).
+ *
+ * A top link's sub-links open in a dropdown on a click, a tap or the
+ * keyboard, with no script (`menu-dropdown.tsx`); a browser with no popover
+ * lists them under their top link instead.
+ *
+ * Not yet among `coreBlocks`, which the editor's Add panel offers, nor
+ * published from the blocks entry: it joins both once the editor can pick
+ * and edit its links, so no author places a Menu that cannot be filled.
+ *
+ * @module blocks/menu
+ */
+import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import type { ReactElement } from "react";
+
+import type { BlockRenderArgs, PageContext } from "../context";
+import { outlineAreaOf } from "../outline";
+
+import { INTERACTIVE } from "./categories";
+import {
+  MENU_DROPDOWN_PARTS,
+  MenuItem,
+  menuStemOf,
+  type DrawnMenuItem as DrawnItem,
+  type DrawnMenuLink as DrawnLink,
+} from "./menu-dropdown";
+import {
+  everyLink,
+  MENU_LINKS_PROP,
+  menuLinksOf,
+  type MenuLink,
+} from "./menu-links";
+import { markOf, topMarkOf } from "./menu-marks";
+import { addressLinkFor, linksToEntry, readClaimOf, text, url } from "./props";
+
+/** The block's type, as stored on its node. */
+const MENU_BLOCK = "core/menu";
+
+/**
+ * The landmark's name where the author gave none: "Main menu" in the site
+ * header, which is the site's main navigation on every page, "Menu"
+ * anywhere else.
+ */
+const HEADER_MENU_NAME = "Main menu";
+const MENU_NAME = "Menu";
+
+/** A Menu's props, as stored. @experimental */
+export interface MenuProps {
+  /** Its links, each a record `menuLinksOf` reads. */
+  links?: readonly Readonly<Record<string, unknown>>[];
+  /** Its name for screen readers, in place of "Main menu" or "Menu". */
+  ariaLabel?: string;
+}
+
+/** An entry a link names, by reference. */
+interface EntryRef {
+  readonly collection: string;
+  readonly id: string;
+}
+
+/** Where an entry's link goes, and its title, as the page reads them. */
+interface ResolvedEntry {
+  readonly path: string;
+  readonly title?: string;
+}
+
+function keyOf(ref: EntryRef): string {
+  return `${ref.collection}\u0000${ref.id}`;
+}
+
+function refOf(link: MenuLink): EntryRef | undefined {
+  if (!linksToEntry(link)) return undefined;
+  return { collection: text(link.entryCollection), id: text(link.entryId) };
+}
+
+/** The entry the page draws, where it is one of a collection's. */
+function pageRefOf(ctx: PageContext): EntryRef | undefined {
+  const id: unknown = ctx.entry?.id;
+  const collection = text(ctx.entryCollection);
+  if (collection === "") return undefined;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  return { collection, id: String(id) };
+}
+
+/**
+ * Every entry asked, resolved at once: through the host's batch, which reads
+ * them as the visitor does and gives their titles, else one by one through
+ * `resolveEntryPath`, untitled. A failed read answers nothing for its
+ * entries, as a link that does not resolve.
+ */
+async function resolveEntries(
+  ctx: PageContext,
+  refs: readonly EntryRef[],
+  claim: ReturnType<typeof readClaimOf>
+): Promise<Map<string, ResolvedEntry | null>> {
+  const answers: readonly (ResolvedEntry | null)[] =
+    ctx.resolveEntryLinks === undefined
+      ? await Promise.all(
+          refs.map(async ({ collection, id }) => {
+            const path = await ctx
+              .resolveEntryPath(collection, id, claim)
+              .catch(() => null);
+            return path === null ? null : { path };
+          })
+        )
+      : await ctx
+          .resolveEntryLinks(refs, claim)
+          .catch(() => refs.map(() => null));
+  return new Map(refs.map((ref, at) => [keyOf(ref), answers[at] ?? null]));
+}
+
+/**
+ * A link as the page draws it. A picked entry's address beats a typed one,
+ * as for every linking block, and its title fills an empty label; a typed
+ * label always wins. An entry that resolves to nothing gives no address and
+ * no title, so its link is left out unless a typed address stands in.
+ */
+function drawnLinkOf(
+  link: MenuLink,
+  resolved: ReadonlyMap<string, ResolvedEntry | null>,
+  page: { readonly ref: EntryRef | undefined; readonly own: string | undefined }
+): DrawnLink {
+  const ref = refOf(link);
+  const entry = ref === undefined ? null : (resolved.get(keyOf(ref)) ?? null);
+  const fromEntry = url(entry?.path);
+  const attributes = addressLinkFor({
+    ...(link.target === undefined ? {} : { target: link.target }),
+    ...(link.rel === undefined ? {} : { rel: link.rel }),
+    ...((fromEntry ?? link.href) === undefined
+      ? {}
+      : { href: fromEntry ?? link.href }),
+  });
+  const title = fromEntry === undefined ? "" : text(entry?.title).trim();
+  return {
+    id: link.id,
+    link: attributes,
+    label: link.label === "" ? title : link.label,
+    mark: markOf({
+      // Only where the link goes to the picked entry: a typed address
+      // standing in for an entry that cannot be read is judged by itself.
+      picksThisPage:
+        fromEntry !== undefined &&
+        ref !== undefined &&
+        page.ref !== undefined &&
+        keyOf(ref) === keyOf(page.ref),
+      href: attributes?.href,
+      own: page.own,
+    }),
+  };
+}
+
+/** Whether a drawn link can be followed and has a name. */
+function isDrawable(drawn: DrawnLink): boolean {
+  return drawn.link !== undefined && drawn.label !== "";
+}
+
+/**
+ * A top link as it is drawn, with its sub-links:
+ * - with no sub-links left, a link it can follow, else nothing (a dropdown
+ *   whose every sub-link went goes with them);
+ * - with sub-links, its link where it has one, else its label alone opens
+ *   them;
+ * - with sub-links and nothing to name it by (its picked page gone, no
+ *   label), its link is left out and its sub-links stand in its place, so a
+ *   page that goes never takes the pages under it with it.
+ */
+function drawnItemsOf(top: DrawnLink, children: DrawnLink[]): DrawnItem[] {
+  const kept = children.filter(isDrawable);
+  if (kept.length === 0) return isDrawable(top) ? [{ top, children: [] }] : [];
+  if (top.label === "")
+    return kept.map(child => ({ top: child, children: [] }));
+  return [
+    {
+      top: {
+        ...top,
+        mark: topMarkOf(
+          top.mark,
+          kept.map(child => child.mark)
+        ),
+      },
+      children: kept,
+    },
+  ];
+}
+
+async function renderMenu({
+  props,
+  className,
+  partClass,
+  ctx,
+  node,
+}: BlockRenderArgs<MenuProps>): Promise<ReactElement | null> {
+  const links = menuLinksOf(props.links);
+  // An empty menu draws nothing on the page: no empty landmark, and no
+  // sample link stands in.
+  if (links.length === 0) return null;
+  const pageRef = pageRefOf(ctx);
+  // Every picked entry and the page's own, in one ask: the page's address
+  // is what a typed link and the "Current area" look compare with.
+  const asked = new Map<string, EntryRef>();
+  for (const ref of [
+    ...everyLink(links).map(refOf),
+    ...(pageRef === undefined ? [] : [pageRef]),
+  ]) {
+    if (ref !== undefined) asked.set(keyOf(ref), ref);
+  }
+  const resolved = await resolveEntries(
+    ctx,
+    [...asked.values()],
+    readClaimOf(node)
+  );
+  const page = {
+    ref: pageRef,
+    own: pageRef === undefined ? undefined : resolved.get(keyOf(pageRef))?.path,
+  };
+  const items = links.flatMap(link =>
+    drawnItemsOf(
+      drawnLinkOf(link, resolved, page),
+      link.children.map(child => drawnLinkOf(child, resolved, page))
+    )
+  );
+  // Every link gone (each to a deleted or hidden page): nothing, as empty.
+  if (items.length === 0) return null;
+  const name =
+    text(props.ariaLabel).trim() ||
+    (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
+  // What the menu's dropdowns are named by, unique on the page.
+  const stem = menuStemOf(node.id, ctx.itemPosition);
+  return (
+    <nav className={className} aria-label={name}>
+      <ul className={partClass("list")}>
+        {items.map((item, index) => (
+          <MenuItem
+            key={item.top.id}
+            item={item}
+            stem={stem}
+            index={index}
+            partClass={partClass}
+          />
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** No space a reset stylesheet would leave around a list. */
+const NO_MARGIN = {
+  blockStart: "0",
+  blockEnd: "0",
+  inlineStart: "0",
+  inlineEnd: "0",
+} as const;
+
+/**
+ * The menu's parts, each styled from what the site already says: no colour
+ * or font of their own, so a new menu takes the site's text colour and type
+ * in light and dark alike. A link is at least 24px each way, a target a
+ * pointer can hit; the current link is underlined, and a link to the area
+ * the page sits in more lightly.
+ */
+const MENU_PARTS = {
+  list: {
+    baseStyles: {
+      base: {
+        base: {
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "flex-start",
+          gap: "0.25rem 1rem",
+          listStyleType: "none",
+          margin: NO_MARGIN,
+          padding: { inlineStart: "0" },
+        },
+      },
+    },
+  },
+  item: {
+    baseStyles: { base: { base: { margin: NO_MARGIN } } },
+  },
+  link: {
+    baseStyles: {
+      base: {
+        base: {
+          display: "inline-flex",
+          alignItems: "center",
+          minHeight: "24px",
+          minWidth: "24px",
+          color: "inherit",
+          textDecoration: "none",
+        },
+      },
+      hover: { base: { textDecoration: "underline 1px" } },
+    },
+  },
+  "current-link": {
+    baseStyles: {
+      base: { base: { textDecoration: "underline 2px", fontWeight: 600 } },
+    },
+  },
+  "current-area": {
+    baseStyles: { base: { base: { textDecoration: "underline 1px" } } },
+  },
+  ...MENU_DROPDOWN_PARTS,
+} as const;
+
+/** What a new Menu stores: no links, so nothing is saved as sample content. */
+const NEW_MENU_PROPS: MenuProps = { links: [] };
+
+// Defined against the ENGINE's `defineBlock`, as every core block is, so the
+// library carries no dependency on the plugin SDK.
+export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
+  name: MENU_BLOCK,
+  version: 1,
+  // What an author reads, in the Add panel and the block card: one plain line.
+  description: "Links to your site's pages, for a header or a footer.",
+  editor: {
+    label: "Menu",
+    icon: "link",
+    category: INTERACTIVE,
+    keywords: ["menu", "nav", "navigation", "links", "header"],
+  },
+  parts: MENU_PARTS,
+  props: {
+    links: MENU_LINKS_PROP,
+    ariaLabel: {
+      label: "Screen reader label",
+      hint: 'Left empty, it is "Main menu" in the site header and "Menu" elsewhere.',
+      type: "text",
+      group: "advanced",
+    },
+  },
+  defaultProps: NEW_MENU_PROPS,
+  example: { props: NEW_MENU_PROPS },
+  supports: {
+    typography: true,
+    color: true,
+    spacing: true,
+    dimensions: true,
+    background: true,
+    border: true,
+    effects: true,
+    position: true,
+  },
+  // A navigation landmark of links: flow content that is interactive.
+  contentModel: () => ({ is: ["flow", "interactive"] }),
+  // With no links it draws nothing, so its rules are left out too.
+  rendersNothing: props => menuLinksOf(props.links).length === 0,
+  render: renderMenu,
+});

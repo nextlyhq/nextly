@@ -40,6 +40,10 @@ const MARKABLE: Readonly<Record<string, { linkable: boolean }>> = {
   "core/column": { linkable: false },
   "core/accordion": { linkable: false },
   "core/gallery": { linkable: false },
+  // The two containers that draw what a query or an entry holds: a
+  // Collection list on the tag its author picks, an Entry content on a div.
+  "core/collection-loop": { linkable: false },
+  "core/entry-content": { linkable: false },
 };
 
 /** The tags Google reads `data-nosnippet` on that a container may render. */

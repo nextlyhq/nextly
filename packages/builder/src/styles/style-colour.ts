@@ -87,7 +87,7 @@ import {
   type StyleValue,
   type UnionShape,
 } from "@nextlyhq/blocks-engine";
-import { toHex } from "@nextlyhq/ui/color";
+import { parseColour, toHex } from "@nextlyhq/ui/color";
 
 import { colourOrder } from "../panels/design/colour-groups";
 import {
@@ -148,6 +148,12 @@ export interface SiteVariable {
    * second route. Resolving here means both swatches answer the same way.
    */
   readonly swatch: string | undefined;
+  /**
+   * Its light and dark values as the site wrote them, for matching a typed
+   * colour in either mode, whatever a swatch can paint. Absent where a
+   * variable was made without them.
+   */
+  readonly written?: { readonly light: string; readonly dark?: string };
 }
 
 /** A colour variable's two values, resolved for painting, or `undefined` each. */
@@ -641,16 +647,16 @@ function nameRank(
 
 /**
  * The colour variables a colour box suggests for what is typed in it, best
- * first: those holding the colour the text is (a hex code or `rgb()`), in
- * light or dark, then those whose name it matches, ignoring case, spaces and
- * hyphens.
+ * first: those holding the colour the text is (a hex code, `rgb()`, `hsl()`,
+ * or white, black or transparent), in light or dark, then those whose name it
+ * matches, ignoring case, spaces and hyphens.
  *
  * The one answer to "which variable does this text mean", for the list under
  * a typed box and for the picker's search alike. The colour is read by
- * {@link colourHexOf}, the engine's reading, which has no table of the CSS
- * colour words: "red" matches a variable by its name only, never one holding
- * #ff0000 under another name, as the contrast readout gives no figure for a
- * word it cannot read either.
+ * {@link typedColourValue}: a hex, `rgb()` or `hsl()`, or one of the words
+ * white, black and transparent. Any other colour word is a name: "red"
+ * matches a variable by its name only, never one holding #ff0000 under
+ * another name.
  *
  * A whole name is `exact` only where no other variable shares it, for the
  * reason `tokenForTypedName` gives: connecting one of two would store an
@@ -662,17 +668,14 @@ export function colourVariablesMatching(
 ): readonly TypedColourMatch[] {
   const typed = squashedName(text);
   if (typed === "") return [];
-  const hex = colourHexOf(text.trim(), undefined)?.toLowerCase();
+  const hex = typedColourValue(text)?.hex;
   const firstWord = squashedName(text.trim().split(/[\s-]+/)[0] ?? "");
   const ranked = offered.flatMap(variable => {
-    const holds =
-      hex !== undefined &&
-      [variable.pair.light, variable.pair.dark].some(
-        value => value?.toLowerCase() === hex
-      );
     // The colour it holds ranks above any name, so "#f5c518" leads with
     // the variable that is that colour.
-    const rank = holds ? -1 : nameRank(variable, offered, typed, firstWord);
+    const rank = holdsColour(variable, hex)
+      ? -1
+      : nameRank(variable, offered, typed, firstWord);
     return rank === undefined ? [] : [{ variable, rank }];
   });
   ranked.sort(
@@ -687,6 +690,120 @@ export function colourVariablesMatching(
     whole: rank === NAME_RANKS.whole,
     exact: rank === NAME_RANKS.whole && wholeNames.length === 1,
   }));
+}
+
+/**
+ * The colour words a search reads as values. Only these three: any other
+ * word is a name the list matches, since a site's "Red" need not be #ff0000
+ * and guessing the nearest colour to a word would offer one nobody asked for.
+ */
+const COLOUR_WORDS: Readonly<Record<string, { hex: string; name: string }>> = {
+  white: { hex: "#ffffff", name: "White" },
+  black: { hex: "#000000", name: "Black" },
+  transparent: { hex: "#00000000", name: "Transparent" },
+};
+
+/** A colour as typed text is read: its hex, and the word it was, if one. */
+interface TypedColourValue {
+  /** Lower-case hex, as variables' pairs are compared. */
+  readonly hex: string;
+  /** The colour word typed, as a name: "White"; `undefined` for any other. */
+  readonly word: string | undefined;
+}
+
+/**
+ * The colour typed text is: one of {@link COLOUR_WORDS}, else a hex or an
+ * `rgb()` as the engine reads one ({@link colourHexOf}), else an `hsl()` as
+ * the picker's own fields read it (`parseColour`); `undefined` for any other
+ * text. One reading for the typed box's suggestions and the picker's search.
+ */
+function typedColourValue(text: string): TypedColourValue | undefined {
+  const trimmed = text.trim();
+  const word = trimmed.toLowerCase();
+  // Its own words only: "constructor" or "__proto__" is a name.
+  const named = Object.hasOwn(COLOUR_WORDS, word)
+    ? COLOUR_WORDS[word]
+    : undefined;
+  if (named !== undefined) return { hex: named.hex, word: named.name };
+  const engine = colourHexOf(trimmed, undefined);
+  if (engine !== undefined)
+    return { hex: engine.toLowerCase(), word: undefined };
+  // `hsl()` only: the picker's reader also takes hex without its "#", and
+  // "acc" or "bad" typed as a name is no colour.
+  const read = /^hsla?\(/i.test(trimmed) ? parseColour(trimmed) : null;
+  return read === null
+    ? undefined
+    : { hex: toHex(read, read.alpha).toLowerCase(), word: undefined };
+}
+
+/**
+ * Whether a variable holds this colour, in light or dark: as its swatches
+ * read it, or, for a value they cannot read (`hsl()`, a colour word), as a
+ * search reads it, in either mode as the site wrote it.
+ */
+function holdsColour(variable: SiteVariable, hex: string | undefined): boolean {
+  if (hex === undefined) return false;
+  return (
+    [variable.pair.light, variable.pair.dark].some(
+      value => value?.toLowerCase() === hex
+    ) ||
+    [variable.value, variable.written?.light, variable.written?.dark].some(
+      value => value !== undefined && typedColourValue(value)?.hex === hex
+    )
+  );
+}
+
+/** What a picker offers for a search that is a colour. */
+export interface SearchedColour {
+  /**
+   * What "Use …" writes, and says: the colour in capital hex ("#FFFFFF"),
+   * or `transparent` for that word.
+   */
+  readonly value: string;
+  /**
+   * The name "Save as color" gives the variable it makes: the colour word
+   * ("White"), or the capital hex.
+   */
+  readonly name: string;
+  /** The saved colours that are exactly this colour, in light or dark. */
+  readonly saved: readonly SiteVariable[];
+}
+
+/**
+ * The colour a picker's search text is, written as the picker would store
+ * it, with the saved colours holding exactly that colour; `undefined` for
+ * text that is no colour, whose matches are by name alone.
+ */
+export function searchedColour(
+  text: string,
+  offered: readonly SiteVariable[]
+): SearchedColour | undefined {
+  const read = typedColourValue(text);
+  if (read === undefined) return undefined;
+  const hex = read.hex.toUpperCase();
+  const transparent = read.word === COLOUR_WORDS.transparent?.name;
+  return {
+    value: transparent ? "transparent" : hex,
+    name: read.word ?? hex,
+    saved: offered.filter(variable => holdsColour(variable, read.hex)),
+  };
+}
+
+/**
+ * The colour properties a picker offers "None (transparent)" on: a
+ * background, a border, an outline and a shadow, where no colour at all is
+ * a common need. Never on text, where a transparent colour hides the words.
+ */
+const NONE_OFFERED: ReadonlySet<string> = new Set([
+  "background-color",
+  "border-color",
+  "outline-color",
+  "box-shadow",
+]);
+
+/** Whether a colour field's picker offers "None (transparent)". */
+export function offersNoColour(leaf: StyleLeaf): boolean {
+  return leaf.kind === "color" && NONE_OFFERED.has(leaf.cssProperty);
 }
 
 /**
@@ -713,6 +830,7 @@ function siteVariableOf(token: SiteToken, mode: TokenMode): SiteVariable {
     // is building this record. Unresolvable then means unpainted, which is the
     // honest answer for a value this package cannot follow.
     swatch: colourHexOf(value, undefined),
+    written: token.values,
   };
 }
 

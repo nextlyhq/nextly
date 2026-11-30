@@ -82,6 +82,9 @@ export const divider: BlockDefinition<DividerProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     effects: true,
+    // Pinned or offset like any block; only the Spacer, which is empty
+    // space, keeps none.
+    position: true,
   },
   baseStyles: DIVIDER_BASE_STYLES,
   render: renderDivider,
