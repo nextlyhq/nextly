@@ -25,6 +25,7 @@ const ADDRESS_VARIABLES = [
   "NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL",
   "VERCEL_PROJECT_PRODUCTION_URL",
   "VERCEL_ENV",
+  "NEXT_PUBLIC_VERCEL_ENV",
   "PORT",
 ] as const;
 
@@ -64,9 +65,19 @@ describe("the address a new project builds its links from", () => {
     expect(SITE_URL).toBe("https://my-site.vercel.app");
     // What a client bundle sees, through the variable Vercel exposes to it.
     const client = await siteUrlWith({
+      NEXT_PUBLIC_VERCEL_ENV: "production",
       NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL: "my-site.vercel.app",
     });
     expect(client.SITE_URL).toBe("https://my-site.vercel.app");
+  });
+
+  it("stays the local port when Vercel's variables are pulled for development", async () => {
+    const { SITE_URL } = await siteUrlWith({
+      PORT: "3001",
+      VERCEL_ENV: "development",
+      VERCEL_PROJECT_PRODUCTION_URL: "my-site.vercel.app",
+    });
+    expect(SITE_URL).toBe("http://localhost:3001");
   });
 
   it("is the address a deployment sets, before Vercel's", async () => {

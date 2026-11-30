@@ -5,9 +5,10 @@
  * carries the line to set, commented, so a copy of the example made for
  * development never tells a laptop it is the live site.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -23,6 +24,11 @@ const sqlite: DatabaseConfig = {
   connectionUrl: "file:./data/nextly.db",
   envExample: "file:./data/nextly.db",
 };
+
+const TEMPLATES = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../templates"
+);
 
 let dir: string;
 beforeEach(async () => {
@@ -58,6 +64,30 @@ describe("the site role in a new project's env files", () => {
       );
       expect(env, host).not.toContain("NEXTLY_SITE_ROLE");
     }
+  });
+
+  it("reaches a scaffold, whose example file the template has already laid down", async () => {
+    // As copyTemplate leaves it before generateEnv runs.
+    await copyFile(
+      join(TEMPLATES, "base", ".env.example"),
+      join(dir, ".env.example")
+    );
+    const { files } = await generateEnv(dir, sqlite, { host: "server" });
+    const example = await read(".env.example");
+    expect(example).toContain("# NEXTLY_SITE_ROLE=production");
+    expect(example.match(/NEXTLY_SITE_ROLE/g)).toHaveLength(1);
+    expect(files.changed).toContainEqual(
+      expect.objectContaining({
+        path: ".env.example",
+        added: expect.arrayContaining(["the NEXTLY_SITE_ROLE note"]),
+      })
+    );
+
+    // Run again on the same project, the note is not added a second time.
+    await generateEnv(dir, sqlite, { host: "server" });
+    expect(
+      (await read(".env.example")).match(/NEXTLY_SITE_ROLE/g)
+    ).toHaveLength(1);
   });
 
   it("is left out when no hosting answer is given, as for every project today", async () => {

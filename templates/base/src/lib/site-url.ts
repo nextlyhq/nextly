@@ -44,10 +44,17 @@ const DEV_PORT = process.env.PORT ?? "3000";
  * `VERCEL_PROJECT_PRODUCTION_URL` (a host, no scheme) and also exposes to the
  * browser as `NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL`. Canonicals and Open
  * Graph tags point at the live site, not at a deployment's own address.
+ *
+ * Only on a Vercel deployment: `vercel dev` and env files pulled from Vercel
+ * set `VERCEL_ENV=development`, and a site run on this machine keeps building
+ * its links from the port it is served on.
  */
+const VERCEL_ENV = process.env.NEXT_PUBLIC_VERCEL_ENV ?? process.env.VERCEL_ENV;
 const VERCEL_PRODUCTION_HOST =
-  process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL ??
-  process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  VERCEL_ENV && VERCEL_ENV !== "development"
+    ? (process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL ??
+      process.env.VERCEL_PROJECT_PRODUCTION_URL)
+    : undefined;
 
 export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ??

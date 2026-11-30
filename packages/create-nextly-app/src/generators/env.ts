@@ -43,9 +43,9 @@ const DIAGNOSTICS_BLOCK = `# Development diagnostics (opt-in)
  * point every link at a port nothing listens on. A deployment sets them.
  */
 const ADDRESS_BLOCK = `# Where the Nextly app itself lives: the admin, the API, and the origin its
-# emails and preview links point at. Leave it unset while you develop: the site
-# builds its links from the address it is served on, whatever the port. Set it
-# to the public address when you deploy; Nextly needs it in production.
+# emails and preview links point at. Set it to the public address when you
+# deploy; Nextly needs it in production. While you develop it can stay unset:
+# the site's own links follow the address it is served on, whatever the port.
 # NEXT_PUBLIC_APP_URL=https://example.com
 
 # Where READERS find the public site. Used for canonical links, Open Graph
@@ -315,7 +315,7 @@ async function writeOrMerge(
     const content =
       withheld.length === 0
         ? fullFile(values, kind, tail)
-        : additionFor("", readEnvKeys(""), values, kind, withheld).text;
+        : additionFor("", readEnvKeys(""), values, kind, withheld, tail).text;
     if (await createNew(file, content)) {
       files.written.push(name);
       return [];
@@ -326,7 +326,7 @@ async function writeOrMerge(
   // A linked env file is shared with whatever else links to it: appending
   // would put Nextly's keys, the secret among them, in that file too.
   if (isLinked(stat)) return skipLinked(file, name, kind, files);
-  return mergeInto(file, name, values, kind, files, withheld);
+  return mergeInto(file, name, values, kind, files, withheld, tail);
 }
 
 /** Only an absent file is null; any other failure to look is not hidden. */
@@ -361,15 +361,20 @@ async function mergeInto(
   values: Values,
   kind: Kind,
   files: GeneratedFiles,
-  withheld: readonly RequiredKey[]
+  withheld: readonly RequiredKey[],
+  tail = ""
 ): Promise<string[]> {
   const text = await fs.readFile(file, "utf-8");
   const keys = readEnvKeys(text);
   const pair = databasePair(name, keys, values.DB_DIALECT, kind);
-  const addition = additionFor(text, keys, values, kind, [
-    ...withheld,
-    ...pair.skip,
-  ]);
+  const addition = additionFor(
+    text,
+    keys,
+    values,
+    kind,
+    [...withheld, ...pair.skip],
+    tail
+  );
   if (addition.added.length > 0) {
     await fs.appendFile(file, addition.text, "utf-8");
     files.changed.push({ path: name, added: addition.added });
@@ -500,30 +505,38 @@ function dialectWarnings(
 
 /**
  * What goes after every line a file already has (`text`): the required keys
- * it does not define, and the diagnostics note when it does not mention the
- * setting. Says what that is, by name.
+ * it does not define, the diagnostics note when it does not mention the
+ * setting, and the site role (`tail`, for a project on its own server) when
+ * it does not mention that. Says what each is, by name. A scaffold's example
+ * file is copied from the template before this runs, so this is the path the
+ * site role reaches a new project by.
  */
 function additionFor(
   text: string,
   { defined, mentioned }: EnvKeys,
   values: Values,
   kind: Kind,
-  withheld: readonly RequiredKey[]
+  withheld: readonly RequiredKey[],
+  tail = ""
 ): { text: string; added: string[] } {
   const missing = REQUIRED_KEYS.filter(
     key => !defined.has(key) && !withheld.includes(key)
   );
   const addNote = !mentioned.has("NEXTLY_DEV_DIAGNOSTICS");
-  if (missing.length === 0 && !addNote) return { text: "", added: [] };
+  const addRole = tail !== "" && !mentioned.has("NEXTLY_SITE_ROLE");
+  if (missing.length === 0 && !addNote && !addRole) {
+    return { text: "", added: [] };
+  }
 
   const separator = text === "" || text.endsWith("\n") ? "" : "\n";
   const block = missing.length > 0 ? blockFor(values, missing, kind) : "";
   const note = addNote ? `\n${DIAGNOSTICS_BLOCK}` : "";
   return {
-    text: separator + block + note,
+    text: separator + block + note + (addRole ? tail : ""),
     added: [
       ...missing,
       ...(addNote ? ["the NEXTLY_DEV_DIAGNOSTICS note"] : []),
+      ...(addRole ? ["the NEXTLY_SITE_ROLE note"] : []),
     ],
   };
 }

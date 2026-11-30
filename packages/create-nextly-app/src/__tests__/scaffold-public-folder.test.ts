@@ -57,15 +57,12 @@ describe("a new project's public folder", () => {
   });
 
   it("is not what any source file a project keeps refers to", async () => {
-    // The base template's own home page used two of the pictures; the
-    // scaffold replaces it with each start's page (`(frontend)/page.tsx`),
-    // so it is the one file left out here.
-    const removedAtScaffold = path.join("app", "page.tsx");
+    // The base template's own home page included: a start without a home
+    // page of its own keeps it.
     let read = 0;
     for (const tree of ["base/src", "blank/src", "blog/src"]) {
       const root = path.join(TEMPLATES, tree);
       for (const file of await filesUnder(root)) {
-        if (tree === "base/src" && file === removedAtScaffold) continue;
         if (!/\.(tsx?|css|mdx?)$/.test(file)) continue;
         const text = await readFile(path.join(root, file), "utf8");
         read += 1;
