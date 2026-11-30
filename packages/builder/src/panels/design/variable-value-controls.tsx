@@ -75,6 +75,8 @@ export interface ValueFieldProps {
   mode?: "light" | "dark";
   /** What an empty field shows: what CSS draws with nothing set. */
   placeholder?: string | undefined;
+  /** Says the label to a screen reader alone, where it would only repeat. */
+  labelHidden?: boolean;
 }
 
 /**
@@ -412,6 +414,7 @@ function NumericValue({
   css,
   control,
   placeholder,
+  labelHidden = false,
 }: ValueFieldProps & { control: StyleControl | undefined }): React.JSX.Element {
   const id = React.useId();
   if (readOnly || control === undefined) {
@@ -427,7 +430,10 @@ function NumericValue({
   }
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label
+        className={labelHidden ? "nx-sr-only" : "nx-vars-editor__label"}
+        htmlFor={id}
+      >
         {label}
       </label>
       <SizeField

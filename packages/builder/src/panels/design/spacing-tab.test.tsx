@@ -97,10 +97,10 @@ describe("the Spacing tab's groups", () => {
     render(<SpacingTab />);
     expect(namesIn("Spacing")).toEqual(
       expect.arrayContaining([
-        "Space between blocks",
+        "Default gap",
         "Section padding (top and bottom)",
         "Section padding (sides)",
-        "Space between columns",
+        "Gap between columns",
         "Card padding",
         "Space between paragraphs",
         "Button padding (top and bottom)",
@@ -142,9 +142,7 @@ describe("the Spacing tab's groups", () => {
 describe("a built-in spacing's description", () => {
   it("is said in its popup", async () => {
     render(<SpacingTab />);
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Space between blocks,/ })
-    );
+    fireEvent.click(screen.getByRole("button", { name: /^Default gap,/ }));
     const editor = await screen.findByRole("dialog");
     expect(
       within(editor).getByText(
@@ -169,7 +167,7 @@ describe("each row's preview", () => {
   it("draws a spacing's bar solid to its smallest and faded to its largest, and says a fluid one's range", () => {
     render(<SpacingTab />);
     // clamp(1rem, 0.875rem + 0.5vw, 1.25rem): 16px, growing to 20px.
-    const stack = rowOf(/^Space between blocks,/);
+    const stack = rowOf(/^Default gap,/);
     expect(px(stack, "solid")).toBe(16);
     expect(px(stack, "faded")).toBe(4);
     expect(stack.textContent).toContain("Fluid · 16–20px");

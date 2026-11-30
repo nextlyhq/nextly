@@ -825,6 +825,10 @@ function ModeValues({
         onPreview={text => onPreview("light", text)}
         css={cssOf(token.values.light)}
         mode="light"
+        // "Light" beside a size with no dark value names no choice.
+        labelHidden={
+          token.kind === "dimension" && token.values.dark === undefined
+        }
       />
       {fluid === undefined ? null : <FluidButton hook={fluid} />}
       <DarkValue
