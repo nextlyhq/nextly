@@ -205,6 +205,19 @@ const ROOT_NAMES: readonly string[] = [
   "$recursiveAnchor",
 ];
 
+/**
+ * Whether `root` declares a name a reference could reach it by: an `$anchor`
+ * or `$dynamicAnchor` (a name), or `$recursiveAnchor: true`. A
+ * `$recursiveAnchor` of `false` declares nothing.
+ */
+function declaresRootName(root: JsonSchema): boolean {
+  return (
+    typeof root.$anchor === "string" ||
+    typeof root.$dynamicAnchor === "string" ||
+    root.$recursiveAnchor === true
+  );
+}
+
 /** The definition `ref` names in `schema` (`#/$defs/Name`), if it names one. */
 function definitionAt(
   schema: JsonSchema,
@@ -230,7 +243,10 @@ function definitionAt(
  * and the adapter reads and extends the root's own keywords, so it takes the
  * definition's. Its definitions stay where they are, so every other reference
  * still finds them. A root reference to anything else, or with keywords that
- * do more than describe beside it, can't be read in place: `undefined`.
+ * do more than describe beside it, can't be read in place: `undefined`. Nor
+ * can one to a definition that is a resource of its own (`$id`): its own
+ * references resolve against it, and moved to the root they would resolve
+ * against the document instead.
  */
 function rootInPlace(schema: JsonSchema): JsonSchema | undefined {
   if (!Object.hasOwn(schema, "$ref")) return schema;
@@ -238,7 +254,12 @@ function rootInPlace(schema: JsonSchema): JsonSchema | undefined {
   const others = Object.keys(schema).filter(
     key => key !== "$ref" && !ROOT_REFERENCE_COMPANIONS.has(key)
   );
-  if (!target || Object.hasOwn(target, "$ref") || others.length > 0) {
+  if (
+    !target ||
+    Object.hasOwn(target, "$ref") ||
+    Object.hasOwn(target, "$id") ||
+    others.length > 0
+  ) {
     return undefined;
   }
   const { $ref: _ref, ...companions } = schema;
@@ -256,13 +277,23 @@ function pointsAtRoot(ref: unknown): ref is string {
 }
 
 /**
- * `schema` with every reference into the root pointed at the kept copy of it
- * instead. Walked by position, as a schema is read: a keyword's value is a
- * schema, data, or a map of names to schemas, whatever the key is called.
+ * A subschema with every reference into the document's root pointed at the
+ * kept copy of it instead. A subschema with an `$id` is a resource of its own:
+ * `#` inside it is that resource, not the document's root, so it is left as
+ * it is.
  */
 function rehomed(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(rehomed);
-  if (!isRecord(schema)) return schema;
+  if (!isRecord(schema) || Object.hasOwn(schema, "$id")) return schema;
+  return rehomedKeywords(schema);
+}
+
+/**
+ * `schema`'s keywords with their references into the root re-homed. Walked by
+ * position, as a schema is read: a keyword's value is a schema, data, or a
+ * map of names to schemas, whatever the key is called.
+ */
+function rehomedKeywords(schema: JsonSchema): JsonSchema {
   return Object.fromEntries(
     Object.entries(schema).map(([key, value]) => [
       key,
@@ -293,7 +324,7 @@ function rehomedKeyword(key: string, value: unknown): unknown {
  * reference into the root is.
  */
 function refersToRoot(schema: JsonSchema): boolean {
-  return JSON.stringify(rehomed(schema)) !== JSON.stringify(schema);
+  return JSON.stringify(rehomedKeywords(schema)) !== JSON.stringify(schema);
 }
 
 /** What stops one side of a schema being extended, worded for its tool. */
@@ -305,7 +336,7 @@ interface SideProblems {
 
 function sideProblems(label: string, side: "input" | "output"): SideProblems {
   return {
-    rootReference: `${label}: its ${side} schema's root is a reference the adapter can't read in place; only a reference to one of the schema's own definitions, with nothing beside it but descriptions, can be`,
+    rootReference: `${label}: its ${side} schema's root is a reference the adapter can't read in place; only a reference to one of the schema's own definitions, which has no $id of its own, with nothing beside it but descriptions, can be`,
     rootNamed: `${label}: its ${side} schema's root declares a name (${ROOT_NAMES.join(", ")}) a reference could reach it by, so the properties the adapter adds would reach that reference too`,
     taken: `${label}: its ${side} schema already has a definition called "${OPERATION_ROOT}", which the adapter keeps the schema's root under`,
   };
@@ -330,14 +361,13 @@ function readyToExtend(
   const root = rootInPlace(schema);
   if (root === undefined) return extended ? problems.rootReference : schema;
   if (!extended) return root;
-  if (ROOT_NAMES.some(key => Object.hasOwn(root, key))) {
-    return problems.rootNamed;
-  }
+  if (declaresRootName(root)) return problems.rootNamed;
   if (!refersToRoot(root)) return root;
   const { $defs, ...own } = root;
   const definitions = isRecord($defs) ? $defs : {};
   if (Object.hasOwn(definitions, OPERATION_ROOT)) return problems.taken;
-  const home = rehomed(own) as JsonSchema;
+  // The root is the document itself, so its own `$id` is no boundary here.
+  const home = rehomedKeywords(own);
   // The kept copy is a plain definition: the document's own dialect, base
   // address and definitions stay on the root, where references resolve.
   const kept = Object.fromEntries(
@@ -348,7 +378,11 @@ function readyToExtend(
   );
   return {
     ...home,
-    $defs: { ...(rehomed(definitions) as JsonSchema), [OPERATION_ROOT]: kept },
+    // Walked as the map it is: a definition called `default` is a schema.
+    $defs: {
+      ...(rehomedKeyword("$defs", definitions) as JsonSchema),
+      [OPERATION_ROOT]: kept,
+    },
   };
 }
 

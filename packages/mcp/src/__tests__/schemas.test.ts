@@ -147,19 +147,20 @@ describe("references into the root, wherever they sit", () => {
   /**
    * A list answer whose children point back at the root from places a walk by
    * keyword name would misread: under a property called `default`, through a
-   * definition, and by a pointer into the root's own properties.
+   * definition also called `default`, and by a pointer into the root's own
+   * properties.
    */
   const OUTPUT = {
     type: "object",
     properties: {
       name: { type: "string" },
       default: { type: "array", items: { $ref: "#" } },
-      kids: { type: "array", items: { $ref: "#/$defs/Child" } },
+      kids: { type: "array", items: { $ref: "#/$defs/default" } },
       parent: { $ref: "#/properties/default" },
     },
     required: ["name"],
     $defs: {
-      Child: {
+      default: {
         type: "object",
         properties: {
           name: { type: "string" },
@@ -219,6 +220,101 @@ describe("references into the root, wherever they sit", () => {
     expect(Object.hasOwn(definitions.nextlyMcpOperationRoot ?? {}, "$id")).toBe(
       false
     );
+  });
+
+  it("leaves `#` inside a resource of its own pointing at that resource", () => {
+    /** A subschema with its own `$id`, recursive through its own `#`. */
+    const TREE = {
+      $id: "https://schemas.example/tree.json",
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        children: { type: "array", items: { $ref: "#" } },
+      },
+    };
+    const outputOf = (properties: Record<string, unknown>) => {
+      const operation: AgentOperation = {
+        ...GET_ENTRY,
+        id: "resource.find",
+        input: LIST_INPUT,
+        output: described(
+          { type: "object", properties, required: ["name"] },
+          value => ({ value })
+        ),
+      };
+      return oneToolDoor("find_resource", operation, {
+        result: { name: "menus" },
+        page: LAST_PAGE,
+      }).tools[0]?.outputSchema as {
+        properties: Record<string, typeof TREE>;
+        $defs?: Record<string, unknown>;
+      };
+    };
+    // Only the resource's own `#`: nothing points at the document's root.
+    const alone = outputOf({ name: { type: "string" }, tree: TREE });
+    expect(alone.properties.tree).toEqual(TREE);
+    expect(alone.$defs).toBeUndefined();
+    // Beside a reference to the document's root, which is re-homed.
+    const beside = outputOf({
+      name: { type: "string" },
+      tree: TREE,
+      again: { $ref: "#" },
+    });
+    expect(beside.properties.tree).toEqual(TREE);
+    expect(beside.properties.again).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot",
+    });
+  });
+});
+
+describe("root references and names the adapter can't extend safely", () => {
+  it("stops the door when the root refers to a definition that is a resource of its own", () => {
+    const input = described(
+      {
+        $ref: "#/$defs/Thing",
+        $defs: {
+          Thing: {
+            $id: "https://schemas.example/thing.json",
+            type: "object",
+            properties: { id: { type: "string" } },
+          },
+        },
+      },
+      value => ({ value })
+    );
+    expect(() =>
+      oneToolDoor(
+        "get_resource",
+        { ...GET_ENTRY, id: "resource.get", input },
+        { result: {} }
+      )
+    ).toThrow(/its input schema's root is a reference the adapter can't read/);
+  });
+
+  it("accepts `$recursiveAnchor: false`, which names nothing, and refuses `true`", () => {
+    /** A one-property input whose root sets `$recursiveAnchor` to `anchor`. */
+    const inputWith = (anchor: boolean) =>
+      described(
+        {
+          $recursiveAnchor: anchor,
+          type: "object",
+          properties: { id: { type: "string" } },
+        },
+        value => ({ value })
+      );
+    const toolSet = oneToolDoor(
+      "get_unanchored",
+      { ...GET_ENTRY, id: "unanchored.get", input: inputWith(false) },
+      { result: {} }
+    );
+    expect(toolSet.tools[0]?.inputSchema.$recursiveAnchor).toBe(false);
+    expect(() =>
+      oneToolDoor(
+        "get_anchored",
+        { ...GET_ENTRY, id: "anchored.get", input: inputWith(true) },
+        { result: {} }
+      )
+    ).toThrow(/its input schema's root declares a name/);
   });
 });
 
