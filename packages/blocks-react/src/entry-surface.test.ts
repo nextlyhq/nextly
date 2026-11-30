@@ -981,6 +981,9 @@ describe("the blocks entry", () => {
       // Added deliberately: the editor's count of the entries a list draws,
       // read through the list's own read.
       "listShownCount",
+      // Added deliberately: the Menu block, a site's navigation, offered in
+      // the Add panel once the editor can pick and edit its links.
+      "menu",
       // Added deliberately: how a list's stored custom source reads, for the
       // editor's choice of it and the host that runs it.
       "namedListBase",

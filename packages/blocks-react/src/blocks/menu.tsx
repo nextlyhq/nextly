@@ -13,9 +13,10 @@
  * Sub-links are drawn as a list under their top link, which is where every
  * browser starts; dropdowns and the phone menu build on this markup.
  *
- * Not yet among `coreBlocks`, which the editor's Add panel offers, nor
- * published from the blocks entry: it joins both once the editor can pick
- * and edit its links, so no author places a Menu that cannot be filled.
+ * A Menu with no link to draw draws nothing on the page a visitor is
+ * served. Where an author is looking (the editor's canvas), it draws an empty
+ * landmark box instead, which the editor draws its first question and its
+ * empty state over.
  *
  * @module blocks/menu
  */
@@ -52,6 +53,39 @@ const MENU_BLOCK = "core/menu";
  */
 const HEADER_MENU_NAME = "Main menu";
 const MENU_NAME = "Menu";
+
+/**
+ * What marks an empty Menu's box on the canvas, which the editor finds to
+ * draw "No links yet" over. Never drawn on a page a visitor is served.
+ */
+const MENU_EMPTY_ATTRIBUTE = "data-nx-menu-empty";
+
+/**
+ * The empty box's height before any rule reaches it: the block's own rules
+ * are left out of the stylesheet while it holds no links, and a box of no
+ * height is one an author can neither see nor click.
+ */
+const EMPTY_BOX_HEIGHT = "2.75rem";
+
+/**
+ * What a Menu with no link to draw draws: nothing where a visitor reads the
+ * page, and an empty landmark box where an author is looking, in the
+ * block's own classes, holding no link and no sample words.
+ */
+function emptyMenu(
+  ctx: PageContext,
+  className: string
+): ReactElement | null {
+  if (ctx.diagnostics !== true) return null;
+  return (
+    <nav
+      className={className}
+      aria-label={MENU_NAME}
+      style={{ minBlockSize: EMPTY_BOX_HEIGHT }}
+      {...{ [MENU_EMPTY_ATTRIBUTE]: "" }}
+    />
+  );
+}
 
 /** A Menu's props, as stored. @experimental */
 export interface MenuProps {
@@ -246,8 +280,8 @@ async function renderMenu({
 }: BlockRenderArgs<MenuProps>): Promise<ReactElement | null> {
   const links = menuLinksOf(props.links);
   // An empty menu draws nothing on the page: no empty landmark, and no
-  // sample link stands in.
-  if (links.length === 0) return null;
+  // sample link stands in. The canvas gets its box.
+  if (links.length === 0) return emptyMenu(ctx, className);
   const pageRef = pageRefOf(ctx);
   // Every picked entry and the page's own, in one ask: the page's address
   // is what a typed link and the "Current area" look compare with.
@@ -274,7 +308,7 @@ async function renderMenu({
     )
   );
   // Every link gone (each to a deleted or hidden page): nothing, as empty.
-  if (items.length === 0) return null;
+  if (items.length === 0) return emptyMenu(ctx, className);
   const name =
     text(props.ariaLabel).trim() ||
     (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
@@ -424,6 +458,8 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     dimensions: true,
     background: true,
     border: true,
+    // A box casts a shadow, as every block with a Border but the line does.
+    shadow: true,
     effects: true,
     position: true,
   },
