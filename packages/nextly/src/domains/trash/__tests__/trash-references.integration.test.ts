@@ -92,6 +92,11 @@ const PLAIN = "trashref_plain";
 // A translated collection whose slug, kept per language, does not say
 // `unique`.
 const ARTICLES = "trashref_articles";
+// Groups inside groups, and a repeatable group, on a collection of their own.
+const INNER = "trashref_inner";
+const OUTER = "trashref_outer";
+const REPEATED = "trashref_repeated";
+const NESTED = "trashref_nested";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -113,6 +118,25 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           // Unique across every entry's use of the group.
           text({ name: "code", unique: true }),
         ],
+      }),
+      defineFieldGroup({
+        slug: INNER,
+        fields: [
+          // Unique, and no one but trusted code may change it.
+          text({
+            name: "code",
+            unique: true,
+            access: { update: () => false },
+          }),
+        ],
+      }),
+      defineFieldGroup({
+        slug: OUTER,
+        fields: [fieldGroup({ name: "core", component: INNER })],
+      }),
+      defineFieldGroup({
+        slug: REPEATED,
+        fields: [text({ name: "code", unique: true })],
       }),
       defineFieldGroup({
         slug: LINKS,
@@ -143,6 +167,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       }),
       defineCollection({ slug: TAGS, fields: [text({ name: "title" })] }),
       defineCollection({
+        slug: NESTED,
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "shell", component: OUTER }),
+          fieldGroup({ name: "lines", component: REPEATED, repeatable: true }),
+        ],
+      }),
+      defineCollection({
         slug: ARTICLES,
         localized: true,
         fields: [
@@ -163,6 +195,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           relationship({ name: "owner", relationTo: "users" }),
           // Field names of two words, each kept in a column named apart.
           relationship({ name: "leadTag", relationTo: TAGS }),
+          // A list of tags, kept as JSON in its column.
+          relationship({ name: "related", relationTo: TAGS, hasMany: true }),
           text({ name: "shortCode", unique: true, localized: false }),
         ],
       }),
@@ -1073,6 +1107,130 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await make(t, ARTICLES, { title: "Second", slug: "shared" });
 
     expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+  });
+
+  it("names a nested group's field by its whole path, and judges a new one by its own write rule", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(t, `nest-${randomUUID().slice(0, 8)}`);
+    const id = await make(t, NESTED, {
+      title: "Nested",
+      shell: { core: { code: "n-1" } },
+    });
+    await t.nextly.delete({ collection: NESTED, id });
+    await make(t, NESTED, {
+      title: "Took it",
+      shell: { core: { code: "n-1" } },
+    });
+    const asPerson = { user: { id: admin }, overrideAccess: false };
+
+    expect(await restoreOf(t, { id, ...asPerson })).toEqual({
+      restored: false,
+      conflicts: [{ field: "shell.core.code", locale: "en" }],
+    });
+    const refused = await restoreOf(t, {
+      id,
+      values: { "shell.core.code": "n-2" },
+      ...asPerson,
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
+    expect(
+      JSON.stringify(NextlyError.is(refused) && refused.publicData)
+    ).toContain("values.shell.core.code");
+  });
+
+  it("puts a repeatable group's new value in the restore's event too", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, NESTED, {
+      title: "Rows",
+      lines: [{ code: "r-1" }],
+    });
+    await t.nextly.delete({ collection: NESTED, id });
+    await make(t, NESTED, { title: "Took it", lines: [{ code: "r-1" }] });
+
+    expect(await restoreOf(t, { id })).toEqual({
+      restored: false,
+      conflicts: [{ field: "lines.code", locale: "en" }],
+    });
+    expect(
+      await restoreOf(t, { id, values: { "lines.code": "r-2" } })
+    ).toMatchObject({ restored: true });
+
+    const [event] = (await recorded(t, "entry.created", id)).filter(
+      e => e.restoredFrom === "trash"
+    );
+    const document = (event.data.document ?? event.data) as Record<
+      string,
+      unknown
+    >;
+    expect(document.lines).toEqual([expect.objectContaining({ code: "r-2" })]);
+  });
+
+  it("refuses, writing nothing, a field group kept under a field renamed since", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Grouped",
+      slug: "renamed-group",
+      meta: { note: "kept" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    // The group's field renamed since: its kept rows name the old field.
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          tables: stored.tables.map(kept => ({
+            ...kept,
+            rows: kept.rows.map(kept_row =>
+              "_parent_field" in kept_row
+                ? {
+                    ...kept_row,
+                    _parent_field: { t: "value", v: "metaBefore" },
+                  }
+                : kept_row
+            ),
+          })),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+
+    const refused = await restoreOf(t, { id }).then(
+      () => undefined,
+      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+    );
+
+    expect(refused).toBe(409);
+    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
+  });
+
+  it("counts a listed relation's target deleted since as not put back", async () => {
+    const t = await boot(dialect);
+    const tag = await make(t, TAGS, { title: "Listed" });
+    const kept = await make(t, TAGS, { title: "Still here" });
+    const id = await make(t, PAGES, {
+      title: "Lists",
+      slug: "lists",
+      related: [tag, kept],
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    await t.nextly.delete({ collection: TAGS, id: tag });
+    await emptyOf(t, { collection: TAGS });
+
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      notPutBack: { links: 1 },
+    });
   });
 
   it("never shows a title or a taken value behind a field read rule", async () => {

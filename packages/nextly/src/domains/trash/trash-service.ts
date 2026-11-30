@@ -45,6 +45,7 @@ import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
+import { applyFieldGroupWriteAccessToDocument } from "../field-groups/field-group-write-access";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 
 import {
@@ -661,10 +662,16 @@ export async function restoreFor(
       },
     });
   }
-  await refuseValuesNotWritable(caller, record, values);
-  // What it kept of other entries' references, read before the restore
-  // removes the record: whose cached reads to invalidate once it commits.
+  // The record as kept, read before the restore removes it: the entry the
+  // new values are judged in, and whose other entries' cached reads to
+  // invalidate once it commits.
   const kept = await readTrashRecord(adapter(), record.id);
+  await refuseValuesNotWritable(
+    caller,
+    record,
+    values,
+    kept?.stored.document ?? {}
+  );
   const result = await restoreTrashedEntry(
     { adapter: adapter(), collectionOf, fieldGroups, entityFieldsOf },
     {
@@ -683,31 +690,81 @@ export async function restoreFor(
 }
 
 /**
+ * Puts `value` at `path` in `data`, making each group on the way, and in
+ * every row of a repeatable group the path goes through.
+ */
+function putAtPath(
+  data: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown
+): void {
+  const [head, ...rest] = path;
+  if (head === undefined) return;
+  if (rest.length === 0) {
+    data[head] = value;
+    return;
+  }
+  const next = data[head];
+  if (Array.isArray(next)) {
+    for (const row of next) {
+      if (typeof row === "object" && row !== null) {
+        putAtPath(row as Record<string, unknown>, rest, value);
+      }
+    }
+    return;
+  }
+  const group =
+    typeof next === "object" && next !== null
+      ? (next as Record<string, unknown>)
+      : {};
+  data[head] = group;
+  putAtPath(group, rest, value);
+}
+
+/** Whether `data` still holds something at `path`, in every row on the way. */
+function holdsAtPath(
+  data: Record<string, unknown>,
+  path: readonly string[]
+): boolean {
+  const [head, ...rest] = path;
+  if (head === undefined || !(head in data)) return false;
+  if (rest.length === 0) return true;
+  const next = data[head];
+  if (Array.isArray(next)) {
+    return next.every(
+      row =>
+        typeof row === "object" &&
+        row !== null &&
+        holdsAtPath(row as Record<string, unknown>, rest)
+    );
+  }
+  return (
+    typeof next === "object" &&
+    next !== null &&
+    holdsAtPath(next as Record<string, unknown>, rest)
+  );
+}
+
+/**
  * Refuses, before anything is written, a new value for a field the caller may
- * not write: the same field write rules an update of the entry is judged by,
- * asked of a copy so the values given are left as they are. The values a
- * restore puts back unasked are the entry's own, as it was deleted; only a
- * value the caller gives is a write of theirs. Trusted server work is not
- * asked, as no write of it is.
+ * not write: judged as an update of the entry is, by the collection's field
+ * rules and by every field group's own rules for a field inside a group
+ * (given by its path, `meta.badge.code`). Asked of a copy of the entry as it
+ * was kept, with the new values put in, so each group is the instance the
+ * restore writes back and is judged as an update of it. The values a restore
+ * puts back unasked are the entry's own; only a value the caller gives is a
+ * write of theirs. Trusted server work is not asked, as no write of it is.
  */
 async function refuseValuesNotWritable(
   caller: TrashCaller,
   record: { scopeSlug: string; itemId: string },
-  values: Readonly<Record<string, unknown>> | undefined
+  values: Readonly<Record<string, unknown>> | undefined,
+  document: Record<string, unknown>
 ): Promise<void> {
   if (caller.overrideAccess === true || values === undefined) return;
-  // A field-group field is given by its path (`meta.code`) and judged where
-  // it lives, inside its group, by the group field's own rules.
-  const probe: Record<string, unknown> = {};
+  const probe = structuredClone(document);
   for (const [key, value] of Object.entries(values)) {
-    const [head, ...rest] = key.split(".");
-    if (rest.length === 0) {
-      probe[key] = structuredClone(value);
-      continue;
-    }
-    const group = (probe[head] ?? {}) as Record<string, unknown>;
-    group[rest.join(".")] = structuredClone(value);
-    probe[head] = group;
+    putAtPath(probe, key.split("."), structuredClone(value));
   }
   await applyFieldWriteAccess({
     kind: "collection",
@@ -719,17 +776,28 @@ async function refuseValuesNotWritable(
     overrideAccess: false,
     id: record.itemId,
   });
-  const kept = (key: string): boolean => {
-    const [head, ...rest] = key.split(".");
-    if (rest.length === 0) return head in probe;
-    const group = probe[head];
-    return (
-      typeof group === "object" &&
-      group !== null &&
-      rest.join(".") in (group as Record<string, unknown>)
-    );
-  };
-  const refused = Object.keys(values).filter(field => !kept(field));
+  const collection = await getService(
+    "collectionRegistryService"
+  ).getCollectionBySlug(record.scopeSlug);
+  const groupFields = new Map(
+    (await getService("fieldGroupRegistryService").getAllComponents()).map(
+      group => [group.slug, group.fields ?? []]
+    )
+  );
+  await applyFieldGroupWriteAccessToDocument({
+    document: probe,
+    fields: collection?.fields ?? [],
+    fieldGroupFields: { get: slug => groupFields.get(slug) },
+    access: {
+      overrideAccess: false,
+      user: caller.user,
+      authenticatedScope: caller.authenticatedScope,
+    },
+    live: structuredClone(document),
+  });
+  const refused = Object.keys(values).filter(
+    field => !holdsAtPath(probe, field.split("."))
+  );
   if (refused.length === 0) return;
   throw NextlyError.validation({
     errors: refused.map(field => ({

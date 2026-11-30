@@ -54,6 +54,11 @@ import {
   putBackLinks,
 } from "./put-back-references";
 import {
+  danglingJsonReferences,
+  jsonRelationColumnsOf,
+  jsonTargetSlugsOf,
+} from "./restore-json-relations";
+import {
   clearGone,
   goneTargets,
   incomingStillHolding,
@@ -258,9 +263,18 @@ interface UniquePlace {
   group?: {
     fields: readonly RestoreField[];
     path: string;
+    chain: readonly GroupLink[];
     /** The columns, and their values, that pick this row out of its table. */
     key: Record<string, string>;
   };
+}
+
+/** One group on the way from the entry to a field-group row. */
+interface GroupLink {
+  /** The field the row was written under in its parent. */
+  field: string;
+  /** The row's own id. */
+  rowId: string;
 }
 
 /** A field group's table and fields, as the registry holds them now. */
@@ -275,7 +289,13 @@ interface RestoreFieldGroup {
  * (`conflictsAnswered`).
  */
 type PlacedConflict = TrashConflict & {
-  place?: { table: string; key: Record<string, string>; name: string };
+  place?: {
+    table: string;
+    key: Record<string, string>;
+    name: string;
+    /** The groups from the entry down to the row, each by field and row id. */
+    chain: readonly GroupLink[];
+  };
 };
 
 /**
@@ -309,6 +329,41 @@ function textOf(value: unknown): string {
 }
 
 /**
+ * Puts `value` in `name` of the group `chain` leads to in `document`,
+ * following each group as the document shows it: one object, or a list of
+ * them (a repeatable group), in which the row is found by its id. Copies
+ * each level it changes, leaving the stored document as it was.
+ */
+function setInGroup(
+  document: Record<string, unknown>,
+  chain: readonly GroupLink[],
+  name: string,
+  value: unknown
+): void {
+  const [link, ...rest] = chain;
+  if (link === undefined) return;
+  const held = document[link.field];
+  const update = (item: unknown): unknown => {
+    if (typeof item !== "object" || item === null) return item;
+    const copy = { ...(item as Record<string, unknown>) };
+    if (rest.length === 0) copy[name] = value;
+    else setInGroup(copy, rest, name, value);
+    return copy;
+  };
+  if (Array.isArray(held)) {
+    document[link.field] = held.map(item =>
+      typeof item === "object" &&
+      item !== null &&
+      String((item as { id?: unknown }).id) === link.rowId
+        ? update(item)
+        : item
+    );
+  } else {
+    document[link.field] = update(held);
+  }
+}
+
+/**
  * The entry's field-group rows, each with its group's fields, and their rows
  * per language, where a translated field inside a group keeps its value.
  */
@@ -316,28 +371,24 @@ function groupPlaces(
   record: TrashRecord,
   groupOf: ReadonlyMap<string, RestoreFieldGroup>
 ): UniquePlace[] {
-  const pathOf = new Map<string, string>();
-  for (const kept of record.stored.tables) {
-    if (!groupOf.has(kept.table)) continue;
-    for (const row of kept.rows) {
-      pathOf.set(
-        String(keptColumn(row, "id")),
-        textOf(keptColumn(row, "_parent_field"))
-      );
-    }
-  }
+  const chainOf = groupChains(record, groupOf);
   return record.stored.tables.flatMap((kept): UniquePlace[] => {
     const own = groupOf.get(kept.table);
     if (own !== undefined) {
-      return kept.rows.map(row => ({
-        table: kept.table,
-        row,
-        group: {
-          fields: own.fields,
-          path: textOf(keptColumn(row, "_parent_field")),
-          key: { id: String(keptColumn(row, "id")) },
-        },
-      }));
+      return kept.rows.map(row => {
+        const id = textOf(keptColumn(row, "id"));
+        const chain = chainOf(id);
+        return {
+          table: kept.table,
+          row,
+          group: {
+            fields: own.fields,
+            path: pathOfChain(chain),
+            chain,
+            key: { id },
+          },
+        };
+      });
     }
     const suffix = STORAGE_FORMAT.companionSuffix;
     const group = kept.table.endsWith(suffix)
@@ -345,20 +396,70 @@ function groupPlaces(
       : undefined;
     if (group === undefined) return [];
     return kept.rows.map(row => {
-      const parent = String(keptColumn(row, COMPANION_PARENT_COLUMN));
-      const locale = String(keptColumn(row, "_locale"));
+      const parent = textOf(keptColumn(row, COMPANION_PARENT_COLUMN));
+      const locale = textOf(keptColumn(row, "_locale"));
+      const chain = chainOf(parent);
       return {
         table: kept.table,
         row,
         locale,
         group: {
           fields: group.fields,
-          path: pathOf.get(parent) ?? "",
+          path: pathOfChain(chain),
+          chain,
           key: { [COMPANION_PARENT_COLUMN]: parent, _locale: locale },
         },
       };
     });
   });
+}
+
+/** A chain's path, as a new value names it: `meta.badge`. */
+function pathOfChain(chain: readonly GroupLink[]): string {
+  return chain.map(link => link.field).join(".");
+}
+
+/** How many groups deep a chain is followed. */
+const MAX_GROUP_DEPTH = 8;
+
+/**
+ * Each kept field-group row's chain of groups from the entry down to it,
+ * followed through its parent rows: a group inside another group is named
+ * by every group it sits in, not its nearest alone.
+ */
+function groupChains(
+  record: TrashRecord,
+  groupOf: ReadonlyMap<string, RestoreFieldGroup>
+): (rowId: string) => GroupLink[] {
+  const parents = new Map<
+    string,
+    { field: string; parentId: string; parentIsGroup: boolean }
+  >();
+  for (const kept of record.stored.tables) {
+    if (!groupOf.has(kept.table)) continue;
+    for (const row of kept.rows) {
+      parents.set(textOf(keptColumn(row, "id")), {
+        field: textOf(keptColumn(row, "_parent_field")),
+        parentId: textOf(keptColumn(row, "_parent_id")),
+        parentIsGroup: groupOf.has(textOf(keptColumn(row, "_parent_table"))),
+      });
+    }
+  }
+  return rowId => {
+    const chain: GroupLink[] = [];
+    let at: string | undefined = rowId;
+    for (
+      let depth = 0;
+      at !== undefined && depth < MAX_GROUP_DEPTH;
+      depth += 1
+    ) {
+      const step = parents.get(at);
+      if (step === undefined) break;
+      chain.unshift({ field: step.field, rowId: at });
+      at = step.parentIsGroup ? step.parentId : undefined;
+    }
+    return chain;
+  };
 }
 
 /**
@@ -398,7 +499,12 @@ async function conflictAt(
     return {
       field: `${place.group.path}.${name}`,
       ...(place.locale === undefined ? {} : { locale: place.locale }),
-      place: { table: place.table, key: place.group.key, name },
+      place: {
+        table: place.table,
+        key: place.group.key,
+        name,
+        chain: place.group.chain,
+      },
     };
   }
   const where: NonNullable<WhereClause["and"]> =
@@ -544,6 +650,64 @@ function rowToPutBack(
   }
   if (table.startsWith("nextly_")) underSlug(row, collection.slug);
   return row;
+}
+
+/** Every field name in `fields`, inside unnamed containers too. */
+function fieldNamesIn(fields: readonly RestoreField[]): Set<string> {
+  const names = new Set<string>();
+  const walk = (list: readonly unknown[]) => {
+    for (const field of list) {
+      if (typeof field !== "object" || field === null) continue;
+      const { name, fields: nested } = field as {
+        name?: unknown;
+        fields?: unknown;
+      };
+      if (typeof name === "string") names.add(name);
+      if (Array.isArray(nested)) walk(nested);
+    }
+  };
+  walk(fields);
+  return names;
+}
+
+/**
+ * Refuses, writing nothing, a restore whose field-group rows were written
+ * under a field their parent no longer has: one renamed or removed since
+ * the delete. Put back, such a row would sit where nothing reads it, and
+ * the entry would come back without that group's values. The entry stays
+ * in the trash; a later change follows the rename.
+ */
+function refuseGroupRowsPlacedElsewhere(
+  record: TrashRecord,
+  collection: RestoreCollection,
+  groups: readonly RestoreFieldGroup[],
+  trashId: string
+): void {
+  const fieldsOf = new Map<string, readonly RestoreField[]>(
+    groups.map(group => [group.tableName, group.fields])
+  );
+  fieldsOf.set(collection.tableName, collection.fields);
+  const known = new Map<string, Set<string>>();
+  for (const kept of record.stored.tables) {
+    if (!groups.some(group => group.tableName === kept.table)) continue;
+    for (const row of kept.rows) {
+      const parent = textOf(keptColumn(row, "_parent_table"));
+      const field = textOf(keptColumn(row, "_parent_field"));
+      const fields = fieldsOf.get(parent);
+      if (fields !== undefined && !known.has(parent)) {
+        known.set(parent, fieldNamesIn(fields));
+      }
+      if (known.get(parent)?.has(field) === true) continue;
+      throw NextlyError.conflict({
+        message: `A field group of this entry was kept under "${field}", which its collection no longer has under that name (renamed or removed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+        logContext: {
+          trashId,
+          table: kept.table,
+          reason: "restore-fields-changed",
+        },
+      });
+    }
+  }
 }
 
 /** Whether a kept version row is a recovery point (an autosave). */
@@ -892,14 +1056,7 @@ function documentAsRestored(
       if (conflict.field in document) document[conflict.field] = value;
       continue;
     }
-    // A field-group field, in the group the document shows under its path.
-    const group = document[conflict.field.slice(0, -place.name.length - 1)];
-    if (typeof group === "object" && group !== null && !Array.isArray(group)) {
-      document[conflict.field.slice(0, -place.name.length - 1)] = {
-        ...(group as Record<string, unknown>),
-        [place.name]: value,
-      };
-    }
+    setInGroup(document, place.chain, place.name, value);
   }
   return document;
 }
@@ -988,12 +1145,16 @@ export async function restoreTrashedEntry(
   }
   refusePublishedWithPendingEdits(first, collection, input.trashId);
   const groups = await deps.fieldGroups();
+  refuseGroupRowsPlacedElsewhere(first, collection, groups, input.trashId);
   const columns = relationColumnsOf(collection, groups);
-  const targetTables = await targetTablesOf(
-    deps,
-    first,
-    targetSlugsOf(columns)
+  const jsonColumns = jsonRelationColumnsOf(
+    collection,
+    groups,
+    STORAGE_FORMAT.companionSuffix
   );
+  const targetTables = await targetTablesOf(deps, first, [
+    ...new Set([...targetSlugsOf(columns), ...jsonTargetSlugsOf(jsonColumns)]),
+  ]);
   const holds = await incomingStillHolding(
     first.stored.incoming ?? [],
     first.scopeSlug,
@@ -1049,13 +1210,16 @@ export async function restoreTrashedEntry(
       collection,
       { taken, values, columns, gone }
     );
-    const linksLeftOut = await putBackReferences(
-      tx,
-      deps,
-      record,
-      targetTables,
-      holds
-    );
+    // And the references kept in a JSON list whose target is gone since,
+    // put back as they were and counted.
+    const linksLeftOut =
+      (await putBackReferences(tx, deps, record, targetTables, holds)) +
+      (await danglingJsonReferences(
+        tx,
+        record.stored,
+        jsonColumns,
+        targetTables
+      ));
     await tx.delete(TRASH_TABLE, {
       and: [{ column: "id", op: "=", value: record.id }],
     });
