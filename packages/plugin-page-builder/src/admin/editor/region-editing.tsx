@@ -67,7 +67,12 @@ import {
 
 import { FACTS_PENDING, useComponentFacts } from "../component-facts-client";
 import { sayFillNotices, type BuilderSets } from "../filled-default-notice";
-import { siteRegionName, type RegionCardFacts } from "../page-layout";
+import {
+  siteRegionName,
+  unsavedChoiceJoins,
+  useUnsavedPageChoice,
+  type RegionCardFacts,
+} from "../page-layout";
 import { useComponentEditing } from "../pattern-capability-client";
 import { usePublishQuestion, type PublishQuestion } from "../publish-offer";
 import {
@@ -75,6 +80,11 @@ import {
   type RemovalQuestion,
 } from "../removal-hold-client";
 
+import {
+  clearRegionAsk,
+  setEditedRegionSet,
+  useRegionAsk,
+} from "./region-edit-asks";
 import {
   RegionDoneDialog,
   RegionPublishDialog,
@@ -161,10 +171,60 @@ export function useRegionsAsEdited<
   }, [regions, area, document, definitions]);
 }
 
-/** The region an author asked to edit: its area and the component filling it. */
+/**
+ * Carry out what is asked of in-place editing from outside: an edit starts
+ * once a region of that header & footer is drawn and nothing is edited; an
+ * end leaves the region (asking first, as Done does, when work is unsaved)
+ * when the region edited is that header & footer's.
+ */
+export function useRegionAsks({
+  cards,
+  area,
+  requestEdit,
+  done,
+}: {
+  cards: readonly RegionCardFacts[];
+  /** The region edited, or `undefined` while the page is. */
+  area: RegionArea | undefined;
+  requestEdit: ((area: RegionArea) => void) | undefined;
+  done: () => void;
+}): void {
+  const ask = useRegionAsk();
+  // The header & footer of the region being edited, as it was when the
+  // editing started: a deleted one is no longer drawn, so its cards are gone.
+  const editedSet = useRef<string | undefined>(undefined);
+  const drawnSet = cards.find(card => card.area === area)?.setId;
+  useEffect(() => {
+    if (area === undefined) editedSet.current = undefined;
+    else editedSet.current ??= drawnSet;
+    setEditedRegionSet(editedSet.current);
+  }, [area, drawnSet]);
+  useEffect(() => () => setEditedRegionSet(undefined), []);
+  useEffect(() => {
+    if (ask === null) return;
+    if (ask.kind === "edit") {
+      if (area !== undefined || requestEdit === undefined) return;
+      const card = cards.find(
+        each => each.setId === ask.setId && each.area === ask.area
+      );
+      if (card === undefined) return;
+      clearRegionAsk();
+      requestEdit(card.area);
+      return;
+    }
+    clearRegionAsk();
+    if (area !== undefined && editedSet.current === ask.setId) done();
+  }, [ask, area, cards, requestEdit, done]);
+}
+
+/**
+ * The region an author asked to edit: its area, the component filling it,
+ * and the header & footer it comes from.
+ */
 interface Opening {
   readonly area: RegionArea;
   readonly componentId: string;
+  readonly source: Pick<RegionCardFacts, "setId" | "setTitle" | "isDefault">;
 }
 
 /** What the top bar draws while a region is edited. */
@@ -214,8 +274,15 @@ export interface RegionEditingHost {
   readonly componentId: string | undefined;
 }
 
-/** The pages the component reaches, once its facts have answered. */
-function reachOf(facts: ReturnType<typeof useComponentFacts>): {
+/**
+ * The pages the component reaches, once its facts have answered; and the
+ * open page among them while its unsaved choice is what puts it there (a
+ * header made for this page reaches it, though no saved page names it yet).
+ */
+function reachOf(
+  facts: ReturnType<typeof useComponentFacts>,
+  addsOpenPage: boolean
+): {
   known: boolean;
   reach: RegionReach;
 } {
@@ -225,7 +292,14 @@ function reachOf(facts: ReturnType<typeof useComponentFacts>): {
     reserved !== undefined &&
     "unavailable" in reserved &&
     reserved.unavailable === FACTS_PENDING;
-  return { known: !pending, reach: facts.pages };
+  const pages = facts.pages;
+  return {
+    known: !pending,
+    reach:
+      pages === undefined || !addsOpenPage
+        ? pages
+        : { ...pages, count: pages.count + 1 },
+  };
 }
 
 /** The region edited in place, or nothing while the page is edited. */
@@ -467,7 +541,10 @@ function useRegionOpening({
       definitions,
       label: siteRegionName(area),
       words: {
-        ...editingWords(area, reach.reach, unpublishedFrom),
+        ...editingWords(area, reach.reach, unpublishedFrom, {
+          title: opening.source.setTitle,
+          isDefault: opening.source.isDefault !== false,
+        }),
         done: DONE,
         left: BACK_TO_THE_PAGE,
       },
@@ -491,7 +568,15 @@ function useRegionOpening({
       if (inRegion) return;
       const card = cards.find(facts => facts.area === area);
       if (card !== undefined) {
-        setOpening({ area, componentId: card.componentId });
+        setOpening({
+          area,
+          componentId: card.componentId,
+          source: {
+            setId: card.setId,
+            setTitle: card.setTitle,
+            isDefault: card.isDefault,
+          },
+        });
       }
     };
   }, [field, inRegion, cards, setOpening]);
@@ -963,7 +1048,19 @@ function useOpenedComponent(opening: Opening | null): {
         }
   );
   const facts = useComponentFacts(opening?.componentId);
-  const reach = useMemo(() => reachOf(facts), [facts]);
+  const unsaved = useUnsavedPageChoice();
+  const source = opening?.source;
+  const addsOpenPage =
+    source !== undefined &&
+    unsavedChoiceJoins(
+      unsaved,
+      source.setId,
+      source.isDefault === true ? source.setId : null
+    );
+  const reach = useMemo(
+    () => reachOf(facts, addsOpenPage),
+    [facts, addsOpenPage]
+  );
   return { store, session, facts, reach, locale: locale ?? undefined };
 }
 
@@ -1118,6 +1215,7 @@ export function useRegionEditing({
     rereadRegions,
   });
   usePageStoreWaits(area, store.store);
+  useRegionAsks({ cards, area, requestEdit, done: leaving.done });
 
   const draftable = draftableOf(session);
   const facts = {

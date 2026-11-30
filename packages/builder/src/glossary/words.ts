@@ -188,6 +188,26 @@ export function headerAndFooterLabel(name: string, isDefault: boolean): string {
     : headerAndFooterNamed(name);
 }
 
+/**
+ * A site with one header & footer, its default, shown as the site's own
+ * rather than one of a list: a page's menu offers it, None, and a different
+ * header for this page alone; the Pages panel says when a page's choice of
+ * one is not saved yet.
+ */
+export const ONE_HEADER_WORDS = {
+  siteHeaderAndFooter: "Site header & footer",
+  sameOnEveryPage: "The same on every page",
+  noneOnThisPage: "No header or footer on this page",
+  differentHeader: "Use a different header on this page",
+  startsAsCopy: "Starts as a copy of the site header",
+  notSavedYet: "Not saved yet",
+} as const;
+
+/** "Pricing now has its own header, a copy of the site header." */
+export function ownHeaderMade(page: string): string {
+  return `${page} now has its own header, a copy of the site header.`;
+}
+
 /** The plain names for choices whose CSS names say nothing to an author. */
 export const CHOICE_WORDS = {
   // background-attachment: fixed

@@ -687,6 +687,7 @@ export {
   INDUSTRY_KEYWORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -701,6 +702,7 @@ export {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderMade,
   propertyCount,
   type EditorWord,
 } from "./glossary";

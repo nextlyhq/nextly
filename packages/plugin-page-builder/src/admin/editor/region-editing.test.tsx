@@ -58,6 +58,10 @@ const hoisted = vi.hoisted(() => ({
       },
   hold: vi.fn(),
   offer: vi.fn(),
+  /** How many saved pages the opened component reaches. */
+  reach: 11,
+  /** The regions drawn, when a test draws other ones. */
+  cards: undefined as undefined | readonly unknown[],
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -84,7 +88,7 @@ vi.mock("../component-facts-client", () => ({
       ? undefined
       : {
           reserved: { properties: [], slots: [] },
-          pages: { count: 11, complete: true },
+          pages: { count: hoisted.reach, complete: true },
         },
 }));
 vi.mock("../pattern-capability-client", () => ({
@@ -98,7 +102,7 @@ vi.mock("../removal-hold-client", () => ({
   useRemovalQuestion: () => ({ hold: hoisted.hold, dialog: null }),
 }));
 
-import type { RegionCardFacts } from "../page-layout";
+import { setUnsavedPageChoice, type RegionCardFacts } from "../page-layout";
 
 import { offeredSelfOf } from "./offered-library";
 import {
@@ -222,7 +226,7 @@ function Host(): React.JSX.Element {
     editing,
     inline: hoisted.inline ?? INLINE,
     definitions: new Map(),
-    cards: CARDS,
+    cards: (hoisted.cards as readonly RegionCardFacts[] | undefined) ?? CARDS,
     selection,
     canvas: null,
     requestLayers: () => undefined,
@@ -281,6 +285,52 @@ function sentIds(store: ReturnType<typeof vi.fn>, call: number): string[] {
   };
   return changes.content.nodes.map(node => node.id);
 }
+
+describe("editing a header made for the open page", () => {
+  afterEach(() => {
+    hoisted.reach = 11;
+    hoisted.cards = undefined;
+    act(() => setUnsavedPageChoice(null));
+  });
+
+  it("names it for its header & footer and counts the open page, which no saved page names yet", async () => {
+    hoisted.reach = 0;
+    hoisted.cards = [
+      {
+        area: "header",
+        componentId: "h1",
+        setId: "own",
+        setTitle: "Pricing",
+        isDefault: false,
+        starter: false,
+      },
+    ];
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "own", noHeaderFooter: false },
+      })
+    );
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the Pricing header · changes show on 1 page"
+    );
+  });
+
+  it("counts the site header's saved pages only, the open page among them already", async () => {
+    hoisted.cards = [{ ...CARDS[0], isDefault: true }];
+    // The page is saved on the site's own and its menu still says so.
+    act(() => setUnsavedPageChoice(null));
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the site header · changes show on 11 pages"
+    );
+  });
+});
 
 describe("entering header editing", () => {
   it("opens the header's component and says how far a change reaches", async () => {
