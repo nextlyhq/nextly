@@ -145,13 +145,27 @@ async function previewPost(page: Page, mark: string, title: string) {
 }
 
 test.afterEach(async ({ page }) => {
-  await noPostsTemplate(page.request);
-  for (const id of made.splice(0)) {
-    const removed = await page.request.delete(
-      `${API}/collections/posts/entries/${id}`
-    );
-    expect(removed.ok(), `removing post ${id}: ${removed.status()}`).toBe(true);
+  // Every step is tried whatever an earlier one did, and what failed is
+  // said once all have run, so one failure leaves nothing else behind.
+  const failed: string[] = [];
+  try {
+    await noPostsTemplate(page.request);
+  } catch (error) {
+    failed.push(`removing the template: ${String(error)}`);
   }
+  for (const id of made.splice(0)) {
+    try {
+      const removed = await page.request.delete(
+        `${API}/collections/posts/entries/${id}`
+      );
+      if (!removed.ok()) {
+        failed.push(`removing post ${id}: ${removed.status()}`);
+      }
+    } catch (error) {
+      failed.push(`removing post ${id}: ${String(error)}`);
+    }
+  }
+  expect(failed, "every cleanup step succeeds").toEqual([]);
 });
 
 test("an Article template connects Posts' fields, and each post draws its own body", async ({
