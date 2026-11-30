@@ -569,7 +569,11 @@ export function contrastAt(
   nodeId: string,
   options: { readonly wordless?: boolean } = {}
 ):
-  | { readonly finding?: PageCheckResult; readonly painter?: string }
+  | {
+      readonly finding?: PageCheckResult;
+      readonly painter?: string;
+      readonly background?: StyleValue;
+    }
   | undefined {
   for (const { block, painted } of paintedBlocks(page)) {
     if (block.id !== nodeId) continue;
@@ -577,6 +581,9 @@ export function contrastAt(
     return {
       ...(finding === undefined ? {} : { finding }),
       ...(painted.painter === undefined ? {} : { painter: painted.painter }),
+      // The background the block was judged on, wherever it was set: its
+      // own, its type's, a container's or the site's.
+      background: painted.background ?? SITE_BACKGROUND,
     };
   }
   return undefined;

@@ -256,7 +256,8 @@ describe("the Use light text hint", () => {
       string,
       { action: { label: string; onClick: () => void } },
     ];
-    expect(words).toMatch(/^Text in .+ is now light$/);
+    // The container's name, as Layers calls it, never the text block's.
+    expect(words).toBe("Text in Section is now light");
     expect(options.action.label).toBe("Undo");
     // The edit is the newest step: Undo takes it back as the editor's undo.
     options.action.onClick();
@@ -301,6 +302,92 @@ describe("the Use light text hint", () => {
         kind: "update",
         id: "hero",
         patch: { styles: { base: { base: { backgroundColor: "#111827" } } } },
+      })
+    );
+  });
+
+  it("lands nothing on a redo, which comes back to a page an undo left", () => {
+    const empty = page(section("hero", "#111827", []));
+    const added = page(section("hero", "#111827", [text("t")]));
+    // Added, undone, then redone: the redone page is a new object with the
+    // same content as the one the undo left.
+    const view = render(<Canvas editor={editorAt(added, 1, null)} />);
+    view.rerender(<Canvas editor={editorAt(empty, 0, null)} />);
+    const redone = page(section("hero", "#111827", [text("t")]));
+    view.rerender(<Canvas editor={editorAt(redone, 1, "t")} />);
+    expect(hint()).toBeNull();
+  });
+
+  it("goes once the author selects another block", () => {
+    const after = page(section("hero", "#111827", [text("t")]));
+    const { view } = landOn(page(section("hero", "#111827", [])), after, "t");
+    expect(hint()).not.toBeNull();
+    view.rerender(<Canvas editor={editorAt(after, 1, "hero")} />);
+    expect(hint()).toBeNull();
+    expect(screen.getByTestId("warned").textContent).toBe("");
+  });
+
+  it("brings the hint back on its block when the toast's Undo takes the color back", () => {
+    const after = page(section("hero", "#111827", [text("t")]));
+    const { view, editor } = landOn(
+      page(section("hero", "#111827", [])),
+      after,
+      "t"
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const [, options] = toastSuccess.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    // Another block selected since, and the page back to dark text.
+    const elsewhere = editorAt(after, 2, "hero");
+    view.rerender(<Canvas editor={elsewhere} />);
+    options.action.onClick();
+    expect(elsewhere.select).toHaveBeenCalledWith("t");
+    view.rerender(<Canvas editor={editorAt(after, 2, "t")} />);
+    expect(hint()).not.toBeNull();
+    expect(editor.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts back a color the section had before, where later edits followed", () => {
+    const dim = (children: BlockNode[]): BlockNode => ({
+      ...section("hero", "#111827", children),
+      styles: {
+        base: { base: { backgroundColor: "#111827", color: "#1f2937" } },
+      },
+    });
+    const { view } = landOn(page(dim([])), page(dim([text("t")])), "t");
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const [, options] = toastSuccess.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    const later = page({
+      ...dim([text("t"), text("h")]),
+      styles: {
+        base: {
+          base: {
+            backgroundColor: "#111827",
+            color: { $token: "color.background" },
+          },
+        },
+      },
+    });
+    const now = editorAt(later, 3, "h");
+    view.rerender(<Canvas editor={now} />);
+    options.action.onClick();
+    expect(now.apply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "hero",
+        patch: {
+          styles: {
+            base: { base: { backgroundColor: "#111827", color: "#1f2937" } },
+          },
+        },
       })
     );
   });

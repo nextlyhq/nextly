@@ -17,8 +17,14 @@ const PAGES = "/admin/api/collections/pages/entries";
 
 const HINT = "The background here is dark, and the new text is dark too.";
 
-/** A draft page holding one near-black Section, as the author left it. */
-async function createPage(request: APIRequestContext): Promise<string> {
+/**
+ * A draft page holding one Section, as the author left it: near-black, or
+ * with no background of its own (for a look to give it one).
+ */
+async function createPage(
+  request: APIRequestContext,
+  background: string | null = "#111827"
+): Promise<string> {
   const run = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
   const created = await request.post(PAGES, {
     data: {
@@ -36,7 +42,12 @@ async function createPage(request: APIRequestContext): Promise<string> {
             props: { as: "section" },
             styles: {
               base: {
-                base: { backgroundColor: "#111827", minHeight: "200px" },
+                base: {
+                  ...(background === null
+                    ? {}
+                    : { backgroundColor: background }),
+                  minHeight: "200px",
+                },
               },
             },
             slots: { children: [] },
@@ -89,21 +100,34 @@ async function childIds(page: Page): Promise<string[]> {
     );
 }
 
-/** The relative luminance's contrast between a color and #111827. */
-async function contrastOnHero(page: Page, color: string): Promise<number> {
-  return page.evaluate(value => {
-    const channels = (value.match(/\d+(\.\d+)?/g) ?? []).map(Number);
-    const lum = ([r, g, b]: number[]) => {
-      const lin = (c: number) => {
-        const s = c / 255;
-        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+/** The WCAG contrast between two computed colors, `rgb(…)` each. */
+async function contrastOf(
+  page: Page,
+  color: string,
+  ground: string
+): Promise<number> {
+  return page.evaluate(
+    ([a, b]) => {
+      const lum = (value: string) => {
+        const [r = 0, g = 0, bl = 0] = (value.match(/\d+(\.\d+)?/g) ?? []).map(
+          Number
+        );
+        const lin = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl);
       };
-      return 0.2126 * lin(r ?? 0) + 0.7152 * lin(g ?? 0) + 0.0722 * lin(b ?? 0);
-    };
-    const text = lum(channels);
-    const ground = lum([17, 24, 39]);
-    return (Math.max(text, ground) + 0.05) / (Math.min(text, ground) + 0.05);
-  }, color);
+      const [x, y] = [lum(a), lum(b)];
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    },
+    [color, ground] as const
+  );
+}
+
+/** A color's contrast on the near-black Section, rgb(17, 24, 39). */
+async function contrastOnHero(page: Page, color: string): Promise<number> {
+  return contrastOf(page, color, "rgb(17, 24, 39)");
 }
 
 test.describe("Use light text", () => {
@@ -130,7 +154,10 @@ test.describe("Use light text", () => {
     expect(await contrastOnHero(page, before)).toBeLessThan(4.5);
 
     await page.getByRole("button", { name: "Use light text" }).click();
-    await expect(page.getByText(/^Text in .+ is now light$/)).toBeVisible();
+    const toast = page.locator("[data-sonner-toast]", {
+      hasText: "Text in Section is now light",
+    });
+    await expect(toast).toBeVisible();
     await expect(page.getByText(HINT)).toHaveCount(0);
     await expect
       .poll(async () =>
@@ -151,7 +178,8 @@ test.describe("Use light text", () => {
     await expect(page.getByText(HINT)).toHaveCount(0);
 
     // Undo in the toast: both dark again, and the hint is back.
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    // The toast's own Undo, not the top bar's.
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
       .poll(async () =>
         contrastOnHero(page, await textColor(page, String(textId)))
@@ -161,7 +189,8 @@ test.describe("Use light text", () => {
   });
 
   test("a Section wearing Dark keeps its blocks readable", async ({ page }) => {
-    const id = await createPage(page.request);
+    // No background of its own, so the look's band is what shows.
+    const id = await createPage(page.request, null);
     await openBuilder(page, id);
     await select(page, "hero");
     await page.getByRole("tab", { name: "Style" }).click();
@@ -172,7 +201,8 @@ test.describe("Use light text", () => {
       .click();
     await add(page, "Text");
     const [textId] = await childIds(page);
-    // The look's own band and text color, read from the canvas: light words.
+    // The look's band and the new Text's color, read from the canvas: the
+    // words read on the band.
     await expect
       .poll(async () => {
         const [color, ground] = await canvasBlock(page, "hero").evaluate(
@@ -184,9 +214,9 @@ test.describe("Use light text", () => {
           ],
           String(textId)
         );
-        return [color !== ground, color];
+        return contrastOf(page, String(color), String(ground));
       })
-      .toEqual([true, expect.any(String)]);
+      .toBeGreaterThanOrEqual(4.5);
     await expect(page.getByText(HINT)).toHaveCount(0);
   });
 });

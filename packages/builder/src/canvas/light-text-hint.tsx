@@ -77,30 +77,70 @@ const COLOR_ADDRESS = {
 
 /**
  * The text block that last landed where it can't be read and can be helped,
- * or `null`. Set by a fresh edit that lands one; kept through undo and redo,
- * so taking the light text back brings the hint back with the dark text.
+ * or `null`, and a way to set it.
+ *
+ * Set by a fresh edit that lands one: a step added to undo that is neither a
+ * redo nor a typing run joined to the last step. A redo is told apart by its
+ * content, which matches a page an undo left (history keeps edits, not pages,
+ * so a redone page is a new object). Cleared once the author selects another
+ * block, so the hint never lingers over a layout they chose.
  */
 function useLandedBlock(
   editor: EditorState,
   site: LightTextSite
-): string | null {
+): readonly [string | null, (id: string | null) => void] {
   const seen = React.useRef({
     document: editor.document,
     depth: editor.undoDepth,
   });
+  // The pages undo has left, by content, which a redo comes back to.
+  const undone = React.useRef<string[]>([]);
   const [landed, setLanded] = React.useState<string | null>(null);
   React.useEffect(() => {
     const before = seen.current;
     seen.current = { document: editor.document, depth: editor.undoDepth };
     if (before.document === editor.document) return;
-    const fresh = editor.undoDepth > before.depth && !editor.canRedo;
-    if (!fresh) return;
+    if (editor.undoDepth < before.depth) {
+      undone.current = [
+        JSON.stringify(before.document.nodes),
+        ...undone.current,
+      ].slice(0, UNDONE_KEPT);
+      return;
+    }
+    if (editor.undoDepth === before.depth) return;
+    const shown = JSON.stringify(editor.document.nodes);
+    if (undone.current.includes(shown)) return;
+    // A fresh edit: nothing is left to redo.
+    undone.current = [];
     const helped = landedTextBlocks(before.document, editor.document).find(
       id => lightTextFix(editor.document, id, site) !== undefined
     );
     if (helped !== undefined) setLanded(helped);
-  }, [editor.document, editor.undoDepth, editor.canRedo, site]);
-  return landed;
+  }, [editor.document, editor.undoDepth, site]);
+  const primary = editor.selection.primary;
+  React.useEffect(() => {
+    if (landed !== null && primary !== null && primary !== landed) {
+      setLanded(null);
+    }
+  }, [landed, primary]);
+  return [landed, setLanded] as const;
+}
+
+/** How many undone pages are remembered to tell a redo from a fresh edit. */
+const UNDONE_KEPT = 20;
+
+/** How long the toast stays, long enough to add a block and then undo. */
+const TOAST_MS = 15_000;
+
+/**
+ * Focus the canvas once the hint's button is gone, so a keyboard author is
+ * left in the editor rather than at the top of the page.
+ */
+function focusCanvas(layer: HTMLElement | null): void {
+  const space =
+    layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
+  const frame = space?.root.ownerDocument.defaultView?.frameElement;
+  if (frame instanceof HTMLElement) frame.focus({ preventScroll: true });
 }
 
 /** Where the hint is drawn: under the block, at its left edge. */
@@ -187,7 +227,7 @@ export function LightTextHint({
     [tokens, classes]
   );
   const layer = React.useRef<HTMLDivElement | null>(null);
-  const landed = useLandedBlock(editor, site);
+  const [landed, setLanded] = useLandedBlock(editor, site);
   const fix: LightTextFix | undefined = React.useMemo(
     () =>
       landed === null ? undefined : lightTextFix(editor.document, landed, site),
@@ -203,10 +243,11 @@ export function LightTextHint({
   const warn = useLightTextWarningSetter();
   const selectedHere =
     offered !== undefined && editor.selection.primary === offered.nodeId;
+  const offeredId = offered?.nodeId;
   React.useEffect(() => {
-    warn(selectedHere && offered !== undefined ? offered.nodeId : null);
+    warn(selectedHere && offeredId !== undefined ? offeredId : null);
     return () => warn(null);
-  }, [warn, selectedHere, offered]);
+  }, [warn, selectedHere, offeredId]);
 
   const latest = React.useRef(editor);
   latest.current = editor;
@@ -217,21 +258,26 @@ export function LightTextHint({
     const before = colorOf(editor.document, offered.painter);
     const applied = editor.apply(offered.op);
     if (applied === null) return;
+    focusCanvas(layer.current);
     const name =
-      blockNameOf(applied, offered.painter) ?? LIGHT_TEXT_WORDS.action;
+      blockNameOf(applied, offered.painter) ?? LIGHT_TEXT_WORDS.container;
     toast.success(LIGHT_TEXT_WORDS.done(name), {
+      duration: TOAST_MS,
       action: {
         label: LIGHT_TEXT_WORDS.undo,
         onClick: () => {
           const now = latest.current;
-          // The newest step is this one: undo takes it back exactly.
+          // The newest step is this one: undo takes it back exactly. Later
+          // edits since: take back the color alone, keeping theirs.
           if (now.document === applied) {
             void now.undo();
-            return;
+          } else {
+            const op = revertOp(now.document, offered.painter, before);
+            if (op !== null) now.apply(op);
           }
-          // Later edits since: take back the color alone, keeping theirs.
-          const op = revertOp(now.document, offered.painter, before);
-          if (op !== null) now.apply(op);
+          // The dark text is back, and so is the hint, on its block.
+          now.select(offered.nodeId);
+          setLanded(offered.nodeId);
         },
       },
     });
@@ -242,11 +288,12 @@ export function LightTextHint({
       ref={layer}
       // Over the canvas without taking its pointer, but for the hint itself.
       className="pointer-events-none absolute inset-0"
+      // Always drawn, so the hint is announced when it appears in it.
+      aria-live="polite"
       {...{ [CHROME_ATTRIBUTE]: "" }}
     >
       {offered === undefined || place === null || hidden ? null : (
         <div
-          role="status"
           data-light-text-hint={offered.nodeId}
           className="pointer-events-auto absolute flex max-w-xs flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm text-foreground shadow-md"
           // At the block's foot, measured from the canvas.

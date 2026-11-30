@@ -199,5 +199,6 @@ export const LIGHT_TEXT_WORDS = {
   action: "Use light text",
   warning: "Text contrast is too low: dark text on a dark background.",
   done: (container: string) => `Text in ${container} is now light`,
+  container: "the block around it",
   undo: "Undo",
 } as const;

@@ -108,15 +108,14 @@ function contrastPageOf(
 
 /**
  * The colors to try for the container's text: the site's Background color,
- * then the rest of the kit's colors, the best contrast on the container's
- * background first (the worse of light and dark mode, where they differ).
+ * then the rest of the kit's colors, the best contrast on the background the
+ * block was judged on first (the worse of light and dark mode, where they differ).
  * Only colors this can read, so a pass is never one it couldn't measure.
  */
 function candidatesFor(
-  painter: BlockNode,
+  ground: StyleValue | undefined,
   tokens: SiteTokenSet | undefined
 ): StyleValue[] {
-  const ground = painter.styles?.base?.[BASE_BREAKPOINT]?.backgroundColor;
   const score = (color: StyleValue): number =>
     Math.min(
       contrastOf(color, ground, tokens, "light")?.ratio ?? 0,
@@ -169,7 +168,7 @@ export function lightTextFix(
       ? undefined
       : indexOf(document).get(painterId)?.node;
   if (painterId === undefined || painter === undefined) return undefined;
-  for (const color of candidatesFor(painter, site.tokens)) {
+  for (const color of candidatesFor(at.background, site.tokens)) {
     const write = styleWriteOp(
       painterId,
       painter.styles,

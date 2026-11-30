@@ -17,6 +17,9 @@ const SITE: SiteTokenSet = {
   tokens: [
     { name: "color.text", kind: "color", values: { light: "#111827" } },
     { name: "color.background", kind: "color", values: { light: "#ffffff" } },
+    // Listed before the best: it passes at 4.7:1, so a chooser that took the
+    // first passing color, not the best, would pick it.
+    { name: "color.charcoal", kind: "color", values: { light: "#080808" } },
     { name: "color.ink", kind: "color", values: { light: "#000000" } },
     { name: "color.mist", kind: "color", values: { light: "#d1d5db" } },
   ],
@@ -110,6 +113,14 @@ describe("the edit that makes a just-landed block readable", () => {
         styles: { base: { base: { color: { $token: "color.ink" } } } },
       },
     });
+  });
+
+  it("changes the nearest container that paints the dark background", () => {
+    const inner = node("band", "core/box", {}, { backgroundColor: "#0f172a" }, [
+      newText("t"),
+    ]);
+    const document = page([hero("#111827", [inner])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })?.painter).toBe("band");
   });
 
   it("offers nothing where the block reads already", () => {
