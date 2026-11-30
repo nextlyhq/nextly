@@ -851,15 +851,19 @@ function offerUndo(
         }
         forgetRegionEditAsk(made.id);
         undoOwnHeader(made).then(
-          headerGone => {
+          header => {
             madeHeaders.delete(made.id);
             if (layoutRelationId(handle.read().layout) === made.id) {
               handle.write(before);
             }
             announceSetsChanged();
-            if (!headerGone) {
+            if (header === "kept") {
               toast.message(
                 `${made.header.title} stays in Components, used by nothing.`
+              );
+            } else if (header === "in-use") {
+              toast.message(
+                `${made.header.title} stays in Components, where something else uses it now.`
               );
             }
           },

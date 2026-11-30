@@ -453,17 +453,11 @@ function directLayoutWrites(
       }
     },
     removeCreated: ids => removeUnplaced(ctx, store, ids),
-    mayMakeOwnHeader: async () => {
-      const caller = ctx.caller;
-      if (caller === null) return false;
-      const sets = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
-      const components = componentsOf(ctx, store);
-      for (const collection of [sets, components]) {
-        if (!(await caller.can("create", collection))) return false;
-        if (!(await caller.can("publish", collection))) return false;
-      }
-      return true;
-    },
+    mayMakeOwnHeader: () =>
+      mayMakeOwnHeaderAs(ctx.caller, [
+        ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+        componentsOf(ctx, store),
+      ]),
     readSetAreas: (collection, id) =>
       readSavedAsCaller(ctx, {
         collection,
@@ -481,6 +475,29 @@ function directLayoutWrites(
         })
       ).defaultLayout,
   };
+}
+
+/**
+ * Whether `caller` may make and publish entries of every one of
+ * `collections`, asked before an own header reads or makes anything. Asked
+ * by type: a rule that lets a person publish only some entries answers yes
+ * here, and the writes, made as the caller, judge the rows they make (a
+ * refused one leaves nothing behind).
+ */
+export async function mayMakeOwnHeaderAs(
+  caller: Pick<NonNullable<PluginRouteContext["caller"]>, "can"> | null,
+  collections: readonly string[]
+): Promise<boolean> {
+  if (caller === null) return false;
+  for (const collection of collections) {
+    if (!(await caller.can("create", collection, { anyEntry: true }))) {
+      return false;
+    }
+    if (!(await caller.can("publish", collection, { anyEntry: true }))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The components collection, as the site resolved it. */

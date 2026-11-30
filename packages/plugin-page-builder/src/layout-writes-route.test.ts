@@ -12,6 +12,7 @@ import {
   createOwnHeaderLayout,
   duplicateLayout,
   layoutWriteRoutes,
+  mayMakeOwnHeaderAs,
   renameLayout,
   type LayoutWrites,
 } from "./layout-writes-route";
@@ -265,6 +266,26 @@ describe("making a page its own header", () => {
     expect(fake.mayMakeOwnHeader).toHaveBeenCalledTimes(1);
     // Nothing read, copied or made.
     expect(calls).toEqual([]);
+  });
+
+  it("asks the caller's rights by type, so a publish rule that filters rows is left to the writes", async () => {
+    // A rule that lets a person publish only some entries answers yes to the
+    // type-level question and no to the plain one; the writes themselves
+    // judge the rows they make.
+    const filtered = {
+      can: vi.fn(
+        async (_action: string, _collection: string, options?: unknown) =>
+          (options as { anyEntry?: boolean } | undefined)?.anyEntry === true
+      ),
+    };
+    await expect(
+      mayMakeOwnHeaderAs(filtered as never, ["layouts", "components"])
+    ).resolves.toBe(true);
+    const none = { can: vi.fn(async () => false) };
+    await expect(
+      mayMakeOwnHeaderAs(none as never, ["layouts", "components"])
+    ).resolves.toBe(false);
+    await expect(mayMakeOwnHeaderAs(null, ["layouts"])).resolves.toBe(false);
   });
 
   it("copies the site header as '<page> header' and makes a published set of it and the same footer", async () => {

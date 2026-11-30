@@ -47,7 +47,7 @@ const ownHeaderWrites = vi.hoisted(() => ({
     title,
     header: { id: "own-h", title: `${title} header` },
   })),
-  undoOwnHeader: vi.fn(async () => true),
+  undoOwnHeader: vi.fn(async () => "gone" as const),
 }));
 vi.mock("./layout-writes-client", () => ownHeaderWrites);
 
@@ -1326,6 +1326,27 @@ describe("the menu on a site with one header & footer", () => {
     await vi.waitFor(() =>
       expect(values()).toMatchObject({ layout: null, noHeaderFooter: false })
     );
+  });
+
+  it("says the copied header stays where something else uses it now", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("in-use");
+    toasts.message.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.message).toHaveBeenCalledWith(
+        "Pricing header stays in Components, where something else uses it now."
+      )
+    );
+    expect(values()).toMatchObject({ layout: null });
   });
 
   it("keeps Undo offered while the new header is edited, taking nothing back until Done", async () => {

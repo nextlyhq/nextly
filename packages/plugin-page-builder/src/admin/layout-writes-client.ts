@@ -23,7 +23,11 @@ import {
 } from "../layout-writes-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
-import { stepComponentDelete, underWay } from "./component-delete-client";
+import {
+  checkComponentDelete,
+  stepComponentDelete,
+  underWay,
+} from "./component-delete-client";
 
 /** One write to a set route, answered by the set its envelope carries. */
 async function writeLayout(
@@ -81,24 +85,57 @@ export async function makeOwnHeader(pageTitle: string): Promise<MadeOwnHeader> {
 /** How many steps the copied header's delete is carried on for, at most. */
 const DELETE_STEPS = 20;
 
+/** How many slices of the site's documents the check reads, at most. */
+const CHECK_SLICES = 20;
+
+/**
+ * What taking back a page's own header & footer did with its copied header:
+ * deleted it; kept it, unused, where its delete was refused; or kept it
+ * because something else places it now (or that could not be checked).
+ */
+export type OwnHeaderUndone = "gone" | "kept" | "in-use";
+
+/**
+ * Whether anything places component `id`, by the delete's own dry run read
+ * to its end: only an answer that nothing does is a no, so a read that
+ * fails or stops short keeps the component.
+ */
+async function placedAnywhere(id: string): Promise<boolean> {
+  let after: string | null = null;
+  for (let slice = 0; slice < CHECK_SLICES; slice += 1) {
+    const call = await checkComponentDelete(id, after);
+    if (call.kind !== "answer") return true;
+    if (call.result.status === "none") return false;
+    if (call.result.status !== "counting") return true;
+    after = call.result.plan?.next ?? null;
+    if (after === null) return true;
+  }
+  return true;
+}
+
 /**
  * Take back a page's own header & footer made by `makeOwnHeader`, before
  * the page is saved: the set is deleted, as the caller, and then its copied
- * header. Each write is judged by the set's and the component's own rules.
- *
- * @returns whether the copied header went too; a set deleted but a header
- *   refused leaves the header in Components, unused, which the caller says.
+ * header, only while nothing places it. The copy was handed to the author,
+ * who may have placed it elsewhere since; the delete would turn those
+ * copies into plain blocks, which an Undo of this page's choice must not.
+ * Each write is judged by the set's and the component's own rules.
  */
-export async function undoOwnHeader(made: MadeOwnHeader): Promise<boolean> {
+export async function undoOwnHeader(
+  made: MadeOwnHeader
+): Promise<OwnHeaderUndone> {
   await writePluginRoute({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: `/layouts/${encodeURIComponent(made.id)}/remove`,
     body: { action: "delete" },
   });
+  if (await placedAnywhere(made.header.id)) return "in-use";
   for (let step = 0; step < DELETE_STEPS; step += 1) {
     const call = await stepComponentDelete(made.header.id);
-    if (call.kind !== "answer") return false;
-    if (!underWay(call.result)) return call.result.status === "done";
+    if (call.kind !== "answer") return "kept";
+    if (!underWay(call.result)) {
+      return call.result.status === "done" ? "gone" : "kept";
+    }
   }
-  return false;
+  return "kept";
 }
