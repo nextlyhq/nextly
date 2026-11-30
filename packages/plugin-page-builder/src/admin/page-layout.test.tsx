@@ -111,6 +111,7 @@ import {
   usePageLayoutSettings,
   useUnsavedPageChoice,
 } from "./page-layout";
+import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/document-settings-panel";
 import { withBuilderSets } from "./editor/editor-inspector";
 import { ManageSetsContext } from "./editor/manage-sets";
@@ -1602,6 +1603,48 @@ describe("the open page's unsaved choice, shared with the Pages panel", () => {
     // The page is left: nothing unsaved is said any more.
     cleanup();
     expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
+  });
+
+  it("asks the components' facts again once the page's choice is saved", async () => {
+    answering(choices);
+    const choicesRead = read.getMockImplementation();
+    read.mockImplementation(args =>
+      (args as { path: string }).path.startsWith("/component-facts")
+        ? ({
+            data: undefined,
+            error: null,
+            pending: true,
+            refetch: () => {},
+          } as unknown as ReturnType<typeof usePluginRoute>)
+        : (choicesRead?.(args) as ReturnType<typeof usePluginRoute>)
+    );
+    let saveAs: (layout: string) => void = () => {};
+    function Saved() {
+      const form = useForm({
+        defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
+      });
+      saveAs = layout =>
+        form.reset({ layout, noHeaderFooter: false }, { keepValues: false });
+      return (
+        <FormProvider {...form}>
+          <Probe control={form.control} />
+        </FormProvider>
+      );
+    }
+    function Probe({ control }: { control: Control<FieldValues> }) {
+      usePageChoiceFollowed(control, true);
+      useComponentFacts("h");
+      return null;
+    }
+    render(<Saved />);
+    const factsPaths = () =>
+      read.mock.calls
+        .map(([args]) => (args as { path: string }).path)
+        .filter(path => path.startsWith("/component-facts"));
+    const before = factsPaths().at(-1);
+    // The page's Save: the form's saved values now name the set.
+    await act(async () => saveAs("landing"));
+    expect(factsPaths().at(-1)).not.toBe(before);
   });
 
   it("says where its saved choice is a working draft, not the live page", async () => {

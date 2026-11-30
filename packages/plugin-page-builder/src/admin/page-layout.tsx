@@ -66,6 +66,7 @@ import type { MadeOwnHeader } from "../layout-writes-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
+import { askComponentFactsAgain } from "./component-facts-client";
 import { ManageSetsContext } from "./editor/manage-sets";
 import {
   askToEditRegion,
@@ -726,6 +727,14 @@ function useUnsavedChoiceShared<T extends FieldValues>(
       sameChoice(saved, stored) ? null : { saved, chosen: stored, savedIsLive }
     );
   }, [share, saved, stored, savedIsLive]);
+  // A Save that changed the page's choice changes which pages a header
+  // reaches, so every component's facts are asked again.
+  const savedOnce = useRef(saved);
+  useEffect(() => {
+    if (savedOnce.current === saved) return;
+    savedOnce.current = saved;
+    if (share) askComponentFactsAgain();
+  }, [share, saved]);
   // The page left, or no longer followed: nothing unsaved is said.
   useEffect(() => {
     if (!share) return;
