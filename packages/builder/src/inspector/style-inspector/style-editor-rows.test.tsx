@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type NamedClass,
+  type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -114,7 +115,7 @@ const lookOf = (
   label: "Primary",
   orderIndex: 1,
   blockType,
-  styles: { base: { [BASE_BREAKPOINT]: values } },
+  styles: { base: { [BASE_BREAKPOINT]: values } } as NodeStyles,
 });
 
 const host = (): SharedStylesHost => ({
