@@ -548,6 +548,9 @@ export type {
   BlockOrigin,
   BlockPart,
   BlockRenderResult,
+  // Reachable from `BlockDefinition.replacedContent`, the picture, video or
+  // embedded frame a block says it renders.
+  BlockReplacedContent,
   BlockSeoContribution,
   BlockSeoImage,
   BlockSupportValue,

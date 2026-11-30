@@ -236,6 +236,31 @@ describe("Arrange on a new Box", () => {
   });
 });
 
+describe("Arrange's explanation", () => {
+  const line = (): string | null | undefined =>
+    arrange().querySelector("[data-choice-line]")?.textContent;
+
+  it("shows under Arrange only once the author chooses a way", () => {
+    mount();
+    expect(line()).toBeUndefined();
+    choose("Arrange", "Row");
+    expect(line()).toBe("Blocks side by side.");
+    choose("Arrange", "Grid");
+    expect(line()).toBe("Blocks in columns and rows.");
+    choose("Arrange", "Stack");
+    expect(line()).toBe("Blocks one under another.");
+  });
+
+  it("is each way's tooltip, above what it writes", async () => {
+    mount();
+    const grid = within(group("Arrange")).getByRole("radio", { name: "Grid" });
+    fireEvent.pointerMove(grid);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("Blocks in columns and rows.");
+    expect(tip.textContent).toContain("display: grid");
+  });
+});
+
 describe("Row", () => {
   it("writes a flex row and shows its rows in order", () => {
     cssNamesShown = true;
