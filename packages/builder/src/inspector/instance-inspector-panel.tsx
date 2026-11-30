@@ -37,6 +37,7 @@ import {
   oneParagraphLines,
   richTextToPlainText,
   settingBindingKey,
+  takesLineBreaks,
   type BlockDocument,
   type BuilderOp,
   type ComponentDocument,
@@ -78,6 +79,7 @@ import { refusalAnnouncement } from "../move-refusal";
 import { useStoredDraft } from "../stored-draft";
 
 import { BlockCard, type CardVerbs } from "./block-card";
+import { commitOnEnter } from "./commit-on-enter";
 import {
   ChosenMedia,
   ContentServicesContext,
@@ -969,24 +971,34 @@ function LinesField({
   problem,
   onDraft,
   onLeave,
+  endsOnEnter = false,
 }: {
   id: string;
   draft: string;
   problem: string | null;
   onDraft: (next: string) => void;
   onLeave: () => void;
+  /** Enter alone ends the edit, and only Shift+Enter breaks the line. */
+  endsOnEnter?: boolean;
 }): React.JSX.Element {
   const problemId = `${id}-problem`;
   return (
     <>
       <Textarea
         id={id}
-        rows={3}
+        rows={endsOnEnter ? 2 : 3}
         value={draft}
         aria-invalid={problem === null ? undefined : true}
         aria-describedby={problem === null ? undefined : problemId}
         onChange={event => onDraft(event.target.value)}
         onBlur={onLeave}
+        onKeyDown={
+          endsOnEnter
+            ? event => {
+                if (!event.shiftKey) commitOnEnter(event, onLeave);
+              }
+            : undefined
+        }
       />
       <RefusedValue id={problemId} problem={problem} />
     </>
@@ -1050,6 +1062,21 @@ function ExposedTextField({
     onSet(row.id, next);
   };
 
+  // A heading's text, whose field takes line breaks (read from the schema of
+  // the prop the setting fills): a box where Shift+Enter breaks the line and
+  // Enter alone ends the edit, as in the block's own panel.
+  if (takesLineBreaks(row.bindable)) {
+    return (
+      <LinesField
+        id={id}
+        draft={draft}
+        problem={problem}
+        onDraft={setDraft}
+        onLeave={send}
+        endsOnEnter
+      />
+    );
+  }
   // A Text's lines, or words already holding one, are edited in a field that
   // keeps them; Enter is a new line there, and leaving the field commits.
   if (textParagraph(row) || stored.includes("\n")) {
