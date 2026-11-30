@@ -275,11 +275,6 @@ function TypeGroup({
   );
 }
 
-/** Focus a button once the field that took its place is gone. */
-function focusLater(target: React.RefObject<HTMLElement | null>): void {
-  requestAnimationFrame(() => target.current?.focus());
-}
-
 /** A card's badges, ★ Default and Hidden, under its name. */
 function Badges({ row }: { readonly row: BlockLookRow }): React.JSX.Element {
   // Hidden from assistive technology: the card's name says each in words.
@@ -451,6 +446,19 @@ function StyleCard({
   const [renaming, setRenaming] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);
   const cardRef = React.useRef<HTMLButtonElement>(null);
+  // Set as a rename ends, so the card takes focus once it is drawn again in
+  // the field's place. An effect rather than a frame: a frame can come
+  // before React draws the card, and then finds nothing to focus.
+  const refocus = React.useRef(false);
+  React.useEffect(() => {
+    if (renaming || !refocus.current) return;
+    refocus.current = false;
+    cardRef.current?.focus();
+  }, [renaming]);
+  const endRename = () => {
+    refocus.current = true;
+    setRenaming(false);
+  };
   const useLine = blockStyleUseLine(
     row,
     row.own ? undefined : panel.blocksOf(row),
@@ -485,16 +493,10 @@ function StyleCard({
         onCommit={async name => {
           if (!writableOf(panel)) return undefined;
           const refused = await panel.actions?.rename(row.id, name);
-          if (refused === undefined) {
-            setRenaming(false);
-            focusLater(cardRef);
-          }
+          if (refused === undefined) endRename();
           return refused;
         }}
-        onCancel={() => {
-          setRenaming(false);
-          focusLater(cardRef);
-        }}
+        onCancel={endRename}
       />
     );
   }

@@ -836,6 +836,45 @@ describe("the keys on a block style's row", () => {
     );
   });
 
+  it("puts focus back on the card after a rename even when a frame comes before the card is drawn again", async () => {
+    // A browser may run the next frame before React has drawn the card in
+    // the field's place: modelled by a frame that runs at once.
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(callback => {
+        callback(0);
+        return 0;
+      });
+    try {
+      const actions = actionsOf();
+      const { section } = draw(LIBRARY, { actions });
+      fireEvent.keyDown(rowOf(section, "Ghost"), { key: "F2" });
+      const field = within(section).getByRole("textbox", {
+        name: "Rename Ghost",
+      });
+      fireEvent.change(field, { target: { value: "Soft ghost" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() =>
+        expect(actions.rename).toHaveBeenCalledWith(GHOST.id, "Soft ghost")
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(rowOf(section, "Ghost"))
+      );
+
+      // Put down with Escape: focus goes back to the card the same way.
+      fireEvent.keyDown(rowOf(section, "Ghost"), { key: "F2" });
+      fireEvent.keyDown(
+        within(section).getByRole("textbox", { name: "Rename Ghost" }),
+        { key: "Escape" }
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(rowOf(section, "Ghost"))
+      );
+    } finally {
+      frame.mockRestore();
+    }
+  });
+
   it("puts a rename down, sending nothing, once the section may no longer write", async () => {
     const actions = actionsOf();
     const props = {
