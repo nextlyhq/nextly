@@ -145,7 +145,13 @@ const NEXTLY_GETTERS: ReadonlySet<string> = new Set([
 const SERVICE_OPTIONS_AT: Readonly<
   Record<string, Readonly<Record<string, number>>>
 > = {
-  collections: COLLECTION_OPTIONS_AT,
+  collections: {
+    ...COLLECTION_OPTIONS_AT,
+    // The service's read on a transaction hands its arguments to
+    // `listEntries` behind the transaction token, so its options sit one
+    // place further out than that method's.
+    listEntriesInTransaction: COLLECTION_OPTIONS_AT.listEntries + 1,
+  },
   media: MEDIA_OPTIONS_AT,
 };
 
@@ -534,7 +540,7 @@ function serviceDecision(
  * through `.services`.
  */
 const COLLECTION_OWN_METHODS: ReadonlySet<string> = new Set(
-  Object.keys(COLLECTION_OPTIONS_AT).filter(
+  Object.keys(SERVICE_OPTIONS_AT.collections).filter(
     name => !["count", "createMany", "updateMany"].includes(name)
   )
 );

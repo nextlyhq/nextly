@@ -347,6 +347,13 @@ describe("a plugin service call that relied on the trusted default", () => {
     ).toBe(
       `ctx.services.collections.createEntryInTransaction(tx, slug, data, { as: "system" });`
     );
+    // A read on a transaction takes them after `listEntries`' own arguments.
+    expect(
+      run(`ctx.services.collections.listEntriesInTransaction(tx, slug, query);`)
+        .output
+    ).toBe(
+      `ctx.services.collections.listEntriesInTransaction(tx, slug, query, { as: "system" });`
+    );
     // A folder's update takes them after its id and changes.
     expect(run(`ctx.services.media.updateFolder(id, changes);`).output).toBe(
       `ctx.services.media.updateFolder(id, changes, { as: "system" });`
