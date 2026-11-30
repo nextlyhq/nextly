@@ -238,6 +238,52 @@ export const TEMPLATE_INTRO_WORDS = {
   otherCollections: "Other collections",
 } as const;
 
+/**
+ * What the "Design how each post looks" dialog says: the collection's first
+ * template, its address and what it starts from. "post" stands for the
+ * collection's own singular name, and "posts" for its plural.
+ */
+export const TEMPLATE_CREATE_WORDS = {
+  title: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
+  says: (singular: string): string =>
+    `One design for every ${inSentence(singular)}. It starts as a draft, so nothing changes on your site until you publish.`,
+  address: "Address",
+  /** Where each entry gets its page, with its own part of the address. */
+  pageAt: (singular: string, address: string): string =>
+    `Each ${inSentence(singular)} gets a page at ${address.replace(/\/+$/, "")}/<${inSentence(singular)} address>.`,
+  /** The part of an entry's address its own value fills. */
+  entryPart: (singular: string): string => `/<${inSentence(singular)} address>`,
+  setInCode: "Set in code by your developer.",
+  onlyRouting: "Only people who manage template routing can change it.",
+  savedAs: (address: string): string => `Will be saved as ${address}.`,
+  leaveEmpty: (plural: string): string =>
+    `Leave it empty to set it later. ${capitalized(inSentence(plural))} won't get pages until it's set.`,
+  unusable: "Use letters, numbers and hyphens, like /blog.",
+  askAdmin: "Ask an admin to set the address",
+  askAdminSays: (plural: string): string =>
+    `${capitalized(inSentence(plural))} won't get pages until it's set. You can design them now.`,
+  checking: "Checking the address…",
+  checkFailed: "The address couldn't be checked.",
+  retry: "Retry",
+  startFrom: "Start from",
+  article: "Article",
+  /** Article's line: the parts the start connects, the title where there is one. */
+  articleSays: (title: boolean): string =>
+    title
+      ? "Title, image, date and body, already connected"
+      : "Image, date and body, already connected",
+  blank: "Blank",
+  blankSays: "An empty canvas. Connect fields as you go.",
+  savedDraft: "Saved as a draft.",
+  cancel: "Cancel",
+  create: "Create and open builder",
+  creating: "Creating…",
+  /** Offered where the template was made but the builder did not open. */
+  open: (template: string): string => `Open ${theTemplate(template)}`,
+  failed: "The collection template couldn't be created.",
+} as const;
+
 /** The words every surface of an own design says, in one place. */
 export const OWN_DESIGN_WORDS = {
   pill: "Own design",
@@ -284,14 +330,11 @@ export const OWN_DESIGN_WORDS = {
     `Deleting this ${inSentence(singular)} deletes its own design too.`,
   /** The Design card's heading while no published template draws the entry. */
   noDesignHeading: "Design: none yet",
-  noPublishedTemplate: (
-    singular: string,
-    plural: string,
-    template: string | null
-  ): string =>
-    template === null
-      ? `${plural} have no collection template yet, so this ${inSentence(singular)} isn't shown as a page on the site.`
-      : `${capitalized(theTemplate(template))} isn't published yet, so this ${inSentence(singular)} isn't shown as a page on the site.`,
+  /** The Design card's pill beside a collection template not published yet. */
+  draft: "Draft",
+  /** What a collection template not published yet means for its entries. */
+  followOncePublished: (plural: string): string =>
+    `${capitalized(inSentence(plural))} follow it once it's published.`,
   /** The Design card's heading while the site's own page shows the entry. */
   servedBySiteHeading: "Design: your site's own page",
   servedBySite: (plural: string): string =>
@@ -303,7 +346,6 @@ export const OWN_DESIGN_WORDS = {
    */
   designEach: (singular: string): string =>
     `Design how each ${inSentence(singular)} looks`,
-  creatingTemplate: "Creating the template…",
   removeTitle: (singular: string): string =>
     `Remove this ${inSentence(singular)}'s own design?`,
   removeSays: (

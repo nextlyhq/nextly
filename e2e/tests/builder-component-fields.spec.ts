@@ -114,9 +114,16 @@ test.describe("a component's exposed fields", () => {
     await select(page, "cf-heading");
     await expose(page, "text", "Headline");
     await expose(page, "level", "Heading level");
-    await page
-      .getByRole("button", { name: "Let each page hide Heading" })
-      .click();
+    // Whether the block shows is one of Advanced's Visibility settings, and
+    // the next blocks' props are back on Content.
+    const tabs = page.getByTestId("inspector");
+    await tabs.getByRole("tab", { name: "Advanced" }).click();
+    const hide = page.getByRole("button", {
+      name: "Let each page hide Heading",
+    });
+    await hide.click();
+    await expect(hide).toHaveAttribute("aria-pressed", "true");
+    await tabs.getByRole("tab", { name: "Content" }).click();
 
     await select(page, "cf-body");
     await expose(page, "content", "Body");

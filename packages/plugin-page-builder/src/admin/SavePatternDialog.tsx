@@ -30,6 +30,7 @@
  *
  * @module admin/SavePatternDialog
  */
+import { ReuseMark } from "@nextlyhq/builder";
 import { useModalKeyboardHold } from "@nextlyhq/builder/shell";
 import {
   Alert,
@@ -277,7 +278,13 @@ export function SavePatternDialog({
           className="flex min-h-0 flex-col"
         >
           <DialogHeader>
-            <DialogTitle>Save as section</DialogTitle>
+            <DialogTitle className="nx-builder-tokens flex items-center gap-2">
+              Save as section
+              {/* The line under it says it is copied, to a screen reader. */}
+              <span aria-hidden="true" className="flex">
+                <ReuseMark family="copy" />
+              </span>
+            </DialogTitle>
             <DialogDescription>
               {subject} will be copied into your library. The page is not
               changed.
