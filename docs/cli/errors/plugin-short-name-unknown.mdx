@@ -1,0 +1,27 @@
+---
+title: PLUGIN_SHORT_NAME_UNKNOWN
+description: "A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm."
+---
+
+## Cause
+
+A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm.
+
+Nextly's own plugins can be named by a short name: `seo`, `forms`, `page-builder` and `mcp`. A short name is a bare word with no scope, with or without a version or a tag after it (`seo`, `seo@1.2.0`). Nextly looks it up only in the catalogue of its own plugins that ships with each release. It never asks npm, so a package someone published under the same word cannot stand in for one of Nextly's plugins.
+
+These are read as packages, not short names: a scoped name (`@acme/seo`), and an unscoped name that starts with `nextly-plugin-` (`nextly-plugin-sitemap`). Either may have a version or a tag after it.
+
+## Fix
+
+- Check the short name for a typo: `forms`, not `form`.
+- Run `nextly plugins search <words>` to find a plugin. Each result shows the command that adds it.
+- To add a community plugin, give its package name: scoped, or starting with `nextly-plugin-`.
+
+## Example
+
+```text
+✗ No Nextly plugin is called "sitemap".
+  Why:  A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.
+  Next: Run `nextly plugins search sitemap` to find plugins that match, each with the command that adds it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-short-name-unknown  (PLUGIN_SHORT_NAME_UNKNOWN)
+```

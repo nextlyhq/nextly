@@ -12,7 +12,28 @@ import {
   getReleaseManifest,
   readFirstPublishAcknowledgements,
 } from "./lib.mjs";
+import { checkCommand as checkPluginCatalogue } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
+
+/**
+ * Whether the plugin catalogue blocks the release, printing why when it does.
+ * `nextly` ships the catalogue of its own plugins, and the CLI and the admin
+ * trust it to describe them; a catalogue that differs from the plugins'
+ * package.json files (a hand edit, or a declaration changed without a
+ * rebuild) would ship a description of plugins this release does not have.
+ * The check's own report is printed, so CI and the release say the same.
+ */
+function pluginCatalogueBlocks() {
+  const report = [];
+  const exit = checkPluginCatalogue(undefined, {
+    log: () => {},
+    error: line => report.push(line),
+  });
+  if (exit === 0) return false;
+  console.error("\nBlocked: the plugin catalogue does not match its packages");
+  for (const line of report) console.error(`  ${line}`);
+  return true;
+}
 
 async function main() {
   const manifest = getReleaseManifest();
@@ -48,7 +69,8 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  let blocked = false;
+  // The plugin catalogue is checked first; each check below can only add to it.
+  let blocked = pluginCatalogueBlocks();
 
   if (metadataErrors.length > 0) {
     blocked = true;

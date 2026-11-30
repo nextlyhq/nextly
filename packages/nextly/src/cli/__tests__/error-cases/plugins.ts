@@ -34,6 +34,7 @@ import {
   pluginOptionMissing,
   pluginPackageNotInstalled,
   pluginRegistrationUnknown,
+  pluginShortNameUnknown,
 } from "../../errors/areas/plugins";
 
 import type { CliErrorCode } from "../../errors";
@@ -149,6 +150,8 @@ export const PLUGIN_CASES = {
   PLUGIN_INSTALL_TARGET_UNCLEAR: () => installTargetUnclear(undefined),
   // As `nextly plugins add` raises each, with the values it passes.
   PLUGIN_PACKAGE_NOT_INSTALLED: () => pluginPackageNotInstalled(PLUGIN),
+  // A short name the catalogue of Nextly's own plugins does not hold.
+  PLUGIN_SHORT_NAME_UNKNOWN: () => pluginShortNameUnknown("sitemap"),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [
       "nextly.databases: must name at least one database",

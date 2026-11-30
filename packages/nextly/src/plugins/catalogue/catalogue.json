@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "plugins": [
+    {
+      "package": "@nextlyhq/plugin-seo",
+      "shortName": "seo",
+      "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections"
+    },
+    {
+      "package": "@nextlyhq/plugin-form-builder",
+      "shortName": "forms",
+      "description": "Visual form builder plugin for Nextly with Code-First and Schema Builder support"
+    },
+    {
+      "package": "@nextlyhq/plugin-page-builder",
+      "shortName": "page-builder",
+      "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)"
+    },
+    {
+      "package": "@nextlyhq/plugin-mcp",
+      "shortName": "mcp",
+      "description": "Serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes"
+    }
+  ]
+}

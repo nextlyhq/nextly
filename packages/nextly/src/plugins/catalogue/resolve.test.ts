@@ -1,0 +1,146 @@
+/**
+ * A name given for a plugin: a short name resolves only through the
+ * catalogue, with or without a version, an unknown one is refused, and
+ * anything else is a package or a location, passed on as given.
+ */
+import { describe, expect, it } from "vitest";
+
+import { pluginShortNameUnknown } from "../../cli/errors/areas/plugins";
+
+import { pluginLookAlike } from "./look-alike";
+import { readPluginName, resolvePluginName } from "./resolve";
+import { pluginTierOf } from "./tier";
+
+/** The package a name resolves to through the catalogue, with its version. */
+function catalogued(name: string) {
+  const resolved = resolvePluginName(name);
+  return resolved.kind === "catalogue"
+    ? { package: resolved.entry.package, version: resolved.version }
+    : resolved;
+}
+
+describe("resolving a short name", () => {
+  it.each([
+    ["seo", "@nextlyhq/plugin-seo"],
+    ["forms", "@nextlyhq/plugin-form-builder"],
+    ["page-builder", "@nextlyhq/plugin-page-builder"],
+    ["mcp", "@nextlyhq/plugin-mcp"],
+    // Short names are read without regard to case.
+    ["SEO", "@nextlyhq/plugin-seo"],
+  ])("resolves %s to %s through the catalogue", (name, pkg) => {
+    expect(catalogued(name)).toEqual({ package: pkg, version: undefined });
+  });
+
+  it.each([
+    ["seo@1.2.0", "@nextlyhq/plugin-seo", "1.2.0"],
+    ["forms@latest", "@nextlyhq/plugin-form-builder", "latest"],
+    ["page-builder@^0.0.2", "@nextlyhq/plugin-page-builder", "^0.0.2"],
+    ["mcp@>=1.0.0 <2", "@nextlyhq/plugin-mcp", ">=1.0.0 <2"],
+    ["seo@1.2.0-alpha.3", "@nextlyhq/plugin-seo", "1.2.0-alpha.3"],
+  ])(
+    "resolves %s through the catalogue too, keeping the version",
+    (name, pkg, version) => {
+      expect(catalogued(name)).toEqual({ package: pkg, version });
+    }
+  );
+
+  it.each([
+    ["sitemap", "sitemap"],
+    // A version does not turn a short name into a package on npm.
+    ["form@1.0.0", "form"],
+    ["seo-tools@latest", "seo-tools"],
+  ])(
+    "refuses %s, a short name the catalogue does not hold, rather than looking for it on npm",
+    (given, name) => {
+      expect(resolvePluginName(given)).toEqual({
+        kind: "unknown-short-name",
+        name,
+      });
+    }
+  );
+
+  it("refuses an unknown short name with the command that searches for plugins", () => {
+    const error = pluginShortNameUnknown("sitemap");
+    expect(error.code).toBe("PLUGIN_SHORT_NAME_UNKNOWN");
+    expect(error.next).toContain("`nextly plugins search sitemap`");
+  });
+});
+
+describe("reading a name given for a plugin", () => {
+  it.each([
+    ["seo", { kind: "short-name", name: "seo" }],
+    ["Forms", { kind: "short-name", name: "forms" }],
+    ["sitemap@2", { kind: "short-name", name: "sitemap", version: "2" }],
+    // A near name without the community prefix is still a short name, so a
+    // typo never reaches a stranger's package.
+    ["form", { kind: "short-name", name: "form" }],
+    // The community naming convention.
+    [
+      "nextly-plugin-sitemap",
+      { kind: "package", name: "nextly-plugin-sitemap" },
+    ],
+    [
+      "nextly-plugin-seo@1.0.0",
+      { kind: "package", name: "nextly-plugin-seo", version: "1.0.0" },
+    ],
+    // Scoped, Nextly's own included.
+    ["@acme/forms", { kind: "package", name: "@acme/forms" }],
+    [
+      "@nextlyhq/plugin-seo@1.2.0",
+      { kind: "package", name: "@nextlyhq/plugin-seo", version: "1.2.0" },
+    ],
+  ] as const)("reads %s", (given, read) => {
+    expect(readPluginName(given)).toEqual(read);
+  });
+
+  it.each([
+    "./plugins/seo",
+    "../seo",
+    "C:\\plugins\\seo",
+    "file:../seo",
+    "github:acme/nextly-seo",
+    "acme/nextly-seo",
+    "git+https://github.com/acme/nextly-seo.git",
+    "git+ssh://git@github.com/acme/nextly-seo.git",
+    "https://example.com/seo.tgz",
+    // A tarball in the current folder, as npm installs it, with no path before it.
+    "plugin.tgz",
+    "plugin.tar.gz",
+    "Plugin.TAR",
+    // An alias or an address after `@` is not a version: it would install
+    // another package under the name, so it never resolves through the
+    // catalogue.
+    "seo@npm:evil",
+    "seo@npm:@acme/seo@1.0.0",
+    "seo@github:acme/seo",
+    "seo@file:../seo",
+    "@acme/seo@npm:other",
+    // Not a name npm accepts, so not one to look up anywhere.
+    "seo@",
+    "@acme",
+  ])("reads %s as a location, passed on as given", given => {
+    expect(readPluginName(given)).toEqual({
+      kind: "location",
+      location: given,
+    });
+  });
+
+  it("gives a versioned package's name alone, so its tier and look-alike read the name", () => {
+    const official = readPluginName("@nextlyhq/plugin-seo@1.2.0");
+    expect(official.kind === "package" && pluginTierOf(official.name)).toBe(
+      "official"
+    );
+    const lookAlike = readPluginName("nextly-plugin-seo@1.0.0");
+    expect(
+      lookAlike.kind === "package" && pluginLookAlike(lookAlike.name)
+    ).toEqual({ kind: "package", resembles: "@nextlyhq/plugin-seo" });
+  });
+
+  it("passes a package through, name and version", () => {
+    expect(resolvePluginName("nextly-plugin-seo@1.0.0")).toEqual({
+      kind: "package",
+      name: "nextly-plugin-seo",
+      version: "1.0.0",
+    });
+  });
+});

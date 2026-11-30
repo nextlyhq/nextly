@@ -342,6 +342,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` found no installed package by the name it was given.",
   },
+  PLUGIN_SHORT_NAME_UNKNOWN: {
+    cause:
+      "A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm.",
+  },
   PLUGIN_DECLARATION_INVALID: {
     cause:
       "The `nextly.plugin` declaration in a package's package.json cannot be read, or names an export that makes no plugin.",
@@ -983,6 +987,19 @@ export function pluginPackageNotInstalled(pkg: string): CliError {
     what: `No installed package is named "${pkg}".`,
     why: "The package is read from the project's node_modules once it is installed, and it is not there. A folder or a git address is installed under the name in its own package.json.",
     next: `Install it, or give the name it is installed under, then run \`nextly plugins add ${pkg} --skip-install\`.`,
+  });
+}
+
+/**
+ * A short name the catalogue of Nextly's own plugins does not hold. It is
+ * refused rather than looked up on npm, where anyone could have published a
+ * package by that word.
+ */
+export function pluginShortNameUnknown(name: string): CliError {
+  return new CliError("PLUGIN_SHORT_NAME_UNKNOWN", {
+    what: `No Nextly plugin is called "${name}".`,
+    why: "A short name is looked up only in the catalogue of Nextly's own plugins, never on npm, so a package published under that word cannot stand in for one of them. Nothing was changed.",
+    next: `Run \`nextly plugins search ${name}\` to find plugins that match, each with the command that adds it.`,
   });
 }
 

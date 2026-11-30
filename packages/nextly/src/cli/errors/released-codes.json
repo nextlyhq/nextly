@@ -202,6 +202,7 @@
   "PLUGIN_SCHEMA_VERSION_MISSING": "The plugin given to `--plugin` declares no `schemaVersion`, which its migrations are numbered by.",
   "PLUGIN_SCHEMA_VERSION_NOT_ADVANCED": "A plugin's declared `schemaVersion` does not move past the one on its last migration.",
   "PLUGIN_SETUP_FAILED": "A plugin's `setup` function threw while the configuration was loading.",
+  "PLUGIN_SHORT_NAME_UNKNOWN": "A plugin was named by a short name that is not in the catalogue of Nextly's own plugins, and a short name is never looked up on npm.",
   "PLUGIN_TABLES_NOT_MIGRATED": "A plugin's tables were created by a development push, so no applied migration can undo them.",
   "PLUGIN_TABLE_IDENTITY_UNREADABLE": "The database could not report the identity of a table a full uninstall drops, so the uninstall could not check its hook left it in place.",
   "PLUGIN_UNINSTALL_IRREVERSIBLE": "A full uninstall was asked of a plugin with a migration that has no DOWN to undo it.",
