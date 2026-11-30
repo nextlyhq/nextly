@@ -11,7 +11,7 @@
  * 3. In the builder, the Previewing picker draws each post's title and body.
  *
  * Posts has one template, so this file holds the lock that guards it, starts
- * each test with none, and leaves none behind.
+ * each test with none, and leaves none behind, nor the posts it made.
  *
  * @module tests/article-template-start.spec
  */
@@ -90,6 +90,9 @@ const blocksOf = (id: string, words: string) => ({
   nodes: [{ id, type: "core/text", version: 1, props: { text: words } }],
 });
 
+/** The posts this file made, deleted after each test, a failed one included. */
+const made: string[] = [];
+
 /** A published post, written with `editorMode`, holding words in both bodies. */
 async function publishedPost(
   api: APIRequestContext,
@@ -113,7 +116,9 @@ async function publishedPost(
     },
   });
   expect(created.ok(), await created.text()).toBe(true);
-  return ((await created.json()) as { item: { id: string } }).item.id;
+  const id = ((await created.json()) as { item: { id: string } }).item.id;
+  made.push(id);
+  return id;
 }
 
 /** A path's HTML as an anonymous visitor gets it. */
@@ -141,6 +146,12 @@ async function previewPost(page: Page, mark: string, title: string) {
 
 test.afterEach(async ({ page }) => {
   await noPostsTemplate(page.request);
+  for (const id of made.splice(0)) {
+    const removed = await page.request.delete(
+      `${API}/collections/posts/entries/${id}`
+    );
+    expect(removed.ok(), `removing post ${id}: ${removed.status()}`).toBe(true);
+  }
 });
 
 test("an Article template connects Posts' fields, and each post draws its own body", async ({
