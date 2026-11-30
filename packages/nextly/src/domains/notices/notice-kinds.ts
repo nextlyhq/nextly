@@ -173,6 +173,11 @@ interface NoticeKindFields<TData> {
    * How the kind reaches people by default. Omitted, in the app and by email,
    * an hour after the item if it is still unread.
    *
+   * Declared now so every kind has its whole shape; nothing reads it yet.
+   * Each person's notification settings and the email's timing apply it as
+   * they arrive, and until then every kind is recorded in the app and emailed
+   * as its own writer decides. No core kind sets it.
+   *
    * @experimental
    */
   channels?: NoticeChannels;

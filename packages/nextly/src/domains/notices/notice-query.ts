@@ -33,6 +33,7 @@ import {
   isNull,
   notExists,
   or,
+  sql,
   type SQL,
 } from "drizzle-orm";
 
@@ -185,12 +186,45 @@ export class NoticeQuery {
 
   /** How many rows the filter shows: a collapsed group counts once. */
   async count(): Promise<number> {
-    const [row] = await this.drizzle()
+    const [row] = await this.countStatement();
+    // A driver may answer an aggregate as a string; the number is the same.
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * Several of one person's counts in one statement, each a filter's
+   * {@link count}: one read of the database, so they agree with each other
+   * however the person's notices change while it runs. Each is a scalar
+   * subquery, selected once beside one of the person's rows; a person with
+   * no rows at all has every count 0.
+   */
+  static async countsOf<K extends string>(
+    db: NoticeQueryDb,
+    userId: string,
+    queries: Record<K, NoticeQuery>
+  ): Promise<Record<K, number>> {
+    const keys = Object.keys(queries) as K[];
+    const table = noticesTables(db.dialect).nextlyNotices;
+    const fields = Object.fromEntries(
+      keys.map(key => [key, sql`(${queries[key].countStatement()})`])
+    );
+    const [row] = await db
+      .getDrizzle<DrizzleSelect>()
+      .select(fields)
+      .from(table)
+      .where(eq(table.userId, userId))
+      .limit(1);
+    return Object.fromEntries(
+      keys.map(key => [key, Number(row?.[key] ?? 0)])
+    ) as Record<K, number>;
+  }
+
+  /** The statement {@link count} runs, for one to embed it. */
+  private countStatement(): QueryChain {
+    return this.drizzle()
       .select({ n: count() })
       .from(this.table)
       .where(this.shown());
-    // A driver may answer an aggregate as a string; the number is the same.
-    return Number(row?.n ?? 0);
   }
 
   /**

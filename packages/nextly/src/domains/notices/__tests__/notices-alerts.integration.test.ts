@@ -680,6 +680,71 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect(open?.kind).toBe("test.unreachable");
   });
 
+  it("keeps an open alert and a re-reported item through retention, and prunes the rest", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const record = (kind: typeof broken | typeof assigned, subjectId: string) =>
+      notices.record({
+        kind,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { title: subjectId },
+      });
+    const open = await record(broken, "open");
+    const fixed = await record(broken, "fixed");
+    await notices.resolve({ kind: broken, subjectId: "fixed" });
+    const old = await record(assigned, "old");
+    const repeated = await record(assigned, "repeated");
+    // All first written long ago; one re-reported since.
+    const longAgo = new Date("2020-01-01T00:00:00.000Z");
+    for (const id of [open.id, fixed.id, old.id, repeated.id]) {
+      await current!.adapter.updateCount(
+        NOTICES_TABLE,
+        { createdAt: longAgo, updatedAt: longAgo },
+        { and: [{ column: "id", op: "=", value: id! }] }
+      );
+    }
+    await notices.record({
+      kind: assigned,
+      userId: alice,
+      subjectId: "repeated",
+      occurrence: "1",
+      data: { title: "repeated again" },
+    });
+
+    expect(await notices.pruneOlderThan(new Date("2024-01-01"), 100)).toBe(2);
+    const left = await current!.adapter.select<{ id: string }>(NOTICES_TABLE, {
+      columns: ["id"],
+      where: { and: [{ column: "userId", op: "=", value: alice }] },
+    });
+    expect(left.map(row => row.id).sort()).toEqual(
+      [open.id!, repeated.id!].sort()
+    );
+  });
+
+  it("does not run the alert checks for a read of For you alone", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    let checked = false;
+    duringCheck = async () => {
+      checked = true;
+    };
+    await notices.find({ userId: alice, tab: "for-you" });
+    await notices.count({ userId: alice, tab: "for-you" });
+    expect(checked).toBe(false);
+    // A read that can show the alert does ask.
+    await notices.count({ userId: alice, tab: "alerts" });
+    expect(checked).toBe(true);
+  });
+
   it("refuses Done whole when the row named stands for a group with an alert still open", async () => {
     const { notices, people } = await boot(dialect);
     const alice = people.alice!;

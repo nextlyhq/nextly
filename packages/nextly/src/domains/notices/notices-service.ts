@@ -591,7 +591,7 @@ export class NoticesService {
     assertPaging(page, limit);
     const reads = await this.queryFor(query.userId, query);
     if (reads === null) return { rows: [], total: 0, page, limit };
-    await this.settleOpenAlerts(query.userId, reads.kinds);
+    await this.settleIfAlertsShown(query, reads.kinds);
     const [rows, total] = await Promise.all([
       reads.query.page((page - 1) * limit, limit),
       reads.query.count(),
@@ -618,7 +618,7 @@ export class NoticesService {
   async count(query: { userId: string } & NoticeFilter): Promise<number> {
     const reads = await this.queryFor(query.userId, query);
     if (reads === null) return 0;
-    await this.settleOpenAlerts(query.userId, reads.kinds);
+    await this.settleIfAlertsShown(query, reads.kinds);
     return reads.query.count();
   }
 
@@ -640,14 +640,21 @@ export class NoticesService {
     await this.settleOpenAlerts(userId, kinds);
     const db = this.deps.db;
     const of = (filter: NoticeFilter) =>
-      new NoticeQuery(db, userId, kinds, filter).count();
-    const [forYou, unreadAlerts, alerts, critical] = await Promise.all([
-      of({ tab: "for-you", unread: true }),
-      of({ tab: "alerts", open: true, unread: true }),
-      of({ tab: "alerts", open: true }),
-      of({ tab: "alerts", open: true, critical: true }),
-    ]);
-    return { total: forYou + unreadAlerts, forYou, alerts, critical };
+      new NoticeQuery(db, userId, kinds, filter);
+    // One statement, so every number is read from the same moment and the
+    // button, the tabs and the red mark cannot disagree mid-write.
+    const counted = await NoticeQuery.countsOf(db, userId, {
+      forYou: of({ tab: "for-you", unread: true }),
+      unreadAlerts: of({ tab: "alerts", open: true, unread: true }),
+      alerts: of({ tab: "alerts", open: true }),
+      critical: of({ tab: "alerts", open: true, critical: true }),
+    });
+    return {
+      total: counted.forYou + counted.unreadAlerts,
+      forYou: counted.forYou,
+      alerts: counted.alerts,
+      critical: counted.critical,
+    };
   }
 
   /**
@@ -815,6 +822,18 @@ export class NoticesService {
       { and: [{ column: "id", op: "=", value: id }] }
     );
     return changed > 0;
+  }
+
+  /**
+   * {@link settleOpenAlerts}, for a read that can show or count an alert: a
+   * read of For you alone cannot, so it is not held up by the alert checks.
+   */
+  private async settleIfAlertsShown(
+    query: { userId: string } & NoticeFilter,
+    kinds: readonly string[]
+  ): Promise<void> {
+    if (query.tab === "for-you") return;
+    await this.settleOpenAlerts(query.userId, kinds);
   }
 
   /**
@@ -1380,7 +1399,26 @@ export async function deleteNoticesOlderThan(
     // The ids alone: every row also carries its snapshot, which a delete
     // by id never needs to read.
     columns: ["id"],
-    where: { and: [{ column: "createdAt", op: "<", value: before }] },
+    where: {
+      and: [
+        { column: "createdAt", op: "<", value: before },
+        // Old by its latest report too: a changed repeat keeps its first
+        // `createdAt` but is as new as its `updatedAt`.
+        {
+          or: [
+            { column: "updatedAt", op: "IS NULL" },
+            { column: "updatedAt", op: "<", value: before },
+          ],
+        },
+        // An alert still open stays until it is fixed, however old.
+        {
+          or: [
+            { column: "intent", op: "=", value: "activity" },
+            { column: "resolvedAt", op: "IS NOT NULL" },
+          ],
+        },
+      ],
+    },
     orderBy: [{ column: "createdAt", direction: "asc" }],
     limit,
   });
