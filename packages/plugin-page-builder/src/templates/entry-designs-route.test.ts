@@ -38,6 +38,9 @@ const POSTS = {
 /** A published post, as its reader reads it. */
 const LIVE_ENTRY = { id: "p1", slug: "hello", status: "published" };
 
+/** Posts' template, published, so its entries are drawn. */
+const PUBLISHED_TEMPLATE = [{ id: 5, title: "Blog post", status: "published" }];
+
 const ALL_RIGHTS = {
   "read-posts": true,
   "read-templates": true,
@@ -404,12 +407,12 @@ describe("readEntryDesigns", () => {
     expect(none.meta.address).toBeNull();
   });
 
-  it("names the entry's own page by the page builder's address and its slug, read once as the caller", async () => {
+  it("names the entry's own page by the page builder's address and its slug, reading only those fields, once, as the caller", async () => {
     // Core's own address for the collection says elsewhere: the page
     // builder's address is the one its pages are served at.
     const { injected, entryRow, entryAddress, readableEntries } = reads(
       ALL_RIGHTS,
-      {},
+      { base: PUBLISHED_TEMPLATE },
       undefined,
       { address: "/elsewhere/hello" }
     );
@@ -419,14 +422,21 @@ describe("readEntryDesigns", () => {
       injected
     );
     expect(answer.meta.entryPage).toBe("/blog/hello");
+    // Only the slug: Posts has no Draft/Published lifecycle.
     expect(entryRow).toHaveBeenCalledTimes(1);
-    expect(entryRow).toHaveBeenCalledWith("posts", "p1");
+    expect(entryRow).toHaveBeenCalledWith("posts", "p1", ["slug"]);
     expect(entryAddress).not.toHaveBeenCalled();
     expect(readableEntries).not.toHaveBeenCalledWith("posts", ["p1"]);
   });
 
   it("names no page for an entry the caller may not read", async () => {
-    const { injected } = reads(ALL_RIGHTS, {}, undefined, null, null);
+    const { injected } = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      null,
+      null
+    );
     const answer = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       guard(POSTS, new Map([["posts", "/blog"]])).setup,
@@ -437,33 +447,77 @@ describe("readEntryDesigns", () => {
 
   it("names no page for a draft in a collection with drafts, so it never links to a page the site does not serve", async () => {
     const draft = { id: "p1", slug: "hello", status: "draft" };
+    const drafts = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      null,
+      draft
+    );
     const withDrafts = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       guard({ ...POSTS, status: true }, new Map([["posts", "/blog"]])).setup,
-      reads(ALL_RIGHTS, {}, undefined, null, draft).injected
+      drafts.injected
     );
     expect(withDrafts.meta.entryPage).toBeNull();
+    // With drafts, its status is read beside its slug.
+    expect(drafts.entryRow).toHaveBeenCalledWith("posts", "p1", [
+      "slug",
+      "status",
+    ]);
     // The control: the same entry published is served there.
     const published = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       guard({ ...POSTS, status: true }, new Map([["posts", "/blog"]])).setup,
-      reads(ALL_RIGHTS, {}, undefined, null, LIVE_ENTRY).injected
+      reads(
+        ALL_RIGHTS,
+        { base: PUBLISHED_TEMPLATE },
+        undefined,
+        null,
+        LIVE_ENTRY
+      ).injected
     );
     expect(published.meta.entryPage).toBe("/blog/hello");
     // Without drafts every entry is live, whatever a field named status holds.
     const noDrafts = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       guard(POSTS, new Map([["posts", "/blog"]])).setup,
-      reads(ALL_RIGHTS, {}, undefined, null, draft).injected
+      reads(ALL_RIGHTS, { base: PUBLISHED_TEMPLATE }, undefined, null, draft)
+        .injected
     );
     expect(noDrafts.meta.entryPage).toBe("/blog/hello");
+  });
+
+  it("names no page while nothing draws the entry: its template a draft and no own design published", async () => {
+    const draftTemplate = [{ id: 5, title: "Blog post", status: "draft" }];
+    const unserved = reads(ALL_RIGHTS, { base: draftTemplate });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      unserved.injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+    expect(unserved.entryRow).not.toHaveBeenCalled();
+    // The entry's own design, published, draws it there.
+    const own = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, {
+        base: draftTemplate,
+        designs: [{ ...design("d1", "p1"), status: "published" }],
+      }).injected
+    );
+    expect(own.meta.entryPage).toBe("/blog/hello");
   });
 
   it("names no page for an entry with no slug to be served at", async () => {
     const answer = await readEntryDesigns(
       { collection: "posts", entry: "p1" },
       guard(POSTS, new Map([["posts", "/blog"]])).setup,
-      reads(ALL_RIGHTS, {}, undefined, null, { id: "p1", slug: "" }).injected
+      reads(ALL_RIGHTS, { base: PUBLISHED_TEMPLATE }, undefined, null, {
+        id: "p1",
+        slug: "",
+      }).injected
     );
     expect(answer.meta.entryPage).toBeNull();
   });

@@ -61,7 +61,12 @@ import {
 import { z } from "nextly/zod";
 
 import { pathOf } from "../address-claims/claim-key";
-import { entryAddresses, NO_ADDRESS } from "../address-claims/entry-claims";
+import {
+  ENTRY_SLUG_FIELD,
+  entryAddresses,
+  NO_ADDRESS,
+  servedAt,
+} from "../address-claims/entry-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import {
   entryDesignKey,
@@ -246,12 +251,13 @@ export interface EntryDesignsReads {
    */
   entryAddress(collection: string, entry: string): Promise<string | null>;
   /**
-   * `entry` as the caller reads it, its working copy included, or null where
-   * they may not read it or it does not exist.
+   * `entry` as the caller reads it, its working copy included, with only the
+   * `fields` named, or null where they may not read it or it does not exist.
    */
   entryRow(
     collection: string,
-    entry: string
+    entry: string,
+    fields: readonly string[]
   ): Promise<Record<string, unknown> | null>;
 }
 
@@ -558,14 +564,35 @@ export async function readEntryDesigns(
               : await reads.entryAddress(collection, ask.entry),
         };
 
-  // The asked entry's own page, where the page builder serves the entries.
+  // The asked entry's own page, where the page builder serves it now: by
+  // the runtime's own rule, at the collection's address while its template
+  // or the entry's own design is published.
+  const entry = ask.entry;
+  const served =
+    address === null || entry === undefined
+      ? null
+      : await servedAt({
+          address: addressSegments(address),
+          templatePublished: template?.status === "published",
+          ownDesignPublished: () =>
+            items.some(
+              item => item.entryId === entry && item.status === "published"
+            ),
+        });
+  const lifecycle = record?.status === true;
   const entryPage =
-    address === null || ask.entry === undefined
+    served === null || entry === undefined
       ? null
       : entryPageOf(
-          await reads.entryRow(collection, ask.entry),
-          address,
-          record?.status === true
+          // Only what the page is made of: its slug, and its status where
+          // the collection has drafts, so a large document is not read.
+          await reads.entryRow(
+            collection,
+            entry,
+            lifecycle ? [ENTRY_SLUG_FIELD, "status"] : [ENTRY_SLUG_FIELD]
+          ),
+          served,
+          lifecycle
         );
 
   return {
@@ -601,28 +628,23 @@ export async function readEntryDesigns(
 }
 
 /**
- * The entry's own page where the page builder serves its collection at
- * `address`: by the page builder's own rule for what an entry holds
- * (`entryAddresses`, the collection's address and the entry's slug), so
- * only while it is published, in a collection with a Draft/Published
+ * The entry's own page where the page builder serves it at `address` (its
+ * collection's address, as segments): by the page builder's own rule for
+ * what an entry holds (`entryAddresses`, the address and the entry's slug),
+ * so only while it is published, in a collection with a Draft/Published
  * `lifecycle` or without one. `row` is the entry as the caller reads it,
  * null where they may not, so a page is never named for a document its
  * reader cannot open, nor one the site does not serve yet.
  */
 function entryPageOf(
   row: Record<string, unknown> | null,
-  address: string,
+  address: readonly string[],
   lifecycle: boolean
 ): string | null {
   if (row === null) return null;
   // One language's address is enough to name the path, which every
   // language shares; the language itself goes unused here.
-  const held = entryAddresses(
-    row,
-    addressSegments(address),
-    ["page"],
-    lifecycle
-  );
+  const held = entryAddresses(row, address, ["page"], lifecycle);
   if (held === NO_ADDRESS || held[0] === undefined) return null;
   return pathOf(held[0]);
 }
@@ -659,12 +681,20 @@ function directEntryDesignsReads(
   // included, and anything they may not read is no row.
   const readEntryRow = async (
     collection: string,
-    entry: string
+    entry: string,
+    fields?: readonly string[]
   ): Promise<Record<string, unknown> | null> => {
     const row = await readOrNull(async () =>
       (await getCachedNextly()).findByID({
         collection,
         id: entry,
+        ...(fields === undefined
+          ? {}
+          : {
+              select: Object.fromEntries(
+                ["id", ...fields].map(field => [field, true])
+              ),
+            }),
         ...(await readingAsUser(ctx)),
         status: "all",
         depth: 0,
