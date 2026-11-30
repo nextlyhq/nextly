@@ -52,6 +52,7 @@ export {
   planChildHeight,
   planChildPlace,
   planChildSize,
+  planChildSizeReset,
   planChildWidth,
   planChildWidthReset,
   readChildHeight,

@@ -35,6 +35,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: vi.fn(),
   useDocumentIdentity: vi.fn(),
   useDocumentLocale: vi.fn(() => null),
+  useDocumentStatus: vi.fn(() => null),
   usePluginClientConfig: () => clientConfig,
   // The right panel's other rows, which these tests do not draw.
   useDocumentField: () => null,
@@ -48,7 +49,9 @@ const ownHeaderWrites = vi.hoisted(() => ({
     header: { id: "own-h", title: `${title} header` },
   })),
   undoOwnHeader: vi.fn(
-    async (): Promise<"gone" | "kept" | "in-use" | "unfinished"> => "gone"
+    async (): Promise<
+      "gone" | "kept" | "in-use" | "unchecked" | "unfinished"
+    > => "gone"
   ),
 }));
 vi.mock("./layout-writes-client", () => ownHeaderWrites);
@@ -88,6 +91,7 @@ vi.mock("./header-footer-pictures", () => ({
 import {
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 
@@ -107,6 +111,7 @@ import {
   usePageLayoutSettings,
   useUnsavedPageChoice,
 } from "./page-layout";
+import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/document-settings-panel";
 import { withBuilderSets } from "./editor/editor-inspector";
 import { ManageSetsContext } from "./editor/manage-sets";
@@ -1351,6 +1356,65 @@ describe("the menu on a site with one header & footer", () => {
     expect(values()).toMatchObject({ layout: null });
   });
 
+  it("keeps a choice the author makes while the different header is still being made, and takes the made one back", async () => {
+    answering(oneSet(true));
+    let finish: (made: {
+      id: string;
+      title: string;
+      header: { id: string; title: string };
+    }) => void = () => {};
+    ownHeaderWrites.makeOwnHeader.mockImplementationOnce(
+      (title: string) =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({
+              id: "own",
+              title,
+              header: { id: "own-h", title: `${title} header` },
+            });
+        })
+    );
+    toasts.success.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    // Still being made: the author chooses None meanwhile.
+    await choose("None");
+    await act(async () => {
+      finish({
+        id: "own",
+        title: "Pricing",
+        header: { id: "own-h", title: "Pricing header" },
+      });
+    });
+    expect(values()).toMatchObject({ layout: null, noHeaderFooter: true });
+    expect(toasts.success).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "own" })
+      )
+    );
+  });
+
+  it("says the copied header stays because its uses could not be checked, not that another page uses it", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unchecked");
+    toasts.message.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.message).toHaveBeenCalledWith(
+        "The Pricing header stays in Components because its other uses couldn't be checked."
+      )
+    );
+  });
+
   it("says the copied header's delete stopped part-way, to finish from Components", async () => {
     answering(oneSet(true));
     ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unfinished");
@@ -1539,6 +1603,62 @@ describe("the open page's unsaved choice, shared with the Pages panel", () => {
     // The page is left: nothing unsaved is said any more.
     cleanup();
     expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
+  });
+
+  it("asks the components' facts again once the page's choice is saved", async () => {
+    answering(choices);
+    const choicesRead = read.getMockImplementation();
+    read.mockImplementation(args =>
+      (args as { path: string }).path.startsWith("/component-facts")
+        ? ({
+            data: undefined,
+            error: null,
+            pending: true,
+            refetch: () => {},
+          } as unknown as ReturnType<typeof usePluginRoute>)
+        : (choicesRead?.(args) as ReturnType<typeof usePluginRoute>)
+    );
+    let saveAs: (layout: string) => void = () => {};
+    function Saved() {
+      const form = useForm({
+        defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
+      });
+      saveAs = layout =>
+        form.reset({ layout, noHeaderFooter: false }, { keepValues: false });
+      return (
+        <FormProvider {...form}>
+          <Probe control={form.control} />
+        </FormProvider>
+      );
+    }
+    function Probe({ control }: { control: Control<FieldValues> }) {
+      usePageChoiceFollowed(control, true);
+      useComponentFacts("h");
+      return null;
+    }
+    render(<Saved />);
+    const factsPaths = () =>
+      read.mock.calls
+        .map(([args]) => (args as { path: string }).path)
+        .filter(path => path.startsWith("/component-facts"));
+    const before = factsPaths().at(-1);
+    // The page's Save: the form's saved values now name the set.
+    await act(async () => saveAs("landing"));
+    expect(factsPaths().at(-1)).not.toBe(before);
+  });
+
+  it("says where its saved choice is a working draft, not the live page", async () => {
+    answering(choices);
+    vi.mocked(useDocumentStatus).mockReturnValue({
+      status: "published",
+      hasWorkingDraft: true,
+    } as never);
+    render(<OpenPage menu />);
+    await choose("Header & footer: Landing");
+    expect(
+      renderHook(() => useUnsavedPageChoice()).result.current?.savedIsLive
+    ).toBe(false);
+    vi.mocked(useDocumentStatus).mockReturnValue(null);
   });
 
   it("takes a choice of a deleted header & footer back to the site's own while no menu is drawn", async () => {
