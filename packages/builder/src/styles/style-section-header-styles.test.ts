@@ -738,7 +738,7 @@ describe("a row's actions", () => {
     // Opacity, not visibility or display: the button keeps its place, its
     // keyboard stop and its spoken name.
     const atRest = ruleBody(
-      ':is(.nx-binding-row, .nx-list-sort, .nx-vars__line, .nx-vars__group-head):not( :hover, :focus-within ) :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not( [data-open], [data-state="open"] )'
+      ':is( .nx-binding-row, .nx-list-sort, .nx-vars__line, .nx-vars__group-head, .nx-menu-links__head ):not(:hover, :focus-within) :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not( [data-open], [data-state="open"] )'
     );
     expect(atRest).toContain("opacity: 0");
     expect(atRest).not.toMatch(/visibility|display/);

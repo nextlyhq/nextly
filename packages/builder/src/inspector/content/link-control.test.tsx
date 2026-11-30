@@ -254,11 +254,11 @@ async function typeInto(text: string): Promise<void> {
 describe("the link group", () => {
   it("draws one link row, and the new-tab and rel rows only once a link is set", () => {
     mount("acme/heading", {}, { findLinkTargets: targetsService() });
-    expect(trigger().textContent).toBe("Search or paste a URL");
+    expect(trigger().textContent).toBe("Search or paste a link");
     // The words it draws are in its name, in order, so a speech-input user
     // saying them reaches it.
     expect(trigger().getAttribute("aria-label")).toBe(
-      "Link: search or paste a URL"
+      "Link: search or paste a link"
     );
     expect(labelNotInName(trigger())).toBeNull();
     expect(screen.queryByText("Open in a new tab")).toBeNull();
@@ -734,7 +734,7 @@ describe("what the group reads of the block", () => {
 
   it("reads a stored address the page would never follow as no link", () => {
     mount("acme/heading", { href: "javascript:alert(1)" }, undefined);
-    expect(trigger().textContent).toBe("Search or paste a URL");
+    expect(trigger().textContent).toBe("Search or paste a link");
     expect(
       screen.queryByRole("switch", { name: "Open in a new tab" })
     ).toBeNull();

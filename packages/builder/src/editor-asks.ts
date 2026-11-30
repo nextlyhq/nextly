@@ -17,6 +17,12 @@ import type { SettingTab } from "./inspector/settings-index";
 export interface AskedSetting {
   readonly tab: SettingTab;
   readonly id: string;
+  /**
+   * One item of a list the setting holds, by the id its control names it
+   * with (a Menu's link): the control opens that item and the cursor goes
+   * into it. Absent, the setting's own field is reached, as ever.
+   */
+  readonly item?: string;
 }
 
 /** One ask to be taken to a block's setting. */
@@ -26,6 +32,8 @@ export interface SettingAsked {
   readonly tab: SettingTab;
   /** The setting's id, as the settings index names it. */
   readonly setting: string;
+  /** The item of the setting's list asked for, where one is. */
+  readonly item?: string;
   readonly seq: number;
 }
 
@@ -67,6 +75,7 @@ export function useEditorAsks(
         id,
         tab: setting.tab,
         setting: setting.id,
+        ...(setting.item === undefined ? {} : { item: setting.item }),
         seq: (current?.seq ?? 0) + 1,
       }));
     },
