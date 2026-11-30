@@ -90,7 +90,10 @@ async function createPage(
                     },
                   },
                   slots: {
-                    children: [button(FIRST, "First"), button(SECOND, "Second")],
+                    children: [
+                      button(FIRST, "First"),
+                      button(SECOND, "Second"),
+                    ],
                   },
                 },
               ],
@@ -158,7 +161,9 @@ test.describe("an Accordion question set to Row", () => {
     const id = await createPage(page.request, false, "text");
     await openEditor(page, id);
     const stacked = [await boxOf(page, FIRST), await boxOf(page, SECOND)];
-    expect(stacked[1]!.y).toBeGreaterThan(stacked[0]!.y + stacked[0]!.height - 1);
+    expect(stacked[1]!.y).toBeGreaterThan(
+      stacked[0]!.y + stacked[0]!.height - 1
+    );
     await selectQuestion(page);
     await openStyle(page, "layout");
     const arrange = page
@@ -176,7 +181,9 @@ test.describe("an Accordion question set to Row", () => {
           await boxOf(page, FIRST),
           await boxOf(page, SECOND),
         ];
-        return Math.abs(first.y - second.y) < 1 && second.x > first.x + first.width;
+        return (
+          Math.abs(first.y - second.y) < 1 && second.x > first.x + first.width
+        );
       })
       .toBe(true);
     // The title keeps its own line above the row.
@@ -185,7 +192,9 @@ test.describe("an Accordion question set to Row", () => {
       .locator(":scope > summary")
       .boundingBox();
     if (title === null) throw new Error("[e2e] no title");
-    expect((await boxOf(page, FIRST)).y).toBeGreaterThan(title.y + title.height - 1);
+    expect((await boxOf(page, FIRST)).y).toBeGreaterThan(
+      title.y + title.height - 1
+    );
   });
 
   test("offers a block in the row the Row's Width, and Fill takes the rest of it", async ({
@@ -208,7 +217,10 @@ test.describe("an Accordion question set to Row", () => {
     await expect
       .poll(async () => (await boxOf(page, FIRST)).width)
       .toBeGreaterThan(before.width + 40);
-    const [first, second] = [await boxOf(page, FIRST), await boxOf(page, SECOND)];
+    const [first, second] = [
+      await boxOf(page, FIRST),
+      await boxOf(page, SECOND),
+    ];
     // Still one row: the second Button beside the first.
     expect(Math.abs(first.y - second.y)).toBeLessThan(1);
     expect(second.x).toBeGreaterThan(first.x + first.width - 1);
@@ -231,7 +243,10 @@ test.describe("an Accordion question set to Row", () => {
     await expect(line).toBeVisible();
     const drawn = await line.boundingBox();
     if (drawn === null) throw new Error("[e2e] no line");
-    const [first, second] = [await boxOf(page, FIRST), await boxOf(page, SECOND)];
+    const [first, second] = [
+      await boxOf(page, FIRST),
+      await boxOf(page, SECOND),
+    ];
     // Down the row, not across it, between the two Buttons.
     expect(drawn.height).toBeGreaterThan(drawn.width);
     const middle = drawn.x + drawn.width / 2;

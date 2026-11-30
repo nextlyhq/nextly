@@ -374,7 +374,7 @@ describe("Style while filtered", () => {
     if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
     const width = () =>
       shownPanel().querySelector<HTMLInputElement>(
-        '[data-property="width"] input'
+        '[data-property="maxWidth"] input'
       )!;
     fireEvent.change(width(), { target: { value: "wide" } });
     fireEvent.blur(width());

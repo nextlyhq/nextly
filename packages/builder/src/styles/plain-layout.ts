@@ -53,6 +53,7 @@ export {
   planChildPlace,
   planChildSize,
   planChildWidth,
+  planChildWidthReset,
   readChildHeight,
   readChildPlace,
   readChildSize,
@@ -282,6 +283,23 @@ function physicalPoint(
 export function spreadAxis(stacked: boolean, flow: PlainFlow = LTR): "x" | "y" {
   const alongLines = !stacked;
   return alongLines === vertical(flow) ? "y" : "x";
+}
+
+/**
+ * Where a Row's blocks pack on screen with no Align and no Spread: at its
+ * main axis's own start, which runs along the lines, or across them for a
+ * stacked Row, and which Reverse order moves to the far end. Read through
+ * the same mapping from the flow to the screen as Align's points.
+ */
+export function mainStartPoint(
+  stacked: boolean,
+  reverse: boolean,
+  flow: PlainFlow = LTR
+): AlignPoint {
+  const start = reverse ? 2 : 0;
+  return stacked
+    ? physicalPoint(0, start, flow)
+    : physicalPoint(start, 0, flow);
 }
 
 /**

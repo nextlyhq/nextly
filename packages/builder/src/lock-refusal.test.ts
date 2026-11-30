@@ -184,9 +184,20 @@ describe("a block locked in Layers, worded once for every surface", () => {
           verb: "delete",
         })
       )
-    ).toBe(
-      "Save first: Hero is still locked on the saved page. Save, then delete it."
-    );
+    ).toBe("Save first to delete this block. Hero is unlocked but not saved.");
+  });
+
+  it("says in one short sentence to save first, for a block unlocked but not saved", () => {
+    expect(
+      refusalAnnouncement(
+        lockRefusalWording({
+          code: "layers-locked-when-saved",
+          label: "Hero",
+          relation: "self",
+          verb: "delete",
+        })
+      )
+    ).toBe("Save first to delete this unlocked block.");
   });
 });
 

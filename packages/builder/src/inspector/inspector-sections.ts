@@ -165,7 +165,9 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // An image's fit and focal point first: how it fills its box is what an
     // author changes first on one. Both have an effect only on a replaced
     // element, so a box never shows them. A child's share of a Row or a Grid
-    // is in "Inside its parent".
+    // is in "Inside its parent", and so is its Width wherever that section
+    // draws one (`withoutDrawn` leaves Size's out): placed here for a style
+    // edited on its own, which has no parent to draw it under.
     properties: [
       ["objectFit", "common"],
       ["objectPosition", "common"],
