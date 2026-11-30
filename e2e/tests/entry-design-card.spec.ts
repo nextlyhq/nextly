@@ -12,6 +12,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { mainMenuRow } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -130,26 +131,23 @@ test("a post's Design card names its template, and its Preview opens beside the 
       card.getByRole("button", { name: "Give this post its own design" })
     ).toBeVisible();
 
-    // The bar's own pane toggle, which the card's Preview must match.
-    await expect(
-      page.getByTestId("document-bar").locator('[data-preview-lead="pane"]')
-    ).toHaveAttribute("aria-pressed", "false");
+    // The bar's own way to the pane, a row of its main button's menu, which
+    // the card's Preview must match: offered, and not yet open.
+    await expect(await mainMenuRow(page, "Show preview pane")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.locator('[data-preview-split="open"]')).toHaveCount(0);
 
     await card.getByRole("button", { name: "Preview", exact: true }).click();
 
     await expect(page.locator('[data-preview-split="open"]')).toBeVisible();
     await expect(panel).toHaveCount(0);
-    // The bar's state is the pane's: its Preview, folded into the document's
-    // menu at the editor's width beside the pane, now offers to hide it.
+    // The bar's state is the pane's: its Preview, a row of the main button's
+    // menu, now offers to hide it.
     await expect(page.locator("[data-document-editor-frame]")).toHaveAttribute(
       "data-panel-mode",
       "sheet"
     );
-    await page.getByRole("button", { name: "More actions" }).click();
-    await expect(
-      page.getByRole("menuitem", { name: "Hide preview pane" })
-    ).toBeVisible();
+    await expect(await mainMenuRow(page, "Hide preview pane")).toBeVisible();
     await page.keyboard.press("Escape");
   } finally {
     await restore();
