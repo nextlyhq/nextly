@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+
+/**
+ * Keys typed into a rich-text field while its editor is still loading.
+ *
+ * The field is not editable until the shared editor attaches, so the keys it
+ * is given before then are kept by the field itself and handed to the editor
+ * with the stored passage once it attaches: every key, in order, where the
+ * attached editor puts the caret (the end, as no click offset is passed).
+ *
+ * - Twenty keys typed at once before the editor arrives are all stored, in
+ *   order, for a one-paragraph value and a whole passage alike.
+ * - Backspace takes back a typed key; Enter starts a new line; keys with a
+ *   modifier and keys of an input method composing are not taken.
+ * - Keys pressed anywhere but the field reach the builder's shortcuts as
+ *   before, and the field's own keys do not.
+ * - Leaving, or the field going, before the editor arrives writes the typed
+ *   keys without it; an editor that will not take the passage drops them
+ *   and says why.
+ */
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as React from "react";
+
+import {
+  isRichTextValue,
+  oneParagraphLines,
+  toOneParagraph,
+  type RichTextValue,
+} from "@nextlyhq/blocks-engine";
+
+import type { ContentServices } from "./content-services";
+import { RichTextField } from "./rich-text-control";
+
+afterEach(() => {
+  cleanup();
+});
+
+const TWENTY = "abcdefghijklmnopqrst";
+
+/**
+ * A loader whose editor arrives only when the test says so. Its session reads
+ * back the passage it was attached with, as an editor nobody has typed in
+ * since does.
+ */
+function slowEditor(attachAs: "attached" | "held" = "attached"): {
+  load: NonNullable<ContentServices["loadRichTextEditor"]>;
+  arrive: () => void;
+  attach: ReturnType<typeof vi.fn>;
+  focus: ReturnType<typeof vi.fn>;
+} {
+  let arrive: () => void = () => {};
+  const arrived = new Promise<void>(resolve => {
+    arrive = resolve;
+  });
+  const focus = vi.fn();
+  const attach = vi.fn((_element: HTMLElement, value: unknown) =>
+    attachAs === "held"
+      ? { status: "refused", reason: "held" }
+      : {
+          status: "attached",
+          session: {
+            focus,
+            read: () => value,
+            detach: vi.fn(),
+            hold: vi.fn(),
+          },
+        }
+  );
+  const load = vi.fn(async () => {
+    await arrived;
+    return { attach };
+  }) as unknown as NonNullable<ContentServices["loadRichTextEditor"]>;
+  return { load, arrive, attach, focus };
+}
+
+function mount(
+  props: {
+    value?: unknown;
+    oneParagraph?: boolean;
+    onCommit?: (value: unknown) => undefined;
+  },
+  load: NonNullable<ContentServices["loadRichTextEditor"]>
+) {
+  const onCommit = vi.fn(props.onCommit ?? (() => undefined));
+  const view = render(
+    <>
+      <p id="words-label">Words</p>
+      <RichTextField
+        id="words"
+        labelledBy="words-label"
+        value={props.value}
+        disabled={false}
+        onCommit={onCommit}
+        services={{ loadRichTextEditor: load }}
+        oneParagraph={props.oneParagraph ?? true}
+      />
+      <button type="button">Elsewhere</button>
+    </>
+  );
+  const field = screen.getByRole("textbox", { name: "Words" });
+  return { field, onCommit, view };
+}
+
+/** Every key of `text`, pressed on `target` at once, as a fast typist does. */
+function typeAtOnce(target: HTMLElement, text: string): void {
+  for (const key of text) fireEvent.keyDown(target, { key });
+}
+
+/** The one-paragraph value's words, each line break a new line. */
+function linesOf(value: unknown): string {
+  return oneParagraphLines(value);
+}
+
+/** The value of the editor's first (and only) attachment. */
+function attachedValue(attach: ReturnType<typeof vi.fn>): unknown {
+  expect(attach).toHaveBeenCalledTimes(1);
+  return attach.mock.calls[0]?.[1];
+}
+
+describe("keys typed into a rich-text field while its editor loads", () => {
+  it("keeps twenty keys typed at once before the editor attaches, in order, and stores them", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field, onCommit } = mount({ value: undefined }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, TWENTY);
+    // Still loading: not editable yet, and saying so.
+    expect(field.getAttribute("contenteditable")).not.toBe("true");
+    expect(field.getAttribute("aria-busy")).toBe("true");
+    // The keys are shown as they land, so the author sees them taken.
+    expect(field.textContent).toBe(TWENTY);
+
+    await act(async () => {
+      arrive();
+    });
+
+    expect(linesOf(attachedValue(attach))).toBe(TWENTY);
+    // A one-paragraph value is written as it is typed: these keys too.
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(linesOf(onCommit.mock.calls[0]?.[0])).toBe(TWENTY);
+  });
+
+  it("adds the keys after the stored words, where the attached editor puts the caret", async () => {
+    const { load, arrive, attach, focus } = slowEditor();
+    const { field } = mount({ value: "Harbour " }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, "tours");
+    await act(async () => {
+      arrive();
+    });
+    expect(linesOf(attachedValue(attach))).toBe("Harbour tours");
+    // No click offset is handed to the editor: its caret goes to the end,
+    // which is where the kept keys were put.
+    expect(focus).toHaveBeenCalledWith();
+  });
+
+  it("keeps the stored words' marks, adding the keys after them", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const bold: RichTextValue = {
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [{ type: "text", text: "Bold", format: 1 }],
+          },
+        ],
+      },
+    };
+    const { field } = mount({ value: bold }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, " words");
+    await act(async () => {
+      arrive();
+    });
+    const value = attachedValue(attach);
+    expect(isRichTextValue(value)).toBe(true);
+    const runs = (value as RichTextValue).root.children[0]?.children ?? [];
+    expect(runs[0]).toMatchObject({ type: "text", text: "Bold", format: 1 });
+    expect(linesOf(value)).toBe("Bold words");
+  });
+
+  it("takes a typed key back on Backspace, and starts a new line on Enter", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field } = mount({ value: undefined }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, "abx");
+    fireEvent.keyDown(field, { key: "Backspace" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    typeAtOnce(field, "cd");
+    await act(async () => {
+      arrive();
+    });
+    expect(linesOf(attachedValue(attach))).toBe("ab\ncd");
+  });
+
+  it("starts a new paragraph on Enter in a whole passage, and writes it when left", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field, onCommit } = mount(
+      { value: toOneParagraph("First").value, oneParagraph: false },
+      load
+    );
+    fireEvent.focus(field);
+    typeAtOnce(field, " line");
+    fireEvent.keyDown(field, { key: "Enter" });
+    typeAtOnce(field, "Second");
+    await act(async () => {
+      arrive();
+    });
+    const value = attachedValue(attach) as RichTextValue;
+    expect(
+      value.root.children.map(block =>
+        linesOf({ root: { ...value.root, children: [block] } })
+      )
+    ).toEqual(["First line", "Second"]);
+    // A whole passage is written when it is left, as typing in it is.
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no key pressed with a modifier, nor one an input method is composing", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field } = mount({ value: undefined }, load);
+    fireEvent.focus(field);
+    fireEvent.keyDown(field, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(field, { key: "z", metaKey: true });
+    fireEvent.keyDown(field, { key: "Process" });
+    fireEvent.keyDown(field, { key: "a", isComposing: true });
+    fireEvent.keyDown(field, { key: "Tab" });
+    typeAtOnce(field, "ok");
+    await act(async () => {
+      arrive();
+    });
+    expect(linesOf(attachedValue(attach))).toBe("ok");
+  });
+
+  it("leaves keys pressed elsewhere to the builder's shortcuts, and keeps its own from them", async () => {
+    const { load, arrive } = slowEditor();
+    const { field } = mount({ value: undefined }, load);
+    const shortcuts = vi.fn();
+    document.addEventListener("keydown", shortcuts);
+    try {
+      fireEvent.focus(field);
+      // Elsewhere: the shortcut sees it, and the field keeps nothing.
+      fireEvent.keyDown(screen.getByRole("button", { name: "Elsewhere" }), {
+        key: "d",
+      });
+      expect(shortcuts).toHaveBeenCalledTimes(1);
+      expect(field.textContent).toBe("");
+      // In the field: taken, and never seen as a shortcut.
+      fireEvent.keyDown(field, { key: "d" });
+      expect(shortcuts).toHaveBeenCalledTimes(1);
+      expect(field.textContent).toBe("d");
+      await act(async () => {
+        arrive();
+      });
+      // Attached, the editor owns the keys: the field takes none of them.
+      expect(fireEvent.keyDown(field, { key: "e" })).toBe(true);
+      expect(shortcuts).toHaveBeenCalledTimes(2);
+    } finally {
+      document.removeEventListener("keydown", shortcuts);
+    }
+  });
+
+  it("writes the typed keys when the author leaves before the editor arrives", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field, onCommit } = mount({ value: "Stored " }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, "words");
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(linesOf(onCommit.mock.calls[0]?.[0])).toBe("Stored words");
+    await act(async () => {
+      arrive();
+    });
+    // Nobody is in the field: the editor is not attached to it.
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it("writes the typed keys when the field goes before the editor arrives", () => {
+    const { load } = slowEditor();
+    const { field, onCommit, view } = mount({ value: undefined }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, "kept");
+    view.unmount();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(linesOf(onCommit.mock.calls[0]?.[0])).toBe("kept");
+  });
+
+  it("drops the typed keys, saying why, when the editor is held on the canvas", async () => {
+    const { load, arrive } = slowEditor("held");
+    const { field, onCommit } = mount({ value: "Stored" }, load);
+    fireEvent.focus(field);
+    typeAtOnce(field, "lost");
+    await act(async () => {
+      arrive();
+    });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(field.textContent).toBe("Stored");
+    expect(screen.getByRole("status").textContent ?? "").toMatch(
+      /being edited on the canvas/
+    );
+  });
+});

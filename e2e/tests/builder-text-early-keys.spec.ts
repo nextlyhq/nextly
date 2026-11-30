@@ -4,8 +4,8 @@
  *
  * The box is not editable until the admin's one rich-text editor attaches to
  * it, which the box asks for when it is focused; the editor is loaded as soon
- * as the box is drawn. Keys typed before it attaches would land on an element
- * that takes none. Each trial opens the builder afresh, then HOLDS the
+ * as the box is drawn. Keys typed before it attaches are kept by the box and
+ * handed to the editor once it does. Each trial opens the builder afresh, then HOLDS the
  * editor's code: every script the page asks for after the Text block is
  * selected and that carries the editor (Lexical) is kept back until the keys
  * are typed. So the twenty characters, typed with no delay between keys, are
@@ -124,6 +124,8 @@ async function trial(page: Page, id: string): Promise<string> {
         timeout: 30_000,
       })
       .toBeGreaterThan(0);
+    // Still loading, and saying so: the keys below are typed before it attaches.
+    await expect(box).toHaveAttribute("aria-busy", "true");
     // No wait between the click and the keys, nor between keys.
     await box.click();
     await page.keyboard.type(TYPED, { delay: 0 });
