@@ -43,7 +43,6 @@ import {
   sizedFirstBackground,
 } from "../image-sources";
 
-import { authorLooking } from "./empty-words";
 import {
   addressLinkFor,
   canLink,
@@ -51,9 +50,11 @@ import {
   linkFor,
   linksToEntry,
   readClaimOf,
+  text,
   type LinkAttributes,
 } from "./props";
 import {
+  headingFillOf,
   LINKED_ATTRIBUTE,
   STRETCHED_LINK_ATTRIBUTE,
   STRETCHED_LINK_CSS,
@@ -440,53 +441,70 @@ function firstBackground({
 }
 
 /**
- * Render a linkable preset: its tag, holding one link stretched over it while
- * it is linked. Where it links is read as every linking block reads it: an
+ * Render a linkable preset: its tag, holding one link laid over it while it
+ * is linked. Where it links is read as every linking block reads it: an
  * entry beats a typed address, and a new tab adds its `rel` safety tokens.
  * Only a link to an entry waits, for the entry's address; a typed one renders
  * at once, as it always did, so a page linking by address streams as it did
  * before.
  *
- * The editor's canvas draws it unlinked: a stretched area there would take
- * every click meant to select a block inside it.
+ * The editor's canvas (an editor render, which marks the props it draws)
+ * draws it with no link: a link over it there would take every click meant
+ * to select a block inside it. The link is still read there, so the editor's
+ * read count counts what the published page reads.
  */
 export function renderLinkableContainer(
   args: BlockRenderArgs<ContainerProps>
 ): ReactElement | Promise<ReactElement> {
-  if (authorLooking(args.ctx)) return renderContainer(args);
   const link = linkPropsOf(args.props);
   if (!linksToEntry(link)) return drawLinked(args, addressLinkFor(link));
-  const claim = readClaimOf(args.node);
-  // The entry's title is read only where it names the link: one read, with
-  // its address, where the host reads both together.
-  const { ctx } = args;
-  if (
-    ctx.resolveEntryLinks !== undefined &&
-    writtenLinkName(args.node, args.props.linkLabel) === undefined
-  ) {
-    let title: string | undefined;
-    return linkFor(link, async (collection, id) => {
-      const [found] =
-        (await ctx.resolveEntryLinks?.([{ collection, id }], claim)) ?? [];
-      title = found?.title;
-      return found?.path ?? null;
-    }).then(resolved => drawLinked(args, resolved, title));
+  const { ctx, node } = args;
+  const claim = readClaimOf(node);
+  const address = linkFor(link, (collection, id) =>
+    ctx.resolveEntryPath(collection, id, claim)
+  );
+  return Promise.all([address, entryTitle(args, claim)]).then(
+    ([resolved, title]) => drawLinked(args, resolved, title)
+  );
+}
+
+/**
+ * The linked entry's title, read only where it names the link: neither a
+ * label nor a heading inside does, and the host reads titles. Not inside a
+ * Collection list's entry, where each container would read its own, one by
+ * one, where the list reads its entries' addresses together: there the
+ * address names it.
+ */
+async function entryTitle(
+  { ctx, node, props }: BlockRenderArgs<ContainerProps>,
+  claim: ReturnType<typeof readClaimOf>
+): Promise<string | undefined> {
+  if (ctx.resolveEntryLinks === undefined || ctx.item !== undefined) {
+    return undefined;
   }
-  return linkFor(link, (collection, id) =>
-    args.ctx.resolveEntryPath(collection, id, claim)
-  ).then(resolved => drawLinked(args, resolved));
+  if (writtenLinkName(node, props.linkLabel) !== undefined) return undefined;
+  const ref = {
+    collection: text(props.entryCollection),
+    id: text(props.entryId),
+  };
+  const [found] = await ctx
+    .resolveEntryLinks([ref], claim)
+    .catch(() => [] as const);
+  return found?.title;
 }
 
 /**
  * A linkable preset drawn with its link inside it, first, named for screen
- * readers; or unlinked, with none, where it has nowhere to go.
+ * readers; or with none, where it has nowhere to go or an editor draws it.
  */
 function drawLinked(
   args: BlockRenderArgs<ContainerProps>,
   link: LinkAttributes | undefined,
   title?: string
 ): ReactElement {
-  if (link === undefined) return renderContainer(args);
+  if (link === undefined || args.markProp !== undefined) {
+    return renderContainer(args);
+  }
   const { props, ctx, node } = args;
   const Tag = rootTagOf(props);
   const classes = withRevision(withContentWidth(args.className, props), args);
@@ -495,6 +513,7 @@ function drawLinked(
     label: props.linkLabel,
     title,
     address: link.href,
+    fill: headingFillOf(ctx),
   });
   return (
     <Tag className={classes} {...{ [LINKED_ATTRIBUTE]: "" }}>

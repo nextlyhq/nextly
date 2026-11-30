@@ -29,12 +29,17 @@ export interface RefusedEdit {
 }
 
 /**
- * An edit's `applyInstead`, through the store's newest `run` as a fresh edit:
- * pressed long after the render that refused it, it folds onto the page as
- * it then stands. Answers null, as a refused edit does, before any `run`.
+ * An edit's `applyInstead`, through the store's newest `run` as a fresh edit,
+ * pressed long after the render that refused it. Only on the page it was
+ * refused on (`refusedOn`): ops made from that page, applied to one changed
+ * since, would put back what changed. Answers null, as a refused edit does,
+ * once the page has changed or before any `run`.
  */
-export function insteadThrough(latest: {
-  readonly current: ApplyGroup | null;
-}): RefusedEdit["applyInstead"] {
-  return ops => latest.current?.(ops, "new") ?? null;
+export function insteadThrough(
+  latest: { readonly current: ApplyGroup | null },
+  page: { readonly current: BlockDocument },
+  refusedOn: BlockDocument
+): RefusedEdit["applyInstead"] {
+  return ops =>
+    page.current === refusedOn ? (latest.current?.(ops, "new") ?? null) : null;
 }

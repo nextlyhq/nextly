@@ -1,6 +1,6 @@
 /**
  * A linked Box, Card or Column as a stretched link: the container keeps its
- * own tag, and one real link, first inside it, is stretched over the whole
+ * own tag, and one real link, first inside it, is laid over the whole
  * container by the page's stylesheet. A visitor clicks anywhere on the card to
  * follow it, while a Button, a link in its text, an enlarging picture or an
  * inner linked box each keep their own destination, drawn above that area.
@@ -16,8 +16,11 @@
  *
  * @module blocks/stretched-link
  */
-import { asOneLine, type BlockNode } from "@nextlyhq/blocks-engine";
+import { asOneLine, walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
+import type { PageContext } from "../context";
+
+import { fillItemBindings } from "./list-batch";
 import { text } from "./props";
 
 /** The marker on a container drawn as a stretched link. */
@@ -34,10 +37,10 @@ const LINK = `[${STRETCHED_LINK_ATTRIBUTE}]`;
 
 /**
  * What a visitor can press inside a linked container, each drawn above the
- * stretched area so it keeps its own destination: links and buttons (an
- * enlarging picture is a button), form controls, a disclosure's summary,
- * frames and players, anything made focusable, and an inner linked
- * container, whose own stretched link then covers only it.
+ * link so it keeps its own destination: links and buttons (an enlarging
+ * picture is a button), form controls, a disclosure's summary, frames and
+ * players, anything made focusable, and an inner linked container, whose own
+ * link then covers only it.
  */
 const CONTROLS = [
   "a[href]",
@@ -59,57 +62,69 @@ const CONTROLS = [
  * `precedence`), carried by every linked container so none reaches a page
  * without them.
  *
- * - The container is the box the link's area fills. `:where()` keeps that at
- *   no weight, so a Position an author sets on the block still wins.
- * - The link itself stays in the flow (`static`), so its area is measured
- *   from the container, whatever a site's own CSS says of links.
- * - Its area is a pseudo-element covering the container, under every
- *   control inside it. The controls are lifted at no weight too.
- * - Its focus ring is drawn on that area, so it runs round the whole
- *   container, inset so a card that clips its corners still shows it. On
- *   the area rather than through `:has()`, which older browsers lack.
+ * - The container is the box the link fills, and a stacking context of its
+ *   own, so nothing in it is drawn over the page around it. Its position is
+ *   at no weight (`:where()`), so a Position an author sets still wins.
+ * - The link itself is laid over the whole container, out of the flow, so
+ *   a flex row or a grid lays the container's blocks out as it did. It is
+ *   drawn over the words and pictures inside (a click there follows it) and
+ *   under every control, which is lifted above it at no weight. A block in
+ *   between with an effect that makes a stacking context of its own (an
+ *   opacity, a transform) is drawn over it too: its own controls still
+ *   work, and only its area stops following the link.
+ * - Its focus ring is its own outline, inset so a card that clips its
+ *   corners still shows it, and rounded as the container is.
  * - Its name is drawn for screen readers only, in the usual way.
+ * - The block after it starts as the container's first block does: the
+ *   space a container puts between its blocks (a top margin on each after
+ *   the first) is not put before it. Weighed just above that rule's, so a
+ *   margin the author gives the block still wins.
  */
 export const STRETCHED_LINK_CSS: string = [
   `:where(${LINKED}){position:relative}`,
-  `${LINK}{position:static}`,
-  `${LINK}::after{content:"";position:absolute;inset:0;z-index:1}`,
-  `:where(${LINKED} :is(${CONTROLS}):not(${LINK})){position:relative;z-index:2}`,
-  `${LINK}:focus-visible{outline:none}`,
-  `${LINK}:focus-visible::after{outline:2px solid currentColor;outline-offset:-2px}`,
+  `${LINKED}{isolation:isolate}`,
+  `${LINK}{position:absolute;inset:0;z-index:0;border-radius:inherit}`,
+  `:where(${LINKED} :is(${CONTROLS}):not(${LINK})){position:relative;z-index:1}`,
+  `${LINK}:focus-visible{outline:2px solid currentColor;outline-offset:-2px}`,
   `${LINK}>span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}`,
+  `.nx-pb-page :where(${LINKED})>a:where(${LINK})+*{margin-block-start:0}`,
 ].join("");
 
 const HEADING_BLOCK = "core/heading";
 
 /**
- * Whether a heading's words are filled by the Collection list it sits in,
- * after this container is drawn: its stored words are then the template's,
- * not the entry's, so they would misname the link.
+ * How a heading inside a Collection list's entry reads its words: its
+ * list-item bindings filled as the list draws it (`fillItemBindings`, the
+ * pass `BlockBoundary` renders it through), since the container is drawn
+ * before them. Absent outside a list, where the page's own bindings are
+ * already filled.
  */
-function filledByList(node: BlockNode): boolean {
-  const binding = node.bindings?.text as { source?: unknown } | undefined;
-  return binding?.source === "item";
+export type HeadingFill = (node: BlockNode) => BlockNode["props"];
+
+/** The fill a container drawn in `ctx` reads its headings through. */
+export function headingFillOf(ctx: PageContext): HeadingFill | undefined {
+  const run = ctx.itemBindingRun;
+  if (run === undefined || ctx.item === undefined) return undefined;
+  return node => fillItemBindings(node, ctx, run).props;
 }
 
 /**
  * The words of the first heading inside `node`, depth first in page order,
- * as one line; `undefined` where none holds words this container can read.
- * The same order the editor's empty "Screen reader label" shows, so the name
- * an author is told is the one the page gives.
+ * as one line; `undefined` where none holds words. The same order the
+ * editor's empty "Screen reader label" shows, so the name an author is told
+ * is the one the page gives.
  */
-function firstHeadingWords(node: BlockNode): string | undefined {
-  for (const children of Object.values(node.slots ?? {})) {
-    for (const child of children) {
-      if (child.type === HEADING_BLOCK && !filledByList(child)) {
-        const words = asOneLine(text(child.props.text));
-        if (words !== "") return words;
-      }
-      const inner = firstHeadingWords(child);
-      if (inner !== undefined) return inner;
-    }
-  }
-  return undefined;
+function firstHeadingWords(
+  node: BlockNode,
+  fill: HeadingFill | undefined
+): string | undefined {
+  let found: string | undefined;
+  walkNodes(Object.values(node.slots ?? {}).flat(), child => {
+    if (found !== undefined || child.type !== HEADING_BLOCK) return;
+    const words = asOneLine(text((fill?.(child) ?? child.props).text));
+    if (words !== "") found = words;
+  });
+  return found;
 }
 
 /**
@@ -119,20 +134,25 @@ function firstHeadingWords(node: BlockNode): string | undefined {
  * its address. Page checks and the editor's Link section ask this too, so
  * the container they call unnamed is the one the page names by its address.
  *
+ * @param fill - how a heading inside a Collection list's entry reads its
+ *   words (`headingFillOf`); absent, as stored.
  * @experimental Settles with linked containers.
  */
 export function writtenLinkName(
   node: BlockNode,
-  label: unknown
+  label: unknown,
+  fill?: HeadingFill
 ): string | undefined {
   const own = asOneLine(text(label));
-  return own !== "" ? own : firstHeadingWords(node);
+  return own !== "" ? own : firstHeadingWords(node, fill);
 }
 
 /** What names a container's link, in the order they are asked. */
 export interface StretchedLinkNaming {
   /** The container, for the headings inside it. */
   readonly node: BlockNode;
+  /** How a heading inside a list's entry reads its words, where it does. */
+  readonly fill?: HeadingFill;
   /** Its "Screen reader label", as stored. */
   readonly label: unknown;
   /** The linked entry's title, where one was read. */
@@ -150,7 +170,7 @@ export interface StretchedLinkNaming {
  * @experimental Settles with linked containers.
  */
 export function stretchedLinkName(naming: StretchedLinkNaming): string {
-  const written = writtenLinkName(naming.node, naming.label);
+  const written = writtenLinkName(naming.node, naming.label, naming.fill);
   if (written !== undefined) return written;
   const title = asOneLine(naming.title ?? "");
   return title !== "" ? title : naming.address;

@@ -168,6 +168,32 @@ function pricingCard(mediaId: string) {
   ]);
 }
 
+/**
+ * The pricing card's twin with no link, laid out beside it: a link laid over
+ * a card must not move what the card holds.
+ */
+const UNLINKED_TWIN = node("twin", "core/card", { as: "article" }, [
+  node("twin-title", "core/heading", { text: "Twin plans", level: "h2" }),
+  node("twin-words", "core/text", { text: "Simple monthly plans." }),
+]);
+
+/**
+ * A linked card holding a Box with an effect (an opacity), which makes a
+ * stacking context of its own, and a Button inside that Box.
+ */
+const EFFECT = node("effect", "core/card", { link: "/effect-card" }, [
+  node("effect-title", "core/heading", { text: "With an effect", level: "h2" }),
+  {
+    ...node("dimmed", "core/box", {}, [
+      node("effect-button", "core/button", {
+        label: "Inside an effect",
+        href: "/effect-button",
+      }),
+    ]),
+    styles: { base: { base: { opacity: 0.9 } } },
+  },
+]);
+
 /** A linked Card holding a linked Box, each with words of its own. */
 const NESTED = node("outer", "core/card", { link: "/outer" }, [
   node("outer-title", "core/heading", { text: "Outer card", level: "h2" }),
@@ -187,7 +213,9 @@ test.describe("a linked card on a published page", () => {
     const mediaId = await uploadPicture(page);
     ({ slug } = await seedPage(page, "stretched", [
       pricingCard(mediaId),
+      UNLINKED_TWIN,
       NESTED,
+      EFFECT,
     ]));
   });
 
@@ -214,6 +242,42 @@ test.describe("a linked card on a published page", () => {
       ]);
     });
   }
+
+  test("lays its blocks out as the same card with no link does", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    const offset = (title: string) =>
+      page.getByRole("heading", { name: title }).evaluate(heading => {
+        const card = heading.parentElement as HTMLElement;
+        const words = heading.nextElementSibling as HTMLElement;
+        return {
+          heading:
+            heading.getBoundingClientRect().top -
+            card.getBoundingClientRect().top,
+          words:
+            words.getBoundingClientRect().top -
+            card.getBoundingClientRect().top,
+        };
+      });
+    expect(await offset("Pricing plans")).toEqual(await offset("Twin plans"));
+  });
+
+  test("keeps a Button inside a block with an effect pressable", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    await Promise.all([
+      page.waitForURL(url => url.pathname === "/effect-button"),
+      page.getByRole("link", { name: "Inside an effect" }).click(),
+    ]);
+    await page.goBack();
+    await pressLeadsTo(
+      page,
+      page.getByRole("heading", { name: "With an effect" }),
+      "/effect-card"
+    );
+  });
 
   test("enlarges its picture, while the card's words still open its link", async ({
     page,
@@ -266,25 +330,27 @@ test.describe("a linked card on a published page", () => {
       );
       if (step === 0) {
         // The ring is drawn on the link's area, which fills the card.
+        // The ring is the link's own outline, and the link fills the card:
+        // its box is the card's, within the card's 1px border.
         const ring = await page.evaluate(() => {
           const link = document.activeElement as HTMLElement;
-          const area = getComputedStyle(link, "::after");
-          const holder = link.parentElement as HTMLElement;
+          const style = getComputedStyle(link);
+          const box = link.getBoundingClientRect();
+          const holder = (
+            link.parentElement as HTMLElement
+          ).getBoundingClientRect();
+          const near = (a: number, b: number) => Math.abs(a - b) <= 1.5;
           return {
-            outline: area.outlineStyle,
-            width: area.outlineWidth,
-            position: area.position,
-            inset: [area.top, area.right, area.bottom, area.left],
-            holder: getComputedStyle(holder).position,
+            outline: style.outlineStyle,
+            width: style.outlineWidth,
+            fills:
+              near(box.left, holder.left) &&
+              near(box.top, holder.top) &&
+              near(box.right, holder.right) &&
+              near(box.bottom, holder.bottom),
           };
         });
-        expect(ring).toEqual({
-          outline: "solid",
-          width: "2px",
-          position: "absolute",
-          inset: ["0px", "0px", "0px", "0px"],
-          holder: "relative",
-        });
+        expect(ring).toEqual({ outline: "solid", width: "2px", fills: true });
         await card.screenshot({
           path: test.info().outputPath(`card-focused-${STAMP}.png`),
         });

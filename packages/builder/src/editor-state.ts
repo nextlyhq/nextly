@@ -1365,7 +1365,14 @@ function useDocumentState({
           group.document,
           composition.current,
           limits,
-          { ops, applyInstead: insteadThrough(runRef) }
+          {
+            ops,
+            applyInstead: insteadThrough(
+              runRef,
+              latestDocument,
+              latestDocument.current
+            ),
+          }
         )
       ) {
         return null;

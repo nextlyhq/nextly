@@ -151,6 +151,46 @@ describe("a link set on a Heading inside a linked Card", () => {
     expect(props("title")).toEqual({ text: "Pricing plans", level: "h3" });
   });
 
+  it("moves nothing once the page has changed since the refusal, which would put the change back", () => {
+    linkTheHeading({ href: "/plans" });
+    const [{ refusal, edit }] = refused as [
+      { refusal: LocatedPlacementBreak; edit: RefusedEdit },
+    ];
+    const move = headingLinkMove(refusal, edit, labelOf);
+    act(() => {
+      editor!.apply({
+        kind: "update",
+        id: "title",
+        patch: { props: { text: "Our plans", level: "h3" } },
+      });
+    });
+    let outcome: BlockDocument | null = null;
+    act(() => {
+      outcome = edit.applyInstead(move!.ops);
+    });
+    expect(outcome).toBeNull();
+    expect(props("title")).toEqual({ text: "Our plans", level: "h3" });
+    expect(props("card")).toEqual({ as: "article", link: "/pricing" });
+  });
+
+  it("offers nothing where a field fills the card's link", () => {
+    linkTheHeading({ href: "/plans" });
+    const [{ refusal, edit }] = refused as [
+      { refusal: LocatedPlacementBreak; edit: RefusedEdit },
+    ];
+    const result = {
+      ...edit.result,
+      nodes: edit.result.nodes.map(each =>
+        each.id === "card"
+          ? { ...each, bindings: { link: { $bind: "url" } } }
+          : each
+      ),
+    };
+    expect(headingLinkMove(refusal, { ...edit, result }, labelOf)).toBe(
+      undefined
+    );
+  });
+
   it("offers nothing for a refusal that is not a linked heading's", () => {
     linkTheHeading({ href: "/plans" });
     const [{ refusal, edit }] = refused as [

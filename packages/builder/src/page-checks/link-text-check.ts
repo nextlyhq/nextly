@@ -272,13 +272,13 @@ const LINKABLE_CONTAINERS: Readonly<Record<string, string>> = {
 
 /**
  * Whether a linkable container draws its link: an address the page follows,
- * an entry, or one bound to a field.
+ * or an entry. Read as the Link section reads it, from what is stored, so
+ * the block listed is one whose Link asks for link text too.
  */
 function containerLinks(node: BlockNode): boolean {
   const { link, entryCollection, entryId } = node.props;
   return (
     isLinkableUrl(link) ||
-    bound(node, "link") ||
     (textOf(entryCollection) !== "" && textOf(entryId) !== "")
   );
 }

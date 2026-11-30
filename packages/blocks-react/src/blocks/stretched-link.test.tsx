@@ -19,12 +19,16 @@ import {
 import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { createStandaloneContext, type PageContext } from "../context";
-import { PageRenderer } from "../page-renderer";
+import {
+  createStandaloneContext,
+  type BlocksFieldShapes,
+  type PageContext,
+} from "../context";
+import { PageRenderer, type PageRendererProps } from "../page-renderer";
+import { pageBindingRun } from "../prepare-document";
 import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from "./index";
-import { stretchedLinkName } from "./stretched-link";
 
 const blocks = createBlockResolver(coreBlocks as AnyBlockDefinition[]);
 
@@ -51,7 +55,8 @@ const button = (id: string, label: string, href: string): BlockNode =>
 /** The page's markup, finished, without React's streaming scripts. */
 async function markup(
   nodes: BlockNode[],
-  context: PageContext = createStandaloneContext({})
+  context: PageContext = createStandaloneContext({}),
+  drawn: Partial<PageRendererProps> = {}
 ): Promise<string> {
   const document: BlockDocument = {
     formatVersion: DOCUMENT_FORMAT_VERSION,
@@ -59,7 +64,12 @@ async function markup(
     nodes,
   };
   const stream = await renderToReadableStream(
-    <PageRenderer document={document} blocks={blocks} context={context} />
+    <PageRenderer
+      document={document}
+      blocks={blocks}
+      context={context}
+      {...drawn}
+    />
   );
   // Every block in place, as a visitor's finished page holds it.
   await stream.allReady;
@@ -70,9 +80,10 @@ async function markup(
 /** The page parsed, for asking what sits inside what. */
 async function page(
   nodes: BlockNode[],
-  context?: PageContext
+  context?: PageContext,
+  drawn?: Partial<PageRendererProps>
 ): Promise<Document> {
-  const html = await markup(nodes, context);
+  const html = await markup(nodes, context, drawn);
   return new DOMParser().parseFromString(html, "text/html");
 }
 
@@ -278,36 +289,120 @@ describe("the link's name", () => {
     expect(ownLinks(rootOf(doc, "box"))[0]?.textContent).toBe("/pricing");
   });
 
-  it("passes over a heading whose words a list fills later", () => {
-    const bound = {
-      ...heading("h", "Post title"),
-      bindings: { text: { $bind: "title", source: "item" as const } },
+  it("is the words a Collection list fills into the heading, per entry", async () => {
+    const titleOf = (id: string) => `Post ${id}`;
+    const fieldShapes: BlocksFieldShapes = {
+      fieldsOf: ref =>
+        "collection" in ref && ref.collection === "posts"
+          ? [{ name: "title", type: "text" }]
+          : undefined,
     };
-    expect(
-      stretchedLinkName({
-        node: node("k", "core/card", {}, [bound]),
-        label: "",
-        title: undefined,
-        address: "/blog/first",
+    const html = await markup(
+      [
+        node(
+          "list",
+          "core/collection-loop",
+          { collection: "posts", limit: 2 },
+          [
+            node("k", "core/card", { link: "/blog" }, [
+              {
+                ...heading("h", "Template title"),
+                bindings: { text: { $bind: "title", source: "item" } },
+              },
+            ]),
+          ]
+        ),
+      ],
+      createStandaloneContext({
+        data: {
+          find: () =>
+            Promise.resolve({
+              items: [
+                { id: "1", title: titleOf("1") },
+                { id: "2", title: titleOf("2") },
+              ],
+              total: 2,
+            }),
+        },
+        fieldShapes,
+        // The list items' binding pass, as the published route hands it.
+        itemBindingRun: pageBindingRun({ fieldShapes }, undefined, blocks),
+      }),
+      { bindings: { fieldShapes } }
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const names = [...doc.querySelectorAll("a[data-nx-stretched-link]")].map(
+      link => link.textContent
+    );
+    expect(names).toEqual(["Post 1", "Post 2"]);
+  });
+
+  it("reads no title inside a Collection list's entry, where each would be a read of its own", async () => {
+    let titles = 0;
+    await page(
+      [
+        node(
+          "list",
+          "core/collection-loop",
+          { collection: "posts", limit: 2 },
+          [node("k", "core/card", { entryCollection: "pages", entryId: "p-1" })]
+        ),
+      ],
+      createStandaloneContext({
+        data: {
+          find: () =>
+            Promise.resolve({ items: [{ id: "1" }, { id: "2" }], total: 2 }),
+        },
+        resolveEntryPath: async () => "/pricing",
+        resolveEntryLinks: async refs => {
+          titles += 1;
+          return refs.map(() => ({ path: "/pricing", title: "Our pricing" }));
+        },
       })
-    ).toBe("/blog/first");
+    );
+    expect(titles).toBe(0);
   });
 });
 
 describe("on the editor's canvas", () => {
-  it("draws the container with no link and no stretch, so a click selects", async () => {
+  it("draws the container with no link, so a click selects", async () => {
     const doc = await page(
       [
         node("k", "core/card", { as: "article", link: "/go" }, [
           heading("h", "Pricing plans"),
         ]),
       ],
-      createStandaloneContext({ diagnostics: true })
+      createStandaloneContext({ diagnostics: true }),
+      { nodeAttribute: true }
     );
     const root = rootOf(doc, "card");
     expect(root.tagName).toBe("ARTICLE");
     expect(root.hasAttribute("data-nx-linked")).toBe(false);
     expect(root.querySelector("a")).toBeNull();
+  });
+
+  it("still reads an entry link there, as the published page does, for the read count", async () => {
+    const asked: string[] = [];
+    await page(
+      [node("k", "core/card", { entryCollection: "pages", entryId: "p-1" })],
+      createStandaloneContext({
+        diagnostics: true,
+        resolveEntryPath: async (collection, id) => {
+          asked.push(`${collection}/${id}`);
+          return "/pricing";
+        },
+      }),
+      { nodeAttribute: true }
+    );
+    expect(asked).toEqual(["pages/p-1"]);
+  });
+
+  it("draws the link in a preview of a working draft, where no editor marks the page", async () => {
+    const doc = await page(
+      [node("k", "core/card", { link: "/go" }, [heading("h", "Plans")])],
+      createStandaloneContext({ diagnostics: true })
+    );
+    expect(ownLinks(rootOf(doc, "card"))).toHaveLength(1);
   });
 });
 
@@ -319,10 +414,13 @@ describe("the stretched area", () => {
     ]);
     const sheets = html.match(/<style[^>]*data-href="nx-stretched-link"/g);
     expect(sheets).toHaveLength(1);
-    // The link's own area covers the container, the controls inside sit
-    // above it, and the focus ring is drawn round the whole container.
-    expect(html).toContain("[data-nx-stretched-link]::after{");
-    expect(html).toMatch(/inset:0/);
-    expect(html).toMatch(/:focus-visible::after\{outline:/);
+    // The link covers the container out of the flow, the controls inside
+    // sit above it, and its focus ring is its own outline round the whole
+    // container.
+    expect(html).toContain(
+      "[data-nx-stretched-link]{position:absolute;inset:0;z-index:0;"
+    );
+    expect(html).toMatch(/\[data-nx-linked\]\{isolation:isolate\}/);
+    expect(html).toMatch(/\[data-nx-stretched-link\]:focus-visible\{outline:/);
   });
 });

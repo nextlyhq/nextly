@@ -153,6 +153,7 @@ export function isPlanProblem(value: unknown): value is PlanProblem {
  */
 const HEADING_LINK = ["href", "entryCollection", "entryId", "target", "rel"];
 const CONTAINER_NAME: Readonly<Record<string, string>> = { href: "link" };
+const CONTAINER_LINK = HEADING_LINK.map(key => CONTAINER_NAME[key] ?? key);
 
 /** What a refusal offers to do instead: a button's words and its edit. */
 export interface RefusalOffer {
@@ -193,7 +194,11 @@ export function headingLinkMove(
   const heading = findNode(edit.result.nodes, refusal.id);
   const container = findNode(edit.result.nodes, containerId);
   if (heading === undefined || container === undefined) return undefined;
-  if (HEADING_LINK.some(key => heading.bindings?.[key] !== undefined)) {
+  // A link a field fills is the field's to move, on the heading or on the
+  // container, where a moved one would not be drawn.
+  const bound = (node: BlockNode, keys: readonly string[]) =>
+    keys.some(key => node.bindings?.[key] !== undefined);
+  if (bound(heading, HEADING_LINK) || bound(container, CONTAINER_LINK)) {
     return undefined;
   }
   return {
@@ -212,7 +217,6 @@ export function headingLinkMove(
 
 /** The container's props with the heading's link in place of its own. */
 function linkOnContainer(container: BlockNode, heading: BlockNode): BuilderOp {
-  const own = HEADING_LINK.map(key => CONTAINER_NAME[key] ?? key);
   const moved = Object.fromEntries(
     HEADING_LINK.filter(key => heading.props[key] !== undefined).map(key => [
       CONTAINER_NAME[key] ?? key,
@@ -222,6 +226,6 @@ function linkOnContainer(container: BlockNode, heading: BlockNode): BuilderOp {
   return {
     kind: "update",
     id: container.id,
-    patch: { props: { ...without(container.props, own), ...moved } },
+    patch: { props: { ...without(container.props, CONTAINER_LINK), ...moved } },
   };
 }
