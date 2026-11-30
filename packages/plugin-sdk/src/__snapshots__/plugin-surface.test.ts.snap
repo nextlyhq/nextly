@@ -428,6 +428,7 @@ exports[`plugin-sdk public export surface > \`./blocks\` surface is unchanged 1`
   "BlockRenderArgs (type)",
   "BlockRenderContext (type)",
   "BlockRenderResult (type)",
+  "BlockReplacedContent (type)",
   "BlockSeoContribution (type)",
   "BlockSeoImage (type)",
   "BlockSupportKeys (type)",
