@@ -136,6 +136,8 @@ test.describe("a Menu edited on the canvas", () => {
     await expect.poll(() => selection(page)).toEqual(["nav"]);
     await expect(row(page, "about")).toHaveAttribute("data-open", "");
     await expect(row(page, "about").getByLabel("Label")).toBeVisible();
+    // Opened with focus left on the canvas, where the author clicked.
+    await expect(row(page, "about").getByLabel("Label")).not.toBeFocused();
 
     await linkOnCanvas(page, "blog").dblclick();
     const editing = linkOnCanvas(page, "blog");

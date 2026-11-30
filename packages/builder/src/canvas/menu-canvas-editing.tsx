@@ -4,9 +4,10 @@
  * A Menu edited on the canvas:
  *
  * - a click on one of its links selects the Menu and opens that link's row in
- *   its Content › Links, by the same ask a page check's item makes; the
- *   second click of a double-click asks nothing again, since a double-click
- *   edits the label in place (`use-inline-text`);
+ *   its Content › Links, by the same ask a page check's item makes, with
+ *   focus left on the canvas; the second click of a double-click asks
+ *   nothing again, since a double-click edits the label in place
+ *   (`use-inline-text`);
  * - the row open in the panel shows its dropdown open, a sub-link's row the
  *   dropdown it sits in: as a popover where the Menu draws its dropdowns as
  *   popovers, as an open fold where it draws them as folds (in the phone
@@ -38,12 +39,6 @@ import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isElement, isHTMLElement } from "./dom-kind";
 import { overlaySpaceOf } from "./geometry-dom";
 import { useHeld, useMenuShownHolders } from "./hovered-block";
-
-/**
- * How long a click on a link waits before its row is asked for: long enough
- * for the second click of a double-click, which edits the label instead.
- */
-export const DOUBLE_CLICK_WAIT_MS = 300;
 
 /** The Menu's block type. */
 const MENU_BLOCK = "core/menu";
@@ -176,40 +171,31 @@ export function MenuCanvasEditing({
       : (overlaySpaceOf(element, CANVAS_ROOT_CLASS)?.root ?? null);
   }, []);
 
-  // A click on a link: the Menu selected and the link's row opened. The
-  // canvas's own click selects the Menu as well, as for any block. The row
-  // is asked for once a double-click can no longer follow: the ask puts the
-  // cursor in the row's Label, which would take it from the label a
-  // double-click opens on the canvas.
+  // A click on a link: the Menu selected and the link's row opened, at
+  // once, with focus left on the canvas, so a double-click's edit in place
+  // keeps its cursor. The canvas's own click selects the Menu as well, as
+  // for any block; the second click of a double-click asks nothing again.
   React.useEffect(() => {
     const root = rootOf();
     if (root === null) return;
-    let pending: ReturnType<typeof setTimeout> | undefined;
     const clicked = (event: MouseEvent): void => {
-      clearTimeout(pending);
-      pending = undefined;
       if (event.detail > 1) return;
-      const found = clickedLink(event.target, latest.current.document);
+      const { document, askSetting, select } = latest.current;
+      const found = clickedLink(event.target, document);
       if (found === null) return;
-      pending = setTimeout(() => {
-        pending = undefined;
-        const { askSetting, select } = latest.current;
-        if (askSetting === undefined) {
-          select(found.menu);
-          return;
-        }
-        askSetting(found.menu, {
-          tab: "content",
-          id: "links",
-          item: found.link,
-        });
-      }, DOUBLE_CLICK_WAIT_MS);
+      if (askSetting === undefined) {
+        select(found.menu);
+        return;
+      }
+      askSetting(found.menu, {
+        tab: "content",
+        id: "links",
+        item: found.link,
+        focus: false,
+      });
     };
     root.addEventListener("click", clicked);
-    return () => {
-      clearTimeout(pending);
-      root.removeEventListener("click", clicked);
-    };
+    return () => root.removeEventListener("click", clicked);
   }, [rootOf, canvasFrame]);
 
   const selected =

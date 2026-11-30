@@ -43,7 +43,7 @@ import {
   useMenuShownHolders,
   type MenuShown,
 } from "./hovered-block";
-import { DOUBLE_CLICK_WAIT_MS, MenuCanvasEditing } from "./menu-canvas-editing";
+import { MenuCanvasEditing } from "./menu-canvas-editing";
 
 /** Which popovers are open, as the browser would hold them. */
 const shown = new Set<Element>();
@@ -185,15 +185,6 @@ const dropdownOf = (root: HTMLElement, id: string) =>
     .closest("[data-nx-menu-sub]")!
     .querySelector(":scope > [data-nx-menu-dropdown]")!;
 
-/** Past the wait a click on a link makes for a double-click. */
-async function afterTheWait(): Promise<void> {
-  await act(async () => {
-    await new Promise(resolve =>
-      setTimeout(resolve, DOUBLE_CLICK_WAIT_MS + 20)
-    );
-  });
-}
-
 function click(element: Element, detail = 1): void {
   act(() => {
     element.dispatchEvent(
@@ -206,44 +197,41 @@ describe("a click on a menu link on the canvas", () => {
   it("selects the Menu and opens that link's row in Content › Links", async () => {
     const { root, editor } = await mount(null);
     click(label(root, "services"));
-    // Not at once: a double-click may follow.
-    expect(editor.askSetting).not.toHaveBeenCalled();
-    await afterTheWait();
     expect(editor.askSetting).toHaveBeenCalledWith("m", {
       tab: "content",
       id: "links",
       item: "services",
+      // Focus stays on the canvas, where a double-click may be editing.
+      focus: false,
     });
     // A sub-link's own row, and a label-only top's, by the same click.
     click(label(root, "repairs"));
-    await afterTheWait();
     expect(editor.askSetting).toHaveBeenLastCalledWith("m", {
       tab: "content",
       id: "links",
       item: "repairs",
+      focus: false,
     });
     click(label(root, "more"));
-    await afterTheWait();
     expect(editor.askSetting).toHaveBeenLastCalledWith("m", {
       tab: "content",
       id: "links",
       item: "more",
+      focus: false,
     });
   });
 
-  it("asks nothing for a double-click, which edits the label in place, so the panel never takes the cursor from it", async () => {
+  it("asks once for a double-click, whose second click edits the label in place", async () => {
     const { root, editor } = await mount(null);
     click(label(root, "home"), 1);
     click(label(root, "home"), 2);
-    await afterTheWait();
-    expect(editor.askSetting).not.toHaveBeenCalled();
+    expect(editor.askSetting).toHaveBeenCalledTimes(1);
   });
 
   it("asks nothing for a click elsewhere in the Menu, or on another block", async () => {
     const { root, editor } = await mount(null);
     click(root.querySelector("nav")!);
     click(root.querySelector('[data-nx-node="t"]')!);
-    await afterTheWait();
     expect(editor.askSetting).not.toHaveBeenCalled();
   });
 });
