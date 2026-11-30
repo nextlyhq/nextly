@@ -37,7 +37,7 @@ import {
 } from "../structured-data/values";
 
 import type { CheckedFeed, FeedItem } from "./options";
-import type { RssItem } from "./rss";
+import type { RssImage, RssItem } from "./rss";
 
 /** What a feed's items are read with. */
 export interface FeedReading {
@@ -138,6 +138,38 @@ const textIn = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
 /**
+ * The media type each picture file's ending names. A Map, so an ending such
+ * as `constructor` finds nothing rather than a property every object
+ * inherits.
+ */
+const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["png", "image/png"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["svg", "image/svg+xml"],
+]);
+
+/**
+ * An item's picture as its enclosure names it, `{ image }`: whole, with the
+ * type its file's ending names. Nothing where there is no picture, it is no
+ * http(s) address, or its ending names no picture type, since an enclosure
+ * must say what it is and a wrong type would have a reader mistake it.
+ */
+function imageOf(picture: unknown, origin: string): { image?: RssImage } {
+  const text = textIn(picture);
+  const whole = text === undefined ? undefined : wholeAddress(text, origin);
+  if (whole === undefined) return {};
+  // The ending of the path alone, never of a query or fragment after it.
+  const ending = /\.([a-z0-9]+)$/i.exec(new URL(whole).pathname)?.[1];
+  const type =
+    ending === undefined ? undefined : IMAGE_TYPES.get(ending.toLowerCase());
+  return type === undefined ? {} : { image: { url: whole, type } };
+}
+
+/**
  * One item a code source gave, as the feed holds it; none where it lacks an
  * id, a title, an address or a date it was published, which is logged.
  */
@@ -187,6 +219,7 @@ function codeItemOf(
       ...(categories.length === 0
         ? {}
         : { categories: [...new Set(categories)] }),
+      ...imageOf(item.image, origin),
     },
   };
 }
@@ -237,6 +270,11 @@ async function entryCandidates(
   const { pages } = await listPages(ctx, {
     origin: reading.origin,
     readRules: reading.readRules,
+    // As the sitemap lists them, so a page's image mapped from a field is
+    // its item's picture too.
+    ...(reading.readStructuredDataRules === undefined
+      ? {}
+      : { readStructuredDataRules: reading.readStructuredDataRules }),
     collections: feed.collections,
   });
   // The listing lists every Single and every language too: only the
@@ -383,6 +421,9 @@ export async function feedItemsOf(
       ...(credits.categories.length === 0
         ? {}
         : { categories: credits.categories }),
+      // The page's own main image, as the sitemap lists it: its share image
+      // (the picture a card was cut from), never the site's default one.
+      ...imageOf(page.images[0], origin),
     });
   }
   return items;

@@ -259,44 +259,6 @@ export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
     group: "Text",
     rows: ["letterSpacing", "textTransform"],
   },
-  {
-    change: "Shadow on every block with a box",
-    blocks: [
-      "core/accordion-item",
-      "core/heading",
-      "core/text",
-      "core/rich-text",
-      "core/table-of-contents",
-      "core/list",
-      "core/form",
-      "core/quote",
-      "core/embed",
-      "core/icon",
-    ],
-    group: "Effects",
-    rows: ["boxShadow"],
-  },
-  {
-    change: "Position on every block but the Spacer",
-    blocks: ["core/accordion-item", "core/divider"],
-    group: "Position",
-    rows: ["position"],
-  },
-  {
-    change: "Arranging on the Accordion item, which holds any blocks",
-    blocks: ["core/accordion-item"],
-    group: "Layout",
-    rows: [...LAYOUT, ...ARRANGE_GAPS],
-  },
-  {
-    // Laying blocks out is what makes it a container: until it does, its
-    // background image waits behind "+ Image" like a button's.
-    change: "The Accordion item's background image up front, as a container's",
-    blocks: ["core/accordion-item"],
-    group: "Background",
-    rows: ["background"],
-    behindButtonUntilThen: ["background"],
-  },
 ];
 
 /** The groups one core block shows today: the agreed ones less what isn't built. */

@@ -1171,11 +1171,17 @@ Each item has:
 - **`dc:creator`**: its author, by name, as structured data names them, never an email
   address. RSS's own `author` element must be an email, so it is not written.
 - **`category`**: each section and tag structured data reads for the page, by name.
+- **`enclosure`**: the page's own main image, the one the sitemap lists for it (its share
+  image, or the picture a [social card](#social-cards) is cut from), never the site's default
+  share image, so feed readers show it beside the item. Its `length` is `0`, which RSS reads as
+  "not known", so no picture is fetched to write the feed. An image whose file ending names no
+  picture type (`.jpg`, `.png`, `.webp`, `.gif`, `.avif`, `.svg`) is left out.
 
 A code source is a function given the site's origin (`{ origin }`) and giving items, newest
 first or in any order, as plain objects (`FeedItem`): `id`, `title`, `url` (from the site's
 root or whole) and `published` (a `Date` or ISO 8601 text), with `updated`, `description`,
-`author` and `categories` where it has them. Its guid is the site's origin and its `id`, so
+`author`, `categories` and `image` (a picture from the site's root or whole, written as its
+`enclosure`) where it has them. Its guid is the site's origin and its `id`, so
 give an id that never changes, such as `release:1.4.0`. An item without an id, a title, an
 address or a published date is left out and logged, and a source that throws gives no items
 and is logged, so one broken source never takes the feed down.

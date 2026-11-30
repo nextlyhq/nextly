@@ -19,6 +19,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
+import { setCssNamesShown } from "./support/css-names";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -251,51 +252,60 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
   await seed(page, { tokens: TOKENS });
   await page.setViewportSize({ width: 1280, height: 720 });
   await openEditorWith(page, NODES, "rows-text");
-  await openDesign(page, "Colors");
-  const panel = page.getByRole("region", { name: "Design panel" });
+  // The code name line shows while "Show CSS names" is on.
+  await setCssNamesShown(page, "rows-text", true);
+  try {
+    await openDesign(page, "Colors");
+    const panel = page.getByRole("region", { name: "Design panel" });
 
-  await panel.getByRole("button", { name: "Add color" }).click();
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
-  await expect(code).toHaveText("--site-color-new-colour");
-  const name = page.locator(".nx-vars-editor").getByLabel("Name", {
-    exact: true,
-  });
-  await expect(name).toBeFocused();
-  // Each key, read back before the next: the code name follows.
-  for (const [typed, expected] of [
-    ["T", "--site-color-t"],
-    ["i", "--site-color-ti"],
-    ["d", "--site-color-tid"],
-    ["e", "--site-color-tide"],
-  ] as const) {
-    await page.keyboard.type(typed);
-    await expect(code).toHaveText(expected);
+    await panel.getByRole("button", { name: "Add color" }).click();
+    const editor = page.getByRole("dialog", { name: "Edit New colour" });
+    await expect(editor).toBeVisible();
+    const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
+    await expect(code).toHaveText("--site-color-new-colour");
+    const name = page.locator(".nx-vars-editor").getByLabel("Name", {
+      exact: true,
+    });
+    await expect(name).toBeFocused();
+    // Each key, read back before the next: the code name follows.
+    for (const [typed, expected] of [
+      ["T", "--site-color-t"],
+      ["i", "--site-color-ti"],
+      ["d", "--site-color-tid"],
+      ["e", "--site-color-tide"],
+    ] as const) {
+      await page.keyboard.type(typed);
+      await expect(code).toHaveText(expected);
+    }
+    await expect(
+      page
+        .locator(".nx-vars-editor")
+        .getByText(/^Stays the same when you rename/)
+    ).toHaveCount(0);
+    // Closed, it is saved under that code name.
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".nx-vars-editor")).toHaveCount(0);
+    await expect.poll(() => storedNames(page)).toContain("color.tide=Tide");
+
+    // Renamed once saved: the code name stays, and the editor says why.
+    await panel.getByRole("button", { name: /^Tide,/ }).click();
+    const saved = page.locator(".nx-vars-editor");
+    await expect(code).toHaveText("--site-color-tide");
+    await expect(
+      saved.getByText(
+        "Stays the same when you rename, so CSS that uses it keeps working"
+      )
+    ).toBeVisible();
+    const renamed = saved.getByLabel("Name", { exact: true });
+    await renamed.fill("Lagoon");
+    await renamed.press("Enter");
+    await expect(code).toHaveText("--site-color-tide");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => storedNames(page)).toContain("color.tide=Lagoon");
+  } finally {
+    await page.keyboard.press("Escape");
+    await setCssNamesShown(page, "rows-text", false);
   }
-  await expect(
-    page.locator(".nx-vars-editor").getByText(/^Stays the same when you rename/)
-  ).toHaveCount(0);
-  // Closed, it is saved under that code name.
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".nx-vars-editor")).toHaveCount(0);
-  await expect.poll(() => storedNames(page)).toContain("color.tide=Tide");
-
-  // Renamed once saved: the code name stays, and the editor says why.
-  await panel.getByRole("button", { name: /^Tide,/ }).click();
-  const saved = page.locator(".nx-vars-editor");
-  await expect(code).toHaveText("--site-color-tide");
-  await expect(
-    saved.getByText(
-      "Stays the same when you rename, so CSS that uses it keeps working"
-    )
-  ).toBeVisible();
-  const renamed = saved.getByLabel("Name", { exact: true });
-  await renamed.fill("Lagoon");
-  await renamed.press("Enter");
-  await expect(code).toHaveText("--site-color-tide");
-  await page.keyboard.press("Escape");
-  await expect.poll(() => storedNames(page)).toContain("color.tide=Lagoon");
 });
 
 /**

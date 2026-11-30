@@ -11,6 +11,14 @@
  * @module feeds/rss
  */
 
+/** A picture of an item, as its enclosure names it. */
+export interface RssImage {
+  /** Its address, whole. */
+  url: string;
+  /** Its media type, such as `image/jpeg`. */
+  type: string;
+}
+
 /** One item as the feed writes it. */
 export interface RssItem {
   title: string;
@@ -25,6 +33,8 @@ export interface RssItem {
   /** Who wrote it, by name: `dc:creator`, since RSS's own `author` must be an email. */
   author?: string;
   categories?: readonly string[];
+  /** Its picture, which feed readers show beside it: one `enclosure`. */
+  image?: RssImage;
 }
 
 /** The feed as a whole. */
@@ -131,6 +141,14 @@ function itemLines(item: RssItem): string[] {
     ...(item.categories ?? []).flatMap(category =>
       element("category", category, inner)
     ),
+    // RSS asks an enclosure's size in bytes; 0 says it is not known, as the
+    // RSS Best Practices Profile has it, so no picture is fetched to write
+    // the feed.
+    ...(item.image === undefined
+      ? []
+      : [
+          `${inner}<enclosure url="${escaped(item.image.url)}" length="0" type="${escaped(item.image.type)}"/>`,
+        ]),
     `${at}</item>`,
   ];
 }
