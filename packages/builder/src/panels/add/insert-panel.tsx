@@ -797,7 +797,7 @@ function usePlaceChoice({
   selectedId: string | null;
   offersAtRest: ReadonlyMap<string, EntryOffer>;
   switchable: PlaceSwitchFacts | undefined;
-  insert: (offer: EntryOffer | undefined) => void;
+  insert: (offer: EntryOffer | undefined) => boolean;
   root: React.RefObject<HTMLElement | null>;
 }) {
   const [choice, setChoice] = useChosenPlace(selectedId);
@@ -810,10 +810,10 @@ function usePlaceChoice({
     const offer = offersAtRest.get(entryId);
     const pressed = shownChoiceOf(offer, choice, switchable);
     const chosen = offerFor(offer, clickChoice(pressed, choice, alt.take()));
-    insert(chosen);
     // The switch goes back to its default after an add, and keeps its flip
-    // when the click added nothing (a tile the chosen half refuses).
-    if (chosen?.place !== undefined) setChoice(undefined);
+    // when nothing was added (a tile the chosen half refuses, or an insert
+    // the store refuses).
+    if (insert(chosen)) setChoice(undefined);
   };
   return { choice, setChoice, offers, add, alt };
 }

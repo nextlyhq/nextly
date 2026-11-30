@@ -650,6 +650,59 @@ describe("the Inside / After switch", () => {
     expect(pressed()).toBe("Inside Buttons box");
   });
 
+  it("keeps the flip when the editor refuses the add", () => {
+    registerWithImage();
+    const editor = boxesEditor("buttons");
+    // The store refuses the insert (a page limit, say): nothing was added.
+    editor.apply.mockReturnValueOnce(null);
+    render(<InsertPanel editor={editor} />);
+    fireEvent.click(half("After it"));
+    fireEvent.click(tile("Image"));
+    expect(editor.apply).toHaveBeenCalledTimes(1);
+    fireEvent.pointerMove(tile("Heading"));
+    expect(pressed()).toBe("After it");
+  });
+
+  it("leaves Inside open at rest with Columns selected, which take only a Column", () => {
+    registerWithImage();
+    registerBlocks(
+      [
+        {
+          ...base,
+          name: "core/columns",
+          editor: { label: "Columns", category: "layout" },
+          slots: { children: { allow: ["core/column"] } },
+        },
+      ] as never,
+      { source: "core" }
+    );
+    const columnsPage = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "cols",
+          type: "core/columns",
+          version: 1,
+          props: {},
+          slots: {
+            children: [
+              { id: "c1", type: "core/column", version: 1, props: {} },
+            ],
+          },
+        },
+      ],
+    } as BlockDocument;
+    render(
+      <InsertPanel editor={{ ...editorOn("cols"), document: columnsPage }} />
+    );
+    // No content block goes inside, but a Column does: Inside is not refused.
+    expect(pressed()).toBe("After it");
+    expect(half("Inside Columns").getAttribute("aria-disabled")).toBeNull();
+    fireEvent.pointerMove(tile("Heading"));
+    expect(half("Inside Columns").getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("does not take Enter on a half for the highlighted tile", () => {
     registerWithImage();
     const editor = boxesEditor("buttons");

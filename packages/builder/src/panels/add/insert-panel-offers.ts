@@ -122,12 +122,15 @@ export function offerFor(
 /**
  * The selected block the Add panel's switch offers Inside and After for, and
  * which half a content block takes at rest, with each half's refusal where no
- * content block on offer can take it.
+ * block on offer can take it.
  */
 export interface PlaceSwitchFacts {
   readonly selectedId: string;
   readonly rest: PlaceChoice;
-  /** The place a content block takes at each half, where one does. */
+  /**
+   * The place each half adds at: where a content block goes, or, where none
+   * can, where another block does.
+   */
   readonly places: Readonly<Partial<Record<PlaceChoice, InsertionCandidate>>>;
   readonly refusals: Readonly<Partial<Record<PlaceChoice, string>>>;
 }
@@ -194,8 +197,11 @@ export interface InsertOffers {
   readonly offers: ReadonlyMap<string, EntryOffer>;
   /** The definitions an insert builds a block's children from. */
   readonly blockSource: Parameters<typeof nodeForEntry>[1];
-  /** Add an entry where its offer says, or nothing when it was refused. */
-  readonly insert: (offer: EntryOffer | undefined) => void;
+  /**
+   * Add an entry where its offer says, or nothing when it was refused; and
+   * whether it was added (the store can still refuse it, a page limit say).
+   */
+  readonly insert: (offer: EntryOffer | undefined) => boolean;
   /**
    * With a block that holds blocks selected (and no explicit place), the
    * facts the Add panel's Inside / After switch is drawn from.
@@ -388,8 +394,8 @@ export function useInsertOffers({
    * it stays reachable so its reason can be read, and choosing it changes
    * nothing.
    */
-  const insert = (offer: EntryOffer | undefined) => {
-    if (offer?.place === undefined) return;
+  const insert = (offer: EntryOffer | undefined): boolean => {
+    if (offer?.place === undefined) return false;
     const { entry } = offer;
     const place = offer.place.at;
     // Named against the page as it is before the insert, where the place's
@@ -405,11 +411,12 @@ export function useInsertOffers({
         : entry.kind === "component"
           ? insertComponent(entry, place)
           : insertBlock(entry, place);
-    if (!inserted) return;
+    if (!inserted) return false;
     announce(said);
     // Only a block is counted toward the most used: a saved section or a
     // component is the site's own content, one search away.
     if (entry.kind === "block") recordInsert(usage, entry.blockName);
+    return true;
   };
 
   /** Place one block, and whether it was placed. */
@@ -525,8 +532,8 @@ export function useInsertOffers({
 
 /**
  * What the switch is drawn from, when the selection offers a choice: which
- * half a content block takes at rest, and why a half no content block on
- * offer can take is refused (the first content block's reason there).
+ * half a content block takes at rest, and why a half no block on offer can
+ * take is refused (the first content block's reason there).
  */
 function switchFacts(
   selectedId: string | null,
@@ -540,10 +547,17 @@ function switchFacts(
   }
   const refusals: Partial<Record<PlaceChoice, string>> = {};
   const places: Partial<Record<PlaceChoice, InsertionCandidate>> = {};
+  const isContent = (offer: EntryOffer): boolean =>
+    (roles.get(offer.entry.id) ?? "content") === "content";
+  // Content blocks first, so the words name where a content block goes.
+  const ordered = [
+    ...[...offers.values()].filter(isContent),
+    ...[...offers.values()].filter(offer => !isContent(offer)),
+  ];
   for (const half of ["inside", "after"] as const) {
-    const halves = [...offers.values()]
-      .filter(offer => (roles.get(offer.entry.id) ?? "content") === "content")
-      .map(offer => offer.alternatives?.[half]);
+    const halves = ordered.map(offer => offer.alternatives?.[half]);
+    // A half is refused only when no block on offer can take it: Columns
+    // refuse every content block inside, and still take a Column.
     const taken = halves.find(offer => offer?.place !== undefined)?.place;
     if (taken !== undefined) {
       places[half] = taken;
