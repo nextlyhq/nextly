@@ -612,6 +612,44 @@ describe("Align while Spread is on", () => {
     expect(within(arrange()).queryByRole("status")).toBeNull();
   });
 
+  it("still writes a press that ends the stretch: Top right from stretched blocks moves them", () => {
+    for (const alignItems of ["stretch", undefined]) {
+      mount({
+        base: {
+          base: {
+            display: "flex",
+            justifyContent: "space-between",
+            ...(alignItems === undefined ? {} : { alignItems }),
+          },
+        },
+      });
+      fireEvent.click(
+        within(group("Align")).getByRole("radio", { name: "Top right" })
+      );
+      expect(stored().alignItems).toBe("start");
+      expect(within(arrange()).queryByRole("status")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("clears the line when another Spread choice is chosen", () => {
+    mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        },
+      },
+    });
+    fireEvent.click(
+      within(group("Align")).getByRole("radio", { name: "Middle right" })
+    );
+    expect(within(arrange()).getByRole("status")).toBeDefined();
+    choose("Spread", "Space around");
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+  });
+
   it("marks nothing while Spread is Packed", () => {
     mount({ base: { base: { display: "flex" } } });
     for (const point of points()) {

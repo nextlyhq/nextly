@@ -567,6 +567,8 @@ function ModeRows({
       key={editedAs}
       point={arrange.align}
       onChoose={point => apply(planAlign(tiers, editing, point))}
+      movesNothing={point => alignMovesNothing(tiers, editing, point)}
+      spread={arrange.mode === "row" ? arrange.spread : undefined}
       held={
         arrange.mode === "row" && arrange.spread !== "packed"
           ? spreadAxis(arrange.stacked, tiers.flow)
@@ -657,6 +659,30 @@ const POINT_NAMES: Readonly<Record<AlignY, Readonly<Record<AlignX, string>>>> =
     },
   };
 
+/**
+ * Whether choosing a point would leave every value Align writes as it is in
+ * force at the edited device: read from the writes themselves, so a stretch
+ * ended by a top is a change, and a value lent by a wider device or the
+ * Normal state counts as in force.
+ */
+function alignMovesNothing(
+  tiers: LayoutTiers,
+  editing: string,
+  point: AlignPoint
+): boolean {
+  const now = tiers.inForce(editing);
+  return planAlign(tiers, editing, point).every(write =>
+    samePlace(write.value ?? undefined, now[write.property])
+  );
+}
+
+/** Two values of a place, with no value, `normal` and `stretch` one. */
+function samePlace(a: string | undefined, b: string | undefined): boolean {
+  const plain = (value: string | undefined) =>
+    value === "normal" || value === "stretch" ? undefined : value;
+  return plain(a) === plain(b);
+}
+
 /** A point's name: "Top left", "Centre", "Bottom right". */
 function pointName(point: AlignPoint): string {
   return POINT_NAMES[point.y][point.x];
@@ -670,10 +696,16 @@ function pointName(point: AlignPoint): string {
 function AlignGrid({
   point,
   onChoose,
+  movesNothing,
+  spread,
   held,
 }: {
   point: AlignPoint | undefined;
   onChoose: (point: AlignPoint | null) => void;
+  /** Whether choosing a point would change nothing in force. */
+  movesNothing: (point: AlignPoint) => boolean;
+  /** The Spread choice, for a Row. */
+  spread: Spread | undefined;
   /** The axis Spread holds, while it is on. */
   held: "x" | "y" | undefined;
 }): React.JSX.Element {
@@ -693,11 +725,12 @@ function AlignGrid({
     readonly over: AlignPoint;
     readonly held: "x" | "y";
   } | null>(null);
-  // Spread turned off or on again starts afresh: the line was about a press
-  // under the Spread that was on then.
-  const [heldBefore, setHeldBefore] = React.useState(held);
-  if (heldBefore !== held) {
-    setHeldBefore(held);
+  // Another Spread choice, or Spread turned off or on, starts afresh: the
+  // line was about a press under the Spread chosen then.
+  const spreadNow = `${held ?? ""} ${spread ?? ""}`;
+  const [spreadBefore, setSpreadBefore] = React.useState(spreadNow);
+  if (spreadBefore !== spreadNow) {
+    setSpreadBefore(spreadNow);
     setUnmoved(null);
   }
   const press = (to: AlignPoint | null) => {
@@ -705,9 +738,8 @@ function AlignGrid({
       to !== null &&
       held !== undefined &&
       point !== undefined &&
-      (held === "x"
-        ? to.y === point.y && to.x !== point.x
-        : to.x === point.x && to.y !== point.y);
+      (held === "x" ? to.x !== point.x : to.y !== point.y) &&
+      movesNothing(to);
     if (onlyHeldAxis && point !== undefined && held !== undefined) {
       // Written, it would store nothing new here but could pin a value a
       // wider device or the Normal state lends: so nothing is written.
