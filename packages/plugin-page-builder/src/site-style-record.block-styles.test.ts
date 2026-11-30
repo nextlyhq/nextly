@@ -123,7 +123,7 @@ describe("a ★ on an override of a built-in", () => {
 describe("a built-in block style's name", () => {
   it("can't be changed: a block or a plugin names it in code", () => {
     expect(issuesOf([{ ...text, label: "Link" }])).toEqual([
-      'classes[0] is a built-in block style, "Text", so it can\'t be renamed.',
+      'classes[0] is a built-in block style, "Link style", so it can\'t be renamed.',
     ]);
     expect(issuesOf([{ ...text, slug: "button-link" }])).not.toEqual([]);
   });
