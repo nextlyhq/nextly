@@ -37,6 +37,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 
 import { deepActiveElement } from "../canvas/dom-kind";
+import { industryWordsFor } from "../glossary/industry-words";
 
 import { useModalKeyboardHold } from "./modal-keyboard-hold";
 import { useShellIsActive } from "./shell-active";
@@ -286,6 +287,9 @@ function searchGroups(
   query: string,
   declared: readonly CommandGroupOptions[]
 ): ShownGroup[] {
+  // An industry word is also searched as the plain word it names: "token"
+  // finds what "Variables" would, scored as the better of the two.
+  const queries = [query, ...industryWordsFor(query)];
   return available.flatMap(({ group, commands }) => {
     const options = declared.find(entry => entry.name === group);
     const ranked =
@@ -295,7 +299,11 @@ function searchGroups(
             .map((command, index) => ({
               command,
               index,
-              score: commandDefaultFilter(searchText(command), query),
+              score: Math.max(
+                ...queries.map(each =>
+                  commandDefaultFilter(searchText(command), each)
+                )
+              ),
             }))
             .filter(entry => entry.score > 0)
             // Ties keep the host's order, so equal matches do not shuffle between keystrokes.

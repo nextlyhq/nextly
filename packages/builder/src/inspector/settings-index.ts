@@ -18,6 +18,7 @@
  *
  * @module settings-index
  */
+import { industryWordsFor } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
 export type SettingTab = "content" | "style" | "advanced";
@@ -98,10 +99,17 @@ function compact(text: string): string {
   return normalise(text).replace(/ /g, "");
 }
 
-/** The query, and each other word for it, as the matcher looks for them. */
+/**
+ * The query, and each other word for it, as the matcher looks for them: its
+ * synonyms, and the plain word an industry word names ("z-index" asks for
+ * "Overlap order").
+ */
 function searchedFor(query: string): readonly string[] {
   const asked = compact(query);
-  const words = new Set([asked]);
+  const words = new Set([
+    asked,
+    ...industryWordsFor(query).map(word => compact(word)),
+  ]);
   for (const group of SYNONYMS) {
     if (group.some(word => compact(word) === asked)) {
       for (const word of group) words.add(compact(word));
@@ -132,7 +140,7 @@ export function filtering(filter: SettingsFilter): boolean {
 }
 
 /** The entries a filter keeps, in the panel's order. */
-export function filterEntries(
+export function filterSettings(
   entries: readonly SettingEntry[],
   filter: SettingsFilter
 ): SettingEntry[] {

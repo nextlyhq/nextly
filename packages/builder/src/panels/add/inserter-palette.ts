@@ -8,6 +8,7 @@
 
 import { EDITOR_WORDS } from "../../editor-words";
 import { ADD_PANEL_WORDS } from "../../glossary";
+import { industryWordsFor } from "../../glossary/industry-words";
 
 import {
   COMPONENT_CATEGORY,
@@ -33,8 +34,16 @@ export function filterEntries<TEntry extends InsertEntry>(
 ): TEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [...entries];
+  // An industry word also searches for the plain word it names: "insert"
+  // finds what "add" finds.
+  const needles = [
+    needle,
+    ...industryWordsFor(query).map(word => word.toLowerCase()),
+  ];
   return entries.filter(entry =>
-    searchableWords(entry).some(field => field.toLowerCase().includes(needle))
+    searchableWords(entry).some(field =>
+      needles.some(each => field.toLowerCase().includes(each))
+    )
   );
 }
 
