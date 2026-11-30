@@ -165,11 +165,8 @@ test("the colour picker takes any notation, and Recent colours outlast a reload"
   await recent(page).getByRole("button", { name: "#00aaff" }).click();
   await expect(recent(page)).toHaveCount(0);
   await expect(field).toHaveValue("#00aaff");
-  await expect(
-    page.getByText(
-      "Not adapted to dark mode. Choose a variable to follow light and dark."
-    )
-  ).toBeVisible();
+  // One line in sight, its advice in its tooltip.
+  await expect(page.getByText("Not adapted to dark mode.")).toBeVisible();
 
   // A colour variable's picker in Design shows the same list.
   const panel = page.getByRole("region", { name: "Design panel" });

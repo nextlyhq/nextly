@@ -55,11 +55,14 @@ function HintContent({
 export function CssHint({
   writes,
   summary,
+  opensOnTap,
   children,
 }: {
   writes: string | undefined;
   /** What the control does, in words, said above the code. */
   summary?: string | undefined;
+  /** A tap opens it too: for help that lives only in this tooltip. */
+  opensOnTap?: boolean;
   /** The control: one element, which becomes the tooltip's trigger. */
   children: React.ReactElement<TriggerHandlers>;
 }): React.JSX.Element {
@@ -72,6 +75,7 @@ export function CssHint({
         content={<HintContent summary={summary} writes={writes} />}
         side="left"
         align="start"
+        {...(opensOnTap === undefined ? {} : { opensOnTap })}
       >
         {React.cloneElement(children, {
           ...ownElementsOnly(children.props),
