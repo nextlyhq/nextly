@@ -188,3 +188,13 @@ export const TEXT_PREVIEW_WORDS = {
   measuredTip:
     "Not set here. Measured on the page; your site's own CSS sets it.",
 } as const;
+
+/**
+ * How the panel says linking is done. Under a Text's words: how to link some
+ * of them, with the Link key as this keyboard spells it ("⌘K" on Apple,
+ * "Ctrl+K" elsewhere).
+ */
+export const LINK_HINT_WORDS = {
+  linkWords: (keys: string): string =>
+    `To link words, select them on the page and press Link (${keys}).`,
+} as const;

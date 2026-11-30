@@ -77,10 +77,10 @@ export interface ContainerProps {
    */
   contentWidth?: string | TokenRef;
   /**
-   * Where the whole block links to. Only the presets that declare it (Box and
-   * Card) render it: linked, the root element is an `<a>` instead of the `as`
+   * Where the whole block links to. Box, Card and Column declare it; Box and
+   * Card render it: linked, the root element is an `<a>` instead of the `as`
    * tag, which is what makes the block interactive content and refuses
-   * anything interactive inside it.
+   * anything interactive inside it. Column stores it and draws its own tag.
    */
   link?: string;
   /** The entry a linkable preset links to, with `entryId`; beats `link`. */
@@ -91,6 +91,12 @@ export interface ContainerProps {
   target?: "_self" | "_blank";
   /** A linkable preset's link relationship tokens (`nofollow`, …). */
   rel?: string;
+  /**
+   * What a screen reader calls a linkable preset's link, where the author
+   * names it ("Screen reader label"). Left empty, the link is named as it is
+   * without one.
+   */
+  linkLabel?: string;
 }
 
 /**
@@ -242,20 +248,27 @@ export function containerContentModel(props: ContainerProps): ContentModel {
 
 /**
  * A linkable preset's link settings: where it links (`link`, an address, or
- * an entry), how it opens, and its relationship. Declared once, as
- * {@link CONTENT_WIDTH_PROPS} is, so Box and Card cannot drift apart in what
- * they store or where each setting is edited. The address keeps its stored
- * name, `link`; the entry, the new tab and the relationship are the names
- * every linking block stores them under (`LINK_PROPS`), which the editor's
- * link control groups and the renderer follows.
+ * an entry), how it opens, its relationship, and what a screen reader calls
+ * it. Declared once, as {@link CONTENT_WIDTH_PROPS} is, so Box, Card and
+ * Column cannot drift apart in what they store or where each setting is
+ * edited. The address keeps its stored name, `link`; the entry, the new tab
+ * and the relationship are the names every linking block stores them under
+ * (`LINK_PROPS`), which the editor's link control groups and the renderer
+ * follows.
  *
- * Content › Link for where it goes and how it opens; the relationship is
- * HTML a visitor never reads, so Advanced › HTML.
+ * Content › Link for where it goes, how it opens and what it is called; the
+ * relationship is HTML a visitor never reads, so Advanced › HTML.
+ *
+ * @param block - what the author calls the block, in lower case ("card"),
+ *   for the line under its Link that says what a visitor can click.
  */
 export function containerLinkProps(
-  hint?: string
+  block: string
 ): Readonly<
-  Record<"link" | "entryCollection" | "entryId" | "target" | "rel", PropSchema>
+  Record<
+    "link" | "entryCollection" | "entryId" | "target" | "linkLabel" | "rel",
+    PropSchema
+  >
 > {
   return {
     link: {
@@ -263,11 +276,19 @@ export function containerLinkProps(
       role: "content",
       type: "url",
       section: "Link",
-      ...(hint === undefined ? {} : { hint }),
+      hint: `Visitors can click anywhere on the ${block}.`,
     },
     entryCollection: { ...LINK_PROPS.entryCollection, section: "Link" },
     entryId: { ...LINK_PROPS.entryId, section: "Link" },
     target: { ...LINK_PROPS.target, section: "Link" },
+    // Optional: left empty, the link keeps the name it is given without one,
+    // which the editor shows in the empty field.
+    linkLabel: {
+      label: "Screen reader label",
+      role: "content",
+      type: "text",
+      section: "Link",
+    },
     rel: { ...LINK_PROPS.rel, group: "advanced" },
   };
 }
