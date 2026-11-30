@@ -367,7 +367,13 @@ export function routeDeclarations(
   }
   const routed: RoutedRule[] = [];
   for (const { routes, declarations: group } of groups.values()) {
-    const off = `${root}:not(${wrappersOf(routes).join(", ")})${state}`;
+    // Off the wrapper. A part that lays out its block's children routes
+    // only that block's rules, so a rule it splits must weigh what a rule it
+    // leaves whole does (a shared style worn by a Box and by the block beside
+    // a style worn by the Box alone): the `:not()` adds no weight there. The
+    // routes that take a picture's corners split every rule alike, as before.
+    const not = `:not(${wrappersOf(routes).join(", ")})`;
+    const off = `${root}${routes.every(route => route.laysOut) ? `:where(${not})` : not}${state}`;
     const onto = routedSelectors(root, state, routes);
     routed.push({ selector: off, declarations: group, boxes: [off] });
     routed.push({

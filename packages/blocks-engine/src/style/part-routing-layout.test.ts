@@ -185,6 +185,19 @@ describe("a part that takes the root's display", () => {
     );
   });
 
+  it("keeps a shared style the block wears as heavy as one it doesn't", () => {
+    // Worn by the block and by a Box, the row is split; another style worn
+    // by the Box alone isn't. Their rules on the Box weigh the same, so the
+    // library's order still decides between them.
+    const css = compile({ classes: [rowStyle.id] }, {}, [
+      { id: "b1", type: BOX_TYPE, classes: [rowStyle.id] },
+    ]);
+    expect(
+      bodiesAt(css, `.nx-pb-page.nx-pb-page .nx-c-row:where(:not(${SHELL}))`)
+    ).toEqual(["display: flex; flex-direction: row"]);
+    expect(css).not.toContain(`.nx-pb-page.nx-pb-page .nx-c-row:not(`);
+  });
+
   it("routes a shared style's row only where the block wears it", () => {
     const css = compile({}, {}, [
       { id: "b1", type: BOX_TYPE, classes: [rowStyle.id] },
