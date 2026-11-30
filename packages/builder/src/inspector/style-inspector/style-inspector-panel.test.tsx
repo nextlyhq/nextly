@@ -6109,9 +6109,14 @@ describe("an image's focal point", () => {
 describe("an image's fit", () => {
   it("is named Image fit, its CSS name in the label's tooltip", async () => {
     // "Object fit" is how CSS names it; the panel's word is "Image fit".
-    mount(
-      { dimensions: true },
-      { base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } }
+    register({ dimensions: true });
+    render(
+      <StyleInspectorPanel
+        editor={editorFor(
+          documentOf({ base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } })
+        )}
+        renderedTag="img"
+      />
     );
     openSection(/^Size/);
     expect(screen.getByRole("radiogroup", { name: "Image fit" })).toBeDefined();
@@ -6438,6 +6443,16 @@ describe("which elements count as media for the fit controls", () => {
     expect(fitName("video")).toBe("Fit");
     // The control: a picture keeps its own word.
     expect(fitName("img")).toBe("Image fit");
+  });
+
+  it("names the fit plainly Fit where nothing says the block draws a picture", () => {
+    // As a block style is edited from Design: no block on the canvas, so
+    // nothing says what it draws, and an Embed's style is no picture's.
+    register({ dimensions: true });
+    render(<StyleInspectorPanel editor={editorFor(documentOf())} />);
+    openSection(/^Size/);
+    expect(screen.queryByRole("radiogroup", { name: "Fit" })).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Image fit" })).toBeNull();
   });
 
   it("shows them before the canvas has said what the block draws", () => {

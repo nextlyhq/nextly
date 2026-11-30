@@ -267,16 +267,15 @@ export function rendersMedia(
 }
 
 /**
- * Whether the media the block renders is a picture: an image, or a picture
- * of its own inside a link or a figure. `undefined` until the canvas has said
- * what the block draws.
+ * Whether the block is known to draw a picture: an image, or a picture of
+ * its own inside a link or a figure. Not before the canvas has said what the
+ * block draws, nor where there is no block on it.
  */
 export function drawsPicture(
   renderedTag: string | undefined,
   renderedPicture?: string
-): boolean | undefined {
-  if (renderedPicture !== undefined) return true;
-  return renderedTag === undefined ? undefined : renderedTag === "img";
+): boolean {
+  return renderedPicture !== undefined || renderedTag === "img";
 }
 
 /** The props one section is drawn from. */

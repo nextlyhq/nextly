@@ -124,8 +124,9 @@ export interface StyleInspectionOptions extends StyleControlOptions {
   readonly media?: boolean;
   /**
    * Whether that media is a picture (an image, or a picture element the block
-   * draws), which names its fit "Image fit". `false` names it plainly "Fit",
-   * as on an Embed's frame or a video; unknown keeps the picture's word.
+   * draws), which names its fit "Image fit". Otherwise it is plainly "Fit":
+   * on an Embed's frame or a video, and wherever nothing says what the block
+   * draws, as a block style edited from Design, with no block on the canvas.
    */
   readonly picture?: boolean;
   /**
@@ -937,9 +938,9 @@ function inspectProperty(
     // told only the path would answer for whichever asked first.
     variantAt: path => options.variantAt?.(property, path),
   });
-  // The fit is named for a picture only where the block draws one.
+  // The fit is named for a picture only where the block is known to draw one.
   const short =
-    property === "objectFit" && options.picture === false
+    property === "objectFit" && options.picture !== true
       ? IMAGE_FIT_WORDS.mediaFit
       : SHORT_LABELS[property];
   return {
