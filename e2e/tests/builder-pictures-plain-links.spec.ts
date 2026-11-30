@@ -86,8 +86,14 @@ async function differencesFromDrawing(picture: Locator): Promise<string[]> {
     if (copy === null || drawn === null || drawn === undefined) {
       return ["no copy or no drawing to compare"];
     }
-    const copies = [...copy.querySelectorAll<HTMLElement>("*")];
-    const originals = [...drawn.querySelectorAll<HTMLElement>("*")];
+    // The drawing's sheets style the copy from where they are and are left
+    // out of it, so both sides are compared without them.
+    const drawnElements = (root: Element) =>
+      [...root.querySelectorAll<HTMLElement>("*")].filter(
+        element => !element.matches('style, link[rel="stylesheet"]')
+      );
+    const copies = drawnElements(copy);
+    const originals = drawnElements(drawn);
     if (copies.length !== originals.length) {
       return [`${copies.length} elements copied of ${originals.length}`];
     }
