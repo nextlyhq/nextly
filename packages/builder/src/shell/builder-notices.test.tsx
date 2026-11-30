@@ -394,6 +394,39 @@ describe("a notice with an action", () => {
   });
 });
 
+describe("a notice raised with a signal", () => {
+  function Queue({ signal }: { signal: AbortSignal }) {
+    const notices = useNoticeQueue();
+    return (
+      <>
+        <button
+          onClick={() => notices.raise("Changed", { signal })}
+          type="button"
+        >
+          raise
+        </button>
+        <BuilderNoticeRegion
+          notices={notices.notices}
+          onDismiss={notices.dismiss}
+        />
+      </>
+    );
+  }
+
+  it("is withdrawn when the signal aborts, and never shown once it has", () => {
+    const controller = new AbortController();
+    render(<Queue signal={controller.signal} />);
+    fireEvent.click(screen.getByRole("button", { name: "raise" }));
+    expect(screen.getByRole("status").textContent).toContain("Changed");
+
+    act(() => controller.abort());
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "raise" }));
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+});
+
 describe("a rename refused after the panel is gone", () => {
   type Outcome = { ok: true } | { ok: false; reason: string };
   type Rename = (

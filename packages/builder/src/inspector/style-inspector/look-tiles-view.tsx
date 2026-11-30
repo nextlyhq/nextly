@@ -390,6 +390,15 @@ export function LookTiles({
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
   const keyRun = React.useRef<KeyRun | null>(null);
+  // Aborted when the tiles go (another tab, another block): the notice's
+  // Undo reads the block through them, so it goes with them rather than
+  // acting on what they last saw.
+  const mounted = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    mounted.current = controller;
+    return () => controller.abort();
+  }, []);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -428,6 +437,7 @@ export function LookTiles({
     keyRun.current = run;
     notify(styleChangedTo(tile.name), {
       key: BLOCK_STYLE_NOTICE,
+      signal: mounted.current?.signal,
       action: {
         label: "Undo",
         run: () => {

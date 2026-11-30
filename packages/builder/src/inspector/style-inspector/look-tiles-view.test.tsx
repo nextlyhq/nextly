@@ -729,6 +729,20 @@ describe("a block style changed from the keyboard", () => {
     ]);
   });
 
+  it("withdraws the notice when the tiles go, so Undo never acts on what they last saw", () => {
+    // Undo reads the block through the tiles. Gone (the author opened
+    // another tab), a later choice made after coming back would be undone
+    // from the old reading.
+    mountWithNotices(nodeOf("core/button"));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    expect(notice().textContent).toContain("Style changed to Secondary ·");
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
+
+    expect(screen.queryByRole("radiogroup", { name: "Block style" })).toBeNull();
+    expect(notice().textContent).toBe("");
+  });
+
   it("says nothing for a click, which is meant", () => {
     const onApply = mountWithNotices(nodeOf("core/section"));
     fireEvent.click(tile("Hero"), { detail: 1 });

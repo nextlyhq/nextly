@@ -91,6 +91,12 @@ export interface NoticeOptions {
    * through choices leaves one notice, whose action answers the last step.
    */
   readonly key?: string | undefined;
+  /**
+   * Withdraws the notice when it aborts: for news whose action reads state
+   * only its raiser holds, so the notice goes when the raiser does rather
+   * than offering an action that would act on what it last saw.
+   */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** One thing that failed or changed, in the words an author reads. */
@@ -239,9 +245,15 @@ export function useNoticeQueue(): NoticeQueue {
 
   const raise = React.useCallback(
     (message: string, options: NoticeOptions = {}) => {
+      const { action, key, signal } = options;
+      if (signal?.aborted === true) return;
       nextId.current += 1;
       const id = `notice-${nextId.current}`;
-      const { action, key } = options;
+      signal?.addEventListener(
+        "abort",
+        () => setNotices(current => current.filter(each => each.id !== id)),
+        { once: true }
+      );
       setNotices(current => {
         // A newer notice of the same kind replaces the older, whose action
         // would now answer a step that is no longer the last.
