@@ -953,9 +953,12 @@ describe("one usage event per stream, however it ends", () => {
         Symbol.asyncIterator
       ]();
       await iterator.next();
-      const stopping = iterator.return?.();
+      let stopped = false;
+      void iterator.return?.().then(() => {
+        stopped = true;
+      });
       await vi.advanceTimersByTimeAsync(STREAM_USAGE_WAIT_MS);
-      await stopping;
+      expect(stopped).toBe(true);
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({ result: "cancelled", tokensIn: 0 });
     } finally {
@@ -1027,8 +1030,10 @@ describe("one usage event per stream, however it ends", () => {
       });
       await vi.advanceTimersByTimeAsync(STREAM_USAGE_WAIT_MS - 1);
       expect(stopped).toBe(false);
+      // Checked, never awaited, for the reason the listener test gives.
       await vi.advanceTimersByTimeAsync(1);
-      await stopping;
+      expect(stopped).toBe(true);
+      void stopping;
       expect(events.map(e => [e.result, e.tokensIn])).toEqual([
         ["cancelled", 0],
       ]);
@@ -1060,6 +1065,9 @@ describe("one usage event per stream, however it ends", () => {
     await iterator.next();
     await iterator.next();
     const atEnd = iterator.next();
+    // Let the read pass the end of the text and wait on the usage before the
+    // stop claims the end.
+    await new Promise(resolve => setImmediate(resolve));
     const stopping = iterator.return?.();
     fail(new Error("usage lost"));
     await expect(atEnd).resolves.toEqual({ done: true, value: undefined });
@@ -1088,12 +1096,13 @@ describe("one usage event per stream, however it ends", () => {
         usage: Promise.resolve(USAGE),
       });
       const { service, events } = setup({ provider });
-      const read = async () => {
-        for await (const _chunk of await service.stream(person(), summary)) {
-          // read to the end
-        }
-      };
-      await expect(read()).rejects.toMatchObject({
+      const iterator = (await service.stream(person(), summary))[
+        Symbol.asyncIterator
+      ]();
+      // The provider answers the same bad read forever, so the first read
+      // must be refused: a loop to the end would never end on code that
+      // passed it through.
+      await expect(iterator.next()).rejects.toMatchObject({
         code: "EXTERNAL_SERVICE_ERROR",
       });
       expect(events.map(e => e.result)).toEqual(["failed"]);
@@ -1225,9 +1234,11 @@ describe("a usage listener that never finishes", () => {
       });
       await vi.advanceTimersByTimeAsync(USAGE_LISTENER_WAIT_MS - 1);
       expect(emitted).toBe(false);
+      // Checked, never awaited: under fake timers a wait that never ends
+      // would hold the test past its own timeout.
       await vi.advanceTimersByTimeAsync(1);
-      await emitting;
       expect(emitted).toBe(true);
+      void emitting;
     } finally {
       stop();
       vi.useRealTimers();
