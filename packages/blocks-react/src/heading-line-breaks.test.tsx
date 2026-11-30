@@ -89,6 +89,26 @@ describe("a heading with a line break, published", () => {
   });
 });
 
+describe("a heading bound to a field, published", () => {
+  it("draws the field's words as before: a newline in them is not a break", async () => {
+    // A break is the author's, typed into the heading. A field's value with
+    // a newline in it was drawn on one line before breaks, and still is.
+    const stream = await renderToReadableStream(
+      <PageRenderer
+        document={page({
+          ...block("title", "core/heading", { text: "Own", level: "h2" }),
+          bindings: { text: { $bind: "title" } },
+        })}
+        blocks={blocks}
+        context={context}
+        bindings={{ entry: { title: "From the\nentry" } }}
+      />
+    );
+    const html = await new Response(stream).text();
+    expect(firstHeading(html)).toMatch(/>From the\nentry<\/h2>$/);
+  });
+});
+
 /** A stored heading with no break, as the page drew it before breaks. */
 const STORED_HEADING =
   '<h2 class="nx-pb-1gso67mluts nx-bt-core--heading" id="a-section-title">A section title</h2>';

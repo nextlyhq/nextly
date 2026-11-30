@@ -106,6 +106,25 @@ describe("a text field that takes line breaks", () => {
     expect(enter(field, true)).toBe(false);
     expect(enter(field, false)).toBe(true);
   });
+
+  it("ends the edit on Enter, so what is typed next is a new undo step", () => {
+    mount();
+    const field = screen.getByLabelText("Text");
+    fireEvent.change(field, { target: { value: "YOUR WORKING\nPARTNER." } });
+    enter(field, false);
+    fireEvent.change(field, { target: { value: "YOUR WORKING\nPARTNER!" } });
+    expect(editorRef?.undoDepth).toBe(2);
+  });
+
+  it("keeps the edit open on Shift+Enter: the break and the words after it are one undo step", () => {
+    mount();
+    const field = screen.getByLabelText("Text");
+    fireEvent.change(field, { target: { value: "YOUR WORKING\n" } });
+    enter(field, true);
+    fireEvent.change(field, { target: { value: "YOUR WORKING\nPARTNER." } });
+    expect(editorRef?.undoDepth).toBe(1);
+    expect(stored("text")).toBe("YOUR WORKING\nPARTNER.");
+  });
 });
 
 describe("a text field that takes no line breaks", () => {

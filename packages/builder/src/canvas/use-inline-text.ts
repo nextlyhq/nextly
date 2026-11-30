@@ -213,6 +213,25 @@ export function elementWords(element: Node): string {
   return parts.join("");
 }
 
+/**
+ * Writes words into an element as the page draws them: each newline as a
+ * `<br>`, the inverse of {@link elementWords}. Writing `textContent` instead
+ * would leave a newline that shows as a space once the edit ends, and reading
+ * one back with `textContent` drops a `<br>` without a trace, so a heading's
+ * break would be lost.
+ */
+function showWords(element: HTMLElement, words: string): void {
+  const lines = words.split("\n");
+  const owner = element.ownerDocument;
+  element.replaceChildren(
+    ...lines.flatMap((line, at) =>
+      at === 0
+        ? [owner.createTextNode(line)]
+        : [owner.createElement("br"), owner.createTextNode(line)]
+    )
+  );
+}
+
 export function editableFrom(target: EventTarget | null): {
   element: HTMLElement;
   prop: string;
@@ -690,7 +709,7 @@ export function useInlineText(
       // a line held after a lock arrived still shows what the page holds.
       const restored =
         liveValueOf(editorRef.current, current) ?? session.current.opened;
-      if (restored !== null) element.textContent = restored;
+      if (restored !== null) showWords(element, restored);
     }
     release();
   }, [release]);
@@ -757,8 +776,9 @@ export function useInlineText(
     }
     // The page it was typed into is gone, but the typing is not committed:
     // it goes on in the new page's element rather than being lost with it.
+    // Read and written as words, so a line break typed there comes too.
     if (held !== null && held !== element) {
-      element.textContent = held.textContent;
+      showWords(element, elementWords(held));
     }
     elementRef.current = element;
     if (session.current.openedFor !== editing) {

@@ -106,8 +106,12 @@ function drawHeading(
   // and the boundary draws it on the same element.
   const [anchor] = headingAnchors(ctx, node, text(props.text));
   // A bound date keeps its machine-readable value, inside the anchor or the
-  // heading itself. Each line break the author typed is drawn as one.
-  const label = withBreaks(boundText(text(props.text), bound?.text));
+  // heading itself. Each line break the author typed is drawn as one; a bound
+  // field's words are drawn as they always were, a newline in them a space.
+  const label =
+    bound?.text === undefined
+      ? withBreaks(text(props.text))
+      : boundText(text(props.text), bound.text);
 
   // The text moves between two elements, which is why the block marks it rather
   // than an editor inferring it: linked, the words live inside the anchor;
@@ -140,8 +144,8 @@ function drawHeading(
  * typed). Words with no newline are drawn as they are, so a heading stored
  * without breaks is published exactly as before.
  */
-function withBreaks(label: ReactNode): ReactNode {
-  if (typeof label !== "string" || !label.includes("\n")) return label;
+function withBreaks(label: string): ReactNode {
+  if (!label.includes("\n")) return label;
   const lines = label.split("\n");
   return createElement(
     Fragment,

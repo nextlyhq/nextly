@@ -12,10 +12,13 @@ import {
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
-import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import * as React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../editor-state";
+
+import { CanvasFrameProvider } from "./canvas-frame-context";
 
 import { useInlineText, type UseInlineTextResult } from "./use-inline-text";
 
@@ -44,10 +47,13 @@ afterEach(() => {
 });
 
 let inline: UseInlineTextResult | null = null;
+/** The document as the editor holds it now. */
+let held: BlockDocument | null = null;
 
 function Canvas({ initial }: { initial: BlockDocument }) {
   const state = useEditorState({ initialDocument: initial });
   inline = useInlineText(state);
+  held = state.document;
   const props = state.document.nodes[0]?.props ?? {};
   return (
     <div data-nx-node="t">
@@ -57,7 +63,7 @@ function Canvas({ initial }: { initial: BlockDocument }) {
   );
 }
 
-function open(prop: "text" | "kicker"): HTMLElement {
+function open(prop: "text" | "kicker", text = "YOUR WORKING"): HTMLElement {
   const initial = {
     formatVersion: 1,
     kind: "page",
@@ -66,7 +72,7 @@ function open(prop: "text" | "kicker"): HTMLElement {
         id: "t",
         type: "acme/title",
         version: 1,
-        props: { text: "YOUR WORKING", kicker: "News" },
+        props: { text, kicker: "News" },
       } as BlockNode,
     ],
   } as BlockDocument;
@@ -112,5 +118,103 @@ describe("Shift+Enter in a value that takes no line breaks", () => {
     const event = press(element, true);
     expect(event.defaultPrevented).toBe(true);
     expect(inline?.editing).toBeNull();
+  });
+});
+
+/** The heading's text as the editor holds it now. */
+function storedText(): unknown {
+  return held?.nodes[0]?.props?.text;
+}
+
+describe("a break typed on the canvas", () => {
+  it("is stored as a newline when the edit finishes", () => {
+    const element = open("text");
+    // What the browser holds once Shift+Enter has broken the line.
+    element.replaceChildren(
+      "YOUR WORKING",
+      document.createElement("br"),
+      "PARTNER."
+    );
+    press(element, false);
+    expect(inline?.editing).toBeNull();
+    expect(storedText()).toBe("YOUR WORKING\nPARTNER.");
+  });
+
+  it("is drawn again as a break when the edit is cancelled", () => {
+    const element = open("text", "YOUR WORKING\nPARTNER.");
+    element.replaceChildren("Typed, then cancelled");
+    act(() => {
+      inline?.cancel();
+    });
+    // The value put back is the stored one, its break drawn as a break: a
+    // newline written as text would show as a space once the edit ends.
+    expect(element.innerHTML).toBe("YOUR WORKING<br>PARTNER.");
+    expect(storedText()).toBe("YOUR WORKING\nPARTNER.");
+  });
+});
+
+describe("a break typed on a canvas in a frame, when the frame replaces its page", () => {
+  /** A frame holding the heading, marked the way the renderer marks it. */
+  function framedPage(): { frame: HTMLIFrameElement; inside: Document } {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const inside = frame.contentDocument;
+    if (inside === null) throw new Error("no frame document");
+    inside.body.innerHTML = `
+      <div class="nx-canvas">
+        <div data-nx-node="t"><h2 data-nx-prop="text">YOUR WORKING</h2></div>
+      </div>`;
+    return { frame, inside };
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("goes on in the new page's element, break and all", () => {
+    const state = {
+      document: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          {
+            id: "t",
+            type: "acme/title",
+            version: 1,
+            props: { text: "YOUR WORKING" },
+          },
+        ],
+      },
+      selectedId: "t",
+      apply: vi.fn(() => null),
+    } as unknown as EditorState;
+    const first = framedPage();
+    let frame = first.frame;
+    function Wrapper({ children }: { children?: React.ReactNode }) {
+      return (
+        <CanvasFrameProvider frame={frame}>{children}</CanvasFrameProvider>
+      );
+    }
+    const { result, rerender } = renderHook(() => useInlineText(state), {
+      wrapper: Wrapper,
+    });
+    const pressed = first.inside.querySelector('[data-nx-prop="text"]');
+    act(() => {
+      result.current.onDoubleClick({ target: pressed });
+    });
+    expect(pressed?.getAttribute("contenteditable")).toBe("plaintext-only");
+    pressed?.replaceChildren(
+      "YOUR WORKING",
+      first.inside.createElement("br"),
+      "PARTNER."
+    );
+
+    const second = framedPage();
+    frame = second.frame;
+    rerender();
+
+    const redrawn = second.inside.querySelector('[data-nx-prop="text"]');
+    expect(redrawn?.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(redrawn?.innerHTML).toBe("YOUR WORKING<br>PARTNER.");
   });
 });
