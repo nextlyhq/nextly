@@ -39,6 +39,7 @@ import {
   type CombinedProxyAnswer,
 } from "../plugins/proxy/proxy-registry";
 import type { PluginProxyHandler } from "../plugins/proxy/proxy-types";
+import { REWRITE_HEADER } from "../plugins/proxy/rewritten-request";
 
 import { loadNextModule, requireNextApi } from "./next-api";
 
@@ -368,7 +369,10 @@ type ServedDecision = Extract<
 /**
  * Serve the page, or the address a rewrite names, with what the handlers
  * asked for: `NextResponse.next` or `NextResponse.rewrite`, each given the
- * added request headers and carrying the added response headers.
+ * added request headers and carrying the added response headers. A rewrite
+ * also names its address on the request ({@link REWRITE_HEADER}), set over
+ * any the visitor sent, since the route it reaches is handed the visitor's
+ * own address.
  */
 function serve(
   request: Request,
@@ -376,6 +380,12 @@ function serve(
   deps: NextlyProxyDeps
 ): Response {
   const requestHeaders = Object.entries(decision.requestHeaders);
+  if (decision.kind === "rewrite") {
+    requestHeaders.push([
+      REWRITE_HEADER,
+      `${decision.url.pathname}${decision.url.search}`,
+    ]);
+  }
   let init: { request: { headers: Headers } } | undefined;
   if (requestHeaders.length > 0) {
     // Next.js replaces the request's headers with the set it is handed, so

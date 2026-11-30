@@ -138,10 +138,15 @@ describe.each(getConfiguredTestDialects())(
           kind: "create-template",
           collection,
           title: collection === "posts" ? "Blog post" : "Article page",
-          publish: true,
         });
         templateOf[collection] =
           (made.body.item as TemplateActionResult).template?.id ?? "";
+        // A create makes a draft: published on its own.
+        const published = await act(cookie, {
+          kind: "publish-template",
+          id: templateOf[collection],
+        });
+        expect(published.status).toBe(200);
       }
       const hello = await entry(t, "posts", "Hello world");
       const notes = await entry(t, "posts", "Field notes");
@@ -286,9 +291,14 @@ describe.each(getConfiguredTestDialects())(
       const made = await act(cookie, {
         kind: "create-template",
         collection: "guides",
-        publish: true,
       });
       expect(made.status).toBe(200);
+      // A create makes a draft: published on its own.
+      const published = await act(cookie, {
+        kind: "publish-template",
+        id: (made.body.item as TemplateActionResult).template?.id ?? "",
+      });
+      expect(published.status).toBe(200);
       const ids: Record<string, string> = {};
       for (const team of ["open", "closed"]) {
         const created = await t.nextly.create({

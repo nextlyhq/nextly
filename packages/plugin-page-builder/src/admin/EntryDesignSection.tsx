@@ -36,9 +36,13 @@
  * - **Own design, published**: visitors see it; the same actions.
  * - **No template yet**: "Design: none yet", what a collection template is,
  *   in one line and a small picture ending at the collection's address, and
- *   "Design how each post looks" where the author may create one.
- * - **Template not published yet**: the entry is not a page on the site, so
- *   there is nothing to preview; the template to open.
+ *   "Design how each post looks" where the author may create one, which
+ *   opens the dialog the first template is made from
+ *   (`TemplateCreateDialog`), previewing this entry once made.
+ * - **Template not published yet**: "Design: <template>" with a Draft
+ *   pill, that the collection's entries follow it once it is published, and
+ *   the template to open. The entry is not a page on the site yet, so there
+ *   is nothing to preview.
  * - **Shown by the site's own page**: no published template, but the site
  *   declares where the collection's entries are shown and the page builder
  *   has no address for them, so the site's own route shows the entry. The
@@ -111,6 +115,7 @@ import {
 } from "./entry-designs-client";
 import { OwnDesignPill } from "./OwnDesignPill";
 import { routingAnswerOf } from "./TemplateAddressField";
+import { TemplateCreateDialog } from "./TemplateCreateDialog";
 import { TemplateIntro } from "./TemplateIntro";
 
 /** Which of its states the section is in. */
@@ -232,6 +237,7 @@ export function EntryDesignSection({
         <NoPublishedTemplate
           answer={answer}
           collection={collectionSlug}
+          entryId={entryId}
           held={held}
         />
       );
@@ -241,6 +247,7 @@ export function EntryDesignSection({
           answer={answer}
           address={state.address}
           collection={collectionSlug}
+          entryId={entryId}
           held={held}
         />
       );
@@ -726,10 +733,12 @@ function OwnDesign({
 function NoPublishedTemplate({
   answer,
   collection,
+  entryId,
   held,
 }: {
   answer: EntryDesignsResponse;
   collection: string;
+  entryId: string;
   held: boolean;
 }): JSX.Element {
   const { meta } = answer;
@@ -747,6 +756,7 @@ function NoPublishedTemplate({
         <TemplateOffer
           answer={answer}
           collection={collection}
+          entryId={entryId}
           held={held}
           primary
         />
@@ -754,17 +764,24 @@ function NoPublishedTemplate({
     );
   }
 
+  // A draft template: named, marked Draft, with what publishing it does.
   return (
     <DesignCard>
-      <CardHeading>{WORDS.noDesignHeading}</CardHeading>
+      <div className="flex min-w-0 items-center gap-2">
+        <CardHeading>{WORDS.heading(meta.template.title)}</CardHeading>
+        <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          {WORDS.draft}
+        </span>
+      </div>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {WORDS.noPublishedTemplate(
-          meta.names.singular,
-          meta.names.plural,
-          meta.template.title
-        )}
+        {WORDS.followOncePublished(meta.names.plural)}
       </p>
-      <TemplateOffer answer={answer} collection={collection} held={held} />
+      <TemplateOffer
+        answer={answer}
+        collection={collection}
+        entryId={entryId}
+        held={held}
+      />
     </DesignCard>
   );
 }
@@ -778,11 +795,13 @@ function ServedBySite({
   answer,
   address,
   collection,
+  entryId,
   held,
 }: {
   answer: EntryDesignsResponse;
   address: string | null;
   collection: string;
+  entryId: string;
   held: boolean;
 }): JSX.Element {
   const { meta } = answer;
@@ -808,7 +827,12 @@ function ServedBySite({
           </>
         )}
       </p>
-      <TemplateOffer answer={answer} collection={collection} held={held} />
+      <TemplateOffer
+        answer={answer}
+        collection={collection}
+        entryId={entryId}
+        held={held}
+      />
     </DesignCard>
   );
 }
@@ -822,38 +846,26 @@ const OFFER_BUTTON_CLASS = "h-auto w-full whitespace-normal py-1.5";
 /**
  * The collection's template to open, or one to create where the author may,
  * for an entry no published template draws; nothing where neither applies.
+ * Creating opens the dialog the first template is made from, which opens
+ * the builder previewing this entry.
  */
 function TemplateOffer({
   answer,
   collection,
+  entryId,
   held,
   primary = false,
 }: {
   answer: EntryDesignsResponse;
   collection: string;
+  entryId: string;
   held: boolean;
   /** Drawn as the card's one call to act, where it explains templates. */
   primary?: boolean;
 }): JSX.Element | null {
-  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const { meta } = answer;
   const template = meta.template;
-
-  const create = (): void => {
-    setBusy(true);
-    runTemplateAction({ kind: "create-template", collection })
-      .then(
-        result => {
-          const id = result?.template?.id;
-          if (id !== undefined) {
-            openInAdmin(builderHref(meta.templatesCollection, id));
-          }
-        },
-        (error: unknown) =>
-          toast.error(reasonOf(error, "The template couldn't be created."))
-      )
-      .finally(() => setBusy(false));
-  };
 
   if (template !== null) {
     return (
@@ -873,17 +885,33 @@ function TemplateOffer({
   }
   if (!meta.mayCreateTemplate) return null;
   return (
-    <Button
-      type="button"
-      variant={primary ? "default" : "outline"}
-      size="sm"
-      className={OFFER_BUTTON_CLASS}
-      disabled={busy || held}
-      {...(held ? { title: HELD_REASON } : {})}
-      onClick={create}
-    >
-      {primary ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
-      {busy ? WORDS.creatingTemplate : WORDS.designEach(meta.names.singular)}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant={primary ? "default" : "outline"}
+        size="sm"
+        className={OFFER_BUTTON_CLASS}
+        disabled={held}
+        {...(held ? { title: HELD_REASON } : {})}
+        onClick={() => setAsking(true)}
+      >
+        {primary ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
+        {WORDS.designEach(meta.names.singular)}
+      </Button>
+      <TemplateCreateDialog
+        open={asking}
+        onOpenChange={setAsking}
+        facts={{
+          collection,
+          singular: meta.names.singular,
+          plural: meta.names.plural,
+          // With no template yet, the address the page builder has for the
+          // collection is the one its code sets.
+          declaredAddress: meta.address,
+          templatesCollection: meta.templatesCollection,
+          previewEntry: entryId,
+        }}
+      />
+    </>
   );
 }
