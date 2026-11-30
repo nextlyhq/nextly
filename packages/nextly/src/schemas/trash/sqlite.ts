@@ -27,6 +27,9 @@ export const nextlyTrashSqlite = sqliteTable(
     kind: text("kind").$type<TrashKind>().notNull(),
     // The collection the entry belonged to.
     scopeSlug: text("scope_slug").notNull(),
+    // The registry id of that collection: one made again under the slug is
+    // another, which sees, empties and restores none of these.
+    collectionId: text("collection_id"),
     // The item's own id, which a restore gives it back.
     itemId: text("item_id").notNull(),
     // What a list names the item by: its title, else its slug, when it had one.

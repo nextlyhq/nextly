@@ -145,6 +145,7 @@ export async function moveEntryToTrash(
     id: trashId,
     kind: "entry",
     scopeSlug: input.collection,
+    collectionId: input.collectionId ?? null,
     itemId: input.entryId,
     label: trashLabelOf(input.collection, input.document, input.fields),
     stored: {

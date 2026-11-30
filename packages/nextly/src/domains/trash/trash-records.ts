@@ -101,6 +101,12 @@ export async function readTrashRecord(
 export interface TrashSelection {
   /** The collections it takes; every collection where left out. */
   collections?: readonly string[];
+  /**
+   * The registry ids those collections have now: a record of a collection
+   * made again under one of their slugs is left out. A record kept without
+   * one is judged by its slug alone.
+   */
+  collectionIds?: readonly string[];
   /** The item ids it takes; every item where left out. */
   itemIds?: readonly string[];
   /** The record ids it takes; every record where left out. */
@@ -119,6 +125,18 @@ function whereOf(selection: TrashSelection): WhereClause | undefined {
       value: [...selection.collections],
     });
   }
+  if (selection.collectionIds !== undefined) {
+    and.push({
+      or: [
+        { column: "collectionId", op: "IS NULL" },
+        {
+          column: "collectionId",
+          op: "IN",
+          value: [...selection.collectionIds],
+        },
+      ],
+    });
+  }
   if (selection.itemIds !== undefined) {
     and.push({ column: "itemId", op: "IN", value: [...selection.itemIds] });
   }
@@ -135,6 +153,7 @@ function whereOf(selection: TrashSelection): WhereClause | undefined {
 function selectsNothing(selection: TrashSelection): boolean {
   return (
     selection.collections?.length === 0 ||
+    selection.collectionIds?.length === 0 ||
     selection.itemIds?.length === 0 ||
     selection.ids?.length === 0
   );

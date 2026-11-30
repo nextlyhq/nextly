@@ -58,6 +58,8 @@ import {
   readTrashRecord,
   removeFromTrash,
   type TrashListItem,
+  type TrashRecord,
+  type TrashSelection,
 } from "./trash-records";
 
 /** The two permissions the trash adds to every collection. */
@@ -160,6 +162,41 @@ async function requireTrash(): Promise<void> {
   }
 }
 
+/**
+ * A selection of `collections`' records, as they are now: each collection's
+ * current registry id with it, so a record a collection made again under the
+ * same slug did not trash is left out of what a caller sees and empties.
+ * Trusted server code is not narrowed.
+ */
+async function ofCollectionsNow(
+  caller: TrashCaller,
+  collections: readonly string[] | undefined
+): Promise<Pick<TrashSelection, "collections" | "collectionIds">> {
+  if (collections === undefined) return {};
+  // Trusted server code sees every record under the slugs it names.
+  if (caller.overrideAccess === true) return { collections };
+  const registry = getService("collectionRegistryService");
+  const ids: string[] = [];
+  for (const slug of collections) {
+    const record = await registry.getCollectionBySlug(slug);
+    if (record !== null && typeof record.id === "string") ids.push(record.id);
+  }
+  return { collections, collectionIds: ids };
+}
+
+/**
+ * Whether `record` was trashed by the collection its slug names now, by the
+ * registry id it kept; a record kept without one is judged by its slug.
+ */
+async function keptByCollectionNow(record: TrashRecord): Promise<boolean> {
+  const kept = record.stored.collectionId;
+  if (kept === undefined) return true;
+  const now = await getService("collectionRegistryService").getCollectionBySlug(
+    record.scopeSlug
+  );
+  return now !== null && now.id === kept;
+}
+
 /** A page of the trash the caller may see, newest first. */
 export async function listTrashFor(
   caller: TrashCaller,
@@ -179,7 +216,7 @@ export async function listTrashFor(
   const collections = await visibleCollections(caller, query.collection);
   const { items, total } = await listTrash(
     adapter(),
-    collections === undefined ? {} : { collections },
+    await ofCollectionsNow(caller, collections),
     { limit, offset: (page - 1) * limit }
   );
   return { items, total, page, limit };
@@ -565,14 +602,17 @@ async function recordFor(
     const record = await readTrashRecord(adapter(), ref.trashId);
     if (
       record !== undefined &&
-      (visible === undefined || visible.includes(record.scopeSlug))
+      (visible === undefined ||
+        (visible.includes(record.scopeSlug) &&
+          (caller.overrideAccess === true ||
+            (await keptByCollectionNow(record)))))
     ) {
       return record;
     }
   } else {
     const selection = {
       itemIds: [ref.itemId],
-      ...(visible === undefined ? {} : { collections: visible }),
+      ...(await ofCollectionsNow(caller, visible)),
     };
     // Every collection holding a trashed entry of this id, however many
     // times one of them trashed it: two collections make it ambiguous.
@@ -722,7 +762,7 @@ export async function emptyTrashFor(
   await requireTrash();
   const collections = await collectionsToEmpty(caller, query.collection);
   return removeFromTrash(adapter(), {
-    ...(collections === undefined ? {} : { collections }),
+    ...(await ofCollectionsNow(caller, collections)),
     ...(query.ids === undefined ? {} : { ids: query.ids }),
   });
 }

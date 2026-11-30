@@ -89,6 +89,9 @@ const LNOTES = "trashref_lnotes";
 // A collection without the Draft/Published lifecycle, with a field of its own
 // named `status`.
 const PLAIN = "trashref_plain";
+// A translated collection whose slug, kept per language, does not say
+// `unique`.
+const ARTICLES = "trashref_articles";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -139,6 +142,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         ],
       }),
       defineCollection({ slug: TAGS, fields: [text({ name: "title" })] }),
+      defineCollection({
+        slug: ARTICLES,
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "slug", localized: true }),
+        ],
+      }),
       defineCollection({
         slug: PAGES,
         fields: [
@@ -1052,6 +1063,16 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     } finally {
       flush.mockRestore();
     }
+  });
+
+  it("restores a translated slug another entry has in its language, as a create would allow, when its field does not say unique", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, ARTICLES, { title: "First", slug: "shared" });
+    await t.nextly.delete({ collection: ARTICLES, id });
+    // A create may give a second entry the same slug in this language.
+    await make(t, ARTICLES, { title: "Second", slug: "shared" });
+
+    expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
   });
 
   it("never shows a title or a taken value behind a field read rule", async () => {

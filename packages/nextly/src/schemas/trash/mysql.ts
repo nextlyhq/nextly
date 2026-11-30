@@ -35,6 +35,9 @@ export const nextlyTrashMysql = mysqlTable(
     // The collection the entry belonged to. Indexed with `item_id`, so the
     // two stay inside MySQL's index key limit at four bytes a character.
     scopeSlug: varchar("scope_slug", { length: 191 }).notNull(),
+    // The registry id of that collection: one made again under the slug is
+    // another, which sees, empties and restores none of these.
+    collectionId: varchar("collection_id", { length: 191 }),
     // The item's own id, which a restore gives it back.
     itemId: varchar("item_id", { length: 191 }).notNull(),
     // What a list names the item by: its title, else its slug, when it had one.

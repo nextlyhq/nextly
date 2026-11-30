@@ -342,6 +342,33 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
+  it("checks a new value only in the language it replaces a taken one in", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "taken-en");
+    await t.nextly.update({
+      collection: POSTS,
+      id,
+      locale: "de",
+      data: { slug: "eigen-de", _overwrite: true },
+    } as never);
+    await t.nextly.delete({ collection: POSTS, id });
+    await post(t, "taken-en");
+    // The new value is another entry's in German only.
+    const other = await post(t, "other-en");
+    await t.nextly.update({
+      collection: POSTS,
+      id: other,
+      locale: "de",
+      data: { slug: "new-slug", _overwrite: true },
+    } as never);
+
+    expect(
+      await restoreOf(t, { id, values: { slug: "new-slug" } })
+    ).toMatchObject({ restored: true });
+    expect(await stored(t, id)).toMatchObject({ slug: "new-slug" });
+    expect(await stored(t, id, "de")).toMatchObject({ slug: "eigen-de" });
+  });
+
   it("a slug taken since is asked for again, writing nothing, and a new one restores", async () => {
     const t = await boot(dialect);
     const first = await post(t, "taken");
@@ -481,6 +508,47 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: true,
       id,
     });
+  });
+
+  it("shows, restores and empties none of a collection made again under its slug to its new readers", async () => {
+    const t = await boot(dialect);
+    const editor = await withPreset(t, "editor");
+    const id = await post(t, "before");
+    await t.nextly.delete({ collection: POSTS, id });
+    // What a collection deleted and made again under the slug leaves: its
+    // trashed entries name another registry id than the collection has now.
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as Record<string, unknown>;
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        collectionId: "the-earlier-collection",
+        stored: { ...stored, collectionId: "the-earlier-collection" },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+    const asEditor = { user: { id: editor }, overrideAccess: false };
+
+    const listed = await t.nextly.trash.list({
+      ...asEditor,
+      collection: POSTS,
+    });
+    expect(listed.items).toEqual([]);
+    expect(await outcome(() => restoreOf(t, { id, ...asEditor }))).toBe(404);
+    expect(
+      await outcome(() => restoreOf(t, { trashId: row.id, ...asEditor }))
+    ).toBe(404);
+    const { removed } = await emptyOf(t, { collection: POSTS, ...asEditor });
+    expect(removed).toEqual([]);
+    expect(await trashed(t, id)).toBe(1);
+    // Trusted code still sees it.
+    const all = await t.nextly.trash.list({ collection: POSTS });
+    expect(all.items.map(item => item.itemId)).toEqual([id]);
   });
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {

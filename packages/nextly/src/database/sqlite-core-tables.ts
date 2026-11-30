@@ -537,6 +537,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "id" TEXT PRIMARY KEY NOT NULL,
       "kind" TEXT NOT NULL,
       "scope_slug" TEXT NOT NULL,
+      "collection_id" TEXT,
       "item_id" TEXT NOT NULL,
       "label" TEXT,
       "stored" TEXT NOT NULL,

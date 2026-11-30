@@ -619,6 +619,13 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     rewrite: releaseEventRenamed,
   },
   {
+    table: "nextly_trash",
+    slugColumn: "collection_id",
+    onRename: "keep",
+    reason:
+      "The registry id of the collection that trashed the entry, not a slug: it stays the same across a rename.",
+  },
+  {
     table: "nextly_events",
     slugColumn: "resource_kind",
     onRename: "keep",

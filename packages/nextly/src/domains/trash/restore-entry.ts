@@ -428,16 +428,48 @@ async function conflictsOf(
   record: TrashRecord,
   collection: RestoreCollection,
   groups: readonly RestoreFieldGroup[],
-  values: Readonly<Record<string, unknown>>
+  values: Readonly<Record<string, unknown>>,
+  /** Where a new value goes: the places the entry's own values are taken. */
+  replacing: readonly PlacedConflict[] = []
 ): Promise<PlacedConflict[]> {
   const conflicts: PlacedConflict[] = [];
   for (const place of placesOf(record, collection, groups)) {
-    for (const { name, value } of uniqueValuesAt(place, collection, values)) {
+    for (const { name, value } of uniqueValuesAt(
+      place,
+      collection,
+      valuesReplacingAt(place, values, replacing)
+    )) {
       const conflict = await conflictAt(tx, place, name, value, record.itemId);
       if (conflict !== undefined) conflicts.push(conflict);
     }
   }
   return conflicts;
+}
+
+/**
+ * The new values that go into `place`: only those for a field whose own
+ * value is taken there, as the rows put back take them (`withNewValues`,
+ * `rowToPutBack`). A new value is never checked where it would not be
+ * written.
+ */
+function valuesReplacingAt(
+  place: UniquePlace,
+  values: Readonly<Record<string, unknown>>,
+  replacing: readonly PlacedConflict[]
+): Readonly<Record<string, unknown>> {
+  const kept: Record<string, unknown> = {};
+  for (const conflict of replacing) {
+    if (!Object.prototype.hasOwnProperty.call(values, conflict.field)) continue;
+    const here =
+      conflict.place === undefined
+        ? place.group === undefined && conflict.locale === place.locale
+        : conflict.place.table === place.table &&
+          Object.entries(conflict.place.key).every(
+            ([column, value]) => place.group?.key[column] === value
+          );
+    if (here) kept[conflict.field] = values[conflict.field];
+  }
+  return kept;
 }
 
 /**
@@ -985,9 +1017,19 @@ export async function restoreTrashedEntry(
         logContext: { trashId: input.trashId, reason: "restore-id-taken" },
       });
     }
-    // Asked with the new values put in: a value still taken, the entry's
-    // own or a new one, is asked for again, and nothing is written.
-    const conflicts = await conflictsOf(tx, record, collection, groups, values);
+    // Where the entry's own values are taken: where the new ones go.
+    const taken = await conflictsOf(tx, record, collection, groups, {});
+    // Asked with the new values put in where they go: a value still taken,
+    // the entry's own or a new one, is asked for again, and nothing is
+    // written.
+    const conflicts = await conflictsOf(
+      tx,
+      record,
+      collection,
+      groups,
+      values,
+      taken
+    );
     if (conflicts.length > 0) {
       return {
         restored: false,
@@ -998,8 +1040,6 @@ export async function restoreTrashedEntry(
         ),
       };
     }
-    // Where the entry's own values are taken: where the new ones go.
-    const taken = await conflictsOf(tx, record, collection, groups, {});
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
     const { cleared, clearedOwn } = await putBackEntryRows(
