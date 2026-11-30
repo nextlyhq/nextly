@@ -20,6 +20,7 @@ import {
   resolveComponentInstances,
   type BlockDocument,
   type DocumentLimits,
+  type NamedClass,
   type ResolvedComposition,
   type WorkAllowance,
 } from "@nextlyhq/blocks-engine";
@@ -221,8 +222,21 @@ export async function composeWithReads(args: {
   limits: DocumentLimits;
   work: WorkAllowance;
   stopAtLoop?: boolean;
+  /**
+   * The site's styles, so a copy wears the block style the page draws: what
+   * a judgement comparing locked blocks reads. Absent, copies keep their
+   * component's style.
+   */
+  namedClasses?: readonly NamedClass[] | undefined;
 }): Promise<ReadComposition> {
   const { host, library, read, limits, work } = args;
+  const options = {
+    limits,
+    work,
+    ...(args.namedClasses === undefined
+      ? {}
+      : { namedClasses: args.namedClasses }),
+  };
   const lookup = {
     has: (id: string) => library.held.has(id),
     get: (id: string) => library.held.get(id) as BlockDocument | undefined,
@@ -232,7 +246,7 @@ export async function composeWithReads(args: {
     stoppedShort: false,
     incomplete: false,
   };
-  let composition = resolveComponentInstances(host, lookup, { limits, work });
+  let composition = resolveComponentInstances(host, lookup, options);
   for (let round = 0; ; round += 1) {
     noteRound(composition, seen);
     if (seen.loopsClosed.size > 0 && args.stopAtLoop === true) break;
@@ -248,7 +262,7 @@ export async function composeWithReads(args: {
       break;
     }
     if (await supply(wanted, read, library)) seen.incomplete = true;
-    composition = resolveComponentInstances(host, lookup, { limits, work });
+    composition = resolveComponentInstances(host, lookup, options);
   }
   if (work.left <= 0) seen.incomplete = true;
   return { composition, ...seen };

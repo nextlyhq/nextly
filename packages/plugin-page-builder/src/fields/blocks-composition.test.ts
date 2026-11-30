@@ -2780,14 +2780,17 @@ describe("a copy's block style on a write", () => {
     ).toEqual(["PLACEMENT_STYLE_UNKNOWN"]);
   });
 
-  it("accepts one of the block's styles, and reads the site's styles only for a style value", async () => {
+  it("accepts one of the block's styles, and reads the site's styles only where a component has a style property", async () => {
     const { readStored } = storeOf({
-      [COMPONENTS]: { chip: { published: chip } },
+      [COMPONENTS]: {
+        chip: { published: chip },
+        plain: { published: component([node("t")]) },
+      },
     });
     siteDefinitions.mockClear();
     expect(
       await judge(
-        page([placing("q", "chip")]),
+        page([placing("q", "plain")]),
         write(readStored, "pages", "home"),
         { siteDefinitions }
       )
@@ -2810,6 +2813,34 @@ describe("a copy's block style on a write", () => {
     expect(
       await judge(
         page([styled("text-gone")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
+  it("refuses a new style on a block the component locks in Layers", async () => {
+    const lockedChip = component(
+      [{ ...node("t"), classes: ["text-dark"], locked: true }],
+      { exposed: chip.exposed }
+    );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: lockedChip } },
+      pages: { home: { published: page([placing("p", "chip")]) } },
+    });
+    expect(
+      codes(
+        await judge(
+          page([styled("text-yellow")]),
+          write(readStored, "pages", "home"),
+          { siteDefinitions }
+        )
+      )
+    ).toEqual(["layers-lock-changed"]);
+    // Its own style, unchanged, is no change.
+    expect(
+      await judge(
+        page([styled("text-dark")]),
         write(readStored, "pages", "home"),
         { siteDefinitions }
       )

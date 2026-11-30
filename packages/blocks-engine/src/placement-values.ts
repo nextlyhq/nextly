@@ -266,6 +266,30 @@ function storedVariantHolds(
   });
 }
 
+/** Each definition's nodes by id, built once per definition and cap. */
+const NODE_INDEXES = new WeakMap<
+  ComponentDocument,
+  { readonly maxNodes: number; readonly index: ReadonlyMap<string, BlockNode> }
+>();
+
+/**
+ * A definition's nodes by id, under the cap: built once and reused for every
+ * style value judged against it, so a component with many style properties
+ * and variants is walked once, not once per value.
+ */
+function nodesOf(
+  definition: ComponentDocument,
+  limits: DocumentLimits
+): ReadonlyMap<string, BlockNode> {
+  const known = NODE_INDEXES.get(definition);
+  if (known !== undefined && known.maxNodes === limits.maxNodes) {
+    return known.index;
+  }
+  const { index } = boundedNodeIndex(definition.nodes, limits.maxNodes);
+  NODE_INDEXES.set(definition, { maxNodes: limits.maxNodes, index });
+  return index;
+}
+
 /**
  * Why a style property's value can't be worn by its block, or `undefined`
  * for one it can, for any other property, or without the site's styles. A
@@ -280,9 +304,7 @@ function styleRefusal(
 ): string | undefined {
   if (styles === undefined || property.type !== "style") return undefined;
   if (isUnsetOverride(value)) return undefined;
-  const target = boundedNodeIndex(definition.nodes, limits.maxNodes).index.get(
-    property.nodeId
-  );
+  const target = nodesOf(definition, limits).get(property.nodeId);
   if (target === undefined || typeof target.type !== "string") return undefined;
   return styleValueRefusal(styles.state(target.type, value), labelOf(property));
 }
