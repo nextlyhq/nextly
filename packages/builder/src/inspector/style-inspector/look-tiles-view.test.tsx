@@ -156,6 +156,27 @@ const headings = (tab: HTMLElement): string[] =>
     label => label.firstChild?.textContent ?? ""
   );
 
+describe("a block style no longer offered", () => {
+  it("says Not offered on the tile of the block still wearing it", () => {
+    const worn = lookId("core/section", "hero");
+    render(
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel
+          editor={editorFor(nodeOf("core/section", [worn]))}
+          classLibrary={LIBRARY.map(entry =>
+            entry.id === worn ? { ...entry, hidden: true } : entry
+          )}
+        />
+      </NoticeSinkProvider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    expect(chosen.querySelector(".nx-look-tile__tag")?.textContent).toBe(
+      "Not offered"
+    );
+  });
+});
+
 describe("the Block style section", () => {
   it("is the Style tab's first section on a Section: Plain, marked the default, and Hero", () => {
     const tab = mountStyle(nodeOf("core/section"));
@@ -208,7 +229,7 @@ describe("the Block style section", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
     const line = tab.querySelector(".nx-block-style__line");
     expect(line?.textContent).toBe(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     // After the tiles, in the same section.
     expect(
@@ -234,7 +255,7 @@ describe("the Block style section", () => {
       within(tab).queryByRole("button", { name: "Edit block styles" })
     ).toBeNull();
     expect(tab.querySelector(".nx-block-style__line")?.textContent).toBe(
-      "A saved style for every Section."
+      "A block style for every Section."
     );
   });
 
@@ -761,9 +782,7 @@ describe("a block style changed from the keyboard", () => {
   });
 
   it("swaps only the block style back, keeping the block's other classes", () => {
-    const onApply = mountWithNotices(
-      nodeOf("core/button", ["shared-brand"])
-    );
+    const onApply = mountWithNotices(nodeOf("core/button", ["shared-brand"]));
     fireEvent.click(tile("Secondary"), { detail: 0 });
 
     undo();
@@ -783,7 +802,9 @@ describe("a block style changed from the keyboard", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
 
-    expect(screen.queryByRole("radiogroup", { name: "Block style" })).toBeNull();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Block style" })
+    ).toBeNull();
     expect(notice().textContent).toBe("");
   });
 

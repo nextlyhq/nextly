@@ -88,7 +88,7 @@ export interface LookInspectorProps
 
 /** Why an own look whose id another entry in the library carries is held. */
 const SHARED_ID_REASON =
-  "Another look or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
+  "Another block style or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
 
 /** The stand-in block's id, which no document block can share. */
 const STAND_IN_ID = "nx-look-stand-in";
@@ -127,7 +127,7 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
  */
 function lookChangeWords(look: BlockLookRow, title: string): string {
   return look.own
-    ? `Changes every ${title} on every page. Where another look, a shared style or the block's own values set something, they win.`
+    ? `Changes every ${title} on every page. Where another block style, a shared style or the block's own values set something, they win.`
     : `Changes every ${title} using ${look.name} on every page`;
 }
 
@@ -265,7 +265,7 @@ export function LookInspector({
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
         <span className="nx-look-inspector__kind">
-          {`A look for ${title} blocks`}
+          {`A block style for ${title} blocks`}
         </span>
       </div>
       <LookBar
@@ -286,7 +286,7 @@ export function LookInspector({
       {target === undefined ? (
         <p className="nx-inspector__note">
           {
-            "This look can't be changed here: the site's shared styles aren't available."
+            "This block style can't be changed here: the site's shared styles aren't available."
           }
         </p>
       ) : (

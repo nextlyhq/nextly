@@ -769,7 +769,7 @@ describe("the shared style target", () => {
     const item = screen.getByRole("menuitem", { name: /^Detach\s*Card/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(item.textContent).toContain(
-      "This look depends on screen and container width together, so it can't be detached yet."
+      "This style depends on screen and container width together, so it can't be detached yet."
     );
     fireEvent.click(item);
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -819,12 +819,12 @@ describe("the shared style target", () => {
       ).toEqual(["Default", "Soft"]);
     });
 
-    it("keeps a hidden look on the block already wearing it, saying Hidden", () => {
+    it("keeps a hidden look on the block already wearing it, saying Not offered", () => {
       const hidden = { ...outline, hidden: true as const };
       mountTarget({ classes: [hidden.id], library: [card, hidden] });
       const worn = within(looks()).getByRole("radio", { checked: true });
       expect(worn.querySelector(".nx-look-tile__name")?.textContent).toBe(
-        "OutlineHidden"
+        "OutlineNot offered"
       );
     });
 
@@ -1186,7 +1186,7 @@ describe("the shared style target", () => {
     openTargetMenu();
     fireEvent.click(
       screen.getByRole("menuitem", {
-        name: /^Detach\s*Card.*Keep the look on this block only/,
+        name: /^Detach\s*Card.*Keep its styles on this block only/,
       })
     );
     expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
@@ -6107,15 +6107,14 @@ describe("an image's focal point", () => {
 });
 
 describe("an image's fit", () => {
-  it("is named Fit, its CSS name in the label's tooltip", async () => {
-    // "Object fit" is how CSS names it. Plain "Fit", since the same row fits
-    // a video, an embed or a canvas as well as an image.
+  it("is named Image fit, its CSS name in the label's tooltip", async () => {
+    // "Object fit" is how CSS names it; the panel's word is "Image fit".
     mount(
       { dimensions: true },
       { base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } }
     );
     openSection(/^Size/);
-    expect(screen.getByRole("radiogroup", { name: "Fit" })).toBeDefined();
+    expect(screen.getByRole("radiogroup", { name: "Image fit" })).toBeDefined();
     // Size's own Fit, not Inside its parent's Fill / Fit / Fixed choice.
     const row = document.querySelector<HTMLElement>(
       '[data-property="objectFit"]'

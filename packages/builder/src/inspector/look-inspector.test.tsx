@@ -176,7 +176,7 @@ function setOpacity(percent: string): void {
 describe("editing a look with no block selected", () => {
   it("names the block's own look and who an edit reaches, in the bar's exact words", () => {
     mount(own.id);
-    expect(screen.getByText("A look for Box blocks")).toBeDefined();
+    expect(screen.getByText("A block style for Box blocks")).toBeDefined();
     const bar = screen.getByRole("group", { name: "Editing Plain" });
     expect(bar.querySelector(".nx-look-bar__line")?.textContent).toBe(
       "Editing Plain · every Box"
@@ -664,7 +664,7 @@ describe("a block style's states and devices, in the style editor", () => {
     );
     await chooseState("Hover");
     expect(
-      screen.getByText("You are editing the Hover look. Normal stays as it is.")
+      screen.getByText("You are editing Hover. Normal stays as it is.")
     ).toBeTruthy();
     view.rerender(
       <Host writeStyles={vi.fn()} library={[ghost, other]} lookId={other.id} />

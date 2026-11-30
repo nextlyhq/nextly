@@ -21,7 +21,7 @@ import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
-import { styleChangedTo } from "../../glossary/words";
+import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { variationLabel } from "../../panels/add/inserter";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
 import { radioGroupStep } from "../../roving-radios";
@@ -602,7 +602,7 @@ function TileGrid({
   );
 }
 
-/** A tile's name, with "Default" on the block's own style and "Hidden" on one no longer offered. */
+/** A tile's name, with "Default" on the block's own style and "Not offered" on one no longer offered. */
 function TileName({ tile }: { readonly tile: LookTile }): React.JSX.Element {
   return (
     <span className="nx-look-tile__name">
@@ -611,14 +611,16 @@ function TileName({ tile }: { readonly tile: LookTile }): React.JSX.Element {
         <span className="nx-look-tile__tag">Default</span>
       ) : null}
       {/* Worn, and no longer offered to other blocks. */}
-      {tile.hidden ? <span className="nx-look-tile__tag">Hidden</span> : null}
+      {tile.hidden ? (
+        <span className="nx-look-tile__tag">{CHOICE_WORDS.notOffered}</span>
+      ) : null}
     </span>
   );
 }
 
 /**
  * The line under the tiles: what a block style is, by the block's own name
- * ("A saved style for every Section."), and the way to the Design panel's
+ * ("A block style for every Section."), and the way to the Design panel's
  * Block styles at this type, where its styles are added, renamed and removed.
  */
 function BlockStyleLine({
@@ -631,7 +633,7 @@ function BlockStyleLine({
   const label = getBlock(blockType)?.editor?.label ?? "block";
   return (
     <p className="nx-block-style__line">
-      {`A saved style for every ${label}.`}
+      {`A block style for every ${label}.`}
       {onEditBlockStyles === undefined ? null : (
         <>
           {" "}
