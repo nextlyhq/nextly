@@ -26,6 +26,7 @@
  */
 import type { StyleValue } from "@nextlyhq/blocks-engine";
 
+import { keywordOf, resetsToInitial } from "./css-keyword";
 import type { SideOrientation } from "./side-orientation";
 import {
   LOGICAL_SIDES,
@@ -169,27 +170,17 @@ export interface PinnedValues {
 }
 
 /**
- * The values a width or height computes to `auto` from: `auto` itself, and
- * the CSS-wide keywords that roll back to its initial value or to the
- * browser's, which is `auto` too. `inherit` is not among them: it takes the
- * parent's size, which can be a definite one.
- */
-const COMPUTES_TO_AUTO: ReadonlySet<string> = new Set([
-  "auto",
-  "initial",
-  "unset",
-  "revert",
-  "revert-layer",
-]);
-
-/**
- * Whether a size is one: anything in force that does not compute to `auto`,
- * read as CSS reads a keyword, whatever its case or surrounding space.
+ * Whether a size is one: anything in force that does not compute to `auto`.
+ * Read as the browser reads a keyword (case, space and escapes), and
+ * `initial`, `unset` and `revert` put a width or height back to `auto`.
+ * `inherit` takes the parent's, which can be a definite size. A value that is
+ * not text, a variable, is one.
  */
 function isSize(value: unknown): boolean {
   if (value === undefined) return false;
-  if (typeof value !== "string") return true;
-  return !COMPUTES_TO_AUTO.has(value.trim().toLowerCase());
+  const keyword = keywordOf(value);
+  if (keyword === undefined) return true;
+  return keyword !== "auto" && !resetsToInitial(keyword);
 }
 
 /** The sizes a block has, from its width and height in force. */

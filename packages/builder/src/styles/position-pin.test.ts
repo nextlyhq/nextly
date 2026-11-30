@@ -278,6 +278,7 @@ describe("the point a block's values read back as", () => {
       "revert",
       "revert-layer",
       " AUTO ",
+      "\\61 uto",
     ]) {
       expect(pinSizesOf({ width: autoish, height: autoish })).toEqual({
         inline: false,

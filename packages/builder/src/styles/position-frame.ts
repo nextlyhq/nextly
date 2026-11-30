@@ -21,6 +21,7 @@ import {
 import type { BuilderOp } from "../op-vocabulary";
 
 import { BASE_BREAKPOINT } from "./breakpoints";
+import { keywordOf, keywordsOf, resetsToInitial } from "./css-keyword";
 import {
   readStyleValue,
   styleWriteOp,
@@ -151,23 +152,28 @@ export type FrameWrite =
     }
   | { readonly kind: "locked"; readonly parent: BlockNode };
 
-/** A value as CSS reads a keyword, whatever its case or space. */
-function keywordOf(value: unknown): unknown {
-  return typeof value === "string" ? value.trim().toLowerCase() : value;
-}
-
-/** Whether a `transform` or `filter` draws one: anything but `none`. */
+/**
+ * Whether a `transform` or `filter` draws one, and so frames: anything but
+ * `none`, however it is spelled (`\6e one`, `NONE`), and but a CSS-wide
+ * keyword. `initial`, `unset` and `revert` put it back to `none`; `inherit`
+ * takes the parent's, which can't be told here, and is read as no effect,
+ * since writing a frame over one that frames already moves nothing, while
+ * skipping it would leave the block framed further up. A value that is not
+ * text, a variable, is read as one.
+ */
 function isEffect(value: unknown): boolean {
-  const read = keywordOf(value);
-  return read !== undefined && read !== "none";
+  if (value === undefined) return false;
+  const keyword = keywordOf(value);
+  if (keyword === undefined) return true;
+  return (
+    keyword !== "none" && keyword !== "inherit" && !resetsToInitial(keyword)
+  );
 }
 
 /** Whether a container type is a size container, which contains its layout. */
 function isSizeContainer(value: unknown): boolean {
-  const read = keywordOf(value);
-  return (
-    typeof read === "string" &&
-    read.split(/\s+/).some(part => part === "size" || part === "inline-size")
+  return keywordsOf(value).some(
+    keyword => keyword === "size" || keyword === "inline-size"
   );
 }
 
@@ -183,7 +189,7 @@ function framesAlready(parent: BlockNode, reading: FrameReading): boolean {
   const any = (read: FrameProperty, test: (value: unknown) => boolean) =>
     onDevices(parent, read, reading).some(test);
   return (
-    any("position", scheme => POSITIONED.has(keywordOf(scheme))) ||
+    any("position", scheme => POSITIONED.has(keywordOf(scheme) ?? scheme)) ||
     any("transform", isEffect) ||
     any("filter", isEffect) ||
     any("container-type", isSizeContainer)

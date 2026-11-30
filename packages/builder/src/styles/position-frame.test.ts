@@ -195,6 +195,8 @@ describe("making a block Absolute", () => {
       { filter: "blur(2px)" },
       { containerType: "inline-size" },
       { containerType: "size scroll-state" },
+      // An escaped spelling of a size container is one.
+      { containerType: "\\73 ize" },
     ];
     for (const styles of framing) {
       expect(
@@ -223,6 +225,15 @@ describe("making a block Absolute", () => {
       { filter: " NONE " },
       { containerType: "scroll-state" },
       { containerType: "normal" },
+      // Reset to `none`, spelled with an escape, or taken from the parent:
+      // the browser draws no effect, so the parent frames nothing yet.
+      { transform: "initial" },
+      { filter: "unset" },
+      { transform: "revert" },
+      { filter: "Revert-Layer" },
+      { transform: "\\6e one" },
+      { transform: "inherit" },
+      { containerType: "initial" },
     ];
     for (const styles of plain) {
       expect(
