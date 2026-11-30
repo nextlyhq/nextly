@@ -169,7 +169,15 @@ function PinnedColourAdd({
             onCancel={() => setOpen(false)}
             onAdd={made => {
               const token = made.tokens.tokens[made.at];
-              const group = token?.group;
+              // The group it lands in, a derived one included: a first
+              // colour on a site with none named joins the default group.
+              const group =
+                token === undefined
+                  ? undefined
+                  : (token.group ??
+                    colourGroups(made.tokens).find(each =>
+                      each.identities.includes(tokenIdentity(token))
+                    )?.name);
               added.current = token === undefined ? null : tokenIdentity(token);
               const name = token?.label ?? "New color";
               setSaid(

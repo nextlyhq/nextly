@@ -571,6 +571,52 @@ describe("the Colours tab's pinned Add color", () => {
     expect(added?.values).toEqual({ light: "#ff0000", dark: "#ff0000" });
   });
 
+  it("previews the colour shown, in its swatch and its contrast, before it is committed", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    const editor = await openAdd();
+    const cellsNow = () =>
+      within(within(editor).getByRole("table", { name: "Contrast" }))
+        .getAllByRole("cell")
+        .map(cell => cell.textContent);
+    const before = cellsNow();
+    fireEvent.change(within(editor).getByLabelText("Light"), {
+      target: { value: "#ffff00" },
+    });
+    const swatch = editor.querySelector<HTMLElement>(".nx-colour-add__swatch");
+    expect(swatch?.style.getPropertyValue("--nx-swatch")).toBe("#ffff00");
+    expect(cellsNow()).not.toEqual(before);
+  });
+
+  it("says the group a first colour lands in, though the site has none named", async () => {
+    const none = { tokens: [] } as SiteTokenSet;
+    function Empty(): React.JSX.Element {
+      const latest = React.useRef(none);
+      const [set, setSet] = React.useState(none);
+      return (
+        <TokensPanel
+          tokens={set}
+          currentTokens={() => latest.current}
+          onChange={next => {
+            latest.current = next;
+            setSet(next);
+          }}
+          groups={["colours"]}
+        />
+      );
+    }
+    render(<Empty />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector(".nx-colours-foot [role='status']")?.textContent
+      ).toBe("Accent added to Colors")
+    );
+  });
+
   it("keeps a refused colour's reason while another field changes", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();

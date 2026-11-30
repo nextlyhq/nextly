@@ -287,12 +287,13 @@ export function ColourAddEditor({
   );
   const [refused, setRefused] = React.useState<DraftIssue | undefined>();
   // What each colour field shows but hasn't committed yet: a colour picked
-  // in its open picker, or typed and not yet left. "Add color" adds what is
-  // shown, not the value from before.
-  const shown = React.useRef<{ light: string | null; dark: string | null }>({
-    light: null,
-    dark: null,
-  });
+  // in its open picker, or typed and not yet left. The preview, the
+  // contrast and "Add color" all use what is shown, not the value from
+  // before; nothing is written until "Add color".
+  const [shownLight, setShownLight] = React.useState<string | null>(null);
+  const [shownDark, setShownDark] = React.useState<string | null>(null);
+  const lightNow = shownLight ?? light;
+  const darkNow = dark === undefined ? undefined : (shownDark ?? dark);
   // A field's reason goes once that field changes, and only then.
   const clear = (field: DraftIssue["field"]): void =>
     setRefused(was => (was?.field === field ? undefined : was));
@@ -303,8 +304,8 @@ export function ColourAddEditor({
   const add = (): void => {
     const made = addedColour(current(), {
       name,
-      light: shown.current.light ?? light,
-      dark: dark === undefined ? undefined : (shown.current.dark ?? dark),
+      light: lightNow,
+      dark: darkNow,
       group,
     });
     if ("issue" in made) {
@@ -318,7 +319,7 @@ export function ColourAddEditor({
       <div className="nx-colour-add__preview" aria-hidden="true">
         <span
           className="nx-vars__swatch nx-colour-add__swatch"
-          style={swatchStyle(light)}
+          style={swatchStyle(lightNow)}
         />
         <span className="nx-colour-add__name">
           {name.trim() === "" ? "New color" : name}
@@ -366,7 +367,7 @@ export function ColourAddEditor({
         readOnly={false}
         refusedBy={reasonFor("light")}
         onPreview={text => {
-          shown.current.light = text;
+          setShownLight(text);
         }}
         onCommit={value => {
           setLight(value);
@@ -382,8 +383,8 @@ export function ColourAddEditor({
           checked={dark !== undefined}
           onCheckedChange={on => {
             // From the light value as shown, a picked one included.
-            setDark(on ? (shown.current.light ?? light) : undefined);
-            shown.current.dark = null;
+            setDark(on ? lightNow : undefined);
+            setShownDark(null);
             clear("dark");
           }}
         />
@@ -396,7 +397,7 @@ export function ColourAddEditor({
           readOnly={false}
           refusedBy={reasonFor("dark")}
           onPreview={text => {
-            shown.current.dark = text;
+            setShownDark(text);
           }}
           onCommit={value => {
             setDark(value);
@@ -406,7 +407,7 @@ export function ColourAddEditor({
         />
       )}
       <ColourContrastTable
-        colour={{ light, dark }}
+        colour={{ light: lightNow, dark: darkNow }}
         partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
       />
       {refused === undefined ? null : (
