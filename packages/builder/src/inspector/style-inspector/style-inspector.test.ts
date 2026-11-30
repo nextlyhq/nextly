@@ -19,7 +19,7 @@ import {
   type BlockNode,
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { INSPECTOR_SECTIONS } from "../inspector-sections";
 import { inspectStyle } from "./style-inspector";
@@ -65,6 +65,63 @@ function propertiesOf(
   const section = inspection?.sections.find(entry => entry.key === group);
   return (section?.properties ?? []).map(property => property.property);
 }
+
+describe("a button's Icon section", () => {
+  // A block that draws an icon beside its text.
+  beforeEach(() => register({ icon: true }));
+
+  /** A page holding that block, with these props. */
+  function iconBlock(props: Record<string, unknown>): BlockDocument {
+    return {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [{ id: "a", type: "acme/box", version: 1, props }] as BlockNode[],
+    } as BlockDocument;
+  }
+
+  it("offers Size and Gap while the block has an icon", () => {
+    const inspection = inspectStyle(
+      iconBlock({ icon: "lucide:arrow-right" }),
+      "a"
+    );
+    const rows = shownIconRows(inspection);
+    expect(rows.map(row => row.property)).toEqual(["iconSize", "iconGap"]);
+    expect(rows.map(row => row.label)).toEqual(["Size", "Gap"]);
+  });
+
+  it("offers Size and Gap while the block's icon is bound to a field", () => {
+    const document = iconBlock({});
+    const [node] = document.nodes as BlockNode[];
+    const bound = {
+      ...document,
+      nodes: [
+        {
+          ...node,
+          bindings: { icon: { source: "entry", path: "badge" } as never },
+        },
+      ],
+    } as BlockDocument;
+    expect(
+      shownIconRows(inspectStyle(bound, "a")).map(row => row.property)
+    ).toEqual(["iconSize", "iconGap"]);
+  });
+
+  it("shows neither while the block has no icon, so the section isn't drawn", () => {
+    expect(shownIconRows(inspectStyle(iconBlock({}), "a"))).toEqual([]);
+    expect(shownIconRows(inspectStyle(iconBlock({ icon: "" }), "a"))).toEqual(
+      []
+    );
+  });
+
+  /** The Icon section's rows that show without being asked for. */
+  function shownIconRows(inspection: ReturnType<typeof inspectStyle>) {
+    return (
+      inspection?.sections
+        .find(section => section.key === "icon")
+        ?.properties.filter(property => property.common) ?? []
+    );
+  }
+});
 
 describe("which sections a block offers", () => {
   it("offers a section per group the block supports, and no others", () => {

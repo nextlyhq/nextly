@@ -78,9 +78,6 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
  *   `builder-design-card-address`: each makes its collection through the
  *   Schema Builder's own calls.
- * - `notification-bell`: the bell lists the Schema Builder's changes, so the
- *   admin offers it only where the builder runs, and a production build hides
- *   it with the builder.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -102,7 +99,6 @@ const DEV_SPECS = [
   "**/release-add-documents.spec.ts",
   "**/template-addresses.spec.ts",
   "**/builder-design-card-address.spec.ts",
-  "**/notification-bell.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",

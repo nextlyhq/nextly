@@ -314,7 +314,10 @@ async function posterPicture(
   }: Pick<ProviderFrameArgs, "ctx" | "hostPolicy" | "claimant" | "boundPoster">
 ): Promise<string | undefined> {
   const value = text(poster);
-  const candidates: { readonly holds: "media" | "address"; readonly value: unknown }[] = [
+  const candidates: {
+    readonly holds: "media" | "address";
+    readonly value: unknown;
+  }[] = [
     ...(value === ""
       ? []
       : [{ holds: boundPoster?.holds ?? ("media" as const), value }]),

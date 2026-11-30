@@ -72,10 +72,11 @@ export const en = {
   "nextly.places.tabWithBadge": "{tab} ({badge})",
   // A tab's count past what is drawn in full.
   "nextly.places.tabBadgeOverflow": "{count}+",
-  "nextly.places.account.profile": "Profile",
-  "nextly.account.title": "My Account",
+  // The page's own tab, beside a plugin's: every section of Account settings.
+  "nextly.places.account.content": "General",
+  "nextly.account.title": "Account settings",
   "nextly.account.description":
-    "Your name and picture, as others see them in the admin.",
+    "Your profile, and how the admin works for you.",
   "nextly.account.name": "Name",
   "nextly.account.nameRequired": "Enter your name.",
   "nextly.account.nameTooLong": "Keep your name to {max} characters.",
@@ -86,4 +87,11 @@ export const en = {
   "nextly.account.saved": "Your profile was saved.",
   "nextly.account.saveFailed": "Your profile could not be saved.",
   "nextly.account.loadFailed": "Your account could not be loaded.",
+  // Account settings' sections, in the order the page draws them.
+  "nextly.account.profile": "Profile",
+  "nextly.account.password": "Password",
+  "nextly.account.language": "Language",
+  "nextly.account.languageHint":
+    "The language the admin is shown in for you. Follow the browser to use your browser's language when the admin has it.",
+  "nextly.account.notifications": "Notifications",
 } as const;

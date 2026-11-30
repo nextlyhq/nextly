@@ -32,6 +32,17 @@ vi.mock("@clack/prompts", async () =>
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
 );
+// These runs are about other things than the connection: the server they
+// name is not there, so the test before writing answers "connected". What it
+// does with a real or an unreachable server is connection-test*.test.ts's.
+vi.mock("../connection-test", async importOriginal => ({
+  ...(await importOriginal<typeof import("../connection-test")>()),
+  testConnection: async () => ({
+    ok: true,
+    server: "PostgreSQL 17.2",
+    database: "app",
+  }),
+}));
 
 let dir: string;
 let fakes: FakeRun;
@@ -53,6 +64,9 @@ const allOutput = () => [...ui.out, ...printed].join("\n");
 describe("create-nextly-app without a terminal", () => {
   it("stdin closed and no flags: nothing written, the flag named", async () => {
     vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+    // A DATABASE_URL on the machine running the tests would answer for a
+    // missing --database-url.
+    vi.stubEnv("DATABASE_URL", "");
     const work = path.join(dir, "work");
     await mkdir(work);
 

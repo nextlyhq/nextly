@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   childPlaceHint,
+  mainStartPoint,
   offersChildPlace,
   planChildPlace,
   planChildSize,
@@ -1496,5 +1497,43 @@ describe("Inside its parent: Fit and Fixed are placed by the parent, or by Align
     expect(
       offersChildPlace("column", { writingMode: "vertical-rl", rtl: false })
     ).toBe(false);
+  });
+});
+
+describe("where a Row's blocks pack with no Align", () => {
+  const LTR = { writingMode: "horizontal-tb", rtl: false };
+  const RTL = { writingMode: "horizontal-tb", rtl: true };
+  const DOWN_FROM_RIGHT = { writingMode: "vertical-rl", rtl: false };
+  const UP_FROM_RIGHT = { writingMode: "vertical-rl", rtl: true };
+  const DOWN_FROM_LEFT = { writingMode: "vertical-lr", rtl: false };
+
+  it("packs along the lines at their start, the far end when reversed", () => {
+    expect(mainStartPoint(false, false, LTR)).toMatchObject({ x: "left" });
+    expect(mainStartPoint(false, true, LTR)).toMatchObject({ x: "right" });
+    expect(mainStartPoint(false, false, RTL)).toMatchObject({ x: "right" });
+    expect(mainStartPoint(false, true, RTL)).toMatchObject({ x: "left" });
+  });
+
+  it("packs down the lines where they run down the screen", () => {
+    expect(mainStartPoint(false, false, DOWN_FROM_RIGHT)).toMatchObject({
+      y: "top",
+    });
+    expect(mainStartPoint(false, false, UP_FROM_RIGHT)).toMatchObject({
+      y: "bottom",
+    });
+    expect(mainStartPoint(false, true, DOWN_FROM_RIGHT)).toMatchObject({
+      y: "bottom",
+    });
+  });
+
+  it("packs a stacked Row across the lines, from the side they stack from", () => {
+    expect(mainStartPoint(true, false, LTR)).toMatchObject({ y: "top" });
+    expect(mainStartPoint(true, true, LTR)).toMatchObject({ y: "bottom" });
+    expect(mainStartPoint(true, false, DOWN_FROM_RIGHT)).toMatchObject({
+      x: "right",
+    });
+    expect(mainStartPoint(true, false, DOWN_FROM_LEFT)).toMatchObject({
+      x: "left",
+    });
   });
 });
