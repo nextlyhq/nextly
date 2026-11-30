@@ -154,9 +154,14 @@ describe("the node-kind helpers", () => {
     expect(isMedia(select)).toBe(false);
     expect(isSelect(details)).toBe(false);
     expect(isDetails(link)).toBe(false);
-    // An SVG element of the same name is not the HTML one.
-    const svgLink = doc.createElementNS("http://www.w3.org/2000/svg", "link");
-    expect(isLinkElement(svgLink)).toBe(false);
+    // An SVG element of the same name is not the HTML one, for each helper.
+    const svg = (tag: string): Element =>
+      doc.createElementNS("http://www.w3.org/2000/svg", tag);
+    expect(isLinkElement(svg("link"))).toBe(false);
+    expect(isSelect(svg("select"))).toBe(false);
+    expect(isDetails(svg("details"))).toBe(false);
+    expect(isMedia(svg("video"))).toBe(false);
+    expect(isMedia(svg("audio"))).toBe(false);
   });
 });
 
