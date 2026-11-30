@@ -40,6 +40,8 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import { existsSync } from "node:fs";
+
 import { createElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
 
@@ -235,19 +237,28 @@ for (const engine of ENGINES) {
     const js = javaScriptEnabled ? "JavaScript on" : "JavaScript off";
 
     test.describe(`menu dropdowns in ${engine.name}, ${js}`, () => {
-      let browser: Browser;
+      let browser: Browser | undefined;
 
       test.beforeAll(async () => {
+        // An engine this machine doesn't have is reported as skipped, by
+        // name, never as passed: CI installs Chromium only.
+        test.skip(
+          !existsSync(engine.type.executablePath()),
+          `${engine.name} isn't installed here: run \`playwright install ${engine.name}\``
+        );
         browser = await engine.type.launch(engine.launch);
       });
       test.afterAll(async () => {
-        await browser.close();
+        await browser?.close();
       });
 
       async function pageWith(
         content: string,
         options: BrowserContextOptions = {}
       ): Promise<Page> {
+        // Launched by the hook above, which skips the group instead.
+        if (browser === undefined)
+          throw new Error(`${engine.name} never launched`);
         const context = await browser.newContext({
           javaScriptEnabled,
           viewport: { width: 1280, height: 800 },
