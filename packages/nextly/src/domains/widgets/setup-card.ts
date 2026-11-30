@@ -148,6 +148,10 @@ export async function changeSetupState(
     // of the other step written at the same moment is never overwritten.
     const { kind, skipped } = change.skip;
     writes.push(repository.set(userId, skipKey(kind), skipped ? YES : NO));
+    // A step restored, "You're all set" among others, is open again: the
+    // retirement is undone, so the card is shown with it. The next load that
+    // finds every step done or skipped records it again.
+    if (!skipped) writes.push(repository.set(userId, "setup-retired", ""));
   }
   await Promise.all(writes);
   return readSetupState(userId, repository);

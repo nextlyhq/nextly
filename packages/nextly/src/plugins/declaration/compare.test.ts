@@ -317,6 +317,53 @@ describe("comparing a declaration with the plugin's definition", () => {
     ]);
   });
 
+  it("names a plugin that says it sends email on one side only, or with other words", () => {
+    const sends = { reason: "your forms need it" };
+    // The must-differ half: both sides saying the same agree.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration(),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          'The plugin\'s definition says it sends email ("your forms need it"), and the declaration does not say so.',
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition()
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          "The declaration says the plugin sends email, and its definition does not say so.",
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition({ sendsEmail: { reason: "your newsletter needs it" } })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          'The declaration says the plugin sends email because "your forms need it", and its definition says "your newsletter needs it".',
+      },
+    ]);
+  });
+
   it("names every difference at once", () => {
     const kinds = comparePluginPackageDeclaration(
       declaration({ core: "^9", tables: [], commands: ["x"] }),

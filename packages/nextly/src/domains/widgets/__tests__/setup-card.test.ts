@@ -78,6 +78,7 @@ const open: SetupAnswer = {
   ],
   done: 1,
   total: 2,
+  skipped: 0,
 };
 const finished: SetupAnswer = {
   known: true,
@@ -87,6 +88,7 @@ const finished: SetupAnswer = {
   ],
   done: 2,
   total: 2,
+  skipped: 0,
 };
 
 beforeEach(() => {
@@ -235,11 +237,34 @@ describe('"You\'re all set", once', () => {
     expect(stored.has("ana:setup-retired")).toBe(false);
   });
 
-  it("counts a skipped step as done, so a skip can finish setup", async () => {
+  it("takes a skipped step out of the total, so a skip can finish setup without counting as done", async () => {
     await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
     const card = await setupCardData(person, now);
     expect(card.allSet).toBe(true);
-    expect(card.setup.known && card.setup.done).toBe(2);
+    expect(
+      card.setup.known && {
+        done: card.setup.done,
+        total: card.setup.total,
+        skipped: card.setup.skipped,
+      }
+    ).toEqual({ done: 1, total: 1, skipped: 1 });
+  });
+
+  it('shows the card again once a step skipped is restored from "You\'re all set"', async () => {
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    expect(await setupShownTo(person)).toBe(false);
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: false } });
+    // The restored step is open again, so the card is shown with it and not all set.
+    expect(await setupShownTo(person)).toBe(true);
+    expect((await setupCardData(person, now)).allSet).toBe(false);
+  });
+
+  it("keeps the card retired when a step is skipped rather than restored", async () => {
+    steps.mockResolvedValue(finished);
+    await setupCardData(person, now);
+    await changeSetupState("ana", { skip: { kind: "email", skipped: true } });
+    expect(await setupShownTo(person)).toBe(false);
   });
 });
 

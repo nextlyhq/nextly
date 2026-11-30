@@ -4,9 +4,10 @@
  *
  * A step is DETECTED, never self-reported, and offered only to someone who
  * could finish it: a step a reader cannot complete is an offer that lands on a
- * surface that refuses them. Five kinds, in order: start with sample content,
- * create a collection, add a first entry, fill in the Singles (one step for
- * all of them) and invite a teammate.
+ * surface that refuses them. In order: the admin account, email, image
+ * storage, sample content, a style and inviting the team, then creating a
+ * collection, adding a first entry and filling in the Singles (one step for
+ * all of them).
  *
  * "Not known" is an answer of its own, and it is the answer's as a whole: a
  * registry that cannot be listed, a count that ran out of time, a check that
@@ -21,6 +22,13 @@ import { authorizationGroups } from "../../auth/entity-read-access";
 import type { SampleContentState } from "../../database/seeders/sample-content";
 import { getService } from "../../di";
 import { isBuilderEnabled } from "../../shared/builder-access";
+import {
+  lastCheckedStorage,
+  storageInUse,
+  type StorageInUse,
+} from "../../storage/setup-check";
+import { getMediaStorage } from "../../storage/storage";
+import { providerTestAccepted } from "../email/delivery-record";
 
 import type { ConditionProbe } from "./condition-probe";
 import {
@@ -31,10 +39,12 @@ import {
 import {
   isSkippableKind,
   talliedSetup,
+  type EmailSetupStep,
   type SetupAnswer,
   type SetupSingle,
   type SetupStep,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
 } from "./setup-steps";
 
 /** At most this many Singles' stored documents are read at once by the fallback. */
@@ -76,7 +86,9 @@ async function sampleStep(probe: ConditionProbe): Promise<StepAnswer> {
   const state: SampleContentState | undefined = await probe
     .sampleContent()
     .catch(() => undefined);
-  if (state?.answer !== undefined) return { kind: "sample", status: "done" };
+  if (state?.answer !== undefined) {
+    return { kind: "sample", status: "done", answer: state.answer };
+  }
   if (state?.run !== undefined) {
     return { kind: "sample", status: "open", run: state.run };
   }
@@ -99,6 +111,104 @@ async function sampleOffer(
   return readable
     ? { kind: "sample", status: "open" }
     : { kind: "sample", status: "open", unreadable: true };
+}
+
+/** "Create your admin account": done for whoever reads the card, who made one to sign in. */
+function accountStep(): StepAnswer {
+  return { kind: "account", status: "done" };
+}
+
+/**
+ * The reason each installed plugin that says it sends email gives, in the
+ * plugins' order, as the booted instance registered them: the plugin's own
+ * words, so core names no plugin.
+ */
+function emailReasons(): string[] {
+  const reasons: string[] = [];
+  for (const plugin of getService("config").plugins ?? []) {
+    const reason = plugin.sendsEmail?.reason?.trim();
+    if (reason) reasons.push(reason);
+  }
+  return reasons;
+}
+
+/**
+ * "Set up email": done once a provider is on and a test send from it was
+ * accepted, read from the email domain's own record of the send. Its hint
+ * carries why installed plugins need it.
+ */
+async function emailStep(signal: AbortSignal): Promise<StepAnswer> {
+  const accepted = await providerTestAccepted(getService("adapter"));
+  signal.throwIfAborted();
+  const neededBy = emailReasons();
+  const step: EmailSetupStep = {
+    kind: "email",
+    status: accepted ? "done" : "open",
+  };
+  return neededBy.length === 0 ? step : { ...step, neededBy };
+}
+
+/** The storages' names as the card says them, by type; a plugin's storage gives its own. */
+const STORAGE_NAMES: Readonly<Record<string, string>> = {
+  local: "the project folder",
+  "vercel-blob": "Vercel Blob",
+  s3: "S3",
+  uploadthing: "UploadThing",
+};
+
+/** What decides "Check image storage": the storage in use, the host, and the last success. */
+export interface StorageFacts extends StorageInUse {
+  /** Whether the site runs on Vercel, read from Vercel's own variable. */
+  onVercel: boolean;
+  /** The storage the last successful check went through, if any did. */
+  checked: string | undefined;
+}
+
+/**
+ * "Check image storage", decided from the storage in use and the host: offered
+ * where the storage needs keys (any storage but the project's folder), or where
+ * the site runs on Vercel and keeps images in the project's folder, which every
+ * deploy loses. Done once a check through the storage in use succeeded; never
+ * for the project's folder on Vercel, which no check can fix.
+ */
+export function storageStepOf(
+  facts: StorageFacts
+): StorageSetupStep | undefined {
+  const storage = STORAGE_NAMES[facts.type] ?? facts.name ?? facts.type;
+  if (facts.type === "local") {
+    if (!facts.onVercel) return undefined;
+    return { kind: "storage", status: "open", storage, lostOnDeploy: true };
+  }
+  return {
+    kind: "storage",
+    status: facts.checked === facts.type ? "done" : "open",
+    storage,
+  };
+}
+
+/** Whether the site runs on Vercel: Vercel sets `VERCEL` on every build and function it runs. */
+function runsOnVercel(): boolean {
+  // Vercel's own variable, read to know the host: never set by the project.
+  // eslint-disable-next-line turbo/no-undeclared-env-vars
+  const vercel = process.env.VERCEL;
+  return vercel !== undefined && vercel !== "" && vercel !== "0";
+}
+
+/** "Check image storage", read from the media storage, the host and the site's record. */
+async function storageStep(signal: AbortSignal): Promise<StepAnswer> {
+  const inUse = storageInUse(
+    getMediaStorage().getAdapterForCollection("media")
+  );
+  const onVercel = runsOnVercel();
+  if (inUse.type === "local" && !onVercel) return undefined;
+  signal.throwIfAborted();
+  const checked = await lastCheckedStorage(getService("metaService"));
+  return storageStepOf({ ...inUse, onVercel, checked });
+}
+
+/** "Pick a style": later until style presets exist, and so not counted. */
+function styleStep(): StepAnswer {
+  return { kind: "style", status: "open", later: true };
 }
 
 /**
@@ -376,7 +486,7 @@ async function inviteStep(
  * Every step this reader is offered, in order, with what each says, before any
  * of the reader's skips; or not known.
  *
- * The five rules are asked together, so the slowest bounds the answer rather
+ * The rules are asked together, so the slowest bounds the answer rather
  * than their sum, and the whole answer is held to one deadline: a rule that has
  * not answered by `budgetMs`, or whose check threw, makes the whole answer not
  * known. The deadline also stops the work: the rules are handed its signal, and
@@ -400,12 +510,17 @@ export async function setupSteps(
   const bounded = (work: Promise<StepAnswer>): Promise<StepAnswer> =>
     Promise.race([work.catch((): NotKnown => NOT_KNOWN), deadline]);
   try {
+    // In the card's order: the six first steps, then the content steps.
     const answers = await Promise.all([
+      Promise.resolve(accountStep()),
+      bounded(emailStep(stop.signal)),
+      bounded(storageStep(stop.signal)),
       bounded(sampleStep(probe)),
+      Promise.resolve(styleStep()),
+      bounded(inviteStep(probe, stop.signal)),
       bounded(collectionStep(probe, stop.signal)),
       bounded(entryStep(probe, stop.signal)),
       bounded(singlesStep(probe, stop.signal)),
-      bounded(inviteStep(probe, stop.signal)),
     ]);
     if (answers.includes(NOT_KNOWN)) return { known: false };
     return talliedSetup(
@@ -421,8 +536,10 @@ export async function setupSteps(
 
 /**
  * The answer with this reader's skips applied: an open step of a skippable
- * kind that they skipped reads as skipped, which "N of M done" counts as done.
- * A step already done stays done, and an answer not known stays not known.
+ * kind that they skipped reads as skipped, which leaves the total of "N of M
+ * done". A step already done stays done, and an answer not known stays not
+ * known. A sample load the site started stays open, whoever skipped it: its
+ * outcome waits on someone, and a skip would hide it.
  */
 export function withSkips(
   answer: SetupAnswer,
@@ -433,7 +550,8 @@ export function withSkips(
     answer.steps.map(step =>
       step.status === "open" &&
       isSkippableKind(step.kind) &&
-      skipped.has(step.kind)
+      skipped.has(step.kind) &&
+      !(step.kind === "sample" && step.run !== undefined)
         ? { ...step, status: "skipped" as const }
         : step
     )

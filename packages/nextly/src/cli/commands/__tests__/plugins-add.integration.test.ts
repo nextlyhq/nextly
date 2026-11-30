@@ -251,7 +251,7 @@ describe("nextly plugins add in sites made from the templates", () => {
         ["tags", { plugin: { export: "tagsPlugin" } }],
         [
           "future",
-          { format: 2, core: "^9.0.0", plugin: { export: "tagsPlugin" } },
+          { format: 3, core: "^9.0.0", plugin: { export: "tagsPlugin" } },
         ],
       ] as const;
       for (const [name, nextlyKey] of packages) {

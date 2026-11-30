@@ -7,4 +7,4 @@
  */
 
 /** @experimental The newest declaration format this Nextly reads. */
-export const PLUGIN_PACKAGE_DECLARATION_FORMAT = 1 as const;
+export const PLUGIN_PACKAGE_DECLARATION_FORMAT = 2 as const;

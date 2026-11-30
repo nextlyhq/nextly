@@ -16,7 +16,8 @@
  *
  * The format carries a number so a Nextly that meets a newer one refuses it
  * rather than misreading it. Format 1 is the first; a change to what a field
- * means, or a new field, is a new number. `plugin` is the registration part,
+ * means, or a new field, is a new number. Format 2 adds `sendsEmail`; a
+ * format 1 declaration is read as it always was. `plugin` is the registration part,
  * read exactly as it was before the format had a number: a package whose
  * `nextly` key holds only `plugin` is read as it always was.
  *
@@ -220,13 +221,27 @@ const PLUGINS = z
   .strict();
 
 /**
- * A declaration in format 1. Every field but `format`, `core` and `databases`
- * may be left out, and a field left out means none: no tables, no access, no
- * install step.
+ * That the plugin sends email, and why, in a few words a site's owner reads
+ * ("your forms need it"). Format 2's.
+ */
+const SENDS_EMAIL = z.object({ reason: text }).strict();
+
+/** Why a format 1 declaration may not say it sends email. */
+const SENDS_EMAIL_FORMAT = "`sendsEmail` is format 2's: declare `format: 2`";
+
+/**
+ * A declaration in format 1 or 2. Every field but `format`, `core` and
+ * `databases` may be left out, and a field left out means none: no tables,
+ * no access, no install step. `sendsEmail` is format 2's alone, so a Nextly
+ * that reads only format 1 says the declaration is newer, never that it is
+ * malformed.
  */
 export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
   .object({
-    format: z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
+    format: z.union([
+      z.literal(1),
+      z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
+    ]),
     core: range,
     databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
       1,
@@ -257,13 +272,18 @@ export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
     liveSwitch: z.boolean().optional(),
     access: ACCESS.optional(),
     beforeRemove: z.array(text).optional(),
+    sendsEmail: SENDS_EMAIL.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    declared => declared.sendsEmail === undefined || declared.format !== 1,
+    { message: SENDS_EMAIL_FORMAT, path: ["sendsEmail"] }
+  );
 
 /** The registration part on its own: today's `nextly.plugin` block. */
 export const PLUGIN_REGISTRATION_SCHEMA = REGISTRATION;
 
-/** @experimental A plugin package's declaration, in format 1. */
+/** @experimental A plugin package's declaration, in format 1 or 2. */
 export type PluginPackageDeclaration = z.infer<
   typeof PLUGIN_PACKAGE_DECLARATION_SCHEMA
 >;

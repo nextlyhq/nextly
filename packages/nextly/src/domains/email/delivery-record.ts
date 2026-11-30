@@ -12,6 +12,8 @@
 
 import { createHmac, createHash } from "crypto";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import { env } from "../../lib/env";
 import type { PrincipalRef } from "../../plugins/principals/types";
 import {
@@ -592,4 +594,41 @@ export function templateVersionColumns(
     templateOverridden: version.overridden,
     templateDigest: version.draft ? DRAFT_TEMPLATE_DIGEST : version.digest,
   };
+}
+
+/** The one read of the delivery log the setup card makes. */
+type DeliveryLogReader = Pick<DrizzleAdapter, "select">;
+
+/**
+ * Whether a provider that is on has had a test send accepted: what "Set up
+ * email" is done by.
+ *
+ * A provider's test send is the only row the log holds with a stored provider
+ * and nothing else said of its origin: no template, no template version, no
+ * provider origin. Every other send names its provider's origin and its
+ * template version (`none` for a send without a template), so neither a
+ * template's test nor a site's own send is taken for one.
+ */
+export async function providerTestAccepted(
+  db: DeliveryLogReader
+): Promise<boolean> {
+  const active = await db.select<{ id: string }>("email_providers", {
+    columns: ["id"],
+    where: { and: [{ column: "isActive", op: "=", value: true }] },
+  });
+  if (active.length === 0) return false;
+  const accepted = await db.select<{ id: string }>("email_deliveries", {
+    columns: ["id"],
+    where: {
+      and: [
+        { column: "status", op: "=", value: "sent" },
+        { column: "providerId", op: "IN", value: active.map(row => row.id) },
+        { column: "templateSlug", op: "IS NULL" },
+        { column: "templateOwner", op: "IS NULL" },
+        { column: "providerOrigin", op: "IS NULL" },
+      ],
+    },
+    limit: 1,
+  });
+  return accepted.length > 0;
 }

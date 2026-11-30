@@ -308,6 +308,43 @@ describe("a declaration in format 1", () => {
   });
 });
 
+describe("a declaration in format 2", () => {
+  it("holds everything format 1 does, and that the plugin sends email, with why", () => {
+    const sendsEmail = { reason: "your forms need it" };
+    expect(read({ format: 2, sendsEmail })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, format: 2, sendsEmail },
+    });
+    // Format 1 is still read as it always was.
+    expect(read({})).toEqual({ kind: "declared", declaration: BASE });
+  });
+
+  it("refuses the email key in format 1, so an older Nextly says the format is newer rather than malformed", () => {
+    const reading = read({ sendsEmail: { reason: "your forms need it" } });
+    expect(reading.kind).toBe("invalid");
+    expect(reading.kind === "invalid" && reading.problems).toEqual([
+      "nextly.sendsEmail: `sendsEmail` is format 2's: declare `format: 2`",
+    ]);
+  });
+
+  it.each<[string, unknown]>([
+    ["no reason", {}],
+    ["an empty reason", { reason: " " }],
+    ["a key it does not hold", { reason: "x", to: "admins" }],
+    ["a yes on its own", true],
+  ])("refuses the email key with %s", (_name, sendsEmail) => {
+    expect(read({ format: 2, sendsEmail }).kind).toBe("invalid");
+  });
+
+  it("reads a format after 2 as newer", () => {
+    expect(read({ format: 3 })).toEqual({
+      kind: "newer-format",
+      format: 3,
+      core: BASE.core,
+    });
+  });
+});
+
 describe("the declaration's JSON Schema", () => {
   it("describes every field the format holds", () => {
     const schema = pluginPackageDeclarationJsonSchema() as {
@@ -333,6 +370,7 @@ describe("the declaration's JSON Schema", () => {
         "liveSwitch",
         "plugin",
         "plugins",
+        "sendsEmail",
         "singles",
         "steps",
         "tables",

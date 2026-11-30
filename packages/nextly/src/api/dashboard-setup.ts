@@ -3,7 +3,7 @@
  * remembers for them, and the changes they make to it.
  *
  *   GET /api/dashboard/setup   `{ collapsed, dismissed, skipped, resumable }`
- *   PUT /api/dashboard/setup   `{ collapsed?, dismissed?, skip?, retire?, sample? }`, one or more
+ *   PUT /api/dashboard/setup   `{ collapsed?, dismissed?, skip?, retire?, sample?, check? }`, one or more
  *
  * The reader is ALWAYS the signed-in person, never a parameter. An API key is
  * refused, as a person's own dashboard is not a key's; so is anyone but a
@@ -26,6 +26,14 @@
  * decline or record the site's answer has moved past is refused as a conflict
  * saying why; a record that fails again is an error, and the run stays as it
  * was. The answer carries the site's answer after the change.
+ *
+ * `check: "storage"` checks the storage images go to, for the whole site: one
+ * small file written through it, read back and deleted (`storage/setup-check`).
+ * A success is recorded for the site, so every super-admin's card ticks "Check
+ * image storage"; a failure is answered with where it stopped and the
+ * variables the storage reads that are not set, by name, never a value. It
+ * travels alone, as a sample answer does, and is refused where images are
+ * kept in the project's folder, which has nothing to check.
  *
  * Internal to the admin, not published API.
  *
@@ -54,6 +62,13 @@ import {
 import { SETUP_SKIPPABLE_KINDS } from "../domains/widgets/setup-steps";
 import { NextlyError } from "../errors/nextly-error";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import {
+  checkStorage,
+  recordStorageCheck,
+  storageInUse,
+  type StorageCheckOutcome,
+} from "../storage/setup-check";
+import { getMediaStorage } from "../storage/storage";
 
 import { PRIVATE_NO_STORE_HEADERS, readCaller } from "./authenticated-read";
 import { readBoundedJsonBody } from "./read-json-body";
@@ -68,7 +83,11 @@ const MAX_SETUP_BODY_BYTES = 1024;
 const ALONE =
   "Send the sample answer on its own: `sample` cannot be combined with another change.";
 
-/** The change a PUT may make: at least one of the five, a sample answer alone. */
+/** Why a body naming the storage check and another change is refused. */
+const CHECK_ALONE =
+  "Send the storage check on its own: `check` cannot be combined with another change.";
+
+/** The change a PUT may make: at least one of the six, a sample answer or a check alone. */
 const setupChange = z
   .object({
     collapsed: z.boolean().optional(),
@@ -88,6 +107,7 @@ const setupChange = z
         z.object({ record: z.string().min(1).max(100) }).strict(),
       ])
       .optional(),
+    check: z.literal("storage").optional(),
   })
   .strict()
   .refine(
@@ -96,10 +116,11 @@ const setupChange = z
       change.dismissed !== undefined ||
       change.skip !== undefined ||
       change.retire !== undefined ||
-      change.sample !== undefined,
+      change.sample !== undefined ||
+      change.check !== undefined,
     {
       message:
-        "Name at least one of collapsed, dismissed, skip, retire or sample.",
+        "Name at least one of collapsed, dismissed, skip, retire, sample or check.",
     }
   )
   // A sample answer is the site's and cannot be undone; sent with a change that
@@ -111,9 +132,43 @@ const setupChange = z
       (change.collapsed === undefined &&
         change.dismissed === undefined &&
         change.skip === undefined &&
-        change.retire === undefined),
+        change.retire === undefined &&
+        change.check === undefined),
     { message: ALONE }
+  )
+  // A check writes into the site's storage: it is asked for on its own, never
+  // as a side effect of another change.
+  .refine(
+    change =>
+      change.check === undefined ||
+      (change.collapsed === undefined &&
+        change.dismissed === undefined &&
+        change.skip === undefined &&
+        change.retire === undefined),
+    { message: CHECK_ALONE }
   );
+
+/**
+ * Checks the storage images go to, and records a success for the whole site.
+ * Refused where images are kept in the project's folder: the card offers no
+ * check there, and a write into the project's own folder proves nothing.
+ */
+async function checkImageStorage(now: Date): Promise<StorageCheckOutcome> {
+  const adapter = getMediaStorage().getAdapterForCollection("media");
+  const { type } = storageInUse(adapter);
+  if (type === "local") {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "Images are kept in the project folder, which has nothing to check.",
+    });
+  }
+  const outcome = await checkStorage(adapter);
+  if (outcome.ok) {
+    await recordStorageCheck(getService("metaService"), type, now);
+  }
+  return outcome;
+}
 
 /**
  * Applies a sample-content answer for the whole site, as `by`, and answers
@@ -187,15 +242,24 @@ export const putDashboardSetup = withErrorHandler(async (req: Request) => {
     })
   );
   if (!parsed.success) {
-    if (parsed.error.issues.some(issue => issue.message === ALONE)) {
-      throw NextlyError.invalidInput({ message: ALONE });
+    for (const alone of [ALONE, CHECK_ALONE]) {
+      if (parsed.error.issues.some(issue => issue.message === alone)) {
+        throw NextlyError.invalidInput({ message: alone });
+      }
     }
     throw NextlyError.invalidInput({
       message:
-        'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, or `sample` as `"decline"` or `{ record }`.',
+        'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, `sample` as `"decline"` or `{ record }`, or `check: "storage"`.',
     });
   }
-  const { collapsed, dismissed, skip, retire, sample } = parsed.data;
+  const { collapsed, dismissed, skip, retire, sample, check } = parsed.data;
+  if (check !== undefined) {
+    const outcome = await checkImageStorage(new Date());
+    return respondMutation(outcome.ok ? "Checked." : "The check failed.", {
+      ...stateView(await readSetupState(caller.user.id)),
+      check: outcome,
+    });
+  }
   // First, so a retirement sent with it is judged with the site's answer.
   const answered =
     sample === undefined

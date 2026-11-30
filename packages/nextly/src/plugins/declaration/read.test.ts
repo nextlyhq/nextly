@@ -37,13 +37,13 @@ describe("reading a package's nextly key", () => {
   });
 
   it("reads a declaration in a newer format only for its Nextly versions", () => {
-    // Fields that mean something else in format 2 are not read as format 1's,
+    // Fields that mean something else in format 3 are not read as format 2's,
     // so a malformed one does not turn the answer into "invalid".
     expect(
       readPluginPackageDeclaration({
-        nextly: { format: 2, core: " ^1.0.0 ", databases: "every" },
+        nextly: { format: 3, core: " ^1.0.0 ", databases: "every" },
       })
-    ).toEqual({ kind: "newer-format", format: 2, core: "^1.0.0" });
+    ).toEqual({ kind: "newer-format", format: 3, core: "^1.0.0" });
     expect(readPluginPackageDeclaration({ nextly: { format: 99 } })).toEqual({
       kind: "newer-format",
       format: 99,

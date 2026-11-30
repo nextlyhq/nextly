@@ -68,7 +68,7 @@ describe("a plugin's suite checking its declaration", () => {
     );
     expect(rest).toEqual([]);
     expect(problem).toBe(
-      `The declaration is in format 99, and this Nextly reads formats up to 1: this format needs a newer Nextly, and the plugin says it works with Nextly "^5.0.0".`
+      `The declaration is in format 99, and this Nextly reads formats up to 2: this format needs a newer Nextly, and the plugin says it works with Nextly "^5.0.0".`
     );
   });
 
