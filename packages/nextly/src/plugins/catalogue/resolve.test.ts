@@ -35,6 +35,8 @@ describe("resolving a short name", () => {
     ["seo@1.2.0", "@nextlyhq/plugin-seo", "1.2.0"],
     ["forms@latest", "@nextlyhq/plugin-form-builder", "latest"],
     ["page-builder@^0.0.2", "@nextlyhq/plugin-page-builder", "^0.0.2"],
+    ["mcp@>=1.0.0 <2", "@nextlyhq/plugin-mcp", ">=1.0.0 <2"],
+    ["seo@1.2.0-alpha.3", "@nextlyhq/plugin-seo", "1.2.0-alpha.3"],
   ])(
     "resolves %s through the catalogue too, keeping the version",
     (name, pkg, version) => {
@@ -105,6 +107,14 @@ describe("reading a name given for a plugin", () => {
     "plugin.tgz",
     "plugin.tar.gz",
     "Plugin.TAR",
+    // An alias or an address after `@` is not a version: it would install
+    // another package under the name, so it never resolves through the
+    // catalogue.
+    "seo@npm:evil",
+    "seo@npm:@acme/seo@1.0.0",
+    "seo@github:acme/seo",
+    "seo@file:../seo",
+    "@acme/seo@npm:other",
     // Not a name npm accepts, so not one to look up anywhere.
     "seo@",
     "@acme",

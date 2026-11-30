@@ -70,20 +70,31 @@ function namesOf(entry: PluginCatalogueEntry): string[] {
   });
 }
 
+/** `run` with `word` taken off its start, and off its end, where it is there. */
+const withoutAffix = (run: string, word: string): string[] => [
+  ...(run.startsWith(word) ? [run.slice(word.length)] : []),
+  ...(run.endsWith(word) ? [run.slice(0, -word.length)] : []),
+];
+
 /**
- * A run of words as it may be read: as it is, and with "plugin" or
- * "plugins" taken off either end (`pluginseo`, `seoplugin`), each way, so
- * the "s" of a name that follows (`seo`) is not taken for a plural.
+ * A run of words as it may be read: as it is, and with framing words run into
+ * it taken off either end, one or several (`officialpluginseo`, `seoforlabs`).
+ * Every way of taking them off is kept, so the "s" of a name that follows
+ * (`pluginseo`) is not taken for a plural, and a name that starts like a
+ * framing word (`forms`) is still read whole.
  */
 function readings(run: string): string[] {
-  const affixes = ["plugins", "plugin"];
-  return [
-    run,
-    ...affixes.flatMap(affix => [
-      run.startsWith(affix) ? run.slice(affix.length) : run,
-      run.endsWith(affix) ? run.slice(0, -affix.length) : run,
-    ]),
-  ];
+  const seen = new Set([run]);
+  // A set visits what is added to it while it is walked; each reading is
+  // shorter than the one it came from, so the walk ends.
+  for (const reading of seen) {
+    for (const word of FRAMING_WORDS) {
+      for (const next of withoutAffix(reading, word)) {
+        if (next !== "") seen.add(next);
+      }
+    }
+  }
+  return [...seen];
 }
 
 /**

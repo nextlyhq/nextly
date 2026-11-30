@@ -23,6 +23,18 @@ const COMMUNITY_PREFIX = "nextly-plugin-";
 const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
 
 /**
+ * What may follow a name's `@` and still be read as its version: a version,
+ * a range (`^1.2.0`, `>=1 <2`, `1.x || 2.x`) or a tag (`latest`). An alias
+ * (`npm:other`), an address or a path is not one: it would install another
+ * package under the name.
+ */
+const VERSION = /^[\w.^~<>=|*+ -]+$/;
+
+/** Whether what follows a name's `@`, if anything, is a version, range or tag. */
+const readsAsVersion = (version: string | undefined): boolean =>
+  version === undefined || VERSION.test(version);
+
+/**
  * @experimental A name given for a plugin, read: a short name, a package on
  * the registry (each with the version or tag given after `@`, if any), or a
  * location (a folder, a git address or a URL), passed on as given.
@@ -41,7 +53,9 @@ export type PluginNameReading =
  * - any other unscoped name is a short name, so a word near a Nextly
  *   plugin's (`form`) is refused rather than installed from whoever published
  *   it, version or not;
- * - anything that is not a package name, with its version, is a location.
+ * - anything that is not a package name with a version, range or tag after
+ *   it (an alias such as `seo@npm:other`, a folder, an address) is a
+ *   location, and never resolves through the catalogue.
  *
  * The version is split off before the name is read, so `seo@1.2.0` is still
  * the short name `seo`, and a package's tier and look-alike are read from its
@@ -56,7 +70,7 @@ export function readPluginName(given: string): PluginNameReading {
   const version = at === -1 ? undefined : given.slice(at + 1);
   // Package names are lower case; a short name is read in any case.
   const lower = name.toLowerCase();
-  if (!PACKAGE_NAME.test(lower) || version === "") {
+  if (!PACKAGE_NAME.test(lower) || !readsAsVersion(version)) {
     return { kind: "location", location: given };
   }
   const kind =

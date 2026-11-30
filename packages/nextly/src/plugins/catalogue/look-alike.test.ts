@@ -23,6 +23,11 @@ describe("a community package named like a Nextly plugin", () => {
     ["nextlypluginseo", "@nextlyhq/plugin-seo"],
     ["nextly-seoplugin", "@nextlyhq/plugin-seo"],
     ["nextly-pluginsmcp", "@nextlyhq/plugin-mcp"],
+    // Other framing words run in, one or several.
+    ["nextlyofficialseo", "@nextlyhq/plugin-seo"],
+    ["nextly-officialpluginseo", "@nextlyhq/plugin-seo"],
+    ["nextly-seoforlabs", "@nextlyhq/plugin-seo"],
+    ["nextlyhqforms", "@nextlyhq/plugin-form-builder"],
   ])("calls out %s as named like %s", (name, official) => {
     expect(pluginLookAlike(name)).toEqual({
       kind: "package",
