@@ -48,6 +48,7 @@ import {
 } from "../../styles/shared-style-library";
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
+import { usePanelFontStyle } from "./panel-fonts";
 import { removeSharedStylesThrough } from "./shared-style-details";
 import type {
   PageClassBlocks,
@@ -237,6 +238,8 @@ function TextStyleRow({
   const line = React.useRef<HTMLDivElement>(null);
   const issueId = React.useId();
   const renamable = writable && !row.locked;
+  // The sample in the style's real font, the site's face loaded for previews.
+  const preview = usePanelFontStyle(option.preview);
   if (renaming) {
     return (
       <li className="nx-vars__item">
@@ -303,7 +306,7 @@ function TextStyleRow({
             <span
               className="nx-site-text__preview"
               aria-hidden="true"
-              style={option.preview}
+              style={preview}
             >
               {SAMPLE}
             </span>

@@ -157,6 +157,171 @@ describe("the contrast check", () => {
     );
   });
 
+  describe("says which way each color should go", () => {
+    /** The advice for one text color on one section background. */
+    const advice = (color: string, background: string) =>
+      findings([
+        block("s", "core/section", { backgroundColor: background }, [
+          text("a", { color }),
+        ]),
+      ]).map(finding => finding.todo);
+
+    it("tells dark text on a near-black section to go lighter", () => {
+      // No text darker than this reads on near-black: only lighter text, or
+      // a background light enough for dark text, reaches the ratio.
+      expect(advice("rgb(23, 23, 23)", "#111827")).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on white to go darker, on a darker background", () => {
+      // White can't go lighter, and mid-gray reads on black: the background
+      // way named is the one that can reach the ratio.
+      expect(advice("#9ca3af", "#ffffff")).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on near-black to go lighter, on a lighter background", () => {
+      // Even black reaches only 4.3:1 under this gray; white reaches 4.8:1.
+      expect(advice("#6b7280", "#111827")).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells light text on a light section to go darker, on a darker background", () => {
+      expect(advice("#ffffff", "#e5e7eb")).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("asks for solid text where see-through text can't reach the ratio on any background", () => {
+      // Half-black on white is 3.9:1, and no background reaches 4.5:1 under
+      // it: only a solid color can.
+      expect(advice("rgba(0, 0, 0, 0.5)", "#ffffff")).toEqual([
+        "Use a darker, solid text color, for at least 4.5:1.",
+      ]);
+    });
+
+    it("keeps the background half for see-through text where a background can reach the ratio", () => {
+      // Mostly-white text on a pale gray reads on black.
+      expect(advice("rgba(255, 255, 255, 0.8)", "#e5e7eb")).toEqual([
+        "Use a darker, solid text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("names the ratio a heading needs", () => {
+      expect(
+        findings([
+          block("s", "core/section", { backgroundColor: "#111827" }, [
+            block("h", "core/heading", { color: "rgb(23, 23, 23)" }),
+          ]),
+        ]).map(finding => finding.todo)
+      ).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 3:1.",
+      ]);
+    });
+
+    it("works the advice out from the dark-mode colors where only dark mode fails", () => {
+      // Muted gray reads on white, and darker text would read better there;
+      // on the dark background it fails, and only lighter text reads.
+      expect(
+        findings([text("a", { color: { $token: "color.muted" } })], TOKENS).map(
+          finding => finding.todo
+        )
+      ).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("gives dark mode its own advice where its colors swap light's, at the same ratio", () => {
+      // The same two grays, text and background swapped in dark mode: one
+      // ratio, 1.9:1, in both, but opposite fixes. Told apart by the colors,
+      // not the ratio.
+      const swapped = findings(
+        [
+          text("b", {
+            color: { $token: "color.ink" },
+            backgroundColor: { $token: "color.ground" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.ink",
+              kind: "color",
+              values: { light: "#6b7280", dark: "#9ca3af" },
+            },
+            {
+              name: "color.ground",
+              kind: "color",
+              values: { light: "#9ca3af", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(swapped.map(finding => finding.what)).toEqual([
+        "Text contrast is too low: 1.9:1 (1.9:1 in dark mode)",
+      ]);
+      expect(swapped.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a lighter background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+      ]);
+    });
+
+    it("gives one piece of advice where both modes fail the same way", () => {
+      // White text on a pale gray, and on a paler one in dark mode: darker
+      // text, or a darker background, fixes both.
+      const both = findings(
+        [
+          text("b", {
+            color: "#ffffff",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#f3f4f6" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("gives dark mode its own advice where both fail and need opposite fixes", () => {
+      // Gray on a pale surface in light mode wants darker text; on the
+      // near-black dark value only lighter text reads.
+      const both = findings(
+        [
+          text("b", {
+            color: "#9ca3af",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+      ]);
+    });
+  });
+
   it("skips text over a background image or gradient, and says it was skipped", () => {
     expect(
       findings([

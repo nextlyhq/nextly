@@ -78,7 +78,8 @@ import {
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { useFieldDescription } from "../css-hint";
+import { CssHint, useFieldDescription } from "../css-hint";
+import { arrowTo } from "../segment-choices";
 
 import { InheritedValue } from "./inherited-value";
 import type { AlignmentGroup, AlignmentOption } from "./style-alignment-icons";
@@ -317,6 +318,86 @@ export function IconChoiceField({
         )}
       </div>
     </TooltipProvider>
+  );
+}
+
+/** One icon choice: its value, its name in words, and its lucide icon. */
+export interface IconChoice<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  readonly icon: string;
+}
+
+/**
+ * A plain choice drawn as icons, one always chosen (Spread's Packed, Spread
+ * out, Space around, Even): a radio group in the icon strip's look, each icon
+ * named for assistive technology, and on hover and keyboard focus by its name
+ * over the CSS it writes. The arrow keys move and choose, as a radio group's
+ * do. A choice is never cleared by pressing it again: the row has no unset.
+ */
+export function IconChoices<T extends string>({
+  options,
+  on,
+  labelledBy,
+  writes,
+  onChoose,
+}: {
+  options: readonly IconChoice<T>[];
+  /** The chosen one, or none while what is stored is no choice's value. */
+  on: T | undefined;
+  labelledBy: string;
+  /** What each choice writes, shown under its name. */
+  writes: Readonly<Record<T, string>>;
+  onChoose: (value: T) => void;
+}): React.JSX.Element {
+  const allowed = options.map(() => true);
+  const stop = on ?? options[0]?.value;
+  const buttons = React.useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div className="nx-icon-choice">
+      <div className="nx-icon-choice__strip">
+        <div
+          role="radiogroup"
+          aria-labelledby={labelledBy}
+          className="nx-icon-choice__group"
+        >
+          {options.map((option, index) => {
+            const Icon = ICONS[option.icon] ?? Circle;
+            return (
+              <CssHint
+                key={option.value}
+                summary={option.label}
+                writes={writes[option.value]}
+              >
+                <button
+                  ref={button => {
+                    buttons.current[index] = button;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={on === option.value}
+                  aria-label={option.label}
+                  tabIndex={stop === option.value ? 0 : -1}
+                  data-icon={option.icon}
+                  className="nx-icon-choice__option"
+                  onClick={() => onChoose(option.value)}
+                  onKeyDown={event =>
+                    arrowTo(event, index, allowed, next => {
+                      const target = options[next];
+                      if (target === undefined) return;
+                      onChoose(target.value);
+                      buttons.current[next]?.focus();
+                    })
+                  }
+                >
+                  <Icon size={16} aria-hidden="true" />
+                </button>
+              </CssHint>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 
