@@ -51,6 +51,8 @@ import {
   useBeforeDocumentAction,
   useDocumentLocale,
   useDocumentSession,
+  type DocumentLifecycle,
+  type DocumentSaveState,
   type DocumentSession,
   type DocumentSessionOutcome,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -85,6 +87,7 @@ import {
   RegionDoneDialog,
   RegionPublishDialog,
   type DoneAnswer,
+  type RegionBar,
 } from "./region-done-dialog";
 import {
   clearRegionAsk,
@@ -96,12 +99,14 @@ import {
   couldNotOpen,
   DONE,
   editingWords,
+  heldSettingRefused,
   lockedBy,
   publishLabel,
   saveFailed,
   saveLabel,
   savedElsewhere,
   storedWords,
+  storeRefused,
   TRY_AGAIN,
   type RegionReach,
 } from "./region-editing-words";
@@ -228,22 +233,11 @@ interface Opening {
   readonly source: Pick<RegionCardFacts, "setId" | "setTitle" | "isDefault">;
 }
 
-/** What the top bar draws while a region is edited. */
-export interface RegionTopBar {
-  readonly area: RegionArea;
-  readonly saveLabel: string;
-  readonly publishLabel: string;
-  readonly mayPublish: boolean;
-  /** Whether a draft can be saved without changing what is live. */
-  readonly draftable: boolean;
-  /** Whether there are changes to save. */
-  readonly dirty: boolean;
-  /** A save or publish is under way. */
-  readonly busy: boolean;
-  readonly save: () => void;
-  /** Ask "Publish the header to N pages?", publishing on yes. */
-  readonly publish: () => void;
-}
+/**
+ * What the top bar draws while a region is edited: the buttons' own shape,
+ * so what is handed and what is drawn are one type.
+ */
+export type RegionTopBar = RegionBar;
 
 /** The editor's side of editing a region in place. */
 export interface RegionEditingHost {
@@ -478,6 +472,17 @@ export function inspectedVariantsOf(
   };
 }
 
+/** Why a store was refused, alone: what the button says after "Not saved:". */
+function refusalReason(
+  area: RegionArea,
+  outcome: Extract<DocumentSessionOutcome, { ok: false }>
+): string {
+  if (outcome.reason === "stale") {
+    return savedElsewhere(area, outcome.changedBy);
+  }
+  return outcome.message ?? storeRefused(area);
+}
+
 /** A refusal of a save or publish, in the author's words. */
 function refusalWords(
   area: RegionArea,
@@ -585,10 +590,44 @@ function useRegionOpening({
   return requestEdit;
 }
 
+/** Something that happened while one opening of a region was edited. */
+interface OfOpening<T> {
+  readonly opening: Opening | null;
+  readonly value: T;
+}
+
+/**
+ * What happened in the opening edited now, or `null` for one that happened
+ * in another: the buttons say the region open now, not the last one.
+ */
+export function ofOpening<T>(
+  held: OfOpening<T> | null,
+  opening: Opening | null
+): T | null {
+  return held !== null && opening !== null && held.opening === opening
+    ? held.value
+    : null;
+}
+
 /** A save or publish of the region, carried out and said. */
-interface RegionStore {
+export interface RegionStore {
   /** A save or publish is under way. */
   readonly busy: boolean;
+  /** Which store is under way, for the buttons to say: a save or a publish. */
+  readonly storing: "save" | "publish" | null;
+  /**
+   * The last store's refusal until another store has an outcome: its reason
+   * alone, which the button says after its own "Not saved:".
+   */
+  readonly failure: {
+    readonly intent: "save" | "publish";
+    readonly reason: string;
+  } | null;
+  /** The last store that went through this time, and when. */
+  readonly lastStored: {
+    readonly intent: "save" | "publish";
+    readonly at: Date;
+  } | null;
   /** Store the region's document; answers whether it was stored. */
   readonly store: (intent: "save" | "publish") => Promise<boolean>;
 }
@@ -633,7 +672,22 @@ function useRegionStore({
    */
   writeHeldSettings: HeldSettingsWrite;
 }): RegionStore {
-  const [busy, setBusy] = useState(false);
+  // Which store is under way; busy while either is.
+  const [storing, setStoring] = useState<RegionStore["storing"]>(null);
+  const busy = storing !== null;
+  const setBusy = useCallback(
+    (on: boolean, intent: "save" | "publish" = "save") =>
+      setStoring(on ? intent : null),
+    []
+  );
+  // Each kept with the opening it happened in: another opening (the footer
+  // after the header, the header opened again) starts from its own version.
+  const [failure, setFailure] = useState<OfOpening<
+    NonNullable<RegionStore["failure"]>
+  > | null>(null);
+  const [lastStored, setLastStored] = useState<OfOpening<
+    NonNullable<RegionStore["lastStored"]>
+  > | null>(null);
   // "Try again" stores the header as it is when it is clicked, through the
   // latest store, not the one whose attempt failed; only while the opening
   // it failed in is still the one edited.
@@ -652,19 +706,39 @@ function useRegionStore({
       // refusal is said where it happened, with the binding taken off, and
       // the header stays unsaved. Busy from here, so the bar's Save and
       // Publish and Done's Discard wait for the write as for the store.
-      setBusy(true);
+      // The last refusal stays said until this store has an outcome of its
+      // own: a publish whose question is dismissed changes nothing.
+      setBusy(true, intent);
       if (!(await writeHeldSettings())) {
         setBusy(false);
+        // Its reason is said where the setting is; the button says the save
+        // didn't happen, as for any refusal. A save's failure whichever
+        // button asked: a write the region depends on, which reads as
+        // "Retry save" under a Publish too, as a page's does.
+        setFailure({
+          opening: removal.opening,
+          value: { intent: "save", reason: heldSettingRefused(area) },
+        });
         return false;
       }
       // Said with "Try again", which stores the header as it is then, only
       // while the opening it failed in is still the one edited.
+      // `failedAs` is the store the button reads as failed: a write the
+      // region depends on reads as a save's failure under a Publish too.
       const refuse = (
-        outcome: Extract<DocumentSessionOutcome, { ok: false }>
+        outcome: Extract<DocumentSessionOutcome, { ok: false }>,
+        failedAs: "save" | "publish" = intent
       ): false => {
         setBusy(false);
         const origin = removal.opening;
-        toast.error(refusalWords(area, intent, outcome), {
+        const message = refusalWords(area, intent, outcome);
+        // Said on the button too, until the next store: "Retry save", with
+        // the reason alone after its own "Not saved:".
+        setFailure({
+          opening: origin,
+          value: { intent: failedAs, reason: refusalReason(area, outcome) },
+        });
+        toast.error(message, {
           action: {
             label: TRY_AGAIN,
             onClick: () => {
@@ -680,7 +754,7 @@ function useRegionStore({
       // still on its way, or failed, would leave what is stored unlike what
       // is edited, so it is waited for, before any part is published with it.
       const blocked = await session.writesSettled();
-      if (blocked !== null) return refuse(blocked);
+      if (blocked !== null) return refuse(blocked, "save");
       const ready =
         intent !== "publish" ||
         (await readyToPublish(removal, finished.document, {
@@ -697,6 +771,12 @@ function useRegionStore({
         : session.saveDraft(changes));
       if (!outcome.ok) return refuse(outcome);
       setBusy(false);
+      // An outcome of its own: the last refusal is no longer the news.
+      setFailure(null);
+      setLastStored({
+        opening: removal.opening,
+        value: { intent, at: new Date() },
+      });
       stored(finished.document);
       toast.success(storedWords(area, intent));
       // The regions are drawn from the published set and components: a
@@ -716,10 +796,17 @@ function useRegionStore({
       rereadRegions,
       sets,
       writeHeldSettings,
+      setBusy,
     ]
   );
   latest.current = store;
-  return { busy, store };
+  return {
+    busy,
+    storing,
+    failure: ofOpening(failure, removal.opening),
+    lastStored: ofOpening(lastStored, removal.opening),
+    store,
+  };
 }
 
 /**
@@ -871,7 +958,8 @@ function regionTopBar(
     dirty: boolean;
     busy: boolean;
   },
-  store: RegionStore["store"],
+  store: RegionStore,
+  opened: DocumentSession["open"],
   ask: RegionLeaving["ask"]
 ): RegionTopBar | undefined {
   if (area === undefined) return undefined;
@@ -880,8 +968,60 @@ function regionTopBar(
     saveLabel: saveLabel(area),
     publishLabel: publishLabel(area),
     ...facts,
-    save: () => void store("save"),
+    ...regionStanding(facts.dirty, store, opened),
+    save: () => void store.store("save"),
     publish: () => ask("publish"),
+  };
+}
+
+/**
+ * Where the region stands, for its buttons to say as a page's do: saving,
+ * a failed save with its reason, or saved with when (the last store this
+ * time, else the stored version's own time); a publish under way; and its
+ * lifecycle, which a document's Publish is read from: whether a version is
+ * live, and whether saved changes wait beside it. A store this time decides
+ * that (a publish puts it live with nothing beside it, a draft leaves
+ * changes beside it); before one, the opened version says it.
+ */
+export function regionStanding(
+  dirty: boolean,
+  store: RegionStore,
+  opened: DocumentSession["open"]
+): Pick<RegionTopBar, "saveState" | "publishing" | "lifecycle"> {
+  const ready = opened.status === "ready" ? opened : null;
+  const at =
+    store.lastStored?.at ??
+    (ready?.changedAt == null ? null : new Date(ready.changedAt));
+  const saveState: DocumentSaveState =
+    store.storing === "save"
+      ? { kind: "saving" }
+      : store.failure?.intent === "save"
+        ? { kind: "failed", message: store.failure.reason }
+        : dirty
+          ? { kind: "unsaved" }
+          : { kind: "saved", at };
+  const stored = store.lastStored?.intent ?? null;
+  const live = stored === "publish" || (ready?.published ?? false);
+  const lifecycle: DocumentLifecycle = {
+    hasStatus: true,
+    // A component keeps a draft beside its live version unless the session
+    // says it can't be stored as one.
+    draftsEnabled: ready?.draftable ?? true,
+    // Publish is drawn only for someone who may publish (`mayPublish`).
+    canPublish: true,
+    status: live ? "published" : "draft",
+    everPublished: live,
+    hasWorkingDraft:
+      stored === null
+        ? (ready?.unpublishedChanges ?? false)
+        : stored === "save",
+    // Not said: the region's Published reads its own words, without when.
+    liveSince: null,
+  };
+  return {
+    saveState,
+    publishing: store.storing === "publish",
+    lifecycle,
   };
 }
 
@@ -1245,7 +1385,7 @@ export function useRegionEditing({
     requestEdit,
     done: leaving.done,
     leaveThen: leaving.leaveThen,
-    topBar: regionTopBar(area, facts, store.store, leaving.ask),
+    topBar: regionTopBar(area, facts, store, session.open, leaving.ask),
     dirty: savePoint.dirty,
     componentFacts: whileEdited(area, componentFacts),
     // The opened component, for the inspector's way to its own view.

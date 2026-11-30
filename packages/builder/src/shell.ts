@@ -579,6 +579,8 @@ export type { PickedPages, PickedRef } from "./inspector/content/menu-pages";
  */
 export { AccordionAddQuestion } from "./canvas/accordion-add-question";
 export type { AccordionAddQuestionProps } from "./canvas/accordion-add-question";
+export { LightTextHint } from "./canvas/light-text-hint";
+export type { LightTextHintProps } from "./canvas/light-text-hint";
 /**
  * The badge on a block whose bound value a visitor will not see, drawn in the
  * canvas's overlay from the host's `visitorUnreadableBindings` answer.
