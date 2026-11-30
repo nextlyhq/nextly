@@ -50,7 +50,8 @@ async function createPage(
 
 /** A page holding a Menu of five links, the third with two sub-links. */
 async function menuPage(
-  request: APIRequestContext
+  request: APIRequestContext,
+  more: Record<string, unknown> = {}
 ): Promise<{ id: string; slug: string; ids: Record<string, string> }> {
   const word = stamp();
   const ids: Record<string, string> = {};
@@ -81,6 +82,7 @@ async function menuPage(
       type: "core/menu",
       version: 1,
       props: {
+        ...more,
         links: [
           { id: "home", label: "Home", href: "/" },
           pick("about", "About"),
@@ -126,6 +128,14 @@ function row(page: Page, id: string) {
   return page.locator(
     `[data-content-control="menu-links"] [data-setting-item="${id}"]`
   );
+}
+
+/** The Menu's Phone menu section in the right panel, opened. */
+async function openPhoneMenu(page: Page): Promise<void> {
+  const section = page.getByRole("button", { name: "Phone menu", exact: true });
+  if ((await section.getAttribute("aria-expanded")) !== "true") {
+    await section.click();
+  }
 }
 
 function devices(page: Page) {
@@ -190,12 +200,12 @@ test.describe("a Menu edited on the canvas", () => {
 
   test("Show ☰ menu on offers the site's screen sizes; at Mobile, Preview opens the phone menu on the canvas only", async ({
     page,
-    browser,
   }) => {
-    const { id, slug } = await menuPage(page.request);
+    const { id } = await menuPage(page.request);
     await openBuilder(page, id);
     await clickBlock(page, "nav");
-    const setting = page.getByLabel("Show ☰ menu on");
+    await openPhoneMenu(page);
+    const setting = page.getByRole("combobox", { name: "Show ☰ menu on" });
     await setting.scrollIntoViewIfNeeded();
     await expect(setting).toHaveText("Tablet and smaller");
     await setting.click();
@@ -236,13 +246,13 @@ test.describe("a Menu edited on the canvas", () => {
     await expect(phonePanel).toBeHidden();
 
     // The live page, at a phone's width: ☰, and the panel closed.
-    const phone = await browser.newPage({
-      viewport: { width: 390, height: 844 },
-    });
-    await phone.goto(`/${slug}`);
-    await expect(phone.locator("[data-nx-menu-open]")).toBeVisible();
-    await expect(phone.locator("[data-nx-menu-panel]")).toBeHidden();
-    await phone.close();
+    // The live page starts closed: ☰ drawn, its panel shut. A Menu showing
+    // ☰ at "All screen sizes", so it shows whatever sizes the site serves.
+    const live = await menuPage(page.request, { phoneMenuOn: "always" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/${live.slug}`);
+    await expect(page.locator("[data-nx-menu-open]")).toBeVisible();
+    await expect(page.locator("[data-nx-menu-panel]")).toBeHidden();
   });
 
   test('Layers shows the Menu as one row, "Menu · 5 links"', async ({
@@ -280,12 +290,20 @@ test.describe("a Menu edited on the canvas", () => {
             .first()
             .click();
         } else {
+          await openPhoneMenu(page);
           await page
             .getByRole("radiogroup", { name: "Preview" })
             .getByRole("radio", { name: "Open" })
             .click();
         }
         await page.waitForTimeout(400);
+        // Kept where a run asks for its captures to be kept.
+        const keep = process.env.NX_E2E_CAPTURES_DIR;
+        if (keep !== undefined && keep !== "") {
+          await page.screenshot({
+            path: `${keep}/menu-canvas-${device.toLowerCase()}-${scheme}.png`,
+          });
+        }
         await testInfo.attach(`menu-canvas-${device.toLowerCase()}-${scheme}`, {
           body: await page.screenshot(),
           contentType: "image/png",
