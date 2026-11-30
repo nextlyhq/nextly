@@ -415,9 +415,7 @@ function briefSubject(origin: StyleOrigin, editing: EditedAddress): string {
     // block style by its name, said to be a style ("Primary style").
     case "class":
       if (origin.role === "text") return "Text style";
-      return origin.blockType === undefined
-        ? className(origin, editing)
-        : `${className(origin, editing)} style`;
+      return blockStyleBrief(origin, editing);
     case "blockType":
       return origin.type === editing.blockType
         ? "Block defaults"
@@ -431,6 +429,21 @@ function briefSubject(origin: StyleOrigin, editing: EditedAddress): string {
     case "node":
       return enclosingName(editing, origin.id);
   }
+}
+
+/**
+ * A class in the tag's words: a block style by its name, said to be a style
+ * ("Primary style"); a shared style, or a style the panel knows no name for,
+ * as {@link className} names it.
+ */
+function blockStyleBrief(
+  origin: Extract<StyleOrigin, { kind: "class" }>,
+  editing: EditedAddress
+): string {
+  const name = editing.sharedStyleName?.(origin.slug);
+  return origin.blockType === undefined || name === undefined
+    ? className(origin, editing)
+    : `${name} style`;
 }
 
 /**

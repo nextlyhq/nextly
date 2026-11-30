@@ -216,16 +216,20 @@ test.describe("every state shows what it inherits", () => {
     const names = backgroundRow(page).locator(".nx-css-names");
     await expect(names).toHaveCount(0);
     const options = page.getByRole("button", { name: "Panel options" });
+    const toggle = page.getByRole("menuitemcheckbox", {
+      name: "Show CSS names",
+    });
     await options.click();
-    await page
-      .getByRole("menuitemcheckbox", { name: "Show CSS names" })
-      .click();
-    await expect(names).toHaveText(/^background-color, --[\w-]*color-surface$/);
-    // Put back as it was found.
-    await options.click();
-    await page
-      .getByRole("menuitemcheckbox", { name: "Show CSS names" })
-      .click();
+    await toggle.click();
+    try {
+      await expect(names).toHaveText(
+        /^background-color, --[\w-]*color-surface$/
+      );
+    } finally {
+      // Put back as it was found, whatever happened above.
+      await options.click();
+      await toggle.click();
+    }
     await expect(names).toHaveCount(0);
   });
 });

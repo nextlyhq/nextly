@@ -380,6 +380,32 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     expect(background.tag).toBe("Normal");
   });
 
+  it("never shows the type's starred style under the style edited, which a block wearing it never gets", async () => {
+    // Outline starred: a Button wearing no style wears it. Primary, the
+    // Button's own style, sits under it, and a block wearing Secondary
+    // never gets it.
+    const library = looks().map(look =>
+      look.id === "look:core/button:outline" ? { ...look, starred: true } : look
+    );
+    styleEditor(PRIMARY, library);
+    expect(field("Background color").tag).toBe("Block defaults");
+    expect(field("Background color").placeholder).toBe("Primary");
+    await chooseState("Hover");
+    expect(field("Color").tag).toBe("Block defaults");
+    expect(field("Color").placeholder).toBe("Background");
+  });
+
+  it("shows the Button's own style under a worn one as Block defaults, as a block wearing it reads it", async () => {
+    const library = looks({
+      base: { [BASE_BREAKPOINT]: { borderRadius: "20px" } },
+    });
+    styleEditor("look:core/button:secondary", library);
+    await chooseState("Hover");
+    const radius = field("Border radius");
+    expect(radius.placeholder).toBe("20");
+    expect(radius.tag).toBe("Block defaults");
+  });
+
   it("draws no inherited value while the host lends no stand-in trace", () => {
     const page = pageOf({ id: "page-block", type: "core/text" });
     render(

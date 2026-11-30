@@ -156,7 +156,9 @@ function standInDocument(
       {
         id: STAND_IN_ID,
         type: blockType,
-        version: 1,
+        // The type's own version, since its props are the type's own now:
+        // a version below it would run their migrations over them again.
+        version: definition?.version ?? 1,
         props: {
           ...(definition?.defaultProps as Record<string, unknown> | undefined),
           ...(definition?.example.props as Record<string, unknown> | undefined),
