@@ -51,7 +51,6 @@ import { lineHeightFromText } from "../../styles/style-folded";
 import { commitFocusedField } from "./editor-field-commit";
 import { FluidButton, type FluidHook } from "./fluid-popover";
 import { usePanelFont } from "./panel-fonts";
-import { textStyleOptions } from "./text-style-choice";
 import {
   measureSiteText,
   measuredWords,
@@ -69,6 +68,7 @@ import {
   type SiteTextRowView,
   type TypeSizeChoice,
 } from "./site-text-rows";
+import { textStyleOptions } from "./text-style-choice";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChoice } from "./variable-choice";
 import { ColourValue } from "./variable-editor";
