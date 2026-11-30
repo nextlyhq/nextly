@@ -139,6 +139,28 @@ describe("a name with line breaks", () => {
   });
 });
 
+describe("a refusal whose details have no JSON", () => {
+  it("is answered with its details left out, rather than failing to answer", () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    for (const details of [{ count: 10n }, cycle]) {
+      const error = new NextlyError({
+        code: "VALIDATION_ERROR",
+        publicMessage: "The call was refused.",
+        // Details a plain-JavaScript operation could put here, which core's
+        // type doesn't allow.
+        publicData: details as unknown as PublicData,
+      });
+      const result = answer(error);
+      expect(textOf(result)).toContain("**Refused: `VALIDATION_ERROR`**");
+      const data = (result.structuredContent as unknown as ErrorAnswerData)
+        .error;
+      expect(data.detailsLeftOut).toContain("not data an answer can carry");
+      expect(Object.hasOwn(data, "data")).toBe(false);
+    }
+  });
+});
+
 describe("a door's logger that throws", () => {
   const throwing = {
     error: (): void => {
@@ -168,6 +190,31 @@ describe("a door's logger that throws", () => {
     });
     expect(broken).toEqual(working);
     expect(JSON.stringify(broken)).not.toContain("hunter2");
+  });
+
+  it("leaves no rejection unhandled when the logger is async and rejects", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", record);
+    try {
+      const result = errorAnswer(new Error("ECONNREFUSED"), {
+        requestId: REQUEST_ID,
+        logger: {
+          error: async (): Promise<void> => {
+            throw new Error("logger down: hunter2");
+          },
+        },
+        tool: "get_entry",
+      });
+      expect(textOf(result)).toContain("`INTERNAL_ERROR`");
+      // Node reports an unhandled rejection after the microtask queue drains.
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   });
 
   it("answers an error whose name and stack throw when read", () => {

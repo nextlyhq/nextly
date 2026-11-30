@@ -94,7 +94,7 @@ describe("a schema whose root is a reference", () => {
     expect(result.structuredContent).toEqual({ id: "1", title: "Spring menu" });
   });
 
-  it("stops the door when the reference leads anywhere but the schema's own definitions", () => {
+  it("stops the door when an input's reference leads anywhere but the schema's own definitions", () => {
     const remote = described(
       { $ref: "https://schemas.example/thing.json" },
       value => ({ value })
@@ -102,11 +102,122 @@ describe("a schema whose root is a reference", () => {
     expect(() =>
       oneToolDoor(
         "get_remote",
-        { ...GET_ENTRY, id: "remote.get", output: remote },
+        { ...GET_ENTRY, id: "remote.get", input: remote },
         { result: {} }
       )
     ).toThrow(
-      /The tool "get_remote" \(operation "remote\.get"\): its output schema's root is a reference the adapter can't read in place/
+      /The tool "get_remote" \(operation "remote\.get"\): its input schema's root is a reference the adapter can't read in place/
+    );
+  });
+
+  it("serves such an output as declared when the adapter adds nothing to it", () => {
+    const remote = { $ref: "https://schemas.example/thing.json" };
+    const toolSet = oneToolDoor(
+      "get_remote",
+      {
+        ...GET_ENTRY,
+        id: "remote.get",
+        output: described(remote, value => ({ value })),
+      },
+      { result: {} }
+    );
+    expect(toolSet.tools[0]?.outputSchema).toEqual(remote);
+  });
+
+  it("stops the door when an extended root declares a name a reference could reach it by", () => {
+    const named = described(
+      {
+        $anchor: "entry",
+        type: "object",
+        properties: { id: { type: "string" } },
+      },
+      value => ({ value })
+    );
+    expect(() =>
+      oneToolDoor(
+        "get_named",
+        { ...GET_ENTRY, id: "named.get", input: named },
+        { result: {} }
+      )
+    ).toThrow(/its input schema's root declares a name \(\$anchor/);
+  });
+});
+
+describe("references into the root, wherever they sit", () => {
+  /**
+   * A list answer whose children point back at the root from places a walk by
+   * keyword name would misread: under a property called `default`, through a
+   * definition, and by a pointer into the root's own properties.
+   */
+  const OUTPUT = {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      default: { type: "array", items: { $ref: "#" } },
+      kids: { type: "array", items: { $ref: "#/$defs/Child" } },
+      parent: { $ref: "#/properties/default" },
+    },
+    required: ["name"],
+    $defs: {
+      Child: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          children: { type: "array", items: { $ref: "#" } },
+        },
+      },
+    },
+  };
+  const ANSWER = {
+    name: "menus",
+    default: [{ name: "starters" }],
+    kids: [{ name: "kid", children: [{ name: "grandchild" }] }],
+    parent: [{ name: "drinks" }],
+  };
+
+  it("points every one at the root as declared, so no child needs `page`", async () => {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "nested.find",
+      input: LIST_INPUT,
+      output: described(OUTPUT, value => ({ value })),
+    };
+    const toolSet = oneToolDoor("find_nested", operation, {
+      result: ANSWER,
+      page: LAST_PAGE,
+    });
+    const listed = JSON.stringify(toolSet.tools[0]?.outputSchema);
+    expect(listed).not.toContain('"$ref":"#"');
+    expect(listed).toContain(
+      '"$ref":"#/$defs/nextlyMcpOperationRoot/properties/default"'
+    );
+    const client = await connected(toolSet);
+    const result = await client.callTool({
+      name: "find_nested",
+      arguments: { collection: "menus", format: "detailed" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject(ANSWER);
+  });
+
+  it("keeps the document's base address on the root alone", () => {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "addressed.find",
+      input: LIST_INPUT,
+      output: described(
+        { ...OUTPUT, $id: "https://schemas.example/menu.json" },
+        value => ({ value })
+      ),
+    };
+    const output = oneToolDoor("find_addressed", operation, {
+      result: ANSWER,
+      page: LAST_PAGE,
+    }).tools[0]?.outputSchema;
+    expect(output?.$id).toBe("https://schemas.example/menu.json");
+    const definitions = output?.$defs as Record<string, object>;
+    expect(Object.hasOwn(definitions.nextlyMcpOperationRoot ?? {}, "$id")).toBe(
+      false
     );
   });
 });
@@ -194,6 +305,25 @@ describe("limits on an object's keys", () => {
     };
     const toolSet = oneToolDoor("get_counted", operation, { result: {} });
     expect(toolSet.tools[0]?.inputSchema.maxProperties).toBe(3);
+  });
+
+  it("lets `format` through the input's key names", () => {
+    const input = described(
+      {
+        type: "object",
+        properties: { collection: { type: "string" }, id: { type: "string" } },
+        propertyNames: { enum: ["collection", "id"] },
+      },
+      value => ({ value })
+    );
+    const toolSet = oneToolDoor(
+      "get_named_keys",
+      { ...GET_ENTRY, id: "named-keys.get", input },
+      { result: {} }
+    );
+    expect(toolSet.tools[0]?.inputSchema.propertyNames).toEqual({
+      anyOf: [{ enum: ["collection", "id"] }, { enum: ["format"] }],
+    });
   });
 
   it("lets a list's `page` through the answer's most keys and its key names", async () => {

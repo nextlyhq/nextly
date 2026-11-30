@@ -39,8 +39,10 @@ export interface ToolLogger {
  * adapter's control, and one that throws mid-answer would otherwise reach the
  * protocol library, which answers with the thrown message: that message would
  * go to the agent, and a tool that changed something would lose its advice not
- * to run again. Every log call in the adapter goes through here, so none can
- * change what the agent is answered.
+ * to run again. A logger declared `async` returns a promise whatever its type
+ * says, and one that rejects unhandled can end the process before the answer
+ * goes out, so a rejection is caught too. Every log call in the adapter goes
+ * through here, so none can change what the agent is answered.
  */
 export function logSafely(
   logger: ToolLogger,
@@ -48,11 +50,26 @@ export function logSafely(
   context: Record<string, unknown>
 ): void {
   try {
-    logger.error(message, context);
+    const returned: unknown = logger.error(message, context);
+    if (isThenable(returned)) returned.then(undefined, ignore);
   } catch {
     // Nothing to do: the answer goes out either way.
   }
 }
+
+/** Whether `value` is a promise, or anything else with a `then` to call. */
+function isThenable(
+  value: unknown
+): value is { then(fulfilled: undefined, rejected: () => void): unknown } {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+/** Takes a logger's failure and does nothing with it: the answer goes out either way. */
+function ignore(): void {}
 
 /** What to do next, for the codes whose advice is more exact than their status's. */
 const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
@@ -342,9 +359,17 @@ function suggestionLine(
     : `${missing}, and none you may use is close to it.`;
 }
 
-/** Whether `data`'s JSON fits the answer cap. */
+/**
+ * Whether `data`'s JSON fits the answer cap. Data with no JSON (a refusal's
+ * details holding a BigInt or a cycle) can't be sent either, so it doesn't
+ * fit, and the details are left out like any others too long to send.
+ */
 function fits(data: ErrorAnswerData): boolean {
-  return JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS;
+  try {
+    return JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -374,7 +399,7 @@ function withinCap(data: ErrorAnswerData): ErrorAnswerData {
 }
 
 /** What a refusal says when its details were left out for length. */
-const DETAILS_LEFT_OUT = `The details of this refusal were longer than ${MAX_ANSWER_CHARACTERS} characters, so they were left out. Fix the first problems you can find and call again, or send less in one call.`;
+const DETAILS_LEFT_OUT = `The details of this refusal were left out: they were longer than ${MAX_ANSWER_CHARACTERS} characters, or not data an answer can carry. Fix the first problems you can find and call again, or send less in one call.`;
 
 /** The longest error code an answer repeats. Core's are under 50 characters. */
 const MAX_CODE_CHARACTERS = 100;

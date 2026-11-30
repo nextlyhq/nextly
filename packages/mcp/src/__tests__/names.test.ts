@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { buildNameMap, TOOL_TABLE, toolNameProblem } from "../names";
+import {
+  buildNameMap,
+  TOOL_TABLE,
+  toolNameProblem,
+  type ToolTableRow,
+} from "../names";
 import { toolSetWithTable } from "../tool-set";
 
 import {
@@ -66,6 +71,20 @@ describe("the shape of a tool name", () => {
     expect(TOOL_TABLE.length).toBe(19);
     for (const row of TOOL_TABLE)
       expect(toolNameProblem(row.name), row.name).toBeUndefined();
+  });
+
+  it("refuses a door adding a row to the table or filling one in", () => {
+    // `readonly` binds the type checker only; plain JavaScript can try both.
+    const rows = TOOL_TABLE as ToolTableRow[];
+    expect(() =>
+      rows.push({ name: "delete_everything", operation: "everything.delete" })
+    ).toThrow(TypeError);
+    const first = rows[0] as { operation: string | null };
+    expect(() => {
+      first.operation = "anything.run";
+    }).toThrow(TypeError);
+    expect(TOOL_TABLE.length).toBe(19);
+    expect(TOOL_TABLE[0]?.operation).toBeNull();
   });
 
   it("holds every served fixture name to the rules", () => {

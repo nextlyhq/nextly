@@ -182,6 +182,29 @@ const DATA_KEYWORDS: ReadonlySet<string> = new Set([
   "examples",
 ]);
 
+/**
+ * Keywords whose value maps names to schemas. A name there is a property's or
+ * a definition's, never a keyword: a property called `default` holds a schema.
+ */
+const SCHEMA_MAPS: ReadonlySet<string> = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "dependencies",
+  ...DEFINITION_KEYS,
+]);
+
+/**
+ * Keywords that name a schema so a reference can reach it by that name rather
+ * than by its place. On the root, such a reference would reach the extended
+ * root whatever the adapter does with references by place.
+ */
+const ROOT_NAMES: readonly string[] = [
+  "$anchor",
+  "$dynamicAnchor",
+  "$recursiveAnchor",
+];
+
 /** The definition `ref` names in `schema` (`#/$defs/Name`), if it names one. */
 function definitionAt(
   schema: JsonSchema,
@@ -207,16 +230,16 @@ function definitionAt(
  * and the adapter reads and extends the root's own keywords, so it takes the
  * definition's. Its definitions stay where they are, so every other reference
  * still finds them. A root reference to anything else, or with keywords that
- * do more than describe beside it, is a problem, and the door doesn't start.
+ * do more than describe beside it, can't be read in place: `undefined`.
  */
-function rootInPlace(schema: JsonSchema, problem: string): JsonSchema | string {
+function rootInPlace(schema: JsonSchema): JsonSchema | undefined {
   if (!Object.hasOwn(schema, "$ref")) return schema;
   const target = definitionAt(schema, schema.$ref);
   const others = Object.keys(schema).filter(
     key => key !== "$ref" && !ROOT_REFERENCE_COMPANIONS.has(key)
   );
   if (!target || Object.hasOwn(target, "$ref") || others.length > 0) {
-    return problem;
+    return undefined;
   }
   const { $ref: _ref, ...companions } = schema;
   return { ...target, ...companions };
@@ -232,52 +255,95 @@ function pointsAtRoot(ref: unknown): ref is string {
   );
 }
 
-/** Whether any reference inside `value` points into the root. */
-function refersToRoot(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(refersToRoot);
-  if (!isRecord(value)) return false;
-  return Object.entries(value).some(([key, entry]) =>
-    key === "$ref"
-      ? pointsAtRoot(entry)
-      : !DATA_KEYWORDS.has(key) && refersToRoot(entry)
+/**
+ * `schema` with every reference into the root pointed at the kept copy of it
+ * instead. Walked by position, as a schema is read: a keyword's value is a
+ * schema, data, or a map of names to schemas, whatever the key is called.
+ */
+function rehomed(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(rehomed);
+  if (!isRecord(schema)) return schema;
+  return Object.fromEntries(
+    Object.entries(schema).map(([key, value]) => [
+      key,
+      rehomedKeyword(key, value),
+    ])
   );
 }
 
-/** `value` with every reference into the root pointed at the kept copy of it instead. */
-function rehomed(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(rehomed);
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => {
-      if (key === "$ref" && pointsAtRoot(entry)) {
-        return [key, `#/$defs/${OPERATION_ROOT}${entry.slice(1)}`];
-      }
-      return [key, DATA_KEYWORDS.has(key) ? entry : rehomed(entry)];
-    })
-  );
+/** One keyword's value with its references into the root re-homed. */
+function rehomedKeyword(key: string, value: unknown): unknown {
+  if (key === "$ref") {
+    return pointsAtRoot(value)
+      ? `#/$defs/${OPERATION_ROOT}${value.slice(1)}`
+      : value;
+  }
+  if (DATA_KEYWORDS.has(key)) return value;
+  if (SCHEMA_MAPS.has(key) && isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([name, entry]) => [name, rehomed(entry)])
+    );
+  }
+  return rehomed(value);
 }
 
 /**
- * `schema` ready to extend. The adapter adds properties at the root (`format`,
- * and `page` on a list's answer), so a reference into the root (`"#"`, which a
- * recursive schema without an ID uses) would take them in too: every nested
- * child of a list would have to carry `page`. So when one does, the root as the
- * operation declared it is kept as a definition of its own, and those
- * references point there instead.
+ * Whether any reference inside `schema` points into the root: whether
+ * re-homing changes anything, so the two can never disagree on what a
+ * reference into the root is.
+ */
+function refersToRoot(schema: JsonSchema): boolean {
+  return JSON.stringify(rehomed(schema)) !== JSON.stringify(schema);
+}
+
+/** What stops one side of a schema being extended, worded for its tool. */
+interface SideProblems {
+  readonly rootReference: string;
+  readonly rootNamed: string;
+  readonly taken: string;
+}
+
+function sideProblems(label: string, side: "input" | "output"): SideProblems {
+  return {
+    rootReference: `${label}: its ${side} schema's root is a reference the adapter can't read in place; only a reference to one of the schema's own definitions, with nothing beside it but descriptions, can be`,
+    rootNamed: `${label}: its ${side} schema's root declares a name (${ROOT_NAMES.join(", ")}) a reference could reach it by, so the properties the adapter adds would reach that reference too`,
+    taken: `${label}: its ${side} schema already has a definition called "${OPERATION_ROOT}", which the adapter keeps the schema's root under`,
+  };
+}
+
+/**
+ * `schema` as the tool serves it: its root reference read in place where it
+ * can be, and, when the adapter extends it (`extended`), ready for that. The
+ * adapter adds properties at the root (`format`, and `page` on a list's
+ * answer), so a reference into the root (`"#"`, which a recursive schema
+ * without an ID uses) would take them in too: every nested child of a list
+ * would have to carry `page`. So when one does, the root as the operation
+ * declared it is kept as a definition of its own, and those references point
+ * there instead. A side the adapter doesn't extend is served as declared
+ * when its root can't be read in place.
  */
 function readyToExtend(
   schema: JsonSchema,
-  problems: { readonly rootReference: string; readonly taken: string }
+  problems: SideProblems,
+  extended: boolean
 ): JsonSchema | string {
-  const root = rootInPlace(schema, problems.rootReference);
-  if (typeof root === "string" || !refersToRoot(root)) return root;
+  const root = rootInPlace(schema);
+  if (root === undefined) return extended ? problems.rootReference : schema;
+  if (!extended) return root;
+  if (ROOT_NAMES.some(key => Object.hasOwn(root, key))) {
+    return problems.rootNamed;
+  }
+  if (!refersToRoot(root)) return root;
   const { $defs, ...own } = root;
   const definitions = isRecord($defs) ? $defs : {};
   if (Object.hasOwn(definitions, OPERATION_ROOT)) return problems.taken;
   const home = rehomed(own) as JsonSchema;
+  // The kept copy is a plain definition: the document's own dialect, base
+  // address and definitions stay on the root, where references resolve.
   const kept = Object.fromEntries(
     Object.entries(home).filter(
-      ([key]) => key !== "$schema" && !DEFINITION_KEYS.includes(key)
+      ([key]) =>
+        key !== "$schema" && key !== "$id" && !DEFINITION_KEYS.includes(key)
     )
   );
   return {
@@ -309,20 +375,6 @@ function keyLimitsWith(
         }
       : {}),
   };
-}
-
-/** One side of an operation's schema as JSON Schema ready to extend, or the problem with it. */
-function extendableSide(
-  operation: AgentOperation,
-  side: "input" | "output",
-  label: string
-): JsonSchema | string {
-  const described = describedSide(operation, side, label);
-  if (typeof described === "string") return described;
-  return readyToExtend(described, {
-    rootReference: `${label}: its ${side} schema's root is a reference the adapter can't read in place; only a reference to one of the schema's own definitions, with nothing beside it but descriptions, can be`,
-    taken: `${label}: its ${side} schema already has a definition called "${OPERATION_ROOT}", which the adapter keeps the schema's root under`,
-  });
 }
 
 /** What stops a list tool's output carrying `page`, if anything. */
@@ -393,15 +445,25 @@ export function toolSchemas(
   operation: AgentOperation
 ): ToolSchemas | { readonly problems: readonly string[] } {
   const label = `The tool "${name}" (operation "${operation.id}")`;
-  const input = extendableSide(operation, "input", label);
-  const output = extendableSide(operation, "output", label);
-  if (typeof input === "string" || typeof output === "string") {
+  const describedInput = describedSide(operation, "input", label);
+  const describedOutput = describedSide(operation, "output", label);
+  if (
+    typeof describedInput === "string" ||
+    typeof describedOutput === "string"
+  ) {
     return {
-      problems: [input, output].filter(
+      problems: [describedInput, describedOutput].filter(
         (side): side is string => typeof side === "string"
       ),
     };
   }
+  // Every input gains `format`, so the input is always extended.
+  const input = readyToExtend(
+    describedInput,
+    sideProblems(label, "input"),
+    true
+  );
+  if (typeof input === "string") return { problems: [input] };
   const properties = propertiesOf(input);
   if (!describesObject(input) || !properties) {
     return {
@@ -409,13 +471,25 @@ export function toolSchemas(
     };
   }
   const paged = LIMIT_KEY in properties && AFTER_KEY in properties;
+  // Only a list's output gains `page`.
+  const output = readyToExtend(
+    describedOutput,
+    sideProblems(label, "output"),
+    paged
+  );
+  const outputProblem =
+    typeof output === "string"
+      ? output
+      : paged
+        ? pageProblem(output, label)
+        : undefined;
   const problems = [
     FORMAT_KEY in properties
       ? `${label}: its input already has a "${FORMAT_KEY}" property, which the adapter adds to every tool`
       : undefined,
-    paged ? pageProblem(output, label) : undefined,
+    outputProblem,
   ].filter((problem): problem is string => problem !== undefined);
-  if (problems.length > 0) return { problems };
+  if (problems.length > 0 || typeof output === "string") return { problems };
   return {
     input: toolInputSchema(input, properties, paged),
     output: toolOutputSchema(output, paged),

@@ -1121,6 +1121,25 @@ describe("a door whose request ID throws", () => {
     ).toMatch(/^[0-9a-f-]{36}$/);
     expect(JSON.stringify(refused)).not.toContain("hunter2");
   });
+
+  it("answers with an ID of the adapter's own when the door's isn't text", async () => {
+    // A plain-JavaScript door can hand back anything; the type says a string.
+    const notText = (() => 42) as unknown as () => string;
+    const { client } = await connect(
+      { fail: new Error("ECONNREFUSED") },
+      { requestId: notText }
+    );
+    const refused = await client.callTool({
+      name: "get_entry",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("`INTERNAL_ERROR`");
+    expect(
+      (refused.structuredContent as { error: { requestId: string } }).error
+        .requestId
+    ).toMatch(/^[0-9a-f-]{36}$/);
+  });
 });
 
 describe("a throw while the answer is built", () => {

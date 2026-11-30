@@ -540,14 +540,16 @@ function answerTooLargeNext(tool: ServedTool): string {
 }
 
 /**
- * This call's request ID: the door's, or a fresh one when the door gives none
- * or its own throws. The door's function runs before anything can be
- * answered, so a throw from it would reach the protocol library, which sends
- * the thrown message to the agent.
+ * This call's request ID: the door's, or a fresh one when the door gives none,
+ * gives something that isn't text, or throws. The door's function runs before
+ * anything can be answered, so a throw from it, or a value the answer can't
+ * write, would reach the protocol library, which sends the thrown message to
+ * the agent.
  */
 function requestIdFor(binding: ToolBinding<unknown>): string {
   try {
-    return binding.requestId?.() ?? newRequestId();
+    const given: unknown = binding.requestId?.();
+    return typeof given === "string" ? given : newRequestId();
   } catch {
     return newRequestId();
   }
