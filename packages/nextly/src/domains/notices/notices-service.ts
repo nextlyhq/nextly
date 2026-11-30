@@ -837,8 +837,12 @@ export class NoticesService {
     });
     if (asked.length === 0) return;
     // Only what was open when the kinds were asked is closed by their answer:
-    // an alert written since (the problem back again) is not.
+    // an alert written since (the problem back again) is not. The read waits
+    // for the next millisecond, so every write before it is stamped no later
+    // than `checkedAt` and every write after it later, the precision every
+    // dialect keeps `updated_at` in.
     const checkedAt = new Date();
+    await nextMillisecondAfter(checkedAt);
     // Every open alert, so none waits behind newer ones that stay open; a
     // kind is asked of its subjects, and their alerts closed, a batch at a
     // time.
@@ -1254,6 +1258,13 @@ async function refuseOpenAlerts(
         logContext: { reason: "notice-done-open-alert" },
       });
     }
+  }
+}
+
+/** Resolve once the clock has moved past `instant`'s millisecond. */
+async function nextMillisecondAfter(instant: Date): Promise<void> {
+  while (Date.now() <= instant.getTime()) {
+    await new Promise(resolve => setTimeout(resolve, 1));
   }
 }
 
