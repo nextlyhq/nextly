@@ -228,13 +228,16 @@ function useSeen(
 /**
  * A weight menu's two lists: the weights the chosen font has files for,
  * then the others, each lightest first. Every weight is the font's own
- * while its weights aren't known.
+ * while its weights aren't known, and where it has no files at all: the
+ * reader's device then draws it, with weights of its own.
  */
 export function weightSections(own: ReadonlySet<number> | undefined): {
   own: readonly number[];
   faked: readonly number[];
 } {
-  if (own === undefined) return { own: NAMED_WEIGHTS, faked: [] };
+  if (own === undefined || own.size === 0) {
+    return { own: NAMED_WEIGHTS, faked: [] };
+  }
   return {
     own: NAMED_WEIGHTS.filter(weight => own.has(weight)),
     faked: NAMED_WEIGHTS.filter(weight => !own.has(weight)),

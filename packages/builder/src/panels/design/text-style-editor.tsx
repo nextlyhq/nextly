@@ -418,8 +418,8 @@ function SizePart({
   const range = tokens === undefined ? undefined : fluidRangeOf(tokens);
   const size = plain(value);
   const sizes = sizesStillMaking(made, range, size);
-  // The screen sizes a fluid size grows between: the site's, or, while its
-  // variables are still being read, the ones a site starts with.
+  // The screen sizes a fluid size grows between: the site's, once read (the
+  // field is read-only until then).
   const grownBetween = range ?? DEFAULT_FLUID_RANGE;
   // A device other than Desktop holding a size of its own can give it up:
   // an emptied field writes nothing, so this is the way back.
@@ -440,7 +440,9 @@ function SizePart({
           heading={FLUID_WORDS.size}
           label={`Size on ${device.label}`}
           value={size}
-          readOnly={readOnly}
+          // While the site's variables are still being read there is no
+          // range to grow between, so nothing is written until there is.
+          readOnly={readOnly || tokens === undefined}
           onCommit={onValue}
           css={`
             font-size: ${size};

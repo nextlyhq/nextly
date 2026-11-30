@@ -101,6 +101,8 @@ function mount(
     faces?: readonly FontFaceDef[];
     /** The panel's folds, and whether its search is on. */
     folds?: GroupFolds;
+    /** The site's variables not read yet. */
+    unread?: boolean;
     searching?: boolean;
   } = {}
 ) {
@@ -135,7 +137,11 @@ function mount(
     >
       <TextStylesSection
         library={library}
-        tokens={options.tokens ?? { tokens: [] }}
+        tokens={
+          options.unread === true
+            ? undefined
+            : (options.tokens ?? { tokens: [] })
+        }
         pageBlocks={options.pageBlocks ?? { counts: new Map(), complete: true }}
         mode="light"
         breakpoints={breakpoints}
@@ -709,6 +715,15 @@ describe("a size made fluid", () => {
     });
     // The rest of the library is as it was.
     expect(stored().find(entry => entry.id === "c-card")).toBe(card);
+  });
+
+  it("offers neither Fixed nor Fluid while the site's variables are being read", () => {
+    const { edit } = mount({ unread: true });
+    openParts();
+    // No range to grow between yet: nothing a press could write.
+    expect(sizeChoice("Fluid").closest("fieldset")?.disabled).toBe(true);
+    fireEvent.click(sizeChoice("Fluid"));
+    expect(edit).not.toHaveBeenCalled();
   });
 
   it("opens on the sizes a fluid size was made from", () => {

@@ -232,4 +232,9 @@ describe("a weight menu's items", () => {
     expect(weightSections(undefined).faked).toEqual([]);
     expect(weightSections(undefined).own).toHaveLength(9);
   });
+
+  it("marks no weight faked where the site has no font files, so the device draws it", () => {
+    expect(weightSections(new Set()).faked).toEqual([]);
+    expect(weightSections(new Set()).own).toHaveLength(9);
+  });
 });
