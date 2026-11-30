@@ -5,8 +5,8 @@
  * "Account settings", with that name alone as its trail, no rail item lit
  * (it sits on its own, not under Settings), drawn as a Form page. The
  * playground's admin has English alone, so its Language section is hidden;
- * with a second catalog in the admin's answer, choosing that language there
- * turns the admin into it.
+ * with a plugin's French catalog in the admin's answer, French is offered,
+ * and choosing it there is saved and read back on the next visit.
  *
  * @module tests/account-settings.spec
  */
@@ -21,21 +21,27 @@ function litRailItems(page: Page) {
   return page.locator('aside nav [data-active="true"]');
 }
 
-/** Give a workspace answer's first plugin French strings, or add a plugin. */
+/**
+ * A plugin with a French catalog, as an installed one could ship: its keys
+ * are in its own namespace, its admin slug, as the server requires of every
+ * plugin's strings. Its catalog makes French an interface language.
+ */
+const FRENCH_PLUGIN = {
+  name: "e2e-french",
+  translations: {
+    en: { "e2e-french.greeting": "Hello" },
+    fr: { "e2e-french.greeting": "Bonjour" },
+  },
+};
+
+/** Add the French plugin to a workspace answer's installed plugins. */
 function withFrench(workspace: unknown): void {
   const answer = workspace as { plugins?: Array<Record<string, unknown>> };
-  const french = {
-    translations: { fr: { "nextly.account.title": "Paramètres du compte" } },
-  };
-  const plugins = answer.plugins ?? [];
-  if (plugins.length === 0) plugins.push({ name: "@e2e/french", ...french });
-  else plugins[0] = { ...plugins[0], ...french };
-  answer.plugins = plugins;
+  answer.plugins = [...(answer.plugins ?? []), FRENCH_PLUGIN];
 }
 
 /**
- * Give the admin a French catalog, as an installed plugin's would, for one
- * key the page shows, so its title tells which language the admin speaks.
+ * Install the French plugin in the admin's answer, so French is offered.
  *
  * The admin reads its workspace answer inside its one startup request, and on
  * its own afterwards, so both are answered with the catalog added.
@@ -111,7 +117,7 @@ test.describe("Account settings' Language", () => {
   // An account of its own: the language it stores is never another test's.
   ownSeat(1);
 
-  test("choosing a language there turns the admin into it", async ({
+  test("a language chosen there is saved, and is the one chosen on the next visit", async ({
     page,
   }) => {
     await addFrenchCatalog(page);
@@ -120,18 +126,29 @@ test.describe("Account settings' Language", () => {
 
     const language = page.getByRole("region", { name: "Language" });
     await expect(language).toBeVisible();
-    await language
-      .getByRole("combobox", { name: "Interface language" })
-      .click();
+    const field = language.getByRole("combobox", {
+      name: "Interface language",
+    });
+    await expect(field).toHaveText("Follow the browser");
+    await field.click();
+    const saved = page.waitForResponse(
+      response =>
+        new URL(response.url()).pathname.endsWith("/admin/api/me") &&
+        response.request().method() === "PATCH"
+    );
     await page.getByRole("option", { name: "Français" }).click();
 
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Paramètres du compte" })
-    ).toBeVisible();
-    // Stored, not only shown: a fresh load speaks French too.
+    const answer = await saved;
+    expect(answer.ok()).toBe(true);
+    expect(answer.request().postDataJSON()).toEqual({
+      interfaceLanguage: "fr",
+    });
+    // Stored, not only shown: a fresh load reads French back as the choice.
     await page.reload();
     await expect(
-      page.getByRole("heading", { level: 1, name: "Paramètres du compte" })
-    ).toBeVisible();
+      page
+        .getByRole("region", { name: "Language" })
+        .getByRole("combobox", { name: "Interface language" })
+    ).toHaveText("Français");
   });
 });
