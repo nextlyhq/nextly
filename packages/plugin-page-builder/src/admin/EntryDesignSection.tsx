@@ -66,6 +66,7 @@
  */
 import {
   useDocumentPreview,
+  useDocumentStatus,
   usePluginRoute,
   type DocumentPanelSectionProps,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -95,7 +96,14 @@ import {
   Plus,
   TriangleAlert,
 } from "lucide-react";
-import { useMemo, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import {
@@ -108,6 +116,7 @@ import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
 import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   builderHref,
+  currentEntryPage,
   designOf,
   entryHref,
   OWN_DESIGN_WORDS as WORDS,
@@ -190,6 +199,7 @@ export function EntryDesignSection({
   documentLock,
 }: DocumentPanelSectionProps): JSX.Element | null {
   const read = useEntryDesign(collectionSlug, entryId);
+  useRefreshOnStatus(read.refetch);
   if (read.error !== null && read.data === undefined) {
     return (
       <div role="alert" className="space-y-2 text-sm">
@@ -257,6 +267,28 @@ export function EntryDesignSection({
         />
       );
   }
+}
+
+/**
+ * Reads the card again when the document's saved state changes (published,
+ * unpublished, a draft kept or let go): where the entry's page is can change
+ * with it, and "View page" must not keep an address the site no longer
+ * serves. Not on the first drawing, which has just read.
+ */
+function useRefreshOnStatus(refetch: () => void): void {
+  const status = useDocumentStatus();
+  const stateKey =
+    status === null
+      ? null
+      : `${status.status}|${String(status.hasWorkingDraft)}`;
+  const seen = useRef(stateKey);
+  const latest = useRef(refetch);
+  latest.current = refetch;
+  useEffect(() => {
+    if (seen.current === stateKey) return;
+    seen.current = stateKey;
+    latest.current();
+  }, [stateKey]);
 }
 
 /** The section's card: one frame for every state, an own design's outlined. */
@@ -417,6 +449,31 @@ function NoAddressSays({
 }
 
 /**
+ * "View page" pressed: a tab opened at once, while the press is still the
+ * browser's to allow, then sent to the entry's page as the site answers it
+ * now, so a slug saved since the card was read is followed. Where the entry
+ * has no page now, the tab closes and the card says so.
+ */
+function openEntryPage(
+  collection: string,
+  entryId: string,
+  singular: string
+): void {
+  const tab = window.open("", "_blank");
+  // The page must not reach back into the admin, as `rel="noreferrer"` says.
+  if (tab !== null) tab.opener = null;
+  const gone = (): void => {
+    tab?.close();
+    toast.error(WORDS.pageGone(singular));
+  };
+  currentEntryPage(collection, entryId).then(page => {
+    if (page === null) return gone();
+    if (tab === null) window.open(page, "_blank", "noreferrer");
+    else tab.location.href = page;
+  }, gone);
+}
+
+/**
  * The card while the entry follows its collection's template: one line,
  * "Design: Post template · Preview · View page", its other actions in its ⋯
  * menu. "View page" only where the entry has a page of its own.
@@ -482,6 +539,10 @@ function UsesTemplate({
               href={meta.entryPage}
               target="_blank"
               rel="noreferrer"
+              onClick={event => {
+                event.preventDefault();
+                openEntryPage(collection, entryId, meta.names.singular);
+              }}
               className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {WORDS.viewPage}

@@ -13,13 +13,17 @@
  */
 
 import type React from "react";
+import { useEffect, useState } from "react";
 
 import { Check, Clock, Copy, Hash, Link } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useCopyToClipboard } from "@admin/hooks/useCopyToClipboard";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
-import { usePersistedState } from "@admin/hooks/usePersistedState";
+import {
+  recallPreference,
+  rememberPreference,
+} from "@admin/lib/device-memory/device-memory";
 
 import { DocumentIdCopy, formatId } from "../DocumentIdCopy";
 import { changerWords, type EntryChanger } from "../entry-details-read";
@@ -27,28 +31,42 @@ import type { EntryData } from "../useEntryForm";
 
 import { PanelSection, type PanelSectionFold } from "./PanelSection";
 
-/** Whether Details is open or folded, as it is remembered. */
-type DetailsFold = "open" | "folded";
-
-function isDetailsFold(value: string): value is DetailsFold {
-  return value === "open" || value === "folded";
-}
+/** What a folded Details is kept as. */
+const FOLDED = "folded";
 
 /**
  * Details' fold, the same on every entry and Single and remembered for the
  * signed-in person, by their id, so two people sharing a browser keep their
  * own. Open until they fold it.
+ *
+ * Nothing is read or kept until the person is known, and each person's fold
+ * is read afresh when the person changes: a fold kept for nobody, or for the
+ * person before, never reaches someone with no fold of their own.
  */
 export function useDetailsFold(): PanelSectionFold {
   const { user } = useDashboardUser();
-  const [fold, setFold] = usePersistedState<DetailsFold>(
-    `nextly:admin:details-fold:${user?.id ?? "signed-out"}`,
-    "open",
-    isDetailsFold
-  );
+  const key =
+    user?.id === undefined ? null : `nextly:admin:details-fold:${user.id}`;
+  // The fold, with the key it was read or chosen under; another key's fold
+  // is no fold for this one.
+  const [held, setHeld] = useState<{ key: string | null; folded: boolean }>({
+    key: null,
+    folded: false,
+  });
+  // Read after mount, so the first drawing is the same on server and client.
+  useEffect(() => {
+    setHeld({
+      key,
+      folded: key !== null && recallPreference(key) === FOLDED,
+    });
+  }, [key]);
+  const folded = held.key === key && held.folded;
   return {
-    open: fold === "open",
-    onOpenChange: open => setFold(open ? "open" : "folded"),
+    open: !folded,
+    onOpenChange: open => {
+      setHeld({ key, folded: !open });
+      if (key !== null) rememberPreference(key, open ? "open" : FOLDED);
+    },
   };
 }
 

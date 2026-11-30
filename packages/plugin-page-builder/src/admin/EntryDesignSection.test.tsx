@@ -46,6 +46,13 @@ let read: {
   error: Error | null;
 } = { data: undefined, error: null };
 const refetch = vi.fn();
+/** The surrounding document's saved state, as the editor reports it. */
+let documentStatus: { status: string; hasWorkingDraft: boolean } | null = {
+  status: "published",
+  hasWorkingDraft: false,
+};
+/** What a fresh read of the entry's design answers, as "View page" asks. */
+let freshRead: () => Promise<unknown> = () => Promise.resolve(undefined);
 const navigated: string[] = [];
 const toasts = { success: vi.fn(), error: vi.fn() };
 
@@ -81,7 +88,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     writes.push(args.body);
     return writeAnswer();
   },
-  readPluginRoute: () => Promise.resolve(undefined),
+  readPluginRoute: () => freshRead(),
+  useDocumentStatus: () => documentStatus,
   navigateTo: (to: string) => {
     navigated.push(to);
   },
@@ -113,6 +121,7 @@ function answer(
     mayGiveDesign?: boolean;
     servedBySite?: EntryDesignsResponse["meta"]["servedBySite"];
     address?: string | null;
+    entryPage?: string | null;
     hasPages?: boolean;
   } = {}
 ): EntryDesignsResponse {
@@ -187,6 +196,8 @@ beforeEach(() => {
   dryRunAnswer = () => judged([]);
   navigated.length = 0;
   refetch.mockReset();
+  documentStatus = { status: "published", hasWorkingDraft: false };
+  freshRead = () => Promise.resolve(undefined);
   toasts.success.mockReset();
   toasts.error.mockReset();
   writeAnswer = () => Promise.resolve({ message: "", item: {} });
@@ -291,6 +302,69 @@ describe("the entry's Design section", () => {
     expect(classes).toContain("text-foreground");
     expect(classes).toContain("underline");
     expect(classes).not.toContain("text-primary");
+  });
+
+  it("goes, when pressed, to the page as the site answers it now: a slug saved since is followed", async () => {
+    // Saved on a published post of a collection without drafts: its state
+    // did not change, so only the press can know the new address.
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () =>
+      Promise.resolve(answer({ entryPage: "/blog/hello-again" }));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    // Opened at once, while the press is the browser's to allow.
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await waitFor(() => expect(tab.location.href).toBe("/blog/hello-again"));
+    open.mockRestore();
+  });
+
+  it("says, when pressed, that the post has no page now, and closes the tab", async () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () => Promise.resolve(answer({ entryPage: null }));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "This post has no page on the site now."
+      )
+    );
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe("");
+    open.mockRestore();
+  });
+
+  it("reads the card again when the document's saved state changes, and not before", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    const view = section();
+    expect(refetch).not.toHaveBeenCalled();
+    // Drawn again with the same state: nothing to read.
+    view.rerender(
+      <EntryDesignSection
+        collectionSlug="posts"
+        entryId="p1"
+        documentLock={{ readOnly: false, actionsDisabled: false }}
+        mayWrite={() => true}
+        documentChanged={() => {}}
+      />
+    );
+    expect(refetch).not.toHaveBeenCalled();
+    // Unpublished: where its page is may have changed.
+    documentStatus = { status: "draft", hasWorkingDraft: false };
+    view.rerender(
+      <EntryDesignSection
+        collectionSlug="posts"
+        entryId="p1"
+        documentLock={{ readOnly: false, actionsDisabled: false }}
+        mayWrite={() => true}
+        documentChanged={() => {}}
+      />
+    );
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("offers no View page where the entry has no page of its own", () => {

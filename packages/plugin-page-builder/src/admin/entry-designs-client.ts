@@ -76,6 +76,22 @@ export function useEntryDesign(
 }
 
 /**
+ * The entry's own page as the site answers it now: what "View page" opens
+ * when pressed, so a slug saved since the card was read is followed. Null
+ * where the entry has no page now.
+ */
+export async function currentEntryPage(
+  collection: string,
+  entryId: string
+): Promise<string | null> {
+  const read = await readPluginRoute<EntryDesignsResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: entryDesignPath(collection, entryId),
+  });
+  return read?.meta.entryPage ?? null;
+}
+
+/**
  * The own designs of some of `collection`'s entries, answered by their keys
  * in one request: the rows a list has on screen, whose designs may lie past
  * the capped list. Held while no entry is named.
@@ -346,6 +362,9 @@ export const OWN_DESIGN_WORDS = {
   preview: "Preview",
   /** The entry's own page on the site, opened from the card's line. */
   viewPage: "View page",
+  /** Said where "View page" is pressed and the entry has no page now. */
+  pageGone: (singular: string): string =>
+    `This ${inSentence(singular)} has no page on the site now.`,
   /** The one-line card's ⋯ menu, named for a screen reader. */
   moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,

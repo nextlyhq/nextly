@@ -16,7 +16,9 @@ import { render, screen, waitFor } from "@admin/__tests__/utils";
 import { DetailsSection } from "../DetailsSection";
 import { SingleDetailsSection } from "../SinglePanelSections";
 
-const person = vi.hoisted(() => ({ current: { id: "u1" } }));
+const person = vi.hoisted(() => ({
+  current: { id: "u1" } as { id: string } | undefined,
+}));
 
 vi.mock("@admin/hooks/useDashboardUser", () => ({
   useDashboardUser: () => ({ user: person.current }),
@@ -39,6 +41,33 @@ function foldButton(): HTMLElement {
 }
 
 describe("Details' fold", () => {
+  it("starts open for a person with no fold of their own, whatever was kept before they were known", async () => {
+    // A fold kept while nobody was known yet, as on a slow first load.
+    localStorage.setItem("nextly:admin:details-fold:signed-out", "folded");
+    person.current = undefined;
+    const view = render(<DetailsSection entry={ENTRY} />);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(foldButton()).toHaveAttribute("aria-expanded", "true");
+    // The person becomes known, with nothing kept for them.
+    person.current = { id: "u3" };
+    view.rerender(<DetailsSection entry={ENTRY} />);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(foldButton()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("takes the next person's own fold when the person changes while it is drawn", async () => {
+    localStorage.setItem("nextly:admin:details-fold:u1", "folded");
+    const view = render(<DetailsSection entry={ENTRY} />);
+    await waitFor(() =>
+      expect(foldButton()).toHaveAttribute("aria-expanded", "false")
+    );
+    person.current = { id: "u2" };
+    view.rerender(<DetailsSection entry={ENTRY} />);
+    await waitFor(() =>
+      expect(foldButton()).toHaveAttribute("aria-expanded", "true")
+    );
+  });
+
   it("folds to its heading and opens again", async () => {
     render(<DetailsSection entry={ENTRY} />);
     expect(foldButton()).toHaveAttribute("aria-expanded", "true");
