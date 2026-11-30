@@ -13,6 +13,11 @@
 import type { Command } from "commander";
 
 import { createContext, type GlobalOptions } from "../context";
+import { reportDryRun } from "../dry-run";
+import {
+  signInSiteNotHttps,
+  signOutSiteUnreachable,
+} from "../errors/areas/sign-in";
 import { openSignInStore, type SignInStore } from "../keychain";
 import { settingsFolder } from "../local-settings";
 import type { Logger } from "../utils/logger";
@@ -42,23 +47,35 @@ async function revokeOnSite(
   return answer.status === 200 ? "revoked" : "ended";
 }
 
-/** Sign out and forget the sign-in; the exit code. */
+/**
+ * Sign out and forget the sign-in. A site that cannot be reached ends in a
+ * CLI error once the sign-in is removed here; with `--dry-run`, says what it
+ * would do and does none of it: no call to the site and nothing removed.
+ */
 export async function runLogout(
   given: string,
+  options: { dryRun?: boolean },
   deps: LogoutDeps
-): Promise<number> {
+): Promise<void> {
   const site = siteOrigin(given);
-  if (site === null) {
-    deps.logger.error(
-      "Give the site's https address, for example `nextly logout https://example.com`."
-    );
-    return 1;
-  }
+  if (site === null) throw signInSiteNotHttps("logout");
   const { store } = await deps.openStore();
   const stored = await store.read(site);
   if (stored === null) {
     deps.logger.info(`This command line is not signed in to ${site}.`);
-    return 0;
+    return;
+  }
+  if (options.dryRun) {
+    reportDryRun(deps.logger, {
+      changes: [
+        {
+          action: "run",
+          target: `a revoke of this command line's sign-in on ${site}`,
+        },
+        { action: "remove", target: `the sign-in from ${store.location}` },
+      ],
+    });
+    return;
   }
   const fresh = await freshSignIn(stored, {
     store,
@@ -71,26 +88,19 @@ export async function runLogout(
       ? await revokeOnSite(site, fresh.signIn.accessToken, deps.fetch)
       : fresh.kind;
   await store.remove(site);
-  if (onSite === "unreachable") {
-    deps.logger.warn(
-      `Could not reach ${site}, so the sign-in is removed from this machine only. ` +
-        "It stays live on the site until it ends or is revoked under Connected apps and devices."
-    );
-    return 1;
-  }
+  if (onSite === "unreachable") throw signOutSiteUnreachable(site);
   deps.logger.success(`Signed out of ${site}.`);
-  return 0;
 }
 
 /** The action of `nextly logout`, loaded when it runs. */
 export async function logoutAction(
   site: string,
-  _options: unknown,
+  options: { dryRun?: boolean },
   command: Command
 ): Promise<void> {
   const context = createContext(command.optsWithGlobals<GlobalOptions>());
   const folder = settingsFolder();
-  process.exitCode = await runLogout(site, {
+  await runLogout(site, options, {
     fetch: (url, init) => fetch(url, init),
     openStore: () =>
       openSignInStore({ settingsFolder: folder, projectFolder: context.cwd }),

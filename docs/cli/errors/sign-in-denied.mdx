@@ -1,0 +1,24 @@
+---
+title: SIGN_IN_DENIED
+description: "The person denied the sign-in on the site's sign-in page."
+---
+
+## Cause
+
+The person denied the sign-in on the site's sign-in page.
+
+Deny was chosen on the site's sign-in page, in the browser or on the phone page, so the command line was not signed in and keeps nothing.
+
+## Fix
+
+- If you started the sign-in, run `nextly login` again and choose Approve.
+- If you did not start it, nothing was given to whoever did.
+
+## Example
+
+```text
+✗ The sign-in to https://example.com was denied.
+  Why:  Deny was chosen on the site's sign-in page.
+  Next: Run `nextly login` again and approve it, if you started it.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-denied  (SIGN_IN_DENIED)
+```

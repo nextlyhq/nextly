@@ -8,14 +8,14 @@
  */
 import type { Command } from "commander";
 
+import { withDryRun } from "../dry-run";
 import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
 /** Registers `nextly login` and `nextly logout`. */
 export function registerLoginCommands(program: Command): void {
   declareFirstLine(
-    program
-      .command("login")
+    withDryRun(program.command("login"))
       .description(
         "Sign this command line in to a live site, through the browser or by phone (experimental)"
       )
@@ -32,8 +32,7 @@ export function registerLoginCommands(program: Command): void {
   );
 
   declareFirstLine(
-    program
-      .command("logout")
+    withDryRun(program.command("logout"))
       .description(
         "Sign this command line out of a site: revoked on the site and removed from this machine (experimental)"
       )

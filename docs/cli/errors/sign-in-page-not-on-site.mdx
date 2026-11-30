@@ -1,0 +1,25 @@
+---
+title: SIGN_IN_PAGE_NOT_ON_SITE
+description: "The site sent a sign-in page or link that is not on the site's own https address, so the command line opened and showed nothing."
+---
+
+## Cause
+
+The site sent a sign-in page or link that is not on the site's own https address, so the command line opened and showed nothing.
+
+The command line opens or shows only addresses on the site's own `https` origin. The site's answer named a page somewhere else, so the command line opened no browser and printed no link: a site that was taken over, or an answer changed on the way, cannot send you to another page.
+
+## Fix
+
+- Check the address you gave is the site's own.
+- Check nothing between this machine and the site, such as a proxy, rewrites its answers.
+- Run `nextly login` again.
+
+## Example
+
+```text
+✗ The site sent a sign-in address the command line will not open.
+  Why:  It is not on https://example.com, the only place a sign-in page may be.
+  Next: Check the site's address, and that nothing between you and the site changes its answers.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-page-not-on-site  (SIGN_IN_PAGE_NOT_ON_SITE)
+```

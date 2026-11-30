@@ -71,4 +71,6 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],
   ["telemetry reset", "this machine's telemetry setting alone"],
+  ["login", "this machine's sign-in to a site alone"],
+  ["logout", "this machine's sign-in to a site alone"],
 ]);

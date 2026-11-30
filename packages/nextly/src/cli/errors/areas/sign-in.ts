@@ -1,0 +1,146 @@
+/**
+ * Codes for signing the command line in to a live site and out of it
+ * (`nextly login`, `nextly logout`; experimental).
+ *
+ * Each is raised by the commands through the builders below, which the
+ * error cases call too, so a code's docs example is what the terminal
+ * prints. No builder is ever handed a token: what a refusal names is the
+ * site, and the site's own public message where it gave one.
+ *
+ * @module cli/errors/areas/sign-in
+ */
+
+import { CliError } from "../cli-error";
+import { defineCodes } from "../define";
+
+export const SIGN_IN_CODES = defineCodes({
+  SIGN_IN_SITE_NOT_HTTPS: {
+    cause:
+      "The site given to `nextly login` or `nextly logout` is not an https address, which is the only kind the command line signs in to.",
+  },
+  SIGN_IN_SITE_UNREACHABLE: {
+    cause:
+      "`nextly login` could not reach the site, so the command line was not signed in.",
+  },
+  SIGN_IN_NOT_STARTED: {
+    cause:
+      "The site would not start a sign-in for the command line, or answered in a way it could not read.",
+  },
+  SIGN_IN_PAGE_NOT_ON_SITE: {
+    cause:
+      "The site sent a sign-in page or link that is not on the site's own https address, so the command line opened and showed nothing.",
+  },
+  SIGN_IN_DENIED: {
+    cause: "The person denied the sign-in on the site's sign-in page.",
+  },
+  SIGN_IN_TIMED_OUT: {
+    cause:
+      "Nobody approved the sign-in in the ten minutes the command line waits.",
+  },
+  PHONE_SIGN_IN_OFF: {
+    cause:
+      "The site's configuration turns phone sign-in off (`agents.phoneSignIn` is `false`).",
+  },
+  SIGN_IN_ACCOUNT_REFUSED: {
+    cause:
+      "The account that approved the sign-in can no longer sign in to the site: it was deactivated or its sessions were ended.",
+  },
+  SIGN_IN_NOT_FINISHED: {
+    cause:
+      "The site refused to finish an approved sign-in, or handed back something the command line could not keep.",
+  },
+  SIGN_OUT_SITE_UNREACHABLE: {
+    cause:
+      "`nextly logout` could not reach the site, so the sign-in was removed from this machine but stays live on the site.",
+  },
+});
+
+/** The address given is not a site's https address. */
+export function signInSiteNotHttps(command: "login" | "logout"): CliError {
+  return new CliError("SIGN_IN_SITE_NOT_HTTPS", {
+    what: "That is not a site's https address.",
+    why: "The command line signs in only over https, to the site's own address.",
+    next: `Run \`nextly ${command} https://example.com\` with your site's address.`,
+  });
+}
+
+export function signInSiteUnreachable(site: string): CliError {
+  return new CliError("SIGN_IN_SITE_UNREACHABLE", {
+    what: `Could not reach ${site} to sign in.`,
+    why: "The site did not answer: it may be down, or the address may be wrong.",
+    next: "Check the address opens in a browser, then run `nextly login` again.",
+  });
+}
+
+export function signInNotStarted(
+  site: string,
+  siteSaid: string | null
+): CliError {
+  return new CliError("SIGN_IN_NOT_STARTED", {
+    what: `${site} would not start a sign-in.`,
+    why:
+      siteSaid ?? "The site's answer was not one the command line could read.",
+    next: "Check the site runs a version of Nextly with `nextly login`, then try again.",
+  });
+}
+
+export function signInPageNotOnSite(site: string): CliError {
+  return new CliError("SIGN_IN_PAGE_NOT_ON_SITE", {
+    what: "The site sent a sign-in address the command line will not open.",
+    why: `It is not on ${site}, the only place a sign-in page may be.`,
+    next: "Check the site's address, and that nothing between you and the site changes its answers.",
+  });
+}
+
+export function signInDenied(site: string): CliError {
+  return new CliError("SIGN_IN_DENIED", {
+    what: `The sign-in to ${site} was denied.`,
+    why: "Deny was chosen on the site's sign-in page.",
+    next: "Run `nextly login` again and approve it, if you started it.",
+  });
+}
+
+export function signInTimedOut(site: string): CliError {
+  return new CliError("SIGN_IN_TIMED_OUT", {
+    what: `The sign-in to ${site} was not approved in time.`,
+    why: "A sign-in waits ten minutes for its approval.",
+    next: "Run `nextly login` again.",
+  });
+}
+
+export function phoneSignInOff(site: string): CliError {
+  return new CliError("PHONE_SIGN_IN_OFF", {
+    what: `${site} does not allow phone sign-in.`,
+    why: "The site's configuration turns phone sign-in off.",
+    next: "Sign in through the browser instead: run `nextly login` without `--device` on a machine with a browser.",
+  });
+}
+
+export function signInAccountRefused(site: string): CliError {
+  return new CliError("SIGN_IN_ACCOUNT_REFUSED", {
+    what: `The account that approved the sign-in can no longer sign in to ${site}.`,
+    why: "It was deactivated, or its sessions were ended since the sign-in started.",
+    next: "Ask an administrator of the site, then run `nextly login` again.",
+  });
+}
+
+export function signInNotFinished(
+  site: string,
+  siteSaid: string | null
+): CliError {
+  return new CliError("SIGN_IN_NOT_FINISHED", {
+    what: `${site} did not finish the sign-in.`,
+    why:
+      siteSaid ??
+      "The site's answer was not a sign-in the command line could keep.",
+    next: "Run `nextly login` again.",
+  });
+}
+
+export function signOutSiteUnreachable(site: string): CliError {
+  return new CliError("SIGN_OUT_SITE_UNREACHABLE", {
+    what: `Could not reach ${site}, so the sign-in is removed from this machine only.`,
+    why: "The site did not answer, so it could not revoke the sign-in.",
+    next: "Revoke it in the site's admin under Connected apps and devices, or run `nextly login` and `nextly logout` again once the site is back.",
+  });
+}

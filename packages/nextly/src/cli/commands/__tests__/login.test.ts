@@ -31,6 +31,7 @@ import { RateLimiter } from "../../../auth/middleware/rate-limiter";
 import { SlidingWindowMemoryStore } from "../../../auth/middleware/sliding-window-store";
 import { NextlyError } from "../../../errors/nextly-error";
 import { parseRestRoute } from "../../../route-handler/route-parser";
+import { formatCliError, toCliError } from "../../errors";
 import { openSignInStore, type SignInStore } from "../../keychain";
 import { runLogin, type LoginDeps } from "../login";
 import { registerLoginCommands } from "../login.command";
@@ -219,9 +220,24 @@ function printedSecrets(): string[] {
   );
 }
 
+/**
+ * The CLI error a run ended with, its code, and what the terminal printed of
+ * it, which joins the printed lines a secret is looked for in.
+ */
+async function failure(run: Promise<void>): Promise<string> {
+  try {
+    await run;
+  } catch (error) {
+    const cli = toCliError(error);
+    printed.push(formatCliError(cli));
+    return cli.code;
+  }
+  throw new Error("the run did not fail");
+}
+
 describe("nextly login", () => {
   it("signs in through the browser and keeps the sign-in under the site's issuer", async () => {
-    expect(await runLogin(site, {}, deps())).toBe(0);
+    await runLogin(site, {}, deps());
     const kept = await store.read(site);
     expect(kept?.issuer).toBe(site);
     expect(
@@ -234,16 +250,16 @@ describe("nextly login", () => {
     expect(printedSecrets()).toEqual([]);
   });
 
-  it("says the person denied it in the browser, and keeps nothing", async () => {
+  it("ends with SIGN_IN_DENIED when the person denies it in the browser, and keeps nothing", async () => {
     browserAnswer = "deny";
-    expect(await runLogin(site, {}, deps())).toBe(1);
-    expect(printed).toContain("The sign-in was denied.");
+    expect(await failure(runLogin(site, {}, deps()))).toBe("SIGN_IN_DENIED");
     expect(await store.read(site)).toBeNull();
+    expect(printedSecrets()).toEqual([]);
   });
 
   it("offers phone sign-in where no browser can be opened", async () => {
     browserAnswer = "none";
-    expect(await runLogin(site, {}, deps())).toBe(0);
+    await runLogin(site, {}, deps());
     expect(printed.join("\n")).toMatch(/sign in by phone/i);
     expect(printed.join("\n")).toMatch(
       /Check that it shows the code [A-Z]{4}-[A-Z]{4}/
@@ -254,7 +270,7 @@ describe("nextly login", () => {
 
   it("signs in by phone with --device, opening no browser", async () => {
     let opened = false;
-    const result = await runLogin(
+    await runLogin(
       site,
       { device: true },
       deps({
@@ -264,17 +280,55 @@ describe("nextly login", () => {
         },
       })
     );
-    expect(result).toBe(0);
     expect(opened).toBe(false);
+    expect(await store.read(site)).not.toBeNull();
   });
 
-  it("says so when the site turns phone sign-in off", async () => {
+  it("ends with PHONE_SIGN_IN_OFF when the site turns phone sign-in off", async () => {
     phoneOn = false;
-    expect(await runLogin(site, { device: true }, deps())).toBe(1);
-    expect(printed.join("\n")).toMatch(
-      /phone sign-in is turned off on this site/i
+    expect(await failure(runLogin(site, { device: true }, deps()))).toBe(
+      "PHONE_SIGN_IN_OFF"
     );
+    expect(printed.join("\n")).toMatch(/does not allow phone sign-in/);
     expect(await store.read(site)).toBeNull();
+  });
+
+  it("ends with PHONE_SIGN_IN_OFF when the site turns phone sign-in off while it waits", async () => {
+    expect(
+      await failure(
+        runLogin(
+          site,
+          { device: true },
+          deps({
+            sleep: async () => {
+              phoneOn = false;
+            },
+          })
+        )
+      )
+    ).toBe("PHONE_SIGN_IN_OFF");
+    expect(await store.read(site)).toBeNull();
+  });
+
+  it("ends with SIGN_IN_DENIED when the person denies a phone sign-in", async () => {
+    const deny = async () => {
+      const line =
+        printed.find(text => text.includes("/admin/cli-sign-in/code?code=")) ??
+        "";
+      const code = /code=([A-Z-]+)/.exec(line)?.[1] ?? "";
+      await asPerson("cli-sign-in/phone/deny", { code });
+    };
+    expect(
+      await failure(runLogin(site, { device: true }, deps({ sleep: deny })))
+    ).toBe("SIGN_IN_DENIED");
+    expect(await store.read(site)).toBeNull();
+  });
+
+  it("ends with SIGN_IN_SITE_UNREACHABLE when the site does not answer", async () => {
+    siteUp = false;
+    expect(await failure(runLogin(site, {}, deps()))).toBe(
+      "SIGN_IN_SITE_UNREACHABLE"
+    );
   });
 
   it("still opens the browser, or prints the link, for an agent with no terminal", async () => {
@@ -310,12 +364,13 @@ describe("nextly login", () => {
   it.each([
     ["http, which it never sends a sign-in over", "http://site.example"],
     ["no address at all", "site.example"],
-  ])("refuses %s", async (_case, given) => {
-    expect(await runLogin(given, {}, deps())).toBe(1);
-    expect(printed.join("\n")).toMatch(/https address/);
+  ])("ends with SIGN_IN_SITE_NOT_HTTPS for %s", async (_case, given) => {
+    expect(await failure(runLogin(given, {}, deps()))).toBe(
+      "SIGN_IN_SITE_NOT_HTTPS"
+    );
   });
 
-  it("refuses a sign-in page on another origin, opening nothing", async () => {
+  it("ends with SIGN_IN_PAGE_NOT_ON_SITE for a page on another origin, opening nothing", async () => {
     let opened = false;
     const tampered: SiteFetch = async (url, init) => {
       const answer = await siteFetch(url, init);
@@ -325,19 +380,54 @@ describe("nextly login", () => {
       return { status: answer.status, json: async () => body };
     };
     expect(
-      await runLogin(
-        site,
-        {},
-        deps({
-          fetch: tampered,
-          openBrowser: () => {
-            opened = true;
-            return true;
-          },
-        })
+      await failure(
+        runLogin(
+          site,
+          {},
+          deps({
+            fetch: tampered,
+            openBrowser: () => {
+              opened = true;
+              return true;
+            },
+          })
+        )
       )
-    ).toBe(1);
+    ).toBe("SIGN_IN_PAGE_NOT_ON_SITE");
     expect(opened).toBe(false);
+  });
+
+  it("prints no control character a site's message carries", async () => {
+    const hostile: SiteFetch = async () => ({
+      status: 400,
+      json: async () => ({
+        error: { message: "Refused\u001b[2J\u001b[1;1HApproved" },
+      }),
+    });
+    await failure(runLogin(site, { device: true }, deps({ fetch: hostile })));
+    expect(printed.join("\n")).not.toContain("\u001b");
+  });
+
+  it("with --dry-run, says what it would do, calls no site and keeps nothing", async () => {
+    let opened = false;
+    await runLogin(
+      site,
+      { dryRun: true },
+      deps({
+        openBrowser: () => {
+          opened = true;
+          return true;
+        },
+      })
+    );
+    expect(called).toEqual([]);
+    expect(opened).toBe(false);
+    expect(await store.read(site)).toBeNull();
+    expect(printed).toEqual([
+      `Would run a sign-in to ${site} through the browser, or by phone where no browser opens`,
+      `Would write the sign-in to ${store.location}`,
+      "Dry run: nothing was changed.",
+    ]);
   });
 
   it("has no option that takes a password or a token", () => {
@@ -368,11 +458,12 @@ describe("nextly logout", () => {
   it("revokes the sign-in on the site, so its token is refused, and forgets it here", async () => {
     await runLogin(site, {}, deps());
     const kept = await store.read(site);
-    expect(await runLogout(site, logoutDeps())).toBe(0);
+    await runLogout(site, {}, logoutDeps());
     expect(
       await credentials.verify(kept?.accessToken ?? "", "command")
     ).toMatchObject({ ok: false });
     expect(await store.read(site)).toBeNull();
+    expect(printed.at(-1)).toBe(`Signed out of ${site}.`);
     expect(printedSecrets()).toEqual([]);
   });
 
@@ -384,23 +475,46 @@ describe("nextly logout", () => {
       ...kept,
       accessTokenExpiresAt: new Date(0).toISOString(),
     });
-    expect(await runLogout(site, logoutDeps())).toBe(0);
+    called = [];
+    await runLogout(site, {}, logoutDeps());
+    expect(called).toEqual(["/cli-sign-in/renew", "/cli-sign-in/sign-out"]);
     expect(await credentials.verify(kept.accessToken, "command")).toMatchObject(
       { ok: false }
     );
   });
 
-  it("forgets the sign-in here when the site cannot be reached, and says it stays live there", async () => {
+  it("forgets the sign-in here and ends with SIGN_OUT_SITE_UNREACHABLE when the site does not answer", async () => {
     await runLogin(site, {}, deps());
     siteUp = false;
-    expect(await runLogout(site, logoutDeps())).toBe(1);
+    expect(await failure(runLogout(site, {}, logoutDeps()))).toBe(
+      "SIGN_OUT_SITE_UNREACHABLE"
+    );
     expect(await store.read(site)).toBeNull();
-    expect(printed.join("\n")).toMatch(/stays live on the site/);
+    expect(printed.join("\n")).toMatch(/removed from this machine only/);
+    expect(printedSecrets()).toEqual([]);
   });
 
   it("says so when this command line is not signed in", async () => {
-    expect(await runLogout(site, logoutDeps())).toBe(0);
+    await runLogout(site, {}, logoutDeps());
     expect(printed.join("\n")).toMatch(/not signed in/);
+  });
+
+  it("with --dry-run, says what it would do, calls no site and removes nothing", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    called = [];
+    printed = [];
+    await runLogout(site, { dryRun: true }, logoutDeps());
+    expect(called).toEqual([]);
+    expect(await store.read(site)).toEqual(kept);
+    expect(
+      await credentials.verify(kept?.accessToken ?? "", "command")
+    ).toMatchObject({ ok: true });
+    expect(printed).toEqual([
+      `Would run a revoke of this command line's sign-in on ${site}`,
+      `Would remove the sign-in from ${store.location}`,
+      "Dry run: nothing was changed.",
+    ]);
   });
 });
 

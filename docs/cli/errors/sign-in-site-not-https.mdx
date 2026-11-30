@@ -1,0 +1,23 @@
+---
+title: SIGN_IN_SITE_NOT_HTTPS
+description: "The site given to `nextly login` or `nextly logout` is not an https address, which is the only kind the command line signs in to."
+---
+
+## Cause
+
+The site given to `nextly login` or `nextly logout` is not an https address, which is the only kind the command line signs in to.
+
+`nextly login` and `nextly logout` take the site's address, such as `https://example.com`. The command line signs in only over https, so a sign-in and its tokens never travel unencrypted, and an address with no scheme, or with `http`, is refused before anything is sent.
+
+## Fix
+
+- Run the command again with the site's `https://` address.
+
+## Example
+
+```text
+✗ That is not a site's https address.
+  Why:  The command line signs in only over https, to the site's own address.
+  Next: Run `nextly login https://example.com` with your site's address.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)
+```

@@ -18,6 +18,7 @@ import { MIGRATION_CODES } from "./areas/migrations";
 import { PLUGIN_CONFIG_CODES } from "./areas/plugin-config";
 import { PLUGIN_CODES } from "./areas/plugins";
 import { SCHEMA_CODES } from "./areas/schema";
+import { SIGN_IN_CODES } from "./areas/sign-in";
 import { SYNC_CODES } from "./areas/sync";
 import { UPGRADE_CODES } from "./areas/upgrade";
 import type { CliCodeDefinition } from "./define";
@@ -34,6 +35,7 @@ export const CLI_ERROR_AREAS = [
   PLUGIN_CONFIG_CODES,
   UPGRADE_CODES,
   COMMAND_CODES,
+  SIGN_IN_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -48,6 +50,7 @@ export const CLI_ERROR_CODES = {
   ...PLUGIN_CONFIG_CODES,
   ...UPGRADE_CODES,
   ...COMMAND_CODES,
+  ...SIGN_IN_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

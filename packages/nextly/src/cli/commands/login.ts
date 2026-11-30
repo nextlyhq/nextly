@@ -24,6 +24,19 @@ import { hostname, release, type } from "node:os";
 import type { Command } from "commander";
 
 import { createContext, type GlobalOptions } from "../context";
+import { reportDryRun } from "../dry-run";
+import type { CliError } from "../errors";
+import {
+  phoneSignInOff,
+  signInAccountRefused,
+  signInDenied,
+  signInNotFinished,
+  signInNotStarted,
+  signInPageNotOnSite,
+  signInSiteNotHttps,
+  signInSiteUnreachable,
+  signInTimedOut,
+} from "../errors/areas/sign-in";
 import {
   openSignInStore,
   type SignInStore,
@@ -60,35 +73,32 @@ export interface LoginDeps {
 export interface LoginOptions {
   /** Sign in by phone even where a browser could be opened. */
   device?: boolean;
+  /** Say what it would do; sign in to nothing and keep nothing. */
+  dryRun?: boolean;
 }
 
-/** The sign-in a finished exchange or poll handed over, or why it did not. */
-type Finished =
-  | { ok: true; tokens: Record<string, unknown> }
-  | { ok: false; message: string };
-
-const failed = (message: string): Finished => ({ ok: false, message });
-
-/** What the command line says when a sign-in it waited for did not finish. */
-const STATUS_MESSAGES: Record<string, string> = {
-  denied: "The sign-in was denied.",
-  expired: "The sign-in was not approved in time. Run `nextly login` again.",
-  "phone-sign-in-off":
-    "Phone sign-in is turned off on this site. Sign in through the browser instead.",
-  "account-refused": "This account can no longer sign in to the site.",
+/** What a finish step's answer means when it did not sign in, by its status. */
+const REFUSED_BY_STATUS: Record<string, (site: string) => CliError> = {
+  denied: signInDenied,
+  expired: signInTimedOut,
+  "phone-sign-in-off": phoneSignInOff,
+  "account-refused": signInAccountRefused,
 };
 
-/** The answer of a step that should have finished the sign-in, read. */
-function finishedFrom(answer: SiteAnswer | null, site: string): Finished {
-  if (answer === null) return failed(`Could not reach ${site}.`);
+/**
+ * The answer of a step that should have finished the sign-in: the sign-in
+ * the site handed over, or the error saying why it did not.
+ */
+function finishedFrom(
+  answer: SiteAnswer | null,
+  site: string
+): Record<string, unknown> {
+  if (answer === null) throw signInSiteUnreachable(site);
   const status = answer.body.status;
-  if (answer.status === 200 && status === "signed-in") {
-    return { ok: true, tokens: answer.body };
-  }
-  if (typeof status === "string" && STATUS_MESSAGES[status]) {
-    return failed(STATUS_MESSAGES[status]);
-  }
-  return failed(siteMessage(answer) ?? "The site refused the sign-in.");
+  if (answer.status === 200 && status === "signed-in") return answer.body;
+  const refused =
+    typeof status === "string" ? REFUSED_BY_STATUS[status] : undefined;
+  throw refused ? refused(site) : signInNotFinished(site, siteMessage(answer));
 }
 
 /** The stored form of a sign-in the site handed over, or null when it is not one. */
@@ -117,14 +127,24 @@ function storedFrom(
   };
 }
 
+/** A page or link the site sent, opened or shown only on the site itself. */
+function onSite(site: string, given: unknown): URL {
+  const address =
+    typeof given === "string"
+      ? addressToOpen(new URL(given, site).href, { site })
+      : null;
+  if (address === null) throw signInPageNotOnSite(site);
+  return address;
+}
+
 /**
- * The browser way. Null when no browser could be opened, so the caller
- * offers phone sign-in instead.
+ * The browser way: the sign-in the site handed over, or null when no
+ * browser could be opened, so the caller offers phone sign-in instead.
  */
 async function browserSignIn(
   site: string,
   deps: LoginDeps
-): Promise<Finished | null> {
+): Promise<Record<string, unknown> | null> {
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(24).toString("base64url");
   const listener = await deps.listen({ state, timeoutMs: APPROVAL_WAIT_MS });
@@ -139,32 +159,24 @@ async function browserSignIn(
         ...deps.device(),
       },
     });
-    if (started === null) return failed(`Could not reach ${site}.`);
-    if (started.status !== 201 || typeof started.body.requestId !== "string") {
-      return failed(
-        siteMessage(started) ?? "The site would not start a sign-in."
-      );
+    if (started === null) throw signInSiteUnreachable(site);
+    const { requestId } = started.body;
+    if (started.status !== 201 || typeof requestId !== "string") {
+      throw signInNotStarted(site, siteMessage(started));
     }
-    const page = addressToOpen(new URL(String(started.body.page), site).href, {
-      site,
-    });
-    if (page === null) {
-      return failed(
-        "The site sent a sign-in page this command line will not open."
-      );
-    }
+    const page = onSite(site, started.body.page);
     if (!deps.openBrowser(page)) return null;
     deps.logger.info(
       `Opened your browser to sign in to ${site}. If it did not open, visit:\n  ${page.href}`
     );
     const answer = await listener.answer;
-    if (answer.kind === "denied") return failed(STATUS_MESSAGES.denied);
-    if (answer.kind === "timed-out") return failed(STATUS_MESSAGES.expired);
+    if (answer.kind === "denied") throw signInDenied(site);
+    if (answer.kind === "timed-out") throw signInTimedOut(site);
     return finishedFrom(
       await callSite(
         deps.fetch,
         site,
-        `/cli-sign-in/browser/${started.body.requestId}/token`,
+        `/cli-sign-in/browser/${requestId}/token`,
         {
           body: { code: answer.code, codeVerifier: verifier },
         }
@@ -177,29 +189,27 @@ async function browserSignIn(
 }
 
 /** The phone way: show the code and the link, then wait for the approval. */
-async function phoneSignIn(site: string, deps: LoginDeps): Promise<Finished> {
+async function phoneSignIn(
+  site: string,
+  deps: LoginDeps
+): Promise<Record<string, unknown>> {
   const started = await callSite(deps.fetch, site, "/cli-sign-in/phone", {
     body: deps.device(),
   });
-  if (started === null) return failed(`Could not reach ${site}.`);
+  if (started === null) throw signInSiteUnreachable(site);
+  // The one refusal a site answers a phone sign-in's start with as a
+  // conflict: its configuration turns phone sign-in off.
+  if (started.status === 409) throw phoneSignInOff(site);
   const { userCode, pollToken, pageWithCode, intervalSeconds, expiresAt } =
     started.body;
   if (
     started.status !== 201 ||
     typeof userCode !== "string" ||
-    typeof pollToken !== "string" ||
-    typeof pageWithCode !== "string"
+    typeof pollToken !== "string"
   ) {
-    return failed(
-      siteMessage(started) ?? "The site would not start a phone sign-in."
-    );
+    throw signInNotStarted(site, siteMessage(started));
   }
-  const link = addressToOpen(new URL(pageWithCode, site).href, { site });
-  if (link === null) {
-    return failed(
-      "The site sent a sign-in link this command line will not show."
-    );
-  }
+  const link = onSite(site, pageWithCode);
   deps.logger.info(
     `To sign in to ${site}, open this link on a device where you are signed in to its admin:\n` +
       `  ${link.href}\n` +
@@ -224,54 +234,58 @@ async function phoneSignIn(site: string, deps: LoginDeps): Promise<Finished> {
     if (answer?.status === 200 && answer.body.status === "pending") continue;
     return finishedFrom(answer, site);
   }
-  return failed(STATUS_MESSAGES.expired);
+  throw signInTimedOut(site);
 }
 
-/** Sign in and keep the sign-in; the exit code. */
+/**
+ * Sign in and keep the sign-in. A sign-in that does not finish ends in a
+ * CLI error naming why; with `--dry-run`, says what it would do and does
+ * none of it: no call to the site and nothing kept.
+ */
 export async function runLogin(
   given: string,
   options: LoginOptions,
   deps: LoginDeps
-): Promise<number> {
+): Promise<void> {
   const site = siteOrigin(given);
-  if (site === null) {
-    deps.logger.error(
-      "Give the site's https address, for example `nextly login https://example.com`."
-    );
-    return 1;
+  if (site === null) throw signInSiteNotHttps("login");
+  if (options.dryRun) {
+    const { store } = await deps.openStore();
+    reportDryRun(deps.logger, {
+      changes: [
+        {
+          action: "run",
+          target: options.device
+            ? `a phone sign-in to ${site}`
+            : `a sign-in to ${site} through the browser, or by phone where no browser opens`,
+        },
+        { action: "write", target: `the sign-in to ${store.location}` },
+      ],
+    });
+    return;
   }
-  let finished = options.device ? null : await browserSignIn(site, deps);
-  if (finished === null) {
+  let tokens = options.device ? null : await browserSignIn(site, deps);
+  if (tokens === null) {
     if (!options.device) {
       deps.logger.info(
         "No browser could be opened here, so sign in by phone instead."
       );
     }
-    finished = await phoneSignIn(site, deps);
+    tokens = await phoneSignIn(site, deps);
   }
-  if (!finished.ok) {
-    deps.logger.error(finished.message);
-    return 1;
-  }
-  const stored = storedFrom(site, finished.tokens);
-  if (stored === null) {
-    deps.logger.error(
-      "The site's answer was not a sign-in this command line can keep."
-    );
-    return 1;
-  }
+  const stored = storedFrom(site, tokens);
+  if (stored === null) throw signInNotFinished(site, null);
   const { store, warning } = await deps.openStore();
   if (warning) deps.logger.warn(warning);
   await store.write(stored);
   // Who it is signed in as, so a person signed in to the admin as someone
   // else notices before the command line acts as them.
-  const email = finished.tokens.email;
+  const email = tokens.email;
   deps.logger.success(
     typeof email === "string"
       ? `Signed in to ${site} as ${email}.`
       : `Signed in to ${site}.`
   );
-  return 0;
 }
 
 /** The outside world as a real run meets it. */
@@ -296,9 +310,5 @@ export async function loginAction(
   command: Command
 ): Promise<void> {
   const context = createContext(command.optsWithGlobals<GlobalOptions>());
-  process.exitCode = await runLogin(
-    site,
-    options,
-    realDeps(context.cwd, context.logger)
-  );
+  await runLogin(site, options, realDeps(context.cwd, context.logger));
 }

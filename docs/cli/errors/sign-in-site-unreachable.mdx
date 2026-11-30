@@ -1,0 +1,25 @@
+---
+title: SIGN_IN_SITE_UNREACHABLE
+description: "`nextly login` could not reach the site, so the command line was not signed in."
+---
+
+## Cause
+
+`nextly login` could not reach the site, so the command line was not signed in.
+
+The command line could not open a connection to the site when it started the sign-in, or while it waited for the approval. Nothing was signed in and nothing was kept.
+
+## Fix
+
+- Check the address opens in a browser on this machine.
+- Check this machine can reach the site: a proxy, VPN or firewall may stand between them.
+- Run `nextly login` again.
+
+## Example
+
+```text
+✗ Could not reach https://example.com to sign in.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser, then run `nextly login` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-unreachable  (SIGN_IN_SITE_UNREACHABLE)
+```

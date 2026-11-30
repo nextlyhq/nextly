@@ -1,0 +1,23 @@
+---
+title: SIGN_IN_NOT_FINISHED
+description: "The site refused to finish an approved sign-in, or handed back something the command line could not keep."
+---
+
+## Cause
+
+The site refused to finish an approved sign-in, or handed back something the command line could not keep.
+
+The sign-in was approved, but the site refused to hand it over, or handed back something that was not a sign-in the command line could keep. A sign-in finishes once: a second attempt with the same approval is refused.
+
+## Fix
+
+- Run `nextly login` again.
+
+## Example
+
+```text
+✗ https://example.com did not finish the sign-in.
+  Why:  The site's answer was not a sign-in the command line could keep.
+  Next: Run `nextly login` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-finished  (SIGN_IN_NOT_FINISHED)
+```

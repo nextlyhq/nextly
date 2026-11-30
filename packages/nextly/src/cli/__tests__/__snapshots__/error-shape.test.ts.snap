@@ -1485,6 +1485,13 @@ exports[`each code, as a command ends with it > PASSWORD_CLEAR_UNCONFIRMED 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/password-clear-unconfirmed  (PASSWORD_CLEAR_UNCONFIRMED)"
 `;
 
+exports[`each code, as a command ends with it > PHONE_SIGN_IN_OFF 1`] = `
+"✗ https://example.com does not allow phone sign-in.
+  Why:  The site's configuration turns phone sign-in off.
+  Next: Sign in through the browser instead: run \`nextly login\` without \`--device\` on a machine with a browser.
+  Docs: https://nextlyhq.com/docs/cli/errors/phone-sign-in-off  (PHONE_SIGN_IN_OFF)"
+`;
+
 exports[`each code, as a command ends with it > PLAN_CHANGED_AFTER_CONSENT 1`] = `
 "✗ What you agreed to changed before \`nextly prune\` could act on it, so nothing was changed.
   Why:  You agreed to: dc_tags.
@@ -2194,6 +2201,69 @@ exports[`each code, as a command ends with it > SETUP_TOKEN_SET_BY_ENV 1`] = `
   Why:  A token set by NEXTLY_SETUP_TOKEN is read from the environment, not stored in the install's database.
   Next: Change the variable where it is set.
   Docs: https://nextlyhq.com/docs/cli/errors/setup-token-set-by-env  (SETUP_TOKEN_SET_BY_ENV)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_ACCOUNT_REFUSED 1`] = `
+"✗ The account that approved the sign-in can no longer sign in to https://example.com.
+  Why:  It was deactivated, or its sessions were ended since the sign-in started.
+  Next: Ask an administrator of the site, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-account-refused  (SIGN_IN_ACCOUNT_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_DENIED 1`] = `
+"✗ The sign-in to https://example.com was denied.
+  Why:  Deny was chosen on the site's sign-in page.
+  Next: Run \`nextly login\` again and approve it, if you started it.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-denied  (SIGN_IN_DENIED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_FINISHED 1`] = `
+"✗ https://example.com did not finish the sign-in.
+  Why:  The site's answer was not a sign-in the command line could keep.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-finished  (SIGN_IN_NOT_FINISHED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_NOT_STARTED 1`] = `
+"✗ https://example.com would not start a sign-in.
+  Why:  The site's answer was not one the command line could read.
+  Next: Check the site runs a version of Nextly with \`nextly login\`, then try again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-started  (SIGN_IN_NOT_STARTED)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_PAGE_NOT_ON_SITE 1`] = `
+"✗ The site sent a sign-in address the command line will not open.
+  Why:  It is not on https://example.com, the only place a sign-in page may be.
+  Next: Check the site's address, and that nothing between you and the site changes its answers.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-page-not-on-site  (SIGN_IN_PAGE_NOT_ON_SITE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_NOT_HTTPS 1`] = `
+"✗ That is not a site's https address.
+  Why:  The command line signs in only over https, to the site's own address.
+  Next: Run \`nextly login https://example.com\` with your site's address.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com to sign in.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser, then run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-unreachable  (SIGN_IN_SITE_UNREACHABLE)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_IN_TIMED_OUT 1`] = `
+"✗ The sign-in to https://example.com was not approved in time.
+  Why:  A sign-in waits ten minutes for its approval.
+  Next: Run \`nextly login\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-timed-out  (SIGN_IN_TIMED_OUT)"
+`;
+
+exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = `
+"✗ Could not reach https://example.com, so the sign-in is removed from this machine only.
+  Why:  The site did not answer, so it could not revoke the sign-in.
+  Next: Revoke it in the site's admin under Connected apps and devices, or run \`nextly login\` and \`nextly logout\` again once the site is back.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
 `;
 
 exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = `

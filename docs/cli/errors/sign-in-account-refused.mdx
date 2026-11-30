@@ -1,0 +1,24 @@
+---
+title: SIGN_IN_ACCOUNT_REFUSED
+description: "The account that approved the sign-in can no longer sign in to the site: it was deactivated or its sessions were ended."
+---
+
+## Cause
+
+The account that approved the sign-in can no longer sign in to the site: it was deactivated or its sessions were ended.
+
+The sign-in was approved, but by the time the command line finished it, the account that approved it could no longer sign in: it was deactivated, or an administrator set a new password for it, which ends its sessions.
+
+## Fix
+
+- Ask an administrator of the site about the account.
+- Run `nextly login` again once the account can sign in.
+
+## Example
+
+```text
+✗ The account that approved the sign-in can no longer sign in to https://example.com.
+  Why:  It was deactivated, or its sessions were ended since the sign-in started.
+  Next: Ask an administrator of the site, then run `nextly login` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-account-refused  (SIGN_IN_ACCOUNT_REFUSED)
+```

@@ -40,12 +40,24 @@ export function siteOrigin(given: string): string | null {
   return url.origin;
 }
 
+/** The longest message from a site the command line prints. */
+const LONGEST_SITE_MESSAGE = 300;
+
 /** The message a site's error carried, if it was one the site meant to show. */
 export function siteMessage(answer: SiteAnswer): string | null {
   const error = answer.body.error;
   if (typeof error !== "object" || error === null) return null;
   const message = (error as { message?: unknown }).message;
-  return typeof message === "string" ? message : null;
+  if (typeof message !== "string") return null;
+  // Printed in the terminal: no control character from the site's answer may
+  // reach it, where an escape sequence could rewrite what the person reads.
+  let text = "";
+  for (const character of message) {
+    const code = character.codePointAt(0) ?? 0;
+    text += code < 0x20 || (code >= 0x7f && code < 0xa0) ? " " : character;
+  }
+  text = text.trim();
+  return text === "" ? null : text.slice(0, LONGEST_SITE_MESSAGE);
 }
 
 /**
