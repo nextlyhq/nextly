@@ -39,7 +39,7 @@ import {
   type PlanRefusal,
 } from "@nextlyhq/blocks-engine";
 
-import type { RefusedEdit } from "../editor-state";
+import type { RefusedEdit } from "../refused-edit";
 
 import { asPermittedList, permittedLabel } from "./permitted-prose";
 
@@ -225,4 +225,3 @@ function linkOnContainer(container: BlockNode, heading: BlockNode): BuilderOp {
     patch: { props: { ...without(container.props, own), ...moved } },
   };
 }
-

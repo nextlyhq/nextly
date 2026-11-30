@@ -111,7 +111,10 @@ const PAGES: readonly (readonly [string, BlockNode[]])[] = [
       node("k", "core/card", { as: "article", link: "/pricing" }, [
         node("h", "core/heading", { text: "Pricing plans", level: "h3" }),
         node("t", "core/text", { text: "Simple monthly plans." }),
-        node("b", "core/button", { label: "Start free trial", href: "/signup" }),
+        node("b", "core/button", {
+          label: "Start free trial",
+          href: "/signup",
+        }),
       ]),
     ],
   ],

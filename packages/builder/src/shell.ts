@@ -697,9 +697,9 @@ export {
 export type {
   EditorDocumentView,
   EditorState,
-  RefusedEdit,
   UseEditorStateArgs,
 } from "./editor-state";
+export type { RefusedEdit } from "./refused-edit";
 /**
  * What a refused placement offers to do instead: a heading's link used for
  * the linked box around it. @experimental

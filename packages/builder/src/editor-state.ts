@@ -54,13 +54,7 @@ import {
   type RepairPlan,
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useFirstAdd, type FirstAdd } from "./canvas/first-add";
 import {
@@ -96,6 +90,11 @@ import {
 } from "./lock-refusal";
 import { hostLocksOf, lockSourcesOf, useLockDefinitions } from "./lock-sources";
 import { refusalAnnouncement } from "./move-refusal";
+import {
+  insteadThrough,
+  type ApplyGroup,
+  type RefusedEdit,
+} from "./refused-edit";
 import { applyOps, type BuilderOp } from "./op-vocabulary";
 import {
   compositionRefusal,
@@ -456,20 +455,6 @@ export interface UseEditorStateArgs {
    * @experimental
    */
   keeping?: EditorStateKeeping;
-}
-
-/**
- * An edit the placement rule refused: its ops, the page they would have
- * made, and a way to apply a different group in its place as one fresh
- * edit, for a refusal that offers to do what was meant another way (a
- * heading's link used for the linked box around it).
- *
- * @experimental Settles with linked containers.
- */
-export interface RefusedEdit {
-  readonly ops: readonly BuilderOp[];
-  readonly result: BlockDocument;
-  readonly applyInstead: (ops: readonly BuilderOp[]) => BlockDocument | null;
 }
 
 /**
@@ -1257,13 +1242,7 @@ function useDocumentState({
    * entry, and the caller told.
    */
   // The newest `run`, for an offer a refusal makes (`RefusedEdit`).
-  const runRef = useRef<
-    | ((
-        ops: readonly BuilderOp[],
-        into: "undo" | "redo" | "new" | "none"
-      ) => BlockDocument | null)
-    | null
-  >(null);
+  const runRef = useRef<ApplyGroup | null>(null);
   /**
    * Apply a GROUP of ops as one action.
    *
@@ -1366,10 +1345,7 @@ function useDocumentState({
           group.document,
           composition.current,
           limits,
-          {
-            ops,
-            applyInstead: instead => runRef.current?.(instead, "new") ?? null,
-          }
+          { ops, applyInstead: insteadThrough(runRef) }
         )
       ) {
         return null;

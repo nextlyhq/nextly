@@ -23,11 +23,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import {
-  useEditorState,
-  type EditorState,
-  type RefusedEdit,
-} from "../editor-state";
+import { useEditorState, type EditorState } from "../editor-state";
+import type { RefusedEdit } from "../refused-edit";
 
 import { headingLinkMove } from "./composition-refusal";
 
@@ -77,8 +74,7 @@ function Host(): null {
   return null;
 }
 
-const props = (id: string) =>
-  findNode(editor?.document.nodes ?? [], id)?.props;
+const props = (id: string) => findNode(editor?.document.nodes ?? [], id)?.props;
 
 /** Give the heading a link, as its Link field writes one. */
 function linkTheHeading(link: Record<string, unknown>): void {

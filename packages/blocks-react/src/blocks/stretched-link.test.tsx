@@ -202,8 +202,9 @@ describe("what sits inside keeps its own destination", () => {
     expect(ownLinks(outer).map(a => a.getAttribute("href"))).toEqual([
       "/outer",
     ]);
-    expect(ownLinks(inner).map(a => [a.getAttribute("href"), a.textContent]))
-      .toEqual([["/inner", "Inner"]]);
+    expect(
+      ownLinks(inner).map(a => [a.getAttribute("href"), a.textContent])
+    ).toEqual([["/inner", "Inner"]]);
     expect(doc.querySelector("a a")).toBeNull();
   });
 });
@@ -215,9 +216,7 @@ describe("the link's name", () => {
         heading("h", "Pricing plans"),
       ]),
     ]);
-    expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe(
-      "See our plans"
-    );
+    expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe("See our plans");
   });
 
   it("is the first heading inside, however deep, in page order", async () => {
@@ -228,9 +227,7 @@ describe("the link's name", () => {
         heading("h2", "Second heading"),
       ]),
     ]);
-    expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe(
-      "First heading"
-    );
+    expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe("First heading");
   });
 
   it("is the linked entry's title where the container has no heading", async () => {

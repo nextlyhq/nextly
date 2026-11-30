@@ -44,12 +44,12 @@ describe("the linked-heading kind", () => {
   });
 
   it("is said in the decided words, naming the linked block in lower case", () => {
-    expect(placementRefusalWording(refusedBy("core/card"), { labelOf })).toEqual(
-      {
-        headline: "A linked heading can't sit in a linked card.",
-        remedy: null,
-      }
-    );
+    expect(
+      placementRefusalWording(refusedBy("core/card"), { labelOf })
+    ).toEqual({
+      headline: "A linked heading can't sit in a linked card.",
+      remedy: null,
+    });
     expect(
       placementRefusalMessage(refusedBy("core/box"), {
         labelOf,

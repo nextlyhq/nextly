@@ -459,14 +459,15 @@ export function renderLinkableContainer(
   const claim = readClaimOf(args.node);
   // The entry's title is read only where it names the link: one read, with
   // its address, where the host reads both together.
-  const resolveLinks = args.ctx.resolveEntryLinks;
+  const { ctx } = args;
   if (
-    resolveLinks !== undefined &&
+    ctx.resolveEntryLinks !== undefined &&
     writtenLinkName(args.node, args.props.linkLabel) === undefined
   ) {
     let title: string | undefined;
     return linkFor(link, async (collection, id) => {
-      const [found] = await resolveLinks([{ collection, id }], claim);
+      const [found] =
+        (await ctx.resolveEntryLinks?.([{ collection, id }], claim)) ?? [];
       title = found?.title;
       return found?.path ?? null;
     }).then(resolved => drawLinked(args, resolved, title));

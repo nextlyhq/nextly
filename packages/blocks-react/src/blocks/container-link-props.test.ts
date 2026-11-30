@@ -87,19 +87,20 @@ describe("the containers that can be links", () => {
       expect(settings[name]?.section, name).toBe("Link");
     }
     expect(settings.rel?.group).toBe("advanced");
+    // Read aloud now, as the link's name, so it carries no note that it is
+    // only saved.
     expect(settings.linkLabel).toEqual({
       label: "Screen reader label",
       role: "content",
       type: "text",
       section: "Link",
-      // No preset renders the label yet, and its note says so.
-      hint: "Saved now. Screen readers use it once linked blocks name their links with it.",
     });
   });
 
   it.each([
     [box, "box"],
     [card, "card"],
+    [column, "column"],
   ])(
     "says a visitor can click anywhere on a block that draws its link",
     (block, word) => {
@@ -111,15 +112,6 @@ describe("the containers that can be links", () => {
       );
     }
   );
-
-  it("says a Column's link is saved, as the column still draws its own tag", () => {
-    const settings = linkSettingsOf(column as AnyBlockDefinition) as {
-      link?: { hint?: string };
-    };
-    expect(settings.link?.hint).toBe(
-      "Saved now. Visitors can click the column once columns draw their links."
-    );
-  });
 
   it("Section declares none of them", () => {
     expect(linkSettingsOf(section as AnyBlockDefinition)).toEqual({});

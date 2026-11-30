@@ -1,0 +1,484 @@
+/**
+ * A linked Box, Card or Column on a published page, as a visitor meets it:
+ * the container keeps its own tag and holds one link stretched over it.
+ *
+ * - The pricing card opens /pricing from anywhere on it, and its "Start free
+ *   trial" button opens /signup; at a phone's width too, and with scripts off.
+ * - A picture set to enlarge inside it enlarges, and the card's text still
+ *   opens the card's link.
+ * - A linked Box inside a linked Card opens its own link, and the card's text
+ *   outside it opens the card's.
+ * - The keyboard meets one stop for the card's link, with a focus ring round
+ *   the whole card, then one for each control inside it.
+ * - A screen reader names the card's link by its heading, and axe finds
+ *   nothing on the card.
+ *
+ * In the builder, a linked box no label or heading names says to add link
+ * text, and Page checks list it; a link set on a heading inside a linked card
+ * is refused with a button that uses the heading's link for the card, which
+ * one Undo reverses.
+ *
+ * Written to run on the production server (`E2E_SERVER=production`) as well
+ * as on dev. Captures of the card and the panel go to the test's output.
+ *
+ * @module tests/stretched-links.spec
+ */
+import { deflateSync } from "node:zlib";
+
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { clickBlock, pressSave } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
+import { test } from "./support/test";
+
+const API = "/admin/api";
+const PAGES = `${API}/collections/pages/entries`;
+const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
+
+/** CRC-32 of a PNG chunk's type and data. */
+function crc32(bytes: Buffer): number {
+  let crc = ~0;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return ~crc >>> 0;
+}
+
+function chunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, crc]);
+}
+
+/** A small gradient PNG, for the Image block to draw. */
+function png(width = 240, height = 120): Buffer {
+  const rows: Buffer[] = [];
+  for (let y = 0; y < height; y += 1) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x += 1) {
+      row[1 + x * 3] = (x * 255) / width;
+      row[2 + x * 3] = (y * 255) / height;
+      row[3 + x * 3] = 160;
+    }
+    rows.push(row);
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(rows))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const node = (
+  id: string,
+  type: string,
+  props: Record<string, unknown>,
+  children: unknown[] = []
+) => ({
+  id,
+  type,
+  version: 1,
+  props,
+  ...(children.length === 0 ? {} : { slots: { children } }),
+});
+
+/** Store a page through the API; its id and address. */
+async function seedPage(
+  page: Page,
+  name: string,
+  nodes: unknown[],
+  status: "draft" | "published" = "published"
+): Promise<{ id: string; slug: string }> {
+  await gotoAdmin(page, "/");
+  const slug = `${name}-${STAMP}`;
+  const created = await page.request.post(PAGES, {
+    data: {
+      title: `${name} ${STAMP}`,
+      slug,
+      status,
+      content: { formatVersion: 1, kind: "page", nodes },
+    },
+  });
+  expect(
+    created.ok(),
+    `seeding ${name}: ${created.status()} ${await created.text()}`
+  ).toBe(true);
+  const id = ((await created.json()) as { item: { id: string } }).item.id;
+  return { id, slug };
+}
+
+/** Upload a picture; its media id. */
+async function uploadPicture(page: Page): Promise<string> {
+  const uploaded = await page.request.post(`${API}/media`, {
+    multipart: {
+      file: { name: `card-${STAMP}.png`, mimeType: "image/png", buffer: png() },
+    },
+  });
+  expect(uploaded.ok(), `uploading: ${uploaded.status()}`).toBe(true);
+  return String(
+    ((await uploaded.json()) as { item?: { id?: unknown } }).item?.id
+  );
+}
+
+/** Press the middle of an element with the mouse, as a visitor does. */
+async function pressOn(page: Page, target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("[e2e] nothing to press on");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+/** Where a press lands: the path the page goes to. */
+async function pressLeadsTo(
+  page: Page,
+  target: Locator,
+  path: string
+): Promise<void> {
+  await Promise.all([
+    page.waitForURL(url => url.pathname === path),
+    pressOn(page, target),
+  ]);
+}
+
+/** The pricing card of Q20's second example, with a picture that enlarges. */
+function pricingCard(mediaId: string) {
+  return node("pricing", "core/card", { as: "article", link: "/pricing" }, [
+    node("title", "core/heading", { text: "Pricing plans", level: "h2" }),
+    node("words", "core/text", { text: "Simple monthly plans." }),
+    node("picture", "core/image", {
+      mediaId,
+      alt: "Plan chart",
+      whenClicked: "enlarge",
+    }),
+    node("trial", "core/button", {
+      label: "Start free trial",
+      href: "/signup",
+    }),
+  ]);
+}
+
+/** A linked Card holding a linked Box, each with words of its own. */
+const NESTED = node("outer", "core/card", { link: "/outer" }, [
+  node("outer-title", "core/heading", { text: "Outer card", level: "h2" }),
+  node("outer-words", "core/text", { text: "The card's own words." }),
+  node("inner", "core/box", { link: "/inner" }, [
+    node("inner-title", "core/heading", { text: "Inner box", level: "h3" }),
+    node("inner-words", "core/text", { text: "The box's own words." }),
+  ]),
+]);
+
+test.describe("a linked card on a published page", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  let slug = "";
+  test.beforeEach(async ({ page }) => {
+    if (slug !== "") return;
+    const mediaId = await uploadPicture(page);
+    ({ slug } = await seedPage(page, "stretched", [
+      pricingCard(mediaId),
+      NESTED,
+    ]));
+  });
+
+  for (const width of [1440, 320]) {
+    test(`opens the card's link from its words, and the button's own, at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${slug}`);
+      const card = page.locator(
+        '[data-nx-linked]:has(h2:text("Pricing plans"))'
+      );
+      // The card keeps its own tag, with one link of its own first inside.
+      expect(await card.evaluate(element => element.tagName)).toBe("ARTICLE");
+      await pressLeadsTo(
+        page,
+        card.getByText("Simple monthly plans."),
+        "/pricing"
+      );
+      await page.goBack();
+      await Promise.all([
+        page.waitForURL(url => url.pathname === "/signup"),
+        page.getByRole("link", { name: "Start free trial" }).click(),
+      ]);
+    });
+  }
+
+  test("enlarges its picture, while the card's words still open its link", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    await page.getByRole("button", { name: "Enlarge: Plan chart" }).click();
+    await expect(page.locator("[data-nx-lightbox]:popover-open")).toHaveCount(
+      1
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-nx-lightbox]:popover-open")).toHaveCount(
+      0
+    );
+    await pressLeadsTo(
+      page,
+      page.getByText("Simple monthly plans."),
+      "/pricing"
+    );
+  });
+
+  test("opens an inner linked box's link, and the outer card's outside it", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    await pressLeadsTo(page, page.getByText("The box's own words."), "/inner");
+    await page.goBack();
+    await pressLeadsTo(page, page.getByText("The card's own words."), "/outer");
+  });
+
+  test("is one Tab stop for its link, with a ring round the whole card, then one per control", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    const card = page.locator('[data-nx-linked]:has(h2:text("Pricing plans"))');
+    await card.evaluate(element => {
+      // Start just before the card, so the next Tab is its first stop.
+      const before = document.createElement("button");
+      before.textContent = "before";
+      element.before(before);
+      before.focus();
+    });
+    const stops: string[] = [];
+    for (let step = 0; step < 3; step += 1) {
+      await page.keyboard.press("Tab");
+      stops.push(
+        await page.evaluate(() => {
+          const active = document.activeElement;
+          return `${active?.tagName}:${active?.getAttribute("href") ?? active?.getAttribute("aria-label") ?? ""}`;
+        })
+      );
+      if (step === 0) {
+        // The ring is drawn on the link's area, which fills the card.
+        const ring = await page.evaluate(() => {
+          const link = document.activeElement as HTMLElement;
+          const area = getComputedStyle(link, "::after");
+          const holder = link.parentElement as HTMLElement;
+          return {
+            outline: area.outlineStyle,
+            width: area.outlineWidth,
+            position: area.position,
+            inset: [area.top, area.right, area.bottom, area.left],
+            holder: getComputedStyle(holder).position,
+          };
+        });
+        expect(ring).toEqual({
+          outline: "solid",
+          width: "2px",
+          position: "absolute",
+          inset: ["0px", "0px", "0px", "0px"],
+          holder: "relative",
+        });
+        await card.screenshot({
+          path: test.info().outputPath(`card-focused-${STAMP}.png`),
+        });
+      }
+    }
+    expect(stops).toEqual([
+      "A:/pricing",
+      "BUTTON:Enlarge: Plan chart",
+      "A:/signup",
+    ]);
+  });
+
+  test("names its link by its heading for a screen reader, and passes axe", async ({
+    page,
+  }) => {
+    await page.goto(`/${slug}`);
+    const link = page.getByRole("link", { name: "Pricing plans", exact: true });
+    await expect(link).toHaveAttribute("href", "/pricing");
+    // The name is short: the heading's words, not every word on the card.
+    await expect(
+      page.getByRole("link", { name: /Simple monthly plans/ })
+    ).toHaveCount(0);
+    const axe = await new AxeBuilder({ page })
+      .include("[data-nx-linked]")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(axe.violations).toEqual([]);
+  });
+
+  test("opens the card's link with scripts off", async ({
+    browser,
+  }, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL;
+    const context = await browser.newContext({
+      ...(baseURL === undefined ? {} : { baseURL }),
+      javaScriptEnabled: false,
+      storageState: { cookies: [], origins: [] },
+    });
+    try {
+      const visitor = await context.newPage();
+      await visitor.goto(`/${slug}`);
+      await pressLeadsTo(
+        visitor,
+        visitor.getByText("Simple monthly plans."),
+        "/pricing"
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("is captured light and dark at 320 and 1440", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      for (const width of [320, 1440]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/${slug}`);
+        await page.screenshot({
+          path: test.info().outputPath(`published-${scheme}-${width}.png`),
+          fullPage: true,
+        });
+      }
+    }
+  });
+});
+
+test.describe("a linked container in the builder", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  /** The builder open on a page, its canvas drawn. */
+  async function openBuilder(page: Page, id: string): Promise<void> {
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 30_000,
+    });
+  }
+
+  test("asks for link text where nothing names the link, and Page checks list it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { id } = await seedPage(
+      page,
+      "unnamed",
+      [
+        node("plain", "core/box", { link: "/pricing" }, [
+          node("plain-words", "core/text", { text: "Words, no heading" }),
+        ]),
+      ],
+      "draft"
+    );
+    await openBuilder(page, id);
+    await page
+      .locator('[data-topbar="end"]')
+      .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+      .click();
+    const checks = page.getByRole("dialog", { name: "Page checks" });
+    await expect(checks.getByText("Linked box has no link text")).toBeVisible();
+    await checks.getByText("Linked box has no link text").click();
+    await expect(
+      page.getByText("Add link text so screen readers can name this link.")
+    ).toBeVisible();
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: test.info().outputPath(`builder-link-text-${scheme}-1440.png`),
+      });
+    }
+  });
+
+  test("refuses a link on a heading inside a linked card, and offers the card the heading's link", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { id } = await seedPage(
+      page,
+      "refused",
+      [
+        node("card", "core/card", { as: "article", link: "/pricing" }, [
+          node("heading", "core/heading", { text: "Our plans", level: "h2" }),
+        ]),
+      ],
+      "draft"
+    );
+    await openBuilder(page, id);
+    // The heading's own Link, given an address, as an author types one.
+    await clickBlock(page, "heading");
+    const content = page.getByRole("tabpanel", { name: "Content" });
+    const trigger = content.getByRole("button", { name: /^Link:/ });
+    if (!(await trigger.isVisible())) {
+      await content
+        .getByRole("button", { name: /^Link\b/ })
+        .first()
+        .click();
+    }
+    await trigger.click();
+    const search = page.getByRole("combobox", {
+      name: "Search pages or paste a link for link",
+    });
+    await search.fill("/plans");
+    await search.press("Enter");
+
+    const offer = page.getByRole("button", {
+      name: "Use this heading's link for the card",
+    });
+    await expect(
+      page.getByText("A linked heading can't sit in a linked card.")
+    ).toBeVisible();
+    await expect(offer).toBeVisible();
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: test.info().outputPath(`builder-refusal-${scheme}-1440.png`),
+      });
+    }
+    await offer.focus();
+    await page.keyboard.press("Enter");
+
+    // The card links where the heading would have; the heading has none.
+    await pressSave(page);
+    await expect
+      .poll(() => storedLinks(page, id))
+      .toEqual({ card: "/plans", heading: null });
+    // One Undo puts both back.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await pressSave(page);
+    await expect
+      .poll(() => storedLinks(page, id))
+      .toEqual({ card: "/pricing", heading: null });
+  });
+});
+
+/** The card's and the heading's addresses as the page stores them. */
+async function storedLinks(
+  page: Page,
+  id: string
+): Promise<{ card: unknown; heading: unknown }> {
+  const read = await page.request.get(`${PAGES}/${id}?draft=true`);
+  expect(read.ok(), `reading the page: ${read.status()}`).toBe(true);
+  const item = (
+    (await read.json()) as {
+      item: {
+        content: {
+          nodes: {
+            props: Record<string, unknown>;
+            slots?: { children?: { props: Record<string, unknown> }[] };
+          }[];
+        };
+      };
+    }
+  ).item;
+  const card = item.content.nodes[0];
+  return {
+    card: card?.props.link ?? null,
+    heading: card?.slots?.children?.[0]?.props.href ?? null,
+  };
+}

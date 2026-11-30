@@ -35,6 +35,7 @@ import * as formModule from "./blocks/form";
 import * as formFieldsModule from "./blocks/form-fields";
 import * as headingAnchorsModule from "./blocks/heading-anchors";
 import * as containerRootModule from "./blocks/container-root";
+import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as imageSlotModule from "./image-slot";
@@ -201,6 +202,18 @@ const SOURCE_MODULES: ReadonlyArray<{
     // Its one value is the consumer surface: which element a Section or Box
     // renders as its root, asked by an editor.
     internal: [],
+  },
+  {
+    name: "blocks/stretched-link",
+    module: stretchedLinkModule,
+    // The link's name is public, so the editor shows and checks the name the
+    // page gives; the markers and the stylesheet are the renderer's own.
+    internal: [
+      "LINKED_ATTRIBUTE",
+      "STRETCHED_LINK_ATTRIBUTE",
+      "STRETCHED_LINK_CSS",
+      "STRETCHED_LINK_STYLE_KEY",
+    ],
   },
   {
     name: "image-slot",

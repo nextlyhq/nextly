@@ -494,9 +494,14 @@ describe("a linked Box, Card or Column", () => {
         container("card", { link: "/a", linkLabel: "Our pricing" }),
         {
           ...container("box", { link: "/b" }, [
-            block("i", "core/box", {}, {
-              slots: { children: [heading("h", "Pricing plans")] },
-            }),
+            block(
+              "i",
+              "core/box",
+              {},
+              {
+                slots: { children: [heading("h", "Pricing plans")] },
+              }
+            ),
           ]),
           id: "c2",
         },
