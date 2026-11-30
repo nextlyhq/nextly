@@ -43,11 +43,12 @@ import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isHTMLElement } from "./dom-kind";
 import {
-  CANVAS_LAYER_ATTRIBUTE,
   canvasContentRect,
   layoutFragments,
+  onScreenOf,
   overlaySpaceOf,
   renderSkips,
+  type OverlaySpace,
 } from "./geometry-dom";
 import { useLightTextWarningSetter } from "./hovered-block";
 import {
@@ -199,17 +200,13 @@ function hintBox(
 }
 
 /**
- * The part of the overlay the canvas layer shows, measured against the
- * layer's own box, which clips it, so a page scrolled past counts.
+ * The part of the overlay the canvas shows, so a page scrolled past counts:
+ * the on-screen band the marks and the block toolbar keep to, read through
+ * the geometry module, in the same chrome coordinates as the block's box.
  */
-function shownPart(overlay: HTMLElement | null): Shown | null {
-  const frame = overlay?.closest(`[${CANVAS_LAYER_ATTRIBUTE}]`);
-  if (overlay === null || overlay === undefined || !isHTMLElement(frame)) {
-    return null;
-  }
-  const origin = overlay.getBoundingClientRect().top;
-  const box = frame.getBoundingClientRect();
-  return { top: box.top - origin, bottom: box.bottom - origin };
+function shownPart(space: OverlaySpace): Shown {
+  const band = onScreenOf(space);
+  return { top: band.y, bottom: band.y + band.height };
 }
 
 /** The container's text color as it is now, to put back on Undo. */
@@ -268,7 +265,7 @@ function useHintPlace(
       drawn
         ? {
             rect: space.place(canvasContentRect(block, space.root)),
-            shown: shownPart(element),
+            shown: shownPart(space),
           }
         : null
     );
