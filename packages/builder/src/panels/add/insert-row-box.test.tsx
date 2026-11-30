@@ -125,8 +125,11 @@ function clickBox(document: BlockDocument, selectedId: string) {
 /** A node's own base values as text, as the Style panel reads them. */
 function asText(node: BlockNode | undefined): LayoutValues {
   const values: Record<string, string> = {};
-  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
-    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  for (const [property, value] of Object.entries(
+    node?.styles?.base?.base ?? {}
+  )) {
+    values[property] =
+      typeof value === "string" ? value : JSON.stringify(value);
   }
   return values as LayoutValues;
 }
@@ -144,9 +147,7 @@ function widthUnderRow(node: BlockNode) {
 describe("a Box added inside a row, by a click", () => {
   it("starts as Fill there", () => {
     const op = clickBox(
-      pageWith({ base: { base: { display: "flex" } } }, [
-        HEADING,
-      ]),
+      pageWith({ base: { base: { display: "flex" } } }, [HEADING]),
       "first"
     );
     // CONTROL: it landed inside the row, after the block already there.
@@ -155,12 +156,7 @@ describe("a Box added inside a row, by a click", () => {
   });
 
   it("starts as it was made inside a Stack", () => {
-    const op = clickBox(
-      pageWith(undefined, [
-        HEADING,
-      ]),
-      "first"
-    );
+    const op = clickBox(pageWith(undefined, [HEADING]), "first");
     expect(op.at.parentId).toBe("outer");
     expect(op.node.styles).toBeUndefined();
   });

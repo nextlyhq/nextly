@@ -30,7 +30,10 @@ function ruleFor(selector: string): string | undefined {
   const start = CANVAS_FRAME_SHEET.indexOf(`${selector} {`);
   if (start === -1) return undefined;
   const open = CANVAS_FRAME_SHEET.indexOf("{", start);
-  return CANVAS_FRAME_SHEET.slice(open + 1, CANVAS_FRAME_SHEET.indexOf("}", open));
+  return CANVAS_FRAME_SHEET.slice(
+    open + 1,
+    CANVAS_FRAME_SHEET.indexOf("}", open)
+  );
 }
 
 /** A Row Box holding two empty Boxes, as an author leaves it. */
@@ -46,8 +49,20 @@ const ROW_OF_EMPTY_BOXES: BlockDocument = {
       styles: { base: { base: { display: "flex" } } },
       slots: {
         children: [
-          { id: "left", type: "core/box", version: 1, props: {}, slots: { children: [] } },
-          { id: "right", type: "core/box", version: 1, props: {}, slots: { children: [] } },
+          {
+            id: "left",
+            type: "core/box",
+            version: 1,
+            props: {},
+            slots: { children: [] },
+          },
+          {
+            id: "right",
+            type: "core/box",
+            version: 1,
+            props: {},
+            slots: { children: [] },
+          },
         ],
       },
     },
@@ -58,7 +73,9 @@ describe("an empty container's width", () => {
   it("is at least room for its outline and + in the editor, never wider than its parent", () => {
     const rule = ruleFor(`:where(${EMPTY_CONTAINER_SELECTOR})`);
     expect(rule).toBeDefined();
-    expect(rule).toContain(`min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});`);
+    expect(rule).toContain(
+      `min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});`
+    );
     // Its height stays as it was.
     expect(rule).toContain("min-height: 2.75rem;");
   });

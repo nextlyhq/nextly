@@ -176,7 +176,9 @@ test.describe("empty Boxes in a Row", () => {
         exact: true,
       })
       .click();
-    await picker(page).getByRole("gridcell", { name: "Box", exact: true }).click();
+    await picker(page)
+      .getByRole("gridcell", { name: "Box", exact: true })
+      .click();
     await expect.poll(() => childrenOf(page, ROW)).toHaveLength(1);
     const [first] = await childrenOf(page, ROW);
 
@@ -247,7 +249,9 @@ test.describe("empty Boxes in a Row", () => {
     await expect(inner).toHaveCount(2);
     for (const each of await inner.all()) {
       await expect(each).toHaveCSS("min-width", /^(auto|0px)$/);
-      expect(await each.evaluate(element => element.getBoundingClientRect().width)).toBe(0);
+      expect(
+        await each.evaluate(element => element.getBoundingClientRect().width)
+      ).toBe(0);
     }
   });
 });
@@ -262,7 +266,9 @@ test.describe("an empty page's starter pages", () => {
     await openBuilder(page, id);
     const area = page.locator(".nx-page-start");
     await expect(area).toBeVisible({ timeout: 60_000 });
-    await expect(area.getByRole("button", { name: "Add a block" })).toBeVisible();
+    await expect(
+      area.getByRole("button", { name: "Add a block" })
+    ).toBeVisible();
     await expect(
       area.getByRole("button", { name: "Add a saved section" })
     ).toHaveText("Add a saved section");
@@ -271,7 +277,9 @@ test.describe("an empty page's starter pages", () => {
       name: /^Or start from a ready-made page \(\d+\)$/,
     });
     await expect(line).toHaveAttribute("aria-expanded", "false");
-    const count = Number(/\((\d+)\)/.exec((await line.textContent()) ?? "")?.[1]);
+    const count = Number(
+      /\((\d+)\)/.exec((await line.textContent()) ?? "")?.[1]
+    );
     expect(count).toBeGreaterThan(0);
     const tiles = area.locator(".nx-page-start__tile");
     await expect(tiles).toHaveCount(0);

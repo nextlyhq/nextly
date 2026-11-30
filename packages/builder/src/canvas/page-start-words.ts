@@ -68,8 +68,7 @@ export function startWords(
   return {
     ...START_AREA,
     title: titleOf(kind, pageTitle),
-    showStarters: count =>
-      `Or start from a ready-made page (${String(count)})`,
+    showStarters: count => `Or start from a ready-made page (${String(count)})`,
   };
 }
 

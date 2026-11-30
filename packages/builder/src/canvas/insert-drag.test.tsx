@@ -954,8 +954,11 @@ describe("a palette drag judged by the one placement rule", () => {
 /** A node's own base values as text, as the Style panel reads them. */
 function asText(node: BlockNode | undefined): LayoutValues {
   const values: Record<string, string> = {};
-  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
-    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  for (const [property, value] of Object.entries(
+    node?.styles?.base?.base ?? {}
+  )) {
+    values[property] =
+      typeof value === "string" ? value : JSON.stringify(value);
   }
   return values as LayoutValues;
 }

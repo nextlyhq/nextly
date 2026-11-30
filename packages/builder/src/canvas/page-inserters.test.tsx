@@ -200,7 +200,9 @@ const gapButtons = () =>
 
 /** Opens the folded starter pages, as an author pressing the line does. */
 const openStarters = () =>
-  fireEvent.click(screen.getByRole("button", { name: /^Or start from a ready-made page/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Or start from a ready-made page/ })
+  );
 
 const gapNames = () =>
   gapButtons().map(button => button.getAttribute("aria-label"));
@@ -257,16 +259,16 @@ describe("an empty page", () => {
   it("offers no saved section where the host offers none", async () => {
     mount({ formatVersion: 1, kind: "component", nodes: [] } as never);
     await act(async () => undefined);
-    expect(
-      screen.queryByRole("button", { name: /saved section/ })
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /saved section/ })).toBeNull();
   });
 
   it("folds starter pages behind one line with their count, and draws none with none", async () => {
     const onStarter = vi.fn();
     const { unmount } = mount(page([]), { starters: [] });
     await act(async () => undefined);
-    expect(screen.queryByRole("button", { name: /ready-made page/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /ready-made page/ })
+    ).toBeNull();
     unmount();
     mount(page([]), {
       onSavedSection: () => undefined,
@@ -307,7 +309,8 @@ describe("an empty page", () => {
     expect(onStarter).toHaveBeenCalledWith("landing");
     fireEvent.click(hide);
     expect(
-      screen.getByRole("button", { name: "Or start from a ready-made page (3)" })
+      screen
+        .getByRole("button", { name: "Or start from a ready-made page (3)" })
         .getAttribute("aria-expanded")
     ).toBe("false");
     expect(screen.queryByRole("button", { name: "Landing page" })).toBeNull();
@@ -318,7 +321,9 @@ describe("an empty page", () => {
     const first = mount(page([]), { starters });
     await act(async () => undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Or start from a ready-made page (1)" })
+      screen.getByRole("button", {
+        name: "Or start from a ready-made page (1)",
+      })
     );
     expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
     first.unmount();
@@ -326,7 +331,9 @@ describe("an empty page", () => {
     await act(async () => undefined);
     expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Or start from a ready-made page (1)" })
+      screen.getByRole("button", {
+        name: "Or start from a ready-made page (1)",
+      })
     ).toBeTruthy();
   });
 

@@ -60,10 +60,10 @@ import {
   planChildWidth,
   readArrange,
   type LayoutTiers,
-  type LayoutValues,
   type LayoutWrite,
 } from "../../styles/plain-layout";
 import { styleWriteOps } from "../../styles/style-values";
+
 import type {
   BlockInsertEntry,
   InsertEntry,
@@ -409,7 +409,10 @@ export function startingForPlace(
   const parent = findNode(document.nodes, at.parentId);
   if (parent === undefined) return node;
   if (readArrange(storedTiers(parent), BASE).mode !== "row") return node;
-  return withWrites(node, planChildWidth(storedTiers(node), BASE, "row", "fill"));
+  return withWrites(
+    node,
+    planChildWidth(storedTiers(node), BASE, "row", "fill")
+  );
 }
 
 /**
@@ -417,15 +420,17 @@ export function startingForPlace(
  * as text, a stored number (a flex share) as its digits.
  */
 function storedTiers(node: BlockNode): LayoutTiers {
-  const values: Partial<Record<string, string>> = {};
-  for (const [property, value] of Object.entries(node.styles?.base?.base ?? {})) {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(
+    node.styles?.base?.base ?? {}
+  )) {
     if (typeof value === "string") values[property] = value;
     else if (value !== undefined) values[property] = JSON.stringify(value);
   }
   return {
     order: [BASE],
-    own: () => values as LayoutValues,
-    inForce: () => values as LayoutValues,
+    own: () => values,
+    inForce: () => values,
     beneath: () => ({}),
   };
 }
@@ -436,7 +441,10 @@ function storedTiers(node: BlockNode): LayoutTiers {
  * and stored as the panel would store it: a flex share as a number, a margin
  * side inside `margin`. A write the layer refuses leaves the node as made.
  */
-function withWrites(node: BlockNode, writes: readonly LayoutWrite[]): BlockNode {
+function withWrites(
+  node: BlockNode,
+  writes: readonly LayoutWrite[]
+): BlockNode {
   const result = styleWriteOps(
     node.id,
     node.styles,

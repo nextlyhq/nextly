@@ -2441,8 +2441,11 @@ describe("Gallery in the core catalog's search", () => {
 /** A node's own base values as text, as the Style panel reads them. */
 function asText(node: BlockNode | undefined): LayoutValues {
   const values: Record<string, string> = {};
-  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
-    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  for (const [property, value] of Object.entries(
+    node?.styles?.base?.base ?? {}
+  )) {
+    values[property] =
+      typeof value === "string" ? value : JSON.stringify(value);
   }
   return values as LayoutValues;
 }
@@ -2502,7 +2505,10 @@ describe("startingForPlace", () => {
 
   it.each([
     ["a Stack", undefined],
-    ["a flex column", { base: { base: { display: "flex", flexDirection: "column" } } }],
+    [
+      "a flex column",
+      { base: { base: { display: "flex", flexDirection: "column" } } },
+    ],
     ["a Grid", { base: { base: { display: "grid" } } }],
   ])("leaves a Box added inside %s as it was made", (_name, styles) => {
     const made = box("new");
@@ -2511,9 +2517,9 @@ describe("startingForPlace", () => {
 
   it("leaves a Box added at the page's top level as it was made", () => {
     const made = box("new");
-    expect(
-      startingForPlace(made, { index: 0 }, pageOf(box("row", ROW)))
-    ).toBe(made);
+    expect(startingForPlace(made, { index: 0 }, pageOf(box("row", ROW)))).toBe(
+      made
+    );
   });
 
   it("leaves any other block added inside a row as it was made", () => {
