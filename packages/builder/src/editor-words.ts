@@ -8,7 +8,7 @@
  * "Variables" rather than tokens, "Saved sections" rather than patterns.
  *
  * The words for what a variable gives the places using it are here too, by
- * kind, for the same reason: "colour" rather than color, "size" rather than
+ * kind, for the same reason, in US spelling: "color", and "size" rather than
  * dimension, said one way wherever a variable's loss is.
  *
  * @module editor-words
@@ -22,7 +22,7 @@ export const EDITOR_WORDS = {
   components: "Components",
   design: "Design",
   // The Design panel's tabs, by kind.
-  colours: "Colours",
+  colours: "Colors",
   type: "Type",
   spacing: "Spacing",
   styles: "Styles",
@@ -44,6 +44,17 @@ export const EDITOR_WORDS = {
   page: "Page",
 } as const;
 
+/**
+ * What each Design tab's search box says while it is empty: the search is
+ * one across the tabs, and each says what the tab it sits on lists.
+ */
+export const DESIGN_SEARCH_WORDS = {
+  colours: "Search colors",
+  type: "Search text",
+  spacing: "Search spacing",
+  styles: "Search styles",
+} as const;
+
 /** One place the editor names, by its key in {@link EDITOR_WORDS}. */
 export type EditorWord = keyof typeof EDITOR_WORDS;
 
@@ -57,6 +68,32 @@ export const CONVERSION_WORDS = {
   saveAsSection: "Save as section…",
   turnIntoComponent: "Turn into component…",
   detachFromComponent: "Detach from component",
+} as const;
+
+/**
+ * The colour picker's words, the same in every picker a block's settings
+ * draw: its search, its rows in the order they are listed, and what it says
+ * while it has nothing to show. "Use" and the trigger's "Color for" are
+ * followed by the colour or the setting they name.
+ */
+export const COLOUR_PICKER_WORDS = {
+  trigger: "Color for",
+  search: "Search colors",
+  list: "Site colors",
+  noMatch: "No colors match this search.",
+  reading: "Reading this site’s colors…",
+  noColours: "This site has no colors yet.",
+  recent: "Recent",
+  recentEmpty: "Colors you apply show here.",
+  notSet: "Not set",
+  none: "None (transparent)",
+  use: "Use",
+  saveAs: "Save as color",
+  saving: "Saving…",
+  saveRefused: "This color could not be saved. Try again.",
+  custom: "Custom color…",
+  unrepresented:
+    "This value cannot be shown on the picker. Choosing here replaces it.",
 } as const;
 
 /**
@@ -89,7 +126,7 @@ export const FONT_ROLE_WORDS = {
 export const VARIABLE_LOSS_WORDS: Readonly<
   Record<TokenKind | "lineHeight", string>
 > = {
-  color: "colour",
+  color: "color",
   dimension: "size",
   fontFamily: "font",
   fontWeight: "font weight",
@@ -127,4 +164,27 @@ export const DESIGN_ACTION_WORDS = {
   /** Why a shadow or a text style is not in the Figma files. */
   figmaStyles:
     "Figma keeps these as effect styles and text styles; the variables they use are in the file",
+} as const;
+
+/**
+ * The Style tab's words for what a block's kind keeps out of view: the button
+ * that brings a background image's rows back on a block holding no other
+ * blocks, and the heading of a menu's rarer choices.
+ */
+export const STYLE_FOLD_WORDS = {
+  addImage: "+ Image",
+  addImageHint: "Add a background image",
+  more: "More",
+} as const;
+
+/**
+ * Design's previews of text: the Body row's sample, and what a Default text
+ * row that writes nothing says beside the size the canvas measures for it
+ * ("16 / 1.5 · site's own"), with its tooltip.
+ */
+export const TEXT_PREVIEW_WORDS = {
+  bodySample: "Body text reads like this.",
+  siteOwn: "site's own",
+  measuredTip:
+    "Not set here. Measured on the page; your site's own CSS sets it.",
 } as const;

@@ -289,6 +289,67 @@ describe("a child's rows, by its parent's arrangement", () => {
     expect(through("block")).not.toContain("flexGrow");
   });
 
+  it("names the block whose box lays the child out, past one that draws none", () => {
+    register();
+    const stored = (values: Record<string, unknown>) =>
+      ({ base: { [BASE_BREAKPOINT]: values } }) as unknown as NodeStyles;
+    const document = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "row",
+          type: "acme/box",
+          version: 1,
+          props: {},
+          styles: stored({ display: "flex" }),
+          slots: {
+            main: [
+              {
+                id: "wrapper",
+                type: "acme/box",
+                version: 1,
+                props: {},
+                styles: stored({ display: "contents" }),
+                slots: {
+                  main: [
+                    { id: "leaf", type: "acme/box", version: 1, props: {} },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as BlockDocument;
+    // As the document stores it.
+    expect(inspectStyle(document, "leaf")?.parentLayout?.nodeId).toBe("row");
+    // Through the cascade, which a class can give `display: contents` too.
+    const cascade = {
+      trace: [
+        own("row", "display", "flex"),
+        own("wrapper", "display", "contents"),
+      ],
+      subject: {
+        nodeId: "leaf",
+        blockType: "acme/box",
+        tag: "div",
+        ancestors: [
+          { nodeId: "row", blockType: "acme/box" },
+          { nodeId: "wrapper", blockType: "acme/box" },
+        ],
+      },
+    };
+    expect(
+      inspectStyle(document, "leaf", { cascade })?.parentLayout?.nodeId
+    ).toBe("row");
+    // A top-level block is laid out by the page itself.
+    expect(inspectStyle(document, "row")?.parentLayout).toMatchObject({
+      arrangement: "flow",
+      nodeId: undefined,
+    });
+  });
+
   it("reads the parent's stored display where there is no cascade", () => {
     register();
     // The child's own keywords are stored too, so only the parent decides.

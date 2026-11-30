@@ -178,6 +178,7 @@ const SOURCE_MODULES: ReadonlyArray<{
       "contextBeforeOutline",
       "headingAnchors",
       "outlineAnchors",
+      "outlineAreaOf",
       "outlineForPart",
       "passageAnchors",
       "withOutline",

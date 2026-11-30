@@ -109,17 +109,31 @@ const button = (id: string) => ({
 
 describe("the page reads the editor counts, near the allowance", () => {
   it("leaves a link refused unsettled, so the next block that draws it asks again and is named", async () => {
-    // Room for less than one link's reads.
+    // No room for a link's read.
     const counted = await countPageReads(
       drawnWith,
       page([button("first"), button("second")]),
       [],
-      2
+      0
     );
     expect(counted.unread.map(block => block.nodeId)).toEqual([
       "first",
       "second",
     ]);
+  });
+
+  it("counts each link as the content route reads it from the address store: one read apiece", async () => {
+    // Room for one link's read: the first block's, so only the second goes
+    // without its address. Counted the pages route's way, a link would need
+    // its row and two ownership checks, and neither would be read.
+    const counted = await countPageReads(
+      drawnWith,
+      page([button("first"), button("second")]),
+      [],
+      1
+    );
+    expect(counted.byKind).toEqual({ link: 1 });
+    expect(counted.unread.map(block => block.nodeId)).toEqual(["second"]);
   });
 
   it("reads a list's relations for real, so what its items draw through them is counted", async () => {

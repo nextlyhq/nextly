@@ -11,12 +11,12 @@
  * @experimental Settles when collection templates ship.
  * @module templates/template-actions-contract
  */
-import type { TemplateAction } from "@nextlyhq/builder/ops";
+import type { TemplateAction, TemplateStart } from "@nextlyhq/builder/ops";
 import type { PaginationMeta } from "@nextlyhq/plugin-sdk";
 
 import type { ActionBy } from "../component-actions-contract";
 
-export type { TemplateAction };
+export type { TemplateAction, TemplateStart };
 
 /** Where the template actions are served, under the plugin's route prefix. */
 export const TEMPLATE_ACTIONS_ROUTE_PATH = "/templates/actions";
@@ -76,6 +76,11 @@ export interface TemplateCollectionChoice {
   readonly slug: string;
   /** Its plural name where it has one, else its name, else its slug. */
   readonly label: string;
+  /**
+   * What one of its entries is called, else its slug: the words that name
+   * one entry, "Design how each event looks".
+   */
+  readonly singular: string;
 }
 
 /**
@@ -118,6 +123,12 @@ export interface TemplateActionResult {
   readonly template?: TemplateSummary;
   /** Why the site would refuse the action, in its own words; empty when it would not. */
   readonly refusals: readonly string[];
+  /**
+   * For a `create-template`: what the template starts, or would start, from:
+   * as asked, else Article where the collection has a title field, else
+   * Blank. A dry run answers it, so a client offers the same default.
+   */
+  readonly start?: TemplateStart;
   /**
    * For an applied `set-template-address`: how many of the collection's
    * entries wait for an address another document holds, unserved until it

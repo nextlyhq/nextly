@@ -100,7 +100,7 @@ async function openPagesPanel(page: Page): Promise<void> {
 test.describe("the Pages panel's sets and templates", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("makes a header & footer set the site default from its row's menu", async ({
+  test("makes a header & footer the site default from its row's menu", async ({
     page,
   }) => {
     const run = stamp();
@@ -145,16 +145,20 @@ test.describe("the Pages panel's sets and templates", () => {
     try {
       await openBuilder(page, await makePage(page, `Panel page ${run}`));
       await openPagesPanel(page);
-      const sets = page.getByRole("list", { name: "Header & footer sets" });
+      const sets = page.getByRole("list", { name: "Headers & footers" });
+      const named = `Header & footer: ${title}`;
       await expect(
-        sets.getByRole("link", { name: new RegExp(`^${title}`) })
+        sets.getByRole("link", { name: new RegExp(`^${named}`) })
       ).toBeVisible();
-      await page.getByRole("button", { name: `More for ${title}` }).click();
+      await page.getByRole("button", { name: `More for ${named}` }).click();
       await page.getByRole("menuitem", { name: "Make site default" }).click();
-      // Its row now names it the site default.
+      // Its row now names it the site default, never by its own name.
       await expect(
-        sets.getByRole("link", { name: new RegExp(`^${title}`) })
-      ).toContainText("Site default");
+        sets.getByRole("link", { name: new RegExp(`^${named}`) })
+      ).toHaveCount(0);
+      await expect(
+        sets.getByRole("link", { name: /^Site default/ })
+      ).toHaveAttribute("href", new RegExp(encodeURIComponent(set.id)));
     } finally {
       if (before.defaultLayout !== null && before.defaultLayout !== set.id) {
         const back = await writePlugin(

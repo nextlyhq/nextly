@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type RegionArea,
 } from "@nextlyhq/blocks-engine";
+import { headerAndFooterLabel } from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import {
   useDocumentIdentity,
@@ -272,7 +273,7 @@ function PageLayoutSection<T extends FieldValues>({
           Header and footer
         </h3>
         <p className="text-xs text-muted-foreground">
-          Which header & footer set this page is drawn inside.
+          Which header & footer this page is drawn inside.
         </p>
       </div>
       <PageLayoutPicker control={control} />
@@ -770,7 +771,10 @@ function regionsOf(
     (region): LayersRegionRow => ({
       area: region.area,
       name: regionWords(effective, region, meta).name,
-      origin: `${effective.title} header & footer`,
+      origin: headerAndFooterLabel(
+        effective.title,
+        effective.id === meta.defaultLayout
+      ),
       onActivate: () => {
         // Shown and focused on the canvas, where it is selected.
         const drawn = canvasRoot?.querySelector<HTMLElement>(
@@ -813,23 +817,31 @@ function regionWords(
   meta: LayoutChoicesResponse["meta"]
 ): Pick<CanvasRegion, "label" | "badge" | "name"> {
   return regionNaming(
-    effective.title,
+    { title: effective.title, isDefault: effective.id === meta.defaultLayout },
     region.area,
     starterOf(region, meta) === region.area
   );
 }
 
+/** The header & footer a region comes from: its title, and whether it is the site default. */
+export interface RegionSource {
+  readonly title: string;
+  readonly isDefault: boolean;
+}
+
 /**
- * What a region of set `setTitle` is called on the canvas and in Layers:
- * where it comes from, or, while it shows the site's starter as seeded, that
+ * What a region of the header & footer `source` is called on the canvas and
+ * in Layers: where it comes from ("from the site default", "from Header &
+ * footer: Landing"), or, while it shows the site's starter as seeded, that
  * it is the starter, so an author knows it is theirs to edit or replace.
  */
 export function regionNaming(
-  setTitle: string,
+  source: RegionSource,
   area: RegionArea,
   starter: boolean
 ): Pick<CanvasRegion, "label" | "badge" | "name"> {
-  const from = `from the ${setTitle} header & footer`;
+  const shown = headerAndFooterLabel(source.title, source.isDefault);
+  const from = source.isDefault ? "from the site default" : `from ${shown}`;
   if (starter) {
     return {
       label: `${STARTER_NAMES[area]}, ${from}`,
@@ -840,7 +852,7 @@ export function regionNaming(
   const name = siteRegionName(area);
   return {
     label: `${name}, ${from}`,
-    badge: `${name} · ${setTitle}`,
+    badge: `${name} · ${shown}`,
     name,
   };
 }
@@ -866,8 +878,8 @@ function editOf(
   return {
     edit: {
       href: `/admin/collections/${encodeURIComponent(meta.layoutsCollection)}/${encodeURIComponent(effective.id)}`,
-      text: "Edit header & footer set ↗",
-      name: `Edit header & footer set ${effective.title} (opens in a new tab)`,
+      text: "Edit header & footer ↗",
+      name: `Edit ${headerAndFooterLabel(effective.title, effective.id === meta.defaultLayout)} (opens in a new tab)`,
     },
   };
 }
@@ -880,7 +892,7 @@ function noteOf(
 ): Pick<RegionCardFacts, "note"> {
   if (effective.draftChangesNotLive) {
     return {
-      note: `Draft changes not live: header & footer set ${effective.title}`,
+      note: `Draft changes not live: ${headerAndFooterLabel(effective.title, effective.id === meta.defaultLayout)}`,
     };
   }
   return meta.regionComponents[region.componentId]?.draftChangesNotLive === true

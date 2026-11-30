@@ -214,6 +214,19 @@ export interface PlainControls {
    * block's Layout is Arrange's at all.
    */
   readonly arranges?: boolean | undefined;
+  /**
+   * What the author added from "Add CSS property" on this block while it is
+   * selected. A row the block's family keeps out of view stays where the
+   * author added it once they give it a value, so it doesn't jump into its
+   * section mid-edit; next time the block is selected, it is in its section.
+   */
+  readonly added?: ReadonlySet<string> | undefined;
+  /**
+   * The rows the block's family keeps out of view that were drawn in their
+   * section while the block has been selected. Cleared, one stays where it
+   * is, so the field the author is in doesn't vanish under them.
+   */
+  readonly kept?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -257,8 +270,10 @@ export function arrangeCssProperties(
     const drawnHere = drawnByPlainControls(section, plain);
     for (const property of section.properties) {
       const { home, fields } = splitFields(property);
-      if (home.tierShows || drawnHere.has(home.property)) kept.push(home);
-      else extras.push(cssRow(home.property, home, [], section));
+      const stays = staysHome(home, drawnHere, plain);
+      if (stays === undefined) {
+        extras.push(cssRow(home.property, home, [], section));
+      } else kept.push(stays);
       for (const { field, row } of fields) {
         extras.push(cssRow(`${row.property}.${field}`, row, [field], section));
       }
@@ -266,6 +281,30 @@ export function arrangeCssProperties(
     if (kept.length > 0) drawn.push({ ...section, properties: kept });
   }
   return { sections: drawn, extras };
+}
+
+/**
+ * A property as its section draws it, or `undefined` where "CSS properties"
+ * holds it: one its tier shows (unless the author just added it there, where
+ * it stays while they set it), one a plain control draws, and one the block's
+ * family keeps out of view that was drawn here while the block is selected,
+ * which stays drawn once cleared.
+ */
+function staysHome(
+  home: InspectedStyleProperty,
+  drawnHere: ReadonlySet<string>,
+  plain: PlainControls
+): InspectedStyleProperty | undefined {
+  const folds = home.folded === "add";
+  const addedHere = folds && plain.added?.has(home.property) === true;
+  if ((home.tierShows && !addedHere) || drawnHere.has(home.property)) {
+    return home;
+  }
+  if (!folds || addedHere || plain.kept?.has(home.property) !== true) {
+    return undefined;
+  }
+  // Drawn as a row its tier shows, wherever it has an effect.
+  return { ...home, tierShows: true, common: home.set || home.applies };
 }
 
 /** The rows "CSS properties" draws: those holding a value, and those added. */
