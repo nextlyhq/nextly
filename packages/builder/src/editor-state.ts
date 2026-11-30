@@ -90,16 +90,16 @@ import {
 } from "./lock-refusal";
 import { hostLocksOf, lockSourcesOf, useLockDefinitions } from "./lock-sources";
 import { refusalAnnouncement } from "./move-refusal";
-import {
-  insteadThrough,
-  type ApplyGroup,
-  type RefusedEdit,
-} from "./refused-edit";
 import { applyOps, type BuilderOp } from "./op-vocabulary";
 import {
   compositionRefusal,
   type CompositionRefusal,
 } from "./panels/add/inserter";
+import {
+  insteadThrough,
+  type ApplyGroup,
+  type RefusedEdit,
+} from "./refused-edit";
 
 // The history's bound, exported here since this is where it was always read.
 export { MAX_HISTORY } from "./editor-history";
@@ -733,6 +733,26 @@ function composedLockAdded(
     childType: added.lock.childType,
     instanceId: added.instanceId,
   };
+}
+
+/**
+ * The verbs that make a fresh edit through the store's `run`, and the newest
+ * `run` kept in `latest` for a refused edit's offer, which is pressed long
+ * after the render that made it: taken once that render is committed.
+ */
+function useFreshEdits(
+  run: ApplyGroup,
+  latest: { current: ApplyGroup | null }
+): Pick<EditorState, "apply" | "applyAll"> {
+  useLayoutEffect(() => {
+    latest.current = run;
+  }, [run, latest]);
+  const apply = useCallback((op: BuilderOp) => run([op], "new"), [run]);
+  const applyAll = useCallback(
+    (ops: readonly BuilderOp[]) => run(ops, "new"),
+    [run]
+  );
+  return { apply, applyAll };
 }
 
 /** What the store reads at apply time: the host's sources and its saved copy. */
@@ -1378,18 +1398,7 @@ function useDocumentState({
     [limits, composerNow, push, setDocument, setSelection]
   );
 
-  // For a refused edit's offer, pressed long after the render that made it:
-  // the newest `run`, taken once its render is committed.
-  useLayoutEffect(() => {
-    runRef.current = run;
-  }, [run]);
-
-  const apply = useCallback((op: BuilderOp) => run([op], "new"), [run]);
-
-  const applyAll = useCallback(
-    (ops: readonly BuilderOp[]) => run(ops, "new"),
-    [run]
-  );
+  const { apply, applyAll } = useFreshEdits(run, runRef);
 
   /**
    * Take the newest entry off one stack and replay it, recording what takes
