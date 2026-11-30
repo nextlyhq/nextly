@@ -17,6 +17,7 @@ import type { ReactElement } from "react";
 import type { BlockRenderArgs, PageContext } from "../context";
 
 import { CONTENT } from "./categories";
+import { authorLooking, leftOutEmpty } from "./empty-words";
 import { number, oneOf, text } from "./props";
 
 export const LIST_KINDS = ["unordered", "ordered", "checks", "none"] as const;
@@ -72,7 +73,8 @@ export function renderList({
   props,
   className,
   markProp,
-}: BlockRenderArgs<ListProps>): ReactElement {
+  ctx,
+}: BlockRenderArgs<ListProps>): ReactElement | null {
   // A stored array can hold anything, and a non-string item would reach React
   // as a child it cannot render. Coerced rather than dropped, so an item typed
   // as a number still appears where its author put it.
@@ -82,7 +84,15 @@ export function renderList({
   const items = Array.isArray(stored)
     ? stored.slice(0, MAX_ITEMS).map(item => text(item))
     : [];
-  const children = items.map((item, index) => (
+  // An item with no words is no bullet on the page, and a list of none is no
+  // list (`./empty-words`). The canvas draws every item, a new List's one
+  // empty item among them, so each can be typed in. Each keeps its index in
+  // the stored array, which is its address.
+  const drawn = items.flatMap((item, index) =>
+    leftOutEmpty(item, ctx) ? [] : [{ item, index }]
+  );
+  if (drawn.length === 0 && !authorLooking(ctx)) return null;
+  const children = drawn.map(({ item, index }) => (
     // The index is the key because the items have no identity of their own:
     // they are strings in an array, and two identical strings are the same
     // value. Reordering re-renders the text, which is all there is to preserve.
@@ -203,6 +213,9 @@ export const list: BlockDefinition<ListProps, PageContext> = defineBlock({
       type: "array",
       of: "text",
       inline: true,
+      // A new List starts with one empty item showing this on the canvas,
+      // never with the example's words.
+      placeholder: "List item",
     },
     // Only a numbered list counts, so the number it starts at is offered only
     // while the list is one; a stored start on a bulleted list is kept.
@@ -224,6 +237,8 @@ export const list: BlockDefinition<ListProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },

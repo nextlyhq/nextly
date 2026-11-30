@@ -26,6 +26,7 @@ import {
   expectOk,
   removeMigrationsOf,
 } from "./support/runtime-collection";
+import { letVisitorsRead } from "./support/visitor-read";
 
 // Makes a collection at runtime, as the Schema Builder specs do.
 test.describe.configure({ lock: [LOCK.schema, LOCK.usersRoles] });
@@ -64,43 +65,6 @@ async function draftTemplate(
   return String(((await created.json()) as { item: { id: string } }).item.id);
 }
 
-/**
- * Give the public role read of `collection`, as a runtime collection starts
- * closed to visitors and its entries are served to them. Answers how to take
- * it back.
- */
-async function letVisitorsRead(
-  api: APIRequestContext,
-  collection: string
-): Promise<() => Promise<void>> {
-  const roles = await api.get("/admin/api/roles?limit=100");
-  await expectOk(roles, "listing the roles");
-  const { items } = (await roles.json()) as {
-    items: { id: string; builtIn?: string }[];
-  };
-  const publicRole = items.find(role => role.builtIn === "public");
-  if (!publicRole) throw new Error("[e2e] No Public role.");
-  const held = await api.get(`/admin/api/roles/${publicRole.id}/permissions`);
-  await expectOk(held, "reading the Public role");
-  const before = (
-    (await held.json()) as { permissions: { id: string }[] }
-  ).permissions.map(permission => permission.id);
-  const list = await api.get("/admin/api/permissions?page=1&limit=1000");
-  await expectOk(list, "listing the permissions");
-  const read = (
-    (await list.json()) as { items: { id: string; slug: string }[] }
-  ).items.find(permission => permission.slug === `read-${collection}`);
-  if (!read) throw new Error(`[e2e] No read permission for ${collection}.`);
-  const store = async (permissionIds: string[]): Promise<void> => {
-    const stored = await api.patch(`/admin/api/roles/${publicRole.id}`, {
-      data: { permissionIds },
-    });
-    await expectOk(stored, "changing the Public role");
-  };
-  await store([...before, read.id]);
-  return () => store(before);
-}
-
 /** The template form's address input. */
 const addressInput = (page: Page) =>
   page.getByRole("textbox", { name: "Address", exact: true });
@@ -124,8 +88,9 @@ test("serves a Schema Builder collection's entries at the address set in the adm
     const template = await draftTemplate(api, slug);
     takeBackRead = await letVisitorsRead(api, slug);
 
-    // The Templates item sits in the page builder's own panel, opened from
-    // its rail item; its name carries its count once that is read.
+    // The Collection templates item sits in the page builder's own panel,
+    // opened from its rail item; its name carries its count once that is
+    // read.
     await gotoAdmin(page, "/collections/templates");
     await page
       .locator("aside[data-shell-answers] nav")
@@ -134,7 +99,7 @@ test("serves a Schema Builder collection's entries at the address set in the adm
     await expect(
       page
         .getByTestId("sub-sidebar")
-        .getByRole("link", { name: /^Templates(, \d+.*)?$/ })
+        .getByRole("link", { name: /^Collection templates(, \d+.*)?$/ })
     ).toBeVisible();
 
     // The address, set and published in the template's own form.

@@ -202,6 +202,14 @@ function StarterRow({
  * a focusable button (`aria-disabled`, not `disabled`) so a keyboard user can
  * reach it and hear why; its name is its title alone, and the note and
  * reason describe it.
+ *
+ * The picture is drawn BESIDE the button, never in it, hidden from assistive
+ * technology and inert: it draws the page's own blocks, and a page with a
+ * form draws a submit button and links, which inside the tile's button would
+ * nest a button in a button (invalid HTML, which React reports as a hydration
+ * fault). The button holds the title alone, so its name is all it shows, and
+ * it covers the whole tile (`::after` in the sheet), so the tile is pressed
+ * anywhere as before.
  */
 function StarterTile({
   id,
@@ -216,38 +224,34 @@ function StarterTile({
   readonly onStarter: ((id: string) => void) | undefined;
 }): React.JSX.Element {
   const reason = starter.unavailable;
+  const picture = (
+    <span className="nx-page-start__tile-thumb" aria-hidden="true" inert>
+      {starter.picture}
+    </span>
+  );
   if (reason === undefined) {
     return (
-      <button
-        type="button"
-        className="nx-page-start__tile"
-        // Named by its title alone: a picture of a page draws words of its
-        // own (a form's labels, a heading), which would otherwise run into
-        // the name before the title.
-        aria-labelledby={`${id}-title`}
-        onClick={() => onStarter?.(starter.id)}
-      >
-        {starter.picture}
-        <span id={`${id}-title`}>{starter.title}</span>
-      </button>
+      <div className="nx-page-start__tile">
+        {picture}
+        <button
+          type="button"
+          className="nx-page-start__tile-button"
+          onClick={() => onStarter?.(starter.id)}
+        >
+          {starter.title}
+        </button>
+      </div>
     );
   }
   return (
-    <button
-      type="button"
-      className="nx-page-start__tile"
-      aria-disabled="true"
-      aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-note ${id}-reason`}
-      // Reported to nobody: the site can't hold this starter, so there is
-      // nothing for the host to start.
-      onClick={event => event.preventDefault()}
-    >
+    <div className="nx-page-start__tile" data-unavailable="">
       {/* The picture's box holds the dimmed picture and, over it, the words
         that say why: the tile stays a picture and a title, as tall as the
-        others, and the words keep their contrast on their own panel. */}
+        others, and the words keep their contrast on their own panel. They
+        are outside the button, so its name stays the title it shows, and
+        describe it. */}
       <span className="nx-page-start__tile-picture">
-        <span className="nx-page-start__tile-thumb">{starter.picture}</span>
+        {picture}
         <span className="nx-page-start__tile-why">
           <span id={`${id}-note`} className="nx-page-start__tile-note">
             {notAvailable}
@@ -257,8 +261,18 @@ function StarterTile({
           </span>
         </span>
       </span>
-      <span id={`${id}-title`}>{starter.title}</span>
-    </button>
+      <button
+        type="button"
+        className="nx-page-start__tile-button"
+        aria-disabled="true"
+        aria-describedby={`${id}-note ${id}-reason`}
+        // Reported to nobody: the site can't hold this starter, so there is
+        // nothing for the host to start.
+        onClick={event => event.preventDefault()}
+      >
+        {starter.title}
+      </button>
+    </div>
   );
 }
 

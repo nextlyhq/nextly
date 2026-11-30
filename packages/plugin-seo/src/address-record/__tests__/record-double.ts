@@ -86,13 +86,15 @@ export const recordDouble = {
 
   async addressesOf(
     ctx: PluginContext,
-    collection: string,
-    ids: readonly string[]
+    holders: readonly AddressHolder[]
   ): Promise<RecordRow[]> {
     return of(ctx).rows.flatMap(row =>
       (row.kind ?? "address") === "address" &&
-      row.holderCollection === collection &&
-      ids.includes(row.holderId)
+      holders.some(
+        holder =>
+          holder.collection === row.holderCollection &&
+          holder.id === row.holderId
+      )
         ? [
             {
               id: `${row.locale}|${row.path}`,

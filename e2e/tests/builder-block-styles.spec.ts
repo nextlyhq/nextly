@@ -41,6 +41,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -141,6 +142,8 @@ async function openStyles(page: Page): Promise<void> {
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(blockStyles(page)).toBeVisible();
+  // Button's styles, which a first visit leaves folded unless they come first.
+  await openDesignGroup(blockStyles(page), "Button");
 }
 
 const blockStyles = (page: Page) =>
@@ -385,7 +388,8 @@ test.describe("block styles in the Styles tab", () => {
     ).toHaveAttribute("aria-checked", "true");
 
     await openStyles(page);
-    // A built-in style is never renamed or removed.
+    // A built-in style is never renamed or removed: both stay in its menu,
+    // grayed, saying why.
     await buttonStyles(page)
       .getByRole("button", { name: "More actions for Text" })
       .click();
@@ -393,9 +397,17 @@ test.describe("block styles in the Styles tab", () => {
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Edit",
       "Set as default ★",
+      "Rename. Built-in styles keep their name",
       "Duplicate",
       "Hide",
+      "Remove. Built-in styles can be hidden, not removed",
     ]);
+    for (const name of [/^Rename/, /^Remove/]) {
+      await expect(menu.getByRole("menuitem", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      );
+    }
     const hidden = styleWrite(page);
     await menu.getByRole("menuitem", { name: "Hide" }).click();
     await hidden;

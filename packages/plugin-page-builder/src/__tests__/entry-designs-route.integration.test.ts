@@ -138,10 +138,15 @@ describe.each(getConfiguredTestDialects())(
           kind: "create-template",
           collection,
           title: collection === "posts" ? "Blog post" : "Article page",
-          publish: true,
         });
         templateOf[collection] =
           (made.body.item as TemplateActionResult).template?.id ?? "";
+        // A create makes a draft: published on its own.
+        const published = await act(cookie, {
+          kind: "publish-template",
+          id: templateOf[collection],
+        });
+        expect(published.status).toBe(200);
       }
       const hello = await entry(t, "posts", "Hello world");
       const notes = await entry(t, "posts", "Field notes");
@@ -286,9 +291,14 @@ describe.each(getConfiguredTestDialects())(
       const made = await act(cookie, {
         kind: "create-template",
         collection: "guides",
-        publish: true,
       });
       expect(made.status).toBe(200);
+      // A create makes a draft: published on its own.
+      const published = await act(cookie, {
+        kind: "publish-template",
+        id: (made.body.item as TemplateActionResult).template?.id ?? "",
+      });
+      expect(published.status).toBe(200);
       const ids: Record<string, string> = {};
       for (const team of ["open", "closed"]) {
         const created = await t.nextly.create({
@@ -375,6 +385,61 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await read(cookie, "?collection=posts")).meta.templateReadable
       ).toBe(true);
+    });
+
+    it("gives the collection's address only to a caller who may read templates", async () => {
+      // Posts declares its address in code; Articles has none anywhere.
+      current = await createTestNextly({
+        dialect,
+        plugins: [
+          pageBuilder({ templates: { addresses: { posts: "/blog" } } }),
+        ],
+        collections: [
+          addressed("posts", "Post", "Posts"),
+          addressed("articles", "Article", "Articles"),
+          guides,
+        ],
+        seedPublic: true,
+      });
+      const t = current;
+      await person(t, "owner");
+      const { cookie } = await holding(t, DESIGNER);
+      await site(t, cookie);
+
+      expect((await read(cookie, "?collection=posts")).meta.address).toBe(
+        "/blog"
+      );
+      // A published template with no address serves no entry.
+      expect(
+        (await read(cookie, "?collection=articles")).meta.address
+      ).toBeNull();
+
+      // The Pages panel's one read carries the same addresses.
+      const panel = await call("GET", cookie, ["templates", "panel"], {});
+      expect(panel.status).toBe(200);
+      const listed = (
+        panel.body as unknown as {
+          items: { collection: string; address: string | null }[];
+        }
+      ).items.map(item => [item.collection, item.address]);
+      expect(listed.sort()).toEqual([
+        ["articles", null],
+        ["posts", "/blog"],
+      ]);
+
+      const reader = await holding(t, ["read-posts"]);
+      const withheld = await read(reader.cookie, "?collection=posts");
+      expect(withheld.meta.templateReadable).toBe(false);
+      expect(withheld.meta.address).toBeNull();
+      // The panel's read is refused outright: no template, no address.
+      const refused = await call(
+        "GET",
+        reader.cookie,
+        ["templates", "panel"],
+        {}
+      );
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(refused.body)).not.toContain("/blog");
     });
 
     it("refuses deleting an own design whose entry the caller may not read, dry run included", async () => {

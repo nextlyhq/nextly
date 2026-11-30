@@ -115,10 +115,10 @@ test("tags the starter on the canvas, in the builder only", async ({
   );
 
   await expect(header).toHaveAccessibleName(
-    "Starter header, from the Main header & footer"
+    "Starter header, from the site default"
   );
   await expect(footer).toHaveAccessibleName(
-    "Starter footer, from the Main header & footer"
+    "Starter footer, from the site default"
   );
   // The starter's tag, shown inside it while the pointer is on it.
   await header.hover();
