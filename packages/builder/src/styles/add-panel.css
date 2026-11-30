@@ -887,6 +887,7 @@
 .nx-components-panel__mark {
   display: flex;
   flex: none;
+  align-self: center;
   margin-left: auto;
 }
 

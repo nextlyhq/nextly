@@ -254,8 +254,8 @@ function Family({
   const name =
     family === "linked" ? REUSE_FAMILY_WORDS.linked : REUSE_FAMILY_WORDS.copies;
   return (
-    <section aria-label={name} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <section aria-label={name} className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="nx-builder-tokens flex text-base font-semibold text-foreground">
           <ReuseMark family={family} plural />
         </h2>
@@ -265,7 +265,7 @@ function Family({
             : REUSE_FAMILY_WORDS.copiesGroup}
         </span>
       </div>
-      <div className={LIBRARY_GRID}>
+      <div className={family === "linked" ? LINKED_GRID : COPIES_GRID}>
         {libraries.map(library => (
           <LibraryCard key={library.kind} library={library} />
         ))}
@@ -273,6 +273,20 @@ function Family({
     </section>
   );
 }
+
+/**
+ * The two families side by side on a wide screen, the linked three taking
+ * three parts of four and the copies one; one above the other on a narrow one.
+ */
+const FAMILIES_ROW = "grid grid-cols-1 gap-5 @6xl/content:grid-cols-[3fr_1fr]";
+
+/** The linked libraries' cards: one column on a phone, up to three. */
+const LINKED_GRID =
+  "grid grid-cols-1 gap-3 @xl/content:grid-cols-2 @6xl/content:grid-cols-3";
+
+/** The copies' cards: one column, or two on a mid-width screen. */
+const COPIES_GRID =
+  "grid grid-cols-1 gap-3 @xl/content:grid-cols-2 @6xl/content:grid-cols-1";
 
 /**
  * The libraries the reader may read, under "Linked" and "Copies", or a line
@@ -297,14 +311,14 @@ function Libraries({
   const inFamily = (family: ReuseFamily) =>
     ordered.filter(library => LIBRARY_WORDS[library.kind].family === family);
   return (
-    <>
+    <div className={FAMILIES_ROW}>
       {(["linked", "copy"] as const).map(family => {
         const shown = inFamily(family);
         return shown.length === 0 ? null : (
           <Family key={family} family={family} libraries={shown} />
         );
       })}
-    </>
+    </div>
   );
 }
 
