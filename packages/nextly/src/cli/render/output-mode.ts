@@ -15,7 +15,7 @@
 export type OutputMode = "json" | "text";
 
 /** The environment variable that asks every command for JSON, as `--json` does for one. */
-export const OUTPUT_ENV = "NEXTLY_OUTPUT";
+const OUTPUT_ENV = "NEXTLY_OUTPUT";
 
 /**
  * The mode a run writes in: `json` with `--json` or with `NEXTLY_OUTPUT` set to exactly `json`,
