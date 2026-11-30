@@ -30,3 +30,5 @@
 ---
 
 A heading can break onto a new line where the author presses Shift+Enter, on the canvas or in the panel's Text box; Enter still finishes the edit. The break is stored as a newline in the heading's text and drawn as a line break on the canvas and the published page, on every screen size, while the heading's anchor, the table of contents and page checks read it as a space. Breaks are kept when a Heading is turned into Text and back, when Text or Rich text becomes a Heading, and when a heading is pasted. Headings saved before this change look exactly the same. A text field declares that it takes line breaks with the new `LINE_BREAKS_OPTION` (read by `takesLineBreaks`) beside the one-paragraph option.
+
+A heading with a break, opened in an older version, draws the break as a space; editing its text there drops the break.

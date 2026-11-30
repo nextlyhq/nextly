@@ -18,14 +18,19 @@ import { test } from "./support/test";
 const ENTRIES = "/admin/api/collections/pages/entries";
 const HEADING = "00000000-0000-4000-8000-00000000c349";
 
-/** A draft page holding one Heading, "YOUR WORKING", and its id. */
-async function createPage(page: Page): Promise<string> {
+/** A page holding one Heading with `text`: its id and slug. */
+async function savePage(
+  page: Page,
+  text: string,
+  status: "draft" | "published"
+): Promise<{ id: string; slug: string }> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const slug = `heading-line-break-${stamp}`;
   const created = await page.request.post(ENTRIES, {
     data: {
       title: `Heading line break ${stamp}`,
-      slug: `heading-line-break-${stamp}`,
-      status: "draft",
+      slug,
+      status,
       noHeaderFooter: true,
       content: {
         formatVersion: 1,
@@ -35,14 +40,20 @@ async function createPage(page: Page): Promise<string> {
             id: HEADING,
             type: "core/heading",
             version: 1,
-            props: { text: "YOUR WORKING", level: "h2" },
+            props: { text, level: "h2" },
           },
         ],
       },
     },
   });
   expect(created.ok(), await created.text()).toBe(true);
-  return ((await created.json()) as { item: { id: string } }).item.id;
+  const id = ((await created.json()) as { item: { id: string } }).item.id;
+  return { id, slug };
+}
+
+/** A draft page holding one Heading, "YOUR WORKING", and its id. */
+async function createPage(page: Page): Promise<string> {
+  return (await savePage(page, "YOUR WORKING", "draft")).id;
 }
 
 async function openBuilder(page: Page, id: string): Promise<void> {
@@ -125,5 +136,42 @@ test.describe("a heading broken with Shift+Enter", () => {
     await expect
       .poll(() => storedText(page, id), { timeout: 30_000 })
       .toBe(BROKEN);
+  });
+
+  test("on the live page: the break is in the same place at every width", async ({
+    page,
+  }) => {
+    const { slug } = await savePage(page, BROKEN, "published");
+    // Desktop, tablet and phone widths: the break is the author's, not the
+    // screen's, so "PARTNER." starts its own line at each.
+    for (const width of [1440, 768, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${slug}`);
+      const heading = page.getByRole("heading", { level: 2 });
+      await expect(heading).toHaveText(/YOUR WORKING\s*PARTNER\./);
+      const lines = await heading.evaluate(node => {
+        // Each text node's first line box: the words before the break and
+        // the words after it.
+        const tops = [...node.querySelectorAll("*"), node]
+          .flatMap(element => [...element.childNodes])
+          .filter(child => child.nodeType === Node.TEXT_NODE)
+          .map(child => {
+            const range = document.createRange();
+            range.selectNodeContents(child);
+            return {
+              words: child.textContent ?? "",
+              top: range.getClientRects()[0]?.top ?? 0,
+            };
+          });
+        return { html: node.innerHTML, tops };
+      });
+      expect(lines.html, `at ${width}px`).toContain("YOUR WORKING<br>PARTNER.");
+      const [before, after] = lines.tops;
+      expect(before?.words).toBe("YOUR WORKING");
+      expect(after?.words).toBe("PARTNER.");
+      expect(after?.top ?? 0, `at ${width}px`).toBeGreaterThan(
+        before?.top ?? 0
+      );
+    }
   });
 });
