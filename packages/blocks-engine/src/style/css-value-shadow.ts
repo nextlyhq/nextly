@@ -211,3 +211,74 @@ function countIssue(layer: readonly ShadowPart[]): string | undefined {
   }
   return negativeBlur(sizes) ? NEGATIVE_BLUR : undefined;
 }
+
+/**
+ * A shadow layer's colour at an opacity: the colour as written (a `var()`
+ * reference to a colour variable, or a colour written as itself) and the
+ * opacity it is drawn at, in percent.
+ *
+ * @experimental
+ */
+export interface ShadowColourOpacity {
+  readonly colour: string;
+  /** From 0 to 100: how much of the colour is drawn. */
+  readonly opacity: number;
+}
+
+/**
+ * The one form a colour at an opacity is written as: `color-mix()` with
+ * transparent, in sRGB. Mixed at the colour's own value in each mode, so a
+ * variable's dark value is followed in dark mode with no rule of its own.
+ */
+const COLOUR_AT_OPACITY =
+  /^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)$/i;
+
+/** A reference to one custom property, with no fallback. */
+const PLAIN_VARIABLE = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/;
+
+/**
+ * A layer colour written at an opacity, read back, or `undefined` where the
+ * text is not exactly that form: a colour or a plain `var()`, mixed with
+ * transparent in sRGB at a percentage from 0 to 100. Anything else, a mix in
+ * another space or with another colour included, stays CSS as written.
+ *
+ * The builder's fields, the shadow export and the check read a colour at an
+ * opacity through this one reading, so none of them disagrees about it.
+ *
+ * @experimental
+ */
+export function shadowColourOpacity(
+  text: string
+): ShadowColourOpacity | undefined {
+  const matched = COLOUR_AT_OPACITY.exec(text.trim());
+  if (matched === null) return undefined;
+  const colour = (matched[1] ?? "").trim();
+  const opacity = Number(matched[2]);
+  if (!Number.isFinite(opacity) || opacity < 0 || opacity > 100) {
+    return undefined;
+  }
+  // A variable only as the plain reference the builder writes; a colour of
+  // its own only with no variable inside, which the colour check alone
+  // would take whatever its fallback is.
+  const isColour = /var\(/i.test(colour)
+    ? PLAIN_VARIABLE.test(colour)
+    : checkColorValue(colour) === null;
+  return isColour ? { colour, opacity } : undefined;
+}
+
+/**
+ * A layer colour as CSS at an opacity: the colour itself at 100%, else the
+ * `color-mix()` form {@link shadowColourOpacity} reads back. An opacity is
+ * held to 0–100 and written with no trailing zeros.
+ *
+ * @experimental
+ */
+export function writeShadowColourOpacity(
+  colour: string,
+  opacity: number
+): string {
+  const held = Math.min(100, Math.max(0, opacity));
+  if (held === 100) return colour;
+  const percent = Number(held.toFixed(2));
+  return `color-mix(in srgb, ${colour} ${String(percent)}%, transparent)`;
+}

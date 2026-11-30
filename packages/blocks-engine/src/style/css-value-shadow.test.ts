@@ -5,6 +5,10 @@
 import { describe, expect, it } from "vitest";
 
 import { shadowLayerParts } from "./css-value";
+import {
+  shadowColourOpacity,
+  writeShadowColourOpacity,
+} from "./css-value-shadow";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
 
 /** Each layer's parts as `kind:text`, the shape a reader compares. */
@@ -100,5 +104,61 @@ describe("a shadow variable's value", () => {
     expect(tokenKindExample("shadow")).toBe(
       "a shadow, such as 0 2px 4px rgba(0, 0, 0, 0.2)"
     );
+  });
+});
+
+describe("a layer colour at an opacity", () => {
+  it("writes a colour variable at 10% as a mix with transparent, and reads it back", () => {
+    const css = writeShadowColourOpacity("var(--site-ink)", 10);
+    expect(css).toBe("color-mix(in srgb, var(--site-ink) 10%, transparent)");
+    expect(shadowColourOpacity(css)).toEqual({
+      colour: "var(--site-ink)",
+      opacity: 10,
+    });
+  });
+
+  it("writes a colour of its own the same way, and reads it back", () => {
+    const css = writeShadowColourOpacity("#0f172a", 35.5);
+    expect(css).toBe("color-mix(in srgb, #0f172a 35.5%, transparent)");
+    expect(shadowColourOpacity(css)).toEqual({
+      colour: "#0f172a",
+      opacity: 35.5,
+    });
+  });
+
+  it("writes the colour itself at 100%, and holds the opacity to 0-100", () => {
+    expect(writeShadowColourOpacity("var(--site-ink)", 100)).toBe(
+      "var(--site-ink)"
+    );
+    expect(writeShadowColourOpacity("red", 140)).toBe("red");
+    expect(writeShadowColourOpacity("red", -5)).toBe(
+      "color-mix(in srgb, red 0%, transparent)"
+    );
+  });
+
+  it("reads only that exact form, so any other mix stays CSS", () => {
+    for (const text of [
+      "color-mix(in oklch, var(--site-ink) 10%, transparent)",
+      "color-mix(in srgb, var(--site-ink) 10%, white)",
+      "color-mix(in srgb, var(--site-ink, red) 10%, transparent)",
+      "color-mix(in srgb, notacolour 10%, transparent)",
+      "color-mix(in srgb, red 120%, transparent)",
+      "var(--site-ink)",
+      "rgba(0, 0, 0, 0.1)",
+    ]) {
+      expect(shadowColourOpacity(text), text).toBe(undefined);
+    }
+  });
+
+  it("is one colour part of a layer, so the shadow check takes it", () => {
+    const [layer] = shadowLayerParts(
+      "0 4px 12px color-mix(in srgb, var(--site-ink) 10%, transparent)"
+    );
+    expect(layer?.map(part => part.kind)).toEqual([
+      "length",
+      "length",
+      "length",
+      "colour",
+    ]);
   });
 });
