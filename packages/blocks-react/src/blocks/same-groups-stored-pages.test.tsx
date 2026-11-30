@@ -106,13 +106,23 @@ const STORED_PAGE: BlockDocument = {
         ],
       },
     } as BlockNode,
-    block("h", "core/heading", { color: "#101828", ...BORDER }, {
-      text: "A heading",
-      level: 2,
-    }),
-    block("t", "core/text", { padding: { blockStart: "4px" }, ...BORDER }, {
-      text: "Some words",
-    }),
+    block(
+      "h",
+      "core/heading",
+      { color: "#101828", ...BORDER },
+      {
+        text: "A heading",
+        level: 2,
+      }
+    ),
+    block(
+      "t",
+      "core/text",
+      { padding: { blockStart: "4px" }, ...BORDER },
+      {
+        text: "Some words",
+      }
+    ),
     block("rt", "core/rich-text", { color: "#344054", ...BORDER }),
     block("l", "core/list", { backgroundColor: "#f2f4f7", ...BORDER }),
     block("qt", "core/quote", { color: "#475467", ...BORDER }),
@@ -159,7 +169,10 @@ describe("a page stored before the standard groups", () => {
         flowBefore,
         `:where(${ITEM}${GAP} > * + *, ${ITEM}${GAP}${WRAPPER} > ${BODY} > * + *, ${ITEM}${GAP}${WRAPPER} > * + ${BODY} > :first-child)`
       )
-      .replace(`:where(${ITEM})`, `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`);
+      .replace(
+        `:where(${ITEM})`,
+        `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`
+      );
     // Each rewritten rule is in the old sheet exactly once, so the rewrite
     // reaches the one rule it means and none goes missing.
     expect(BEFORE.split(flowBefore)).toHaveLength(2);

@@ -76,8 +76,10 @@ vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
 // The rail's foot (Inbox and account menu) has its own tests; these read the
 // rail's entries.
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));
+/** The page the sidebar is drawn beside; the dashboard unless a case says otherwise. */
+let routedPath = "/admin";
 vi.mock("@admin/hooks/useRouter", () => ({
-  useRouter: () => ({ pathname: "/admin", route: null, isHydrated: true }),
+  useRouter: () => ({ pathname: routedPath, route: null, isHydrated: true }),
 }));
 vi.mock("@admin/hooks/useSidebarNavigation", () => ({
   useSidebarNavigation: () => ({ isActive: () => false }),
@@ -151,6 +153,7 @@ const railLabels = () =>
 afterEach(() => {
   vi.clearAllMocks();
   siteLocales = localesOf("en", "fr");
+  routedPath = "/admin";
 });
 
 describe("DualSidebar's rail while its answers arrive", () => {
@@ -264,6 +267,27 @@ describe("the entries DualSidebar's rail offers", () => {
     permissionsLoading: false,
     contentLoading: false,
   };
+
+  it("lights no entry on the person's own account page, which belongs to none", () => {
+    answers = ALL_IN;
+    const lit = () =>
+      Array.from(
+        document.querySelectorAll('aside nav [data-active="true"]'),
+        node => node.getAttribute("aria-label")
+      );
+    // The positive control: on the dashboard its entry is the one lit, so the
+    // case below can't pass by the rail marking nothing anywhere.
+    const { unmount } = render(<DualSidebar />);
+    expect(lit()).toEqual(["Dashboard"]);
+    unmount();
+
+    routedPath = "/admin/account";
+    render(<DualSidebar />);
+    expect(railLabels()).toEqual(
+      expect.arrayContaining(["Dashboard", "Settings"])
+    );
+    expect(lit()).toEqual([]);
+  });
 
   it("puts Search under the logo, above the entries, and it opens the palette", () => {
     answers = ALL_IN;
