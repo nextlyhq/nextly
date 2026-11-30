@@ -157,6 +157,92 @@ describe("the contrast check", () => {
     );
   });
 
+  describe("says which way each color should go", () => {
+    /** The advice for one text color on one section background. */
+    const advice = (color: string, background: string) =>
+      findings([
+        block("s", "core/section", { backgroundColor: background }, [
+          text("a", { color }),
+        ]),
+      ]).map(finding => finding.todo);
+
+    it("tells dark text on a near-black section to go lighter", () => {
+      // The page a reader found the old advice wrong on: darker text there
+      // can't read, and the old words said to use it.
+      expect(advice("rgb(23, 23, 23)", "#111827")).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on white to go darker", () => {
+      expect(advice("#9ca3af", "#ffffff")).toEqual([
+        "Use a darker text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells mid-gray text on near-black to go lighter, on a darker background", () => {
+      expect(advice("#6b7280", "#111827")).toEqual([
+        "Use a lighter text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("tells light text on a light section to go darker, on a darker background", () => {
+      expect(advice("#ffffff", "#e5e7eb")).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("names the ratio a heading needs", () => {
+      expect(
+        findings([
+          block("s", "core/section", { backgroundColor: "#111827" }, [
+            block("h", "core/heading", { color: "rgb(23, 23, 23)" }),
+          ]),
+        ]).map(finding => finding.todo)
+      ).toEqual([
+        "Use a lighter text color, or a lighter background, for at least 3:1.",
+      ]);
+    });
+
+    it("works the advice out from the dark-mode colors where only dark mode fails", () => {
+      // Muted gray reads on white, and darker text would read better there;
+      // on the dark background it fails, and only lighter text reads.
+      expect(
+        findings([text("a", { color: { $token: "color.muted" } })], TOKENS).map(
+          finding => finding.todo
+        )
+      ).toEqual([
+        "Use a lighter text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("works the advice out from the light-mode colors where both fail", () => {
+      // Gray on a pale surface in light mode, on a darker gray in dark mode:
+      // the light pair is the one the item names first.
+      const both = findings(
+        [
+          text("b", {
+            color: "#9ca3af",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a lighter background, for at least 4.5:1.",
+      ]);
+    });
+  });
+
   it("skips text over a background image or gradient, and says it was skipped", () => {
     expect(
       findings([

@@ -16,15 +16,22 @@
  *
  * @module page-checks/contrast-check
  */
-import type {
-  BlockNode,
-  ContrastResult,
-  NodeStyles,
-  SiteTokenSet,
-  StyleValue,
+import {
+  compositeOver,
+  contrastRatio,
+  parseColor,
+  relativeLuminance,
+  type BlockNode,
+  type ContrastResult,
+  type NodeStyles,
+  type Rgb,
+  type SiteTokenSet,
+  type StyleValue,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 
 import {
+  colourHexOf,
   contrastObscuringIn,
   contrastOf,
   contrastRatioText,
@@ -279,42 +286,101 @@ function contrastFinding(
   const color = painted.color ?? SITE_TEXT;
   const background = painted.background ?? SITE_BACKGROUND;
   const needs = threshold(node);
-  const what = tooLowWords(
+  const tooLow = tooLowWords(
     contrastOf(color, background, tokens, "light"),
     contrastOf(color, background, tokens, "dark"),
     needs
   );
-  if (what === undefined) return undefined;
+  if (tooLow === undefined) return undefined;
+  const way = waysToRead(color, background, tokens, tooLow.mode);
   return {
     nodeId: node.id,
-    what,
+    what: tooLow.what,
     why: WHY,
-    todo: `Use a darker text color or a lighter background, for at least ${String(needs)}:1.`,
+    todo: `Use a ${way.text} text color, or a ${way.background} background, for at least ${String(needs)}:1.`,
     fix: { tab: "style", id: "color" },
   };
 }
 
+/** Which way a color should move for the pair to read. */
+type Way = "lighter" | "darker";
+
+const WHITE: Rgb = { r: 255, g: 255, b: 255, a: 1 };
+const BLACK: Rgb = { r: 0, g: 0, b: 0, a: 1 };
+
+/** A stored color as channels, in one mode, where this package can read it. */
+function channelsOf(
+  value: StyleValue,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): Rgb | undefined {
+  const hex = colourHexOf(value, tokens, mode);
+  return hex === undefined ? undefined : parseColor(hex);
+}
+
 /**
- * What a failing pair says, in light mode and in dark, or nothing where it
- * reads. Each mode is its own answer where it can be measured, so a pair
- * only dark mode resolves is still judged there; dark mode is reported only
- * where its colours differ from light's.
+ * Which way the text, and which way the background, should go for a failing
+ * pair to read, from the colors of the mode that failed.
+ *
+ * The text goes toward whichever of white or black reads better on this
+ * background: lighter on a dark section, where no darker text can read, and
+ * darker on a light one. The background goes away from the text as it is
+ * drawn (a translucent text color over it): lighter under text darker than
+ * it, darker under text lighter than it. A text color the same as its
+ * background has no side, so the background goes the way the text does.
+ */
+function waysToRead(
+  color: StyleValue,
+  background: StyleValue,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): { readonly text: Way; readonly background: Way } {
+  const ground = channelsOf(background, tokens, mode);
+  const ink = channelsOf(color, tokens, mode);
+  // Both were read to measure the ratio, so this never answers here; the
+  // words a light page needs stand in should that ever change.
+  if (ground === undefined || ink === undefined) {
+    return { text: "darker", background: "lighter" };
+  }
+  const text: Way =
+    contrastRatio(WHITE, ground) > contrastRatio(BLACK, ground)
+      ? "lighter"
+      : "darker";
+  const drawn = relativeLuminance(compositeOver(ink, ground));
+  const under = relativeLuminance(ground);
+  if (drawn === under) return { text, background: text };
+  return { text, background: drawn < under ? "lighter" : "darker" };
+}
+
+/**
+ * What a failing pair says, in light mode and in dark, and the mode whose
+ * colors the advice is worked out from, or nothing where it reads. Each mode
+ * is its own answer where it can be measured, so a pair only dark mode
+ * resolves is still judged there; dark mode is reported only where its
+ * colors differ from light's. Where light mode fails, its colors decide the
+ * advice, since the item names them first.
  */
 function tooLowWords(
   light: ContrastResult | undefined,
   dark: ContrastResult | undefined,
   needs: number
-): string | undefined {
+): { readonly what: string; readonly mode: TokenMode } | undefined {
   const darkOwn = dark !== undefined && dark.ratio !== light?.ratio;
   const darkFails = darkOwn && dark.ratio < needs;
   if (light !== undefined && light.ratio < needs) {
     const inDark = darkFails
       ? ` (${contrastRatioText(dark)} in dark mode)`
       : "";
-    return `Text contrast is too low: ${contrastRatioText(light)}${inDark}`;
+    return {
+      what: `Text contrast is too low: ${contrastRatioText(light)}${inDark}`,
+      mode: "light",
+    };
   }
   return darkFails
-    ? `Text contrast is too low in dark mode: ${contrastRatioText(dark)}`
+    ? {
+        what: `Text contrast is too low in dark mode: ${contrastRatioText(dark)}`,
+        mode: "dark",
+      }
     : undefined;
 }
 
