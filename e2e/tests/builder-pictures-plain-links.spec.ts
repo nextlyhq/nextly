@@ -192,15 +192,15 @@ test.describe("pictures drawn inside a link or an option", () => {
       ).toBeVisible({ timeout: 30_000 });
       await expect(nestedControls(page)).toHaveCount(0);
       // The header drawn as plain text looks as its drawing does, and its
-      // drawing did hold a link: so "no link in the row" is the copy's doing,
-      // not a header with nothing to draw.
+      // drawing did hold a link or a button: so "no control in the row" is
+      // the copy's doing, not a header with nothing to draw.
       const picture = sets.locator('.nx-picture[data-drawn="true"]').first();
       expect(await differencesFromDrawing(picture)).toEqual([]);
       expect(
         await picture.evaluate(frame => {
           const id = frame.getAttribute("data-nx-picture");
           return frame.ownerDocument.querySelectorAll(
-            `[data-nx-picture-source="${id}"] a[href]`
+            `[data-nx-picture-source="${id}"] :is(a, button)`
           ).length;
         })
       ).toBeGreaterThan(0);
