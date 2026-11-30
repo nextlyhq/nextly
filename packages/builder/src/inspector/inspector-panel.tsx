@@ -966,7 +966,7 @@ function blockEntries(
   block: BlockInspection,
   at: MatchAt
 ): SettingEntry[] {
-  const { sections, parent } = styleOfBlock(document, block, at);
+  const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
   return [
     ...contentEntries(block, node, at.breakpoints),
@@ -981,7 +981,8 @@ function blockEntries(
       // What the author added there, and what stays where it was drawn.
       { added: at.reported?.added, kept: at.reported?.kept },
       // Where the open Style tab draws the Width field.
-      at.reported?.widthPlace
+      at.reported?.widthPlace,
+      family
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
@@ -1060,19 +1061,25 @@ function styleOfBlock(
 ): {
   sections: ReportedStyle["sections"];
   parent: ReportedStyle["parent"];
+  family: ReportedStyle["family"];
 } {
   const { reported } = at;
   if (reported !== undefined) {
     return {
       sections: reported.sections,
       parent: reported.parent,
+      family: reported.family,
     };
   }
   const inspected = inspectStyle(document, block.nodeId, {
     state: at.state ?? "base",
     breakpoint: at.breakpoint ?? BASE_BREAKPOINT,
   });
-  return { sections: inspected?.sections ?? [], parent: inspected?.parent };
+  return {
+    sections: inspected?.sections ?? [],
+    parent: inspected?.parent,
+    family: inspected?.family,
+  };
 }
 
 /**

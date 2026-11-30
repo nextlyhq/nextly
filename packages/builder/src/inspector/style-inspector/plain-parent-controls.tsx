@@ -218,6 +218,25 @@ const CHOICES = ["fill", "fit", "fixed"] as const;
 const LINE_CHOICES = ["fill", "fixed"] as const;
 const CHOICE_LABELS = { fill: "Fill", fit: "Fit", fixed: "Fixed" } as const;
 
+/** The choices an axis offers a block of a family, as drawn. */
+function axisChoices(
+  axis: ChildAxis,
+  family: BlockFamily | undefined
+): readonly ChildFit[] {
+  return axis === "width" && family === "line" ? LINE_CHOICES : CHOICES;
+}
+
+/**
+ * An axis's choices in the words drawn, for a block of a family: what the
+ * settings search finds the row by, so it offers what the row draws.
+ */
+export function axisChoiceWords(
+  axis: ChildAxis,
+  family: BlockFamily | undefined
+): string[] {
+  return axisChoices(axis, family).map(choice => CHOICE_LABELS[choice]);
+}
+
 /** What each Width choice does, in a line under the row. */
 const WIDTH_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   fill: "Takes the space it's given.",
@@ -416,7 +435,7 @@ function axisOf(
   const width = axis === "width";
   return {
     name: width ? "Width" : "Height",
-    choices: width && sizing.line ? LINE_CHOICES : CHOICES,
+    choices: axisChoices(axis, sizing.line ? "line" : undefined),
     lines: width ? WIDTH_LINES : HEIGHT_LINES,
     size: readSize(sizing, editing, axis),
     start: width ? startingWidth(drawnWidth) : STARTING_SIZE.height,

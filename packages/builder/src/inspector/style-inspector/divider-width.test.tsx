@@ -35,7 +35,9 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { useEditorState, type EditorState } from "../../editor-state";
+import { CssNamesContext } from "../css-names-context";
 
+import { plainInherited } from "./inherited-value";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
@@ -58,6 +60,7 @@ beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => {
   cleanup();
   clearBlocks();
+  cssNamesShown = false;
 });
 
 const BREAKPOINTS: BreakpointSet = {
@@ -120,6 +123,8 @@ function pageOf(parent: Parent, own?: Record<string, unknown>): BlockDocument {
 }
 
 let editorRef: EditorState | null = null;
+/** Whether "Show CSS names" is on for the next mount; off, as by default. */
+let cssNamesShown = false;
 const editor = (): EditorState => editorRef!;
 
 /** The Style panel on the page as it stands, the line drawn as an `<hr>`. */
@@ -136,15 +141,21 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
       }),
     [state.document]
   );
+  const cssNames = React.useMemo(
+    () => ({ shown: cssNamesShown, set: () => {} }),
+    []
+  );
   return (
-    <StyleInspectorPanel
-      editor={state}
-      breakpoints={BREAKPOINTS}
-      sideOrientation={LTR}
-      renderedTag="hr"
-      cascade={cascade}
-      tokens={TOKENS}
-    />
+    <CssNamesContext.Provider value={cssNames}>
+      <StyleInspectorPanel
+        editor={state}
+        breakpoints={BREAKPOINTS}
+        sideOrientation={LTR}
+        renderedTag="hr"
+        cascade={cascade}
+        tokens={TOKENS}
+      />
+    </CssNamesContext.Provider>
   );
 }
 
@@ -294,5 +305,46 @@ describe("a Divider's line color", () => {
       name: /^Color for .*line color$/i,
     });
     expect(swatch.getAttribute("style")).toContain("#e5e7eb");
+  });
+});
+
+describe("a shrink that gives way first", () => {
+  /** The Shrink field under Inside its parent, in a Row. */
+  function shrink(): HTMLElement {
+    const row = document.querySelector<HTMLElement>(
+      '[data-section="inside-parent"] [data-property="flexShrink"]'
+    );
+    if (row === null) throw new Error("no Shrink row");
+    return row;
+  }
+
+  it("reads in plain words, never as its number", () => {
+    mount(pageOf("a Row"));
+    const field = shrink().querySelector<HTMLInputElement>("input");
+    expect(field?.placeholder).toBe("Gives way first");
+    expect(shrink().outerHTML).not.toContain("1000000");
+  });
+
+  it("names its number with the CSS names", () => {
+    cssNamesShown = true;
+    mount(pageOf("a Row"));
+    expect(shrink().querySelector(".nx-css-names")?.textContent).toBe(
+      "flex-shrink: 1000000"
+    );
+  });
+
+  it("is a rule for any shrink at or past giving way first, and no other value", () => {
+    expect(plainInherited("flex-shrink", "1000000")).toEqual({
+      shown: "Gives way first",
+      written: "flex-shrink: 1000000",
+    });
+    expect(plainInherited("flex-shrink", "1000")?.shown).toBe(
+      "Gives way first"
+    );
+    expect(plainInherited("flex-shrink", "3")).toEqual({ shown: "3" });
+    expect(plainInherited("flex-grow", "1000000")).toEqual({
+      shown: "1000000",
+    });
+    expect(plainInherited("flex-shrink", undefined)).toBeUndefined();
   });
 });

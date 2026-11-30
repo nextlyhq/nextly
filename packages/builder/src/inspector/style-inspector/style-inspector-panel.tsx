@@ -667,6 +667,7 @@ function StyleInspectorBody({
                             shared: target.kind === "shared",
                             styles: editedStyles(target, editor),
                             parent: inspected.parent,
+                            family: inspected.family,
                           }}
                         />
                       </div>
