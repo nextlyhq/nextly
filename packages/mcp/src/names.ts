@@ -112,12 +112,20 @@ export interface ToolTableRow {
   readonly operation: string | null;
 }
 
+/** `rows`, the list and each row frozen. */
+function frozenRows(rows: readonly ToolTableRow[]): readonly ToolTableRow[] {
+  return Object.freeze(rows.map(row => Object.freeze({ ...row })));
+}
+
 /**
  * The tools release one serves, and the one name reserved for a tool that
  * comes later (`get_approval_status`). No operation exists for any of them
- * yet; each row gains its operation's ID with that operation.
+ * yet; each row gains its operation's ID with that operation. Frozen, list and
+ * rows: the package exports it, and `readonly` is a promise to the type
+ * checker only, so a door could otherwise add a row or fill one in and serve
+ * a tool this table doesn't name.
  */
-export const TOOL_TABLE: readonly ToolTableRow[] = [
+export const TOOL_TABLE: readonly ToolTableRow[] = frozenRows([
   // Site.
   { name: "get_initial_context", operation: null },
   { name: "get_approval_status", operation: null },
@@ -142,7 +150,7 @@ export const TOOL_TABLE: readonly ToolTableRow[] = [
   { name: "validate_page", operation: null },
   { name: "update_page", operation: null },
   { name: "get_site_context", operation: null },
-];
+]);
 
 /** A tool's current name, and the operation behind it. */
 export interface NamedOperation {
