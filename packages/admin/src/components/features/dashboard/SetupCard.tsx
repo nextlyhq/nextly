@@ -298,7 +298,7 @@ function OwnAction({
     // In place of a button until the style presets exist.
     return (
       <span
-        className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-border px-2.5 text-[12.5px] font-medium text-muted-foreground"
+        className="inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-border bg-muted px-2.5 text-xs font-medium text-foreground"
         data-setup-later=""
       >
         Later
