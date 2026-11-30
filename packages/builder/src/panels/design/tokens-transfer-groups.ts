@@ -19,25 +19,35 @@ const MAX_DEPTH = 32;
  * Whether a file carries this site's own data anywhere: a file a Nextly site
  * exported. Such a file states a color's group where it has one, and a color
  * with none lands after the color before it, as it always has, so the
- * import asks nothing about it. Looked through to a bounded depth, since the
- * file comes from outside.
+ * import asks nothing about it. Looked through, arrays included, to a bounded
+ * depth, since the file comes from outside.
  */
 export function holdsOwnData(document: unknown): boolean {
   const stack: { node: unknown; depth: number }[] = [
     { node: document, depth: 0 },
   ];
-  while (stack.length > 0) {
-    const { node, depth } = stack.pop() ?? { node: undefined, depth: 0 };
-    if (!isPlainRecord(node) || depth > MAX_DEPTH) continue;
-    const extensions = node.$extensions;
-    if (isPlainRecord(extensions) && NEXTLY_EXTENSION in extensions) {
-      return true;
-    }
-    for (const child of Object.values(node)) {
-      stack.push({ node: child, depth: depth + 1 });
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    if (next.depth > MAX_DEPTH) continue;
+    if (statesOwnData(next.node)) return true;
+    for (const child of childrenOf(next.node)) {
+      stack.push({ node: child, depth: next.depth + 1 });
     }
   }
   return false;
+}
+
+/** Whether a node carries this site's own extension key. */
+function statesOwnData(node: unknown): boolean {
+  if (!isPlainRecord(node)) return false;
+  const extensions = node.$extensions;
+  return isPlainRecord(extensions) && NEXTLY_EXTENSION in extensions;
+}
+
+/** What a node holds: an object's values, or an array's entries, which is
+ *  how a theme file lists its token documents (a set's sources). */
+function childrenOf(node: unknown): readonly unknown[] {
+  if (Array.isArray(node)) return node;
+  return isPlainRecord(node) ? Object.values(node) : [];
 }
 
 /**

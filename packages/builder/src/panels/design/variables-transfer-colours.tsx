@@ -67,8 +67,9 @@ function groupedColours(plan: ReadyPlan): Map<string, SiteToken[]> {
   const byGroup = new Map<string, SiteToken[]>();
   for (const token of plan.added) {
     if (token.kind !== "color" || token.group === undefined) continue;
-    const held = byGroup.get(token.group) ?? [];
-    byGroup.set(token.group, [...held, token]);
+    const held = byGroup.get(token.group);
+    if (held === undefined) byGroup.set(token.group, [token]);
+    else held.push(token);
   }
   return byGroup;
 }

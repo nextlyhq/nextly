@@ -140,14 +140,15 @@ const VALUE_TYPE_GROUPS = new Set(["color", "colour", "colors", "colours"]);
 
 /**
  * The color group a file puts a color in: its top-level group, as written.
- * Nothing for a color at the file's root, or under a group that only says
- * the values are colors.
+ * Nothing for a color at the file's root, under a group that only says the
+ * values are colors, or under one no stored group could be called.
  */
 function fileGroupOf(path: readonly string[]): string | undefined {
   if (path.length < 2) return undefined;
   const top = path[0]?.trim() ?? "";
   if (top === "" || VALUE_TYPE_GROUPS.has(top.toLowerCase())) return undefined;
-  return top;
+  // Only a name a stored group may have: the color is asked about otherwise.
+  return tokenLabelIssue(top) === undefined ? top : undefined;
 }
 
 /**

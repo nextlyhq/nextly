@@ -2335,6 +2335,32 @@ describe("where the colors without a group come from", () => {
     expect(colorsWithoutAGroup(plan)).toEqual([]);
   });
 
+  it("finds this site's own data in a theme file's inline source too", () => {
+    const source: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.a",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+        { name: "color.b", kind: "color", values: { light: "#222222" } },
+      ],
+    };
+    const theme = {
+      version: "2025.10",
+      sets: { base: { sources: [JSON.parse(exported(source)) as unknown] } },
+      resolutionOrder: [{ $ref: "#/sets/base" }],
+    };
+    const plan = planImport(
+      [{ name: "variables.resolver.json", text: JSON.stringify(theme) }],
+      SITE
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.added.map(token => token.name)).toEqual(["color.a", "color.b"]);
+    expect(colorsWithoutAGroup(plan)).toEqual([]);
+  });
+
   it("puts a file's group in the site's group of the same name, however written", () => {
     const site: SiteTokenSet = {
       tokens: [

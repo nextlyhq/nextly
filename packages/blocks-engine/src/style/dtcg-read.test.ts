@@ -250,6 +250,17 @@ describe("colors nested in groups", () => {
     }
   );
 
+  it("makes no group of a top-level name a group can't be called", () => {
+    // Over the 80 characters a stored group's name may have: the color is
+    // asked about instead, rather than refused when the site saves it.
+    const long = "g".repeat(81);
+    const [token] = dtcgToTokens({
+      [long]: { blue: { $type: "color", $value: "#0000FF" } },
+    }).tokens;
+    expect(token?.name).toBe(`${long}.blue`);
+    expect(token).not.toHaveProperty("group");
+  });
+
   it("reads a color with this site's own data for its group alone", () => {
     const own = (data: object) => ({
       $type: "color",
