@@ -487,7 +487,8 @@ const SetBarStart = React.memo(function SetBarStart({
   history: HistoryProps["editor"];
   inline: HistoryProps["inline"];
 }): React.JSX.Element {
-  const shown = title === undefined || title === "" ? "Untitled set" : title;
+  const shown =
+    title === undefined || title === "" ? "Untitled header & footer" : title;
   return (
     <>
       <span
@@ -498,7 +499,7 @@ const SetBarStart = React.memo(function SetBarStart({
         {shown}
       </span>
       <span className="shrink-0 text-xs text-muted-foreground">
-        Header & footer set
+        Header & footer
       </span>
       <DocumentStatusPill />
       <HistoryButtons editor={history} inline={inline} />

@@ -44,6 +44,16 @@ export {
 export { parseHex, toHex } from "./hex";
 
 /**
+ * @experimental A colour typed or pasted as hex, `rgb()` or `hsl()`, in either
+ * syntax CSS has, or `null` for text that is none of them yet: the reading the
+ * picker's own fields use, for any surface that reads what an author types.
+ */
+// Read by @nextlyhq/builder through this package's published `./color`
+// entry, which the analysis does not follow into another package.
+// fallow-ignore-next-line unused-export
+export { parseColour } from "./formats";
+
+/**
  * @experimental A colour made readable on the surfaces it is drawn on, by its
  * OKLCH lightness alone: returned as given when it already reads, never refused.
  */

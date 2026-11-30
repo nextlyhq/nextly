@@ -76,6 +76,13 @@ import { COMPONENTS_SLUG } from "./components";
 export const LAYOUTS_SLUG = "layouts";
 
 /**
+ * What the form draws the `areas` rows with: a "Header" picker and a
+ * "Footer" picker, writing the same rows (`admin/layout-areas-field`).
+ */
+const LAYOUT_AREAS_FIELD_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
+
+/**
  * Refuse a Layout that fills one area twice.
  *
  * Reads the rows rather than counting them: a row whose `area` is still empty
@@ -91,10 +98,9 @@ function rejectRepeatedAreas(value: RepeaterFieldValue): string | true {
 
   const seen = new Set<string>();
   for (const area of chosen) {
-    // Names the offending area rather than reporting that "an area" repeats.
-    // The rows carry no visible index, so a message without the name leaves
-    // the author scanning a list to find which two they have to reconcile.
-    if (seen.has(area)) return `Two rows both fill the ${area} area`;
+    // Names the part chosen twice rather than reporting that "an area"
+    // repeats, so the author knows which picker to look at.
+    if (seen.has(area)) return `The ${area} is chosen twice`;
     seen.add(area);
   }
   return true;
@@ -110,7 +116,7 @@ function rejectRepeatedAreas(value: RepeaterFieldValue): string | true {
 export function layoutsCollection(): CollectionConfig {
   return defineCollection({
     slug: LAYOUTS_SLUG,
-    labels: { singular: "Header & footer set", plural: "Header & footer" },
+    labels: { singular: "Header & footer", plural: "Header & footer" },
     fields: [
       text({ name: "title", required: true }),
       // Kept once for every language: an identifier the set's write routes
@@ -126,6 +132,10 @@ export function layoutsCollection(): CollectionConfig {
         // header on every page carrying the Layout. Refused at the write
         // instead, where the author is still looking at the two rows.
         validate: rejectRepeatedAreas,
+        // Drawn as a Header picker and a Footer picker over these same rows:
+        // an author chooses a part, never fills in a list of areas.
+        label: "Header & footer",
+        admin: { component: LAYOUT_AREAS_FIELD_COMPONENT },
         fields: [
           select({
             name: "area",

@@ -196,8 +196,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * row, as the Accordion's default now does, where it restored the browser's
  * own marker. A sheet stored before (a shared style holding it) keeps the
  * marker: refused, not served.
+ *
+ * `v14`: an Accordion question draws its blocks in a body after its title,
+ * which holds no box of its own until the question is arranged, and a part
+ * that takes its block's `display` is where the child gap spaces the blocks.
+ * A sheet stored before has neither the body's default nor that spacing, so
+ * a question's blocks would lose the space between them: refused, not
+ * served.
  */
-const ENCODING = "v13";
+const ENCODING = "v14";
 
 /**
  * Whether a stored stamp was written under the current {@link ENCODING}.
