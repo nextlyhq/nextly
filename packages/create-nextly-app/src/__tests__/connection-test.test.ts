@@ -3,6 +3,7 @@
  * query, or fails with the code a real server gives. What a real PostgreSQL
  * and MySQL say is in connection-test.integration.test.ts.
  */
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -84,7 +85,40 @@ function holdsNoSecret(text: string) {
   for (const secret of SECRETS) expect(text).not.toContain(secret);
 }
 
+describe("the real-server tests", () => {
+  // The integration run passes with no files (its CI shards may hold none),
+  // so this is what fails when the file stops being one it finds.
+  it("sit where the integration run finds them", async () => {
+    const root = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../.."
+    );
+    const config = await readFile(
+      path.join(root, "vitest.integration.config.ts"),
+      "utf8"
+    );
+    expect(config).toContain('include: ["src/**/*.integration.test.ts"]');
+    const found = (await readdir(path.join(root, "src/__tests__"))).filter(
+      name => name.endsWith(".integration.test.ts")
+    );
+    expect(found).toContain("connection-test.integration.test.ts");
+  });
+});
+
 describe("where the server is", () => {
+  it("takes a MySQL socketPath for a socket on this machine, as mysql2 opens it", () => {
+    expect(
+      readTarget(
+        "mysql://u@db.example.com/site?socketPath=%2Fvar%2Frun%2Fmysqld.sock",
+        "mysql"
+      )
+    ).toEqual({
+      server: "a socket on this machine",
+      database: "site",
+      onThisMachine: true,
+    });
+  });
+
   it("counts localhost, loopback addresses, host.docker.internal and a socket as this machine", () => {
     for (const host of [
       "localhost",
