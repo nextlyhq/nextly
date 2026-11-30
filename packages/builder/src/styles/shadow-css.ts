@@ -69,7 +69,7 @@ export const SHADOW_COLOUR_LEAF: Extract<StyleLeaf, { kind: "color" }> = {
 };
 
 /** A reference to one custom property, with no fallback. */
-const PLAIN_REFERENCE = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/;
+const PLAIN_REFERENCE = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/i;
 
 /**
  * The layers a shadow shows as, or `css` where any part cannot be a field:

@@ -197,6 +197,18 @@ describe("a layer colour at an opacity", () => {
     });
   });
 
+  it("reads the variable back whatever case its var() is spelled in", () => {
+    // CSS function names ignore case, and the engine's reader takes VAR():
+    // read as a raw colour, the layer would lose its variable and its dark
+    // preview.
+    expect(
+      readShadow(
+        "0 4px 12px color-mix(in srgb, VAR(--site-color-text) 10%, transparent)",
+        TOKENS
+      )
+    ).toEqual({ kind: "layers", layers: [tenPercent] });
+  });
+
   it("does the same for a colour of its own", () => {
     const own = layer({
       colour: { kind: "raw", value: "#0f172a", opacity: 25 },

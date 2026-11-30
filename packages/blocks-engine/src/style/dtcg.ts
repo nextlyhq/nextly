@@ -351,7 +351,7 @@ function colourAliases(
     );
   }
   const named = (reference: string) => {
-    const found = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/.exec(reference.trim());
+    const found = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/i.exec(reference.trim());
     return found === null
       ? undefined
       : (byProperty.get(found[1] ?? "") ?? undefined);

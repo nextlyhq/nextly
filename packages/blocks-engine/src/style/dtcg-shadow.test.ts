@@ -338,6 +338,19 @@ describe("a shadow whose colour is drawn at an opacity", () => {
     ).toEqual({ light: soft.values.light });
   });
 
+  it("writes a variable spelled VAR() at 10% the same way", () => {
+    // CSS function names ignore case; the reader takes VAR(), so the export
+    // finds its colour too rather than carrying the shadow only as CSS.
+    const upper = shadow(
+      "shadow.upper",
+      "0 4px 12px color-mix(in srgb, VAR(--site-color-brand) 10%, transparent)"
+    );
+    const { document } = tokensToDtcg({ tokens: [brand, upper] });
+    expect(at(document, "shadow.upper")?.$value).toMatchObject({
+      color: { hex: "#336699", alpha: 0.1 },
+    });
+  });
+
   it("comes back exactly, the variable and its opacity included", () => {
     const { document } = tokensToDtcg({ tokens: [brand, soft] });
     const { tokens } = dtcgToTokens(document);
