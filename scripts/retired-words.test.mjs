@@ -38,6 +38,7 @@ import {
   BRITISH_SPELLINGS,
   RETIRED_WORDS,
 } from "../packages/builder/src/glossary/retired-words.ts";
+import { keywordLabel } from "../packages/builder/src/inspector/style-inspector/style-keyword-labels.ts";
 import {
   ADD_PANEL_WORDS,
   POSITION_WORDS,
@@ -713,13 +714,14 @@ describe("the retired words", () => {
  * The glossary's words that are drawn today, each in the file that draws
  * it. A rename that changes the glossary and not its place, or the place and
  * not the glossary, fails here; a place switched to read the glossary still
- * passes, since it then draws the same word: it names the glossary entry
- * (`via`) where it once wrote the word.
+ * passes, since it then draws the same word: what it draws is read from the
+ * place itself (`draws`), not from its source text, so a reference left in a
+ * comment can't stand in for a label that is gone.
  */
 const DRAWN_TODAY = [
   ...["relative", "absolute", "sticky"].map(key => ({
     word: POSITION_WORDS[key],
-    via: `POSITION_WORDS.${key}`,
+    draws: () => keywordLabel("position", key),
     file: "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts",
   })),
   {
@@ -747,17 +749,14 @@ const DRAWN_TODAY = [
 describe("the glossary's words", () => {
   it.each(DRAWN_TODAY.map(drawn => [drawn.word, drawn]))(
     "says %s where it is drawn",
-    (_word, { word, via, file }) => {
-      const source = readFileSync(join(ROOT, file), "utf8");
-      const shown = shownTexts(source, file);
-      // Drawn as written, or read from the one glossary entry that spells it.
-      const readsEntry =
-        via !== undefined &&
-        new RegExp(`\\b${via.replace(".", "\\.")}\\b`).test(source);
-      expect(
-        shown.includes(word) || readsEntry,
-        `${file} says ${word}${via === undefined ? "" : ` or reads ${via}`}`
-      ).toBe(true);
+    (_word, { word, draws, file }) => {
+      // What a place that reads the glossary draws, asked of the place; a
+      // place that writes the word, read from its shown text.
+      const shown =
+        draws === undefined
+          ? shownTexts(readFileSync(join(ROOT, file), "utf8"), file)
+          : [draws()];
+      expect(shown, `${file} says ${word}`).toContain(word);
     }
   );
 });
