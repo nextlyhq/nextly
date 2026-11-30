@@ -10,6 +10,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import {
   type AIProvider,
   type AIProviderRunRequest,
+  type AIProviderStatus,
   type AIProviderStream,
   type AIRunTarget,
   type AITaskRef,
@@ -72,7 +73,8 @@ function stubProvider(roles: Partial<Record<string, boolean>> = {}) {
     settings,
     asked,
     permissions: { ...DECLARED },
-    status: vi.fn(() => ({ roles: { ...settings.roles } })),
+    // Typed as the contract's answer, so a case may hand back fewer roles.
+    status: vi.fn((): AIProviderStatus => ({ roles: { ...settings.roles } })),
     run: vi.fn(async (request: AIProviderRunRequest) => {
       asked.push(request);
       return { output: { alt: "A red bicycle" }, usage: USAGE };
@@ -778,9 +780,7 @@ describe("a provider whose status cannot be read", () => {
     "refuses a run when the status holds %s, and records it failed",
     async (_what, answer) => {
       const provider = stubProvider();
-      provider.status.mockReturnValue(
-        answer as unknown as { roles: Record<string, boolean> }
-      );
+      provider.status.mockReturnValue(answer as unknown as AIProviderStatus);
       const { service, events } = setup({ provider });
       const error = await refusal(service.run(person(), summary));
       expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
