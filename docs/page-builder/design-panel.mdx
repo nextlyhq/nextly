@@ -111,34 +111,46 @@ with a line that says which is which.
 
 ### Block styles
 
-"Saved looks for one kind of block. ★ is the look a block has until you pick
-another."
+"Saved styles for one kind of block. ★ Default is the style a block has until
+you pick another."
 
 The styles are listed by kind of block, under the block's name, which folds like
-any group. The block's own style comes first, then its other styles: the
-built-in ones a block or a plugin brings, and the ones you made. **★ Default**
-marks the style a block has until you pick another, which at first is its own
-style. Each row is drawn as a small block of its kind.
+any group. A folded kind shows its default style, such as "★ Primary". The
+block's own style comes first, then its other styles: the built-in ones a block
+or a plugin brings, and the ones you made. Each style is a card drawn as a small
+block of its kind, with its name in full. **★ Default** marks the style a block
+has until you pick another, which at first is its own style.
 
-Choose a row to edit that style in the inspector, with no block selected. The
+Point at a card, or move to it with the keyboard, to see how widely it is used:
+"Used on 6 blocks on 2 pages", "Not used" or "Not counted yet". The block's own
+style says "Every button starts from this style", since every other style of
+the kind is laid over it.
+
+Choose a card to edit that style in the inspector, with no block selected. The
 **State** menu there switches between **Normal**, **Hover**, **Focus** and
 **Pressed**.
 
-A row's **⋯** menu holds what that style offers:
+A card's **⋯** menu starts with the same line about its use, then holds what
+that style offers. An action that doesn't fit the style stays in the menu,
+grayed, with the reason under it:
 
-| Style            | Its ⋯ menu                                                               |
-| ---------------- | ------------------------------------------------------------------------ |
-| The block's own  | **Edit** and **Set as default ★**                                        |
-| A built-in style | **Edit**, **Set as default ★**, **Duplicate** and **Hide** (or **Show**) |
-| A style you made | **Edit**, **Set as default ★**, **Rename**, **Duplicate** and **Remove** |
+| Style            | Its ⋯ menu                                                             |
+| ---------------- | ---------------------------------------------------------------------- |
+| The block's own  | **Edit** and **Set as default**                                        |
+| A built-in style | **Edit**, **Set as default**, **Duplicate** and **Hide** (or **Show**) |
+| A style you made | **Edit**, **Set as default**, **Rename**, **Duplicate** and **Remove** |
 
 A hidden style is marked **Hidden**. It is no longer offered in the block
 panel's styles, and blocks that already wear it keep it. A built-in style can't
 be renamed or removed; hide it instead.
 
-Each kind's list ends with its add row, such as **+ New button style**. Type a
-name and press Enter: the new style starts from the ★ style's look. A style a
-page still uses can't be removed, and the editor says where it is used.
+Each kind's cards end with a card that makes a new style, such as **New button
+style**. It asks for a name and what to **Start from:**: every style that kind
+of block has, each drawn as itself, and **Blank**. The default style is chosen
+to begin with. The new style takes the chosen style's values as its own, and
+**Blank** gives it no values of its own, so the block's base style shows. Choose
+**Create style** and the new style opens in the inspector. A style a page still
+uses can't be removed, and the editor says where it is used.
 
 In the inspector, **Edit block styles**, under a block's style tiles, opens this
 section at that kind of block.
