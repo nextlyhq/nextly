@@ -577,6 +577,20 @@ export { VisitorUnreadableProvider } from "./shell/visitor-unreadable-context";
  */
 export { RecentColoursStore } from "./panels/design/recent-colours";
 /**
+ * @experimental Where the host stores a colour an author saves from a
+ * block's colour picker ("Save as color"), provided around the shell, and
+ * the set with that colour added, which the host stores. Without a provider
+ * no picker offers it.
+ */
+export {
+  SaveColourVariableContext,
+  withSavedColour,
+} from "./inspector/style-inspector/save-colour-variable";
+export type {
+  ColourToSave,
+  SaveColourVariable,
+} from "./inspector/style-inspector/save-colour-variable";
+/**
  * @experimental The colours every colour picker in the builder leaves out
  * while the site hides its unused built-in colours, provided once around
  * the shell, and the read a host provides it from.
@@ -903,7 +917,7 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { EDITOR_WORDS } from "./editor-words";
+export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./editor-words";
 export type { EditorWord } from "./editor-words";
 /*
  * The two class surfaces, and the rules both answer from.

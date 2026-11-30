@@ -174,11 +174,7 @@ function toast(page: Page, text: string | RegExp): Locator {
 test("Create a header makes one from the starter's design, puts it in the default and opens it in place", async ({
   page,
 }) => {
-  const {
-    page: id,
-    slug,
-    setTitle,
-  } = await emptyDefaultWithPage(page, "create");
+  const { page: id, slug } = await emptyDefaultWithPage(page, "create");
   const band = await openBuilder(page, id);
   // Both areas are empty, so the footer has its band too.
   await expect(
@@ -193,7 +189,7 @@ test("Create a header makes one from the starter's design, puts it in the defaul
   await expect(
     toast(
       page,
-      `It is now the header of every page that uses the ${setTitle} header & footer.`
+      "It is now the header of every page that uses the site default."
     )
   ).toBeVisible();
 
@@ -216,7 +212,7 @@ test("Create a header makes one from the starter's design, puts it in the defaul
 test("Use a component puts the one chosen in the default's header", async ({
   page,
 }) => {
-  const { page: id, setTitle } = await emptyDefaultWithPage(page, "use");
+  const { page: id } = await emptyDefaultWithPage(page, "use");
   const chosen = `Lakeside header ${STAMP}`;
   const chosenText = `Lakeside Rowing ${STAMP}`;
   // Published after the empty set became the default, so it fills nothing
@@ -256,7 +252,7 @@ test("Use a component puts the one chosen in the default's header", async ({
   await expect(
     toast(
       page,
-      `${chosen} is now the header of every page that uses the ${setTitle} header & footer.`
+      `${chosen} is now the header of every page that uses this header & footer.`
     )
   ).toBeVisible();
   const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
@@ -264,7 +260,7 @@ test("Use a component puts the one chosen in the default's header", async ({
   await expect(band).toHaveCount(0);
 });
 
-test.describe("for an author who may not publish header & footer sets", () => {
+test.describe("for an author who may not publish headers & footers", () => {
   let admin: APIRequestContext;
   let author: LimitedUser;
 

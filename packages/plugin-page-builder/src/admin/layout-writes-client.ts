@@ -30,7 +30,9 @@ async function writeLayout(
     ...(body === undefined ? {} : { body }),
   });
   if (answer?.item === undefined) {
-    throw new Error("The set route answered without the set it wrote.");
+    throw new Error(
+      "The header & footer could not be saved: the answer held no header & footer."
+    );
   }
   return answer.item;
 }

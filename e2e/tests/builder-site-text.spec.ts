@@ -235,9 +235,10 @@ test("Undo and Redo reverse a Site text row's change", async ({ page }) => {
 
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(body).toBeUndefined();
+    // Back to writing nothing: what the canvas measures, the site's own.
     await expect(
       section.getByRole("button", { name: /^Site text: Body,/ })
-    ).toContainText("Your site's own");
+    ).toContainText(/\d+ \/ [\d.]+ · site's own/);
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(body).toEqual({
       fontSize: { $token: "font-size.small" },

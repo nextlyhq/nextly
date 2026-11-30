@@ -25,7 +25,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { useEditorState, type EditorState } from "../../editor-state";
 import { InspectorPanel } from "../inspector-panel";
@@ -64,17 +72,22 @@ function versionOf(type: string): number {
   return coreBlocks.find(each => each.name === type)?.version ?? 1;
 }
 
-/** A Box arranged as given, holding one Button. */
-function pageOf(parentStyles: Record<string, string>): BlockDocument {
+/** A Box (or another container) arranged as given, holding one Button. */
+function pageOf(
+  parentStyles: Record<string, string>,
+  parentType = "core/box"
+): BlockDocument {
+  const example = coreBlocks.find(each => each.name === parentType)?.example;
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",
     nodes: [
       {
         id: "box",
-        type: "core/box",
-        version: versionOf("core/box"),
-        props: { as: "div" },
+        type: parentType,
+        version: versionOf(parentType),
+        props:
+          parentType === "core/box" ? { as: "div" } : (example?.props ?? {}),
         styles: { base: { base: parentStyles } },
         slots: {
           children: [
@@ -94,7 +107,13 @@ function pageOf(parentStyles: Record<string, string>): BlockDocument {
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
-function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+function Host({
+  page,
+  canvasRoot,
+}: {
+  page: BlockDocument;
+  canvasRoot?: HTMLElement;
+}): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
   return (
@@ -102,13 +121,22 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
       editor={state}
       breakpoints={BREAKPOINTS}
       breakpoint={BASE_BREAKPOINT}
+      canvasRoot={canvasRoot}
     />
   );
 }
 
 /** The Button selected under a parent so arranged, Inside its parent open. */
-function mount(parentStyles: Record<string, string>): void {
-  render(<Host page={pageOf(parentStyles)} />);
+function mount(
+  parentStyles: Record<string, string>,
+  parentType?: string
+): void {
+  mountPage(pageOf(parentStyles, parentType));
+}
+
+/** The Button of a page selected, Inside its parent open. */
+function mountPage(page: BlockDocument, canvasRoot?: HTMLElement): void {
+  render(<Host page={page} canvasRoot={canvasRoot} />);
   act(() => editor().select("button"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = document.querySelector<HTMLElement>(
@@ -266,5 +294,199 @@ describe("a block taken out of the flow", () => {
     act(() => editor().select("button"));
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
     expect(document.querySelector('[data-control="inside-parent"]')).toBeNull();
+  });
+});
+
+/** Closes an open tooltip, so the next hover opens its own. */
+function cleanupTooltip(): void {
+  fireEvent.keyDown(document.body, { key: "Escape" });
+}
+
+describe("Align, for a Fit or Fixed block", () => {
+  const CENTRED_COLUMN = {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+  };
+  const align = () =>
+    within(fields()).queryByRole("radiogroup", { name: "Align" });
+  const choices = () =>
+    within(align()!)
+      .getAllByRole("radio")
+      .map(radio => ({
+        name: radio.textContent,
+        on: radio.getAttribute("aria-checked") === "true",
+      }));
+
+  it("offers the parent's place, chosen, then Left, Center and Right", () => {
+    mount(CENTRED_COLUMN);
+    choose("Width", "Fit");
+    expect(choices()).toEqual([
+      { name: "Box's", on: true },
+      { name: "Left", on: false },
+      { name: "Center", on: false },
+      { name: "Right", on: false },
+    ]);
+    // The parent keeps the block centred: no place of its own is written.
+    expect(stored()).toEqual({ width: "fit-content" });
+  });
+
+  it("names the first choice after the parent", () => {
+    for (const [type, name] of [
+      ["core/section", "Section's"],
+      ["core/column", "Column's"],
+      ["core/card", "Card's"],
+    ] as const) {
+      mount(CENTRED_COLUMN, type);
+      choose("Width", "Fixed");
+      expect(choices()[0]?.name).toBe(name);
+      cleanup();
+    }
+    mount({ display: "grid" }, "core/box");
+    choose("Width", "Fit");
+    expect(choices()[0]).toEqual({ name: "Box's", on: true });
+  });
+
+  it("names the block that lays it out, past a Box that draws no box of its own", () => {
+    // The Box is `display: contents`, so the Section places the Button.
+    const page = pageOf(CENTRED_COLUMN, "core/section");
+    const section = page.nodes[0]!;
+    const button = section.slots!.children![0]!;
+    const wrapper = {
+      id: "wrapper",
+      type: "core/box",
+      version: versionOf("core/box"),
+      props: { as: "div" },
+      styles: { base: { base: { display: "contents" } } },
+      slots: { children: [button] },
+    } as BlockNode;
+    mountPage({
+      ...page,
+      nodes: [{ ...section, slots: { children: [wrapper] } } as BlockNode],
+    });
+    choose("Width", "Fit");
+    expect(choices()[0]).toEqual({ name: "Section's", on: true });
+  });
+
+  it("places this block only with Left, Center or Right, and gives it back with the first", () => {
+    mount(CENTRED_COLUMN);
+    choose("Width", "Fit");
+    choose("Align", "Left");
+    expect(stored()).toEqual({ width: "fit-content", alignSelf: "flex-start" });
+    expect(choices()[1]).toEqual({ name: "Left", on: true });
+    choose("Align", "Right");
+    expect(stored().alignSelf).toBe("flex-end");
+    choose("Align", "Box's");
+    expect(stored()).toEqual({ width: "fit-content" });
+  });
+
+  it("resolves Left and Right by the direction of the box that lays the block out, measured on the canvas", () => {
+    // A right-to-left Button in a left-to-right Box: its align-self names the
+    // Box's sides. jsdom computes no direction, so the canvas's elements are
+    // given theirs.
+    const canvasRoot = document.createElement("div");
+    canvasRoot.innerHTML =
+      '<div data-nx-node="box"><span style="display: contents">' +
+      '<button data-nx-node="button">Go</button></span></div>';
+    document.body.append(canvasRoot);
+    const box = canvasRoot.querySelector('[data-nx-node="box"]');
+    const button = canvasRoot.querySelector('[data-nx-node="button"]');
+    const wrapper = box?.firstElementChild;
+    let boxDirection: string | undefined = "ltr";
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(((
+      element: Element,
+      pseudo?: string | null
+    ) => {
+      if (element === button) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: "rtl",
+          display: "inline-block",
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (element === wrapper) {
+        return { display: "contents" } as unknown as CSSStyleDeclaration;
+      }
+      if (element === box && boxDirection !== undefined) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: boxDirection,
+          display: "flex",
+          flexDirection: "column",
+        } as unknown as CSSStyleDeclaration;
+      }
+      return real(element, pseudo);
+    }) as typeof window.getComputedStyle);
+    try {
+      mountPage(pageOf(CENTRED_COLUMN), canvasRoot);
+      choose("Width", "Fit");
+      choose("Align", "Left");
+      expect(stored()).toEqual({
+        width: "fit-content",
+        alignSelf: "flex-start",
+      });
+      expect(choices()[1]).toEqual({ name: "Left", on: true });
+      cleanup();
+      // Where the Box's direction can't be read, the Button's own stands in.
+      boxDirection = undefined;
+      mountPage(pageOf(CENTRED_COLUMN), canvasRoot);
+      choose("Width", "Fit");
+      choose("Align", "Left");
+      expect(stored().alignSelf).toBe("flex-end");
+    } finally {
+      vi.restoreAllMocks();
+      canvasRoot.remove();
+    }
+  });
+
+  it("shows the CSS each choice writes on hover, the parent's as the clear it is", async () => {
+    mount(CENTRED_COLUMN);
+    choose("Width", "Fit");
+    const hintOf = async (name: string): Promise<string> => {
+      fireEvent.pointerMove(within(align()!).getByRole("radio", { name }));
+      const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+      const text = tip.textContent ?? "";
+      fireEvent.pointerLeave(within(align()!).getByRole("radio", { name }));
+      cleanupTooltip();
+      return text;
+    };
+    expect(await hintOf("Box's")).toBe("align-self: auto");
+    expect(await hintOf("Left")).toBe("align-self: flex-start");
+    expect(await hintOf("Center")).toBe("align-self: center");
+    expect(await hintOf("Right")).toBe("align-self: flex-end");
+  });
+
+  it("isn't offered while the width is Fill, nor under a Row", () => {
+    mount(CENTRED_COLUMN);
+    choose("Width", "Fill");
+    expect(align()).toBeNull();
+    cleanup();
+    mount({ display: "flex" });
+    choose("Width", "Fit");
+    expect(align()).toBeNull();
+  });
+
+  it("reads a block stored with the old left pin as Align: Left", () => {
+    mount(CENTRED_COLUMN);
+    act(() => {
+      const node = findNode(editor().document.nodes, "button")!;
+      editor().apply({
+        kind: "update",
+        id: "button",
+        patch: {
+          styles: {
+            ...(node.styles ?? {}),
+            base: { base: { alignSelf: "flex-start" } },
+          },
+        },
+      } as never);
+    });
+    expect(
+      within(within(fields()).getByRole("radiogroup", { name: "Width" }))
+        .getByRole("radio", { name: "Fit" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(choices()[1]).toEqual({ name: "Left", on: true });
   });
 });
