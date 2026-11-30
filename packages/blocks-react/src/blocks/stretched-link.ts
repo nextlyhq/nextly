@@ -16,9 +16,10 @@
  *
  * @module blocks/stretched-link
  */
-import { asOneLine, walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
+import { asOneLine, type BlockNode } from "@nextlyhq/blocks-engine";
 
 import type { PageContext } from "../context";
+import { conditionAllows } from "../visibility";
 
 import { fillItemBindings } from "./list-batch";
 import { text } from "./props";
@@ -93,38 +94,62 @@ export const STRETCHED_LINK_CSS: string = [
 const HEADING_BLOCK = "core/heading";
 
 /**
- * How a heading inside a Collection list's entry reads its words: its
- * list-item bindings filled as the list draws it (`fillItemBindings`, the
- * pass `BlockBoundary` renders it through), since the container is drawn
- * before them. Absent outside a list, where the page's own bindings are
- * already filled.
+ * How the blocks inside a container are read for its link's name inside a
+ * Collection list's entry, where the container is drawn before them: a
+ * heading's words with its list-item bindings filled (`fillItemBindings`,
+ * the pass `BlockBoundary` draws it through), and whether a block's
+ * conditions show it for this entry (`conditionAllows`, the gate the list
+ * draws by), so a heading the entry hides names nothing. Outside a list the
+ * page's bindings are already filled and its hidden blocks already gone.
  */
-export type HeadingFill = (node: BlockNode) => BlockNode["props"];
+export interface HeadingReading {
+  readonly fill: (node: BlockNode) => BlockNode["props"];
+  readonly shown: (node: BlockNode) => boolean;
+}
 
-/** The fill a container drawn in `ctx` reads its headings through. */
-export function headingFillOf(ctx: PageContext): HeadingFill | undefined {
+/** How a container drawn in `ctx` reads the blocks inside it. */
+export function headingReadingOf(ctx: PageContext): HeadingReading | undefined {
   const run = ctx.itemBindingRun;
-  if (run === undefined || ctx.item === undefined) return undefined;
-  return node => fillItemBindings(node, ctx, run).props;
+  if (ctx.item === undefined) return undefined;
+  const held = ctx.heldConditions;
+  return {
+    fill: node =>
+      run === undefined ? node.props : fillItemBindings(node, ctx, run).props,
+    shown: node =>
+      conditionAllows(node, ctx, held === undefined ? {} : { held }),
+  };
 }
 
 /**
- * The words of the first heading inside `node`, depth first in page order,
- * as one line; `undefined` where none holds words. The same order the
- * editor's empty "Screen reader label" shows, so the name an author is told
- * is the one the page gives.
+ * The words of the first heading among `nodes` and inside them, depth first
+ * in page order, as one line; `undefined` where none holds words. A block
+ * the reading does not show is passed over with everything inside it. The
+ * same order the editor's empty "Screen reader label" shows, so the name an
+ * author is told is the one the page gives.
  */
 function firstHeadingWords(
-  node: BlockNode,
-  fill: HeadingFill | undefined
+  nodes: readonly BlockNode[],
+  reading: HeadingReading | undefined
 ): string | undefined {
-  let found: string | undefined;
-  walkNodes(Object.values(node.slots ?? {}).flat(), child => {
-    if (found !== undefined || child.type !== HEADING_BLOCK) return;
-    const words = asOneLine(text((fill?.(child) ?? child.props).text));
-    if (words !== "") found = words;
-  });
-  return found;
+  for (const node of nodes) {
+    const words = headingWordsIn(node, reading);
+    if (words !== undefined) return words;
+  }
+  return undefined;
+}
+
+/** The first heading's words in `node`, itself included. */
+function headingWordsIn(
+  node: BlockNode,
+  reading: HeadingReading | undefined
+): string | undefined {
+  if (reading !== undefined && !reading.shown(node)) return undefined;
+  if (node.type === HEADING_BLOCK) {
+    const props = reading === undefined ? node.props : reading.fill(node);
+    const words = asOneLine(text(props.text));
+    if (words !== "") return words;
+  }
+  return firstHeadingWords(Object.values(node.slots ?? {}).flat(), reading);
 }
 
 /**
@@ -134,25 +159,26 @@ function firstHeadingWords(
  * its address. Page checks and the editor's Link section ask this too, so
  * the container they call unnamed is the one the page names by its address.
  *
- * @param fill - how a heading inside a Collection list's entry reads its
- *   words (`headingFillOf`); absent, as stored.
+ * @param reading - how the blocks inside a Collection list's entry are read
+ *   (`headingReadingOf`); absent, as stored.
  * @experimental Settles with linked containers.
  */
 export function writtenLinkName(
   node: BlockNode,
   label: unknown,
-  fill?: HeadingFill
+  reading?: HeadingReading
 ): string | undefined {
   const own = asOneLine(text(label));
-  return own !== "" ? own : firstHeadingWords(node, fill);
+  if (own !== "") return own;
+  return firstHeadingWords(Object.values(node.slots ?? {}).flat(), reading);
 }
 
 /** What names a container's link, in the order they are asked. */
 export interface StretchedLinkNaming {
   /** The container, for the headings inside it. */
   readonly node: BlockNode;
-  /** How a heading inside a list's entry reads its words, where it does. */
-  readonly fill?: HeadingFill;
+  /** How the blocks inside a list's entry are read, where it is in one. */
+  readonly reading?: HeadingReading;
   /** Its "Screen reader label", as stored. */
   readonly label: unknown;
   /** The linked entry's title, where one was read. */
@@ -170,7 +196,7 @@ export interface StretchedLinkNaming {
  * @experimental Settles with linked containers.
  */
 export function stretchedLinkName(naming: StretchedLinkNaming): string {
-  const written = writtenLinkName(naming.node, naming.label, naming.fill);
+  const written = writtenLinkName(naming.node, naming.label, naming.reading);
   if (written !== undefined) return written;
   const title = asOneLine(naming.title ?? "");
   return title !== "" ? title : naming.address;

@@ -29,6 +29,7 @@ import { pageBindingRun } from "../prepare-document";
 import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from "./index";
+import { headingReadingOf, stretchedLinkName } from "./stretched-link";
 
 const blocks = createBlockResolver(coreBlocks as AnyBlockDefinition[]);
 
@@ -335,6 +336,40 @@ describe("the link's name", () => {
       link => link.textContent
     );
     expect(names).toEqual(["Post 1", "Post 2"]);
+  });
+
+  it("passes over a heading the entry's conditions hide, for the next one shown", () => {
+    const fieldShapes: BlocksFieldShapes = {
+      fieldsOf: ref =>
+        "collection" in ref && ref.collection === "posts"
+          ? [{ name: "featured", type: "checkbox" }]
+          : undefined,
+    };
+    const card = node("k", "core/card", { link: "/blog" }, [
+      {
+        ...heading("pill", "Featured"),
+        visibility: { conditions: [[{ field: "featured", op: "is_true" }]] },
+      },
+      heading("h", "A post"),
+    ]);
+    // The card as a list draws it for one entry: the entry, where it comes
+    // from and its fields, which its blocks' conditions are judged by.
+    const nameFor = (featured: boolean) =>
+      stretchedLinkName({
+        node: card,
+        label: "",
+        title: undefined,
+        address: "/blog",
+        reading: headingReadingOf(
+          createStandaloneContext({
+            item: { id: "1", featured },
+            itemSource: "posts",
+            fieldShapes,
+          })
+        ),
+      });
+    expect(nameFor(true)).toBe("Featured");
+    expect(nameFor(false)).toBe("A post");
   });
 
   it("reads no title inside a Collection list's entry, where each would be a read of its own", async () => {

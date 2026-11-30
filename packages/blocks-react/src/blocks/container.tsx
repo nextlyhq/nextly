@@ -54,7 +54,7 @@ import {
   type LinkAttributes,
 } from "./props";
 import {
-  headingFillOf,
+  headingReadingOf,
   LINKED_ATTRIBUTE,
   STRETCHED_LINK_ATTRIBUTE,
   STRETCHED_LINK_CSS,
@@ -513,7 +513,7 @@ function drawLinked(
     label: props.linkLabel,
     title,
     address: link.href,
-    fill: headingFillOf(ctx),
+    reading: headingReadingOf(ctx),
   });
   return (
     <Tag className={classes} {...{ [LINKED_ATTRIBUTE]: "" }}>

@@ -132,6 +132,13 @@ async function uploadPicture(page: Page): Promise<string> {
   );
 }
 
+/** The published pricing card: the linked container its heading is in. */
+function pricingCardOn(page: Page): Locator {
+  return page
+    .locator("[data-nx-linked]")
+    .filter({ has: page.getByRole("heading", { name: "Pricing plans" }) });
+}
+
 /** Press the middle of an element with the mouse, as a visitor does. */
 async function pressOn(page: Page, target: Locator): Promise<void> {
   const box = await target.boundingBox();
@@ -225,9 +232,7 @@ test.describe("a linked card on a published page", () => {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/${slug}`);
-      const card = page.locator(
-        '[data-nx-linked]:has(h2:text("Pricing plans"))'
-      );
+      const card = pricingCardOn(page);
       // The card keeps its own tag, with one link of its own first inside.
       expect(await card.evaluate(element => element.tagName)).toBe("ARTICLE");
       await pressLeadsTo(
@@ -311,7 +316,7 @@ test.describe("a linked card on a published page", () => {
     page,
   }) => {
     await page.goto(`/${slug}`);
-    const card = page.locator('[data-nx-linked]:has(h2:text("Pricing plans"))');
+    const card = pricingCardOn(page);
     await card.evaluate(element => {
       // Start just before the card, so the next Tab is its first stop.
       const before = document.createElement("button");
