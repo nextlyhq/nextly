@@ -52,6 +52,7 @@ import {
   parentLockedNotFrame,
   parentOffersNoPosition,
   STYLE_PROPERTY_WORDS,
+  styleCannotBeWornHere,
   styleNoLongerOffered,
 } from "./words";
 
@@ -97,6 +98,7 @@ function glossaryTexts(): string[] {
     parentLockedNotFrame("Section"),
     parentOffersNoPosition("Section"),
     styleNoLongerOffered("Dark"),
+    styleCannotBeWornHere("Yellow", "Dark"),
   ];
 }
 

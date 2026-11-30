@@ -13,6 +13,7 @@
 import {
   MAX_CLASSES_PER_NODE,
   blockStyleIndex,
+  blockStyleSwap,
   getBlock,
   isPlainRecord,
   isTokenRef,
@@ -20,6 +21,7 @@ import {
   scaledTokenText,
   starredLooksOf,
   tokenIdentity,
+  type BlockStyleSwap,
   type NamedClass,
   type NodeStyles,
   type SiteTokenSet,
@@ -145,44 +147,22 @@ export function wornLook(
 }
 
 /**
- * A block's classes wearing another look: every look of its type taken off,
- * then the chosen one added (none for the block's own look). Its shared
- * style, and anything else it lists, are kept as they are.
- */
-export function withLook(
-  classes: readonly string[] | undefined,
-  looks: readonly NamedClass[],
-  id: string | null
-): string[] {
-  const ids = new Set(looks.map(look => look.id));
-  const kept = (classes ?? []).filter(each => !ids.has(each));
-  return id === null ? kept : [id, ...kept];
-}
-
-/**
  * What choosing a tile does to a block's classes: nothing, when they would
  * stay as they are (the no-op is the stored list's, not the visible tiles',
  * so a hidden look still comes off); a refusal, when the new list would pass
- * the classes the engine reads per node; else the classes to store.
+ * the classes the engine reads per node; else the classes to store. The
+ * engine's one swap, which a component's style property wears by too.
  */
 export function lookChoice(
   classes: readonly string[] | undefined,
   removable: readonly NamedClass[],
   id: string | null
-):
-  | { readonly kind: "unchanged" }
-  | { readonly kind: "full" }
-  | { readonly kind: "apply"; readonly classes: string[] } {
-  const current = classes ?? [];
-  const next = withLook(current, removable, id);
-  if (
-    next.length === current.length &&
-    next.every((each, index) => each === current[index])
-  ) {
-    return { kind: "unchanged" };
-  }
-  if (next.length > MAX_CLASSES_PER_NODE) return { kind: "full" };
-  return { kind: "apply", classes: next };
+): BlockStyleSwap {
+  return blockStyleSwap(
+    classes,
+    removable.map(look => look.id),
+    id
+  );
 }
 
 /**

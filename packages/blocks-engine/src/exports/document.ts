@@ -170,11 +170,13 @@ export type {
 // save's check and the editor's style tiles read a stored style value by.
 export {
   blockStyleIndex,
+  blockStyleSwap,
   OWN_BLOCK_STYLE,
   STYLE_PROP_PATH,
   styleValueRefusal,
 } from "../style/component-style";
 export type {
   BlockStyleIndex,
+  BlockStyleSwap,
   StyleValueState,
 } from "../style/component-style";

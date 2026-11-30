@@ -765,7 +765,7 @@ function ExposedStyleField({
     source === undefined
       ? undefined
       : styleChoiceOf(row, source.definition, source.library);
-  if (choice === undefined || choice.options.length === 0) {
+  if (choice === undefined) {
     return <NotEditable row={row} />;
   }
   const goneId = `${id}-gone`;

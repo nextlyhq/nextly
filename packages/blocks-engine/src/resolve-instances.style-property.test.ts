@@ -11,6 +11,7 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
   EXPOSED_PROPERTY_TYPES,
+  MAX_CLASSES_PER_NODE,
   type BlockDocument,
   type BlockNode,
   type ComponentDocument,
@@ -183,6 +184,30 @@ describe("resolving a style property", () => {
     expect(
       wornClasses(page([placement("p", { variant: "active" })]), null)
     ).toEqual([["chip-dark", "rounded"]]);
+  });
+
+  it("keeps the component's style where wearing another would pass the classes a block is read for", () => {
+    // A block already listing as many classes as a node is read for, none a
+    // block style of its type: one more would push one it wears off the end.
+    const full = Array.from(
+      { length: MAX_CLASSES_PER_NODE },
+      (_, at) => `shared-${String(at)}`
+    );
+    const crowded: ComponentDocument = {
+      ...CHIP,
+      nodes: [{ ...chipButton, classes: full }],
+    };
+    const crowdedLibrary = [
+      ...LIBRARY,
+      ...full.map((id, at) => style(id, 10 + at)),
+    ];
+    expect(
+      wornClasses(
+        page([placement("p", { variant: "active" })]),
+        crowdedLibrary,
+        crowded
+      )
+    ).toEqual([full]);
   });
 
   it("ignores a stored value that is not a string", () => {

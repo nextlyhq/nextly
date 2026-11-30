@@ -130,6 +130,17 @@ export function styleNoLongerOffered(componentStyle: string): string {
   return `This style no longer exists for this block, so it shows the component’s style, ${componentStyle}.`;
 }
 
+/**
+ * What a copy's Style says when the style it names can't be added: the
+ * block already wears as many styles as a block can.
+ */
+export function styleCannotBeWornHere(
+  style: string,
+  componentStyle: string
+): string {
+  return `${style} can’t be added: this block already wears as many styles as it can, so it shows the component’s style, ${componentStyle}.`;
+}
+
 /** A block's value read from a content field. */
 export const CONNECT_WORDS = {
   connect: "Connect to a field",

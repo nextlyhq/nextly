@@ -53,7 +53,7 @@ import {
 
 import { composedHolds, composedHoldWording } from "../canvas/component-holds";
 import type { RefusalWording } from "../canvas/drag-refusal";
-import { styleNoLongerOffered } from "../glossary/words";
+import { styleCannotBeWornHere, styleNoLongerOffered } from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import type { SavedComponent } from "../panels/add/inserter";
@@ -434,21 +434,50 @@ export function styleChoiceOf(
       ? own
       : row.value;
   const state = styles.state(node.type, stored);
-  const wearable = state.kind === "own" || state.kind === "style";
+  const valid = state.kind === "own" || state.kind === "style";
+  // Shown as the page draws it: a style of the block's type that would push
+  // a class it wears past the ones a block is read for is not worn either.
+  const wearable =
+    valid && styles.wear(node.classes, node.type, stored) !== undefined;
   const shown = wearable ? (stored as string) : own;
+  const options = styleOptions(library, node.type, shown);
+  if (wearable) return { options, shown };
+  const name = (value: unknown): string =>
+    options.find(option => option.value === value)?.label ?? String(value);
+  return {
+    options,
+    shown,
+    gone: valid
+      ? styleCannotBeWornHere(name(stored), name(own))
+      : styleNoLongerOffered(name(own)),
+  };
+}
+
+/**
+ * The styles a Style row offers: the block's own look first, then its
+ * type's styles, as the tiles name them. The block's own look alone where
+ * the type has no styles left, so a copy holding a deleted one can still
+ * go back to it.
+ */
+function styleOptions(
+  library: readonly NamedClass[],
+  blockType: string,
+  shown: string
+): { readonly value: string; readonly label: string }[] {
+  const ownName = ownLookName(blockType);
   const tiles = lookTiles(
     library,
-    node.type,
-    ownLookName(node.type),
+    blockType,
+    ownName,
     shown === OWN_BLOCK_STYLE ? null : shown
   );
-  const options = tiles.map(tile => ({
+  if (tiles.length === 0) {
+    return [{ value: OWN_BLOCK_STYLE, label: ownName ?? "Default" }];
+  }
+  return tiles.map(tile => ({
     value: tile.id ?? OWN_BLOCK_STYLE,
     label: tile.name,
   }));
-  if (wearable) return { options, shown };
-  const ownName = options.find(option => option.value === own)?.label ?? own;
-  return { options, shown, gone: styleNoLongerOffered(ownName) };
 }
 
 /** The composed nodes a placement contributed, in document order. */

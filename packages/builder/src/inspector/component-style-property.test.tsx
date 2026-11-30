@@ -203,6 +203,63 @@ describe("the styles a Style property offers", () => {
   });
 });
 
+describe("a copy's Style where its block's styles are gone", () => {
+  it("keeps the block's own look to go back to, and the warning", () => {
+    const quote: ComponentDocument = {
+      ...CHIP,
+      nodes: [{ ...chipButton, type: "acme/plain" }],
+    };
+    registerBlocks(
+      [
+        {
+          name: "acme/plain",
+          version: 1,
+          description: "A block with no styles.",
+          example: { props: {} },
+          render: () => null,
+        },
+      ] as never,
+      { source: "plain" }
+    );
+    const choice = styleChoiceOf(
+      {
+        id: "style",
+        type: "style",
+        value: "plain-gone",
+        cleared: false,
+        source: "instance",
+      },
+      quote,
+      LIBRARY
+    );
+    expect(choice?.options).toEqual([{ value: "", label: "Default" }]);
+    expect(choice?.gone).toContain("no longer exists");
+  });
+
+  it("says a style that would push a class off the block shows the component's", () => {
+    const full = Array.from({ length: 64 }, (_, at) => `shared-${String(at)}`);
+    const crowded: ComponentDocument = {
+      ...CHIP,
+      nodes: [{ ...chipButton, classes: full }],
+    };
+    const choice = styleChoiceOf(
+      {
+        id: "style",
+        type: "style",
+        value: "chip-yellow",
+        cleared: false,
+        source: "instance",
+      },
+      crowded,
+      LIBRARY
+    );
+    expect(choice?.shown).toBe("");
+    expect(choice?.gone).toContain(
+      "Yellow can’t be added: this block already wears as many styles as it can"
+    );
+  });
+});
+
 describe("a copy's Style row", () => {
   it("shows the component's style, and writes another as the copy's own value", () => {
     const editor = mountCopy(CHIP);

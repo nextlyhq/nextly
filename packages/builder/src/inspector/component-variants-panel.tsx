@@ -680,7 +680,7 @@ function StyleValue({
           component,
           library
         );
-  if (choice === undefined || choice.options.length === 0) {
+  if (choice === undefined) {
     return (
       <p id={id} className="nx-variants__hint">
         Chosen where the component is used

@@ -63,6 +63,49 @@ export type StyleValueState =
   | { readonly kind: "not-a-style" };
 
 /**
+ * What swapping a block's block style does to its classes: nothing, when
+ * they would stay as they are; a refusal, when the new list would pass the
+ * classes the engine reads per node, so one it wears now would stop being
+ * drawn; else the classes to wear. Every block style of its type comes off,
+ * then the chosen one goes first (none for the block's own look); its shared
+ * style, and anything else it lists, are kept as they are.
+ *
+ * The one answer the editor's style tiles and a component's style property
+ * both give.
+ *
+ * @experimental Settles with the component style property.
+ */
+export type BlockStyleSwap =
+  | { readonly kind: "unchanged" }
+  | { readonly kind: "full" }
+  | { readonly kind: "apply"; readonly classes: string[] };
+
+/**
+ * {@link BlockStyleSwap} for a block's classes, the ids its type's block
+ * styles take, and the chosen style (`null` for the block's own look).
+ *
+ * @experimental Settles with the component style property.
+ */
+export function blockStyleSwap(
+  classes: readonly string[] | undefined,
+  bound: Iterable<string>,
+  chosen: string | null
+): BlockStyleSwap {
+  const current = classes ?? [];
+  const off = new Set(bound);
+  const kept = current.filter(each => !off.has(each));
+  const next = chosen === null ? kept : [chosen, ...kept];
+  if (
+    next.length === current.length &&
+    next.every((each, index) => each === current[index])
+  ) {
+    return { kind: "unchanged" };
+  }
+  if (next.length > MAX_CLASSES_PER_NODE) return { kind: "full" };
+  return { kind: "apply", classes: next };
+}
+
+/**
  * The site's block styles, read once per question: those a compile writes,
  * by type, and every style bound to a type that wearing another takes off.
  *
@@ -80,10 +123,9 @@ export interface BlockStyleIndex {
   /** What a stored value comes to for a block of this type. */
   state(blockType: string, value: unknown): StyleValueState;
   /**
-   * A block's classes wearing a stored value: every block style of its type
-   * taken off, then the chosen one first; its shared style and anything
-   * else it lists kept as they are. `undefined` when the value doesn't
-   * qualify, so the block keeps what it wears.
+   * A block's classes wearing a stored value ({@link blockStyleSwap}).
+   * `undefined` when the value doesn't qualify, or when wearing it would
+   * pass the classes a node is read for, so the block keeps what it wears.
    */
   wear(
     classes: readonly string[] | undefined,
@@ -167,9 +209,15 @@ export function blockStyleIndex(library: unknown): BlockStyleIndex {
   ): string[] | undefined => {
     const chosen = state(blockType, value);
     if (chosen.kind !== "own" && chosen.kind !== "style") return undefined;
-    const off = new Set(bound(blockType).map(cls => cls.id));
-    const kept = (classes ?? []).filter(each => !off.has(each));
-    return chosen.kind === "own" ? kept : [chosen.id, ...kept];
+    const swap = blockStyleSwap(
+      classes,
+      bound(blockType).map(cls => cls.id),
+      chosen.kind === "own" ? null : chosen.id
+    );
+    // Past the classes a node is read for, one it wears now would stop
+    // being drawn: the block keeps the component's style instead.
+    if (swap.kind === "full") return undefined;
+    return swap.kind === "apply" ? swap.classes : [...(classes ?? [])];
   };
 
   const worn = (
