@@ -40,7 +40,6 @@ import type React from "react";
 import {
   actorPhraseParts,
   actorSubject,
-  leadSubject,
 } from "@admin/components/features/versions/history-story-attribution";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
@@ -106,8 +105,9 @@ function repeatText(activity: Activity): string {
 
 /**
  * The width from which a row's title says the whole phrase: Tailwind's `xl`. Below it the title
- * keeps who acted and what they did, and how it arrived (from the command line, approved on
- * phone) moves to the meta line, so the sentence's verb is not pushed past what the row shows.
+ * keeps who acted and what they did ("Claude Code saved Doc 1"), and what stood behind them
+ * (for Sara, from the command line, approved on phone) moves to the meta line, so the
+ * sentence's verb is not pushed past what the row shows.
  */
 const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
 
@@ -157,25 +157,28 @@ function activitySubject(activity: Activity, settings: boolean): string {
 /**
  * What a row's title says: who did what to which document, and how many times. Wide, the actor
  * with who stood behind them ("Claude Code, for Ana, approved on phone,") is the sentence's
- * subject; `narrow`, only its lead ("Claude Code, for Ana,"), the clauses going to the meta line.
+ * subject; `narrow`, only its lead ("Claude Code"), the clauses going to the meta line.
  */
 function activityTitle(row: ActivityRow, narrow: boolean): string {
   const { activity, settings } = row;
   const subject = activitySubject(activity, settings);
   const actor = narrow
-    ? leadSubject(partsOf(row))
+    ? partsOf(row).lead
     : actorSubject(activity.user.name, activity.attribution ?? {});
   return `${actor} ${activity.action} ${subject}${repeatText(activity)}`;
 }
 
-/** The meta field a narrow row's clauses go to, before the collection: "approved on phone · Posts". */
+/**
+ * The meta field a narrow row's clauses go to, before the collection, each its own part of the
+ * line: "for Ana · approved on phone · Posts".
+ */
 const howField: ListField<ActivityRow> = {
   key: "how",
   label: "How",
   role: "meta",
   present: row => {
     const { clauses } = partsOf(row);
-    return clauses.length > 0 ? clauses.join(", ") : undefined;
+    return clauses.length > 0 ? clauses.join(" · ") : undefined;
   },
 };
 

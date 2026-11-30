@@ -8,7 +8,6 @@ import {
   actorPhraseParts,
   actorSubject,
   attributedActorName,
-  leadSubject,
 } from "../history-story-attribution";
 
 describe("who acted, with who stood behind them", () => {
@@ -201,31 +200,27 @@ describe("the phrase in parts, for a row that shows them apart", () => {
     approvalDecision: "refused",
   };
 
-  it("leads with the agent for the person, then where it ran and the approval", () => {
+  it("leads with the agent, then who it acted for, where it ran and the approval", () => {
     expect(actorPhraseParts("Ana", agentOnPhone)).toEqual({
-      lead: "Claude Code, for Ana",
-      leadHasClause: true,
-      clauses: ["from the command line", "approved on phone"],
+      lead: "Claude Code",
+      clauses: ["for Ana", "from the command line", "approved on phone"],
+    });
+    expect(
+      actorPhraseParts("Ana", { agentName: "Claude Code", actorIsKey: true })
+    ).toEqual({ lead: "Claude Code", clauses: ["with Ana"] });
+  });
+
+  it("leads with the person alone when no agent acted, their own commas included", () => {
+    expect(actorPhraseParts("Malik, Sara", {})).toEqual({
+      lead: "Malik, Sara",
+      clauses: [],
     });
   });
 
   it("leads with a deployment in the actor's place, then the decision", () => {
     expect(actorPhraseParts("Ana", deploymentInAdmin)).toEqual({
       lead: "Deployment (Vercel build, commit 3f2a1c9)",
-      leadHasClause: false,
       clauses: ["refused in the admin"],
     });
-  });
-
-  it("closes a lead with a clause of its own before the verb, and leaves a bare name as it was", () => {
-    expect(leadSubject(actorPhraseParts("Ana", agentOnPhone))).toBe(
-      "Claude Code, for Ana,"
-    );
-    expect(
-      leadSubject(actorPhraseParts("Malik, Sara", { door: "local" }))
-    ).toBe("Malik, Sara");
-    expect(leadSubject(actorPhraseParts("Ana", deploymentInAdmin))).toBe(
-      "Deployment (Vercel build, commit 3f2a1c9)"
-    );
   });
 });

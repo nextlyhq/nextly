@@ -386,8 +386,8 @@ describe("the Team activity card", () => {
       ]);
       const said = rowsSaid();
       expect(said.map(r => r.title)).toEqual([
-        // The agent's own clause stays in its sentence, closed so the verb is the agent's.
-        expect.stringContaining("Claude Code, for Ana, saved Doc 1"),
+        // The agent leads its own sentence; who it acted for goes beneath.
+        expect.stringContaining("Claude Code saved Doc 1"),
         expect.stringContaining("Ana saved Doc 2"),
         expect.stringContaining(
           "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
@@ -395,7 +395,7 @@ describe("the Team activity card", () => {
         expect.stringContaining("Ana saved Doc 4"),
       ]);
       expect(said.map(r => r.meta)).toEqual([
-        "approved on phone · posts",
+        "for Ana · approved on phone · posts",
         "from the command line · posts",
         "approved in the admin · posts",
         "posts",
