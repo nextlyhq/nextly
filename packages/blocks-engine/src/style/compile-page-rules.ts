@@ -227,9 +227,9 @@ export function envelopeRules(
               ? weightlessAnchor === undefined
                 ? rule.selector
                 : `${weightlessAnchor} :where(${rule.selector})`
-              : (weightlessAnchor === undefined
-              ? `${selector}${stateSelectors[state]}${rule.descendant}`
-              : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`),
+              : weightlessAnchor === undefined
+                ? `${selector}${stateSelectors[state]}${rule.descendant}`
+                : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`,
           declarations: withContainInset(
             rule.declarations,
             rule.descendant === ""

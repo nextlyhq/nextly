@@ -218,7 +218,7 @@ describe("Row", () => {
 
   it("writes Spread, Wrap and Reverse order", () => {
     mount({ base: { base: { display: "flex" } } });
-    choose("Spread", "Space between");
+    choose("Spread", "Spread out");
     expect(stored().justifyContent).toBe("space-between");
     fireEvent.click(
       within(arrange()).getByRole("switch", { name: "Wrap onto new lines" })
@@ -412,5 +412,109 @@ describe("rows and columns set apart with a variable", () => {
       },
     } as never);
     expect(rowNames()).toContain("Between rows");
+  });
+});
+
+describe("a Row's Wrap and Spread, as drawn", () => {
+  const ROW = { base: { base: { display: "flex" } } };
+  const switchNamed = (name: string) =>
+    within(arrange()).getByRole("switch", { name });
+  /** A switch's state and look: what its styles are drawn by. */
+  const looks = (element: HTMLElement) => ({
+    state: element.getAttribute("data-state"),
+    checked: element.getAttribute("aria-checked"),
+    className: element.getAttribute("class"),
+  });
+  /** The words a control's hint shows on hover. */
+  async function hintOn(element: HTMLElement): Promise<string> {
+    fireEvent.pointerMove(element);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    const text = tip.textContent ?? "";
+    fireEvent.pointerLeave(element);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    return text;
+  }
+
+  it("draws Wrap on and off as Reverse order is drawn, its hint kept", async () => {
+    mount(ROW);
+    const wrap = switchNamed("Wrap onto new lines");
+    const reverse = switchNamed("Reverse order");
+    expect(looks(wrap)).toEqual({ ...looks(reverse), state: "unchecked" });
+    fireEvent.click(wrap);
+    fireEvent.click(reverse);
+    expect(looks(switchNamed("Wrap onto new lines"))).toEqual({
+      ...looks(switchNamed("Reverse order")),
+      state: "checked",
+    });
+    expect(await hintOn(switchNamed("Wrap onto new lines"))).toBe(
+      "flex-wrap: wrap"
+    );
+  });
+
+  it("shows Spread as four icons, each named and hinted by the CSS it writes", async () => {
+    mount(ROW);
+    const radios = within(group("Spread")).getAllByRole("radio");
+    expect(radios.map(radio => radio.getAttribute("aria-label"))).toEqual([
+      "Packed",
+      "Spread out",
+      "Space around",
+      "Even",
+    ]);
+    // Icons, not words: nothing to squeeze the row's label.
+    for (const radio of radios) {
+      expect(radio.textContent).toBe("");
+      expect(radio.querySelector("svg")).not.toBeNull();
+    }
+    expect(await hintOn(radios[1]!)).toContain("Spread out");
+    expect(await hintOn(radios[1]!)).toContain(
+      "justify-content: space-between"
+    );
+    expect(await hintOn(radios[3]!)).toContain("justify-content: space-evenly");
+  });
+
+  it("calls the choice Spread out, and keeps the gap's own name", () => {
+    mount(ROW);
+    choose("Spread", "Spread out");
+    expect(marked("Spread", "Spread out")).toBe("true");
+    expect(arrange().textContent).toContain(
+      "Spread is on: it places blocks along the row."
+    );
+    expect(
+      within(group("Spread")).queryByRole("radio", { name: "Space between" })
+    ).toBeNull();
+    // The gap keeps its name until it is renamed with the panel's words.
+    expect(rowNames()).toContain("Space between");
+  });
+
+  it("points Packed where the blocks pack: at Align's place, or the row's own start", () => {
+    const packedIcon = () =>
+      within(group("Spread"))
+        .getByRole("radio", { name: "Packed" })
+        .getAttribute("data-icon");
+    mount(ROW);
+    expect(packedIcon()).toBe("AlignHorizontalJustifyStart");
+    choose("Align", "Top center");
+    expect(packedIcon()).toBe("AlignHorizontalJustifyCenter");
+    cleanup();
+    // Reversed, the row starts at its right edge, where Packed puts them.
+    mount({
+      base: { base: { display: "flex", flexDirection: "row-reverse" } },
+    });
+    expect(packedIcon()).toBe("AlignHorizontalJustifyEnd");
+  });
+
+  it("moves and chooses with the arrow keys, marking the chosen one", () => {
+    mount(ROW);
+    const packed = within(group("Spread")).getByRole("radio", {
+      name: "Packed",
+    });
+    fireEvent.keyDown(packed, { key: "ArrowRight" });
+    expect(stored().justifyContent).toBe("space-between");
+    expect(marked("Spread", "Spread out")).toBe("true");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Spread out"
+    );
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(marked("Spread", "Packed")).toBe("true");
   });
 });

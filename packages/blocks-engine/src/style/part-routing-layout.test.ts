@@ -104,7 +104,10 @@ describe("a part that takes the root's display", () => {
     ).toEqual(["margin-block-start: 1rem"]);
     // And their gap, once the body is made a row.
     expect(
-      bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS}, ${TYPE_CLASS}${SHELL} > ${BODY})`)
+      bodiesAt(
+        css,
+        `${ANCHOR} :where(${TYPE_CLASS}, ${TYPE_CLASS}${SHELL} > ${BODY})`
+      )
     ).toEqual(["gap: 1rem"]);
   });
 
@@ -183,10 +186,14 @@ describe("a part that takes the root's display", () => {
       },
     } as unknown as StyleCompileContext["blockParts"];
     const css = compile({}, { blockParts: nested });
-    const flow = [...css.matchAll(/:where\(([^{]*)\) \{ margin-block-start: 1rem \}/g)]
+    const flow = [
+      ...css.matchAll(/:where\(([^{]*)\) \{ margin-block-start: 1rem \}/g),
+    ]
       .map(match => match[1] ?? "")
       .find(selector => selector.startsWith(`${TYPE_CLASS}${GAP} > * + *`));
-    expect(flow).toContain(`${TYPE_CLASS}${GAP}${SHELL} > ${FRAME} > ${BODY} > * + *`);
+    expect(flow).toContain(
+      `${TYPE_CLASS}${GAP}${SHELL} > ${FRAME} > ${BODY} > * + *`
+    );
     expect(flow).toContain(
       `${TYPE_CLASS}${GAP}${SHELL} > ${FRAME} > * + ${BODY} > :first-child`
     );
@@ -199,7 +206,9 @@ describe("a part that takes the root's display", () => {
     const own = `.${nodeClassName("b1")}`;
     const rulesOf = (css: string) =>
       [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-        .map(match => `${(match[1] ?? "").trim()} { ${(match[2] ?? "").trim()} }`)
+        .map(
+          match => `${(match[1] ?? "").trim()} { ${(match[2] ?? "").trim()} }`
+        )
         .filter(rule => rule.includes(own));
     const beside = rulesOf(compile({}, {}, [box]));
     const alone = rulesOf(compile({}, { blockParts: UNROUTED }, [box]));
@@ -266,9 +275,9 @@ describe("a part that takes the root's display", () => {
     expect(bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS})`)).toEqual([
       "gap: 1rem",
     ]);
-    expect(
-      bodiesAt(css, `${ANCHOR} :where(${node}${GAP} > * + *)`)
-    ).toEqual(["margin-block-start: 0"]);
+    expect(bodiesAt(css, `${ANCHOR} :where(${node}${GAP} > * + *)`)).toEqual([
+      "margin-block-start: 0",
+    ]);
     expect(css).not.toContain(BODY.slice(1) + " >");
   });
 });

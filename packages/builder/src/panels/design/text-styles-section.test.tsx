@@ -11,6 +11,7 @@ import {
   BASE_BREAKPOINT,
   fluidValue,
   type BreakpointSet,
+  type FontFaceDef,
   type NamedClass,
   type NodeStyles,
   type SiteTokenSet,
@@ -31,6 +32,7 @@ import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "./shared-styles-types";
+import { FontChoicesContext } from "./font-family-field";
 import { TextStylesSection } from "./text-styles-section";
 
 afterEach(cleanup);
@@ -92,6 +94,8 @@ function mount(
     pageBlocks?: PageClassBlocks;
     readOnly?: boolean;
     access?: Partial<SharedStylesAccess>;
+    /** The site's font faces, as Design's host gives them. */
+    faces?: readonly FontFaceDef[];
   } = {}
 ) {
   let library: readonly NamedClass[] = options.library ?? [card, eyebrow];
@@ -113,17 +117,21 @@ function mount(
     ...options.access,
   } as unknown as SharedStylesAccess;
   const view = render(
-    <TextStylesSection
-      library={library}
-      tokens={options.tokens ?? { tokens: [] }}
-      pageBlocks={options.pageBlocks ?? { counts: new Map(), complete: true }}
-      mode="light"
-      breakpoints={breakpoints}
-      readOnly={options.readOnly ?? false}
-      onEditClasses={edit}
-      host={{ mayChange: !(options.readOnly ?? false), writeStyles }}
-      access={access}
-    />
+    <FontChoicesContext.Provider
+      value={{ faces: options.faces ?? [], fromCode: [] }}
+    >
+      <TextStylesSection
+        library={library}
+        tokens={options.tokens ?? { tokens: [] }}
+        pageBlocks={options.pageBlocks ?? { counts: new Map(), complete: true }}
+        mode="light"
+        breakpoints={breakpoints}
+        readOnly={options.readOnly ?? false}
+        onEditClasses={edit}
+        host={{ mayChange: !(options.readOnly ?? false), writeStyles }}
+        access={access}
+      />
+    </FontChoicesContext.Provider>
   );
   return { edit, writeStyles, access, stored: () => library, view };
 }
@@ -677,5 +685,34 @@ describe("a size made fluid", () => {
     expect(typed?.styles.base?.[BASE_BREAKPOINT]?.fontSize).toBe(
       "clamp(1rem, 2vw, 3rem)"
     );
+  });
+});
+
+describe("a text style's row in the site's font", () => {
+  it("draws its sample in the site's face, by a name only previews use", () => {
+    const display: NamedClass = {
+      ...eyebrow,
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: {
+            fontSize: "40px",
+            fontFamily: '"Bebas Neue", sans-serif',
+          },
+        },
+      } as NodeStyles,
+    };
+    mount({
+      library: [card, display],
+      faces: [
+        {
+          family: "Bebas Neue",
+          src: [{ url: "/api/media/bebas-neue.woff2", format: "woff2" }],
+        },
+      ],
+    });
+    const sample = row(/^Text styles: Eyebrow/).querySelector<HTMLElement>(
+      ".nx-site-text__preview"
+    );
+    expect(sample?.style.fontFamily).toMatch(/^"nx-panel-font-\d+", /);
   });
 });

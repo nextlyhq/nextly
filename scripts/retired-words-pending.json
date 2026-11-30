@@ -30,9 +30,6 @@
     "Insert column to the left",
     "Insert column to the right"
   ],
-  "packages/admin/src/components/features/releases/ScheduleReleaseDialog.tsx": [
-    "Not a timezone this browser recognises. Use an IANA name such as Europe/Berlin."
-  ],
   "packages/admin/src/components/features/settings/EmailTemplateForm/EmailTemplateForm.tsx": [
     "Click into a heading, text, button label or alt text, then insert the variable."
   ],
@@ -124,9 +121,6 @@
   ],
   "packages/builder/src/inspector/style-inspector/editing-chips.tsx": [
     "Keep the look on this block only"
-  ],
-  "packages/builder/src/inspector/style-inspector/plain-layout-controls.tsx": [
-    "Space between"
   ],
   "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
     "Space between",
