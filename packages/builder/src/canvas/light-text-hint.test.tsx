@@ -266,13 +266,43 @@ describe("the Use light text hint", () => {
     // The container's name, as Layers calls it, never the text block's.
     expect(words).toBe("Text in Section is now light");
     expect(options.action.label).toBe("Undo");
-    // The edit is the newest step: Undo takes it back as the editor's undo.
+    // Undo takes the color back as its own step, never by undoing the
+    // newest step: the section's color is cleared again.
     const lit = vi.mocked(editor.apply).mock.results[0]?.value as BlockDocument;
     const now = editorAt(lit, 2, "t");
     view.rerender(<Canvas editor={now} />);
     options.action.onClick();
-    expect(now.undo).toHaveBeenCalledTimes(1);
-    expect(now.apply).not.toHaveBeenCalled();
+    expect(now.undo).not.toHaveBeenCalled();
+    expect(now.apply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "hero",
+        patch: { styles: { base: { base: { backgroundColor: "#111827" } } } },
+      })
+    );
+  });
+
+  it("never undoes a newer step, such as a site style changed since", () => {
+    // A site style change is a newer step in the editor's history that leaves
+    // the page as it was: undoing the newest step would take that back.
+    const after = page(section("hero", "#111827", [text("t")]));
+    const { view, editor } = landOn(
+      page(section("hero", "#111827", [])),
+      after,
+      "t"
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const [, options] = toastSuccess.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    const lit = vi.mocked(editor.apply).mock.results[0]?.value as BlockDocument;
+    const now = editorAt(lit, 3, "t");
+    view.rerender(<Canvas editor={now} />);
+    options.action.onClick();
+    expect(now.undo).not.toHaveBeenCalled();
+    expect(now.apply).toHaveBeenCalledTimes(1);
   });
 
   it("takes back the color alone, keeping later edits, once the page has moved on", () => {
@@ -317,7 +347,7 @@ describe("the Use light text hint", () => {
     );
   });
 
-  it("lands nothing on a redo, which comes back to a page an undo left", () => {
+  it("offers the hint again on a redo that brings dark text back", () => {
     const empty = page(section("hero", "#111827", []));
     const added = page(section("hero", "#111827", [text("t")]));
     // Added, undone, then redone: the redone page is a new object with the
@@ -326,7 +356,8 @@ describe("the Use light text hint", () => {
     view.rerender(<Canvas editor={editorAt(empty, 0, null)} />);
     const redone = page(section("hero", "#111827", [text("t")]));
     view.rerender(<Canvas editor={editorAt(redone, 1, "t")} />);
-    expect(hint()).toBeNull();
+    // The dark text is back on the dark section, as hard to read as before.
+    expect(hint()).not.toBeNull();
   });
 
   it("goes once the author selects a block elsewhere", () => {
@@ -362,7 +393,8 @@ describe("the Use light text hint", () => {
     const elsewhere = editorAt(lit, 2, "hero");
     view.rerender(<Canvas editor={elsewhere} />);
     options.action.onClick();
-    expect(elsewhere.undo).toHaveBeenCalledTimes(1);
+    expect(elsewhere.apply).toHaveBeenCalledTimes(1);
+    expect(elsewhere.undo).not.toHaveBeenCalled();
     expect(elsewhere.select).toHaveBeenCalledWith("t");
     view.rerender(<Canvas editor={editorAt(after, 2, "t")} />);
     expect(hint()).not.toBeNull();

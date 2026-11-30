@@ -29,7 +29,6 @@ import {
 import { toast } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { MAX_HISTORY } from "../editor-history";
 import type { EditorState } from "../editor-state";
 import { LIGHT_TEXT_WORDS } from "../editor-words";
 import type { Rect } from "../geometry";
@@ -84,11 +83,11 @@ const COLOR_ADDRESS = {
  * The text block that last landed where it can't be read and can be helped,
  * or `null`, and a way to set it.
  *
- * Set by a fresh edit that lands one: a step added to undo that is neither a
- * redo nor a typing run joined to the last step. A redo is told apart by its
- * content, which matches a page an undo left (history keeps edits, not pages,
- * so a redone page is a new object). Cleared once the author selects another
- * block, so the hint never lingers over a layout they chose.
+ * Set by an edit that lands one: a step added to undo, not a typing run
+ * joined to the last step. A redo that brings dark text back onto a dark
+ * section counts too, since the text is as hard to read as it was; an undo
+ * lands nothing. Cleared once the author selects another block, so the hint
+ * never lingers over a layout they chose.
  */
 function useLandedBlock(
   editor: EditorState,
@@ -98,32 +97,18 @@ function useLandedBlock(
     document: editor.document,
     depth: editor.undoDepth,
   });
-  // The pages undo has left, by content, which a redo comes back to.
-  const undone = React.useRef<string[]>([]);
   const [landed, setLanded] = React.useState<string | null>(null);
   React.useEffect(() => {
     const before = seen.current;
     seen.current = { document: editor.document, depth: editor.undoDepth };
     if (before.document === editor.document) return;
     // Another document altogether (the editor switched to a header and
-    // back): nothing landed, and what undo had left belongs to the other.
+    // back): nothing landed, and a hint for the other page goes.
     if (!samePage(before.document, editor.document)) {
-      undone.current = [];
       setLanded(null);
       return;
     }
-    if (editor.undoDepth < before.depth) {
-      undone.current = [
-        JSON.stringify(before.document.nodes),
-        ...undone.current,
-      ].slice(0, MAX_HISTORY);
-      return;
-    }
-    if (editor.undoDepth === before.depth) return;
-    const shown = JSON.stringify(editor.document.nodes);
-    if (undone.current.includes(shown)) return;
-    // A fresh edit: nothing is left to redo.
-    undone.current = [];
+    if (editor.undoDepth <= before.depth) return;
     const helped = landedTextBlocks(before.document, editor.document).find(
       id => lightTextFix(editor.document, id, site) !== undefined
     );
@@ -342,20 +327,15 @@ export function LightTextHint({
         label: LIGHT_TEXT_WORDS.undo,
         onClick: () => {
           const now = latest.current;
-          // The newest step is this one: undo takes it back exactly. Later
-          // edits since: take back the color alone, keeping theirs, and only
-          // while it is still the one this set; a color the author chose
-          // since is theirs, and stays.
-          if (now.document === applied) {
-            void now.undo();
-          } else if (
-            JSON.stringify(colorOf(now.document, offered.painter)) === lit
-          ) {
-            const op = revertOp(now.document, offered.painter, before);
-            if (op !== null) now.apply(op);
-          } else {
+          // Takes back the color alone, as its own step, never by undoing
+          // the newest step, which may be another change (a site style)
+          // made since. Only while the container still has the color this
+          // set: a color the author chose since is theirs, and stays.
+          if (JSON.stringify(colorOf(now.document, offered.painter)) !== lit) {
             return;
           }
+          const op = revertOp(now.document, offered.painter, before);
+          if (op === null || now.apply(op) === null) return;
           // The dark text is back, and so is the hint, on its block.
           now.select(offered.nodeId);
           setLanded(offered.nodeId);
