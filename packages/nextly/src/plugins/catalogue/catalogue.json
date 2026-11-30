@@ -19,7 +19,7 @@
     {
       "package": "@nextlyhq/plugin-mcp",
       "shortName": "mcp",
-      "description": "Experimental: serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes"
+      "description": "Serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes"
     }
   ]
 }
