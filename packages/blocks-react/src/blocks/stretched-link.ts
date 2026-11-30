@@ -16,7 +16,11 @@
  *
  * @module blocks/stretched-link
  */
-import { asOneLine, type BlockNode } from "@nextlyhq/blocks-engine";
+import {
+  asOneLine,
+  COLLECTION_LIST_TYPE,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
 
 import type { PageContext } from "../context";
 import { conditionAllows } from "../visibility";
@@ -123,7 +127,8 @@ export function headingReadingOf(ctx: PageContext): HeadingReading | undefined {
 /**
  * The words of the first heading among `nodes` and inside them, depth first
  * in page order, as one line; `undefined` where none holds words. A block
- * the reading does not show is passed over with everything inside it. The
+ * the reading does not show is passed over with everything inside it, and so
+ * is a Collection list, which draws per entry what it holds. The
  * same order the editor's empty "Screen reader label" shows, so the name an
  * author is told is the one the page gives.
  */
@@ -144,6 +149,9 @@ function headingWordsIn(
   reading: HeadingReading | undefined
 ): string | undefined {
   if (reading !== undefined && !reading.shown(node)) return undefined;
+  // A Collection list draws its blocks per entry, or its empty state, as its
+  // data decides, never as stored: what it holds names nothing here.
+  if (node.type === COLLECTION_LIST_TYPE) return undefined;
   if (node.type === HEADING_BLOCK) {
     const props = reading === undefined ? node.props : reading.fill(node);
     const words = asOneLine(text(props.text));

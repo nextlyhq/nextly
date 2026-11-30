@@ -242,6 +242,18 @@ describe("the link's name", () => {
     expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe("First heading");
   });
 
+  it("is not a heading a Collection list inside holds, which it draws per entry", async () => {
+    const doc = await page([
+      node("k", "core/card", { link: "/blog" }, [
+        node("list", "core/collection-loop", { collection: "posts" }, [
+          heading("item", "Template title"),
+        ]),
+        heading("h", "Latest posts"),
+      ]),
+    ]);
+    expect(ownLinks(rootOf(doc, "card"))[0]?.textContent).toBe("Latest posts");
+  });
+
   it("is the linked entry's title where the container has no heading", async () => {
     const asked: string[] = [];
     const doc = await page(
