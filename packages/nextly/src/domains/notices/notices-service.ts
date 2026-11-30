@@ -1377,7 +1377,8 @@ export interface NoticesPruneDb {
     table: string,
     options: {
       columns: string[];
-      where: { and: VersionsWhereCondition[] };
+      // Nested: retention asks "old by both times, and not an open alert".
+      where: VersionsWhere;
       orderBy: { column: string; direction: "asc" | "desc" }[];
       limit: number;
     }
