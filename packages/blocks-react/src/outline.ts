@@ -46,6 +46,7 @@
  * @module outline
  */
 import {
+  asOneLine,
   BASE_BREAKPOINT,
   deviceVisibility,
   renderedDomId,
@@ -217,7 +218,7 @@ function headingsOfBlock(node: BlockNode): readonly Found[] {
   const props = node.props ?? {};
   if (node.type === HEADING_BLOCK) {
     // Its words as `core/heading` draws them, spaces as a reader sees them.
-    const words = text(props.text).replace(/\s+/g, " ").trim();
+    const words = asOneLine(text(props.text));
     if (words === "") return [];
     return [
       {
@@ -535,7 +536,8 @@ export function headingAnchors(
   words: string
 ): readonly string[] {
   const place = ctx.itemPosition;
-  const drawn = words.replace(/\s+/g, " ").trim();
+  // One line, as every reader of a heading reads it.
+  const drawn = asOneLine(words);
   // Inside a list's entry the words may be the entry's own, bound to an
   // item field and filled after the outline.
   if (ctx.outline !== undefined && place !== undefined) {
