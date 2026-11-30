@@ -100,9 +100,38 @@ export function landedTextBlocks(
   after: BlockDocument
 ): string[] {
   const was = indexOf(before);
-  return [...indexOf(after)].flatMap(([id, { node, parent }]) =>
-    TEXT_TYPES.has(node.type) && was.get(id)?.parent !== parent ? [id] : []
+  const now = indexOf(after);
+  // Compared by the whole line of containers above, so text moved together
+  // with the box around it has landed too.
+  return [...now].flatMap(([id, { node }]) =>
+    TEXT_TYPES.has(node.type) &&
+    (!was.has(id) || ancestryOf(was, id) !== ancestryOf(now, id))
+      ? [id]
+      : []
   );
+}
+
+/** The ids above a block, nearest first, as one comparable value. */
+function ancestryOf(index: ReturnType<typeof indexOf>, id: string): string {
+  const line: string[] = [];
+  for (
+    let parent = index.get(id)?.parent ?? null;
+    parent !== null;
+    parent = index.get(parent)?.parent ?? null
+  ) {
+    line.push(parent);
+  }
+  return line.join(" ");
+}
+
+/** Whether `id` is `ancestor` or sits somewhere inside it. */
+export function contains(
+  document: BlockDocument,
+  ancestor: string,
+  id: string
+): boolean {
+  if (ancestor === id) return true;
+  return ancestryOf(indexOf(document), id).split(" ").includes(ancestor);
 }
 
 /** The page as the contrast rule reads it, from the stored blocks. */
@@ -211,7 +240,13 @@ export function lightTextFix(
       ? undefined
       : indexOf(document).get(painterId)?.node;
   if (painterId === undefined || painter === undefined) return undefined;
-  for (const color of candidatesFor(at.background, site.tokens)) {
+  // Only colors lighter than the background, so the help is always light
+  // text, as its words say; a background where only darker text would read
+  // gets none.
+  const ground = at.background;
+  for (const color of candidatesFor(ground, site.tokens).filter(color =>
+    lighterThan(color, ground, site.tokens)
+  )) {
     const write = styleWriteOp(
       painterId,
       painter.styles,
@@ -224,7 +259,7 @@ export function lightTextFix(
       color
     );
     if (!write.ok || write.op === null) continue;
-    if (passesAfter(document, write.op, nodeId, site)) {
+    if (passesAfter(document, write.op, nodeId, painterId, site)) {
       return { nodeId, painter: painterId, op: write.op };
     }
   }
@@ -236,6 +271,7 @@ function passesAfter(
   document: BlockDocument,
   op: BuilderOp,
   nodeId: string,
+  painter: string,
   site: LightTextSite
 ): boolean {
   let next: BlockDocument;
@@ -245,8 +281,47 @@ function passesAfter(
     // An edit the document refuses is not one to offer.
     return false;
   }
-  const after = contrastAt(contrastPageOf(next, site), nodeId, {
-    wordless: true,
+  const page = contrastPageOf(next, site);
+  const after = contrastAt(page, nodeId, { wordless: true });
+  if (after === undefined || after.finding !== undefined) return false;
+  // Every other text inside the container inherits the color too: one that
+  // read before (a light card on the dark band, say) must still read.
+  const before = contrastPageOf(document, site);
+  return textInside(document, painter).every(
+    id =>
+      id === nodeId ||
+      contrastAt(before, id)?.finding !== undefined ||
+      contrastAt(page, id)?.finding === undefined
+  );
+}
+
+/** The text blocks inside a container, by id. */
+function textInside(document: BlockDocument, container: string): string[] {
+  const index = indexOf(document);
+  return [...index].flatMap(([id, { node }]) =>
+    TEXT_TYPES.has(node.type) &&
+    id !== container &&
+    ancestryOf(index, id).split(" ").includes(container)
+      ? [id]
+      : []
+  );
+}
+
+/** Pure black, the end a color's lightness is measured against. */
+const BLACK: StyleValue = "#000000";
+
+/** Whether a color is lighter than the background, in each mode. */
+function lighterThan(
+  color: StyleValue,
+  ground: StyleValue | undefined,
+  tokens: SiteTokenSet | undefined
+): boolean {
+  return (["light", "dark"] as const).every(mode => {
+    const text = contrastOf(color, BLACK, tokens, mode)?.ratio;
+    const under =
+      ground === undefined
+        ? undefined
+        : contrastOf(ground, BLACK, tokens, mode)?.ratio;
+    return text === undefined || under === undefined || text > under;
   });
-  return after !== undefined && after.finding === undefined;
 }

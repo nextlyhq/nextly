@@ -44,6 +44,7 @@ import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isHTMLElement } from "./dom-kind";
 import {
+  CANVAS_LAYER_ATTRIBUTE,
   canvasContentRect,
   layoutFragments,
   overlaySpaceOf,
@@ -51,6 +52,7 @@ import {
 } from "./geometry-dom";
 import { useLightTextWarningSetter } from "./hovered-block";
 import {
+  contains,
   landedTextBlocks,
   lightTextFix,
   samePage,
@@ -107,6 +109,7 @@ function useLandedBlock(
     // back): nothing landed, and what undo had left belongs to the other.
     if (!samePage(before.document, editor.document)) {
       undone.current = [];
+      setLanded(null);
       return;
     }
     if (editor.undoDepth < before.depth) {
@@ -126,12 +129,19 @@ function useLandedBlock(
     );
     if (helped !== undefined) setLanded(helped);
   }, [editor.document, editor.undoDepth, site]);
+  // Kept while what is selected is the block or a container holding it (a
+  // pasted section is selected whole); gone once anything else is.
   const primary = editor.selection.primary;
+  const document = editor.document;
   React.useEffect(() => {
-    if (landed !== null && primary !== null && primary !== landed) {
+    if (
+      landed !== null &&
+      primary !== null &&
+      !contains(document, primary, landed)
+    ) {
       setLanded(null);
     }
-  }, [landed, primary]);
+  }, [landed, primary, document]);
   return [landed, setLanded] as const;
 }
 
@@ -152,22 +162,33 @@ function focusCanvas(layer: HTMLElement | null): void {
 /** The room the hint needs below a block, in the overlay's pixels. */
 const HINT_ROOM_PX = 120;
 
+/** The part of the overlay the canvas shows, in the overlay's pixels. */
+interface Shown {
+  readonly top: number;
+  readonly bottom: number;
+}
+
 /**
  * Where the hint is drawn: under the block, at its left edge; or above it,
  * where the canvas shows too little below the block for the hint to be seen
- * and reached (the last block, scrolled to the end). `room` is the overlay's
- * height, `0` where it isn't known.
+ * and reached (a block at the foot of the view) and enough above it. `shown`
+ * is the part of the overlay the scrolled canvas shows; `null` where it isn't
+ * known, and then the hint stays below.
  */
 function hintBox(
   block: Rect,
-  room: number
+  shown: Shown | null
 ): {
   readonly left: number;
   readonly top: number;
   readonly transform?: string;
 } {
   const below = block.y + block.height + GAP_PX;
-  if (room > 0 && below + HINT_ROOM_PX > room && block.y > HINT_ROOM_PX) {
+  if (
+    shown !== null &&
+    below + HINT_ROOM_PX > shown.bottom &&
+    block.y - HINT_ROOM_PX > shown.top
+  ) {
     return {
       left: block.x,
       top: block.y - GAP_PX,
@@ -175,6 +196,20 @@ function hintBox(
     };
   }
   return { left: block.x, top: below };
+}
+
+/**
+ * The part of the overlay the canvas layer shows, measured against the
+ * layer's own box, which clips it, so a page scrolled past counts.
+ */
+function shownPart(overlay: HTMLElement | null): Shown | null {
+  const frame = overlay?.closest(`[${CANVAS_LAYER_ATTRIBUTE}]`);
+  if (overlay === null || overlay === undefined || !isHTMLElement(frame)) {
+    return null;
+  }
+  const origin = overlay.getBoundingClientRect().top;
+  const box = frame.getBoundingClientRect();
+  return { top: box.top - origin, bottom: box.bottom - origin };
 }
 
 /** The container's text color as it is now, to put back on Undo. */
@@ -211,10 +246,10 @@ function useHintPlace(
   layer: React.RefObject<HTMLDivElement | null>,
   shownId: string | undefined,
   document: BlockDocument
-): { readonly rect: Rect; readonly room: number } | null {
+): { readonly rect: Rect; readonly shown: Shown | null } | null {
   const [place, setPlace] = React.useState<{
     readonly rect: Rect;
-    readonly room: number;
+    readonly shown: Shown | null;
   } | null>(null);
   const measure = React.useCallback(() => {
     const element = layer.current;
@@ -233,7 +268,7 @@ function useHintPlace(
       drawn
         ? {
             rect: space.place(canvasContentRect(block, space.root)),
-            room: element?.clientHeight ?? 0,
+            shown: shownPart(element),
           }
         : null
     );
@@ -343,7 +378,7 @@ export function LightTextHint({
           data-light-text-hint={offered.nodeId}
           className="pointer-events-auto absolute flex max-w-xs flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm text-foreground shadow-md"
           // At the block's foot, measured from the canvas.
-          style={hintBox(place.rect, place.room)}
+          style={hintBox(place.rect, place.shown)}
           // Kept off the canvas, which would select what lies under it.
           onClick={event => event.stopPropagation()}
           onPointerDown={event => event.stopPropagation()}

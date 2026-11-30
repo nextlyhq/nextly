@@ -10,7 +10,12 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { landedTextBlocks, lightTextFix, samePage } from "./light-text-fix";
+import {
+  contains,
+  landedTextBlocks,
+  lightTextFix,
+  samePage,
+} from "./light-text-fix";
 
 /** A site whose Text is near-black and Background is white, in light mode. */
 const SITE: SiteTokenSet = {
@@ -72,6 +77,22 @@ describe("which text blocks have just landed", () => {
     expect(landedTextBlocks(before, after)).toEqual(["t", "u"]);
   });
 
+  it("finds a text block moved together with the box around it", () => {
+    const box = node("box", "core/box", {}, undefined, [
+      node("t", "core/text", { text: "Inside" }),
+    ]);
+    const before = page([box, hero("#111827", [])]);
+    const after = page([hero("#111827", [box])]);
+    expect(landedTextBlocks(before, after)).toEqual(["t"]);
+  });
+
+  it("knows which blocks sit inside a container", () => {
+    const document = page([hero("#111827", [newText("t")])]);
+    expect(contains(document, "hero", "t")).toBe(true);
+    expect(contains(document, "t", "t")).toBe(true);
+    expect(contains(document, "t", "hero")).toBe(false);
+  });
+
   it("tells one page at two moments from two different pages", () => {
     const before = page([hero("#111827", [newText("t")])]);
     expect(samePage(before, page([hero("#111827", [newText("t")])]))).toBe(
@@ -112,16 +133,45 @@ describe("the edit that makes a just-landed block readable", () => {
     });
   });
 
-  it("picks the kit color with the best contrast where Background doesn't reach the rule", () => {
-    // On this gray the site's near-black text is 4.1:1 and white 4.2:1, both
-    // short of 4.5:1; black is 5.0:1, the best the kit has.
-    const document = page([hero("#7b7b7b", [newText("t")])]);
-    const fix = lightTextFix(document, "t", { tokens: SITE });
-    expect(fix?.op).toMatchObject({
+  it("picks the lighter kit color with the best contrast where Background doesn't reach the rule", () => {
+    // A site whose Background is a mid gray, 2.2:1 on near-black. Two lighter
+    // kit colors read; the paler one reads best, though listed second, so a
+    // chooser taking the first passing color would pick the other.
+    const kit: SiteTokenSet = {
+      tokens: [
+        { name: "color.text", kind: "color", values: { light: "#111827" } },
+        {
+          name: "color.background",
+          kind: "color",
+          values: { light: "#4b5563" },
+        },
+        { name: "color.dim", kind: "color", values: { light: "#9ca3af" } },
+        { name: "color.mist", kind: "color", values: { light: "#d1d5db" } },
+      ],
+    } as SiteTokenSet;
+    const document = page([hero("#111827", [newText("t")])]);
+    expect(lightTextFix(document, "t", { tokens: kit })?.op).toMatchObject({
       patch: {
-        styles: { base: { base: { color: { $token: "color.ink" } } } },
+        styles: { base: { base: { color: { $token: "color.mist" } } } },
       },
     });
+  });
+
+  it("offers nothing on a background where dark text reads better, so the words stay true", () => {
+    // On this mid gray, black reads better than white: "use light text"
+    // would be the wrong help, even where black would pass.
+    const document = page([hero("#7b7b7b", [newText("t")])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
+  });
+
+  it("offers nothing where the container's new color would make other text in it fail", () => {
+    // A pale card inside the dark section, its dark text reading today: light
+    // text for the whole section would reach the card's words too.
+    const card = node("card", "core/box", {}, { backgroundColor: "#f9fafb" }, [
+      node("c", "core/text", { text: "Card words" }),
+    ]);
+    const document = page([hero("#111827", [newText("t"), card])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
   });
 
   it("falls back to a fixed light value where every variable turns dark in dark mode", () => {

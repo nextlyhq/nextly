@@ -329,11 +329,16 @@ describe("the Use light text hint", () => {
     expect(hint()).toBeNull();
   });
 
-  it("goes once the author selects another block", () => {
-    const after = page(section("hero", "#111827", [text("t")]));
-    const { view } = landOn(page(section("hero", "#111827", [])), after, "t");
+  it("goes once the author selects a block elsewhere", () => {
+    const other = section("light", "#ffffff", []);
+    const after = page(section("hero", "#111827", [text("t")]), other);
+    const { view } = landOn(
+      page(section("hero", "#111827", []), other),
+      after,
+      "t"
+    );
     expect(hint()).not.toBeNull();
-    view.rerender(<Canvas editor={editorAt(after, 1, "hero")} />);
+    view.rerender(<Canvas editor={editorAt(after, 1, "light")} />);
     expect(hint()).toBeNull();
     expect(screen.getByTestId("warned").textContent).toBe("");
   });
@@ -443,5 +448,27 @@ describe("the Use light text hint", () => {
     options.action.onClick();
     expect(now.apply).not.toHaveBeenCalled();
     expect(now.undo).not.toHaveBeenCalled();
+  });
+
+  it("keeps the hint for text pasted inside a container, with the container selected", () => {
+    // A pasted section is selected whole; its dark text is still offered.
+    const pasted = section("band", "#111827", [text("t", "Words")]);
+    landOn(
+      page(section("hero", "#ffffff", [])),
+      page(section("hero", "#ffffff", []), pasted),
+      "band"
+    );
+    expect(hint()).not.toBeNull();
+  });
+
+  it("clears a showing hint when the editor switches to another document", () => {
+    const after = page(section("hero", "#111827", [text("t")]));
+    const { view } = landOn(page(section("hero", "#111827", [])), after, "t");
+    expect(hint()).not.toBeNull();
+    // To a header and back: the old page's hint doesn't come back with it.
+    const header = page(section("bar", "#ffffff", [text("logo", "Logo")]));
+    view.rerender(<Canvas editor={editorAt(header, 0, null)} />);
+    view.rerender(<Canvas editor={editorAt(after, 1, "t")} />);
+    expect(hint()).toBeNull();
   });
 });
