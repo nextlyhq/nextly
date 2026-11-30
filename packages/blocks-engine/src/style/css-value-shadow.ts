@@ -231,7 +231,7 @@ export interface ShadowColourOpacity {
  * variable's dark value is followed in dark mode with no rule of its own.
  */
 const COLOUR_AT_OPACITY =
-  /^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)$/i;
+  /^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+(\d+(?:\.\d{1,2})?)%\s*,\s*transparent\s*\)$/i;
 
 /** A reference to one custom property, with no fallback. */
 const PLAIN_VARIABLE = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/;
@@ -239,8 +239,9 @@ const PLAIN_VARIABLE = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/;
 /**
  * A layer colour written at an opacity, read back, or `undefined` where the
  * text is not exactly that form: a colour or a plain `var()`, mixed with
- * transparent in sRGB at a percentage from 0 to 100. Anything else, a mix in
- * another space or with another colour included, stays CSS as written.
+ * transparent in sRGB at a percentage below 100, with at most two decimals.
+ * Anything else, a mix in another space or with another colour included, or
+ * one this would not write back the same, stays CSS as written.
  *
  * The builder's fields, the shadow export and the check read a colour at an
  * opacity through this one reading, so none of them disagrees about it.
@@ -254,15 +255,20 @@ export function shadowColourOpacity(
   if (matched === null) return undefined;
   const colour = (matched[1] ?? "").trim();
   const opacity = Number(matched[2]);
-  if (!Number.isFinite(opacity) || opacity < 0 || opacity > 100) {
+  // Below 100: the writer writes a whole colour at 100, so a mix at 100 read
+  // as an opacity would be rewritten as another text.
+  if (!Number.isFinite(opacity) || opacity < 0 || opacity >= 100) {
     return undefined;
   }
   // A variable only as the plain reference the builder writes; a colour of
   // its own only with no variable inside, which the colour check alone
   // would take whatever its fallback is.
-  const isColour = /var\(/i.test(colour)
-    ? PLAIN_VARIABLE.test(colour)
-    : checkColorValue(colour) === null;
+  // An `env()` is no colour of the site's, as on its own in a layer.
+  const isColour = /\benv\(/i.test(colour)
+    ? false
+    : /var\(/i.test(colour)
+      ? PLAIN_VARIABLE.test(colour)
+      : checkColorValue(colour) === null;
   return isColour ? { colour, opacity } : undefined;
 }
 

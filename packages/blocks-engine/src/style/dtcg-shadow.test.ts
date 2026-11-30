@@ -360,6 +360,21 @@ describe("a shadow whose colour is drawn at an opacity", () => {
     });
   });
 
+  it("multiplies a colour's own alpha by the opacity, to four decimals", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.half",
+          "0 2px 6px color-mix(in srgb, rgba(0, 0, 0, 0.5) 33%, transparent)"
+        ),
+      ],
+    });
+    // 0.5 x 33% = 0.165: a truncation to two decimals would write 0.16.
+    expect(at(document, "shadow.half")?.$value).toMatchObject({
+      color: { hex: "#000000", alpha: 0.165 },
+    });
+  });
+
   it("is kept apart, as before, where its variable is no colour the file names", () => {
     const { document } = tokensToDtcg({
       tokens: [

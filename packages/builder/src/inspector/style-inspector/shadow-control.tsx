@@ -550,9 +550,53 @@ function measured(value: string): { amount: number; unit: string } | undefined {
   return Number.isFinite(amount) ? { amount, unit } : undefined;
 }
 
-/** How many px one of a unit's steps stands for, where a slider's reach is set in px. */
-function pxPer(unit: string): number {
-  return unit === "rem" || unit === "em" ? 16 : 1;
+/**
+ * How many px one of a unit stands for, where a slider's reach is set in px,
+ * or `undefined` for a unit it doesn't move: a size in %, a viewport unit or
+ * a print unit keeps its number field alone.
+ */
+function pxPer(unit: string): number | undefined {
+  if (unit === "px") return 1;
+  return unit === "rem" || unit === "em" ? 16 : undefined;
+}
+
+/**
+ * A slider's value while it is dragged: what the thumb shows and the preview
+ * draws, and the handlers that keep it. Only a drag previews; a key moves the
+ * value and writes it in one step. Radix tells a key's commit before its
+ * change, so a key's change, which comes with no drag held, is left alone
+ * rather than starting a preview nothing ends.
+ */
+function useSliderDrag<T>(
+  preview: ((value: T | null) => void) | undefined,
+  commit: (value: T) => void,
+  valueOf: (thumb: number) => T
+): {
+  moving: number | undefined;
+  onPointerDown: () => void;
+  onValueChange: (values: number[]) => void;
+  onValueCommit: (values: number[]) => void;
+} {
+  const [moving, setMoving] = React.useState<number | undefined>(undefined);
+  const dragging = React.useRef(false);
+  return {
+    moving,
+    onPointerDown: () => {
+      dragging.current = true;
+    },
+    onValueChange: ([next]) => {
+      if (!dragging.current || next === undefined) return;
+      setMoving(next);
+      preview?.(valueOf(next));
+    },
+    onValueCommit: ([next]) => {
+      const dragged = dragging.current;
+      dragging.current = false;
+      setMoving(undefined);
+      if (dragged) preview?.(null);
+      if (next !== undefined) commit(valueOf(next));
+    },
+  };
 }
 
 /**
@@ -578,15 +622,19 @@ function SizeSlider({
   onCommit: (value: string) => void;
   onPreview: ((value: string | null) => void) | undefined;
 }): React.JSX.Element {
-  const [moving, setMoving] = React.useState<number | undefined>(undefined);
   const size = measured(value);
   const unit = size?.unit ?? "px";
-  const per = pxPer(unit);
-  const min = least / per;
-  const max = most / per;
-  const at = moving ?? Math.min(max, Math.max(min, size?.amount ?? 0));
+  const per = pxPer(unit) ?? 1;
+  // Reaching as far as the size set, where it was typed beyond the usual
+  // range: the thumb then shows it, and a step moves it by one, not to the
+  // end of the range.
+  const amount = size?.amount ?? 0;
+  const min = Math.min(least / per, amount);
+  const max = Math.max(most / per, amount);
   const written = (amount: number): string =>
     `${String(Number(amount.toFixed(4)))}${unit}`;
+  const drag = useSliderDrag(onPreview, onCommit, written);
+  const at = drag.moving ?? amount;
   return (
     <Slider
       className="nx-shadow__slider"
@@ -594,18 +642,12 @@ function SizeSlider({
       min={min}
       max={max}
       step={per === 1 ? 1 : 0.0625}
-      // A size through a function or a variable has no number to move.
-      disabled={readOnly || size === undefined}
-      onValueChange={([next]) => {
-        if (next === undefined) return;
-        setMoving(next);
-        onPreview?.(written(next));
-      }}
-      onValueCommit={([next]) => {
-        setMoving(undefined);
-        onPreview?.(null);
-        if (next !== undefined) onCommit(written(next));
-      }}
+      // A size through a function or a variable has no number to move, and
+      // one in a unit with no reach set keeps its field alone.
+      disabled={readOnly || size === undefined || pxPer(unit) === undefined}
+      onPointerDown={drag.onPointerDown}
+      onValueChange={drag.onValueChange}
+      onValueCommit={drag.onValueCommit}
       thumbs={[
         {
           "aria-label": `${label} slider`,
@@ -616,12 +658,18 @@ function SizeSlider({
   );
 }
 
-/** A colour with the opacity another had, as a colour picked anew keeps it. */
+/**
+ * A colour with the opacity another had, as a colour picked anew keeps it;
+ * "None" (transparent) has nothing to draw at an opacity, so takes none.
+ */
 function atOpacity(
   colour: ShadowColour | undefined,
   before: ShadowColour | undefined
 ): ShadowColour | undefined {
   if (colour === undefined || before?.opacity === undefined) return colour;
+  if (colour.kind === "raw" && colour.value.toLowerCase() === "transparent") {
+    return colour;
+  }
   return { ...colour, opacity: before.opacity };
 }
 
@@ -645,14 +693,14 @@ function OpacitySlider({
   onPreview: ((colour: ShadowColour | undefined | null) => void) | undefined;
 }): React.JSX.Element {
   const id = React.useId();
-  const [moving, setMoving] = React.useState<number | undefined>(undefined);
-  const at = moving ?? colour?.opacity ?? 100;
   const withOpacity = (opacity: number): ShadowColour | undefined =>
     colour === undefined
       ? undefined
       : opacity >= 100
         ? withoutOpacity(colour)
         : { ...colour, opacity };
+  const drag = useSliderDrag(onPreview, onCommit, withOpacity);
+  const at = drag.moving ?? colour?.opacity ?? 100;
   return (
     <div className="nx-shadow__opacity">
       <span className="nx-vars-editor__label" id={`${id}-label`}>
@@ -666,16 +714,9 @@ function OpacitySlider({
         step={1}
         disabled={readOnly || colour === undefined}
         aria-labelledby={`${id}-label`}
-        onValueChange={([next]) => {
-          if (next === undefined) return;
-          setMoving(next);
-          onPreview?.(withOpacity(next));
-        }}
-        onValueCommit={([next]) => {
-          setMoving(undefined);
-          onPreview?.(null);
-          if (next !== undefined) onCommit(withOpacity(next));
-        }}
+        onPointerDown={drag.onPointerDown}
+        onValueChange={drag.onValueChange}
+        onValueCommit={drag.onValueCommit}
         thumbs={[
           {
             "aria-label": `Opacity of ${layer}'s color`,

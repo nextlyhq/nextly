@@ -151,6 +151,38 @@ describe("a layer colour at an opacity", () => {
     }
   });
 
+  it("reads a colour with commas in it, as the builder's default colour has", () => {
+    const css = writeShadowColourOpacity("rgba(0, 0, 0, 0.2)", 10);
+    expect(css).toBe("color-mix(in srgb, rgba(0, 0, 0, 0.2) 10%, transparent)");
+    expect(shadowColourOpacity(css)).toEqual({
+      colour: "rgba(0, 0, 0, 0.2)",
+      opacity: 10,
+    });
+  });
+
+  it("reads 0% as an opacity, and writes 0", () => {
+    expect(writeShadowColourOpacity("var(--site-ink)", 0)).toBe(
+      "color-mix(in srgb, var(--site-ink) 0%, transparent)"
+    );
+    expect(
+      shadowColourOpacity("color-mix(in srgb, var(--site-ink) 0%, transparent)")
+    ).toEqual({ colour: "var(--site-ink)", opacity: 0 });
+  });
+
+  it("keeps as CSS what it would not write back the same: 100%, three decimals, an env()", () => {
+    for (const text of [
+      "color-mix(in srgb, red 100%, transparent)",
+      "color-mix(in srgb, red 33.333%, transparent)",
+      "color-mix(in srgb, env(--x) 10%, transparent)",
+    ]) {
+      expect(shadowColourOpacity(text), text).toBe(undefined);
+    }
+    // Two decimals is what it writes, so it reads them back.
+    expect(
+      shadowColourOpacity("color-mix(in srgb, red 33.33%, transparent)")
+    ).toEqual({ colour: "red", opacity: 33.33 });
+  });
+
   it("is one colour part of a layer, so the shadow check takes it", () => {
     const [layer] = shadowLayerParts(
       "0 4px 12px color-mix(in srgb, var(--site-ink) 10%, transparent)"

@@ -387,3 +387,76 @@ describe("a layer's Color, None and Not set", () => {
     ).toBe("10 percent");
   });
 });
+
+describe("the sliders, at their edges", () => {
+  const thumb = (name: string): HTMLElement =>
+    within(layer(1)).getByRole("slider", { name });
+
+  it("a key's step writes once and leaves no preview open or thumb held", () => {
+    const onPreview = vi.fn();
+    const onCommit = vi.fn();
+    render(
+      <ShadowControl
+        label="Shadow"
+        value={ONE}
+        tokens={TOKENS}
+        readOnly={false}
+        onCommit={onCommit}
+        onPreview={onPreview}
+      />
+    );
+    onPreview.mockClear();
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    // Whatever a key's step says to the preview, it ends with none open.
+    const previews = onPreview.mock.calls.map(([css]) => css);
+    expect(previews.filter(css => css !== null)).toEqual([]);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenLastCalledWith("0 4px 13px rgba(0, 0, 0, 0.2)");
+    // The thumb shows the stored size, not a held drag: a second step moves
+    // on from it.
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    expect(onCommit).toHaveBeenLastCalledWith("0 4px 13px rgba(0, 0, 0, 0.2)");
+  });
+
+  it("shows a size typed beyond its usual reach, and steps from it by one", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 4px 200px #000000" onWrite={onWrite} />);
+    const blur = thumb("Blur slider");
+    expect(blur.getAttribute("aria-valuetext")).toBe("200px");
+    fireEvent.keyDown(blur, { key: "ArrowLeft" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 199px #000000");
+  });
+
+  it("moves a negative size", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="-2px 4px 12px #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Across slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("-1px 4px 12px #000000");
+  });
+
+  it("holds a size in a unit with no reach, which keeps its number field", () => {
+    render(<Host initial="0 4px 2vh #000000" />);
+    expect(thumb("Blur slider").getAttribute("data-disabled")).not.toBe(null);
+    expect(thumb("Down slider").getAttribute("data-disabled")).toBe(null);
+  });
+
+  it("drops the opacity where the colour picked is None", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 10%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    fireEvent.click(
+      within(layer(1)).getByRole("button", { name: /^Color for layer 1/ })
+    );
+    fireEvent.click(
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "None (transparent)" }
+      )
+    );
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px transparent");
+  });
+});

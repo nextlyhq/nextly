@@ -206,6 +206,17 @@ describe("a layer colour at an opacity", () => {
     expect(readShadow(css, TOKENS)).toEqual({ kind: "layers", layers: [own] });
   });
 
+  it("reads back a colour with commas in it, as the default layer's colour has", () => {
+    const own = layer({
+      colour: { kind: "raw", value: "rgba(0, 0, 0, 0.2)", opacity: 10 },
+    });
+    const css = writeShadow([own], TOKENS);
+    expect(css).toBe(
+      "0 4px 12px color-mix(in srgb, rgba(0, 0, 0, 0.2) 10%, transparent)"
+    );
+    expect(readShadow(css, TOKENS)).toEqual({ kind: "layers", layers: [own] });
+  });
+
   it("writes a colour whole at 100%, as it always was", () => {
     const whole = layer({
       colour: { kind: "variable", identity: "color.text", opacity: 100 },
