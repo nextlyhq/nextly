@@ -72,7 +72,7 @@ function sizesWithWidth(sizes: BreakpointSet | undefined): BreakpointDef[] {
  * the screen sizes smallest first, "All screen sizes". "Never" and "All
  * screen sizes" are the Menu's own words for them.
  */
-export function phoneMenuChoices(
+function phoneMenuChoices(
   schema: ContentControlProps["prop"]["schema"],
   sizes: BreakpointSet | undefined
 ): { readonly options: string[]; readonly labels: string[] } {
@@ -99,7 +99,7 @@ export function phoneMenuChoices(
  * when none is chosen (the widest with a width), or "Never" where the site
  * has none, as the Menu draws it then.
  */
-export function phoneMenuChoiceOf(
+function phoneMenuChoiceOf(
   stored: unknown,
   sizes: BreakpointSet | undefined
 ): string {

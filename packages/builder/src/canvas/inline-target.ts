@@ -95,10 +95,7 @@ function inlineNamesOf(
   for (const name of Object.keys(props)) {
     // A Menu's links: each label, top link then its sub-links, by its link.
     if (name === "links" && holdsMenuLinks(props)) {
-      for (const link of menuLinksOf(node.props?.links)) {
-        names.push(menuLabelProp(link.id));
-        for (const sub of link.children) names.push(menuLabelProp(sub.id));
-      }
+      names.push(...menuLabelNames(node));
       continue;
     }
     if (!isInlineItemsProp(props[name])) {
@@ -112,6 +109,13 @@ function inlineNamesOf(
     }
   }
   return names;
+}
+
+/** A Menu's link labels' names, each top link then its sub-links. */
+function menuLabelNames(node: BlockNode): string[] {
+  return menuLinksOf(node.props?.links)
+    .flatMap(link => [link, ...link.children])
+    .map(link => menuLabelProp(link.id));
 }
 
 /**

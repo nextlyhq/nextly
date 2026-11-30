@@ -164,12 +164,29 @@ const PHONE_MENU_PROP = "phoneMenuOn";
 const NO_SIZE = new Set(["never", "always"]);
 
 /** The screen size a Menu's "Show ☰ menu on" names, if it names one. */
-function menuSizeOf(node: { type?: unknown; props?: unknown }): string | undefined {
+function menuSizeOf(node: {
+  type?: unknown;
+  props?: unknown;
+}): string | undefined {
   if (node.type !== MENU_BLOCK || !isPlainRecord(node.props)) return undefined;
   const chosen = node.props[PHONE_MENU_PROP];
   return typeof chosen === "string" && chosen !== "" && !NO_SIZE.has(chosen)
     ? chosen
     : undefined;
+}
+
+/**
+ * Count a Menu showing "☰" at a size asked about. Not marked locked: nothing
+ * is dropped from a Menu, so a lock holds nothing the removal changes.
+ */
+function countMenu(
+  node: { type?: unknown; props?: unknown },
+  asked: AskedBreakpoints,
+  uses: BreakpointUses
+): void {
+  const size = menuSizeOf(node);
+  if (size === undefined || (asked !== "every" && !asked.has(size))) return;
+  entryFor(uses, size).menus += 1;
 }
 
 /**
@@ -210,12 +227,7 @@ export function breakpointUsesIn(
     const locked = read.locked === true || (lockedAt[parent] ?? false);
     lockedAt[index] = locked;
     countEnvelope(read.styles, asked, uses, locked);
-    const size = menuSizeOf(read);
-    if (size !== undefined && (asked === "every" || asked.has(size))) {
-      // Not marked locked: nothing is dropped from a Menu, so a lock holds
-      // nothing the removal changes.
-      entryFor(uses, size).menus += 1;
-    }
+    countMenu(read, asked, uses);
     const devices = isPlainRecord(read.visibility)
       ? read.visibility.devices
       : undefined;

@@ -524,6 +524,22 @@ function menuCountOf(node: BlockNode): string | undefined {
 }
 
 /**
+ * A row's name and the end of it that stays in view: a Menu's count of
+ * links, or a copy's own text.
+ */
+function rowNameOf(
+  node: BlockNode,
+  componentTitle: ComponentTitleOf | undefined
+): { label: string; copyText: string | undefined } {
+  const named = layerLabel(node, undefined, componentTitle);
+  const count = menuCountOf(node);
+  if (count !== undefined) {
+    return { label: `${named} · ${count}`, copyText: count };
+  }
+  return { label: named, copyText: copyTextOf(node, named, componentTitle) };
+}
+
+/**
  * The name an author reads for one block.
  *
  * An instance name wins, because it is the only part an author wrote. A
@@ -728,10 +744,7 @@ function buildLayers(
   ): LayerNode[] =>
     nodes.map(node => {
       const slot = slotOf(node);
-      const named = layerLabel(node, undefined, componentTitle);
-      const count = menuCountOf(node);
-      const label = count === undefined ? named : `${named} · ${count}`;
-      const copyText = count ?? copyTextOf(node, label, componentTitle);
+      const { label, copyText } = rowNameOf(node, componentTitle);
       const locked = node.locked === true;
       const name = authoredName(node);
       // Asked of the engine's per-device reading, the cascade the published

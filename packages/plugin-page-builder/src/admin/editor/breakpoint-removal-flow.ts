@@ -174,6 +174,29 @@ function menuFallbackOf(next: BreakpointSet): string | undefined {
     .sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0))[0]?.label;
 }
 
+/**
+ * What the Menus showing "☰" at a removed size do instead, or `undefined`
+ * where none does. Nothing is deleted from a Menu: it shows "☰" at the
+ * default.
+ */
+function menuNoteOf(
+  removed: RemovedBreakpoint,
+  next: BreakpointSet
+): RemovalNote | undefined {
+  const menus = menusOf(removed);
+  if (menus === 0) return undefined;
+  const one = menus === 1;
+  const fallback = menuFallbackOf(next);
+  const instead =
+    fallback === undefined
+      ? `${one ? "its" : "their"} links show at every screen size.`
+      : `${one ? "it shows" : "they show"} it at ${fallback} and smaller.`;
+  return {
+    lead: "Menus change too.",
+    rest: `${count(menus, "menu shows", "menus show")} ☰ at ${removed.label}; from now on ${instead}`,
+  };
+}
+
 /** "38 style values and 6 hidden blocks in all, on …", or null for none. */
 function totalsOf(removed: RemovedBreakpoint): string | null {
   const places = Object.values(removed.places);
@@ -202,20 +225,8 @@ function notesOf(
 ): RemovalNote[] {
   const { label } = removed;
   const notes: RemovalNote[] = [];
-  const menus = menusOf(removed);
-  if (menus > 0) {
-    // Nothing is deleted from a Menu: it shows "☰" at the default instead.
-    const one = menus === 1;
-    const fallback = menuFallbackOf(next);
-    notes.push({
-      lead: "Menus change too.",
-      rest: `${count(menus, "menu shows", "menus show")} ☰ at ${label}; from now on ${
-        fallback === undefined
-          ? `${one ? "its" : "their"} links show at every screen size.`
-          : `${one ? "it shows" : "they show"} it at ${fallback} and smaller.`
-      }`,
-    });
-  }
+  const menus = menuNoteOf(removed, next);
+  if (menus !== undefined) notes.push(menus);
   const { locked } = removed;
   if (locked.named.length + locked.unnamed > 0) {
     notes.push({
