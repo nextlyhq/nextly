@@ -392,6 +392,80 @@ function keepsAttribute(name: string): boolean {
   );
 }
 
+/** SVG's namespace, where a link is SVG's own element and a span draws nothing. */
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+
+/**
+ * Controls whose box is their own rather than their content's (a field, a
+ * frame, an embed): a span of their contents would collapse, so the stand-in
+ * keeps the size they were drawn at.
+ */
+const SIZED_CONTROLS = new Set([
+  "INPUT",
+  "SELECT",
+  "TEXTAREA",
+  "IFRAME",
+  "EMBED",
+  "OBJECT",
+]);
+
+/** The admin's root, whose styles a picture is drawn under. */
+const ADMIN_ROOT_SELECTOR = ".nextly-admin";
+
+/**
+ * What a control's stand-in shows: a list's displayed option only, a closed
+ * disclosure's summary only, and a field's or a frame's nothing, as a
+ * picture of each shows them. Everything else keeps its contents.
+ */
+function shownContents(
+  control: Element,
+  original: Element | undefined
+): Node[] {
+  if (original instanceof HTMLSelectElement) {
+    const shown = original.selectedOptions[0]?.textContent ?? "";
+    return [control.ownerDocument.createTextNode(shown)];
+  }
+  if (original instanceof HTMLDetailsElement && !original.open) {
+    return [...control.children].filter(child => child.tagName === "SUMMARY");
+  }
+  if (original !== undefined && SIZED_CONTROLS.has(original.tagName)) {
+    return original.tagName === "TEXTAREA" ? [...control.childNodes] : [];
+  }
+  return [...control.childNodes];
+}
+
+/** `control`'s stand-in: a span that looks as the drawn `original` does. */
+function standIn(
+  control: Element,
+  original: Element | undefined,
+  view: Window | null
+): HTMLSpanElement {
+  const plain = control.ownerDocument.createElement("span");
+  for (const { name, value } of [...control.attributes]) {
+    if (keepsAttribute(name)) plain.setAttribute(name, value);
+  }
+  if (original instanceof HTMLElement && view !== null) {
+    const look = view.getComputedStyle(original);
+    for (const property of CONTROL_LOOK) {
+      const value = look.getPropertyValue(property);
+      if (value !== "") plain.style.setProperty(property, value);
+    }
+    if (SIZED_CONTROLS.has(original.tagName)) {
+      plain.style.setProperty("width", `${original.offsetWidth}px`);
+      plain.style.setProperty("height", `${original.offsetHeight}px`);
+      if (look.display === "inline") {
+        plain.style.setProperty("display", "inline-block");
+      }
+    }
+    // A summary's own marker is a list item's; the stand-in draws none.
+    if (look.display === "list-item")
+      plain.style.setProperty("display", "block");
+  }
+  plain.replaceChildren(...shownContents(control, original));
+  return plain;
+}
+
 /**
  * A copy of `drawn` with every link and control a plain `span`: its class,
  * style and data attributes kept, its look as drawn written on it, and
@@ -400,24 +474,20 @@ function keepsAttribute(name: string): boolean {
  */
 function plainCopy(drawn: Element): Node {
   const copy = drawn.cloneNode(true) as Element;
+  // Both lists are fixed when read, in the same order, so the n-th copy is
+  // the n-th original even after an outer one is replaced.
   const originals = [...drawn.querySelectorAll(CONTROL_SELECTOR)];
   const copies = [...copy.querySelectorAll(CONTROL_SELECTOR)];
   const view = drawn.ownerDocument.defaultView;
   copies.forEach((control, index) => {
-    const original = originals[index];
-    const plain = control.ownerDocument.createElement("span");
-    for (const { name, value } of [...control.attributes]) {
-      if (keepsAttribute(name)) plain.setAttribute(name, value);
+    if (control.namespaceURI === SVG_NAMESPACE) {
+      // An SVG link only loses its address: an HTML span inside an SVG
+      // drawing would not be drawn at all.
+      control.removeAttribute("href");
+      control.removeAttributeNS(XLINK_NAMESPACE, "href");
+      return;
     }
-    if (original !== undefined && view !== null) {
-      const look = view.getComputedStyle(original);
-      for (const property of CONTROL_LOOK) {
-        const value = look.getPropertyValue(property);
-        if (value !== "") plain.style.setProperty(property, value);
-      }
-    }
-    plain.replaceChildren(...control.childNodes);
-    control.replaceWith(plain);
+    control.replaceWith(standIn(control, originals[index], view));
   });
   for (const element of copy.querySelectorAll(
     "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
@@ -430,32 +500,58 @@ function plainCopy(drawn: Element): Node {
 }
 
 /**
- * The drawing made off screen and shown as a plain copy: `source` holds the
- * real drawing, outside any link and inert, and `host` is given its copy
- * whenever it changes (an image arriving, an async block settling).
+ * The drawing made off screen and shown as a plain copy. `source` holds the
+ * real drawing, and is placed in the admin's root, outside the row, before
+ * anything is drawn in it: so the drawing is styled and measured as it would
+ * be in place. `host` is given its copy at once, and again whenever the
+ * drawing changes (an image arriving, an async block settling, the mode), at
+ * most once a frame.
+ *
+ * @returns whether `source` is in the document, so the drawing may be made
  */
 function usePlainCopy(
   source: HTMLDivElement | null,
   host: React.RefObject<HTMLDivElement | null>,
   frame: React.RefObject<HTMLSpanElement | null>
-): void {
+): boolean {
+  const [placed, setPlaced] = React.useState(false);
+  React.useLayoutEffect(() => {
+    if (source === null) return;
+    const near = frame.current ?? source;
+    const root = near.closest(ADMIN_ROOT_SELECTOR) ?? near.ownerDocument.body;
+    root.append(source);
+    setPlaced(true);
+    return () => source.remove();
+  }, [source, frame]);
   React.useLayoutEffect(() => {
     const into = host.current;
-    if (source === null || into === null) return;
-    const body = (frame.current?.ownerDocument ?? source.ownerDocument).body;
-    body.append(source);
+    if (!placed || source === null || into === null) return;
+    const view = source.ownerDocument.defaultView;
     // The page inside the off-screen surface, whose children are the
-    // drawing; `host` is the page inside the visible one.
+    // drawing; `host` is the page inside the visible one. The picture's
+    // scheme goes with it, so a colour the system names resolves alike.
     const copy = (): void => {
+      if (frame.current !== null && view !== null) {
+        source.style.colorScheme = view.getComputedStyle(
+          frame.current
+        ).colorScheme;
+      }
       const page = source.querySelector(`.${PAGE_CLASS}`);
       into.replaceChildren(...[...(page?.children ?? [])].map(plainCopy));
     };
     copy();
-    const view = source.ownerDocument.defaultView;
+    let pending = 0;
+    const later = (): void => {
+      if (pending !== 0 || view === null) return;
+      pending = view.requestAnimationFrame(() => {
+        pending = 0;
+        copy();
+      });
+    };
     const changes =
       view?.MutationObserver === undefined
         ? null
-        : new view.MutationObserver(copy);
+        : new view.MutationObserver(later);
     changes?.observe(source, {
       childList: true,
       subtree: true,
@@ -463,20 +559,21 @@ function usePlainCopy(
       characterData: true,
     });
     // An image the drawing loads changes no markup, only its size.
-    const loaded = (): void => copy();
-    source.addEventListener("load", loaded, true);
+    source.addEventListener("load", later, true);
     return () => {
       changes?.disconnect();
-      source.removeEventListener("load", loaded, true);
-      source.remove();
+      source.removeEventListener("load", later, true);
+      if (pending !== 0) view?.cancelAnimationFrame(pending);
     };
-  }, [source, host, frame]);
+  }, [placed, source, host, frame]);
+  return placed;
 }
 
 /**
  * The off-screen holder of a drawing shown as a plain copy: laid out at the
  * picture's width, so what the drawing measures is what it would measure in
- * place, but never seen, never focused and outside every link.
+ * place, but never seen, never focused and outside every link. Made once
+ * for a picture's drawing; a picture that changes `linksAsText` draws anew.
  */
 function useOffscreenSource(
   on: boolean,
@@ -535,9 +632,10 @@ function DrawnPicture({
   const scale = useWidthScale(frame, renderWidth, true);
   const source = useOffscreenSource(linksAsText, pictureId);
   // Before the layout is read: the copy is what is measured and searched
-  // for a block that could not be drawn, so it must be in place first.
-  usePlainCopy(source, page, frame);
-  const composed = useDrawnLayout(scaled, true, onBroken);
+  // for a block that could not be drawn, so it must be in place first, and
+  // the layout is read again once it is.
+  const placed = usePlainCopy(source, page, frame);
+  const composed = useDrawnLayout(scaled, source === null || placed, onBroken);
   const pages = useDrawnDocuments(documents, render, session);
   // The site's body font and ink, named as the canvas root names them.
   const surface =
@@ -570,7 +668,7 @@ function DrawnPicture({
           {source === null ? drawing : null}
         </div>
       </MiniatureSurface>
-      {source === null
+      {source === null || !placed
         ? null
         : createPortal(
             <MiniatureSurface
@@ -635,6 +733,9 @@ export function DocumentMiniature({
       {state === "failed" ? <BlockIconMark icon={icon} size={20} /> : null}
       {drawn && box !== null ? (
         <DrawnPicture
+          // Drawn anew when the input changes: the off-screen drawing is
+          // made for one way of drawing links and kept for the picture.
+          key={linksAsText ? "links-as-text" : "links"}
           frame={boxRef}
           documents={drawnDocuments}
           render={render}

@@ -69,6 +69,40 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
         )
       ),
   } as never,
+  "acme/controls": {
+    name: "acme/controls",
+    version: 1,
+    description: "A list, two disclosures and a linked SVG.",
+    example: { props: {} },
+    render: () =>
+      createElement(
+        "div",
+        { "data-testid": "drawn" },
+        createElement(
+          "select",
+          { defaultValue: "b", className: "acme-select" },
+          createElement("option", { value: "a" }, "Alpha"),
+          createElement("option", { value: "b" }, "Bravo")
+        ),
+        createElement(
+          "details",
+          { className: "acme-closed" },
+          createElement("summary", null, "Shut"),
+          createElement("p", null, "Hidden body")
+        ),
+        createElement(
+          "details",
+          { className: "acme-open", open: true },
+          createElement("summary", null, "Open"),
+          createElement("p", null, "Shown body")
+        ),
+        createElement(
+          "svg",
+          { className: "acme-svg" },
+          createElement("a", { href: "/svg" }, createElement("text", null, "S"))
+        )
+      ),
+  } as never,
   "acme/broken": {
     name: "acme/broken",
     version: 1,
@@ -628,6 +662,88 @@ describe("a picture drawn with its links as plain text", () => {
           ?.textContent
       ).toBe("Book a visitMenu")
     );
+  });
+
+  it("shows a list's chosen option, a closed disclosure's summary, and keeps an SVG link drawn", () => {
+    const controls = doc(
+      "00000000-0000-4000-8000-0000000000a5",
+      "",
+      "acme/controls"
+    );
+    const { container } = render(
+      <DocumentMiniature
+        documents={[controls]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const visible = container.querySelector('[data-slot="picture-surface"]');
+    // One option, the chosen one: never the whole list as text.
+    expect(visible?.querySelector(".acme-select")?.textContent).toBe("Bravo");
+    // A closed disclosure shows its summary only; an open one, everything.
+    expect(visible?.querySelector(".acme-closed")?.textContent).toBe("Shut");
+    expect(visible?.querySelector(".acme-open")?.textContent).toBe(
+      "OpenShown body"
+    );
+    // SVG's own link, kept so it is still drawn, without its address.
+    const svgLink = visible?.querySelector(".acme-svg a");
+    expect(svgLink).not.toBeNull();
+    expect(svgLink?.hasAttribute("href")).toBe(false);
+    expect(visible?.querySelectorAll("select, details, summary")).toHaveLength(
+      0
+    );
+  });
+
+  it("draws off screen inside the admin's root, where its styles are, and outside the row", () => {
+    const { getByTestId } = render(
+      <div className="nextly-admin" data-testid="admin">
+        <a href="/row">
+          <DocumentMiniature
+            documents={[LINKS]}
+            render={RENDER}
+            session={createMiniatureSession()}
+            linksAsText
+          />
+        </a>
+      </div>
+    );
+    const source = getByTestId("admin").querySelector(
+      '[data-slot="picture-source"]'
+    );
+    expect(source?.parentElement).toBe(getByTestId("admin"));
+    expect(source?.closest("a")).toBeNull();
+  });
+
+  it("draws anew when it is asked to draw links as text after it was drawn", () => {
+    // In a plain box, not a link: React reports a nesting once per run, and
+    // the last case here is the one that watches for it.
+    const session = createMiniatureSession();
+    const shown = render(
+      <div data-testid="row">
+        <DocumentMiniature
+          documents={[LINKS]}
+          render={RENDER}
+          session={session}
+        />
+      </div>
+    );
+    expect(
+      shown.getByTestId("row").querySelector('a[href="/contact"]')
+    ).not.toBeNull();
+    shown.rerender(
+      <div data-testid="row">
+        <DocumentMiniature
+          documents={[LINKS]}
+          render={RENDER}
+          session={session}
+          linksAsText
+        />
+      </div>
+    );
+    const row = shown.getByTestId("row");
+    expect(row.querySelectorAll("a, button")).toHaveLength(0);
+    expect(row.textContent).toBe("Contact usMenu");
   });
 
   it("draws real links where it is not asked to, and React then reports the nesting", () => {
