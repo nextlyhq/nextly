@@ -367,16 +367,30 @@ describe("getDashboardActivity", () => {
 
     await getDashboardActivity(
       makeReq(
-        "http://x/api/dashboard/activity?agents=only&for=5A1C7E0E-0B7A-4C55-9D3E-6F1E2A3B4C5D&door=chat-app"
+        "http://x/api/dashboard/activity?agents=only&for=5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d&door=chat-app"
       )
     );
     expect(getRecentActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         agentsOnly: true,
-        // A user id is matched in the spelling it is stored in.
+        // A user's id is stored as it was given, so it is matched as given,
+        // as the feed's own user filter matches it.
         agentsFor: "5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d",
         door: "chat-app",
       })
+    );
+  });
+
+  it("hands a person's id on as given, never respelled", async () => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+    await getDashboardActivity(
+      makeReq("http://x/api/dashboard/activity?for=Imported-User-7")
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ agentsFor: "Imported-User-7" })
     );
   });
 

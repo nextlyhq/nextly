@@ -297,10 +297,21 @@ function approvalColumns(
   approval: ActorAttribution["approval"]
 ): Partial<AttributionColumns> {
   if (!approval) return {};
+  // A decision given but unreadable refuses the whole approval: a row naming
+  // a decider and a place with no decision reads as approved, so keeping the
+  // rest would claim an approval nobody recorded.
+  const decision: unknown = approval.decision;
+  if (
+    decision !== undefined &&
+    !(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)
+  ) {
+    refused.push("approval.decision");
+    return {};
+  }
   return {
     approvalRequestId: idOf(refused, "approval.requestId", approval.requestId),
     approvedByUserId: idOf(refused, "approval.approvedBy", approval.approvedBy),
-    // Required whenever an approval is named: where the yes was given is
+    // Required whenever an approval is named: where the decision was made is
     // half of what the row says about it.
     approvedVia: wordOf(
       refused,
@@ -308,12 +319,7 @@ function approvalColumns(
       APPROVAL_PLACES,
       approval.via ?? ""
     ),
-    approvalDecision: wordOf(
-      refused,
-      "approval.decision",
-      APPROVAL_DECISIONS,
-      approval.decision
-    ),
+    approvalDecision: (decision as ApprovalDecision | undefined) ?? null,
   };
 }
 

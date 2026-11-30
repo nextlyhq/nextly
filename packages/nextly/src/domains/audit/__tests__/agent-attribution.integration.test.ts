@@ -326,6 +326,24 @@ describe.each(getConfiguredTestDialects())(
         approvedByUserId: APPROVER,
         approvedVia: "phone",
       });
+
+      // A refused decision on an activity row, read back as the feed hands
+      // it to its readers, not only as stored.
+      await createAs(t, request("req-refused-row", "refused"), "refused row");
+      await grantTo(t, PERSON.id, "read", ["posts"]);
+      const fed = (
+        await t.getService("activityLogService").getRecentActivity({
+          scope: allResources(),
+          caller: { user: { id: PERSON.id, roles: [] } },
+        })
+      ).activities;
+      expect(fed.find(row => row.entryTitle === "refused row")).toMatchObject({
+        approvedVia: "phone",
+        approvalDecision: "refused",
+      });
+      expect(fed.find(row => row.entryTitle !== "refused row")).toMatchObject({
+        approvalDecision: "approved",
+      });
     });
 
     it("leaves the decision empty on a request recorded without one, which reads as approved", async () => {
@@ -523,6 +541,13 @@ describe.each(getConfiguredTestDialects())(
         "another agent"
       );
       await createAs(t, undefined, "by hand");
+      // An agent whose name was dropped (it held a credential) is still an
+      // agent: its session was kept.
+      await createAs(
+        t,
+        { door: "command", agent: { name: TOKEN, sessionId: "s-dropped" } },
+        "name dropped"
+      );
       // The feed authorizes each row's document as its reader: the person
       // reads the collection by a grant, as a reader on a real site would.
       await grantTo(t, PERSON.id, "read", ["posts"]);
@@ -546,7 +571,7 @@ describe.each(getConfiguredTestDialects())(
             result.activities.map(row => [row.entryTitle, row.agentName])
           );
 
-      expect((await feed({})).length).toBe(4);
+      expect((await feed({})).length).toBe(5);
       expect((await feed({ agentName: "Claude Code" })).sort()).toEqual([
         ["first session", "Claude Code"],
         ["second session", "Claude Code"],
@@ -558,10 +583,14 @@ describe.each(getConfiguredTestDialects())(
       expect(await feed({ agentSessionId: SESSION_ID.toUpperCase() })).toEqual([
         ["first session", "Claude Code"],
       ]);
-      // Any agent's rows: the three an agent acted on, not the person's own.
-      expect((await feed({ agentsOnly: true })).length).toBe(3);
+      // Any agent's rows: the four an agent acted on, the one whose name was
+      // dropped among them, and not the person's own.
+      expect((await feed({ agentsOnly: true })).length).toBe(4);
+      expect(
+        (await feed({ agentsOnly: true })).map(([title]) => title)
+      ).not.toContain("by hand");
       // The agents that acted for this person, and none for anyone else.
-      expect((await feed({ agentsFor: PERSON.id })).length).toBe(3);
+      expect((await feed({ agentsFor: PERSON.id })).length).toBe(4);
       expect(await feed({ agentsFor: APPROVER })).toEqual([]);
       // One door.
       expect(await feed({ door: "chat-app" })).toEqual([

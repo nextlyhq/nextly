@@ -225,8 +225,9 @@ function askedAgentFilters(req: Request): {
   const person = parsed.data.for;
   return {
     ...(agents === undefined ? {} : { agentsOnly: true }),
-    // A user's id, in the spelling the rows store it in.
-    ...(person === undefined ? {} : { agentsFor: storedId(person) }),
+    // A user's id as given: the rows store it as given, and the feed's own
+    // user filter matches it the same way.
+    ...(person === undefined ? {} : { agentsFor: person }),
     ...(door === undefined ? {} : { door }),
     ...(agent === undefined ? {} : { agentName: agent }),
     // In the one spelling the rows store it in, so every database answers

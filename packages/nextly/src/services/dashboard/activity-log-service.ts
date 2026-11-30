@@ -1069,7 +1069,14 @@ function agentConditions(
   options: ActivityLogQueryOptions | undefined
 ): NonNullable<WhereClause["and"]> {
   if (!options?.agentsOnly && !options?.agentsFor) return [];
-  const anAgent = { column: "agentName", op: "IS NOT NULL" } as const;
+  // An agent's row names the agent, or, when its name was dropped (it held a
+  // credential), still names the agent's session.
+  const anAgent: WhereClause = {
+    or: [
+      { column: "agentName", op: "IS NOT NULL" },
+      { column: "agentSessionId", op: "IS NOT NULL" },
+    ],
+  };
   return options.agentsFor
     ? [anAgent, { column: "userId", op: "=", value: options.agentsFor }]
     : [anAgent];

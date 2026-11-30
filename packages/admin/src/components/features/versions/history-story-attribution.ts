@@ -52,6 +52,14 @@ const APPROVAL_DECISION_WORDS: Readonly<Record<string, string>> = {
   refused: "refused",
 };
 
+/** The word for `key` in `words`, by the table's own keys only. */
+function wordFor(
+  words: Readonly<Record<string, string>>,
+  key: string | null | undefined
+): string | undefined {
+  return key && Object.hasOwn(words, key) ? words[key] : undefined;
+}
+
 /**
  * The approval clause: "approved on phone", "refused in the admin", or nothing
  * when the row names no place, or a place or decision this build has no word
@@ -60,11 +68,11 @@ const APPROVAL_DECISION_WORDS: Readonly<Record<string, string>> = {
 function approvalClause(
   attribution: ActorAttributionWords
 ): string | undefined {
-  const place = attribution.approvedVia
-    ? APPROVAL_PLACE_WORDS[attribution.approvedVia]
-    : undefined;
-  const decision =
-    APPROVAL_DECISION_WORDS[attribution.approvalDecision ?? "approved"];
+  const place = wordFor(APPROVAL_PLACE_WORDS, attribution.approvedVia);
+  const decision = wordFor(
+    APPROVAL_DECISION_WORDS,
+    attribution.approvalDecision ?? "approved"
+  );
   return place && decision ? `${decision} ${place}` : undefined;
 }
 
