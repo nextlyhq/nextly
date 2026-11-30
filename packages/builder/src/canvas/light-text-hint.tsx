@@ -371,13 +371,16 @@ export function LightTextHint({
       ref={layer}
       // Over the canvas without taking its pointer, but for the hint itself.
       className="pointer-events-none absolute inset-0"
-      // Always drawn, so the hint is announced when it appears in it.
+      // Always drawn, so the hint is announced when it appears in it. No
+      // chrome marker here: the marker claims presses back with a rule that
+      // outranks the utility above, and this layer covers the whole canvas.
       aria-live="polite"
-      {...{ [CHROME_ATTRIBUTE]: "" }}
     >
       {offered === undefined || place === null || hidden ? null : (
         <div
           data-light-text-hint={offered.nodeId}
+          // The hint alone takes presses, as chrome over the canvas does.
+          {...{ [CHROME_ATTRIBUTE]: "" }}
           className="pointer-events-auto absolute flex max-w-xs flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm text-foreground shadow-md"
           // At the block's foot, measured from the canvas.
           style={hintBox(place.rect, place.shown)}
