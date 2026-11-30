@@ -321,6 +321,23 @@ describe("the entry's Design section", () => {
     open.mockRestore();
   });
 
+  it("leaves the link to open its own address where the browser refuses the tab", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    let asked = 0;
+    freshRead = () => {
+      asked += 1;
+      return Promise.resolve(answer({ entryPage: "/blog/hello" }));
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    section();
+    // Not prevented: the link's own navigation goes ahead.
+    expect(
+      fireEvent.click(screen.getByRole("link", { name: "View page" }))
+    ).toBe(true);
+    expect(asked).toBe(0);
+    open.mockRestore();
+  });
+
   it("says, when pressed, that the post has no page now, and closes the tab", async () => {
     read = { data: answer({ entryPage: "/blog/hello" }), error: null };
     freshRead = () => Promise.resolve(answer({ entryPage: null }));

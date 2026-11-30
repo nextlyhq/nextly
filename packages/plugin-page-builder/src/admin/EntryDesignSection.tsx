@@ -449,27 +449,25 @@ function NoAddressSays({
 }
 
 /**
- * "View page" pressed: a tab opened at once, while the press is still the
- * browser's to allow, then sent to the entry's page as the site answers it
- * now, so a slug saved since the card was read is followed. Where the entry
- * has no page now, the tab closes and the card says so.
+ * "View page" pressed, its tab already open: sent to the entry's page as the
+ * site answers it now, so a slug saved since the card was read is followed.
+ * Where the entry has no page now, the tab closes and the card says so.
  */
-function openEntryPage(
+function followEntryPage(
+  tab: Window,
   collection: string,
   entryId: string,
   singular: string
 ): void {
-  const tab = window.open("", "_blank");
   // The page must not reach back into the admin, as `rel="noreferrer"` says.
-  if (tab !== null) tab.opener = null;
+  tab.opener = null;
   const gone = (): void => {
-    tab?.close();
+    tab.close();
     toast.error(WORDS.pageGone(singular));
   };
   currentEntryPage(collection, entryId).then(page => {
     if (page === null) return gone();
-    if (tab === null) window.open(page, "_blank", "noreferrer");
-    else tab.location.href = page;
+    tab.location.href = page;
   }, gone);
 }
 
@@ -540,8 +538,12 @@ function UsesTemplate({
               target="_blank"
               rel="noreferrer"
               onClick={event => {
+                // A tab opened now, while the press is the browser's to allow;
+                // where it is refused, the link opens its own address instead.
+                const tab = window.open("", "_blank");
+                if (tab === null) return;
                 event.preventDefault();
-                openEntryPage(collection, entryId, meta.names.singular);
+                followEntryPage(tab, collection, entryId, meta.names.singular);
               }}
               className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >

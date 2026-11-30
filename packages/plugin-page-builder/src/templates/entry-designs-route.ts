@@ -60,14 +60,22 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-import { pathOf } from "../address-claims/claim-key";
+import { claimKey, pathOf, servedAddress } from "../address-claims/claim-key";
+import {
+  committedClaims,
+  storedKey,
+  type Claims,
+  type Holder,
+} from "../address-claims/claim-store";
 import {
   ENTRY_SLUG_FIELD,
   entryAddresses,
   NO_ADDRESS,
   servedAt,
 } from "../address-claims/entry-claims";
+import { claimLocales } from "../address-claims/page-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
+import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import {
   entryDesignKey,
   TEMPLATE_COLLECTION_FIELD,
@@ -203,7 +211,10 @@ export interface EntryDesignsSetup {
 }
 
 /** The slice of the route context the read uses. */
-type EntryDesignsContext = Pick<PluginRouteContext, "caller">;
+type EntryDesignsContext = Pick<
+  PluginRouteContext,
+  "caller" | "services" | "self" | "dialect" | "config"
+>;
 
 /** What one read is about: a collection, and perhaps some entries of it. */
 export interface EntryDesignsAsk {
@@ -259,6 +270,11 @@ export interface EntryDesignsReads {
     entry: string,
     fields: readonly string[]
   ): Promise<Record<string, unknown> | null>;
+  /**
+   * The document holding the address `path` in the site's default language,
+   * from the address store the content route serves by, or null for none.
+   */
+  addressHolder(path: string): Promise<Holder | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -580,7 +596,7 @@ export async function readEntryDesigns(
             ),
         });
   const lifecycle = record?.status === true;
-  const entryPage =
+  const page =
     served === null || entry === undefined
       ? null
       : entryPageOf(
@@ -594,6 +610,13 @@ export async function readEntryDesigns(
           served,
           lifecycle
         );
+  // Only once the entry holds that address: another published page may hold
+  // it still, and the site serves that page there meanwhile.
+  const holder = page === null ? null : await reads.addressHolder(page);
+  const entryPage =
+    holder !== null && holder.collection === collection && holder.id === entry
+      ? page
+      : null;
 
   return {
     items,
@@ -777,6 +800,28 @@ function directEntryDesignsReads(
       return found.status === "resolved" ? found.path : null;
     },
     entryRow: readEntryRow,
+    addressHolder: async path => {
+      const locales = claimLocales(
+        ctx.config.localization?.locales.map(locale => locale.code) ?? [],
+        ctx.config.localization?.defaultLocale
+      );
+      const wanted = ctx.config.localization?.defaultLocale;
+      const locale =
+        wanted !== undefined && locales.includes(wanted) ? wanted : locales[0];
+      const address = locale === undefined ? null : servedAddress(locale, path);
+      if (address === null) return null;
+      const claims: Claims = {
+        services: ctx.services,
+        slug: ctx.self.collections[ADDRESS_CLAIMS_SLUG] ?? ADDRESS_CLAIMS_SLUG,
+        dialect: ctx.dialect,
+      };
+      const { rows } = await committedClaims(
+        claims,
+        { claimKey: { equals: storedKey(claimKey("address", address)) } },
+        { limit: 1 }
+      );
+      return rows[0]?.holder ?? null;
+    },
   };
 }
 
