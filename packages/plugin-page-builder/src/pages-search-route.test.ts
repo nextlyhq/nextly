@@ -166,7 +166,9 @@ describe("the pages asked for by reference", () => {
     expect(whereOf("landing")).toEqual({ id: { in: ["l1"] } });
     // A collection none of the pages is in is not read at all.
     expect(
-      find.mock.calls.some(call => (call[0] as PagesFindArgs).collection === "articles")
+      find.mock.calls.some(
+        call => (call[0] as PagesFindArgs).collection === "articles"
+      )
     ).toBe(false);
   });
 

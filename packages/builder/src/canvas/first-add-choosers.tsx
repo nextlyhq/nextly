@@ -25,6 +25,7 @@ import type { EditorState } from "../editor-state";
 import type { Rect } from "../geometry";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { sameRect, shownRectOf } from "./block-shown-rect";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { returnFocusToCanvas } from "./canvas-escape";
@@ -36,18 +37,13 @@ import {
 } from "./collection-list-picker";
 import { ColumnsLayoutPicker } from "./columns-layout-picker";
 import { isHTMLElement } from "./dom-kind";
+import type { FirstAdd } from "./first-add";
+import { layoutFragments, overlaySpaceOf, renderSkips } from "./geometry-dom";
 import { MenuEmptyStates } from "./menu-empty-states";
 import {
   MenuPagesPicker,
   type MenuPagesPickerServices,
 } from "./menu-pages-picker";
-import type { FirstAdd } from "./first-add";
-import {
-  layoutFragments,
-  overlaySpaceOf,
-  renderSkips,
-  visiblePartOf,
-} from "./geometry-dom";
 import { revealNode } from "./reveal-node";
 
 export interface FirstAddChoosersProps {
@@ -124,22 +120,6 @@ interface Reserved {
   readonly before: string;
 }
 
-/** Where the chooser is drawn: its block's shown part, in overlay space. */
-export function shownRectOf(
-  layer: HTMLElement,
-  nodeId: string
-): { rect: Rect; element: Element; scale: number } | null {
-  const space = overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
-  if (space === null) return null;
-  const element = nodeElement(space.root, nodeId);
-  // A block the canvas lays out nowhere has no place for a chooser.
-  if (element === null || layoutFragments(element) === 0) return null;
-  if (renderSkips(element)) return null;
-  const visible = visiblePartOf(element, space.root);
-  if (visible === null || visible === "hidden") return null;
-  return { rect: space.place(visible), element, scale: space.scale };
-}
-
 /** Where the chooser goes, when there is a layer and a block to draw it for. */
 function shownFor(
   layer: HTMLElement | null,
@@ -169,14 +149,6 @@ function unhide(
   unhiddenFor.current = nodeId;
   revealNode(element.ownerDocument, nodeId, { instant: true });
   return shownRectOf(layer, nodeId);
-}
-
-/** Two rectangles at the same place and size. */
-function sameRect(a: Rect | null, b: Rect | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-  );
 }
 
 /** Put back the minimum height a block carried before its chooser showed. */

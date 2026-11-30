@@ -72,10 +72,7 @@ const EMPTY_BOX_HEIGHT = "2.75rem";
  * page, and an empty landmark box where an author is looking, in the
  * block's own classes, holding no link and no sample words.
  */
-function emptyMenu(
-  ctx: PageContext,
-  className: string
-): ReactElement | null {
+function emptyMenu(ctx: PageContext, className: string): ReactElement | null {
   if (ctx.diagnostics !== true) return null;
   return (
     <nav

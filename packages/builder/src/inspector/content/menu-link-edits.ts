@@ -17,7 +17,9 @@
  *
  * @module menu-link-edits
  */
-import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react/blocks";
+import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
+
+import { moved } from "./form-fields-control";
 
 /** Where a link goes and how it opens: what a pick or an edit sets. */
 export interface MenuLinkFields {
@@ -36,8 +38,7 @@ export type StoredMenuLink = Readonly<Record<string, unknown>>;
 export type NewLinkId = () => string;
 
 /** A short random id, unique enough among one menu's links. */
-export const newLinkId: NewLinkId = () =>
-  Math.random().toString(36).slice(2, 10);
+const newLinkId: NewLinkId = () => Math.random().toString(36).slice(2, 10);
 
 /** The stored list's links, as the published page reads them. */
 export function linksOf(stored: unknown): MenuLink[] {
@@ -63,7 +64,7 @@ function recordOf(link: MenuLink, top: boolean): StoredMenuLink {
 }
 
 /** The list to store for these links. */
-export function storedLinks(links: readonly MenuLink[]): StoredMenuLink[] {
+function storedLinks(links: readonly MenuLink[]): StoredMenuLink[] {
   return links.map(link => recordOf(link, true));
 }
 
@@ -104,10 +105,7 @@ interface Place {
 }
 
 /** Where the link with this id is, or `undefined` for none. */
-export function placeOf(
-  links: readonly MenuLink[],
-  id: string
-): Place | undefined {
+function placeOf(links: readonly MenuLink[], id: string): Place | undefined {
   for (const [top, link] of links.entries()) {
     if (link.id === id) return { top };
     const child = link.children.findIndex(each => each.id === id);
@@ -117,7 +115,7 @@ export function placeOf(
 }
 
 /** The link with this id, a top link or a sub-link. */
-export function findLink(
+function findLink(
   links: readonly MenuLink[],
   id: string
 ): MenuLink | undefined {
@@ -127,15 +125,6 @@ export function findLink(
   return place.child === undefined ? top : top?.children[place.child];
 }
 
-/** `list` with the member at `from` moved to `to`, clamped to the list. */
-function movedWithin<T>(list: readonly T[], from: number, to: number): T[] {
-  const next = [...list];
-  const [taken] = next.splice(from, 1);
-  if (taken === undefined) return [...list];
-  next.splice(Math.max(0, Math.min(to, next.length)), 0, taken);
-  return next;
-}
-
 /** `links` with the top link at `index` replaced by `link`. */
 function replacedTop(
   links: readonly MenuLink[],
@@ -143,6 +132,30 @@ function replacedTop(
   link: MenuLink
 ): MenuLink[] {
   return links.map((each, at) => (at === index ? link : each));
+}
+
+/**
+ * The stored list with `change` made to the list that holds the link with
+ * this id, at its place there: the top links, or its dropdown's sub-links.
+ * One way for every edit to reach a link at either level; an unknown id
+ * changes nothing.
+ */
+function atLink(
+  stored: unknown,
+  id: string,
+  change: (siblings: readonly MenuLink[], at: number) => MenuLink[]
+): StoredMenuLink[] {
+  const links = linksOf(stored);
+  const place = placeOf(links, id);
+  const top = place === undefined ? undefined : links[place.top];
+  if (place === undefined || top === undefined) return storedLinks(links);
+  if (place.child === undefined) return storedLinks(change(links, place.top));
+  return storedLinks(
+    replacedTop(links, place.top, {
+      ...top,
+      children: change(top.children, place.child),
+    })
+  );
 }
 
 /** Add links after the last one, in the order given, each with a new id. */
@@ -164,17 +177,11 @@ export function editLink(
   id: string,
   fields: MenuLinkFields
 ): StoredMenuLink[] {
-  const links = linksOf(stored);
-  const place = placeOf(links, id);
-  const top = place === undefined ? undefined : links[place.top];
-  if (place === undefined || top === undefined) return storedLinks(links);
-  if (place.child === undefined) {
-    return storedLinks(replacedTop(links, place.top, withFields(top, fields)));
-  }
-  const children = top.children.map((child, at) =>
-    at === place.child ? withFields(child, fields) : child
+  return atLink(stored, id, (siblings, at) =>
+    siblings.map((each, index) =>
+      index === at ? withFields(each, fields) : each
+    )
   );
-  return storedLinks(replacedTop(links, place.top, { ...top, children }));
 }
 
 /**
@@ -187,35 +194,14 @@ export function moveLink(
   id: string,
   to: number
 ): StoredMenuLink[] {
-  const links = linksOf(stored);
-  const place = placeOf(links, id);
-  const top = place === undefined ? undefined : links[place.top];
-  if (place === undefined || top === undefined) return storedLinks(links);
-  if (place.child === undefined) {
-    return storedLinks(movedWithin(links, place.top, to));
-  }
-  return storedLinks(
-    replacedTop(links, place.top, {
-      ...top,
-      children: movedWithin(top.children, place.child, to),
-    })
-  );
+  // The Form's Fields' own move, clamped to the list.
+  return atLink(stored, id, (siblings, at) => moved(siblings, at, to));
 }
 
 /** Remove a link; a top link goes with its sub-links. */
 export function removeLink(stored: unknown, id: string): StoredMenuLink[] {
-  const links = linksOf(stored);
-  const place = placeOf(links, id);
-  const top = place === undefined ? undefined : links[place.top];
-  if (place === undefined || top === undefined) return storedLinks(links);
-  if (place.child === undefined) {
-    return storedLinks(links.filter((_, at) => at !== place.top));
-  }
-  return storedLinks(
-    replacedTop(links, place.top, {
-      ...top,
-      children: top.children.filter((_, at) => at !== place.child),
-    })
+  return atLink(stored, id, (siblings, at) =>
+    siblings.filter((_, index) => index !== at)
   );
 }
 
@@ -234,20 +220,13 @@ export function duplicateLink(
   id: string,
   makeId: NewLinkId = newLinkId
 ): StoredMenuLink[] {
-  const links = linksOf(stored);
-  const place = placeOf(links, id);
-  const top = place === undefined ? undefined : links[place.top];
-  if (place === undefined || top === undefined) return storedLinks(links);
-  if (place.child === undefined) {
-    const next = [...links];
-    next.splice(place.top + 1, 0, copied(top, makeId));
-    return storedLinks(next);
-  }
-  const child = top.children[place.child];
-  if (child === undefined) return storedLinks(links);
-  const children = [...top.children];
-  children.splice(place.child + 1, 0, copied(child, makeId));
-  return storedLinks(replacedTop(links, place.top, { ...top, children }));
+  return atLink(stored, id, (siblings, at) => {
+    const link = siblings[at];
+    if (link === undefined) return [...siblings];
+    const next = [...siblings];
+    next.splice(at + 1, 0, copied(link, makeId));
+    return next;
+  });
 }
 
 /** Whether a link can hold sub-links: a top link only, one level deep. */
@@ -325,7 +304,8 @@ export function moveOutOfDropdown(
   const links = linksOf(stored);
   const place = placeOf(links, id);
   const top = place === undefined ? undefined : links[place.top];
-  if (place?.child === undefined || top === undefined) return storedLinks(links);
+  if (place?.child === undefined || top === undefined)
+    return storedLinks(links);
   const child = top.children[place.child];
   if (child === undefined) return storedLinks(links);
   const next = replacedTop(links, place.top, {

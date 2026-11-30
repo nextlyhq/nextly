@@ -1122,6 +1122,9 @@ function usePageChecking<TFieldValues extends FieldValues>({
     currentPage: view.pages.currentPage,
     pageData,
     layout,
+    // The header's and footer's menus are checked with the page's.
+    regions: view.canvasRegions,
+    locale: mount.locale,
   });
   return { pageChecks, twoRegions, pageFacts };
 }

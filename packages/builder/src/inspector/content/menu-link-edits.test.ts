@@ -67,13 +67,17 @@ describe("adding links", () => {
     // A link stored with no id gets the one the page draws it with.
     const next = addLinks([{ label: "Shop", href: "/shop" }], [], ids());
     expect(next).toEqual([{ id: "0", label: "Shop", href: "/shop" }]);
-    expect(linksOf(next)[0]?.id).toBe(linksOf([{ href: "/shop", label: "Shop" }])[0]?.id);
+    expect(linksOf(next)[0]?.id).toBe(
+      linksOf([{ href: "/shop", label: "Shop" }])[0]?.id
+    );
   });
 });
 
 describe("editing a link", () => {
   it("sets a typed label, and clearing it goes back to no label at all", () => {
-    const labelled = editLink([page("about")], "about", { label: " About us " });
+    const labelled = editLink([page("about")], "about", {
+      label: " About us ",
+    });
     expect(labelled[0]).toMatchObject({ label: "About us" });
     const cleared = editLink(labelled, "about", { label: "" });
     expect(cleared[0]).not.toHaveProperty("label");
@@ -107,9 +111,11 @@ describe("editing a link", () => {
 
 describe("moving links", () => {
   it("moves a top link among the top links", () => {
-    expect(shape(moveLink([page("a"), page("b"), page("c")], "c", 0))).toEqual(
-      ["c", "a", "b"]
-    );
+    expect(shape(moveLink([page("a"), page("b"), page("c")], "c", 0))).toEqual([
+      "c",
+      "a",
+      "b",
+    ]);
   });
 
   it("moves a sub-link only within its dropdown", () => {
@@ -124,7 +130,11 @@ describe("moving links", () => {
 
   it("moves a top link into the dropdown above it, as its last sub-link", () => {
     const stored = [{ ...page("a"), children: [page("x")] }, page("b")];
-    expect(shape(moveIntoDropdownAbove(stored, "b"))).toEqual(["a", ".x", ".b"]);
+    expect(shape(moveIntoDropdownAbove(stored, "b"))).toEqual([
+      "a",
+      ".x",
+      ".b",
+    ]);
   });
 
   it("never makes a second level: a link with sub-links, or the first link, isn't moved into a dropdown", () => {

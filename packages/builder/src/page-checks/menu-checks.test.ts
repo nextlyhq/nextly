@@ -37,7 +37,10 @@ function facts(
   pages: Record<string, LinkedPageFact>
 ): ReadonlyMap<string, LinkedPageFact> {
   return new Map(
-    Object.entries(pages).map(([id, fact]) => [linkedPageKey("pages", id), fact])
+    Object.entries(pages).map(([id, fact]) => [
+      linkedPageKey("pages", id),
+      fact,
+    ])
   );
 }
 

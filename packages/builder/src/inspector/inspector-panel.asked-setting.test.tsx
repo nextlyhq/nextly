@@ -216,9 +216,9 @@ describe("an item of a setting's list asked for", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByLabelText("Label"))
     );
-    expect(
-      screen.getByLabelText("Label").closest("[data-setting-item]")
-    ).toBe(document.querySelector('[data-setting-item="two"]'));
+    expect(screen.getByLabelText("Label").closest("[data-setting-item]")).toBe(
+      document.querySelector('[data-setting-item="two"]')
+    );
   });
 
   it("without an item, reaches the setting's own first field as ever, opening nothing", async () => {

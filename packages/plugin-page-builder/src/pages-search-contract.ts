@@ -247,7 +247,9 @@ export function pagesSearchPath(query: PagesSearchQuery = {}): string {
     params.set(
       PAGES_SEARCH_PARAMS.refs,
       query.refs
-        .map(ref => `${ref.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${ref.id}`)
+        .map(
+          ref => `${ref.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${ref.id}`
+        )
         .join(PAGES_SEARCH_REFS_SEPARATOR)
     );
   }

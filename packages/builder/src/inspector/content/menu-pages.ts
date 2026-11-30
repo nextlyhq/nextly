@@ -61,6 +61,8 @@ function distinct(refs: readonly PickedRef[]): PickedRef[] {
  * Where each of these pages stands, in one read per {@link SITE_PAGES_MAX}
  * of them. Rejects where any read failed, so a page is never said to be
  * gone because a read did not answer.
+ *
+ * @experimental Settles with the Menu block's panel.
  */
 export async function readPickedPages(
   find: FindSitePages,
@@ -149,7 +151,7 @@ export function publishedFirst(pages: readonly SitePage[]): SitePage[] {
 }
 
 /** How many answers "Add its sub-pages" reads at most, before it stops. */
-export const SUB_PAGES_READS_MAX = 10;
+const SUB_PAGES_READS_MAX = 10;
 
 /** The site's pages, read on answer by answer, for "Add its sub-pages". */
 export interface SitePagesWalk {

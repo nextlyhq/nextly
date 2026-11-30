@@ -1,0 +1,132 @@
+/**
+ * The site's pages for a Menu's panel and its first question, through the
+ * pages search: one answer of at most the search's limit per read, in the
+ * order the Pages panel shows them, each with whether visitors can read it,
+ * and the pages a menu picked by reference, so where each stands is one
+ * read for a whole menu.
+ *
+ * It decides nothing about access: the route reads as the signed-in author
+ * and answers only what they may open, so a page it leaves out reads as
+ * gone, whatever the reason.
+ *
+ * @module admin/editor/site-pages-client
+ */
+import { readPluginRoute } from "@nextlyhq/plugin-sdk/admin";
+
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+// The CONTRACT, not the route: the route reaches the Direct API through
+// `nextly/runtime`, which is server-only.
+import {
+  PAGES_SEARCH_LIMIT_MAX,
+  pagesSearchPath,
+  type PageItem,
+  type PagesSearchResponse,
+} from "../../pages-search-contract";
+
+/** Said when the route answered with something that is not a list of pages. */
+const UNEXPLAINED = "Pages could not be listed. Try again.";
+
+/** What one read asks, as the builder's `findSitePages` asks it. */
+export interface SitePagesRead {
+  readonly search?: string;
+  readonly refs?: readonly {
+    readonly collection: string;
+    readonly id: string;
+  }[];
+  readonly after?: string;
+  readonly signal?: AbortSignal;
+}
+
+/** One of the site's pages, as the builder reads it. */
+export interface SitePageRead {
+  readonly id: string;
+  readonly collection: string;
+  readonly title: string;
+  readonly path?: string;
+  readonly published: boolean;
+}
+
+/** One answer: the pages, and where the next one starts while there are more. */
+export interface SitePagesAnswerRead {
+  readonly pages: readonly SitePageRead[];
+  readonly next?: string;
+}
+
+/**
+ * Whether visitors can read a page: published, or in a collection with no
+ * Draft/Published lifecycle, which sends no status.
+ */
+function published(item: PageItem): boolean {
+  return item.status !== "draft";
+}
+
+/** One item as a page, or `undefined` where it lacks what the contract promises. */
+function pageOf(item: unknown): SitePageRead | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const fields = item as Partial<PageItem>;
+  if (
+    typeof fields.id !== "string" ||
+    typeof fields.collection !== "string" ||
+    typeof fields.title !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    id: fields.id,
+    collection: fields.collection,
+    title: fields.title,
+    ...(typeof fields.path === "string" && fields.path !== ""
+      ? { path: fields.path }
+      : {}),
+    published: published(fields as PageItem),
+  };
+}
+
+/**
+ * Read one answer of the site's pages. Resolves with the pages the route
+ * returned and REJECTS when it refused or failed, so a page is never read
+ * as gone for an answer that did not come.
+ */
+export async function findSitePages(
+  query: SitePagesRead,
+  locale?: string
+): Promise<SitePagesAnswerRead> {
+  const body = await readPluginRoute<PagesSearchResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: pagesSearchPath({
+      ...(query.search === undefined ? {} : { q: query.search.trim() }),
+      ...(query.refs === undefined ? {} : { refs: query.refs }),
+      ...(query.after === undefined ? {} : { before: query.after }),
+      limit: PAGES_SEARCH_LIMIT_MAX,
+      // Each collection's pages together, the plugin's own Pages first, as
+      // the Pages panel lists them.
+      order: "collection",
+      ...(locale === undefined ? {} : { locale }),
+    }),
+    ...(query.signal === undefined ? {} : { signal: query.signal }),
+  });
+  const items =
+    typeof body === "object" && body !== null
+      ? (body as Partial<PagesSearchResponse>).items
+      : undefined;
+  if (!Array.isArray(items)) throw new Error(UNEXPLAINED);
+  const next = (body as Partial<PagesSearchResponse>).meta?.nextBefore;
+  return {
+    pages: items.flatMap((item: unknown) => {
+      const page = pageOf(item);
+      return page === undefined ? [] : [page];
+    }),
+    ...(typeof next === "string" && next !== "" ? { next } : {}),
+  };
+}
+
+/**
+ * {@link findSitePages} bound to the language being edited, so every page
+ * is named as the author reads it. One binding, so the language cannot be
+ * forgotten at a call site.
+ */
+export function findSitePagesIn(
+  locale: string | undefined
+): (query: SitePagesRead) => Promise<SitePagesAnswerRead> {
+  return query => findSitePages(query, locale);
+}

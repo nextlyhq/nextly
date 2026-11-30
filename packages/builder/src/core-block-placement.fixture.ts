@@ -857,4 +857,19 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Layout",
     label: "Width for this section",
   },
+  // A Menu's links, drawn as its rows, and its name for screen readers.
+  {
+    block: "core/menu",
+    setting: "links",
+    tab: "content",
+    section: "Links",
+    label: "Links",
+  },
+  {
+    block: "core/menu",
+    setting: "ariaLabel",
+    tab: "advanced",
+    section: "HTML",
+    label: "Screen reader label",
+  },
 ];

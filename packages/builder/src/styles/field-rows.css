@@ -472,10 +472,7 @@ label[data-named-above] .nx-style-inspector__field-label-text {
     .nx-vars__line,
     .nx-vars__group-head,
     .nx-menu-links__head
-  ):not(
-    :hover,
-    :focus-within
-  )
+  ):not(:hover, :focus-within)
   :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not(
     [data-open],
     [data-state="open"]

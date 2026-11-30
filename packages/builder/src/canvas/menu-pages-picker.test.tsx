@@ -21,7 +21,15 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { useEditorState } from "../editor-state";
 import type {
@@ -41,10 +49,34 @@ afterAll(() => clearBlocks());
 afterEach(() => cleanup());
 
 const PAGES: SitePage[] = [
-  { collection: "pages", id: "about", title: "About", path: "/about", published: true },
-  { collection: "pages", id: "draft", title: "Coming soon", path: "/soon", published: false },
-  { collection: "pages", id: "home", title: "Home", path: "/", published: true },
-  { collection: "pages", id: "services", title: "Services", path: "/services", published: true },
+  {
+    collection: "pages",
+    id: "about",
+    title: "About",
+    path: "/about",
+    published: true,
+  },
+  {
+    collection: "pages",
+    id: "draft",
+    title: "Coming soon",
+    path: "/soon",
+    published: false,
+  },
+  {
+    collection: "pages",
+    id: "home",
+    title: "Home",
+    path: "/",
+    published: true,
+  },
+  {
+    collection: "pages",
+    id: "services",
+    title: "Services",
+    path: "/services",
+    published: true,
+  },
 ];
 
 const START: BlockDocument = { formatVersion: 1, kind: "page", nodes: [] };
@@ -122,7 +154,11 @@ describe("a new Menu's first question", () => {
     const stored = findNode(hook.result.current.document.nodes, "m")?.props
       .links;
     expect(
-      linksOf(stored).map(link => [link.entryCollection, link.entryId, link.label])
+      linksOf(stored).map(link => [
+        link.entryCollection,
+        link.entryId,
+        link.label,
+      ])
     ).toEqual([
       ["pages", "about", ""],
       ["pages", "services", ""],
@@ -139,8 +175,11 @@ describe("a new Menu's first question", () => {
     picker(hook, async () => ({ pages: PAGES }));
     await screen.findByRole("list", { name: "Pages" });
     expect(
-      (screen.getByRole("button", { name: MENU_PAGES_WORDS.addLinks }) as HTMLButtonElement)
-        .disabled
+      (
+        screen.getByRole("button", {
+          name: MENU_PAGES_WORDS.addLinks,
+        }) as HTMLButtonElement
+      ).disabled
     ).toBe(true);
   });
 
@@ -174,7 +213,11 @@ describe("a new Menu's first question", () => {
       const find = vi.fn(async (query: SitePagesQuery) =>
         query.search === undefined
           ? { pages: PAGES, next: "more" }
-          : { pages: PAGES.filter(page => page.title.includes(query.search ?? "")) }
+          : {
+              pages: PAGES.filter(page =>
+                page.title.includes(query.search ?? "")
+              ),
+            }
       );
       const hook = added();
       picker(hook, find);

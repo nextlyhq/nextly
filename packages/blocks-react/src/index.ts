@@ -93,6 +93,10 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// A Menu's stored links as the page reads them, for the editor's panel and
+// page checks to read and write the same links, ids and one level of
+// dropdowns. `@experimental`.
+export { menuLinksOf, type MenuLink } from "./blocks/menu-links";
 // Binding sources read on a server, carried to the editor's canvas and read
 // back there. `@experimental` with the editor's binding sources.
 export {

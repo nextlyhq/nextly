@@ -13,7 +13,7 @@
  * @module page-checks/menu-checks
  */
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
-import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react/blocks";
+import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
 import type {
   PageCheck,
@@ -62,7 +62,11 @@ function menusOf(page: ResolvedPage): PlacedMenu[] {
 /** Where a finding points: the link's row, or the region's own editor. */
 function pointAt(
   menu: PlacedMenu,
-  fix: { readonly tab: "content" | "advanced"; readonly id: string; readonly item?: string }
+  fix: {
+    readonly tab: "content" | "advanced";
+    readonly id: string;
+    readonly item?: string;
+  }
 ): Pick<PageCheckResult, "nodeId" | "fix" | "opens"> {
   if (menu.region !== undefined) {
     return menu.region.edit === undefined ? {} : { opens: menu.region.edit };
@@ -110,8 +114,7 @@ function linkFinding(
   // A picked page's title stands in for an empty label; where it has none,
   // or the link is typed, nothing does.
   const title = picked?.title.trim() ?? "";
-  const pickedUnread =
-    link.entryId !== undefined && picked === undefined;
+  const pickedUnread = link.entryId !== undefined && picked === undefined;
   if (link.label === "" && title === "" && !pickedUnread) {
     return {
       ...at,

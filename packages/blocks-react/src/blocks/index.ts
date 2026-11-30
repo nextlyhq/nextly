@@ -103,9 +103,6 @@ export {
 export { image, IMAGE_LOADING, type ImageProps } from "./image";
 export { list, LIST_KINDS, type ListProps } from "./list";
 export { menu, type MenuProps } from "./menu";
-// A Menu's stored links as the page reads them, for the editor's panel to
-// read and write the same links, ids and one level of dropdowns.
-export { menuLinksOf, type MenuLink } from "./menu-links";
 export { paragraph, type ParagraphProps } from "./paragraph";
 export { quote, type QuoteProps } from "./quote";
 export { richText, type RichTextBlockProps } from "./rich-text";

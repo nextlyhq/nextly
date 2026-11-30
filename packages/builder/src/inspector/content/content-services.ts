@@ -152,7 +152,10 @@ export interface SitePagesQuery {
   /** Pages whose title holds this, ignoring case. */
   readonly search?: string;
   /** Only these pages, by collection and id; at most {@link SITE_PAGES_MAX}. */
-  readonly refs?: readonly { readonly collection: string; readonly id: string }[];
+  readonly refs?: readonly {
+    readonly collection: string;
+    readonly id: string;
+  }[];
   /** Where to go on from: the previous answer's `next`. */
   readonly after?: string;
   readonly signal?: AbortSignal;

@@ -37,7 +37,8 @@ export const MENU_PAGES_WORDS = {
   addLinks: "Add links",
   startEmpty: "Start empty",
   loading: "Finding your pages…",
-  failed: "Your pages couldn't be listed. Start empty and add links in the panel.",
+  failed:
+    "Your pages couldn't be listed. Start empty and add links in the panel.",
   none: "No pages yet. Start empty and add links once you have some.",
   noMatch: "No pages match.",
   search: "Search pages",
@@ -134,7 +135,10 @@ export function MenuPagesPicker({
     const key = refKey(page.collection, page.id);
     setTicked(current =>
       on
-        ? [...current.filter(each => refKey(each.collection, each.id) !== key), page]
+        ? [
+            ...current.filter(each => refKey(each.collection, each.id) !== key),
+            page,
+          ]
         : current.filter(each => refKey(each.collection, each.id) !== key)
     );
   };

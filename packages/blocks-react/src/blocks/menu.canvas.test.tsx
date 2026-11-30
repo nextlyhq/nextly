@@ -31,7 +31,9 @@ async function html(element: ReactElement): Promise<string> {
   return await new Response(stream).text();
 }
 
-function menuDocument(links: readonly Record<string, unknown>[]): BlockDocument {
+function menuDocument(
+  links: readonly Record<string, unknown>[]
+): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",

@@ -555,6 +555,15 @@ export { useFormsShownAgain } from "./inspector/content/form-source-control";
 export { FirstAddChoosers } from "./canvas/first-add-choosers";
 export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
 /**
+ * Where the pages a page's menus pick stand, read through a host's
+ * `findSitePages` in one read per answer's worth of them, never one per
+ * page: the one reader the Menu's panel and Page checks' fact both use.
+ *
+ * @experimental
+ */
+export { readPickedPages } from "./inspector/content/menu-pages";
+export type { PickedPages, PickedRef } from "./inspector/content/menu-pages";
+/**
  * "+ Add a question" under a selected Accordion's last question, drawn over
  * the canvas: it adds the next numbered question, opens it and types its
  * title, through the host's way into a block's text.

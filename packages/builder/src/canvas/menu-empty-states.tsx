@@ -23,8 +23,8 @@ import type { Rect } from "../geometry";
 import { ADD_LINK_ITEM } from "../inspector/content/menu-links-control";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { sameRect, shownRectOf } from "./block-shown-rect";
 import { watchCanvasFor } from "./canvas-geometry-watch";
-import { shownRectOf } from "./first-add-choosers";
 import { overlaySpaceOf } from "./geometry-dom";
 
 /** What marks an empty Menu's box, as the Menu block draws it. */
@@ -55,14 +55,6 @@ function emptyMenusIn(layer: HTMLElement): EmptyMenu[] {
     if (nodeId === "") return [];
     return [{ nodeId, rect: shownRectOf(layer, nodeId)?.rect ?? null }];
   });
-}
-
-/** Two rectangles at the same place and size, or both not laid out. */
-function sameRect(a: Rect | null, b: Rect | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-  );
 }
 
 /** Two lists of empty Menus at the same places. */
@@ -104,7 +96,10 @@ export function MenuEmptyStates({
   React.useLayoutEffect(() => {
     measure();
   }, [measure, editor.document]);
-  React.useEffect(() => watchCanvasFor(() => layer.current, measure), [measure]);
+  React.useEffect(
+    () => watchCanvasFor(() => layer.current, measure),
+    [measure]
+  );
 
   const { select, askSetting } = editor;
   const addLink = (nodeId: string): void => {

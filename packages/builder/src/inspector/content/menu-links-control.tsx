@@ -29,8 +29,8 @@
  *
  * @module menu-links-control
  */
+import type { MenuLink } from "@nextlyhq/blocks-react";
 import { Button, Input, Label } from "@nextlyhq/ui";
-import type { MenuLink } from "@nextlyhq/blocks-react/blocks";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -44,8 +44,8 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { DesignMenuItem } from "../../panels/design/design-menu-item";
 import { RowMenuFrame } from "../../panels/design/block-style-row-menu";
+import { DesignMenuItem } from "../../panels/design/design-menu-item";
 import { useStoredDraft } from "../../stored-draft";
 import { OPEN_ITEM_EVENT } from "../asked-setting";
 import type { EditableProp } from "../inspector";
@@ -100,13 +100,10 @@ export const MENU_LINKS_WORDS = {
 export const ADD_LINK_ITEM = "add-link";
 
 /** What a link's row says of where its picked page stands. */
-export type PageStanding = "missing" | "unpublished" | undefined;
+type PageStanding = "missing" | "unpublished" | undefined;
 
 /** Where a link's picked page stands, from one read of every picked page. */
-export function standingOf(
-  link: MenuLink,
-  pages: PickedPagesState
-): PageStanding {
+function standingOf(link: MenuLink, pages: PickedPagesState): PageStanding {
   if (pages.kind !== "ready") return undefined;
   if (link.entryCollection === undefined || link.entryId === undefined)
     return undefined;
@@ -131,7 +128,7 @@ function pageTitleOf(
 }
 
 /** What a row is called: its label, its page's title, or its address. */
-export function rowTitleOf(link: MenuLink, pages: PickedPagesState): string {
+function rowTitleOf(link: MenuLink, pages: PickedPagesState): string {
   if (link.label !== "") return link.label;
   const title = pageTitleOf(link, pages);
   if (title !== undefined && title !== "") return title;
@@ -516,8 +513,7 @@ function LinkEditor({
       const before = linksOf(latest());
       const next = addSubPages(latest(), link.id, path, walk.pages);
       const added =
-        linksOf(next).find(each => each.id === link.id)?.children.length ??
-        0;
+        linksOf(next).find(each => each.id === link.id)?.children.length ?? 0;
       const had =
         before.find(each => each.id === link.id)?.children.length ?? 0;
       const count = added - had;
@@ -560,9 +556,7 @@ function LinkEditor({
           reasonId={labelId}
           services={services}
           byReference
-          onCommitMany={changes =>
-            write(editLink(latest(), link.id, changes as MenuLinkFields))
-          }
+          onCommitMany={changes => write(editLink(latest(), link.id, changes))}
         />
       )}
       {offersSubPages ? (

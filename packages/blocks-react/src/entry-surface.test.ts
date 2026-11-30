@@ -27,6 +27,7 @@ import * as embedModule from "./blocks/embed";
 import * as embedProvidersModule from "./blocks/embed-providers";
 import * as blocksEntry from "./blocks/index";
 import * as listReadModule from "./blocks/list-read";
+import * as menuLinksModule from "./blocks/menu-links";
 import * as blockPropsModule from "./blocks/props";
 import * as typographyDefaultsModule from "./blocks/typography-defaults";
 import * as formModule from "./blocks/form";
@@ -232,6 +233,19 @@ const SOURCE_MODULES: ReadonlyArray<{
       "COMPONENT_TAG_COLLECTION",
       "EMPTY_DEFINITIONS",
       "MAX_DISCOVERED_COMPONENTS",
+    ],
+  },
+  {
+    name: "blocks/menu-links",
+    module: menuLinksModule,
+    // `menuLinksOf` is public, for the editor to read a Menu's links as the
+    // page does. The rest is the block's own declaration and how its read
+    // batches, which the block and the published routes drive.
+    internal: [
+      "MENU_LINKS_PROP",
+      "everyLink",
+      "idsByCollection",
+      "matchedRows",
     ],
   },
   {
@@ -769,6 +783,9 @@ describe("the root entry", () => {
       // The same walk with a binding run, so the editor's change check
       // watches the collection a bound list draws.
       "listCollectionsWhere",
+      // Added deliberately: a Menu's stored links read as the page reads
+      // them, so the editor's panel and page checks read the links it draws.
+      "menuLinksOf",
       "migrationSourceFor",
       // Whether a recorded lookup found no field a visitor may read, so the
       // editor can say a whole source is hidden from visitors.
@@ -984,9 +1001,6 @@ describe("the blocks entry", () => {
       // Added deliberately: the Menu block, a site's navigation, offered in
       // the Add panel once the editor can pick and edit its links.
       "menu",
-      // Added deliberately: a Menu's stored links read as the page reads
-      // them, so the editor's panel edits the links the page draws.
-      "menuLinksOf",
       // Added deliberately: how a list's stored custom source reads, for the
       // editor's choice of it and the host that runs it.
       "namedListBase",

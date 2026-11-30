@@ -52,7 +52,13 @@ afterEach(() => {
 
 /** The site's pages, as the host answers them. */
 const SITE: SitePage[] = [
-  { collection: "pages", id: "home", title: "Home", path: "/", published: true },
+  {
+    collection: "pages",
+    id: "home",
+    title: "Home",
+    path: "/",
+    published: true,
+  },
   {
     collection: "pages",
     id: "about",
@@ -275,9 +281,7 @@ describe("the rows", () => {
       />
     );
     const gone = row("Old page");
-    expect(
-      await within(gone).findByText(/Page not found/)
-    ).toBeTruthy();
+    expect(await within(gone).findByText(/Page not found/)).toBeTruthy();
     expect(
       within(gone).getByRole("button", { name: "Pick another page" })
     ).toBeTruthy();

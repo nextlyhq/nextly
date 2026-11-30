@@ -6,7 +6,13 @@
  * the one asking its first question.
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -69,9 +75,7 @@ describe("an empty Menu on the canvas", () => {
     });
     expect(plates().map(plate => plate.dataset.menuEmpty)).toEqual(["empty"]);
     expect(plates()[0]?.textContent).toContain(MENU_EMPTY_WORDS.empty);
-    expect(
-      addButton()
-    ).toBeTruthy();
+    expect(addButton()).toBeTruthy();
   });
 
   it("Add link asks for the Menu's own Add link in Content › Links", async () => {
@@ -80,9 +84,7 @@ describe("an empty Menu on the canvas", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    fireEvent.click(
-      addButton()
-    );
+    fireEvent.click(addButton());
     expect(host.askSetting).toHaveBeenCalledWith("empty", {
       tab: "content",
       id: "links",
