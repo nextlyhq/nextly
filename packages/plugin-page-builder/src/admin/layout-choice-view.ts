@@ -226,16 +226,21 @@ function oneHeaderView(
   ask: PickerAsk
 ): LayoutPickerView {
   const site = choices.items[0];
-  const usable = site?.published === true && site.removal === undefined;
+  // Drawn while published, a removal under way included: it is unpublished
+  // only when the removal's last write lands. Copied only when not fenced.
+  const drawn = site?.published === true;
+  const usable = drawn && site.removal === undefined;
   const siteValue = named === null ? SITE_DEFAULT_VALUE : layoutValue(named);
   const options: PickerOption[] = [
     {
       value: siteValue,
       label: ONE_HEADER_WORDS.siteHeaderAndFooter,
-      note: usable
-        ? ONE_HEADER_WORDS.sameOnEveryPage
-        : "None yet: no header or footer shows",
-      picture: usable ? site.regions : [],
+      note: !drawn
+        ? "None yet: no header or footer shows"
+        : site.removal === undefined
+          ? ONE_HEADER_WORDS.sameOnEveryPage
+          : pickerRemovalNote(site.removal),
+      picture: drawn ? site.regions : [],
     },
     { ...NONE_OPTION, note: ONE_HEADER_WORDS.noneOnThisPage },
     ...(ask.offerOwnHeader === true &&
@@ -258,7 +263,7 @@ function oneHeaderView(
     why: options.find(option => option.value === value)?.note ?? "",
     readOnly: false,
     effective:
-      switchedOff || !usable || site === undefined ? null : effectiveOf(site),
+      switchedOff || !drawn || site === undefined ? null : effectiveOf(site),
     oneHeader: true,
   };
 }

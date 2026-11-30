@@ -63,6 +63,9 @@ export const CORE_BLOCK_FAMILIES: Readonly<Record<string, StandardFamily>> = {
   "core/icon": "controls",
   "core/collection-loop": "containers",
   "core/entry-content": "containers",
+  // Links styled as text: no Layout group of its own, Text, Background and
+  // a box with Border and Shadow, as the text family has.
+  "core/menu": "text",
 };
 
 /** One group as a block shows it. */
@@ -96,14 +99,15 @@ const INSIDE_PARENT = [
   "order",
 ];
 const SIZE = ["width", "height", "minWidth", "maxWidth"];
-// Image fit and Focal point first, Aspect ratio after the sizes.
+// Image fit and Focal point first, Aspect ratio after the sizes and their
+// limits.
 const MEDIA_SIZE = [
   "objectFit",
   "objectPosition",
   ...SIZE,
-  "aspectRatio",
   "minHeight",
   "maxHeight",
+  "aspectRatio",
 ];
 const TEXT = [
   "fontFamily",
@@ -240,19 +244,6 @@ function blocksWith(group: string): string[] {
 
 /** What isn't built yet, each in one place. */
 export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
-  {
-    change: "Min height up front in Size on every block",
-    // A Section's Height presets already draw it.
-    blocks: blocksWith("Size").filter(block => block !== "core/section"),
-    group: "Size",
-    rows: ["minHeight"],
-  },
-  {
-    change: "Max height up front in Size on every block",
-    blocks: blocksWith("Size"),
-    group: "Size",
-    rows: ["maxHeight"],
-  },
   {
     change: "Letter case and Letter spacing up front in Text",
     blocks: blocksWith("Text"),

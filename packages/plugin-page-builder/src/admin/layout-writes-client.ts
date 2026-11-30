@@ -94,28 +94,38 @@ const CHECK_SLICES = 20;
 /**
  * What taking back a page's own header & footer did with its copied header:
  * deleted it; kept it, unused, where its delete was refused before it
- * started; kept it because something else places it now (or that could not
- * be checked); or started its delete and could not carry it to its end, so
- * the author's own delete stays open, to finish from Components.
+ * started; kept it because something else places it now; kept it because
+ * whether anything does could not be checked; or started its delete and
+ * could not carry it to its end, so the author's own delete stays open, to
+ * finish from Components.
  */
-export type OwnHeaderUndone = "gone" | "kept" | "in-use" | "unfinished";
+export type OwnHeaderUndone =
+  | "gone"
+  | "kept"
+  | "in-use"
+  | "unchecked"
+  | "unfinished";
 
 /**
  * Whether anything places component `id`, by the delete's own dry run read
- * to its end: only an answer that nothing does is a no, so a read that
- * fails or stops short keeps the component.
+ * to its end: "none" only on an answer that nothing does; "placed" on an
+ * answer that names a use (a use found, or a refusal, which is always about
+ * a document that uses it); "unknown" where the read fails, stops short or
+ * meets somebody else's delete.
  */
-async function placedAnywhere(id: string): Promise<boolean> {
+async function placesOf(id: string): Promise<"none" | "placed" | "unknown"> {
   let after: string | null = null;
   for (let slice = 0; slice < CHECK_SLICES; slice += 1) {
     const call = await checkComponentDelete(id, after);
-    if (call.kind !== "answer") return true;
-    if (call.result.status === "none") return false;
-    if (call.result.status !== "counting") return true;
+    if (call.kind !== "answer") return "unknown";
+    const { status } = call.result;
+    if (status === "none") return "none";
+    if (status === "used" || status === "refused") return "placed";
+    if (status !== "counting") return "unknown";
     after = call.result.plan?.next ?? null;
-    if (after === null) return true;
+    if (after === null) return "unknown";
   }
-  return true;
+  return "unknown";
 }
 
 /**
@@ -134,7 +144,9 @@ export async function undoOwnHeader(
     path: `/layouts/${encodeURIComponent(made.id)}/remove`,
     body: { action: "delete" },
   });
-  if (await placedAnywhere(made.header.id)) return "in-use";
+  const places = await placesOf(made.header.id);
+  if (places === "placed") return "in-use";
+  if (places === "unknown") return "unchecked";
   // Carried on to its end: a delete left under way holds the component's
   // fence, so it is never reported as simply kept.
   let started = false;

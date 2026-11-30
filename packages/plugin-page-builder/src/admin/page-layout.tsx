@@ -22,12 +22,14 @@ import {
   headerAndFooterLabel,
   ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
   ownHeaderMade,
 } from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import {
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Button, Label, toast } from "@nextlyhq/ui";
@@ -64,6 +66,7 @@ import type { MadeOwnHeader } from "../layout-writes-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
+import { askComponentFactsAgain } from "./component-facts-client";
 import { ManageSetsContext } from "./editor/manage-sets";
 import {
   askToEditRegion,
@@ -105,6 +108,12 @@ const TITLE_FIELD = "title";
 export interface UnsavedPageChoice {
   readonly saved: StoredLayoutChoice;
   readonly chosen: StoredLayoutChoice;
+  /**
+   * False where the form's saved values are a pending working draft: the
+   * counts read the live page, which may choose otherwise, so nothing is
+   * moved. True, or absent, where they are the live page's.
+   */
+  readonly savedIsLive?: boolean;
 }
 
 /** The one page menu's unsaved choice, and the header & footers to drop. */
@@ -672,7 +681,10 @@ export function usePageChoiceFollowed<T extends FieldValues>(
   follow: boolean
 ): void {
   const stored = useWatchedLayout(control);
-  useUnsavedChoiceShared(control, stored, follow);
+  // The form holds a pending working draft where there is one: its saved
+  // choice is then not the live page's, which the counts read.
+  const savedIsLive = useDocumentStatus()?.hasWorkingDraft !== true;
+  useUnsavedChoiceShared(control, stored, follow, savedIsLive);
   // Written through the page's form, which the builder sits inside.
   const form = useFormContext() as ReturnType<typeof useFormContext> | null;
   const write = useCallback(
@@ -694,7 +706,8 @@ export function usePageChoiceFollowed<T extends FieldValues>(
 function useUnsavedChoiceShared<T extends FieldValues>(
   control: Control<T>,
   stored: StoredLayoutChoice,
-  share: boolean
+  share: boolean,
+  savedIsLive: boolean
 ): void {
   const { defaultValues } = useFormState({ control });
   const savedLayout: unknown = (
@@ -711,9 +724,17 @@ function useUnsavedChoiceShared<T extends FieldValues>(
   useEffect(() => {
     if (!share) return;
     setUnsavedPageChoice(
-      sameChoice(saved, stored) ? null : { saved, chosen: stored }
+      sameChoice(saved, stored) ? null : { saved, chosen: stored, savedIsLive }
     );
-  }, [share, saved, stored]);
+  }, [share, saved, stored, savedIsLive]);
+  // A Save that changed the page's choice changes which pages a header
+  // reaches, so every component's facts are asked again.
+  const savedOnce = useRef(saved);
+  useEffect(() => {
+    if (savedOnce.current === saved) return;
+    savedOnce.current = saved;
+    if (share) askComponentFactsAgain();
+  }, [share, saved]);
   // The page left, or no longer followed: nothing unsaved is said.
   useEffect(() => {
     if (!share) return;
@@ -810,6 +831,12 @@ function useOwnHeader<T extends FieldValues>(
     makeOwnHeader(title).then(
       made => {
         setBusy(false);
+        // A choice the author made while it was being made wins: the made
+        // header & footer is taken back, unused, and nothing is opened.
+        if (!sameChoice(handle.read(), before)) {
+          void undoOwnHeader(made).then(announceSetsChanged, () => undefined);
+          return;
+        }
         rememberMadeHeader(made.id, made.header.id);
         handle.write({ layout: made.id, noHeaderFooter: false });
         announceSetsChanged();
@@ -868,6 +895,8 @@ function offerUndo(
               );
             } else if (header === "in-use") {
               toast.message(ownHeaderKeptInUse(made.title));
+            } else if (header === "unchecked") {
+              toast.message(ownHeaderKeptUnchecked(made.title));
             } else if (header === "unfinished") {
               toast.message(ownHeaderDeleteUnfinished(made.title));
             }

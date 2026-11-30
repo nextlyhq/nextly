@@ -54,6 +54,7 @@ export {
   letEachPageChange,
   ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
   ownHeaderMade,
   propertiesCount,
   propertyCount,
