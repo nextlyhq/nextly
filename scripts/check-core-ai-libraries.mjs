@@ -9,7 +9,10 @@
  * `@nextlyhq/mcp`, `@nextlyhq/plugin-mcp`). A manifest check sees only the
  * direct dependencies, and an indirect one ships just the same, so this
  * walks the resolved tree in `pnpm-lock.yaml` and names the path that
- * brought a library in.
+ * brought a library in. The workspace root's packages are walked too: Node
+ * resolves a bare import from a core package up through the root's
+ * `node_modules`, so a library the root holds is importable from core
+ * whether or not a core manifest declares it.
  *
  * Two modes:
  *
@@ -30,7 +33,7 @@
  *
  * @module scripts/check-core-ai-libraries
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,8 +45,18 @@ export const CORE_IMPORTERS = [
 ];
 
 /**
- * The libraries core may never hold: exact names, and scopes (ending in
- * `/`) whose every package counts.
+ * The workspace root, as the lockfile names its importer. Its packages sit
+ * in the root `node_modules`, which every core package resolves from.
+ */
+export const ROOT_IMPORTER = ".";
+
+/** What the lockfile check walks: core's packages and the root they resolve from. */
+export const WALKED_IMPORTERS = [...CORE_IMPORTERS, ROOT_IMPORTER];
+
+/**
+ * The libraries core may never hold: exact names, scopes (ending in `/`)
+ * whose every package counts, and families (ending in `-`) whose every
+ * name with that start counts.
  */
 export const AI_LIBRARIES = [
   "ai",
@@ -62,7 +75,9 @@ export const AI_LIBRARIES = [
   "@langchain/",
   "llamaindex",
   "@llamaindex/",
-  "@aws-sdk/client-bedrock-runtime",
+  // Every Bedrock client: runtime, agents, agent runtime and the rest.
+  "@aws-sdk/client-bedrock",
+  "@aws-sdk/client-bedrock-",
   "@azure/openai",
   "@openai/",
   "@huggingface/inference",
@@ -77,7 +92,9 @@ export const AI_LIBRARIES = [
 /** Whether a package name is one of {@link AI_LIBRARIES}. */
 export function isAILibrary(name) {
   return AI_LIBRARIES.some(library =>
-    library.endsWith("/") ? name.startsWith(library) : name === library
+    library.endsWith("/") || library.endsWith("-")
+      ? name.startsWith(library)
+      : name === library
   );
 }
 
@@ -221,21 +238,25 @@ function resolve(fromImporter, name, version) {
  * each with the path from its root that brought it in, shortest first.
  * Every workspace package's development dependencies count, not only the
  * roots': a build bundles what it imports, and a development dependency
- * inlined into `dist` ships with the package. A workspace package's
- * required peers, which the lockfile does not record for it, are read from
- * its manifest through `peersOf` where one is given.
+ * inlined into `dist` ships with the package. A workspace package's peers,
+ * which the lockfile does not record as peers, are read from its manifest
+ * through `peersOf` where one is given (`{ name, optional }` each): one that
+ * is an AI library is found by its name, and a required one is walked
+ * through the version the package itself resolves it to, since an installer
+ * that adds required peers ships its whole tree.
  *
  * `unresolved` lists what the tree points at that the lockfile does not
- * hold. A subtree that cannot be read is one the check cannot vouch for, so
- * the check fails on it rather than passing over it.
+ * hold, a required peer the package does not resolve included. A subtree
+ * that cannot be read is one the check cannot vouch for, so the check fails
+ * on it rather than passing over it.
  */
-export function walkCoreTree(lock, roots = CORE_IMPORTERS, { peersOf } = {}) {
+export function walkCoreTree(lock, roots = WALKED_IMPORTERS, { peersOf } = {}) {
   const found = [];
   const unresolved = [];
   const seen = new Set();
   const queue = roots.map(root => ({
     importer: root,
-    path: [root],
+    path: [root === ROOT_IMPORTER ? "the workspace root" : root],
     isRoot: true,
   }));
   while (queue.length > 0) {
@@ -251,7 +272,9 @@ export function walkCoreTree(lock, roots = CORE_IMPORTERS, { peersOf } = {}) {
       });
       continue;
     }
-    found.push(...peerLibraries(node, peersOf));
+    const peers = peersOfImporter(node, peersOf);
+    found.push(...peerLibraries(node, peers));
+    unresolved.push(...unresolvedPeers(node, peers, dependencies));
     for (const [name, version] of dependencies) {
       const step = stepTo(node, name, version);
       if (step.library) found.push({ library: step.library, path: step.path });
@@ -261,15 +284,36 @@ export function walkCoreTree(lock, roots = CORE_IMPORTERS, { peersOf } = {}) {
   return { libraries: found, unresolved, reached: seen.size };
 }
 
-/**
- * The AI libraries a workspace package requires as peers, which the
- * lockfile does not record for it, read through `peersOf`.
- */
-function peerLibraries(node, peersOf) {
+/** A workspace package's peers, read through `peersOf`; none for a snapshot. */
+function peersOfImporter(node, peersOf) {
   if (node.importer === undefined || peersOf === undefined) return [];
-  return peersOf(node.importer)
-    .filter(isAILibrary)
-    .map(peer => ({ library: peer, path: [...node.path, `${peer} (peer)`] }));
+  return peersOf(node.importer);
+}
+
+/** The AI libraries among a workspace package's peers, by name. */
+function peerLibraries(node, peers) {
+  return peers
+    .filter(peer => isAILibrary(peer.name))
+    .map(peer => ({
+      library: peer.name,
+      path: [...node.path, `${peer.name} (peer)`],
+    }));
+}
+
+/**
+ * The required peers a workspace package does not resolve itself. One it
+ * resolves is among its dependency groups, so its tree is walked with them;
+ * one it does not has a tree the lockfile cannot show, and an installer
+ * that adds required peers would ship it.
+ */
+function unresolvedPeers(node, peers, dependencies) {
+  const resolved = new Set(dependencies.map(([name]) => name));
+  return peers
+    .filter(peer => !peer.optional && !resolved.has(peer.name))
+    .map(peer => ({
+      entry: `${peer.name} (required peer)`,
+      path: [...node.path, `${peer.name} (peer)`],
+    }));
 }
 
 const nodeId = node =>
@@ -374,16 +418,21 @@ export function describeFinding({ library, path }) {
 }
 
 /**
- * A workspace package's peer dependencies, by name, from its manifest: the
- * lockfile does not record a workspace package's peers, and an installer
- * that adds required peers would ship one.
+ * A workspace package's peer dependencies from its manifest, each with
+ * whether `peerDependenciesMeta` makes it optional: the lockfile does not
+ * record a workspace package's peers, and an installer that adds required
+ * peers would ship one. The root has no manifest peers to read here.
  */
 function peersInManifest(dir) {
   try {
     const manifest = JSON.parse(
       readFileSync(join(dir, "package.json"), "utf8")
     );
-    return Object.keys(manifest.peerDependencies ?? {});
+    const meta = manifest.peerDependenciesMeta ?? {};
+    return Object.keys(manifest.peerDependencies ?? {}).map(name => ({
+      name,
+      optional: meta[name]?.optional === true,
+    }));
   } catch {
     return [];
   }
@@ -416,7 +465,7 @@ export function checkLockfile(lockfile) {
   }
   const tree = walkCoreTree(
     readLockfile(readFileSync(lockfile, "utf8")),
-    CORE_IMPORTERS,
+    WALKED_IMPORTERS,
     { peersOf: importer => peersInManifest(join(dirname(lockfile), importer)) }
   );
   if (tree.unresolved.length > 0) {
@@ -432,7 +481,7 @@ export function checkLockfile(lockfile) {
   }
   return report(
     tree.libraries,
-    `none among the ${tree.reached} packages in the resolved tree of ${CORE_IMPORTERS.join(", ")}`
+    `none among the ${tree.reached} packages in the resolved tree of ${CORE_IMPORTERS.join(", ")} and the workspace root`
   );
 }
 
@@ -458,6 +507,24 @@ function report(findings, clean) {
   return 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/**
+ * Whether this module is the command being run. Compared by real path: Node
+ * runs a script reached through a symbolic link from its real path, while
+ * `argv[1]` keeps the link, and a check that does not run must never exit 0
+ * as though it had passed.
+ */
+function runAsCommand() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (runAsCommand()) {
   process.exitCode = main(process.argv.slice(2));
 }

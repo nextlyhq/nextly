@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,8 @@ import {
   findInstalledAILibraries,
   isAILibrary,
   readLockfile,
+  ROOT_IMPORTER,
+  WALKED_IMPORTERS,
   walkCoreTree,
 } from "./check-core-ai-libraries.mjs";
 
@@ -34,8 +37,8 @@ const realLockfile = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");
 
 /**
  * A small lockfile in pnpm's shape: a toolchain document first, then the
- * project's, with a workspace link, a peer-suffixed key, a quoted scoped
- * name and an alias.
+ * project's, with the workspace root, a workspace link, a peer-suffixed key,
+ * a quoted scoped name and an alias.
  */
 const FIXTURE = `---
 lockfileVersion: '9.0'
@@ -61,6 +64,12 @@ snapshots:
 lockfileVersion: '9.0'
 
 importers:
+
+  .:
+    devDependencies:
+      turbo:
+        specifier: ^2.0.0
+        version: 2.0.0
 
   packages/nextly:
     dependencies:
@@ -135,6 +144,8 @@ snapshots:
       tiny: 0.1.0
 
   tiny@0.1.0: {}
+
+  turbo@2.0.0: {}
 `;
 
 /** `text` with `line` added under the first line that ends with `after`. */
@@ -157,6 +168,10 @@ describe("the AI library list", () => {
       "@anthropic-ai/sdk",
       "@langchain/core",
       "langchain",
+      "@aws-sdk/client-bedrock",
+      "@aws-sdk/client-bedrock-runtime",
+      "@aws-sdk/client-bedrock-agent",
+      "@aws-sdk/client-bedrock-agent-runtime",
     ]) {
       expect(isAILibrary(name), name).toBe(true);
     }
@@ -164,6 +179,7 @@ describe("the AI library list", () => {
       "aim",
       "zod",
       "@aws-sdk/client-s3",
+      "@aws-sdk/client-bedrockish",
       "openapi-types",
       "air",
     ]) {
@@ -176,6 +192,7 @@ describe("the lockfile's resolved tree", () => {
   it("reads the project's document, not the toolchain's", () => {
     const lock = readLockfile(FIXTURE);
     expect([...lock.importers.keys()]).toEqual([
+      ".",
       "packages/nextly",
       "packages/adapter",
       "packages/admin",
@@ -250,12 +267,77 @@ describe("the lockfile's resolved tree", () => {
 
   it("finds a library a workspace package requires as a peer", () => {
     const peersOf = importer =>
-      importer === "packages/adapter" ? ["react", "ai"] : [];
+      importer === "packages/adapter"
+        ? [
+            { name: "helper", optional: false },
+            { name: "ai", optional: true },
+          ]
+        : [];
     expect(
       walkCoreTree(readLockfile(FIXTURE), nextly, { peersOf }).libraries.map(
         describeFinding
       )
     ).toEqual(["ai: packages/nextly > packages/adapter > ai (peer)"]);
+  });
+
+  it("walks the tree of a required peer through the version the package resolves, and finds a library under it", () => {
+    // The adapter requires `helper` as a peer and resolves it itself, as a
+    // workspace package does to build; what `helper` depends on ships to
+    // anyone whose installer adds the peer.
+    const peersOf = importer =>
+      importer === "packages/adapter"
+        ? [{ name: "helper", optional: false }]
+        : [];
+    const planted = FIXTURE.replace(
+      "      renamed: real-name@4.0.0",
+      "      renamed: real-name@4.0.0\n      openai: 4.0.0"
+    ).replace(
+      "  bundler@1.0.0: {}",
+      "  bundler@1.0.0: {}\n\n  openai@4.0.0: {}"
+    );
+    expect(
+      walkCoreTree(readLockfile(planted), nextly, {
+        peersOf,
+      }).libraries.map(describeFinding)
+    ).toEqual([
+      "openai: packages/nextly > packages/adapter > helper@3.0.0 > openai@4.0.0",
+    ]);
+  });
+
+  it("fails closed on a required peer the package does not resolve, and passes an optional one", () => {
+    const peersOf = importer =>
+      importer === "packages/adapter"
+        ? [
+            { name: "vendor-plugin", optional: false },
+            { name: "maybe-later", optional: true },
+          ]
+        : [];
+    expect(
+      walkCoreTree(readLockfile(FIXTURE), nextly, { peersOf }).unresolved
+    ).toEqual([
+      {
+        entry: "vendor-plugin (required peer)",
+        path: ["packages/nextly", "packages/adapter", "vendor-plugin (peer)"],
+      },
+    ]);
+  });
+
+  it("walks the workspace root's packages, which every core package resolves from", () => {
+    const planted = FIXTURE.replace(
+      "    devDependencies:\n      turbo:",
+      "    devDependencies:\n      openai:\n        specifier: ^4.0.0\n        version: 4.0.0\n      turbo:"
+    ).replace(
+      "  bundler@1.0.0: {}",
+      "  bundler@1.0.0: {}\n\n  openai@4.0.0: {}"
+    );
+    expect(WALKED_IMPORTERS).toEqual([...CORE_IMPORTERS, ROOT_IMPORTER]);
+    expect(
+      walkCoreTree(readLockfile(planted)).libraries.map(describeFinding)
+    ).toEqual(["openai: the workspace root > openai@4.0.0"]);
+    // The control: the same plant is outside core's own trees.
+    expect(
+      walkCoreTree(readLockfile(planted), CORE_IMPORTERS).libraries
+    ).toEqual([]);
   });
 
   it("names a library planted deep in the tree, with the path through a link and an alias", () => {
@@ -326,6 +408,17 @@ describe("this repository's lockfile", () => {
         walkCoreTree(readLockfile(planted)).libraries.map(describeFinding)
       ).toContain(`@ai-sdk/openai: ${core} > @ai-sdk/openai@1.0.0`);
     }
+  });
+
+  it("names a library planted in the workspace root's development dependencies", () => {
+    const planted = plant(
+      realLockfile,
+      "\n  .:\n    dependencies:",
+      "      openai:\n        specifier: ^4.0.0\n        version: 4.0.0"
+    ).replace("\nsnapshots:\n", "\nsnapshots:\n\n  openai@4.0.0: {}\n");
+    expect(
+      walkCoreTree(readLockfile(planted)).libraries.map(describeFinding)
+    ).toEqual(["openai: the workspace root > openai@4.0.0"]);
   });
 
   it("names a library planted as a direct dependency of nextly", () => {
@@ -467,6 +560,27 @@ describe("the two checks, as the command runs them", () => {
       checkLockfile(lockfileWith(FIXTURE.replace("  tiny@0.1.0: {}\n", "")))
     ).toBe(1);
     expect(errors.join("\n")).toContain("tiny@0.1.0");
+  });
+
+  it("runs when invoked through a symbolic link, rather than exiting 0 unchecked", () => {
+    const dir = mkdtempSync(join(tmpdir(), "core-ai-link-"));
+    made.push(dir);
+    const link = join(dir, "check.mjs");
+    symlinkSync(join(root, "scripts/check-core-ai-libraries.mjs"), link);
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(
+        process.execPath,
+        [link, "--lockfile", join(dir, "no-such-lockfile.yaml")],
+        { encoding: "utf8", stdio: "pipe" }
+      );
+    } catch (error) {
+      status = error.status;
+      stderr = String(error.stderr);
+    }
+    expect(status).toBe(1);
+    expect(stderr).toContain("no lockfile at");
   });
 
   it("fails when there is nothing to read", () => {
