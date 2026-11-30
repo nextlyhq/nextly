@@ -85,6 +85,46 @@ export function pxAtWidth(value: string, width: number): number | undefined {
   return Math.max(min, Math.min(preferred, max));
 }
 
+/**
+ * How a text preview's size follows the size it previews: `ceiling` is the
+ * size no preview reaches, and a size of `half` draws at half of it. A curve
+ * rather than a cap, so a larger size always previews larger, however large,
+ * and every preview still fits its row; `floor` keeps the smallest readable.
+ */
+export interface PreviewCurve {
+  readonly ceiling: number;
+  readonly half: number;
+  readonly floor: number;
+}
+
+/** A Default text row's sample, drawn on a line of its own. */
+export const SAMPLE_CURVE: PreviewCurve = { ceiling: 40, half: 24, floor: 11 };
+
+/** A type size's "Aa", drawn in the row's lead. */
+export const SPECIMEN_CURVE: PreviewCurve = {
+  ceiling: 24,
+  half: 16,
+  // Low enough that ordinary small sizes (12px, 13px) stay apart.
+  floor: 8,
+};
+
+/**
+ * The px a text preview is drawn at: the size measured at the canvas's
+ * `width`, a fluid size included, then put on the curve, so previews keep
+ * the order of the sizes they preview. `undefined` for a size that cannot be
+ * measured.
+ */
+export function previewTextPx(
+  value: string,
+  width: number,
+  curve: PreviewCurve
+): number | undefined {
+  const px = pxAtWidth(value, width);
+  if (px === undefined || px <= 0) return undefined;
+  const drawn = (curve.ceiling * px) / (px + curve.half);
+  return Math.round(Math.max(curve.floor, drawn) * 10) / 10;
+}
+
 /** A fluid length's range, from its clamp's bounds; `undefined` otherwise. */
 export function fluidRange(value: string): FluidRange | undefined {
   const clamp = CLAMP.exec(value.trim());
