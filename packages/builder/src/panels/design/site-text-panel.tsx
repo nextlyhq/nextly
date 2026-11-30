@@ -38,7 +38,6 @@ import * as React from "react";
 
 import { EDITOR_WORDS } from "../../editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { sharedStyleName } from "../../styles/shared-style-library";
 import { lineHeightFromText } from "../../styles/style-folded";
 
@@ -59,6 +58,7 @@ import {
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChoice } from "./variable-choice";
 import { ColourValue } from "./variable-editor";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import {
   CloseVariableEditor,
   LineHeightInput,
@@ -170,12 +170,15 @@ function SiteTextRow({
   classes: readonly NamedClass[] | undefined;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  const line = React.useRef<HTMLDivElement>(null);
   const namesId = React.useId();
   const words = rowWords(row);
   const heading = /^h[1-6]$/.test(row.role);
   return (
     <PopupRow open={open} onOpen={setOpen}>
-      <div className="nx-vars__line">
+      {/* Its editor opens beside the row, just outside the panel. */}
+      <BesidePanelAnchor row={line} />
+      <div className="nx-vars__line" ref={line}>
         <CssHint writes={siteTextWrites(tokens, row.role, row.entry, classes)}>
           <PopoverTrigger asChild>
             <button
@@ -218,11 +221,7 @@ function SiteTextRow({
         </CssHint>
       </div>
       <CssNamesLine id={namesId} names={cssNamesOf(row.role)} />
-      <BuilderPopoverContent
-        side="right"
-        align="start"
-        sideOffset={12}
-        collisionPadding={8}
+      <BesidePanelContent
         className="nx-vars-editor nx-site-text__editor"
         aria-label={`${readOnly ? "" : "Edit "}${row.label}`}
       >
@@ -237,7 +236,7 @@ function SiteTextRow({
             classes={classes}
           />
         </CloseVariableEditor.Provider>
-      </BuilderPopoverContent>
+      </BesidePanelContent>
     </PopupRow>
   );
 }

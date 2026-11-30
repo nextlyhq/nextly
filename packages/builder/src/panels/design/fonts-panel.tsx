@@ -35,14 +35,12 @@ import {
   DropdownMenuTrigger,
   Input,
   Popover,
-  PopoverAnchor,
   PopoverTrigger,
 } from "@nextlyhq/ui";
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../editor-words";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 
 import { FontCatalogueView, type FontCatalogue } from "./font-catalogue-view";
 import {
@@ -69,6 +67,7 @@ import {
 } from "./font-uses-view";
 import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
 import type { FontRole } from "./site-font-roles-model";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import type { VariablesAccess } from "./variable-usage";
 
 export type { FontFaceUpload } from "./font-upload-editor";
@@ -425,6 +424,8 @@ function FontsList({
 }): React.JSX.Element {
   const [query, setQuery] = React.useState("");
   const search = React.useRef<HTMLInputElement>(null);
+  // The group's heading, which the upload editor opens beside.
+  const siteHead = React.useRef<HTMLDivElement>(null);
   const needle = query.trim().toLowerCase();
   const shownFamilies = families.filter(family =>
     family.family.toLowerCase().includes(needle)
@@ -455,18 +456,17 @@ function FontsList({
         <ListNotes readOnly={readOnly} issue={issue} />
         <Popover open={uploading} onOpenChange={setUploading} modal>
           <section className="nx-vars__group" aria-labelledby="nx-fonts-site">
-            <PopoverAnchor asChild>
-              <div className="nx-vars__group-head">
-                <h3 className="nx-vars__group-name" id="nx-fonts-site">
-                  On this site
-                </h3>
-                <AddFontMenu
-                  trigger={addButton}
-                  onBrowse={onBrowse}
-                  onUpload={openUpload}
-                />
-              </div>
-            </PopoverAnchor>
+            <BesidePanelAnchor row={siteHead} />
+            <div className="nx-vars__group-head" ref={siteHead}>
+              <h3 className="nx-vars__group-name" id="nx-fonts-site">
+                On this site
+              </h3>
+              <AddFontMenu
+                trigger={addButton}
+                onBrowse={onBrowse}
+                onUpload={openUpload}
+              />
+            </div>
             <SiteFamilies
               families={shownFamilies}
               searching={needle !== ""}
@@ -510,10 +510,7 @@ function UploadEditor({
 }): React.JSX.Element | null {
   if (upload === undefined) return null;
   return (
-    <BuilderPopoverContent
-      side="right"
-      align="start"
-      sideOffset={12}
+    <BesidePanelContent
       className="nx-vars-editor"
       aria-label="Upload a font file"
     >
@@ -522,7 +519,7 @@ function UploadEditor({
         onAddFace={upload.onAddFace}
         acceptFiles={upload.acceptFiles}
       />
-    </BuilderPopoverContent>
+    </BesidePanelContent>
   );
 }
 
@@ -767,11 +764,15 @@ function FamilyRow({
   opens: UsesOpeners;
   onRemove: (() => Promise<string | undefined>) | undefined;
 }): React.JSX.Element {
+  const row = React.useRef<HTMLButtonElement>(null);
   return (
     <li>
       <Popover open={open} onOpenChange={onOpenChange} modal>
+        {/* Its details open beside the row, just outside the panel. */}
+        <BesidePanelAnchor row={row} />
         <PopoverTrigger asChild>
           <button
+            ref={row}
             type="button"
             className="nx-vars__row"
             aria-label={familyDescription(family)}
@@ -793,10 +794,7 @@ function FamilyRow({
             </span>
           </button>
         </PopoverTrigger>
-        <BuilderPopoverContent
-          side="right"
-          align="start"
-          sideOffset={12}
+        <BesidePanelContent
           className="nx-vars-editor"
           aria-label={family.family}
         >
@@ -806,7 +804,7 @@ function FamilyRow({
             opens={opens}
             onRemove={onRemove}
           />
-        </BuilderPopoverContent>
+        </BesidePanelContent>
       </Popover>
     </li>
   );

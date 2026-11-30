@@ -29,6 +29,7 @@ import { Button, ColorPicker, Input } from "@nextlyhq/ui";
 import { Undo2 } from "lucide-react";
 import * as React from "react";
 
+import { useCssNames } from "../../inspector/css-names-context";
 import { colourHexOf } from "../../styles/style-colour";
 
 import { FluidButton, type FluidHook } from "./fluid-popover";
@@ -106,6 +107,20 @@ export interface VariableEditorProps {
   isNew?: boolean;
 }
 
+/**
+ * What describes the name field: what is said under it, else its code name
+ * line, which is drawn only while "Show CSS names" is on.
+ */
+function useNameDescribedBy(
+  said: readonly string[],
+  saidId: string,
+  codeId: string
+): string | undefined {
+  const codeNameShown = useCssNames().shown;
+  if (said.length > 0) return saidId;
+  return codeNameShown ? codeId : undefined;
+}
+
 export function VariableEditor({
   entry,
   tokens,
@@ -141,6 +156,7 @@ export function VariableEditor({
   const refused: Refused = { fields: refusals, describedBy: saidId };
 
   const said = saidUnder({ nameIssue, refusals, note, entry });
+  const nameDescribedBy = useNameDescribedBy(said, saidId, `${id}-code`);
 
   return (
     <div
@@ -163,7 +179,7 @@ export function VariableEditor({
           onChange={event => setName(event.currentTarget.value)}
           readOnly={readOnly}
           aria-invalid={nameIssue === undefined ? undefined : true}
-          aria-describedby={said.length > 0 ? `${id}-said` : `${id}-code`}
+          aria-describedby={nameDescribedBy}
           onBlur={event => commitName(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === "Enter") commitName(event.currentTarget.value);
