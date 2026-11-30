@@ -39,6 +39,23 @@ export function useStoredInterfaceLanguage(
 }
 
 /**
+ * A stored language the admin has no catalog for (its plugin removed, say),
+ * or `null`. Every place that offers the choice shows it chosen and marked,
+ * so the person sees what is stored while the admin falls back, and that it
+ * returns with its catalog.
+ *
+ * @param languages - Every interface language the admin has a catalog for.
+ * @param stored - The person's stored language: a tag, `null` to follow the
+ *   browser, or `undefined` while it is not yet known.
+ */
+export function unavailableInterfaceLanguage(
+  languages: readonly string[],
+  stored: string | null | undefined
+): string | null {
+  return stored != null && !languages.includes(stored) ? stored : null;
+}
+
+/**
  * Save the person's own interface language (a tag, or `null` to follow the
  * browser) and refresh the user it is read from. A save that fails says so,
  * with the server's reason, since the menu has closed by then and the person

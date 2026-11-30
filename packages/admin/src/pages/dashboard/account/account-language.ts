@@ -4,6 +4,7 @@
  *
  * @module pages/dashboard/account/account-language
  */
+import { unavailableInterfaceLanguage } from "@admin/hooks/useInterfaceLanguage";
 
 /**
  * The list's value standing for "no choice stored": follow the browser. Not
@@ -19,11 +20,7 @@ export interface InterfaceLanguageChoices {
    * and the person has stored no other: there is nothing to choose between.
    */
   shown: boolean;
-  /**
-   * A stored language the admin has no catalog for (its plugin removed, say).
-   * It is still offered, chosen and marked, so the person sees what is stored
-   * while the admin falls back, and that it returns with its catalog.
-   */
+  /** A stored language the admin has no catalog for, still offered. */
   unavailable: string | null;
 }
 
@@ -36,7 +33,6 @@ export function interfaceLanguageChoices(
   languages: readonly string[],
   stored: string | null | undefined
 ): InterfaceLanguageChoices {
-  const unavailable =
-    stored != null && !languages.includes(stored) ? stored : null;
+  const unavailable = unavailableInterfaceLanguage(languages, stored);
   return { shown: languages.length > 1 || unavailable !== null, unavailable };
 }
