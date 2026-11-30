@@ -69,7 +69,8 @@ async function main() {
     console.log(`  never published:      ${bootstrapNeeded.length}`);
   }
 
-  let blocked = false;
+  // The plugin catalogue is checked first; each check below can only add to it.
+  let blocked = pluginCatalogueBlocks();
 
   if (metadataErrors.length > 0) {
     blocked = true;
@@ -103,8 +104,6 @@ async function main() {
       console.error(`  ${path}: ${version ?? "no metadata.nextly-version"}`);
     }
   }
-
-  if (pluginCatalogueBlocks()) blocked = true;
 
   // Blocking here is deliberate and cannot be waived from CI. npm requires a
   // package to exist before a trusted publisher can be attached to it, and OIDC
