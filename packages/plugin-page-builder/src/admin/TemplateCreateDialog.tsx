@@ -93,7 +93,7 @@ export interface TemplateCreateFacts {
 }
 
 /** How the address is offered, from the facts and the routing answer. */
-export type AddressMode = "code" | "edit" | "ask" | "pending";
+type AddressMode = "code" | "edit" | "ask" | "pending";
 
 /**
  * The address's mode: read-only where code sets it, whatever the person
@@ -102,7 +102,7 @@ export type AddressMode = "code" | "edit" | "ask" | "pending";
  * while it has not answered, since an input turning read-only under the
  * cursor would lose what was typed.
  */
-export function addressModeOf(
+function addressModeOf(
   declared: string | null,
   routing: RoutingAnswer
 ): AddressMode {
@@ -135,7 +135,7 @@ export function addressOfTyped(typed: string): string | null {
 }
 
 /** What the site says of the create as it stands, from its dry run. */
-export type CreateJudgement =
+type CreateJudgement =
   | { readonly kind: "judging" }
   | {
       readonly kind: "judged";
@@ -152,7 +152,7 @@ const JUDGE_AFTER_MS = 300;
  * again a moment after `address` stops changing and on each `attempt`. Only
  * the newest question's answer is kept. Held while `asking` is false.
  */
-export function useCreateJudgement(
+function useCreateJudgement(
   collection: string,
   address: string | null,
   asking: boolean,
@@ -266,18 +266,18 @@ export function TemplateCreateDialog({
   );
 }
 
-/** The dialog's body: the address, the start and the buttons. */
-function CreateForm({
-  facts,
-  creating,
-  onCreating,
-  onCancel,
-}: {
-  facts: TemplateCreateFacts;
-  creating: boolean;
-  onCreating: (creating: boolean) => void;
-  onCancel: () => void;
-}): JSX.Element {
+/** The address as the form holds it: its mode, what is typed, what is sent. */
+interface AddressState {
+  readonly mode: AddressMode;
+  readonly typed: string;
+  readonly setTyped: (typed: string) => void;
+  /** What is typed in its one spelling: "" for nothing, null for unusable. */
+  readonly typedAddress: string | null;
+  /** What a create sends: an address only where one may be typed. */
+  readonly sent: string | null;
+}
+
+function useAddressState(facts: TemplateCreateFacts): AddressState {
   const routing = routingAnswerOf(
     usePluginRoute<TemplateRoutingAccess>({
       plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -290,47 +290,58 @@ function CreateForm({
   // Offered filled with the collection's own name, the address most
   // collections take; emptied, the template is made with none.
   const [typed, setTyped] = useState(facts.collection);
-  const [attempt, setAttempt] = useState(0);
   const typedAddress = mode === "edit" ? addressOfTyped(typed) : "";
-  // What a create would send: an address only where one may be typed.
-  const sent =
-    typedAddress === "" || typedAddress === null ? null : typedAddress;
-  const judgement = useCreateJudgement(
-    facts.collection,
-    sent,
-    mode !== "pending" && typedAddress !== null,
-    attempt
-  );
-  // The site's default, from its first answer, until the author chooses.
+  return {
+    mode,
+    typed,
+    setTyped,
+    typedAddress,
+    sent: typedAddress === "" ? null : typedAddress,
+  };
+}
+
+/** The start: the author's choice, else the site's default once it has said. */
+function useStart(judgement: CreateJudgement): {
+  readonly start: TemplateStart | null;
+  readonly defaulted: TemplateStart | null;
+  readonly choose: (start: TemplateStart) => void;
+} {
   const [chosen, setChosen] = useState<TemplateStart | null>(null);
   const [defaulted, setDefaulted] = useState<TemplateStart | null>(null);
   if (defaulted === null && judgement.kind === "judged") {
     setDefaulted(judgement.start);
   }
-  const start = chosen ?? defaulted;
+  return { start: chosen ?? defaulted, defaulted, choose: setChosen };
+}
+
+/** The template made, and why not, with what makes or opens it. */
+function useMakeTemplate(
+  facts: TemplateCreateFacts,
+  onCreating: (creating: boolean) => void
+): {
+  readonly refusal: string | null;
+  readonly made: { readonly id: string; readonly title: string } | null;
+  readonly make: (start: TemplateStart, address: string | null) => void;
+} {
   const userId = useCurrentUserId();
   const [refusal, setRefusal] = useState<string | null>(null);
   // The template once made, so a builder that did not open is opened again
   // rather than a second template asked for.
   const [made, setMade] = useState<{ id: string; title: string } | null>(null);
-
-  const open = (id: string): void => {
+  const open = (id: string): void =>
     navigateTo(builderHref(facts.templatesCollection, id));
-  };
-
-  const create = (): void => {
+  const make = (start: TemplateStart, address: string | null): void => {
     if (made !== null) {
       open(made.id);
       return;
     }
-    if (start === null) return;
     onCreating(true);
     setRefusal(null);
     runTemplateAction({
       kind: "create-template",
       collection: facts.collection,
       start,
-      ...(sent === null ? {} : { address: sent }),
+      ...(address === null ? {} : { address }),
     })
       .then(
         result => {
@@ -355,34 +366,63 @@ function CreateForm({
       )
       .finally(() => onCreating(false));
   };
+  return { refusal, made, make };
+}
 
-  // Nothing changes while the template is made, or once it is.
-  const frozen = creating || made !== null;
-  // The address line says the site's answer only for an address typed.
-  const saidAtAddress =
-    mode === "edit" && typedAddress !== "" && typedAddress !== null;
-  const blocked =
-    mode === "pending" ||
-    typedAddress === null ||
+/** Whether the create waits: on the routing answer, a usable address, the start, or the site's yes. */
+function createWaits(
+  address: AddressState,
+  start: TemplateStart | null,
+  judgement: CreateJudgement
+): boolean {
+  return (
+    address.mode === "pending" ||
+    address.typedAddress === null ||
     start === null ||
     judgement.kind !== "judged" ||
-    judgement.refusals.length > 0;
+    judgement.refusals.length > 0
+  );
+}
+
+/** The dialog's body: the address, the start and the buttons. */
+function CreateForm({
+  facts,
+  creating,
+  onCreating,
+  onCancel,
+}: {
+  facts: TemplateCreateFacts;
+  creating: boolean;
+  onCreating: (creating: boolean) => void;
+  onCancel: () => void;
+}): JSX.Element {
+  const address = useAddressState(facts);
+  const [attempt, setAttempt] = useState(0);
+  const retry = (): void => setAttempt(attempt + 1);
+  const judgement = useCreateJudgement(
+    facts.collection,
+    address.sent,
+    address.mode !== "pending" && address.typedAddress !== null,
+    attempt
+  );
+  const { start, defaulted, choose } = useStart(judgement);
+  const { refusal, made, make } = useMakeTemplate(facts, onCreating);
+  // Nothing changes while the template is made, or once it is.
+  const frozen = creating || made !== null;
+  const ready = made !== null || !createWaits(address, start, judgement);
   return (
     <form
       className="grid gap-5"
       onSubmit={event => {
         event.preventDefault();
-        if (!blocked || made !== null) create();
+        if (ready && start !== null) make(start, address.sent);
       }}
     >
       <AddressSection
         facts={facts}
-        mode={mode}
-        typed={typed}
-        onType={setTyped}
-        typedAddress={typedAddress}
+        address={address}
         judgement={judgement}
-        onRetry={() => setAttempt(attempt + 1)}
+        onRetry={retry}
         frozen={frozen}
       />
       <StartSection
@@ -390,126 +430,181 @@ function CreateForm({
         // Until the site has said, the line names the title, as most
         // collections have one.
         hasTitle={defaulted !== "blank"}
-        onChoose={setChosen}
+        onChoose={choose}
         frozen={frozen}
       />
       {/* What the site says of the create where the address line does not
           say it: a refusal of anything but a typed address (the collection
           has a template by now, say), or a check that could not be made. */}
-      {saidAtAddress ? null : (
-        <JudgementAlert
-          judgement={judgement}
-          onRetry={() => setAttempt(attempt + 1)}
-        />
+      {address.sent !== null ? null : (
+        <JudgementAlert judgement={judgement} onRetry={retry} />
       )}
       {refusal === null ? null : (
         <p role="alert" className="m-0 text-sm text-destructive">
           {refusal}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-xs text-muted-foreground">
-          {WORDS.savedDraft}
-        </span>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={creating}
-          onClick={onCancel}
-        >
-          {WORDS.cancel}
-        </Button>
-        <Button type="submit" disabled={creating || (blocked && made === null)}>
-          {creating ? (
-            <>
-              <Spinner size="sm" aria-hidden="true" />
-              {WORDS.creating}
-            </>
-          ) : made === null ? (
-            WORDS.create
-          ) : (
-            WORDS.open(made.title)
-          )}
-        </Button>
-      </div>
+      <FormFooter
+        creating={creating}
+        ready={ready}
+        made={made?.title ?? null}
+        onCancel={onCancel}
+      />
     </form>
+  );
+}
+
+/** "Saved as a draft.", Cancel, and Create (or Open, once made). */
+function FormFooter({
+  creating,
+  ready,
+  made,
+  onCancel,
+}: {
+  creating: boolean;
+  ready: boolean;
+  /** The made template's title, or null before it is made. */
+  made: string | null;
+  onCancel: () => void;
+}): JSX.Element {
+  let label: JSX.Element | string =
+    made === null ? WORDS.create : WORDS.open(made);
+  if (creating) {
+    label = (
+      <>
+        <Spinner size="sm" aria-hidden="true" />
+        {WORDS.creating}
+      </>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="mr-auto text-xs text-muted-foreground">
+        {WORDS.savedDraft}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={creating}
+        onClick={onCancel}
+      >
+        {WORDS.cancel}
+      </Button>
+      <Button type="submit" disabled={creating || !ready}>
+        {label}
+      </Button>
+    </div>
   );
 }
 
 /** The address, in the mode the facts and the routing answer give it. */
 function AddressSection({
   facts,
-  mode,
-  typed,
-  onType,
-  typedAddress,
+  address,
   judgement,
   onRetry,
   frozen,
 }: {
   facts: TemplateCreateFacts;
-  mode: AddressMode;
-  typed: string;
-  onType: (typed: string) => void;
-  typedAddress: string | null;
+  address: AddressState;
+  judgement: CreateJudgement;
+  onRetry: () => void;
+  frozen: boolean;
+}): JSX.Element {
+  if (address.mode === "code" && facts.declaredAddress !== null) {
+    return (
+      <CodeAddress singular={facts.singular} address={facts.declaredAddress} />
+    );
+  }
+  if (address.mode === "ask") return <AskAdmin plural={facts.plural} />;
+  if (address.mode === "pending") {
+    return (
+      <div className="grid gap-2" aria-busy="true">
+        <AddressHeading />
+        <div className="h-9 animate-pulse rounded-md bg-muted" />
+      </div>
+    );
+  }
+  return (
+    <EditableAddress
+      facts={facts}
+      address={address}
+      judgement={judgement}
+      onRetry={onRetry}
+      frozen={frozen}
+    />
+  );
+}
+
+function AddressHeading(): JSX.Element {
+  return <span className="text-[13px] font-semibold">{WORDS.address}</span>;
+}
+
+/** The address its code sets, read-only, with where each entry's page is. */
+function CodeAddress({
+  singular,
+  address,
+}: {
+  singular: string;
+  address: string;
+}): JSX.Element {
+  return (
+    <div className="grid gap-2">
+      <AddressHeading />
+      <div className="flex h-9 items-center rounded-md border border-border bg-muted px-2.5 font-mono text-[13px]">
+        <span className="text-foreground">{address.replace(/\/+$/, "")}</span>
+        <span className="text-muted-foreground">
+          {WORDS.entryPart(singular)}
+        </span>
+        <Lock
+          className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      </div>
+      <p className="m-0 text-xs text-muted-foreground">
+        {WORDS.pageAt(singular, address)} {WORDS.setInCode}
+      </p>
+    </div>
+  );
+}
+
+/** Where the person may not set the address: who can, and that it can wait. */
+function AskAdmin({ plural }: { plural: string }): JSX.Element {
+  return (
+    <div className="grid gap-2">
+      <AddressHeading />
+      <div className="grid gap-0.5 rounded-md border border-dashed border-border bg-muted px-3 py-2.5">
+        <b className="text-[13px] font-semibold">{WORDS.askAdmin}</b>
+        <span className="text-xs text-muted-foreground">
+          {WORDS.askAdminSays(plural)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** The address typed by someone who may manage template routing. */
+function EditableAddress({
+  facts,
+  address,
+  judgement,
+  onRetry,
+  frozen,
+}: {
+  facts: TemplateCreateFacts;
+  address: AddressState;
   judgement: CreateJudgement;
   onRetry: () => void;
   frozen: boolean;
 }): JSX.Element {
   const inputId = useId();
   const noteId = useId();
-  const { singular, plural } = facts;
-  const heading = (
-    <span className="text-[13px] font-semibold">{WORDS.address}</span>
-  );
-  if (mode === "code" && facts.declaredAddress !== null) {
-    return (
-      <div className="grid gap-2">
-        {heading}
-        <div className="flex h-9 items-center rounded-md border border-border bg-muted px-2.5 font-mono text-[13px]">
-          <span className="text-foreground">
-            {facts.declaredAddress.replace(/\/+$/, "")}
-          </span>
-          <span className="text-muted-foreground">
-            {WORDS.entryPart(singular)}
-          </span>
-          <Lock
-            className="ml-auto size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-        </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          {WORDS.pageAt(singular, facts.declaredAddress)} {WORDS.setInCode}
-        </p>
-      </div>
-    );
-  }
-  if (mode === "ask") {
-    return (
-      <div className="grid gap-2">
-        {heading}
-        <div className="grid gap-0.5 rounded-md border border-dashed border-border bg-muted px-3 py-2.5">
-          <b className="text-[13px] font-semibold">{WORDS.askAdmin}</b>
-          <span className="text-xs text-muted-foreground">
-            {WORDS.askAdminSays(plural)}
-          </span>
-        </div>
-      </div>
-    );
-  }
-  if (mode === "pending") {
-    return (
-      <div className="grid gap-2" aria-busy="true">
-        {heading}
-        <div className="h-9 animate-pulse rounded-md bg-muted" />
-      </div>
-    );
-  }
-  const refusals =
-    judgement.kind === "judged" && typedAddress !== ""
-      ? judgement.refusals
-      : [];
-  const wrong = typedAddress === null || refusals.length > 0;
+  const { typedAddress } = address;
+  const wrong =
+    typedAddress === null ||
+    (address.sent !== null &&
+      judgement.kind === "judged" &&
+      judgement.refusals.length > 0);
   return (
     <div className="grid gap-2">
       <label htmlFor={inputId} className="text-[13px] font-semibold">
@@ -524,8 +619,8 @@ function AddressSection({
         <span className="pl-2.5 text-muted-foreground">/</span>
         <input
           id={inputId}
-          value={typed}
-          onChange={event => onType(event.target.value)}
+          value={address.typed}
+          onChange={event => address.setTyped(event.target.value)}
           disabled={frozen}
           aria-describedby={noteId}
           aria-invalid={wrong || undefined}
@@ -536,16 +631,16 @@ function AddressSection({
           // follows it, as the page's address reads.
           className="h-full w-[110px] min-w-[3ch] max-w-[260px] bg-transparent px-0.5 text-foreground outline-none [field-sizing:content]"
         />
-        <span className="whitespace-nowrap pr-2.5 pl-0.5 text-muted-foreground">
-          {WORDS.entryPart(singular)}
+        <span className="whitespace-nowrap pl-0.5 pr-2.5 text-muted-foreground">
+          {WORDS.entryPart(facts.singular)}
         </span>
       </div>
       <AddressNote
         id={noteId}
-        singular={singular}
-        plural={plural}
+        singular={facts.singular}
+        plural={facts.plural}
         typedAddress={typedAddress}
-        typed={typed}
+        typed={address.typed}
         judgement={judgement}
         onRetry={onRetry}
       />

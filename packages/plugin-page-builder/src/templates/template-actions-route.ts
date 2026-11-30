@@ -238,23 +238,7 @@ async function giveEntryDesign(
     [TEMPLATE_CONTENT_FIELD]: base[TEMPLATE_CONTENT_FIELD],
   };
   if (dryRun) {
-    const collections = ctx.services.collections;
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.createEntryInTransaction(tx, templates, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "give-entry-design",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("give-entry-design", asked, judged.refusal.messages, by);
+    return dryRunCreate(ctx, "give-entry-design", data, asked, by, templates);
   }
   const created = await createDesign(ctx, action, data, key, guard);
   return {
@@ -728,24 +712,8 @@ async function createTemplate(
   };
 
   if (dryRun) {
-    const collections = ctx.services.collections;
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.createEntryInTransaction(tx, templates, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
     return createAnswer(
-      judged.refusal === null
-        ? dryRunAnswer(
-            "create-template",
-            summaryOf(judged.written.item, asked),
-            [],
-            by
-          )
-        : dryRunAnswer("create-template", asked, judged.refusal.messages, by),
+      await dryRunCreate(ctx, "create-template", data, asked, by, templates),
       start
     );
   }
@@ -779,6 +747,32 @@ async function createTemplate(
     },
     start
   );
+}
+
+/**
+ * A dry run of a template create: the write made as the caller, then
+ * rolled back, answering the template as it would be stored, or why not.
+ */
+async function dryRunCreate(
+  ctx: TemplateActionsContext,
+  kind: TemplateAction["kind"],
+  data: Record<string, unknown>,
+  asked: TemplateSummary,
+  by: TemplateActionResult["by"],
+  templates: string
+): Promise<ActionAnswer<TemplateActionResult>> {
+  const collections = ctx.services.collections;
+  const judged = await judgeInTransaction(
+    run => collections.withTransaction(run),
+    (tx: PluginCollectionTransaction) =>
+      collections.createEntryInTransaction(tx, templates, data, {
+        ...asCaller(ctx),
+        context: { [JUDGEMENT_CONTEXT]: true },
+      })
+  );
+  return judged.refusal === null
+    ? dryRunAnswer(kind, summaryOf(judged.written.item, asked), [], by)
+    : dryRunAnswer(kind, asked, judged.refusal.messages, by);
 }
 
 /** A create's answer, with the start it was made, or would be made, from. */
