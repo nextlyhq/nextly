@@ -40,12 +40,23 @@ const FRAMING_WORDS = new Set([
 /** A name with its separators taken out, so `form-builder` and `formbuilder` compare equal. */
 const squashed = (name: string): string => name.replace(/[-_.]/g, "");
 
+/** Nextly's name, as a word or run into one (`nextlyseo`, `nextlyhq`). */
+const NEXTLY = /nextly(?:hq)?/g;
+
 /** The scope near Nextly's that `scope` imitates, or nothing when it is not near. */
 function nearScope(scope: string): string | undefined {
   // Any other scope with "nextly" in it reads as Nextly's to a person scanning
-  // a plan, whatever its spelling; the Labs scope is the one named like a lab.
+  // a plan, whatever its spelling.
   if (!squashed(scope).includes("nextly")) return undefined;
-  return /lab/.test(scope) ? LABS_SCOPE : OFFICIAL_SCOPE;
+  // The Labs scope is imitated by "lab" or "labs" as a word of its own, or
+  // straight after Nextly's name (`nextlylabs`); "lab" inside another word
+  // (`nextly-collab`) is not it.
+  const words = scope.split(/[-_.]/);
+  const afterNextly = squashed(scope).split("nextly").slice(1).join("");
+  const labs =
+    words.some(word => word === "lab" || word === "labs") ||
+    /^(?:hq)?labs?/.test(afterNextly);
+  return labs ? LABS_SCOPE : OFFICIAL_SCOPE;
 }
 
 /** What a catalogue plugin is called, by short name and by its package's own name. */
@@ -57,6 +68,28 @@ function namesOf(entry: PluginCatalogueEntry): string[] {
     // A plural short name (`forms`) is also copied in the singular (`form`).
     return plain.endsWith("s") ? [plain, plain.slice(0, -1)] : [plain];
   });
+}
+
+/**
+ * The catalogue plugin whose name appears among `words`, as one word or a run
+ * of them (`page`, `builder`), or nothing. The longest run wins, so a name
+ * that copies two plugins' names names the one it copies most of.
+ */
+function copiedPlugin(
+  words: readonly string[],
+  catalogue: readonly PluginCatalogueEntry[]
+): PluginCatalogueEntry | undefined {
+  let copied: { entry: PluginCatalogueEntry; length: number } | undefined;
+  for (let start = 0; start < words.length; start++) {
+    for (let end = start + 1; end <= words.length; end++) {
+      const run = words.slice(start, end).join("");
+      const entry = catalogue.find(listed => namesOf(listed).includes(run));
+      if (entry !== undefined && end - start > (copied?.length ?? 0)) {
+        copied = { entry, length: end - start };
+      }
+    }
+  }
+  return copied?.entry;
 }
 
 /**
@@ -92,10 +125,12 @@ export function pluginLookAlike(
     return undefined;
   }
 
+  // Nextly's name is taken out of each word, so `nextlyseo` reads as `seo`,
+  // and the framing words after it, so only what the package does is left.
   const rest = words
-    .filter(word => !word.includes("nextly") && !FRAMING_WORDS.has(word))
-    .join("");
-  const copied = catalogue.find(entry => namesOf(entry).includes(rest));
+    .map(word => word.replace(NEXTLY, ""))
+    .filter(word => word !== "" && !FRAMING_WORDS.has(word));
+  const copied = copiedPlugin(rest, catalogue);
   if (copied !== undefined) {
     return { kind: "package", resembles: copied.package };
   }

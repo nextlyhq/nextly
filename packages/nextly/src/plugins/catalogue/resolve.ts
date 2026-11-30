@@ -1,19 +1,17 @@
 /**
  * Resolving a name given for a plugin. A short name (`seo`, `forms`,
- * `page-builder`, `mcp`) is looked up only in Nextly's own catalogue, never on
- * the registry: a short name that reached the registry would let anyone who
- * published a package by that word stand in for Nextly's plugin. One the
- * catalogue does not hold is refused, and the person is pointed to
- * `nextly plugins search`.
+ * `page-builder`, `mcp`), with or without a version, is looked up only in
+ * Nextly's own catalogue, never on the registry: a short name that reached the
+ * registry would let anyone who published a package by that word stand in for
+ * Nextly's plugin. One the catalogue does not hold is refused, and the person
+ * is pointed to `nextly plugins search`.
  *
  * @experimental Resolution may change before plugin installs are stable.
  *
  * @module plugins/catalogue/resolve
  */
 import { PLUGIN_CATALOGUE, type PluginCatalogueEntry } from "./catalogue";
-
-/** A bare npm-style name: no scope, version, tag, folder or address. */
-const BARE_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
+import { PACKAGE_NAME } from "./tier";
 
 /**
  * The community naming convention for an unscoped plugin package, which is
@@ -22,42 +20,73 @@ const BARE_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
 const COMMUNITY_PREFIX = "nextly-plugin-";
 
 /**
- * @experimental Whether a name given for a plugin is a short name, to be
- * resolved through the catalogue, or a package (a scoped name, a name with a
- * version or tag, a folder or an address, or an unscoped name in the
- * community convention, `nextly-plugin-*`).
- *
- * This is the one place that decides it: a bare word is a short name, so a
- * word near a Nextly plugin's (`form`) is refused rather than installed from
- * whoever published it.
+ * @experimental A name given for a plugin, read: a short name, a package on
+ * the registry (each with the version or tag given after `@`, if any), or a
+ * location (a folder, a git address or a URL), passed on as given.
  */
-export function pluginNameKind(name: string): "short-name" | "package" {
-  if (!BARE_NAME.test(name)) return "package";
-  return name.toLowerCase().startsWith(COMMUNITY_PREFIX)
-    ? "package"
-    : "short-name";
+export type PluginNameReading =
+  | { kind: "short-name"; name: string; version?: string }
+  | { kind: "package"; name: string; version?: string }
+  | { kind: "location"; location: string };
+
+/**
+ * @experimental Reads a name given for a plugin. This is the one place that
+ * decides what a name is:
+ *
+ * - a scoped name (`@acme/seo`), or an unscoped one in the community
+ *   convention (`nextly-plugin-*`), is a package;
+ * - any other unscoped name is a short name, so a word near a Nextly
+ *   plugin's (`form`) is refused rather than installed from whoever published
+ *   it, version or not;
+ * - anything that is not a package name, with its version, is a location.
+ *
+ * The version is split off before the name is read, so `seo@1.2.0` is still
+ * the short name `seo`, and a package's tier and look-alike are read from its
+ * name alone.
+ */
+export function readPluginName(given: string): PluginNameReading {
+  const at = given.indexOf("@", given.startsWith("@") ? 1 : 0);
+  const name = at === -1 ? given : given.slice(0, at);
+  const version = at === -1 ? undefined : given.slice(at + 1);
+  // Package names are lower case; a short name is read in any case.
+  const lower = name.toLowerCase();
+  if (!PACKAGE_NAME.test(lower) || version === "") {
+    return { kind: "location", location: given };
+  }
+  const kind =
+    name.startsWith("@") || lower.startsWith(COMMUNITY_PREFIX)
+      ? "package"
+      : "short-name";
+  // A scoped or community name keeps its spelling, so a registry refuses an
+  // upper-case one in its own words rather than this reading hiding it.
+  const read = kind === "short-name" ? lower : name;
+  return version === undefined
+    ? { kind, name: read }
+    : { kind, name: read, version };
 }
 
 /**
- * @experimental A name given for a plugin, resolved: a catalogue plugin for a
- * short name it holds, a short name it does not hold (to be refused), or a
- * package, passed on as given.
+ * @experimental A name given for a plugin, resolved: a catalogue plugin (with
+ * the version given, if any) for a short name it holds, a short name it does
+ * not hold (to be refused), or a package or location, passed on.
  */
 export type PluginNameResolution =
-  | { kind: "catalogue"; entry: PluginCatalogueEntry }
+  | { kind: "catalogue"; entry: PluginCatalogueEntry; version?: string }
   | { kind: "unknown-short-name"; name: string }
-  | { kind: "package"; name: string };
+  | Exclude<PluginNameReading, { kind: "short-name" }>;
 
 /** @experimental Resolves a name given for a plugin, through the catalogue alone. */
 export function resolvePluginName(
-  name: string,
+  given: string,
   catalogue: readonly PluginCatalogueEntry[] = PLUGIN_CATALOGUE
 ): PluginNameResolution {
-  if (pluginNameKind(name) === "package") return { kind: "package", name };
-  // Package names are lower case, so a short name is read the same in any case.
-  const shortName = name.toLowerCase();
-  const entry = catalogue.find(listed => listed.shortName === shortName);
-  return entry === undefined
-    ? { kind: "unknown-short-name", name }
-    : { kind: "catalogue", entry };
+  const read = readPluginName(given);
+  if (read.kind !== "short-name") return read;
+  const entry = catalogue.find(listed => listed.shortName === read.name);
+  if (entry === undefined) {
+    return { kind: "unknown-short-name", name: read.name };
+  }
+  return read.version === undefined
+    ? { kind: "catalogue", entry }
+    : { kind: "catalogue", entry, version: read.version };
 }

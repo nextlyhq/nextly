@@ -1,12 +1,23 @@
 /**
  * A name given for a plugin: a short name resolves only through the
- * catalogue, an unknown one is refused, and anything else is a package.
+ * catalogue, with or without a version, an unknown one is refused, and
+ * anything else is a package or a location, passed on as given.
  */
 import { describe, expect, it } from "vitest";
 
 import { pluginShortNameUnknown } from "../../cli/errors/areas/plugins";
 
-import { pluginNameKind, resolvePluginName } from "./resolve";
+import { pluginLookAlike } from "./look-alike";
+import { readPluginName, resolvePluginName } from "./resolve";
+import { pluginTierOf } from "./tier";
+
+/** The package a name resolves to through the catalogue, with its version. */
+function catalogued(name: string) {
+  const resolved = resolvePluginName(name);
+  return resolved.kind === "catalogue"
+    ? { package: resolved.entry.package, version: resolved.version }
+    : resolved;
+}
 
 describe("resolving a short name", () => {
   it.each([
@@ -17,17 +28,34 @@ describe("resolving a short name", () => {
     // Short names are read without regard to case.
     ["SEO", "@nextlyhq/plugin-seo"],
   ])("resolves %s to %s through the catalogue", (name, pkg) => {
-    const resolved = resolvePluginName(name);
-    expect(resolved.kind).toBe("catalogue");
-    expect(resolved.kind === "catalogue" && resolved.entry.package).toBe(pkg);
+    expect(catalogued(name)).toEqual({ package: pkg, version: undefined });
   });
 
-  it("refuses a short name the catalogue does not hold, rather than looking for it on npm", () => {
-    expect(resolvePluginName("sitemap")).toEqual({
-      kind: "unknown-short-name",
-      name: "sitemap",
-    });
-  });
+  it.each([
+    ["seo@1.2.0", "@nextlyhq/plugin-seo", "1.2.0"],
+    ["forms@latest", "@nextlyhq/plugin-form-builder", "latest"],
+    ["page-builder@^0.0.2", "@nextlyhq/plugin-page-builder", "^0.0.2"],
+  ])(
+    "resolves %s through the catalogue too, keeping the version",
+    (name, pkg, version) => {
+      expect(catalogued(name)).toEqual({ package: pkg, version });
+    }
+  );
+
+  it.each([
+    ["sitemap", "sitemap"],
+    // A version does not turn a short name into a package on npm.
+    ["form@1.0.0", "form"],
+    ["seo-tools@latest", "seo-tools"],
+  ])(
+    "refuses %s, a short name the catalogue does not hold, rather than looking for it on npm",
+    (given, name) => {
+      expect(resolvePluginName(given)).toEqual({
+        kind: "unknown-short-name",
+        name,
+      });
+    }
+  );
 
   it("refuses an unknown short name with the command that searches for plugins", () => {
     const error = pluginShortNameUnknown("sitemap");
@@ -36,45 +64,69 @@ describe("resolving a short name", () => {
   });
 });
 
-describe("telling a short name from a package", () => {
+describe("reading a name given for a plugin", () => {
   it.each([
-    "seo",
-    "page-builder",
-    "sitemap",
-    "Forms",
-    // A near name without the community prefix is still read as a short name,
-    // so a typo never reaches a stranger's package.
-    "form",
-  ])("reads %s as a short name", name => {
-    expect(pluginNameKind(name)).toBe("short-name");
+    ["seo", { kind: "short-name", name: "seo" }],
+    ["Forms", { kind: "short-name", name: "forms" }],
+    ["sitemap@2", { kind: "short-name", name: "sitemap", version: "2" }],
+    // A near name without the community prefix is still a short name, so a
+    // typo never reaches a stranger's package.
+    ["form", { kind: "short-name", name: "form" }],
+    // The community naming convention.
+    [
+      "nextly-plugin-sitemap",
+      { kind: "package", name: "nextly-plugin-sitemap" },
+    ],
+    [
+      "nextly-plugin-seo@1.0.0",
+      { kind: "package", name: "nextly-plugin-seo", version: "1.0.0" },
+    ],
+    // Scoped, Nextly's own included.
+    ["@acme/forms", { kind: "package", name: "@acme/forms" }],
+    [
+      "@nextlyhq/plugin-seo@1.2.0",
+      { kind: "package", name: "@nextlyhq/plugin-seo", version: "1.2.0" },
+    ],
+  ] as const)("reads %s", (given, read) => {
+    expect(readPluginName(given)).toEqual(read);
   });
 
   it.each([
-    // The community naming convention.
-    "nextly-plugin-sitemap",
-    "nextly-plugin-seo",
-    // Scoped, Nextly's own included.
-    "@nextlyhq/plugin-seo",
-    "@acme/forms",
-    // A version or a tag.
-    "cool-seo@1.2.0",
-    "cool-seo@latest",
-    // Folders and addresses.
     "./plugins/seo",
     "../seo",
     "C:\\plugins\\seo",
     "file:../seo",
     "github:acme/nextly-seo",
+    "acme/nextly-seo",
     "git+https://github.com/acme/nextly-seo.git",
+    "git+ssh://git@github.com/acme/nextly-seo.git",
     "https://example.com/seo.tgz",
-  ])("reads %s as a package", name => {
-    expect(pluginNameKind(name)).toBe("package");
+    // Not a name npm accepts, so not one to look up anywhere.
+    "seo@",
+    "@acme",
+  ])("reads %s as a location, passed on as given", given => {
+    expect(readPluginName(given)).toEqual({
+      kind: "location",
+      location: given,
+    });
   });
 
-  it("passes a package through untouched", () => {
-    expect(resolvePluginName("nextly-plugin-seo")).toEqual({
+  it("gives a versioned package's name alone, so its tier and look-alike read the name", () => {
+    const official = readPluginName("@nextlyhq/plugin-seo@1.2.0");
+    expect(official.kind === "package" && pluginTierOf(official.name)).toBe(
+      "official"
+    );
+    const lookAlike = readPluginName("nextly-plugin-seo@1.0.0");
+    expect(
+      lookAlike.kind === "package" && pluginLookAlike(lookAlike.name)
+    ).toEqual({ kind: "package", resembles: "@nextlyhq/plugin-seo" });
+  });
+
+  it("passes a package through, name and version", () => {
+    expect(resolvePluginName("nextly-plugin-seo@1.0.0")).toEqual({
       kind: "package",
       name: "nextly-plugin-seo",
+      version: "1.0.0",
     });
   });
 });

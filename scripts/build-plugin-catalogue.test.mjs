@@ -78,11 +78,37 @@ describe("building the plugin catalogue", () => {
     ["a package no workspace folder holds", { name: "@nextlyhq/plugin-other", description: "x" }, "no package under packages/ has this name"],
     ["a private package", { name: "@nextlyhq/plugin-seo", private: true, description: "x" }, "is private"],
     ["a package with no description", { name: "@nextlyhq/plugin-seo" }, "has no description"],
+    [
+      "an Official plugin described as experimental",
+      { name: "@nextlyhq/plugin-seo", description: "Experimental: SEO for Nextly" },
+      "is an Official plugin, and its description calls it experimental",
+    ],
   ])("refuses %s", (_, pkg, problem) => {
     repository({ sources: [{ package: "@nextlyhq/plugin-seo", shortName: "seo" }], packages: { "plugin-seo": pkg } });
     const { problems } = buildPluginCatalogue(base);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(problem);
+  });
+});
+
+describe("which plugins may be called experimental", () => {
+  it("lets a Labs plugin describe itself as experimental", () => {
+    repository({
+      sources: [{ package: "@nextly-labs/charts", shortName: "charts" }],
+      packages: { "labs-charts": { name: "@nextly-labs/charts", description: "Experimental charts for Nextly" } },
+    });
+    expect(buildPluginCatalogue(base).problems).toEqual([]);
+  });
+
+  it("refuses a hand edit that calls an Official plugin experimental", async () => {
+    twoPlugins();
+    await writePluginCatalogue(base);
+    const catalogue = readCatalogue();
+    catalogue.plugins[0].description = "Experimental: SEO for Nextly";
+    writeCatalogue(catalogue);
+    expect(pluginCatalogueDifferences(base)).toEqual([
+      '@nextlyhq/plugin-seo: description is "Experimental: SEO for Nextly" in the catalogue, but its sources say "SEO for Nextly"',
+    ]);
   });
 });
 

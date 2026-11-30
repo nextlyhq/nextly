@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PLUGIN_CATALOGUE } from "./catalogue";
-import { pluginNameKind, resolvePluginName } from "./resolve";
+import { readPluginName, resolvePluginName } from "./resolve";
 
 describe("the plugin catalogue", () => {
   it("holds Nextly's four plugins, each by its short name", () => {
@@ -30,7 +30,10 @@ describe("the plugin catalogue", () => {
     for (const entry of PLUGIN_CATALOGUE) {
       // A short name in the community convention, or one shaped like a
       // package, would never be looked up in the catalogue.
-      expect(pluginNameKind(entry.shortName)).toBe("short-name");
+      expect(readPluginName(entry.shortName)).toEqual({
+        kind: "short-name",
+        name: entry.shortName,
+      });
       expect(resolvePluginName(entry.shortName)).toEqual({
         kind: "catalogue",
         entry,

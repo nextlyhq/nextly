@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 
 import { readPluginPackageDeclaration } from "../declaration/read";
 
-import { PLUGIN_TIER_LABELS, pluginTierOf } from "./tier";
+import {
+  PLUGIN_TIER_LABELS,
+  PLUGIN_TIER_SENTENCES,
+  pluginTierOf,
+} from "./tier";
 
 describe("a plugin's tier", () => {
   it.each([
@@ -43,11 +47,13 @@ describe("a plugin's tier", () => {
     };
 
     expect(pluginTierOf(manifest.name)).toBe("community");
-    // The declaration has no tier to claim: one that names a tier does not read.
-    expect(readPluginPackageDeclaration(manifest)).toMatchObject({
-      kind: "invalid",
-      of: "declaration",
-    });
+    // The declaration has no tier to claim: one that names a tier does not
+    // read, refused for that key and nothing else.
+    const reading = readPluginPackageDeclaration(manifest);
+    expect(reading).toMatchObject({ kind: "invalid", of: "declaration" });
+    expect(reading.kind === "invalid" && reading.problems).toEqual([
+      expect.stringMatching(/^nextly: .*"tier"/),
+    ]);
   });
 
   it("shows as one of three labels", () => {
@@ -56,5 +62,21 @@ describe("a plugin's tier", () => {
       labs: "Labs · Experimental",
       community: "Community · not reviewed by Nextly",
     });
+  });
+
+  it("is described in its approved sentence", () => {
+    expect(PLUGIN_TIER_SENTENCES).toEqual({
+      official:
+        "Built and supported by the Nextly team, tested with every release, and updated with Nextly.",
+      labs: "Built by the Nextly team. Updates may change how it works, and it may be removed. Reviewed every six months.",
+      community: "Not reviewed by Nextly.",
+    });
+  });
+
+  it("marks only Labs as Experimental", () => {
+    for (const tier of ["official", "community"] as const) {
+      expect(PLUGIN_TIER_LABELS[tier]).not.toMatch(/experimental/i);
+      expect(PLUGIN_TIER_SENTENCES[tier]).not.toMatch(/experimental/i);
+    }
   });
 });

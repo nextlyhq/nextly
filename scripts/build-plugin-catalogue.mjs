@@ -31,6 +31,13 @@ const SOURCES_PATH = `${CATALOGUE_DIR}/sources.json`;
 /** The data file `nextly` ships, made by this script. */
 export const CATALOGUE_PATH = `${CATALOGUE_DIR}/catalogue.json`;
 
+/**
+ * The scope Labs plugins are published under. The catalogue holds only
+ * Official and Labs plugins (its own test in `nextly` holds that, reading each
+ * tier as `nextly` does), so every entry outside this scope is Official.
+ */
+const LABS_SCOPE = "@nextly-labs";
+
 /** The data file's own format; `nextly` reads only the format it was built with. */
 const CATALOGUE_FORMAT = 1;
 
@@ -71,6 +78,13 @@ export function buildPluginCatalogue(base = root) {
     }
     if (typeof pkg.description !== "string" || pkg.description.trim() === "") {
       problems.push(`${source.package}: its package.json has no description to show as its one line`);
+      continue;
+    }
+    // Only Labs is Experimental: an Official plugin whose one line calls it
+    // experimental would undo what its tier promises, and a plugin too young
+    // to be Official is published in Labs instead.
+    if (!source.package.startsWith(`${LABS_SCOPE}/`) && /\bexperimental\b/i.test(pkg.description)) {
+      problems.push(`${source.package}: is an Official plugin, and its description calls it experimental; publish it in Labs (${LABS_SCOPE}) or describe it without the word`);
       continue;
     }
     const entry = { package: source.package, shortName: source.shortName, description: pkg.description };

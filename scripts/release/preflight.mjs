@@ -12,7 +12,7 @@ import {
   getReleaseManifest,
   readFirstPublishAcknowledgements,
 } from "./lib.mjs";
-import { pluginCatalogueDifferences } from "../build-plugin-catalogue.mjs";
+import { checkCommand as checkPluginCatalogue } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
 
 async function main() {
@@ -88,16 +88,16 @@ async function main() {
   // trust it to describe them. A catalogue that differs from the plugins'
   // package.json files (a hand edit, or a declaration changed without a
   // rebuild) would ship a description of plugins this release does not have.
-  const catalogueDifferences = pluginCatalogueDifferences();
-  if (catalogueDifferences.length > 0) {
+  // The check's own report is printed, so CI and the release say the same.
+  const catalogueReport = [];
+  const catalogueExit = checkPluginCatalogue(undefined, {
+    log: () => {},
+    error: line => catalogueReport.push(line),
+  });
+  if (catalogueExit !== 0) {
     blocked = true;
     console.error("\nBlocked: the plugin catalogue does not match its packages");
-    for (const difference of catalogueDifferences) {
-      console.error(`  ${difference}`);
-    }
-    console.error(
-      "\n  Run `pnpm plugins:catalogue write` and commit the catalogue."
-    );
+    for (const line of catalogueReport) console.error(`  ${line}`);
   }
 
   // Blocking here is deliberate and cannot be waived from CI. npm requires a
