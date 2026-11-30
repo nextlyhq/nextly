@@ -4,10 +4,10 @@
  *
  * - `GET /trash?collection=&limit=&page=`: a page of the deleted entries the
  *   caller may see, newest first, as `{ items, meta }`.
- * - `POST /trash/restore` with `{ id, collection? }` or `{ trashId }`, and
- *   `values` for new unique values: the entry back as it was. Where a value
- *   it held is taken, nothing is written, and the answer is `restored: false`
- *   with the values to choose again, rather than a failure.
+ * - `POST /trash/restore` with `{ id, collection? }` or `{ trashId }`: the
+ *   entry back as it was. Where a value it held is taken, nothing is
+ *   written, and the answer is `restored: false` with the values taken,
+ *   rather than a failure; it is restored again once they are free.
  * - `POST /trash/empty` with `{ collection?, ids? }`: entries removed for
  *   good.
  *
@@ -29,6 +29,7 @@ import { buildUserContext } from "../../auth/user-context";
 import {
   emptyTrashFor,
   listTrashFor,
+  refuseNewValues,
   restoreFor,
   trashItemRefOf,
   type TrashCaller,
@@ -59,13 +60,8 @@ const RestoreBody = z.object({
   id: z.string().min(1).optional(),
   collection: z.string().min(1).optional(),
   trashId: z.string().min(1).optional(),
-  // Plain values only: a new slug, title or number, never an object.
-  values: z
-    .record(
-      z.string().min(1),
-      z.union([z.string(), z.number(), z.boolean(), z.null()])
-    )
-    .optional(),
+  // Read only to be refused: a restore takes no new values.
+  values: z.unknown().optional(),
 });
 
 const EmptyBody = z.object({
@@ -146,7 +142,8 @@ export const restoreFromTrashRoute = privateToSession(
   withErrorHandler(async (request: Request): Promise<Response> => {
     const caller = await callerOf(request, true);
     const body = parsed(RestoreBody, await bodyOf(request));
-    const result = await restoreFor(caller, trashItemRefOf(body), body.values);
+    refuseNewValues(body.values);
+    const result = await restoreFor(caller, trashItemRefOf(body));
     // The canonical mutation envelope, with the item the Direct API answers:
     // the restored entry, or the values taken since.
     if (!result.restored) {

@@ -8,8 +8,8 @@
  * a restore. The application is shut down when the command ends.
  *
  * A restore that finds a unique value taken since (another entry took the
- * slug) asks for a new one at a terminal, and otherwise names it and the
- * `--set` that supplies one.
+ * slug) names it, writes nothing, and ends saying to free it and run the
+ * restore again.
  *
  * **Runtime restriction:** CLI-only. Do NOT import from runtime code.
  *
@@ -18,15 +18,13 @@
  * @example
  * ```bash
  * nextly trash list
- * nextly trash restore 6f1c… --set slug=hello-2
+ * nextly trash restore 6f1c…
  * nextly trash empty --collection posts
  * ```
  */
-import * as p from "@clack/prompts";
 import type { Command } from "commander";
 
 import type { Nextly } from "../../direct-api/nextly";
-import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import type {
   NotPutBack,
   TrashConflict,
@@ -36,7 +34,6 @@ import { reportDryRun, type DryRunChange } from "../dry-run";
 import { CliError, exitWithError, failWithError } from "../errors";
 import { createContext, type CommandContext } from "../program";
 import { loadConfig } from "../utils/config-loader";
-import { answered } from "../utils/prompt-cancelled";
 
 /** The longest stored value a line of output shows. */
 const MAX_SHOWN = 120;
@@ -185,27 +182,6 @@ export async function runTrashListCommand(
   });
 }
 
-/** `--set field=value` options as values by field. */
-function valuesOf(sets: readonly string[] = []): Record<string, string> {
-  const values: Record<string, string> = {};
-  for (const set of sets) {
-    const at = set.indexOf("=");
-    if (at <= 0) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "set",
-            code: "invalid",
-            message: `--set takes field=value, such as --set slug=hello-2; got "${set}".`,
-          },
-        ],
-      });
-    }
-    values[set.slice(0, at)] = set.slice(at + 1);
-  }
-  return values;
-}
-
 /** A conflict as a line names it. */
 function conflictLine(conflict: TrashConflict): string {
   const where =
@@ -234,23 +210,6 @@ function reportNotPutBack(
       `${printable(field)} pointed at an entry deleted since, and is empty now.`
     );
   }
-}
-
-/** New values for the conflicting fields, asked at the terminal. */
-async function askNewValues(
-  conflicts: readonly TrashConflict[],
-  values: Record<string, string>
-): Promise<Record<string, string>> {
-  const asked = { ...values };
-  for (const conflict of conflicts) {
-    asked[conflict.field] = await answered(
-      await p.text({
-        message: `${conflictLine(conflict)}. New ${conflict.field}:`,
-        validate: value => (value?.trim() ? undefined : "A value is needed."),
-      })
-    );
-  }
-  return asked;
 }
 
 /** The largest page the trash list answers. */
@@ -290,7 +249,7 @@ function itemTarget(item: ListedItem): string {
 /**
  * `nextly trash restore --dry-run`: the entry it would bring back, read from
  * the trash list. Whether a value it held is taken since is found by the
- * real run, which asks for a new one before writing anything.
+ * real run, which names it and writes nothing.
  */
 async function dryRunRestore(
   nextly: Nextly,
@@ -321,7 +280,7 @@ async function dryRunRestore(
           : [],
     notes: [
       "A published entry comes back as a draft.",
-      "Whether a value it held is taken by another entry since is checked by the real run, which asks for a new one before writing anything.",
+      "Whether a value it held is taken by another entry since is checked by the real run, which names it and writes nothing.",
     ],
   });
 }
@@ -329,53 +288,46 @@ async function dryRunRestore(
 /** Execute `nextly trash restore`. */
 export async function runTrashRestoreCommand(
   id: string,
-  options: { collection?: string; set?: string[]; dryRun?: boolean },
+  options: { collection?: string; dryRun?: boolean },
   context: CommandContext
 ): Promise<void> {
   const { logger } = context;
   logger.header("Restore a deleted entry");
-  let values = valuesOf(options.set);
   await withNextly(context, async nextly => {
     if (options.dryRun === true) {
       await dryRunRestore(nextly, id, options.collection, logger);
       return;
     }
-    for (;;) {
-      const { item: result } = await nextly.trash.restore({
-        overrideAccess: true,
-        id,
-        ...(options.collection === undefined
-          ? {}
-          : { collection: options.collection }),
-        ...(Object.keys(values).length === 0 ? {} : { values }),
-      });
-      if (result.restored) {
-        logger.success(
-          `Restored ${printable(result.id)} to ${printable(result.collection)}, as a draft where it had been published.`
-        );
-        reportNotPutBack(logger, result.notPutBack);
-        return;
-      }
-      for (const conflict of result.conflicts)
-        logger.warn(conflictLine(conflict));
-      if (!canPrompt()) {
-        const asked = `nextly trash restore ${printable(id)} --set ${printable(result.conflicts[0]?.field ?? "slug")}=<new value>`;
-        logger.info(
-          `Nothing was restored. Give each a new value, such as \`${asked}\`.`
-        );
-        // In the error shape every command ends with, its run left to end.
-        failWithError(
-          logger,
-          new CliError("INPUT_REFUSED", {
-            what: "Nothing was restored: a value it held is taken by another entry.",
-            why: "Each value named above must be unique, and another entry has it now.",
-            next: `Give each a new value, such as \`${asked}\`.`,
-          })
-        );
-        return;
-      }
-      values = await askNewValues(result.conflicts, values);
+    const { item: result } = await nextly.trash.restore({
+      overrideAccess: true,
+      id,
+      ...(options.collection === undefined
+        ? {}
+        : { collection: options.collection }),
+    });
+    if (result.restored) {
+      logger.success(
+        `Restored ${printable(result.id)} to ${printable(result.collection)}, as a draft where it had been published.`
+      );
+      reportNotPutBack(logger, result.notPutBack);
+      return;
     }
+    for (const conflict of result.conflicts) {
+      logger.warn(conflictLine(conflict));
+    }
+    const again = `nextly trash restore ${printable(id)}`;
+    logger.info(
+      `Nothing was restored. Free each value named (change it on the entry that holds it now), then run \`${again}\` again.`
+    );
+    // In the error shape every command ends with, its run left to end.
+    failWithError(
+      logger,
+      new CliError("INPUT_REFUSED", {
+        what: "Nothing was restored: a value it held is taken by another entry.",
+        why: "Each value named above must be unique, and another entry has it now.",
+        next: `Free each value named, then run \`${again}\` again.`,
+      })
+    );
   });
 }
 
@@ -429,7 +381,7 @@ export async function trashListAction(
 /** The action of `nextly trash restore`, loaded when it runs. */
 export async function trashRestoreAction(
   id: string,
-  options: { collection?: string; set?: string[]; dryRun?: boolean },
+  options: { collection?: string; dryRun?: boolean },
   cmd: Command
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());

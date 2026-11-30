@@ -41,12 +41,9 @@ import {
   type KeptIncoming,
 } from "../../schemas/trash";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
-import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
-import { fieldTrustOf } from "../collections/services/collection-query-service";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
-import { applyFieldGroupWriteAccessToDocument } from "../field-groups/field-group-write-access";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 
 import {
@@ -78,13 +75,6 @@ export interface TrashCaller {
   authenticatedScope?: AuthenticatedScope;
   /** Who acts, as the history and the site's events record them. */
   actor?: RequestActor;
-  /**
-   * Field write rules kept for a trusted call (`overrideAccess`), as a
-   * collection write keeps them: a new value is judged as `fieldAccessUser`
-   * (else `user`).
-   */
-  enforceFieldAccess?: boolean;
-  fieldAccessUser?: UserContext;
 }
 
 /** A page of the trash. */
@@ -245,61 +235,6 @@ async function collectionOf(
     lifecycle: record.status === true,
     id: record.id,
   };
-}
-
-/**
- * Refuses a new value that is not a plain one (text, a number, a boolean or
- * nothing): a restore replaces a taken value, such as a slug, and an object
- * would be written to its column unchecked.
- */
-/** Names a path may not hold: each reaches an object's prototype. */
-const PROTOTYPE_KEYS: ReadonlySet<string> = new Set([
-  "__proto__",
-  "prototype",
-  "constructor",
-]);
-
-/** Whether `key` is a field name, or a path of them: `meta.badge.code`. */
-function isFieldPath(key: string): boolean {
-  return key
-    .split(".")
-    .every(
-      part => /^[A-Za-z_$][\w$]*$/.test(part) && !PROTOTYPE_KEYS.has(part)
-    );
-}
-
-function refuseNonPlainValues(
-  values: Readonly<Record<string, unknown>> | undefined
-): void {
-  const plain = (value: unknown): boolean =>
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean";
-  const errors = Object.entries(values ?? {}).flatMap(([field, value]) => {
-    // A field's name, or a field-group field's path of names: never a key
-    // that reaches an object's prototype when the path is walked.
-    if (!isFieldPath(field)) {
-      return [
-        {
-          path: "values",
-          code: "invalid_key",
-          message:
-            "A new value is named by a field, or a field-group field's path of names.",
-        },
-      ];
-    }
-    return plain(value)
-      ? []
-      : [
-          {
-            path: `values.${field}`,
-            code: "invalid_type",
-            message: "A new value is text, a number, a boolean or null.",
-          },
-        ];
-  });
-  if (errors.length > 0) throw NextlyError.validation({ errors });
 }
 
 /**
@@ -702,16 +637,35 @@ async function recordFor(
 }
 
 /**
+ * Refuses new values given to a restore, which it no longer takes: a value
+ * the entry held that another entry holds now is answered as a conflict,
+ * and the restore is asked again once the value is free. Said plainly
+ * rather than passed over, so a caller written for new values learns they
+ * were not written.
+ */
+export function refuseNewValues(values: unknown): void {
+  if (values === undefined) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "values",
+        code: "not_supported",
+        message:
+          "A restore takes no new values. Free the value it names as taken (change it on the entry that holds it now), then restore again.",
+      },
+    ],
+  });
+}
+
+/**
  * Restore a trashed entry the caller may restore. Where a unique value it
- * held is taken, nothing is written and the conflicts are answered: ask
- * again with `values` holding new ones.
+ * held is taken, nothing is written and the conflicts are answered: restore
+ * it again once the value is free.
  */
 export async function restoreFor(
   caller: TrashCaller,
-  ref: TrashItemRef,
-  values?: Readonly<Record<string, unknown>>
+  ref: TrashItemRef
 ): Promise<RestoreEntryResult> {
-  refuseNonPlainValues(values);
   await requireTrash();
   const record = await recordFor(caller, ref);
   if (!(await holds(caller, RESTORE_ACTION, record.scopeSlug))) {
@@ -722,21 +676,13 @@ export async function restoreFor(
       },
     });
   }
-  // The record as kept, read before the restore removes it: the entry the
-  // new values are judged in, and whose other entries' cached reads to
-  // invalidate once it commits.
+  // The record as kept, read before the restore removes it: whose other
+  // entries' cached reads to invalidate once it commits.
   const kept = await readTrashRecord(adapter(), record.id);
-  await refuseValuesNotWritable(
-    caller,
-    record,
-    values,
-    kept?.stored.document ?? {}
-  );
   const result = await restoreTrashedEntry(
     { adapter: adapter(), collectionOf, fieldGroups, entityFieldsOf },
     {
       trashId: record.id,
-      ...(values === undefined ? {} : { values }),
       actor: actorOf(caller),
       actorName: caller.user?.name ?? null,
     }
@@ -750,133 +696,6 @@ export async function restoreFor(
     await invalidateTouchedSources(kept?.stored.incoming ?? []);
   }
   return result;
-}
-
-/**
- * Puts `value` at `path` in `data`, making each group on the way, and in
- * every row of a repeatable group the path goes through.
- */
-function putAtPath(
-  data: Record<string, unknown>,
-  path: readonly string[],
-  value: unknown
-): void {
-  const [head, ...rest] = path;
-  if (head === undefined) return;
-  if (rest.length === 0) {
-    data[head] = value;
-    return;
-  }
-  const next = Object.prototype.hasOwnProperty.call(data, head)
-    ? data[head]
-    : undefined;
-  if (Array.isArray(next)) {
-    for (const row of next) {
-      if (typeof row === "object" && row !== null) {
-        putAtPath(row as Record<string, unknown>, rest, value);
-      }
-    }
-    return;
-  }
-  const group =
-    typeof next === "object" && next !== null
-      ? (next as Record<string, unknown>)
-      : {};
-  data[head] = group;
-  putAtPath(group, rest, value);
-}
-
-/** Whether `data` still holds something at `path`, in every row on the way. */
-function holdsAtPath(
-  data: Record<string, unknown>,
-  path: readonly string[]
-): boolean {
-  const [head, ...rest] = path;
-  if (head === undefined || !Object.prototype.hasOwnProperty.call(data, head)) {
-    return false;
-  }
-  if (rest.length === 0) return true;
-  const next = data[head];
-  if (Array.isArray(next)) {
-    return next.every(
-      row =>
-        typeof row === "object" &&
-        row !== null &&
-        holdsAtPath(row as Record<string, unknown>, rest)
-    );
-  }
-  return (
-    typeof next === "object" &&
-    next !== null &&
-    holdsAtPath(next as Record<string, unknown>, rest)
-  );
-}
-
-/**
- * Refuses, before anything is written, a new value for a field the caller may
- * not write: judged as an update of the entry is, by the collection's field
- * rules and by every field group's own rules for a field inside a group
- * (given by its path, `meta.badge.code`). Asked of a copy of the entry as it
- * was kept, with the new values put in, so each group is the instance the
- * restore writes back and is judged as an update of it. The values a restore
- * puts back unasked are the entry's own; only a value the caller gives is a
- * write of theirs. Trusted server work is not asked, as no write of it is.
- */
-async function refuseValuesNotWritable(
-  caller: TrashCaller,
-  record: { scopeSlug: string; itemId: string },
-  values: Readonly<Record<string, unknown>> | undefined,
-  document: Record<string, unknown>
-): Promise<void> {
-  // Trusted work is not asked unless it keeps field rules enforced, as a
-  // collection write's are (`fieldTrustOf`), judged then as the user named.
-  if (fieldTrustOf(caller) || values === undefined) return;
-  const user = caller.fieldAccessUser ?? caller.user;
-  const probe = structuredClone(document);
-  for (const [key, value] of Object.entries(values)) {
-    putAtPath(probe, key.split("."), structuredClone(value));
-  }
-  await applyFieldWriteAccess({
-    kind: "collection",
-    slug: record.scopeSlug,
-    data: probe,
-    operation: "update",
-    user,
-    authenticatedScope: caller.authenticatedScope,
-    overrideAccess: false,
-    id: record.itemId,
-  });
-  const collection = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(record.scopeSlug);
-  const groupFields = new Map(
-    (await getService("fieldGroupRegistryService").getAllComponents()).map(
-      group => [group.slug, group.fields ?? []]
-    )
-  );
-  await applyFieldGroupWriteAccessToDocument({
-    document: probe,
-    fields: collection?.fields ?? [],
-    fieldGroupFields: { get: slug => groupFields.get(slug) },
-    access: {
-      overrideAccess: false,
-      user,
-      authenticatedScope: caller.authenticatedScope,
-    },
-    live: structuredClone(document),
-  });
-  const refused = Object.keys(values).filter(
-    field => !holdsAtPath(probe, field.split("."))
-  );
-  if (refused.length === 0) return;
-  throw NextlyError.validation({
-    errors: refused.map(field => ({
-      path: `values.${field}`,
-      code: "not_writable",
-      message:
-        "You may not write this field, so it cannot be given a new value.",
-    })),
-  });
 }
 
 /** What an emptying takes. */

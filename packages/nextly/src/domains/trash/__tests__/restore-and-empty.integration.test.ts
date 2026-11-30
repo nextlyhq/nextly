@@ -392,38 +392,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
-  it("checks a new value only in the language it replaces a taken one in", async () => {
-    const t = await boot(dialect);
-    const id = await post(t, "taken-en");
-    await t.nextly.update({
-      collection: POSTS,
-      id,
-      locale: "de",
-      data: { slug: "eigen-de", _overwrite: true },
-    } as never);
-    await t.nextly.delete({ collection: POSTS, id });
-    await post(t, "taken-en");
-    // The new value is another entry's in German only.
-    const other = await post(t, "other-en");
-    await t.nextly.update({
-      collection: POSTS,
-      id: other,
-      locale: "de",
-      data: { slug: "new-slug", _overwrite: true },
-    } as never);
-
-    expect(
-      await restoreOf(t, { id, values: { slug: "new-slug" } })
-    ).toMatchObject({ restored: true });
-    expect(await stored(t, id)).toMatchObject({ slug: "new-slug" });
-    expect(await stored(t, id, "de")).toMatchObject({ slug: "eigen-de" });
-  });
-
-  it("a slug taken since is asked for again, writing nothing, and a new one restores", async () => {
+  it("a slug taken since is asked for again, writing nothing, and restores once it is free", async () => {
     const t = await boot(dialect);
     const first = await post(t, "taken");
     await t.nextly.delete({ collection: POSTS, id: first });
-    await post(t, "taken");
+    const second = await post(t, "taken");
 
     const refused = await restoreOf(t, { id: first });
 
@@ -435,18 +408,21 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await stored(t, first)).toBeUndefined();
     expect(await trashed(t, first)).toBe(1);
 
-    const again = await restoreOf(t, {
-      id: first,
-      values: { slug: "taken-again" },
-    });
+    // The slug is freed on the entry that took it.
+    await t.nextly.update({
+      collection: POSTS,
+      id: second,
+      data: { slug: "taken-later", _overwrite: true },
+    } as never);
+    const again = await restoreOf(t, { id: first });
 
     expect(again).toMatchObject({ restored: true, id: first });
-    expect(await stored(t, first)).toMatchObject({ slug: "taken-again" });
-    // The site's created event names the slug the entry holds now.
+    expect(await stored(t, first)).toMatchObject({ slug: "taken" });
+    // The site's created event names the slug the entry holds.
     const restored = (await createdEvents(t, first)).find(
       e => e.restoredFrom === "trash"
     );
-    expect(restored?.data).toMatchObject({ slug: "taken-again" });
+    expect(restored?.data).toMatchObject({ slug: "taken" });
   });
 
   it("records the created event marked as a restore, and a plain create's unmarked", async () => {
@@ -524,26 +500,15 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await endedEvents(t, id)).toEqual([]);
   });
 
-  it("refuses an Editor's new value for a field they may not write, writing nothing", async () => {
+  it("refuses new values given to a restore, writing nothing", async () => {
     const t = await boot(dialect);
-    const editor = await withPreset(t, "editor");
-    const made = await t.nextly.create({
-      collection: POSTS,
-      data: { title: "Coded", slug: "coded", code: "c-1" },
-    });
-    const id = String(made.item.id);
+    const id = await post(t, "no-values");
     await t.nextly.delete({ collection: POSTS, id });
-    await t.nextly.create({
-      collection: POSTS,
-      data: { title: "Took the code", slug: "took-code", code: "c-1" },
-    });
 
     const refused = await restoreOf(t, {
       id,
-      values: { code: "c-2" },
-      user: { id: editor },
-      overrideAccess: false,
-    }).then(
+      values: { slug: "something-else" },
+    } as never).then(
       () => undefined,
       (error: unknown) => error
     );
@@ -551,13 +516,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
     expect(
       JSON.stringify(NextlyError.is(refused) && refused.publicData)
-    ).toContain("values.code");
+    ).toContain("not_supported");
     expect(await trashed(t, id)).toBe(1);
-    // Trusted server code may give it.
-    expect(await restoreOf(t, { id, values: { code: "c-2" } })).toMatchObject({
-      restored: true,
-      id,
-    });
   });
 
   it("shows, restores and empties none of a collection made again under its slug to its new readers", async () => {
@@ -599,35 +559,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // Trusted code still sees it.
     const all = await t.nextly.trash.list({ collection: POSTS });
     expect(all.items.map(item => item.itemId)).toEqual([id]);
-  });
-
-  it("judges a trusted call's new value by the field rules it keeps enforced", async () => {
-    const t = await boot(dialect);
-    const editor = await withPreset(t, "editor");
-    const made = await t.nextly.create({
-      collection: POSTS,
-      data: { title: "Kept rules", slug: "kept-rules", code: "k-1" },
-    });
-    const id = String(made.item.id);
-    await t.nextly.delete({ collection: POSTS, id });
-    await t.nextly.create({
-      collection: POSTS,
-      data: { title: "Took it", slug: "took-k", code: "k-1" },
-    });
-
-    const refused = await restoreOf(t, {
-      id,
-      values: { code: "k-2" },
-      overrideAccess: true,
-      enforceFieldAccess: true,
-      fieldAccessUser: { id: editor },
-    } as never).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-
-    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
-    expect(await trashed(t, id)).toBe(1);
   });
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {

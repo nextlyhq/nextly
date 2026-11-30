@@ -4,9 +4,9 @@
  * its environment names, and stops it when done.
  *
  * - `list` names the deleted entry, its collection and when it leaves.
- * - `restore` brings it back; where its slug was taken since and no terminal
- *   can ask, it writes nothing, names the slug and the `--set` to give, and
- *   exits 1; with `--set` it restores.
+ * - `restore` brings it back; where its slug was taken since, it writes
+ *   nothing, names the slug, says to free it, and exits 1; once the slug is
+ *   free it restores.
  * - `empty` removes it for good, without asking, on this machine.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
@@ -176,7 +176,8 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     }
   }, 60_000);
 
-  it("lists, restores (asking for a taken slug through --set) and empties", async () => {
+  it("lists, restores (refusing a taken slug until it is free) and empties", async () => {
+    let other = "";
     const id = await onTheSite(async nextly => {
       const made = await nextly.create({
         collection: POSTS,
@@ -185,10 +186,13 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
       const madeId = String(made.item.id);
       await nextly.delete({ collection: POSTS, id: madeId });
       // Another entry takes its slug while it is in the trash.
-      await nextly.create({
+      const took = await nextly.create({
         collection: POSTS,
         data: { title: "Took the slug", slug: "cli" },
       });
+      return { madeId, tookId: String(took.item.id) };
+    }).then(({ madeId, tookId }) => {
+      other = tookId;
       return madeId;
     });
 
@@ -198,20 +202,24 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
       `${id} | ${POSTS} | From the CLI`
     );
 
-    // No terminal to ask at: nothing is written, the slug is named, exit 1.
+    // Nothing is written, the slug is named with how to free it, exit 1.
     const refused: string[] = [];
     await runTrashRestoreCommand(id, {}, contextKeeping(refused));
     expect(process.exitCode).toBe(1);
     expect(refused).toContain('warn: slug: "cli" is taken by another entry');
-    expect(refused.join("\n")).toContain(`--set slug=<new value>`);
+    expect(refused.join("\n")).toContain("Free each value named");
     process.exitCode = undefined;
 
-    const restored: string[] = [];
-    await runTrashRestoreCommand(
-      id,
-      { set: ["slug=cli-again"] },
-      contextKeeping(restored)
+    // The slug is freed on the entry that took it.
+    await onTheSite(nextly =>
+      nextly.update({
+        collection: POSTS,
+        id: other,
+        data: { slug: "cli-taken", _overwrite: true },
+      } as never)
     );
+    const restored: string[] = [];
+    await runTrashRestoreCommand(id, {}, contextKeeping(restored));
     expect(process.exitCode).toBeUndefined();
     expect(restored.some(line => line.startsWith("success: Restored"))).toBe(
       true
@@ -219,7 +227,7 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     const back = await onTheSite(nextly =>
       nextly.findByID({ collection: POSTS, id })
     );
-    expect(back).toMatchObject({ title: "From the CLI", slug: "cli-again" });
+    expect(back).toMatchObject({ title: "From the CLI", slug: "cli" });
 
     await onTheSite(nextly => nextly.delete({ collection: POSTS, id }));
     // A dry run names what it would do, and does nothing.

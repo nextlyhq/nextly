@@ -997,20 +997,28 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await t.nextly.delete({ collection: PAGES, id });
     await t.nextly.delete({ collection: TAGS, id: tag });
     await emptyOf(t, { collection: TAGS });
-    await make(t, PAGES, { title: "Took it", slug: "took", shortCode: "sc-1" });
+    const other = await make(t, PAGES, {
+      title: "Took it",
+      slug: "took",
+      shortCode: "sc-1",
+    });
 
     expect(await restoreOf(t, { id })).toEqual({
       restored: false,
       conflicts: [{ field: "shortCode", value: "sc-1" }],
     });
-    expect(
-      await restoreOf(t, { id, values: { shortCode: "sc-2" } })
-    ).toMatchObject({
+    // Freed on the entry that took it.
+    await t.nextly.update({
+      collection: PAGES,
+      id: other,
+      data: { shortCode: "sc-2", _overwrite: true },
+    } as never);
+    expect(await restoreOf(t, { id })).toMatchObject({
       restored: true,
       notPutBack: { relationsCleared: ["leadTag"] },
     });
     const back = await read(t, PAGES, id);
-    expect(back.shortCode).toBe("sc-2");
+    expect(back.shortCode).toBe("sc-1");
     expect(back.leadTag ?? null).toBeNull();
   });
 
@@ -1075,7 +1083,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(document.page ?? null).toBeNull();
   });
 
-  it("asks again for a unique field-group value taken since, and puts a new one in the group", async () => {
+  it("asks again for a unique field-group value taken since, and restores once it is free", async () => {
     const t = await boot(dialect);
     const id = await make(t, PAGES, {
       title: "Coded group",
@@ -1083,7 +1091,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       meta: { note: "n", code: "m-1" },
     });
     await t.nextly.delete({ collection: PAGES, id });
-    await make(t, PAGES, {
+    const other = await make(t, PAGES, {
       title: "Took the code",
       slug: "took-code",
       meta: { code: "m-1" },
@@ -1094,12 +1102,15 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: false,
       conflicts: [{ field: "meta.code", locale: "en" }],
     });
-    expect(
-      await restoreOf(t, { id, values: { "meta.code": "m-2" } })
-    ).toMatchObject({ restored: true });
+    await t.nextly.update({
+      collection: PAGES,
+      id: other,
+      data: { meta: { code: "m-2" }, _overwrite: true },
+    } as never);
+    expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
     expect((await read(t, PAGES, id)).meta).toMatchObject({
       note: "n",
-      code: "m-2",
+      code: "m-1",
     });
   });
 
@@ -1137,9 +1148,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
   });
 
-  it("names a nested group's field by its whole path, and judges a new one by its own write rule", async () => {
+  it("names a nested group's field by its whole path", async () => {
     const t = await boot(dialect);
-    const admin = await superAdminUser(t, `nest-${randomUUID().slice(0, 8)}`);
     const id = await make(t, NESTED, {
       title: "Nested",
       shell: { core: { code: "n-1" } },
@@ -1149,27 +1159,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       title: "Took it",
       shell: { core: { code: "n-1" } },
     });
-    const asPerson = { user: { id: admin }, overrideAccess: false };
 
-    expect(await restoreOf(t, { id, ...asPerson })).toEqual({
+    expect(await restoreOf(t, { id })).toEqual({
       restored: false,
       conflicts: [{ field: "shell.core.code", locale: "en" }],
     });
-    const refused = await restoreOf(t, {
-      id,
-      values: { "shell.core.code": "n-2" },
-      ...asPerson,
-    }).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
-    expect(
-      JSON.stringify(NextlyError.is(refused) && refused.publicData)
-    ).toContain("values.shell.core.code");
   });
 
-  it("puts a repeatable group's new value in the restore's event too", async () => {
+  it("names a repeatable group's taken field by its path", async () => {
     const t = await boot(dialect);
     const id = await make(t, NESTED, {
       title: "Rows",
@@ -1182,18 +1179,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: false,
       conflicts: [{ field: "lines.code", locale: "en" }],
     });
-    expect(
-      await restoreOf(t, { id, values: { "lines.code": "r-2" } })
-    ).toMatchObject({ restored: true });
-
-    const [event] = (await recorded(t, "entry.created", id)).filter(
-      e => e.restoredFrom === "trash"
-    );
-    const document = (event.data.document ?? event.data) as Record<
-      string,
-      unknown
-    >;
-    expect(document.lines).toEqual([expect.objectContaining({ code: "r-2" })]);
   });
 
   it("refuses, writing nothing, a field group kept under a field renamed since", async () => {
@@ -1307,33 +1292,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
-  it("refuses one new value for a field taken in two rows of a repeatable group", async () => {
-    const t = await boot(dialect);
-    const id = await make(t, NESTED, {
-      title: "Two rows",
-      lines: [{ code: "two-1" }, { code: "two-2" }],
-    });
-    await t.nextly.delete({ collection: NESTED, id });
-    await make(t, NESTED, {
-      title: "Took both",
-      lines: [{ code: "two-1" }, { code: "two-2" }],
-    });
-
-    const refused = await restoreOf(t, {
-      id,
-      values: { "lines.code": "two-3" },
-    }).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-
-    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
-    expect(
-      JSON.stringify(NextlyError.is(refused) && refused.publicData)
-    ).toContain("values.lines.code");
-    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
-  });
-
   it("strips from the restore's event a group value made hidden since the delete", async () => {
     const t = await boot(dialect);
     await endpoint(t);
@@ -1420,30 +1378,6 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       })
     ).toEqual([]);
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
-  });
-
-  it("refuses a new value named by a key that reaches a prototype, changing nothing", async () => {
-    const t = await boot(dialect);
-    const admin = await superAdminUser(t, `proto-${randomUUID().slice(0, 8)}`);
-    const id = await make(t, PAGES, { title: "Proto", slug: "proto" });
-    await t.nextly.delete({ collection: PAGES, id });
-
-    const refused = await restoreOf(t, {
-      id,
-      values: { "__proto__.polluted": "yes" },
-      user: { id: admin },
-      overrideAccess: false,
-    }).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-
-    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
-    // Refused by its key, before any path is walked.
-    expect(
-      JSON.stringify(NextlyError.is(refused) && refused.publicData)
-    ).toContain("invalid_key");
-    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
   it("never shows a title or a taken value behind a field read rule", async () => {

@@ -17,6 +17,7 @@ import type { TrashListItem } from "../../domains/trash/trash-records";
 import {
   emptyTrashFor,
   listTrashFor,
+  refuseNewValues,
   restoreFor,
   trashItemRefOf,
   type TrashCaller,
@@ -54,11 +55,6 @@ export type TrashRestoreArgs = DirectAPIConfig & {
   collection?: string;
   /** The trash record's id, as `trash.list` gives it, in place of `id`. */
   trashId?: string;
-  /**
-   * New values for fields whose value another entry has taken since, by
-   * field name, as a refused restore listed them.
-   */
-  values?: Record<string, string | number | boolean | null>;
 };
 
 /** What `trash.empty` takes. */
@@ -76,7 +72,8 @@ export interface TrashNamespace {
   /**
    * Bring a deleted entry back as it was, as a draft where it had been
    * published. Where a unique value it held is taken, nothing is written and
-   * the item is `{ restored: false, conflicts }`: call again with `values`.
+   * the item is `{ restored: false, conflicts }`: call again once they are
+   * free.
    */
   restore(args: TrashRestoreArgs): Promise<MutationResult<RestoreEntryResult>>;
   /** Remove deleted entries for good; the item names those removed. */
@@ -106,13 +103,6 @@ function callerOf(
     ...(access.authenticatedScope === undefined
       ? {}
       : { authenticatedScope: access.authenticatedScope }),
-    // Field rules a trusted call keeps, as a collection write keeps them.
-    ...(access.enforceFieldAccess === undefined
-      ? {}
-      : { enforceFieldAccess: access.enforceFieldAccess }),
-    ...(access.fieldAccessUser === undefined
-      ? {}
-      : { fieldAccessUser: access.fieldAccessUser }),
   };
 }
 
@@ -132,10 +122,11 @@ export function createTrashNamespace(ctx: NextlyContext): TrashNamespace {
       }),
     restore: async args =>
       runAsCaller(ctx.defaultConfig, args, async callArgs => {
+        // A caller written for new values is told they are not taken.
+        refuseNewValues((callArgs as { values?: unknown }).values);
         const item = await restoreFor(
           callerOf(ctx.defaultConfig, callArgs),
-          trashItemRefOf(callArgs),
-          callArgs.values
+          trashItemRefOf(callArgs)
         );
         return {
           message: item.restored
