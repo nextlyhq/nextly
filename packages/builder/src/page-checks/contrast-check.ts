@@ -292,12 +292,25 @@ function contrastFinding(
     needs
   );
   if (tooLow === undefined) return undefined;
-  const way = waysToRead(color, background, tokens, tooLow.mode);
+  const [first, ...rest] = tooLow.modes.map(mode =>
+    waysToRead(color, background, tokens, mode)
+  );
+  // A dark-mode pair can need the opposite of the light one (gray text on a
+  // pale surface, and on a near-black one): one direction can't fix both, so
+  // dark mode then gets its own words rather than advice that makes it worse.
+  const darkOwn = rest.find(
+    way => way.text !== first?.text || way.background !== first.background
+  );
+  const inDark =
+    darkOwn === undefined
+      ? ""
+      : ` In dark mode, use a ${darkOwn.text} text color, or a ${darkOwn.background} background.`;
+  const way = first ?? { text: "darker", background: "lighter" };
   return {
     nodeId: node.id,
     what: tooLow.what,
     why: WHY,
-    todo: `Use a ${way.text} text color, or a ${way.background} background, for at least ${String(needs)}:1.`,
+    todo: `Use a ${way.text} text color, or a ${way.background} background, for at least ${String(needs)}:1.${inDark}`,
     fix: { tab: "style", id: "color" },
   };
 }
@@ -353,18 +366,17 @@ function waysToRead(
 }
 
 /**
- * What a failing pair says, in light mode and in dark, and the mode whose
- * colors the advice is worked out from, or nothing where it reads. Each mode
- * is its own answer where it can be measured, so a pair only dark mode
+ * What a failing pair says, in light mode and in dark, and the modes that
+ * fail, in the order the item names them, or nothing where it reads. Each
+ * mode is its own answer where it can be measured, so a pair only dark mode
  * resolves is still judged there; dark mode is reported only where its
- * colors differ from light's. Where light mode fails, its colors decide the
- * advice, since the item names them first.
+ * colors differ from light's.
  */
 function tooLowWords(
   light: ContrastResult | undefined,
   dark: ContrastResult | undefined,
   needs: number
-): { readonly what: string; readonly mode: TokenMode } | undefined {
+): { readonly what: string; readonly modes: readonly TokenMode[] } | undefined {
   const darkOwn = dark !== undefined && dark.ratio !== light?.ratio;
   const darkFails = darkOwn && dark.ratio < needs;
   if (light !== undefined && light.ratio < needs) {
@@ -373,13 +385,13 @@ function tooLowWords(
       : "";
     return {
       what: `Text contrast is too low: ${contrastRatioText(light)}${inDark}`,
-      mode: "light",
+      modes: darkFails ? ["light", "dark"] : ["light"],
     };
   }
   return darkFails
     ? {
         what: `Text contrast is too low in dark mode: ${contrastRatioText(dark)}`,
-        mode: "dark",
+        modes: ["dark"],
       }
     : undefined;
 }

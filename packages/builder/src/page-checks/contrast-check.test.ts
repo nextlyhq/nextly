@@ -216,9 +216,35 @@ describe("the contrast check", () => {
       ]);
     });
 
-    it("works the advice out from the light-mode colors where both fail", () => {
-      // Gray on a pale surface in light mode, on a darker gray in dark mode:
-      // the light pair is the one the item names first.
+    it("gives one piece of advice where both modes fail the same way", () => {
+      // White text on a pale gray, and on a paler one in dark mode: darker
+      // text, or a darker background, fixes both.
+      const both = findings(
+        [
+          text("b", {
+            color: "#ffffff",
+            backgroundColor: { $token: "color.surface" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.surface",
+              kind: "color",
+              values: { light: "#e5e7eb", dark: "#f3f4f6" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(both.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
+    it("gives dark mode its own advice where both fail and need opposite fixes", () => {
+      // Gray on a pale surface in light mode wants darker text; on the
+      // near-black dark value only lighter text reads.
       const both = findings(
         [
           text("b", {
@@ -238,7 +264,7 @@ describe("the contrast check", () => {
         } as SiteTokenSet
       );
       expect(both.map(finding => finding.todo)).toEqual([
-        "Use a darker text color, or a lighter background, for at least 4.5:1.",
+        "Use a darker text color, or a lighter background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
       ]);
     });
   });
