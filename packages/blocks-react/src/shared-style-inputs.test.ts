@@ -944,8 +944,8 @@ describe("the label the stamp is taken over", () => {
     // Both surfaces, because they can disagree — the label is what the stamp is
     // taken over, so a version reaching one and not the other would key
     // artifacts on a value the label never carried.
-    expect(JSON.parse(sharedStyleInputsLabel(inputs()))[0]).toBe("v13");
-    expect(sharedStyleInputsId(inputs())).toMatch(/^v13:[0-9a-z]+$/);
+    expect(JSON.parse(sharedStyleInputsLabel(inputs()))[0]).toBe("v14");
+    expect(sharedStyleInputsId(inputs())).toMatch(/^v14:[0-9a-z]+$/);
   });
 
   it("refuses every sheet stored before blocks lost their outer margins", () => {
@@ -958,7 +958,7 @@ describe("the label the stamp is taken over", () => {
     const label: unknown[] = JSON.parse(sharedStyleInputsLabel(inputs()));
     const before = `v3:${hashId(JSON.stringify(["v3", ...label.slice(1)]))}`;
     expect(now).not.toBe(before);
-    expect(now?.startsWith("v13:")).toBe(true);
+    expect(now?.startsWith("v14:")).toBe(true);
   });
 
   it("refuses every sheet stored before parts took properties from a wrapping root", () => {
@@ -1067,6 +1067,19 @@ describe("the label the stamp is taken over", () => {
     const now = sharedStyleInputsId(inputs());
     const label: unknown[] = JSON.parse(sharedStyleInputsLabel(inputs()));
     const before = `v12:${hashId(JSON.stringify(["v12", ...label.slice(1)]))}`;
+    expect(now).not.toBe(before);
+    expect(stampedUnderCurrentEncoding(before)).toBe(false);
+  });
+
+  it("refuses every sheet stored before an Accordion question's blocks sat in its body", () => {
+    // `v14` draws a question's blocks in a body that holds no box until the
+    // question is arranged, and spaces them there. A `v13` sheet has neither
+    // the body's default nor the rule spacing its blocks, so a question's
+    // blocks would lose the space between them: recompiled, not served.
+    // Rebuilt from the label the old compiler wrote.
+    const now = sharedStyleInputsId(inputs());
+    const label: unknown[] = JSON.parse(sharedStyleInputsLabel(inputs()));
+    const before = `v13:${hashId(JSON.stringify(["v13", ...label.slice(1)]))}`;
     expect(now).not.toBe(before);
     expect(stampedUnderCurrentEncoding(before)).toBe(false);
   });

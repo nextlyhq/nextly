@@ -19,6 +19,7 @@ import {
   Code,
   Columns3,
   Component,
+  Copy,
   FileText,
   Frame,
   Grid3x3,
@@ -52,6 +53,8 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type React from "react";
+
+import { REUSE_FAMILY_WORDS, type ReuseFamily } from "./glossary/words";
 
 /**
  * One drawing per concept in the engine's vocabulary.
@@ -168,3 +171,68 @@ export function BlockIconMark({
 
 /** The concepts this editor can draw. Exported for the coverage test. */
 export const DRAWN_ICONS: readonly string[] = Object.keys(ICONS);
+
+/** Each family's icon, word and tip. */
+const FAMILIES: Readonly<
+  Record<
+    ReuseFamily,
+    { readonly Glyph: LucideIcon; readonly word: string; readonly tip: string }
+  >
+> = {
+  linked: {
+    Glyph: Link,
+    word: REUSE_FAMILY_WORDS.linked,
+    tip: REUSE_FAMILY_WORDS.linkedTip,
+  },
+  copy: {
+    Glyph: Copy,
+    word: REUSE_FAMILY_WORDS.copy,
+    tip: REUSE_FAMILY_WORDS.copyTip,
+  },
+};
+
+/** Props for {@link ReuseMark}. */
+export interface ReuseMarkProps {
+  /** Linked (a component, a header & footer, a template) or a copy. */
+  readonly family: ReuseFamily;
+  /** "Copies" in place of "Copy", over a group of them. */
+  readonly plural?: boolean;
+  /** The icon alone, its word kept for a screen reader. */
+  readonly iconOnly?: boolean;
+  /** For a row that is described by its mark. */
+  readonly id?: string;
+}
+
+/**
+ * The mark that says which family a reusable thing is in: an icon and a
+ * word, "Linked" or "Copy", with the family's one-line tip.
+ *
+ * The one mark for every place an author meets a reusable thing (the Add
+ * and Components panels, the block menus, the Pages panel, the overview and
+ * the admin lists), so the two families read the same everywhere. The icon
+ * is decorative: the word beside it says the family.
+ */
+export function ReuseMark({
+  family,
+  plural = false,
+  iconOnly = false,
+  id,
+}: ReuseMarkProps): React.JSX.Element {
+  const { Glyph, tip } = FAMILIES[family];
+  const word =
+    plural && family === "copy"
+      ? REUSE_FAMILY_WORDS.copies
+      : FAMILIES[family].word;
+  return (
+    <span
+      className="nx-reuse-mark"
+      data-family={family}
+      data-icon-only={iconOnly ? "" : undefined}
+      title={tip}
+      id={id}
+    >
+      <Glyph size={11} aria-hidden="true" />
+      {iconOnly ? <span className="nx-sr-only">{word}</span> : word}
+    </span>
+  );
+}

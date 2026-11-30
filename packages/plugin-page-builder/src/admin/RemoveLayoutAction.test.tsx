@@ -80,7 +80,7 @@ function dryRunAnswers(found: RemovalCheck) {
   answer = async body =>
     body.dryRun
       ? { message: "", item: { check: found } }
-      : { message: "The header & footer set was deleted.", item: {} };
+      : { message: "The header & footer was deleted.", item: {} };
 }
 
 function openDialog(status = "published") {
@@ -92,7 +92,7 @@ function openDialog(status = "published") {
     />
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "Remove header & footer set…" })
+    screen.getByRole("button", { name: "Remove header & footer…" })
   );
 }
 
@@ -119,11 +119,11 @@ describe("Remove Layout…", () => {
 
     expect(
       await screen.findByText(
-        "This header & footer set is the site's default. Choose another default first."
+        "This is the site default. Make another header & footer the default before deleting it."
       )
     ).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Delete header & footer set" })
+      screen.queryByRole("button", { name: "Delete header & footer" })
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
   });
@@ -139,12 +139,12 @@ describe("Remove Layout…", () => {
 
     expect(
       await screen.findByText(
-        "At least 1 page uses this header & footer set. Not every page could be checked."
+        "At least 1 page uses this header & footer. Not every page could be checked."
       )
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "These pages use this header & footer set. Choose another header & footer set for them first."
+        "These pages use this header & footer. Choose another header & footer for them first."
       )
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
@@ -155,7 +155,7 @@ describe("Remove Layout…", () => {
     openDialog();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Delete header & footer set" })
+      await screen.findByRole("button", { name: "Delete header & footer" })
     );
 
     await waitFor(() =>
@@ -173,24 +173,24 @@ describe("Remove Layout…", () => {
     dryRunAnswers(check());
     openDialog("draft");
 
-    await screen.findByRole("button", { name: "Delete header & footer set" });
+    await screen.findByRole("button", { name: "Delete header & footer" });
     expect(screen.queryByRole("button", { name: "Unpublish" })).toBeNull();
   });
 
   it("shows a refusal the removal meets in the dialog", async () => {
     answer = async body => {
       if (body.dryRun) return { message: "", item: { check: check() } };
-      throw new Error("This header & footer set is already being removed.");
+      throw new Error("This header & footer is already being removed.");
     };
     openDialog();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Delete header & footer set" })
+      await screen.findByRole("button", { name: "Delete header & footer" })
     );
 
     expect(
       await screen.findAllByText(
-        "This header & footer set is already being removed."
+        "This header & footer is already being removed."
       )
     ).not.toHaveLength(0);
     expect(navigated).toEqual([]);
@@ -224,7 +224,7 @@ describe("a dry run that answers after the dialog closed", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
-    fail(new Error("The header & footer set could not be checked."));
+    fail(new Error("The header & footer could not be checked."));
     await new Promise(resolve => setTimeout(resolve, 20));
 
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -247,7 +247,7 @@ describe("in the document bar", () => {
     documentStatus = { status: "published", hasWorkingDraft: false };
     render(<RemoveLayoutToolbarSlot context="collection" />);
     expect(
-      screen.getByRole("button", { name: "Remove header & footer set…" })
+      screen.getByRole("button", { name: "Remove header & footer…" })
     ).toBeTruthy();
   });
 
@@ -262,7 +262,7 @@ describe("in the document bar", () => {
     documentStatus = { status: "published", hasWorkingDraft: false };
     render(<RemoveLayoutToolbarSlot context="collection" />);
     const button = screen.getByRole("button", {
-      name: "Remove header & footer set…",
+      name: "Remove header & footer…",
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(button.getAttribute("title")).toBe("A past version is on screen.");
@@ -276,7 +276,7 @@ describe("in the document bar", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Remove header & footer set…",
+          name: "Remove header & footer…",
         }) as HTMLButtonElement
       ).disabled
     ).toBe(true);
@@ -295,7 +295,7 @@ describe("in the document bar", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Remove header & footer set…",
+          name: "Remove header & footer…",
         }) as HTMLButtonElement
       ).disabled
     ).toBe(false);
@@ -306,7 +306,7 @@ describe("in the document bar", () => {
     documentStatus = { status: "published", hasWorkingDraft: false };
     render(<RemoveLayoutToolbarSlot context="collection" />);
     expect(
-      screen.getByRole("button", { name: "Remove header & footer set…" })
+      screen.getByRole("button", { name: "Remove header & footer…" })
     ).toBeTruthy();
   });
 
@@ -330,7 +330,7 @@ describe("in the document bar", () => {
 describe("a delete that a page published meanwhile still names", () => {
   it("says so in the dialog, and returns to the list only once the author has read it", async () => {
     const sentence =
-      "Home still uses this header & footer set. It shows the site default until it is published with another header & footer set.";
+      "Home still uses this header & footer. It shows the site default until it is published with another header & footer.";
     answer = async body =>
       body.dryRun
         ? { message: "", item: { check: check() } }
@@ -346,7 +346,7 @@ describe("a delete that a page published meanwhile still names", () => {
     openDialog();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Delete header & footer set" })
+      await screen.findByRole("button", { name: "Delete header & footer" })
     );
 
     expect(await screen.findByText(sentence)).toBeTruthy();
@@ -407,7 +407,7 @@ describe("moving the pages to the site default first", () => {
         (_text, element) =>
           element?.tagName === "P" &&
           element.textContent ===
-            "40 pages use this header & footer set. Move them to the site default, Main, and then delete or unpublish it, or close and choose another header & footer set for them yourself."
+            "40 pages use this header & footer. Move them to the site default, and then delete or unpublish it, or close and choose another header & footer for them yourself."
       )
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pricing" })).toBeTruthy();
@@ -418,7 +418,7 @@ describe("moving the pages to the site default first", () => {
     expect(screen.getByText("and 37 more")).toBeTruthy();
     expect(
       screen.getByText(
-        "12 published pages switch to Main's header and footer right away."
+        "12 published pages switch to the site default's header and footer right away."
       )
     ).toBeTruthy();
     expect(
@@ -483,7 +483,7 @@ describe("moving the pages to the site default first", () => {
         (_text, element) =>
           element?.tagName === "P" &&
           element.textContent ===
-            "12 pages now use the site default, Main. 28 still use this header & footer set, so it was not deleted."
+            "12 pages now use the site default. 28 still use this header & footer, so it was not deleted."
       )
     ).toBeTruthy();
     expect(screen.getByText("Moved 12 of 40 pages")).toBeTruthy();
@@ -515,18 +515,16 @@ describe("moving the pages to the site default first", () => {
 
     expect(
       await screen.findByText(
-        "40 pages moved to the site default, Main, and the header & footer set was deleted."
+        "40 pages moved to the site default, and the header & footer was deleted."
       )
     ).toBeTruthy();
     // Every live version moved, so nothing is left for a publisher.
-    expect(
-      screen.queryByText(/still name this header & footer set/)
-    ).toBeNull();
+    expect(screen.queryByText(/still name this header & footer/)).toBeNull();
     // The outcome is marked by an icon beside the title, not by colouring
     // the sentence.
     expect(
       screen
-        .getByText("Header & footer set deleted")
+        .getByText("Header & footer deleted")
         .querySelector('svg[aria-hidden="true"]')
     ).not.toBeNull();
     expect(navigated).toEqual([]);
@@ -557,12 +555,12 @@ describe("moving the pages to the site default first", () => {
 
     expect(
       await screen.findByText(
-        "37 pages moved to the site default, Main, and the header & footer set was deleted."
+        "37 pages moved to the site default, and the header & footer was deleted."
       )
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "The published versions of 3 pages still name this header & footer set, because changing them needs permission to publish them. Visitors see the site default's header and footer there until someone who can publish them chooses another header & footer set."
+        "The published versions of 3 pages still name this header & footer, because changing them needs permission to publish them. Visitors see the site default's header and footer there until someone who can publish them chooses another header & footer."
       )
     ).toBeTruthy();
     // Each named page opens in a new tab, for whoever can publish it.
@@ -607,7 +605,7 @@ describe("moving the pages to the site default first", () => {
         (_text, element) =>
           element?.tagName === "P" &&
           element.textContent ===
-            "39 of 40 pages moved to the site default, Main. The header & footer set was not deleted, because one page still uses it:"
+            "39 of 40 pages moved to the site default. The header & footer was not deleted, because one page still uses it:"
       )
     ).toBeTruthy();
     expect(screen.getByText("Some pages couldn't be moved")).toBeTruthy();
@@ -616,7 +614,7 @@ describe("moving the pages to the site default first", () => {
     expect(screen.getByText("You can't edit this page.")).toBeTruthy();
     expect(
       screen.getByText(
-        "Ask someone who can edit it to choose another header & footer set, then try again."
+        "Ask someone who can edit it to choose another header & footer, then try again."
       )
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();

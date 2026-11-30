@@ -144,8 +144,46 @@ describe("deleting a component a Layout still uses", () => {
     const { nextly } = api({ layouts: [layout("l1", "Marketing", "cmp")] });
 
     await expect(c.run(deleting("cmp", nextly))).rejects.toThrow(
-      /the header & footer set "Marketing" uses it/
+      /the header & footer "Marketing" uses it/
     );
+  });
+
+  it("calls the site default Site default, never by its stored name, and the others by theirs", async () => {
+    const c = context();
+    registerLayoutComponentGuard({
+      ctx: c.ctx,
+      componentsCollection: "nx_pb_components",
+      layoutsCollection: "nx_pb_layouts",
+      settingsSingle: "page-builder-settings",
+    });
+    const { nextly } = api({
+      layouts: [
+        layout("main", "Main", "cmp"),
+        layout("l1", "Marketing", "cmp"),
+      ],
+    });
+    const asked: string[] = [];
+    const withSettings = {
+      ...nextly,
+      findSingle: async (a: { slug: string }) => {
+        asked.push(a.slug);
+        return { defaultLayout: "main" };
+      },
+    };
+    const refused = c.run(deleting("cmp", withSettings));
+    await expect(refused).rejects.toThrow(
+      /2 headers & footers use it: the site default, "Marketing"/
+    );
+    await expect(refused).rejects.not.toThrow(/Main/);
+    expect(asked).toEqual(["page-builder-settings"]);
+
+    // One alone, the default: named as the site default.
+    const one = api({ layouts: [layout("main", "Main", "cmp")] });
+    await expect(
+      c.run(
+        deleting("cmp", { ...one.nextly, findSingle: withSettings.findSingle })
+      )
+    ).rejects.toThrow(/because the site default uses it/);
   });
 
   it("allows the delete when no Layout names it", async () => {
@@ -237,7 +275,7 @@ describe("deleting a component a Layout still uses", () => {
     );
 
     expect(refused).toMatch(
-      /the header & footer set "Marketing" uses it.*Remove it from that header & footer set first/s
+      /the header & footer "Marketing" uses it.*Remove it from that header & footer first/s
     );
   });
 
@@ -259,7 +297,7 @@ describe("deleting a component a Layout still uses", () => {
     );
 
     expect(refused).toMatch(
-      /2 header & footer sets use it: "Marketing", "Careers".*Remove it from those header & footer sets first/s
+      /2 headers & footers use it: "Marketing", "Careers".*Remove it from those headers & footers first/s
     );
   });
 
@@ -281,7 +319,7 @@ describe("deleting a component a Layout still uses", () => {
     });
 
     await expect(c.run(deleting("cmp", nextly))).rejects.toThrow(
-      /the header & footer set "Marketing \(draft\)" uses it/
+      /the header & footer "Marketing \(draft\)" uses it/
     );
   });
 
@@ -300,7 +338,7 @@ describe("deleting a component a Layout still uses", () => {
     });
 
     await expect(c.run(deleting("cmp", nextly))).rejects.toThrow(
-      /the header & footer set "Marketing" uses it/
+      /the header & footer "Marketing" uses it/
     );
   });
 
@@ -400,7 +438,7 @@ describe("unpublishing a component a Layout still uses", () => {
     await expect(
       c.update(updating({ status: "draft" }, nextly))
     ).rejects.toThrow(
-      /cannot be unpublished because the header & footer set "Marketing" uses it/
+      /cannot be unpublished because the header & footer "Marketing" uses it/
     );
   });
 
@@ -482,7 +520,7 @@ describe("unpublishing a component a Layout still uses", () => {
 
     await expect(
       c.update(updating({ status: "draft" }, nextly, "cmp"))
-    ).rejects.toThrow(/the header & footer set "Marketing" uses it/);
+    ).rejects.toThrow(/the header & footer "Marketing" uses it/);
   });
 
   it("refuses inside a caller's transaction rather than reading from it", async () => {

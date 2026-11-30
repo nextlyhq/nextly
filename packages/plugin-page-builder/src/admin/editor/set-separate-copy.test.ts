@@ -24,7 +24,13 @@ describe("the other sets using a component", () => {
       set("promo", "Promo", "other"),
       set("draft", "Draft"),
     ];
-    expect(otherSetsUsing(sets, "main", "h")).toEqual(["Landing"]);
+    expect(otherSetsUsing(sets, "main", "h")).toEqual([
+      "Header & footer: Landing",
+    ]);
+    // The site default by that name, never by its own.
+    expect(otherSetsUsing(sets, "landing", "h", "main")).toEqual([
+      "Site default",
+    ]);
     expect(otherSetsUsing(sets, "main", undefined)).toEqual([]);
   });
 
@@ -34,7 +40,7 @@ describe("the other sets using a component", () => {
       "Also used by Landing and Promo"
     );
     expect(alsoUsedByWords(["Landing", "Promo", "Shop"])).toBe(
-      "Also used by Landing and 2 other sets"
+      "Also used by Landing and 2 other headers & footers"
     );
   });
 });
