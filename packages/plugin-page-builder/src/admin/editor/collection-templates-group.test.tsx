@@ -4,9 +4,10 @@
  * its picture, its collection's name and the entries it draws, opening it in
  * the builder; "+ New collection template" only for collections with none,
  * to an author who may make one, those with pages first and the rest under
- * "Other collections"; the empty state, which explains templates and offers
- * one for each collection with pages; folding; and hidden from an author who
- * may not read templates.
+ * "Other collections", each asked for in the dialog a first template is
+ * made from; the empty state, which explains templates and offers one for
+ * each collection with pages; folding; and hidden from an author who may not
+ * read templates.
  */
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,7 +30,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     routeReads.push(read);
     const answer = read.path.startsWith("/templates/collection-choices")
       ? choices
-      : panel;
+      : read.path === "/templates/routing"
+        ? { data: { mayManageRouting: true } }
+        : panel;
     return {
       data: answer.data,
       error: answer.error ?? null,
@@ -39,6 +42,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     };
   },
   navigateTo: (href: string) => navigated.push(href),
+  useCurrentUserId: () => "u1",
+  devicePreferenceStore: () => ({ read: () => null, write: () => undefined }),
 }));
 
 vi.mock("../header-footer-pictures", () => ({
@@ -62,7 +67,17 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock("../entry-designs-client", async importOriginal => ({
   ...(await importOriginal<typeof import("../entry-designs-client")>()),
-  runTemplateAction: (action: { collection: string }) => actions.run(action),
+  // A dry run, which the dialog asks as it opens, accepts and starts from
+  // Article; anything else is the create, recorded.
+  runTemplateAction: (action: { collection: string }, dryRun?: boolean) =>
+    dryRun === true
+      ? Promise.resolve({
+          dryRun: true,
+          kind: "create-template",
+          refusals: [],
+          start: "article",
+        })
+      : actions.run(action),
 }));
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -131,15 +146,24 @@ beforeEach(() => {
   choices = {
     data: {
       items: [
-        { slug: "events", label: "Events" },
-        { slug: "posts", label: "Blog posts" },
-        { slug: "products", label: "Products" },
+        { slug: "events", label: "Events", singular: "Event" },
+        { slug: "posts", label: "Blog posts", singular: "Blog post" },
+        { slug: "products", label: "Products", singular: "Product" },
       ],
       meta: {},
     },
   };
 });
 afterEach(cleanup);
+
+/** The dialog's Create, once the site's dry run has let it be pressed. */
+async function createButton(dialog: HTMLElement): Promise<HTMLElement> {
+  const button = within(dialog).getByRole("button", {
+    name: "Create and open builder",
+  });
+  await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  return button;
+}
 
 function rows(): HTMLElement[] {
   return within(
@@ -196,8 +220,8 @@ describe("the Collection templates group", () => {
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
   });
 
-  it("offers a new template only for collections with none, and opens it once made", async () => {
-    render(<CollectionTemplatesGroup folds={folds} />);
+  it("offers a new template only for collections with none, asked for in the dialog, and opens it once made", async () => {
+    const { rerender } = render(<CollectionTemplatesGroup folds={folds} />);
     await userEvent.click(
       screen.getByRole("button", { name: /New collection template/ })
     );
@@ -205,15 +229,42 @@ describe("the Collection templates group", () => {
       screen.getAllByRole("menuitem").map(entry => entry.textContent)
     ).toEqual(["Products"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
+    // The dialog, named for one product; nothing is made until it is confirmed.
+    const dialog = await screen.findByRole("dialog", {
+      name: "Design how each product looks",
+    });
+    expect(actions.run).not.toHaveBeenCalled();
+    await userEvent.click(await createButton(dialog));
+    // Another collection, with no address in code: offered filled with its
+    // own name to someone who may manage template routing, and sent.
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "products",
+      start: "article",
+      address: "/products",
     });
     await vi.waitFor(() =>
       expect(navigated).toEqual([
         "/admin/collections/templates/new-products/builder",
       ])
     );
+    // The builder did not open, and the panel's reads come back with the
+    // template listed: the dialog stays, offering the template it made.
+    choices = {
+      data: {
+        items: [
+          { slug: "events", label: "Events", singular: "Event" },
+          { slug: "posts", label: "Blog posts", singular: "Blog post" },
+        ],
+        meta: {},
+      },
+    };
+    rerender(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Design how each product looks" })
+      ).getByRole("button", { name: "Open the x template" })
+    ).toBeTruthy();
   });
 
   it("offers no new template to an author who may not make one, or when every collection has one", () => {
@@ -224,7 +275,10 @@ describe("the Collection templates group", () => {
     ).toBeNull();
     cleanup();
     choices = {
-      data: { items: [{ slug: "posts", label: "Blog posts" }], meta: {} },
+      data: {
+        items: [{ slug: "posts", label: "Blog posts", singular: "Blog post" }],
+        meta: {},
+      },
     };
     render(<CollectionTemplatesGroup folds={folds} />);
     expect(
@@ -269,9 +323,9 @@ describe("the Collection templates group", () => {
     choices = {
       data: {
         items: [
-          { slug: "articles", label: "Articles" },
-          { slug: "posts", label: "Blog posts" },
-          { slug: "products", label: "Products" },
+          { slug: "articles", label: "Articles", singular: "Article" },
+          { slug: "posts", label: "Blog posts", singular: "Blog post" },
+          { slug: "products", label: "Products", singular: "Product" },
         ],
         meta: {},
       },
@@ -299,45 +353,86 @@ describe("the Collection templates group", () => {
     expect(
       screen.queryByText("Design every entry of a collection at once.")
     ).toBeNull();
-    // The create is held open, to press again while it runs.
-    let finish: (value: unknown) => void = () => {};
-    actions.run.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          finish = resolve;
-        }) as ReturnType<typeof actions.run>
+    await userEvent.click(
+      screen.getByRole("button", { name: "Design how each blog post looks" })
     );
-    const offer = screen.getByRole("button", {
+    // The dialog, with the address the collection's code sets, read-only.
+    const dialog = await screen.findByRole("dialog", {
       name: "Design how each blog post looks",
     });
-    await userEvent.click(offer);
-    // One template is made at a time.
-    expect(offer.hasAttribute("disabled")).toBe(true);
-    await userEvent.click(offer);
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "Each blog post gets a page at /blog/<blog post address>. Set in code by your developer."
+      )
+    ).toBeTruthy();
+    expect(actions.run).not.toHaveBeenCalled();
+    await userEvent.click(await createButton(dialog));
     expect(actions.run).toHaveBeenCalledTimes(1);
     expect(actions.run).toHaveBeenCalledWith({
       kind: "create-template",
       collection: "posts",
-    });
-    finish({
-      dryRun: false,
-      kind: "create-template",
-      template: {
-        id: "new-posts",
-        title: "x",
-        collection: "posts",
-        status: "draft",
-      },
-      refusals: [],
+      start: "article",
     });
     await vi.waitFor(() =>
       expect(navigated).toEqual([
         "/admin/collections/templates/new-posts/builder",
       ])
     );
-    // Every collection stays on offer from the menu.
+    // Where the builder did not open, the dialog offers the template it
+    // made; closed, every collection stays on offer from the menu.
+    expect(
+      within(dialog).getByRole("button", { name: "Open the x template" })
+    ).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
     expect(
       screen.getByRole("button", { name: /New collection template/ })
+    ).toBeTruthy();
+  });
+
+  it("keeps the dialog, and the template it made, when the group goes from none to one", async () => {
+    panel = {
+      data: {
+        items: [],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    const { rerender } = render(<CollectionTemplatesGroup folds={folds} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Design how each blog post looks" })
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Design how each blog post looks",
+    });
+    await userEvent.click(await createButton(dialog));
+    await vi.waitFor(() => expect(navigated).toHaveLength(1));
+    // The builder did not open, and the panel's read comes back with the
+    // template it made listed: the group now draws rows.
+    panel = {
+      data: {
+        items: [template("new-posts", "posts", "Blog post")],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    rerender(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Design how each blog post looks" })
+      ).getByRole("button", { name: "Open the x template" })
     ).toBeTruthy();
   });
 
@@ -413,9 +508,9 @@ describe("the Collection templates group", () => {
     choices = {
       data: {
         items: [
-          { slug: "articles", label: "Articles" },
-          { slug: "posts", label: "Blog posts" },
-          { slug: "products", label: "Products" },
+          { slug: "articles", label: "Articles", singular: "Article" },
+          { slug: "posts", label: "Blog posts", singular: "Blog post" },
+          { slug: "products", label: "Products", singular: "Product" },
         ],
         meta: {},
       },
@@ -441,10 +536,15 @@ describe("the Collection templates group", () => {
         .map(entry => entry.textContent)
     ).toEqual(["Products"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Products" }));
-    expect(actions.run).toHaveBeenCalledWith({
-      kind: "create-template",
-      collection: "products",
+    // Another collection, with no address in code: the dialog offers it for
+    // typing to someone who may manage template routing.
+    const dialog = await screen.findByRole("dialog", {
+      name: "Design how each product looks",
     });
+    expect(
+      within(dialog).getByRole("textbox", { name: "Address" })
+    ).toBeTruthy();
+    expect(actions.run).not.toHaveBeenCalled();
   });
 
   it("is hidden from an author who may not read templates", () => {
