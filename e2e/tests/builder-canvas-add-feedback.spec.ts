@@ -95,8 +95,11 @@ function railAdd(page: Page) {
     .getByRole("button", { name: "Add", exact: true });
 }
 
+// Named for what its tab adds: blocks, or saved sections.
 const search = (page: Page) =>
-  page.getByRole("combobox", { name: "Insert a block" });
+  page.getByRole("combobox", {
+    name: /^(Insert a block|Add a saved section)$/,
+  });
 
 /** Open Add from the rail and scroll its list down, or close it. */
 async function setAdd(page: Page, open: boolean): Promise<void> {

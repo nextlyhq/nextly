@@ -5,7 +5,7 @@
  * What each asserts, and the broken version it rules out:
  *
  * - A Box set to Row in Style, then given a Box through its "+" and a second
- *   one dragged in after it from the Add panel: both new Boxes share the row
+ *   one after it from the Add panel: both new Boxes share the row
  *   evenly, each wide enough to show its dashed outline and its "+", and
  *   each "+" opens the picker aimed inside it. A new Box that starts as Fit
  *   is as wide as nothing.
@@ -185,26 +185,22 @@ test.describe("empty Boxes in a Row", () => {
     await expect.poll(() => childrenOf(page, ROW)).toHaveLength(1);
     const [first] = await childrenOf(page, ROW);
 
-    // A second dragged from the Add panel onto the first one's far end,
-    // which is after it in the row.
+    // A second through the Add panel, with the first selected and the
+    // switch on "After it": after it, in the row. (The drag path starts a
+    // Box as Fill the same way: `insert-drag.test.tsx`.)
     const rail = page
       .getByRole("navigation", { name: "Editor panels" })
       .getByRole("button", { name: "Add", exact: true });
     if ((await rail.getAttribute("aria-pressed")) !== "true") {
       await rail.click();
     }
-    const from = await page
-      .getByRole("option", { name: "Box", exact: true })
-      .boundingBox();
-    if (from === null) throw new Error("[e2e] no Box tile");
-    const to = await boxOf(page, first as string);
-    const end = { x: to.x + to.width - 12, y: to.y + to.height / 2 };
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(from.x + 40, from.y + 10, { steps: 4 });
-    await page.mouse.move(end.x - 8, end.y, { steps: 12 });
-    await page.mouse.move(end.x, end.y, { steps: 4 });
-    await page.mouse.up();
+    await clickBlock(page, first as string);
+    const after = page
+      .getByRole("group", { name: "Where the next block goes" })
+      .getByRole("button", { name: "After it", exact: true });
+    await after.click();
+    await expect(after).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("option", { name: "Box", exact: true }).click();
     await expect.poll(() => childrenOf(page, ROW)).toHaveLength(2);
     const added = await childrenOf(page, ROW);
     expect(added[0]).toBe(first);
@@ -217,7 +213,10 @@ test.describe("empty Boxes in a Row", () => {
     expect(left!.x).toBeLessThan(right!.x);
     expect(Math.abs(left!.width - right!.width)).toBeLessThan(2);
     expect(left!.width).toBeGreaterThan(100);
-    await clickBlock(page, ROW);
+    // Add closed again, so each "+" is pressed with nothing over the row.
+    await rail.click();
+    await expect(rail).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Escape");
     await pressEachAdd(page, 2);
   });
 
