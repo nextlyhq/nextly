@@ -1,19 +1,25 @@
 "use client";
 
 /**
- * Whether the shell around a subtree is currently interactive.
+ * Whether the shell around a subtree is currently interactive, and whether
+ * focus is on its canvas.
  *
  * Its own module rather than a member of `builder-shell`, because the answer has
  * two kinds of consumer and they sit on opposite sides of that file. The shell
  * PROVIDES it; the notice machinery and the command palette CONSUME it. Declared
  * in the shell, a consumer that the shell also imports — `builder-notices` is
  * both — has to import back into it, which is an import cycle for a boolean.
+ * The keys that act on the page (the rail's panel letters, the block keys)
+ * ask the canvas question here for the same reason.
  *
  * @module shell-active
  */
+import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { startedOnCanvas, startedOnNothing } from "../canvas/canvas-escape";
+import { useCanvasFrame } from "../canvas/canvas-frame-context";
+import { isIFrame } from "../canvas/dom-kind";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 /**
@@ -63,6 +69,51 @@ export function focusIsOnCanvas(
   const active = doc.activeElement;
   if (active === null || startedOnNothing(active)) return true;
   if (canvasFrame !== null) return startedOnCanvas(active, canvasFrame);
+  return holdsCanvas(active);
+}
+
+/**
+ * Whether an element is the canvas, or holds it, with no frame registered:
+ * the canvas's root in the editor's document, or a frame whose page is the
+ * canvas (a frame that provides for itself, or one not registered yet).
+ */
+function holdsCanvas(element: Element): boolean {
   const root = `.${CANVAS_ROOT_CLASS}`;
-  return active.closest(root) !== null || active.querySelector(root) !== null;
+  if (element.closest(root) !== null || element.querySelector(root) !== null) {
+    return true;
+  }
+  const frames = isIFrame(element)
+    ? [element]
+    : Array.from(element.querySelectorAll("iframe"));
+  return frames.some(
+    frame => frame.contentDocument?.querySelector(root) != null
+  );
+}
+
+/**
+ * Holds the canvas's frame, or `null` while there is none.
+ *
+ * A slot rather than a context read where a key is bound: the canvas frame's
+ * context changes with every zoom and resize the canvas reports, and a binding
+ * needs only the frame, when the key lands. Filled by {@link CanvasFrameReader},
+ * so a resize re-renders that child alone.
+ */
+export type CanvasFrameSlot = React.MutableRefObject<HTMLIFrameElement | null>;
+
+/**
+ * Keeps a canvas frame slot pointing at the frame the canvas has registered,
+ * and draws nothing. Its own component so that the canvas reporting a new
+ * zoom or size re-renders this and not the bindings that read the slot.
+ */
+export function CanvasFrameReader({ into }: { into: CanvasFrameSlot }): null {
+  const frame = useCanvasFrame().frame;
+  useIsomorphicLayoutEffect(() => {
+    into.current = frame;
+    return () => {
+      // Cleared with the frame, so a slot never points at a frame that has
+      // left the page.
+      if (into.current === frame) into.current = null;
+    };
+  }, [into, frame]);
+  return null;
 }

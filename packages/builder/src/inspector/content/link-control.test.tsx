@@ -804,7 +804,21 @@ describe("typing that starts on the link before its search has focus", () => {
     // Taken here, so no shortcut on the page acts on it as well.
     expect(slash.defaultPrevented).toBe(true);
     fireEvent.keyDown(trigger(), { key: "p" });
-    expect((search() as HTMLInputElement).value).toBe("/p");
+    const field = search() as HTMLInputElement;
+    expect(field.value).toBe("/p");
+    // The search has focus with the caret after them, not the text selected
+    // for the next letter to replace.
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
+  });
+
+  it("takes a character typed with Option or AltGr, not a Cmd or Ctrl shortcut", () => {
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: "c", metaKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.keyDown(trigger(), { key: "@", ctrlKey: true, altKey: true });
+    expect((search() as HTMLInputElement).value).toBe("@");
   });
 
   it("leaves Space and a modified key to the trigger and the page", () => {

@@ -303,6 +303,39 @@ export function blockStyleTilesOf(
   return tiles.length === 0 ? undefined : { node, worn, tiles };
 }
 
+/** A run of keyboard changes to one block's style, and what it wore before. */
+interface KeyRun {
+  readonly nodeId: string;
+  readonly before: string | null;
+}
+
+/**
+ * Put back the style a block wore before a run of keyboard changes, while it
+ * still wears the one the notice named; once anything else has changed its
+ * style, that is the author's newer choice and is kept. Only the block style
+ * is swapped: its shared style and other classes stay.
+ */
+function undoStyleChange(
+  now: {
+    readonly editor: EditorState;
+    readonly library: readonly NamedClass[] | undefined;
+  },
+  run: KeyRun,
+  named: string | null
+): void {
+  const { editor, library } = now;
+  const node = findNode(editor.document.nodes, run.nodeId);
+  if (node === undefined || library === undefined) return;
+  if (wornLook(node.classes, looksOfType(library, node.type)) !== named) return;
+  const choice = lookChoice(
+    node.classes,
+    boundLooksOf(library, node.type),
+    run.before
+  );
+  if (choice.kind !== "apply") return;
+  editor.applyAll([lookOp(node.id, choice.classes)]);
+}
+
 /** How a tile was chosen: a click is deliberate, a key may not be. */
 type ChosenFrom = "pointer" | "keyboard";
 
@@ -350,6 +383,13 @@ export function LookTiles({
   // picture in each shape, a Quote's its words in each style.
   const rendered = React.useContext(RenderedSample);
   const notify = useNoticeSink();
+  // The newest editor and library, which a notice's Undo reads when it is
+  // pressed, after later renders.
+  const latest = React.useRef({ editor, library });
+  latest.current = { editor, library };
+  // The style a block wore before a run of keyboard changes to it, which
+  // Undo goes back to: holding an arrow steps through several styles.
+  const keyRun = React.useRef<KeyRun | null>(null);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -377,18 +417,25 @@ export function LookTiles({
     // A click on a tile is meant. A key may not be: Space or an arrow on a
     // tile that had focus while the author typed elsewhere changes the
     // block's style, so the change is said, with the way back.
-    if (from === "keyboard") {
-      const before = node.classes ?? [];
-      notify(styleChangedTo(tile.name), {
-        key: BLOCK_STYLE_NOTICE,
-        action: {
-          label: "Undo",
-          run: () => {
-            editor.applyAll([lookOp(node.id, before)]);
-          },
-        },
-      });
+    if (from === "pointer") {
+      keyRun.current = null;
+      return;
     }
+    const run =
+      keyRun.current?.nodeId === node.id
+        ? keyRun.current
+        : { nodeId: node.id, before: worn };
+    keyRun.current = run;
+    notify(styleChangedTo(tile.name), {
+      key: BLOCK_STYLE_NOTICE,
+      action: {
+        label: "Undo",
+        run: () => {
+          if (keyRun.current === run) keyRun.current = null;
+          undoStyleChange(latest.current, run, tile.id);
+        },
+      },
+    });
   };
   return (
     // A panel section as every other in the tab, so it folds and is

@@ -7,7 +7,6 @@
  */
 
 import type { ComponentLookup, NestingSource } from "@nextlyhq/blocks-engine";
-import * as React from "react";
 
 import type { BlockClipboardVerbs } from "../canvas/block-clipboard-verbs";
 import type { OfferSignal, SelectionOffer } from "../canvas/selection-offer";
@@ -22,7 +21,7 @@ import { rowIdOf } from "../panels/layers/layer-row-shortcuts";
 import type { SharedStyleOffer } from "../styles/shared-style-target";
 
 import type { BlockActions, ToolbarFocusSlot } from "./block-actions-context";
-import { focusIsOnCanvas } from "./shell-active";
+import { focusIsOnCanvas, type CanvasFrameSlot } from "./shell-active";
 
 /**
  * The verbs for the current selection, as a surface OUTSIDE the provider is
@@ -257,15 +256,11 @@ export interface BlockKeyboardActionsResult {
   readonly clipboard: BlockClipboardVerbs;
 }
 
-/**
- * Holds the canvas's frame, or `null` while there is none.
- *
- * A slot rather than a context read inside the hook: the canvas frame's
- * context changes with every zoom and resize the canvas reports, and the
- * Escape binding needs only the frame, when the key lands. Filled by a child
- * of its own, so a resize re-renders that child alone.
+/*
+ * The slot the canvas's frame is read into, declared beside the reader that
+ * fills it and the rail that reads one too.
  */
-export type CanvasFrameSlot = React.MutableRefObject<HTMLIFrameElement | null>;
+export type { CanvasFrameSlot } from "./shell-active";
 
 /**
  * Whether Delete and Backspace are the editor's where focus is: on the canvas,

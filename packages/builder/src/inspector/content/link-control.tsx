@@ -32,6 +32,7 @@ import {
   PopoverAnchor,
   PopoverTrigger,
   Switch,
+  useIsomorphicLayoutEffect,
 } from "@nextlyhq/ui";
 import {
   ChevronRight,
@@ -546,6 +547,24 @@ function LinkControl({
     setOpen(next);
   };
 
+  // The list, and whether a letter typed on the trigger is waiting for the
+  // list's search to take focus.
+  const content = React.useRef<HTMLDivElement | null>(null);
+  const searchWaits = React.useRef(false);
+  // Focus goes into the search with the caret after what was typed, before
+  // the popover's own focusing would select it all and let the next letter
+  // replace it.
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !searchWaits.current) return;
+    const field = content.current?.querySelector<HTMLInputElement>(
+      'input[role="combobox"]'
+    );
+    if (field === null || field === undefined) return;
+    searchWaits.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
+
   const choose = (option: LinkOption): void => {
     const pick = pickOf(option);
     if (option.kind === "target") remember(pickKey(pick), option.target);
@@ -587,6 +606,7 @@ function LinkControl({
                   const letter = event.key;
                   if (!open) openWith(true);
                   setTyped(was => (open ? was + letter : letter));
+                  searchWaits.current = true;
                 }
               }}
             >
@@ -609,6 +629,7 @@ function LinkControl({
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
       <BuilderPopoverContent
+        ref={content}
         align="end"
         sideOffset={4}
         className="nx-link-pick__popover"
@@ -627,11 +648,13 @@ function LinkControl({
 }
 
 /**
- * Whether a key types one character: no Ctrl, Cmd or Alt, and not Space,
- * which presses the trigger as it does any button.
+ * Whether a key types one character: not Space, which presses the trigger
+ * as it does any button, and not a shortcut. Alt types characters (Option
+ * on a Mac), and so do Ctrl and Alt together (AltGr on Windows, as "@" on a
+ * German keyboard); Cmd, or Ctrl alone, is a shortcut.
  */
 function typesALetter(event: React.KeyboardEvent): boolean {
-  if (event.ctrlKey || event.metaKey || event.altKey) return false;
+  if (event.metaKey || (event.ctrlKey && !event.altKey)) return false;
   return event.key.length === 1 && event.key !== " ";
 }
 

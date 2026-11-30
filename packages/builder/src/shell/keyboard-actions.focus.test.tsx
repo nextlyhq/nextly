@@ -193,6 +193,24 @@ describe("Ctrl/Cmd+A", () => {
     expect(editor.select.mock.calls).toEqual([["a"], ["c", "extend"]]);
   });
 
+  it("selects them from a canvas frame no provider has registered", () => {
+    // A frame that provides for itself: the editor's document reads focus
+    // inside it as the frame, and the page in it is the canvas.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const root = frame.contentDocument?.createElement("div");
+    if (root === undefined) throw new Error("no frame document");
+    root.className = CANVAS_ROOT_CLASS;
+    frame.contentDocument?.body.append(root);
+    const editor = editorSpy(null);
+    mount(editor);
+    act(() => frame.focus());
+
+    press("a", { ctrlKey: true });
+
+    expect(editor.select.mock.calls).toEqual([["a"], ["c", "extend"]]);
+  });
+
   it("is left to the browser from a control in the right panel", () => {
     const editor = editorSpy("a");
     mount(editor);

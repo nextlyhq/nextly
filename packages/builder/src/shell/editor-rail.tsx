@@ -26,12 +26,15 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { useCanvasFrame } from "../canvas/canvas-frame-context";
 import { ChromeTooltip } from "../chrome-tooltip";
 import { EDITOR_WORDS } from "../editor-words";
 import { LEFT_PANELS, RAIL_WIDTH, type LeftPanel } from "../shell-state";
 
-import { focusIsOnCanvas } from "./shell-active";
+import {
+  CanvasFrameReader,
+  focusIsOnCanvas,
+  type CanvasFrameSlot,
+} from "./shell-active";
 
 /**
  * Each panel's name, from the editor's words, its icon, and the single key
@@ -170,17 +173,13 @@ function usePanelKeys(
   onSelect: (panel: LeftPanel) => void,
   claims: (() => boolean) | undefined,
   layer: string,
-  rail: React.RefObject<HTMLElement | null>
+  rail: React.RefObject<HTMLElement | null>,
+  frame: CanvasFrameSlot
 ): void {
   // Read at press time through a ref: the manager asks `when` then, and a
   // predicate captured at registration would answer for an older render.
   const latest = React.useRef(claims);
   latest.current = claims;
-  // The frame the canvas is drawn in, read at press time for the same reason:
-  // it registers after the rail does.
-  const canvas = useCanvasFrame();
-  const frame = React.useRef(canvas.frame);
-  frame.current = canvas.frame;
   useShortcuts(
     shortcuts.map(({ panel, keys, description }) => ({
       keys,
@@ -197,7 +196,7 @@ function usePanelKeys(
 /** Whether focus is where a panel key is the editor's: the canvas, the rail or nothing. */
 function focusTakesPanelKeys(
   rail: React.RefObject<HTMLElement | null>,
-  frame: React.RefObject<HTMLIFrameElement | null>
+  frame: CanvasFrameSlot
 ): boolean {
   const element = rail.current;
   const doc = element?.ownerDocument ?? document;
@@ -261,12 +260,17 @@ export function EditorRail({
     },
     [railRef]
   );
+  // The frame the canvas is drawn in, read when a key lands: it registers
+  // after the rail does, and is read into this slot by a child of its own so
+  // the canvas's every zoom and resize does not draw the rail again.
+  const frame: CanvasFrameSlot = React.useRef<HTMLIFrameElement | null>(null);
   usePanelKeys(
     keysOn ? panelKeyShortcuts(isAvailable, keysLayer) : [],
     onSelect,
     claimsKeys,
     keysLayer,
-    rail
+    rail,
+    frame
   );
   const item = (panel: LeftPanel) => {
     const { label, Icon } = PANEL_CHROME[panel];
@@ -296,6 +300,7 @@ export function EditorRail({
     >
       {/* One provider for the rail's tooltips, so moving from item to item
           shows the next name at once. */}
+      <CanvasFrameReader into={frame} />
       <TooltipProvider delayDuration={300}>
         <ul className="flex flex-col gap-1">
           {LEFT_PANELS.filter(isAvailable).map(item)}

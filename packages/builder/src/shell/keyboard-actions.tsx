@@ -46,7 +46,6 @@ import {
   pressOrigin,
   returnFocusToCanvas,
 } from "../canvas/canvas-escape";
-import { useCanvasFrame } from "../canvas/canvas-frame-context";
 import {
   keyboardMovePosition,
   type MoveDirection,
@@ -110,6 +109,7 @@ import {
   MOVE_KEYS,
   UNDO_KEYS_SPOKEN,
 } from "./keyboard-announcements";
+import { CanvasFrameReader } from "./shell-active";
 
 // The keys and what is announced, the contexts the toolbar and menus read,
 // and what the hook takes and returns live in modules of their own beside
@@ -1094,24 +1094,6 @@ export function useBlockKeyboardActions({
     canvasFrame: latestFrame,
     clipboard,
   };
-}
-
-/**
- * Keeps an editor's canvas frame slot pointing at the frame the canvas has
- * registered, and draws nothing. Its own component so that the canvas
- * reporting a new zoom or size re-renders this and not the editor's bindings.
- */
-function CanvasFrameReader({ into }: { into: CanvasFrameSlot }): null {
-  const frame = useCanvasFrame().frame;
-  useIsomorphicLayoutEffect(() => {
-    into.current = frame;
-    return () => {
-      // Cleared with the frame, so a slot never points at a frame that has
-      // left the page.
-      if (into.current === frame) into.current = null;
-    };
-  }, [into, frame]);
-  return null;
 }
 
 /**

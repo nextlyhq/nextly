@@ -598,13 +598,41 @@ describe("the Style tab's words", () => {
 });
 
 describe("a block style changed from the keyboard", () => {
-  /** The Style tab and the shell's notices, as the editor draws them. */
+  type Op = {
+    readonly id: string;
+    readonly patch: { readonly classes?: string[] };
+    readonly unset?: readonly string[];
+  };
+
+  /**
+   * The Style tab and the shell's notices, as the editor draws them, over a
+   * page that takes each write, so Undo reads the block as it is now.
+   */
   function StyleWithNotices({
-    editor,
+    node,
+    onApply,
   }: {
-    readonly editor: EditorState;
+    readonly node: BlockNode;
+    readonly onApply: (ops: readonly Op[]) => void;
   }): React.JSX.Element {
     const notices = useNoticeQueue();
+    const [held, setHeld] = React.useState(node);
+    const base = editorFor(held);
+    const editor = {
+      ...base,
+      applyAll: (ops: readonly Op[]) => {
+        onApply(ops);
+        setHeld(current => {
+          const op = ops[0];
+          if (op === undefined) return current;
+          const { classes: _gone, ...rest } = current;
+          return op.unset?.includes("classes") === true
+            ? (rest as BlockNode)
+            : ({ ...rest, classes: op.patch.classes } as BlockNode);
+        });
+        return base.document;
+      },
+    } as unknown as EditorState;
     return (
       <NoticeSinkProvider raise={notices.raise}>
         <InspectorPanel editor={editor} classLibrary={LIBRARY} />
@@ -616,27 +644,30 @@ describe("a block style changed from the keyboard", () => {
     );
   }
 
-  function mountWithNotices(node: BlockNode): EditorState {
-    const editor = editorFor(node);
-    render(<StyleWithNotices editor={editor} />);
+  function mountWithNotices(node: BlockNode): ReturnType<typeof vi.fn> {
+    const onApply = vi.fn();
+    render(<StyleWithNotices node={node} onApply={onApply} />);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
-    return editor;
+    return onApply;
   }
 
-  const hero = () => within(tiles()).getByRole("radio", { name: /Hero/ });
+  const tile = (name: string) =>
+    within(tiles()).getByRole("radio", { name: new RegExp(name) });
   // The shell's notices, apart from the panel's own spoken status line.
   const notice = (): HTMLElement => {
     const region = document.querySelector<HTMLElement>(".nx-notices");
     if (region === null) throw new Error("no notice region");
     return region;
   };
+  const undo = () =>
+    fireEvent.click(within(notice()).getByRole("button", { name: "Undo" }));
 
   it("says so with Space on a focused tile, and Undo puts the old style back", () => {
-    const editor = mountWithNotices(nodeOf("core/section"));
+    const onApply = mountWithNotices(nodeOf("core/section"));
     // Space on a focused button clicks it with no pointer press behind it,
     // which the click's count of 0 says.
-    fireEvent.click(hero(), { detail: 0 });
-    expect(editor.applyAll).toHaveBeenLastCalledWith([
+    fireEvent.click(tile("Hero"), { detail: 0 });
+    expect(onApply).toHaveBeenLastCalledWith([
       {
         kind: "update",
         id: "a",
@@ -645,25 +676,63 @@ describe("a block style changed from the keyboard", () => {
     ]);
     expect(notice().textContent).toContain("Style changed to Hero ·");
 
-    fireEvent.click(within(notice()).getByRole("button", { name: "Undo" }));
+    undo();
 
     // The Section wore no style, so its own comes back.
-    expect(editor.applyAll).toHaveBeenLastCalledWith([
+    expect(onApply).toHaveBeenLastCalledWith([
       { kind: "update", id: "a", patch: {}, unset: ["classes"] },
     ]);
+    expect(tile("Plain").getAttribute("aria-checked")).toBe("true");
     expect(notice().textContent).toBe("");
   });
 
-  it("says so with an arrow key on the tiles", () => {
-    mountWithNotices(nodeOf("core/section"));
+  it("says so with an arrow key, and Undo goes back past every step held", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
     fireEvent.keyDown(tiles(), { key: "ArrowRight" });
-    expect(notice().textContent).toContain("Style changed to Hero ·");
+    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      { kind: "update", id: "a", patch: {}, unset: ["classes"] },
+    ]);
+    expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a style chosen after it, and the block's other classes", () => {
+    const onApply = mountWithNotices(
+      nodeOf("core/button", ["shared-brand"])
+    );
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    // Then a deliberate click on another style.
+    fireEvent.click(tile("Outline"), { detail: 1 });
+    const writes = onApply.mock.calls.length;
+
+    undo();
+
+    // The notice's change is no longer what the block wears.
+    expect(onApply.mock.calls.length).toBe(writes);
+    expect(tile("Outline").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("swaps only the block style back, keeping the block's other classes", () => {
+    const onApply = mountWithNotices(
+      nodeOf("core/button", ["shared-brand"])
+    );
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      { kind: "update", id: "a", patch: { classes: ["shared-brand"] } },
+    ]);
   });
 
   it("says nothing for a click, which is meant", () => {
-    const editor = mountWithNotices(nodeOf("core/section"));
-    fireEvent.click(hero(), { detail: 1 });
-    expect(editor.applyAll).toHaveBeenCalledTimes(1);
+    const onApply = mountWithNotices(nodeOf("core/section"));
+    fireEvent.click(tile("Hero"), { detail: 1 });
+    expect(onApply).toHaveBeenCalledTimes(1);
     expect(notice().textContent).toBe("");
   });
 });

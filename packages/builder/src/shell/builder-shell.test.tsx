@@ -377,15 +377,18 @@ describe("the rail's panel keys", () => {
         </BuilderShell>
       </CanvasFrameProvider>
     );
-    const region = screen.getByRole("region", { name: "Canvas" });
-    region.append(frame);
-    act(() => region.focus());
-    expect(document.activeElement).toBe(region);
+    try {
+      const region = screen.getByRole("region", { name: "Canvas" });
+      region.append(frame);
+      act(() => region.focus());
+      expect(document.activeElement).toBe(region);
 
-    fireEvent.keyDown(region, { key: "p" });
+      fireEvent.keyDown(region, { key: "p" });
 
-    expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
-    vi.restoreAllMocks();
+      expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("can be turned off in Help, and then none answers or is offered", async () => {
