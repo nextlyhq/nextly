@@ -1,6 +1,7 @@
 /**
- * A block made Absolute is placed against the nearest positioned box above
- * it, which on most pages is the page itself: a badge meant for a card's
+ * A block made Absolute is placed against the nearest box above it that
+ * frames it (a positioned one, or one with a transform, a filter or a size
+ * container), which on most pages is the page itself: a badge meant for a card's
  * corner lands in the page's. So choosing Absolute for a block whose parent
  * is not positioned also makes the parent Relative, its frame, in the same
  * edit, so one Undo takes both back.
@@ -48,10 +49,17 @@ function isScheme(address: StyleAddress): boolean {
   );
 }
 
-/** What a frame is decided from: a box's scheme and whether it draws a box. */
+/**
+ * What a frame is decided from, by CSS name: a box's scheme, whether it
+ * draws a box, and the other values that make it the frame of its absolutely
+ * placed children while it stays unpositioned.
+ */
 const READ = {
   position: { property: "position", path: ["type"] },
   display: { property: "display", path: [] },
+  transform: { property: "transform", path: [] },
+  filter: { property: "filter", path: [] },
+  "container-type": { property: "containerType", path: [] },
 } as const;
 
 type FrameProperty = keyof typeof READ;
@@ -130,29 +138,64 @@ function frameCandidate(
   return parent;
 }
 
-/** The parent an edit makes a block's frame, and the write that does it. */
-export interface FrameWrite {
-  readonly parent: BlockNode;
-  readonly op: BuilderOp;
+/**
+ * What an edit making a block Absolute does to its parent: makes it the
+ * frame (`framed`, with the write), or would, but the author may not change
+ * it (`locked`), so the block is placed against a box further up.
+ */
+export type FrameWrite =
+  | {
+      readonly kind: "framed";
+      readonly parent: BlockNode;
+      readonly op: BuilderOp;
+    }
+  | { readonly kind: "locked"; readonly parent: BlockNode };
+
+/** A value as CSS reads a keyword, whatever its case or space. */
+function keywordOf(value: unknown): unknown {
+  return typeof value === "string" ? value.trim().toLowerCase() : value;
 }
 
-/**
- * Whether a box is positioned on any device, by anything that styles it: a
- * scheme from a shared style or set for one device is the author's own
- * frame, which a `relative` written over it would replace.
- */
-function positionedAnywhere(parent: BlockNode, reading: FrameReading): boolean {
-  return onDevices(parent, "position", reading).some(scheme =>
-    POSITIONED.has(scheme)
+/** Whether a `transform` or `filter` draws one: anything but `none`. */
+function isEffect(value: unknown): boolean {
+  const read = keywordOf(value);
+  return read !== undefined && read !== "none";
+}
+
+/** Whether a container type is a size container, which contains its layout. */
+function isSizeContainer(value: unknown): boolean {
+  const read = keywordOf(value);
+  return (
+    typeof read === "string" &&
+    read.split(/\s+/).some(part => part === "size" || part === "inline-size")
   );
 }
 
 /**
- * The write that makes a block's parent its frame, when an edit sets the
- * block's scheme to Absolute and the parent is positioned on no device:
- * `relative` on the parent, on every device. `undefined` for any other edit,
- * a block at the top of the page, a parent positioned anywhere already, or
- * one the author may not change, whose design is left as it is.
+ * Whether a box is its absolutely placed children's frame already, on any
+ * device, by anything that styles it: positioned, or with a transform, a
+ * filter or a size container, each of which frames them while the box stays
+ * unpositioned. A value from a shared style or set for one device counts as
+ * surely as its own, and a `relative` written over it would replace it or,
+ * with offsets of its own, move the box.
+ */
+function framesAlready(parent: BlockNode, reading: FrameReading): boolean {
+  const any = (read: FrameProperty, test: (value: unknown) => boolean) =>
+    onDevices(parent, read, reading).some(test);
+  return (
+    any("position", scheme => POSITIONED.has(keywordOf(scheme))) ||
+    any("transform", isEffect) ||
+    any("filter", isEffect) ||
+    any("container-type", isSizeContainer)
+  );
+}
+
+/**
+ * What an edit that sets a block's scheme to Absolute does to its parent:
+ * makes it Relative on every device, its frame, where it frames nothing on
+ * any device yet; or `locked` where the author may not change it.
+ * `undefined` for any other edit, a block at the top of the page, or a
+ * parent that is its frame already.
  */
 export function frameWriteFor(
   document: BlockDocument,
@@ -163,15 +206,17 @@ export function frameWriteFor(
 ): FrameWrite | undefined {
   if (value !== "absolute" || !isScheme(address)) return undefined;
   const parent = frameCandidate(document, nodeId, reading);
-  if (parent === undefined) return undefined;
-  if (positionedAnywhere(parent, reading) || !reading.writable(parent.id)) {
-    return undefined;
-  }
+  if (parent === undefined || framesAlready(parent, reading)) return undefined;
+  // Its design is left as it is, and the panel says the block is not framed
+  // by it.
+  if (!reading.writable(parent.id)) return { kind: "locked", parent };
   const write = styleWriteOp(
     parent.id,
     parent.styles,
     { ...schemeAt(), property: "position", path: ["type"] },
     "relative"
   );
-  return write.ok && write.op !== null ? { parent, op: write.op } : undefined;
+  return write.ok && write.op !== null
+    ? { kind: "framed", parent, op: write.op }
+    : undefined;
 }

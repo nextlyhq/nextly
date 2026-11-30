@@ -47,8 +47,8 @@ const anyone = { writable: (): boolean => true };
 /** The Section's scheme after the write is applied. */
 function frameAfter(document: BlockDocument): unknown {
   const write = frameWriteFor(document, "badge", SCHEME, "absolute", anyone);
-  expect(write).toBeDefined();
-  const after = applyOp(document, write!.op).document;
+  if (write?.kind !== "framed") throw new Error("no frame written");
+  const after = applyOp(document, write.op).document;
   const section = findNode(after.nodes, "section");
   const styles = section?.styles as
     | { base?: { base?: { position?: { type?: unknown } } } }
@@ -175,12 +175,66 @@ describe("making a block Absolute", () => {
     expect(frameAfter(document)).toBe("relative");
   });
 
-  it("leaves a parent the author may not change as it is", () => {
+  it("leaves a parent the author may not change as it is, and says so", () => {
+    const write = frameWriteFor(page(), "badge", SCHEME, "absolute", {
+      writable: id => id !== "section",
+    });
+    // Nothing written to it, and the panel is told why the block is not
+    // framed by it.
+    expect(write?.kind).toBe("locked");
+    expect(write?.parent.id).toBe("section");
+    expect(write).not.toHaveProperty("op");
+  });
+
+  it("leaves a parent that frames it already without being positioned", () => {
+    // A transform, a filter or a size container makes a box the frame of its
+    // absolutely placed children; a `relative` over it would only replace or
+    // move it.
+    const framing: readonly Record<string, string>[] = [
+      { transform: "rotate(2deg)" },
+      { filter: "blur(2px)" },
+      { containerType: "inline-size" },
+      { containerType: "size scroll-state" },
+    ];
+    for (const styles of framing) {
+      expect(
+        frameWriteFor(
+          page({ base: { base: styles } }),
+          "badge",
+          SCHEME,
+          "absolute",
+          anyone
+        )
+      ).toBeUndefined();
+    }
+    // Through the cascade too, on any device.
     expect(
       frameWriteFor(page(), "badge", SCHEME, "absolute", {
-        writable: id => id !== "section",
+        writable: () => true,
+        applied: (id: string, css: string) =>
+          id === "section" && css === "filter"
+            ? [undefined, "grayscale(1)"]
+            : [],
       })
     ).toBeUndefined();
+    // `none` and a scroll-state container frame nothing.
+    const plain: readonly Record<string, string>[] = [
+      { transform: "none" },
+      { filter: " NONE " },
+      { containerType: "scroll-state" },
+      { containerType: "normal" },
+    ];
+    for (const styles of plain) {
+      expect(
+        frameWriteFor(
+          page({ base: { base: styles } }),
+          "badge",
+          SCHEME,
+          "absolute",
+          anyone
+        )?.kind
+      ).toBe("framed");
+    }
   });
 
   it("writes nothing for a block at the top of the page, framed by the page", () => {

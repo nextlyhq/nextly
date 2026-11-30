@@ -22,13 +22,18 @@ import {
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
-import { parentIsNowItsFrame, POSITION_WORDS } from "../../glossary/words";
+import {
+  parentIsNowItsFrame,
+  parentLockedNotFrame,
+  POSITION_WORDS,
+} from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
 import { radioGroupStep } from "../../roving-radios";
 import { compiledViewportOrder } from "../../styles/breakpoints";
 import { ownCascade } from "../../styles/plain-layout";
 import { frameWriteFor } from "../../styles/position-frame";
 import {
+  LEFT_TO_RIGHT,
   PIN_POINTS,
   pinPointOf,
   pinSizesOf,
@@ -78,12 +83,19 @@ const SCHEME_HINTS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Tells the Position group which parent an edit just made a block's frame,
- * by name, so it can say so. `null` where no Position group is drawn.
+ * What an Absolute edit did to the block's parent, for the Position group to
+ * say: made it the frame, or found it locked and left it, by its name.
  */
-const FramedBy = React.createContext<((parentName: string) => void) | null>(
-  null
-);
+export interface FrameNote {
+  readonly name: string;
+  readonly locked: boolean;
+}
+
+/**
+ * Tells the Position group what an edit just did to a block's parent, so it
+ * can say so. `null` where no Position group is drawn.
+ */
+const FramedBy = React.createContext<((note: FrameNote) => void) | null>(null);
 
 /**
  * The frame a write of this field brings with it: where the field is the
@@ -108,9 +120,15 @@ export function useFrameFor(
       ...(appliedTo === undefined ? {} : { applied: appliedTo }),
     });
     if (framed === undefined) return undefined;
+    // A locked parent brings no write, and the group says why the block is
+    // not framed by it.
     return {
-      op: framed.op,
-      applied: () => framedBy(layerLabel(framed.parent)),
+      op: framed.kind === "framed" ? framed.op : undefined,
+      applied: () =>
+        framedBy({
+          name: layerLabel(framed.parent),
+          locked: framed.kind === "locked",
+        }),
     };
   };
 }
@@ -118,7 +136,7 @@ export function useFrameFor(
 /** The parent an edit made a block's frame, and the document it made. */
 interface Framed {
   readonly nodeId: string;
-  readonly parentName: string;
+  readonly note: FrameNote;
   /**
    * The document the edit left, once drawn: the note holds only while it is
    * the one on screen, since after any other edit one Undo no longer takes
@@ -141,11 +159,11 @@ export function PositionFrame({
   nodeId: string;
   /** The document now: a change to it ends the note. */
   document: BlockDocument;
-  children: (framed: string | undefined) => React.ReactNode;
+  children: (framed: FrameNote | undefined) => React.ReactNode;
 }): React.JSX.Element {
   const [framed, setFramed] = React.useState<Framed | undefined>(undefined);
   const framedBy = React.useCallback(
-    (parentName: string) => setFramed({ nodeId, parentName }),
+    (note: FrameNote) => setFramed({ nodeId, note }),
     [nodeId]
   );
   // The first document drawn after the edit is the one it made; any later
@@ -163,7 +181,7 @@ export function PositionFrame({
     framed.document === document;
   return (
     <FramedBy.Provider value={framedBy}>
-      {children(holds ? framed.parentName : undefined)}
+      {children(holds ? framed.note : undefined)}
     </FramedBy.Provider>
   );
 }
@@ -319,8 +337,8 @@ export function PositionExtras({
    * stored value only to clear, so Pin to, which would author more, is off.
    */
   offered: boolean;
-  /** The parent an edit just made this block's frame, by name. */
-  framed: string | undefined;
+  /** What an edit just did to this block's parent, while it still holds. */
+  framed: FrameNote | undefined;
 }): React.JSX.Element {
   const applied = React.useContext(AppliedAtTier);
   const field = useFieldTarget({
@@ -344,12 +362,13 @@ export function PositionExtras({
   const stillThere = findNode(editor.document.nodes, nodeId) !== undefined;
   const readOnly = targetReadOnly(field.target, editor, nodeId);
   /*
-   * The axes a point is said in. A block's own, as the canvas measured them.
-   * A shared style is worn by blocks of either direction, so it has no one
-   * element's axes: its points are read left to right, which the inline
-   * sides follow, and the panel says so.
+   * The axes a point is said in. A block's own, as the canvas measured them,
+   * and none until it has. A shared style is worn by blocks of either
+   * direction, so it has no one element's axes: its points are read left to
+   * right, which the inline sides follow, and the panel says so.
    */
-  const axes = shared ? undefined : orientation;
+  const axes = shared ? LEFT_TO_RIGHT : orientation;
+  const unmeasured = axes === undefined;
   /*
    * The sizes the block has of its own, by anything but `auto`: a centered
    * axis without one is given Fit, and one the author set is kept.
@@ -368,8 +387,14 @@ export function PositionExtras({
         </p>
       ) : null}
       {absolute && !shared && framed !== undefined ? (
-        <p className="nx-inspector__note" role="status" data-position-frame="">
-          {parentIsNowItsFrame(framed)}
+        <p
+          className="nx-inspector__note"
+          role="status"
+          data-position-frame={framed.locked ? "locked" : ""}
+        >
+          {framed.locked
+            ? parentLockedNotFrame(framed.name)
+            : parentIsNowItsFrame(framed.name)}
         </p>
       ) : null}
       {absolute && stillThere ? (
@@ -393,11 +418,13 @@ export function PositionExtras({
           orientation={axes}
           unavailable={readOnly !== undefined || !pinnable || !offered}
           note={
-            !pinnable
-              ? POSITION_WORDS.pinUnavailable
-              : shared
-                ? POSITION_WORDS.sharedPinFollowsText
-                : undefined
+            unmeasured
+              ? POSITION_WORDS.pinWaitsForCanvas
+              : !pinnable
+                ? POSITION_WORDS.pinUnavailable
+                : shared
+                  ? POSITION_WORDS.sharedPinFollowsText
+                  : undefined
           }
           issue={field.issue}
           onPin={point => {

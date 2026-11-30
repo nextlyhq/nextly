@@ -135,7 +135,7 @@ function writeStyleValue({
   // A block made Absolute takes its parent as its frame in the same step, so
   // one Undo takes both back. Asked of the live document, as the write is.
   const framed = frameFor?.(value);
-  const ops = framed === undefined ? write.ops : [...write.ops, framed.op];
+  const ops = framed?.op === undefined ? write.ops : [...write.ops, framed.op];
   // The store's own refusal, which the validator cannot anticipate: it judges
   // the edited leaf, while `applyOp` judges the whole document — a page at its
   // byte limit rejects an edit whose value is perfectly valid. Unreported, the
@@ -152,11 +152,13 @@ function writeStyleValue({
 /**
  * A write to another block that an edit makes with its own, given the value
  * being written, or `undefined` for none: the parent a block made Absolute
- * takes as its frame. `applied` is called once both are in the document.
+ * takes as its frame. `op` is absent where that block may not be changed and
+ * the edit goes ahead alone. `applied` is called once the edit is in the
+ * document, so the panel can say what happened to the other block.
  */
 export type FrameFor = (
   value: StyleValue | null
-) => { op: BuilderOp; applied: () => void } | undefined;
+) => { op: BuilderOp | undefined; applied: () => void } | undefined;
 
 /**
  * A second value an edit writes with its own, given the value and the

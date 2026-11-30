@@ -41,7 +41,11 @@ import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
 import { propertyWordsFor, wordedProperty } from "./block-style-words";
-import { PositionExtras, PositionFrame } from "./position-controls";
+import {
+  PositionExtras,
+  PositionFrame,
+  type FrameNote,
+} from "./position-controls";
 import { SideBoxFrame } from "./spacing-box-fields";
 import { flowOf } from "./style-alignment-icons";
 import { StyleControlField } from "./style-field-shell";
@@ -131,7 +135,7 @@ export function StylePropertyFields({
   // Position draws, under its scheme, what the scheme does and "Pin to",
   // and its scheme field says which parent an edit made the block's frame.
   const position = property.property === "position";
-  const drawn = (framed: string | undefined): React.JSX.Element => (
+  const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
       data-property={property.property}

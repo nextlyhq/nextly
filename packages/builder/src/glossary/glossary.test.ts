@@ -42,7 +42,7 @@ import {
   savedACopy,
   turnedIntoComponent,
 } from "./index";
-import { parentIsNowItsFrame } from "./words";
+import { parentIsNowItsFrame, parentLockedNotFrame } from "./words";
 
 /** The groups of words the glossary sets, by name. */
 const GROUPS = {
@@ -81,6 +81,7 @@ function glossaryTexts(): string[] {
     savedACopy("Pricing cards"),
     turnedIntoComponent("Pricing table"),
     parentIsNowItsFrame("Section"),
+    parentLockedNotFrame("Section"),
   ];
 }
 
@@ -139,6 +140,7 @@ describe("the glossary", () => {
       custom: "Custom",
       pinUnavailable:
         "Pin to works where lines run across the block. Set the offsets below instead.",
+      pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
       sharedPinFollowsText:
         "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
       framedOnlyIfPositioned:
@@ -146,6 +148,9 @@ describe("the glossary", () => {
     });
     expect(parentIsNowItsFrame("Section")).toBe(
       "Its parent Section is now its frame. Undo puts it back."
+    );
+    expect(parentLockedNotFrame("Section")).toBe(
+      "Its parent Section is locked, so it can't be its frame: the block is placed against a box further up."
     );
   });
 

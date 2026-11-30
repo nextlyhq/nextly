@@ -146,6 +146,8 @@ export const POSITION_WORDS = {
   // left to pin to.
   pinUnavailable:
     "Pin to works where lines run across the block. Set the offsets below instead.",
+  // Before the canvas has measured the block, which way its lines run.
+  pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
   // A shared style is worn by blocks of either text direction.
   sharedPinFollowsText:
     "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
@@ -157,6 +159,11 @@ export const POSITION_WORDS = {
 /** What the panel says when choosing Absolute made a block's parent its frame. */
 export function parentIsNowItsFrame(name: string): string {
   return `Its parent ${name} is now its frame. Undo puts it back.`;
+}
+
+/** What the panel says when a locked parent could not be made the frame. */
+export function parentLockedNotFrame(name: string): string {
+  return `Its parent ${name} is locked, so it can't be its frame: the block is placed against a box further up.`;
 }
 
 /** How a picture fills its box. */

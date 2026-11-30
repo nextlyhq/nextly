@@ -181,10 +181,13 @@ describe("what a point writes, left to right, for a block with no size", () => {
     });
   });
 
-  it("reads left to right until the canvas has measured the block", () => {
-    expect(pinWrites("top-left", undefined, UNSIZED)).toEqual(
-      pinWrites("top-left", LTR, UNSIZED)
-    );
+  it("writes nothing until the canvas has measured the block's axes", () => {
+    // Not known is not left to right: a right-to-left block's top left is
+    // its inline end.
+    expect(pinWrites("top-left", undefined, UNSIZED)).toBeUndefined();
+    expect(
+      pinPointOf(heldAfter(pinWrites("top-left", LTR, UNSIZED)), undefined)
+    ).toBeUndefined();
   });
 
   it("writes nothing in a vertical writing mode, which has no plain top and left", () => {

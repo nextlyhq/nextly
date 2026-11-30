@@ -113,6 +113,8 @@ test("a badge is pinned to a Section's bottom right in two clicks", async ({
 
   // Two clicks: Absolute, then Bottom right.
   const pin = group.getByRole("radiogroup", { name: "Pin to" });
+  // Ready once the canvas has measured which way the badge runs.
+  await expect(pin).not.toHaveAttribute("aria-disabled", "true");
   await pin.getByRole("radio", { name: "Bottom right" }).click();
   await expect(
     pin.getByRole("radio", { name: "Bottom right" })
@@ -209,6 +211,8 @@ test("Center and Top center place a badge with no width of its own truly centere
   const pin = page
     .locator('[data-property="position"]')
     .getByRole("radiogroup", { name: "Pin to" });
+  // Ready once the canvas has measured which way the badge runs.
+  await expect(pin).not.toHaveAttribute("aria-disabled", "true");
 
   /** Where the badge sits in the Section: its size, and its offsets from the middle. */
   async function placed(): Promise<{
@@ -334,6 +338,8 @@ test("an edge pinned on a narrower device lands on the edge over Center set for 
   const pin = page
     .locator('[data-property="position"]')
     .getByRole("radiogroup", { name: "Pin to" });
+  // Ready once the canvas has measured which way the badge runs.
+  await expect(pin).not.toHaveAttribute("aria-disabled", "true");
   await expect(
     pin.getByRole("radio", { name: "Center", exact: true })
   ).toHaveAttribute("aria-checked", "true");

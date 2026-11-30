@@ -44,6 +44,20 @@ import { InspectorPanel } from "../inspector-panel";
 
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
+/** Whether the Section's design is locked while the Text's is not. */
+const locks = vi.hoisted(() => ({ section: false }));
+
+vi.mock("../inspector", async importOriginal => {
+  const real = await importOriginal<typeof import("../inspector")>();
+  return {
+    ...real,
+    designIsWritable: (...args: Parameters<typeof real.designIsWritable>) =>
+      locks.section && args[1] === "section"
+        ? false
+        : real.designIsWritable(...args),
+  };
+});
+
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
     string,
@@ -65,6 +79,7 @@ beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => {
   cleanup();
   clearBlocks();
+  locks.section = false;
 });
 
 const BREAKPOINTS: BreakpointSet = {
@@ -112,18 +127,36 @@ function pageOf(
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
+/**
+ * A real editor and its Style tab, at a device. With the block's axes, as the
+ * canvas measures them, the Style tab alone; with none (`null`), the whole
+ * inspector with no canvas, which cannot say which way the block runs.
+ */
 function Host({
   page,
   device,
+  orientation,
 }: {
   page: BlockDocument;
   device: string;
+  orientation: SideOrientation | null;
 }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
+  if (orientation === null) {
+    return (
+      <InspectorPanel
+        editor={state}
+        breakpoints={BREAKPOINTS}
+        breakpoint={device}
+      />
+    );
+  }
   return (
-    <InspectorPanel
+    <StyleInspectorPanel
       editor={state}
+      tokens={{ tokens: defaultSiteTokens() }}
+      sideOrientation={orientation}
       breakpoints={BREAKPOINTS}
       breakpoint={device}
     />
@@ -198,13 +231,23 @@ function mountWithCascade(
 }
 
 /** The Text selected, its Style tab open on Position, at a device. */
-function mount(page: BlockDocument, device: string = BASE_BREAKPOINT): void {
-  render(<Host page={page} device={device} />);
+function mount(
+  page: BlockDocument,
+  device: string = BASE_BREAKPOINT,
+  orientation: SideOrientation | null = ACROSS
+): void {
+  render(<Host page={page} device={device} orientation={orientation} />);
   act(() => editor().select("badge"));
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
-  const header = document.querySelector<HTMLElement>(
-    '[role="tabpanel"]:not([hidden]) [data-section="position"] [data-slot="accordion-trigger"]'
-  );
+  // The whole inspector opens on Content; the Style tab alone has no tabs.
+  const tab = screen.queryByRole("tab", { name: "Style" });
+  if (tab !== null) fireEvent.mouseDown(tab);
+  const header =
+    document.querySelector<HTMLElement>(
+      '[role="tabpanel"]:not([hidden]) [data-section="position"] [data-slot="accordion-trigger"]'
+    ) ??
+    document.querySelector<HTMLElement>(
+      '[data-section="position"] [data-slot="accordion-trigger"]'
+    );
   if (header !== null && header.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(header);
   }
@@ -364,6 +407,32 @@ describe("choosing Absolute", () => {
     const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
     fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
     expect(group().querySelector("[data-position-frame]")).toBeNull();
+  });
+
+  it("leaves a parent that frames it by a transform, and says nothing", () => {
+    mount(
+      pageOf(undefined, {
+        base: { [BASE_BREAKPOINT]: { transform: "rotate(2deg)" } },
+      })
+    );
+    chooseScheme("Absolute");
+    expect(schemeOf("badge")).toBe("absolute");
+    expect(schemeOf("section")).toBeUndefined();
+    expect(group().querySelector("[data-position-frame]")).toBeNull();
+  });
+
+  it("says when a locked parent can't become the frame", () => {
+    locks.section = true;
+    mount(pageOf());
+    chooseScheme("Absolute");
+    // The block's own edit goes ahead; the parent is left as it is.
+    expect(schemeOf("badge")).toBe("absolute");
+    expect(schemeOf("section")).toBeUndefined();
+    expect(
+      group().querySelector('[data-position-frame="locked"]')?.textContent
+    ).toBe(
+      "Its parent Section is locked, so it can't be its frame: the block is placed against a box further up."
+    );
   });
 
   it("leaves a parent that is positioned already, and says nothing", () => {
@@ -584,6 +653,19 @@ describe("Pin to", () => {
     }
     expect(group().querySelector("[data-pin-note]")?.textContent).toBe(
       POSITION_WORDS.pinUnavailable
+    );
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    expect(insetOf()).toBeUndefined();
+  });
+
+  it("waits for the canvas to say which way the block runs", () => {
+    // No canvas, so no measured axes: a right-to-left block's top left is its
+    // inline end, so nothing is pinned on a guess.
+    mount(pageOf(absolute), BASE_BREAKPOINT, null);
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    expect(pin.getAttribute("aria-disabled")).toBe("true");
+    expect(group().querySelector("[data-pin-note]")?.textContent).toBe(
+      POSITION_WORDS.pinWaitsForCanvas
     );
     fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
     expect(insetOf()).toBeUndefined();

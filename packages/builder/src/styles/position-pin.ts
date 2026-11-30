@@ -91,8 +91,12 @@ export interface PinWrite {
   readonly value: StyleValue;
 }
 
-/** The axes a block is read in until the canvas has measured it. */
-const UNMEASURED: SideOrientation = {
+/**
+ * Left to right, lines across: the axes a shared style's points are read in.
+ * A style is worn by blocks of either direction, so it has no element's own;
+ * its points are stored on the logical sides, which follow each wearer's.
+ */
+export const LEFT_TO_RIGHT: SideOrientation = {
   writingMode: "horizontal-tb",
   direction: "ltr",
 };
@@ -113,15 +117,19 @@ function logicalSideOn(
 /**
  * What pinning to a point writes: the four offsets (each `0` or `auto`), and
  * on a centered axis its two margins `auto` and, where the block has no size
- * of its own there (`sized`), Fit. `undefined` where the element's axes have
- * no plain top and left (a vertical writing mode).
+ * of its own there (`sized`), Fit. `undefined` while the element's axes are
+ * unknown, or where they have no plain top and left (a vertical writing
+ * mode).
  */
 export function pinWrites(
   point: PinPoint,
   orientation: SideOrientation | undefined,
   sized: PinSizes
 ): readonly PinWrite[] | undefined {
-  const axes = orientation ?? UNMEASURED;
+  // Not yet measured is not left to right: a right-to-left block's "Top
+  // left" is its inline end, so nothing is written until the axes are known.
+  if (orientation === undefined) return undefined;
+  const axes = orientation;
   const pins = axisPins(point);
   const writes: PinWrite[] = [];
   for (const axis of ["block", "inline"] as const) {
@@ -194,7 +202,7 @@ export function pinSizesOf(
 /**
  * The point a block's values read back as: the point whose writes they are
  * exactly, `"custom"` for any other values, or `undefined` while no offset is
- * set at all.
+ * set at all or the element's axes are unknown.
  *
  * Exactly: an offset with nothing set counts as `auto`, which is what it
  * draws as; a centered axis needs both its margins `auto` and a size in
@@ -206,7 +214,11 @@ export function pinPointOf(
   orientation: SideOrientation | undefined
 ): PinPoint | "custom" | undefined {
   const { inset, margin } = values;
-  if (LOGICAL_SIDES.every(side => inset?.[side] === undefined)) {
+  // Unknown axes say nothing about which physical point the sides make.
+  if (
+    orientation === undefined ||
+    LOGICAL_SIDES.every(side => inset?.[side] === undefined)
+  ) {
     return undefined;
   }
   const sized = pinSizesOf(values);
