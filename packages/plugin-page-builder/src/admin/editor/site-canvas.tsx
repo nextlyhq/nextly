@@ -2,7 +2,8 @@
 
 /**
  * The canvas inside the site's own layout: the frame source for the site's
- * canvas route, and what the editor says when it cannot use it.
+ * canvas route, what stands in the page's place while that route loads, and
+ * what the editor says when it cannot use it.
  *
  * The route is the site's (`PageBuilderCanvas`, mounted at the plugin's
  * `canvasPath`), so the editor learns its path from the plugin's client
@@ -10,7 +11,8 @@
  * nothing: that is every site that has not opted in, and a note there would
  * never go away. When a site has set the route and it cannot be shown, a note
  * above the canvas says so, because the page is then drawn without the site's
- * stylesheets and can differ from the published one.
+ * stylesheets and can differ from the published one. Where trying the route
+ * again can help, the note offers it.
  *
  * @module admin/editor/site-canvas
  */
@@ -21,7 +23,8 @@ import {
   type SiteChromeDrawn,
 } from "@nextlyhq/builder/shell";
 import { useDocumentLocale } from "@nextlyhq/plugin-sdk/admin";
-import { useMemo, useState, type JSX } from "react";
+import { Button } from "@nextlyhq/ui";
+import { useCallback, useMemo, useState, type JSX } from "react";
 
 import {
   CANVAS_MOUNT_ATTRIBUTE,
@@ -83,6 +86,11 @@ export interface SiteCanvas {
   readonly canvasFallback: CanvasFrameFallback | null;
   /** What the frame calls when it falls back from the route, or recovers. */
   readonly onCanvasFallback: (reason: CanvasFrameFallback | null) => void;
+  /**
+   * Load the route again, as a source of its own, so the frame holds no
+   * refusal against it.
+   */
+  readonly retryCanvas: () => void;
   /** The direction of the language being edited, for the frame's root. */
   readonly canvasDir: "ltr" | "rtl" | undefined;
   /** Where the site's own layout draws around the page, as the frame says. */
@@ -126,16 +134,32 @@ export function useSiteCanvas(
       : canvasPathFor(configured, locale?.code ?? null);
   // One source per path, so the frame loads the route once per language and
   // holds a refusal against the source it was made for.
-  const canvasSource = useMemo(
+  const firstTry = useMemo(
     () => (path === undefined ? undefined : siteCanvasSource(path)),
     [path]
   );
+  // The source "Try again" made, for the path it was made for: a new source
+  // per try, which the frame loads afresh.
+  const [retried, setRetried] = useState<{
+    readonly path: string;
+    readonly source: CanvasFrameSource;
+  } | null>(null);
+  const canvasSource =
+    retried !== null && retried.path === path ? retried.source : firstTry;
   const [refused, setRefused] = useState<CanvasFrameFallback | null>(null);
+  const retryCanvas = useCallback(() => {
+    if (path === undefined) return;
+    // Nothing said about a fallback while the route loads again; the frame
+    // says so again if it falls back from this source too.
+    setRefused(null);
+    setRetried({ path, source: siteCanvasSource(path) });
+  }, [path]);
   const [siteChrome, setSiteChrome] = useState<SiteChromeDrawn>(NO_SITE_CHROME);
   return {
     canvasSource,
     canvasFallback: canvasSource === undefined ? null : refused,
     onCanvasFallback: setRefused,
+    retryCanvas,
     canvasDir: locale === null ? undefined : locale.rtl ? "rtl" : "ltr",
     // Only the site's own canvas route has a layout around the page; the
     // editor's blank page never does.
@@ -146,14 +170,43 @@ export function useSiteCanvas(
 }
 
 /**
- * What the note above the canvas says when the site's canvas route cannot be
- * shown, whatever the reason: the author can act on none of them, so it says
- * what they are looking at, and the Details link takes whoever runs the site
- * to the docs. The reason itself stays on the note as a state, for a test or
- * whoever debugs it.
+ * What stands where the canvas will be while what it draws with is on its
+ * way: the site's style and components, and the site's canvas page.
  */
-const FALLBACK_NOTE =
-  "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load.";
+export function CanvasLoading(): JSX.Element {
+  return (
+    <p className="nx-inspector__note" data-canvas-state="loading">
+      Loading this site’s styles and components…
+    </p>
+  );
+}
+
+/**
+ * What the note above the canvas says when the site's canvas route cannot be
+ * shown. A site that took too long is said as such, since the page usually
+ * answers on a second try; for the other reasons the author can act on none,
+ * so it says what they are looking at. Either way the Details link takes
+ * whoever runs the site to the docs. The reason itself stays on the note as a
+ * state, for a test or whoever debugs it.
+ */
+const FALLBACK_NOTES: Readonly<Record<CanvasFrameFallback, string>> = {
+  "not-ready":
+    "Showing your blocks without the site’s styles. The site took too long to answer.",
+  "not-served":
+    "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load.",
+  "other-origin":
+    "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load.",
+};
+
+/**
+ * Whether trying the route again can help: a page too slow to answer, or one
+ * that answered with something else, such as an error while the site's
+ * server restarts. A route on another origin stays there however often it is
+ * tried.
+ */
+function retryHelps(fallback: CanvasFrameFallback): boolean {
+  return fallback !== "other-origin";
+}
 
 /**
  * The note above a canvas drawn without the site's layout, or nothing while
@@ -161,8 +214,11 @@ const FALLBACK_NOTE =
  */
 export function SiteLayoutNote({
   fallback,
+  onRetry,
 }: {
   fallback: CanvasFrameFallback | null;
+  /** Load the site's canvas route again. */
+  onRetry: () => void;
 }): JSX.Element | null {
   if (fallback === null) return null;
   return (
@@ -171,7 +227,14 @@ export function SiteLayoutNote({
       role="status"
       data-canvas-state={`site-layout-${fallback}`}
     >
-      {FALLBACK_NOTE}{" "}
+      {FALLBACK_NOTES[fallback]}{" "}
+      {retryHelps(fallback) ? (
+        <>
+          <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+            Try again
+          </Button>{" "}
+        </>
+      ) : null}
       <a
         href={CANVAS_ROUTE_DOCS_HREF}
         target="_blank"
