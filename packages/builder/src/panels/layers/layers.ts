@@ -45,6 +45,7 @@ import {
   hiddenOnDevice,
   instanceExposure,
   isComponentInstance,
+  isPlainRecord,
   settingBindingKey,
   type AnyBlockDefinition,
   type BlockDocument,
@@ -196,8 +197,18 @@ function readFirstText(
   const tree = componentTree(document);
   // A text in a block this copy hides is not on the page, so it names nothing.
   const hidden = hiddenInCopy(tree, rows);
+  // Nor does a text relayed to a component placed inside this one: what the
+  // page draws there is decided by that component's own definition, which
+  // this view of the outer one does not read.
+  const relayed = (nodeId: string): boolean => {
+    const target = tree.byId.get(nodeId);
+    return target !== undefined && isComponentInstance(target);
+  };
   const first = rows.find(
-    row => row.property.type === "text" && !hidden(row.property.nodeId)
+    row =>
+      row.property.type === "text" &&
+      !hidden(row.property.nodeId) &&
+      !relayed(row.property.nodeId)
   );
   if (first === undefined) return undefined;
   // Two exposures may write the same text; the one the page draws is the
@@ -237,14 +248,24 @@ interface ComponentTree {
   readonly parentOf: ReadonlyMap<string, string>;
 }
 
+/**
+ * The component's tree as stored, read tolerantly: a stored document reaches
+ * the editor unvalidated, so an entry that is not a block with an id, or a
+ * slot that is not a list, is skipped, as the resolver skips it, rather than
+ * read and thrown on while naming a row.
+ */
 function componentTree(document: ComponentDocument): ComponentTree {
   const byId = new Map<string, BlockNode>();
   const parentOf = new Map<string, string>();
-  const walk = (nodes: readonly BlockNode[], parent?: string): void => {
+  const walk = (nodes: unknown, parent?: string): void => {
+    if (!Array.isArray(nodes)) return;
     for (const node of nodes) {
-      byId.set(node.id, node);
-      if (parent !== undefined) parentOf.set(node.id, parent);
-      for (const inner of Object.values(node.slots ?? {})) walk(inner, node.id);
+      if (!isPlainRecord(node) || typeof node.id !== "string") continue;
+      const block = node as unknown as BlockNode;
+      byId.set(block.id, block);
+      if (parent !== undefined) parentOf.set(block.id, parent);
+      if (!isPlainRecord(node.slots)) continue;
+      for (const inner of Object.values(node.slots)) walk(inner, block.id);
     }
   };
   walk(document.nodes);

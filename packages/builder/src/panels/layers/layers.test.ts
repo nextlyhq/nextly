@@ -483,6 +483,90 @@ describe("a component placement's name", () => {
       expect(row?.copyText).toBe("Telehandlers");
     });
 
+    it("skips a text relayed to a component placed inside this one", () => {
+      // The outer card relays a setting to the chip placed inside it; what
+      // the page draws there is the chip's own business (it may gate or
+      // hide it), so the copy is named by its own text instead.
+      const card = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "inner",
+            type: "nextly/component-instance",
+            version: 1,
+            props: { componentId: "cmp-chip" },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "relay",
+            label: "Chip label",
+            nodeId: "inner",
+            propPath: "overrides.label",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-card", title: "Offer card", document: card },
+      ]);
+      const placed = node("o", "nextly/component-instance", {
+        props: {
+          componentId: "cmp-card",
+          overrides: { relay: "Members only", title: "Dumpers" },
+        },
+      });
+      expect(layerLabel(placed, undefined, cards)).toBe("Offer card · Dumpers");
+    });
+
+    it("reads a stored component with malformed entries without throwing", () => {
+      // Stored content reaches the editor unvalidated: a null or a number
+      // among the blocks, and a slot that is not a list, are skipped.
+      const broken = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          null,
+          7,
+          {
+            id: "t",
+            type: "core/text",
+            version: 1,
+            props: { text: "Card" },
+            slots: { children: "not a list", other: [null] },
+          },
+        ],
+        exposed: [
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const lookup = componentTitles([
+        { id: "cmp-broken", title: "Offer card", document: broken },
+      ]);
+      const placed = node("p", "nextly/component-instance", {
+        props: { componentId: "cmp-broken", overrides: { title: "Dumpers" } },
+      });
+      expect(() => layerLabel(placed, undefined, lookup)).not.toThrow();
+      expect(layerLabel(placed, undefined, lookup)).toBe(
+        "Offer card · Dumpers"
+      );
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(
