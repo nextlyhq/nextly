@@ -288,7 +288,8 @@ function contrastFinding(
   const tooLow = tooLowWords(
     contrastOf(color, background, tokens, "light"),
     contrastOf(color, background, tokens, "dark"),
-    needs
+    needs,
+    darkHasOwnColors(color, background, tokens)
   );
   if (tooLow === undefined) return undefined;
   return {
@@ -378,19 +379,37 @@ function waysToRead(
 }
 
 /**
+ * Whether dark mode draws the pair in colors of its own. Asked of the colors,
+ * not the ratio: a site whose dark values swap the text and the background
+ * has the same ratio in both modes and needs the opposite fix.
+ */
+function darkHasOwnColors(
+  color: StyleValue,
+  background: StyleValue,
+  tokens: SiteTokenSet | undefined
+): boolean {
+  return (
+    colourHexOf(color, tokens, "dark") !==
+      colourHexOf(color, tokens, "light") ||
+    colourHexOf(background, tokens, "dark") !==
+      colourHexOf(background, tokens, "light")
+  );
+}
+
+/**
  * What a failing pair says, in light mode and in dark, and the modes that
  * fail, in the order the item names them, or nothing where it reads. Each
  * mode is its own answer where it can be measured, so a pair only dark mode
  * resolves is still judged there; dark mode is reported only where its
- * colors differ from light's.
+ * colors differ from light's (`darkOwn`).
  */
 function tooLowWords(
   light: ContrastResult | undefined,
   dark: ContrastResult | undefined,
-  needs: number
+  needs: number,
+  darkOwn: boolean
 ): { readonly what: string; readonly modes: readonly TokenMode[] } | undefined {
-  const darkOwn = dark !== undefined && dark.ratio !== light?.ratio;
-  const darkFails = darkOwn && dark.ratio < needs;
+  const darkFails = darkOwn && dark !== undefined && dark.ratio < needs;
   if (light !== undefined && light.ratio < needs) {
     const inDark = darkFails
       ? ` (${contrastRatioText(dark)} in dark mode)`

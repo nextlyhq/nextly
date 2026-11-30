@@ -219,6 +219,41 @@ describe("the contrast check", () => {
       ]);
     });
 
+    it("gives dark mode its own advice where its colors swap light's, at the same ratio", () => {
+      // The same two grays, text and background swapped in dark mode: one
+      // ratio, 1.9:1, in both, but opposite fixes. Told apart by the colors,
+      // not the ratio.
+      const swapped = findings(
+        [
+          text("b", {
+            color: { $token: "color.ink" },
+            backgroundColor: { $token: "color.ground" },
+          }),
+        ],
+        {
+          tokens: [
+            ...LIGHT_ONLY.tokens,
+            {
+              name: "color.ink",
+              kind: "color",
+              values: { light: "#6b7280", dark: "#9ca3af" },
+            },
+            {
+              name: "color.ground",
+              kind: "color",
+              values: { light: "#9ca3af", dark: "#6b7280" },
+            },
+          ],
+        } as SiteTokenSet
+      );
+      expect(swapped.map(finding => finding.what)).toEqual([
+        "Text contrast is too low: 1.9:1 (1.9:1 in dark mode)",
+      ]);
+      expect(swapped.map(finding => finding.todo)).toEqual([
+        "Use a darker text color, or a lighter background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+      ]);
+    });
+
     it("gives one piece of advice where both modes fail the same way", () => {
       // White text on a pale gray, and on a paler one in dark mode: darker
       // text, or a darker background, fixes both.
