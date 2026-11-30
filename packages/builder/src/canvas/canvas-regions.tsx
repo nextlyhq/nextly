@@ -115,6 +115,17 @@ export interface CanvasRegion {
 /** The attribute naming a drawn region's area, for a host scrolling to it. */
 export const REGION_ATTRIBUTE = "data-nx-region";
 
+/**
+ * The attribute on the mark a region's async block draws while it waits for
+ * its output: what tells the canvas a header is still drawing
+ * (`canvas-header-hold`). The mark is an empty `<template>`, which no page's
+ * sheet lays out, so the region is drawn exactly as without one.
+ */
+export const REGION_WAITING_ATTRIBUTE = "data-nx-region-waiting";
+
+/** What a region's async block draws while it waits. */
+const WAITING_MARK = <template {...{ [REGION_WAITING_ATTRIBUTE]: "" }} />;
+
 /** The attribute a drawn region carries while it is selected. */
 const REGION_SELECTED_ATTRIBUTE = "data-selected";
 
@@ -137,6 +148,7 @@ export function CanvasRegionFrame({
   onSelect,
   onEdit,
   dimmed,
+  held = false,
 }: {
   region: CanvasRegion;
   /** The canvas's own renderer inputs, less what belongs to the page alone. */
@@ -157,6 +169,11 @@ export function CanvasRegionFrame({
    * reach, as the page is, and hidden from assistive technology.
    */
   dimmed: boolean;
+  /**
+   * Whether it is laid out but not painted, with the page, while the header
+   * is still drawing as the canvas first draws (`canvas-header-hold`).
+   */
+  held?: boolean;
 }): JSX.Element {
   const frame = useRef<HTMLDivElement | null>(null);
   const tag = useRef<HTMLSpanElement | null>(null);
@@ -204,6 +221,7 @@ export function CanvasRegionFrame({
       // The ground under the marks, judged as the pointer arrives, since a
       // hover cue changes no state and so runs no effect.
       onPointerEnter={() => markScheme(frame.current)}
+      style={held ? HELD_STYLE : undefined}
     >
       {/* Its drawn content is a picture of the region, not its name: hidden
           from a screen reader, and named by the text after it. Not an
@@ -268,6 +286,12 @@ export function EditedRegionFrame({
   );
 }
 
+/**
+ * How a part of the canvas is held: laid out, so nothing moves when it is
+ * shown, but not painted.
+ */
+export const HELD_STYLE = { visibility: "hidden" } as const;
+
 /** The attribute a region carries while it is edited in place. */
 export const REGION_EDITED_ATTRIBUTE = "data-nx-region-edited";
 
@@ -322,6 +346,9 @@ const RegionContent = memo(function RegionContent({
       {...(definitions === undefined || definitions.size === 0
         ? {}
         : { definitions })}
+      // Each async block draws a mark while it waits, which says the region
+      // is still drawing; nothing is laid out for it.
+      blockFallback={WAITING_MARK}
       // An image or a button already drawn stays drawn when the region is
       // drawn again, rather than blinking out while it runs again. Never on
       // a published page, which this is not.

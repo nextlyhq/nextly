@@ -1,0 +1,171 @@
+/**
+ * The page holds still while the site's header draws, as the builder opens.
+ *
+ * The site's header links to its pages through a Collection list, which reads
+ * the pages collection after the canvas first draws. Drawn at once, the header
+ * was a line high until its links came, then grew by 150px or more, pushing
+ * every block below it down after the author had seen them. Here the list's
+ * read is held back for a while, and the page's first block is watched on
+ * every frame from the moment the editor opens: from the first frame it is
+ * painted to after the header's links have come, it never moves.
+ *
+ * @module tests/builder-header-holds-page-still.spec
+ */
+import { expect, type APIRequestContext } from "@playwright/test";
+
+import { canvasRoot, structure } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
+import { LOCK } from "./support/locks";
+import { test } from "./support/test";
+
+// Reads the site's default header, which other specs change and put back.
+test.describe.configure({ lock: [LOCK.siteDefaultLayout] });
+
+const PAGES = "/admin/api/collections/pages/entries";
+const HERO = "00000000-0000-4000-8000-0000000cb601";
+
+/** How long the header's list read is held back, in milliseconds. */
+const READ_DELAY_MS = 1_200;
+
+/** What the page records on each frame, in the canvas frame's coordinates. */
+interface Sample {
+  /** The first block's top, from the canvas root's top. */
+  readonly top: number;
+  /** How many buttons the header draws: its name, its pages, its contact. */
+  readonly buttons: number;
+  /** The header's height. */
+  readonly header: number;
+  /** When, in milliseconds since the editor's page started. */
+  readonly at: number;
+}
+
+/** A page of two sections, the first under the site's header. */
+async function createPage(request: APIRequestContext): Promise<string> {
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const section = (id: string, text: string) => ({
+    id,
+    type: "core/section",
+    version: 1,
+    props: { as: "section", contained: true },
+    styles: { base: { base: { minHeight: "220px" } } },
+    slots: {
+      children: [
+        {
+          id: `${id}-h`,
+          type: "core/heading",
+          version: 1,
+          props: { text, level: "h2" },
+        },
+      ],
+    },
+  });
+  const created = await request.post(PAGES, {
+    data: {
+      title: `Header still ${t}`,
+      slug: `header-still-${t}`,
+      status: "draft",
+      content: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          section(HERO, "Welcome"),
+          section("00000000-0000-4000-8000-0000000cb602", "Plans"),
+        ],
+      },
+    },
+  });
+  expect(created.ok(), `creating the page: ${created.status()}`).toBe(true);
+  return ((await created.json()) as { item: { id: string } }).item.id;
+}
+
+test("a block below the site's header stays where it is first painted while the header's links arrive", async ({
+  page,
+}) => {
+  // The first open of the builder compiles it, on a development server.
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const id = await createPage(page.request);
+  // The header's list of pages answers late, as on a slow connection.
+  await page.route("**/list-entries", async route => {
+    try {
+      await new Promise(resolve => setTimeout(resolve, READ_DELAY_MS));
+      await route.continue();
+    } catch {
+      // The page closed while the read was held back.
+    }
+  });
+  // Every frame of the editor's window, from before the canvas exists: where
+  // the first block is whenever it is painted, and how far the header is drawn.
+  await page.addInitScript(hero => {
+    if (window !== window.top) return;
+    const samples: {
+      top: number;
+      buttons: number;
+      header: number;
+      at: number;
+    }[] = [];
+    Object.assign(window, { nxHeaderStill: samples });
+    const sample = (): void => {
+      for (const frame of document.querySelectorAll("iframe")) {
+        const doc = frame.contentDocument;
+        const root = doc?.querySelector(".nx-canvas");
+        const block = root?.querySelector(`[data-nx-node="${hero}"]`);
+        const view = doc?.defaultView;
+        if (!root || !block || !view) continue;
+        const box = block.getBoundingClientRect();
+        if (box.height === 0) continue;
+        if (view.getComputedStyle(block).visibility !== "visible") continue;
+        const header = root.querySelector('[data-nx-region="header"]');
+        samples.push({
+          top: Math.round(box.top - root.getBoundingClientRect().top),
+          buttons: header?.querySelectorAll(".nx-bt-core--button").length ?? 0,
+          header: Math.round(header?.getBoundingClientRect().height ?? 0),
+          at: Math.round(performance.now()),
+        });
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, HERO);
+
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect.poll(async () => (await structure(page)).length).toBe(4);
+  // The header's page links have come: its name, its contact, and more.
+  const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
+  await expect
+    .poll(() => header.locator(".nx-bt-core--button").count(), {
+      timeout: 30_000,
+    })
+    .toBeGreaterThan(2);
+  // A few more frames, for anything still to move after them.
+  await page.waitForTimeout(500);
+
+  const samples = await page.evaluate(
+    () => (window as unknown as { nxHeaderStill: Sample[] }).nxHeaderStill
+  );
+  // Each change on the way, for the report: when, the block's top, the
+  // header's height and how many of its buttons were drawn.
+  const changes = samples.filter(
+    (sample, at) =>
+      at === 0 ||
+      sample.top !== samples[at - 1]?.top ||
+      sample.buttons !== samples[at - 1]?.buttons
+  );
+  await test.info().attach("painted frames", {
+    body: JSON.stringify(changes, null, 2),
+    contentType: "application/json",
+  });
+  expect(samples.length, "frames with the block painted").toBeGreaterThan(0);
+  expect(
+    samples.some(sample => sample.buttons > 2),
+    "a frame with the header's links drawn"
+  ).toBe(true);
+  // Where it was first painted is where it stays.
+  const tops = [...new Set(samples.map(sample => sample.top))];
+  expect(tops, "the block's top on every painted frame").toEqual([
+    samples[0]?.top,
+  ]);
+});
