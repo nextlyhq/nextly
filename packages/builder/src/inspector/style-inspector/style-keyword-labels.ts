@@ -24,6 +24,8 @@ import {
   trimCssWhitespace,
 } from "@nextlyhq/blocks-engine";
 
+import { POSITION_WORDS } from "../../glossary/words";
+
 const SIZE_KEYWORDS: Readonly<Record<string, string>> = {
   auto: "Auto",
   none: "None",
@@ -51,12 +53,14 @@ const KEYWORD_LABELS: Readonly<
     "list-item": "List item",
     table: "Table",
   },
+  // The standard names, each with its line under the field
+  // (`position-controls.tsx`).
   position: {
-    static: "Normal flow",
-    relative: "Relative",
-    absolute: "Absolute",
-    fixed: "Fixed to the window",
-    sticky: "Sticky",
+    static: POSITION_WORDS.default,
+    relative: POSITION_WORDS.relative,
+    absolute: POSITION_WORDS.absolute,
+    fixed: POSITION_WORDS.fixed,
+    sticky: POSITION_WORDS.sticky,
   },
   "box-sizing": {
     "content-box": "Content only",

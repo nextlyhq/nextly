@@ -48,7 +48,7 @@ export interface CssPropertyRow {
   readonly path: readonly string[];
   /** Its CSS name: "z-index", "mix-blend-mode". */
   readonly cssName: string;
-  /** Its plain name: "Layer order", "Mix blend mode". */
+  /** Its plain name: "Overlap order", "Mix blend mode". */
   readonly plainName: string;
   /** The section it belongs to, which the picker names beside it. */
   readonly section: { readonly key: string; readonly label: string };

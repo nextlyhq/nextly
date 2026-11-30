@@ -47,6 +47,8 @@
 
 import type { StyleGroup, StyleState } from "@nextlyhq/blocks-engine";
 
+import { POSITION_WORDS } from "../glossary/words";
+
 /** The Style tab's sections, by key. */
 export type InspectorSectionKey =
   | "block-style"
@@ -274,7 +276,9 @@ export const OWN_ROW_FIELDS: readonly {
   readonly property: string;
   readonly field: string;
   readonly label: string;
-}[] = [{ property: "position", field: "zIndex", label: "Layer order" }];
+}[] = [
+  { property: "position", field: "zIndex", label: POSITION_WORDS.overlapOrder },
+];
 
 /**
  * Where a property the table does not place falls, by its engine group.
