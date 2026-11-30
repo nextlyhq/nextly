@@ -1,0 +1,66 @@
+---
+title: Signing in to a live site
+description: Sign the nextly command line in to a live site through your browser or by phone, and sign it out again.
+---
+
+<Callout type="warn">
+`nextly login`, `nextly logout`, the `agents` configuration block and the sign-in routes are experimental. Their names and options may change before they are marked stable.
+</Callout>
+
+`nextly login` signs this command line in to a live site as you. You approve the sign-in in the site's admin, where you are already signed in, so the command line never asks for your password and never accepts one or a token, from an option or anywhere else.
+
+```bash
+nextly login https://example.com
+```
+
+## Through your browser
+
+By default, `nextly login` opens the site's sign-in page in your browser. The page shows that a command line is asking to sign in as you, with its machine name, its system, roughly where it asked from, and when. Approve it, and your browser returns to the command line on this machine, which finishes signing in.
+
+The sign-in can only finish on the machine that started it. The browser is sent back to an address on this machine alone (`127.0.0.1`), and the code it carries is useless without a secret the command line kept to itself.
+
+If the page does not open, the command prints its address to open yourself.
+
+## By phone
+
+Where no browser can be opened, as on a server over SSH, or when you pass `--device`, the command shows a short code and a link instead:
+
+```bash
+nextly login https://example.com --device
+```
+
+Open the link on any device where you are signed in to the site's admin, check that the page shows the same code as your terminal, and approve. The code works once and lasts ten minutes, and entering codes is limited, so a wrong code entered many times is refused for a while.
+
+Approve only a sign-in you started yourself. Anyone can send you a link to the sign-in page; approving someone else's request signs their command line in as you.
+
+### Turning phone sign-in off
+
+Phone sign-in is on unless the site's configuration turns it off:
+
+```ts title="nextly.config.ts"
+export default defineConfig({
+  agents: { phoneSignIn: false },
+});
+```
+
+With it off, `nextly login --device` is refused and says so, and a phone sign-in already started is refused at its next step. Signing in through the browser is not affected.
+
+## Where your sign-in is kept
+
+The command line keeps your sign-in in your system's keychain: Keychain on macOS, Credential Manager on Windows, and the Secret Service on Linux. It is kept per site, and never in your project folder, so it cannot be committed or copied with the project.
+
+Where there is no keychain, as in many Linux containers, it is kept in a file only you can read, in your own Nextly settings folder, and the command says where.
+
+The command line never prints a token. Where one must be named, it shows only its last four characters.
+
+## Signing out
+
+```bash
+nextly logout https://example.com
+```
+
+`nextly logout` revokes the sign-in on the site, so a copy of it is refused from then on, and removes it from this machine. If the site cannot be reached, the sign-in is still removed from this machine, and the command says it stays live on the site until it ends or is revoked.
+
+## How long a sign-in lasts
+
+A sign-in lasts 90 days, or 30 days unused, whichever comes first. You can revoke any of your sign-ins at once from the site's admin, under Connected apps and devices.

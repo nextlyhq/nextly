@@ -20,6 +20,11 @@ export const ROUTES = {
   /** The signed-in person's own account page. */
   ACCOUNT: "/admin/account",
 
+  // Where a person approves a command line's sign-in (experimental): from the
+  // browser `nextly login` opens, and by the code `nextly login --device` shows.
+  CLI_SIGN_IN: "/admin/cli-sign-in",
+  CLI_SIGN_IN_CODE: "/admin/cli-sign-in/code",
+
   // Media routes
   MEDIA: "/admin/media",
 

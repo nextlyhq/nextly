@@ -36,6 +36,7 @@ import { runLogin, type LoginDeps } from "../login";
 import { registerLoginCommands } from "../login.command";
 import { listenForRedirect } from "../login-loopback";
 import type { SiteFetch } from "../login-site";
+import { freshSignIn } from "../login-renew";
 import { runLogout } from "../logout";
 
 const site = "https://site.example";
@@ -54,6 +55,8 @@ let secrets: Set<string>;
 /** The person's answer in the browser, and how a browser opening is answered. */
 let browserAnswer: "approve" | "deny" | "none";
 let pending: Promise<unknown>[];
+/** The site's routes the command line called, in order. */
+let called: string[];
 
 beforeEach(async () => {
   folder = mkdtempSync(join(tmpdir(), "nextly-login-settings-"));
@@ -64,6 +67,7 @@ beforeEach(async () => {
   printed = [];
   secrets = new Set();
   pending = [];
+  called = [];
   credentials = createCliCredentialService({
     store: memoryCliCredentialStore(),
     secret: "fixture-".repeat(6),
@@ -81,6 +85,7 @@ beforeEach(async () => {
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
     allowedOrigins: [],
+    emailOf: async (userId: string) => `${userId}@example.com`,
     authenticate: async (request: Request): Promise<AuthContext> => {
       const who = request.headers.get("x-person");
       if (!who) throw NextlyError.authRequired();
@@ -111,6 +116,7 @@ afterEach(async () => {
 const siteFetch: SiteFetch = async (url, init) => {
   if (!siteUp) throw new Error("connect ECONNREFUSED");
   const { pathname } = new URL(url);
+  called.push(pathname.replace("/admin/api", ""));
   const parsed = parseRestRoute(
     pathname.replace("/admin/api/", "").split("/"),
     init.method
@@ -224,7 +230,7 @@ describe("nextly login", () => {
       ok: true,
       credential: { userId: person, machine: "test-machine" },
     });
-    expect(printed.at(-1)).toBe(`Signed in to ${site}.`);
+    expect(printed.at(-1)).toBe(`Signed in to ${site} as user-1@example.com.`);
     expect(printedSecrets()).toEqual([]);
   });
 
@@ -395,5 +401,62 @@ describe("nextly logout", () => {
   it("says so when this command line is not signed in", async () => {
     expect(await runLogout(site, logoutDeps())).toBe(0);
     expect(printed.join("\n")).toMatch(/not signed in/);
+  });
+});
+
+describe("renewing a sign-in", () => {
+  const renewDeps = () => ({
+    store,
+    settingsFolder: folder,
+    fetch: siteFetch,
+    now: Date.now,
+  });
+
+  /** Sign in, then mark the stored access token as past its end. */
+  async function signedInAndDue() {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    if (!kept) throw new Error("not signed in");
+    const due = { ...kept, accessTokenExpiresAt: new Date(0).toISOString() };
+    await store.write(due);
+    called = [];
+    return due;
+  }
+
+  it("renews an access token past its end and keeps the new sign-in", async () => {
+    const due = await signedInAndDue();
+    const fresh = await freshSignIn(due, renewDeps());
+    if (fresh.kind !== "fresh") throw new Error(fresh.kind);
+    expect(called).toEqual(["/cli-sign-in/renew"]);
+    expect(fresh.signIn.refreshToken).not.toBe(due.refreshToken);
+    expect((await store.read(site))?.refreshToken).toBe(
+      fresh.signIn.refreshToken
+    );
+    expect(
+      await credentials.verify(fresh.signIn.accessToken, "command")
+    ).toMatchObject({ ok: true });
+  });
+
+  it("renews once when two commands find it due at once, and the sign-in stands", async () => {
+    const due = await signedInAndDue();
+    const [first, second] = await Promise.all([
+      freshSignIn(due, renewDeps()),
+      freshSignIn(due, renewDeps()),
+    ]);
+    expect(called).toEqual(["/cli-sign-in/renew"]);
+    if (first.kind !== "fresh" || second.kind !== "fresh")
+      throw new Error("not fresh");
+    expect(
+      await credentials.verify(second.signIn.accessToken, "command")
+    ).toMatchObject({ ok: true });
+  });
+
+  it("calls nothing while the access token is still good", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    if (!kept) throw new Error("not signed in");
+    called = [];
+    expect((await freshSignIn(kept, renewDeps())).kind).toBe("fresh");
+    expect(called).toEqual([]);
   });
 });

@@ -1,0 +1,185 @@
+/**
+ * The two command line sign-in pages: each shows that a command line on
+ * another device is asking, with its machine, system, approximate place and
+ * time, and the phone page the code to compare; Approve and Deny send the
+ * person's choice, and the browser page then sends the browser on to the
+ * command line. The service is a stand-in recording what each page asked.
+ */
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CliSignInDetails } from "@admin/services/cliSignInApi";
+
+const calls: string[] = [];
+let details: () => Promise<CliSignInDetails>;
+
+vi.mock("@admin/services/cliSignInApi", () => ({
+  describeBrowserSignIn: (id: string) => {
+    calls.push(`describe ${id}`);
+    return details();
+  },
+  approveBrowserSignIn: (id: string) => {
+    calls.push(`approve ${id}`);
+    return Promise.resolve("http://127.0.0.1:49152/callback?code=c&state=s");
+  },
+  denyBrowserSignIn: (id: string) => {
+    calls.push(`deny ${id}`);
+    return Promise.resolve(
+      "http://127.0.0.1:49152/callback?error=access_denied&state=s"
+    );
+  },
+  findPhoneSignIn: (code: string) => {
+    calls.push(`find ${code}`);
+    return details();
+  },
+  approvePhoneSignIn: (code: string) => {
+    calls.push(`approve-code ${code}`);
+    return Promise.resolve();
+  },
+  denyPhoneSignIn: (code: string) => {
+    calls.push(`deny-code ${code}`);
+    return Promise.resolve();
+  },
+}));
+
+import CliSignInPage from "../cli-sign-in";
+import CliSignInCodePage from "../cli-sign-in-code";
+
+const asking: CliSignInDetails = {
+  flow: "browser",
+  machine: "faisal-laptop",
+  system: "Darwin 25.6.0",
+  place: "Lahore, PK",
+  userCode: null,
+  startedAt: "2026-11-30T10:00:00.000Z",
+  expiresAt: "2026-11-30T10:10:00.000Z",
+};
+
+let assigned: string[];
+
+beforeEach(() => {
+  details = () => Promise.resolve(asking);
+  assigned = [];
+  vi.spyOn(window, "location", "get").mockReturnValue({
+    ...window.location,
+    assign: (address: string) => {
+      assigned.push(address);
+    },
+  } as Location);
+});
+
+afterEach(() => {
+  cleanup();
+  calls.length = 0;
+  vi.restoreAllMocks();
+});
+
+describe("the browser sign-in page", () => {
+  it("shows that a command line on another device is asking, with its machine, system, place and time", async () => {
+    render(<CliSignInPage searchParams={{ request: "ncr_1" }} />);
+    expect(
+      await screen.findByText(/a command line on another device is asking/i)
+    ).toBeTruthy();
+    expect(screen.getByText("faisal-laptop")).toBeTruthy();
+    expect(screen.getByText("Darwin 25.6.0")).toBeTruthy();
+    expect(screen.getByText("Lahore, PK")).toBeTruthy();
+    expect(screen.getByText("Asked")).toBeTruthy();
+    expect(
+      screen.getByText(
+        new Date(asking.startedAt).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      )
+    ).toBeTruthy();
+    expect(calls).toEqual(["describe ncr_1"]);
+  });
+
+  it("says the place is unknown when the site cannot tell", async () => {
+    details = () => Promise.resolve({ ...asking, place: null });
+    render(<CliSignInPage searchParams={{ request: "ncr_1" }} />);
+    expect(await screen.findByText("Place unknown")).toBeTruthy();
+  });
+
+  it("approves, then sends the browser on to the command line", async () => {
+    render(<CliSignInPage searchParams={{ request: "ncr_1" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await screen.findByText("Command line signed in");
+    expect(calls).toContain("approve ncr_1");
+    expect(assigned).toEqual([
+      "http://127.0.0.1:49152/callback?code=c&state=s",
+    ]);
+  });
+
+  it("denies, and sends the denial on to the command line", async () => {
+    render(<CliSignInPage searchParams={{ request: "ncr_1" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
+    await screen.findByText("Sign-in denied");
+    expect(calls).toContain("deny ncr_1");
+    expect(assigned[0]).toContain("error=access_denied");
+  });
+
+  it("shows the site's words for a sign-in that ended, and offers no choice", async () => {
+    details = () =>
+      Promise.reject(new Error("This sign-in has ended or does not exist."));
+    render(<CliSignInPage searchParams={{ request: "ncr_1" }} />);
+    expect(
+      await screen.findByText("This sign-in cannot continue")
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("asks nothing without a request in its address", async () => {
+    render(<CliSignInPage searchParams={{}} />);
+    expect(
+      await screen.findByText("This sign-in cannot continue")
+    ).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("the phone sign-in page", () => {
+  beforeEach(() => {
+    details = () =>
+      Promise.resolve({ ...asking, flow: "phone", userCode: "BCDF-GHJK" });
+  });
+
+  it("finds the sign-in by the code in its link and shows the code to compare", async () => {
+    render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />);
+    expect(await screen.findByText("BCDF-GHJK")).toBeTruthy();
+    expect(
+      screen.getByText(/check that it matches the code in your terminal/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/a command line on another device is asking/i)
+    ).toBeTruthy();
+    expect(screen.getByText("faisal-laptop")).toBeTruthy();
+    expect(calls).toEqual(["find BCDF-GHJK"]);
+  });
+
+  it("asks for the code when its link carried none, then approves with it", async () => {
+    render(<CliSignInCodePage searchParams={{}} />);
+    fireEvent.change(screen.getByLabelText("Code"), {
+      target: { value: "bcdf-ghjk" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await screen.findByText("Command line signed in");
+    expect(calls).toEqual(["find bcdf-ghjk", "approve-code bcdf-ghjk"]);
+  });
+
+  it("says when no sign-in waits for the code, and lets the person try again", async () => {
+    details = () =>
+      Promise.reject(new Error("No sign-in is waiting for that code."));
+    render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJX" }} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByLabelText("Code")).toBeTruthy();
+  });
+
+  it("denies with the code", async () => {
+    render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
+    expect(await screen.findByText("Sign-in denied")).toBeTruthy();
+    expect(calls).toContain("deny-code BCDF-GHJK");
+  });
+});

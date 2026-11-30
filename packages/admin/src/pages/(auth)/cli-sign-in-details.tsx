@@ -1,0 +1,136 @@
+"use client";
+
+/**
+ * What both command line sign-in pages show of the sign-in they ask about,
+ * and their two choices (@experimental).
+ *
+ * A command line on another device is asking to sign in as the person: its
+ * machine name, its system, roughly where it asked from and when, and, for a
+ * phone sign-in, the code to compare with the terminal's. The person approves
+ * only a sign-in they started themselves; the page says so before the
+ * buttons, since a link to this page can be sent by anyone.
+ */
+import { Button } from "@nextlyhq/ui";
+import type { JSX, ReactNode } from "react";
+
+import { Loader2 } from "@admin/components/icons";
+import { AuthStatusCard } from "@admin/components/shared/auth/AuthStatusCard";
+import type { CliSignInDetails } from "@admin/services/cliSignInApi";
+
+/** When the command line asked, in the reader's own clock and words. */
+function askedAt(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function Detail({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-4 py-2 border-b border-border last:border-b-0">
+      <dt className="w-28 shrink-0 text-muted-foreground">{term}</dt>
+      <dd className="text-foreground break-words min-w-0">{children}</dd>
+    </div>
+  );
+}
+
+export interface CliSignInRequestCardProps {
+  details: CliSignInDetails;
+  /** Which choice is being sent, while it is. */
+  busy: "approve" | "deny" | null;
+  onApprove: () => void;
+  onDeny: () => void;
+}
+
+/** The sign-in a command line asks for, and Approve or Deny. */
+export function CliSignInRequestCard({
+  details,
+  busy,
+  onApprove,
+  onDeny,
+}: CliSignInRequestCardProps): JSX.Element {
+  return (
+    <AuthStatusCard
+      title="Sign in a command line?"
+      description="A command line on another device is asking to sign in to this site as you. Approve only if you started this sign-in yourself."
+    >
+      <dl className="mb-8 text-sm">
+        {details.userCode ? (
+          <Detail term="Code">
+            <span className="font-mono text-lg tracking-widest">
+              {details.userCode}
+            </span>
+            <span className="block text-muted-foreground">
+              Check that it matches the code in your terminal.
+            </span>
+          </Detail>
+        ) : null}
+        <Detail term="Machine">{details.machine ?? "Not given"}</Detail>
+        <Detail term="System">{details.system ?? "Not given"}</Detail>
+        <Detail term="Place">{details.place ?? "Place unknown"}</Detail>
+        <Detail term="Asked">{askedAt(details.startedAt)}</Detail>
+      </dl>
+      <div className="flex flex-wrap gap-3">
+        <Button onClick={onApprove} disabled={busy !== null}>
+          {busy === "approve" ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : null}
+          Approve
+        </Button>
+        <Button variant="outline" onClick={onDeny} disabled={busy !== null}>
+          {busy === "deny" ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : null}
+          Deny
+        </Button>
+      </div>
+    </AuthStatusCard>
+  );
+}
+
+/** A sign-in page waiting for the site's answer. */
+export function CliSignInLoading(): JSX.Element {
+  return (
+    <AuthStatusCard
+      title="Sign in a command line"
+      description="Reading the sign-in request..."
+    >
+      <Loader2
+        className="h-6 w-6 animate-spin text-primary"
+        aria-hidden="true"
+      />
+    </AuthStatusCard>
+  );
+}
+
+/** How a sign-in page ends: approved, denied, or refused with the site's words. */
+export function CliSignInOutcome({
+  outcome,
+}: {
+  outcome: { kind: "approved" | "denied" | "refused"; message?: string };
+}): JSX.Element {
+  if (outcome.kind === "approved") {
+    return (
+      <AuthStatusCard
+        title="Command line signed in"
+        description="Approved. Return to your terminal; it finishes signing in on its own. You can close this tab."
+      />
+    );
+  }
+  if (outcome.kind === "denied") {
+    return (
+      <AuthStatusCard
+        title="Sign-in denied"
+        description="The command line was not signed in. If you did not start this sign-in, someone may have sent you the link: nothing was given to them."
+      />
+    );
+  }
+  return (
+    <AuthStatusCard
+      title="This sign-in cannot continue"
+      description={
+        outcome.message ?? "Start the sign-in again from your terminal."
+      }
+    />
+  );
+}

@@ -263,7 +263,14 @@ export async function runLogin(
   const { store, warning } = await deps.openStore();
   if (warning) deps.logger.warn(warning);
   await store.write(stored);
-  deps.logger.success(`Signed in to ${site}.`);
+  // Who it is signed in as, so a person signed in to the admin as someone
+  // else notices before the command line acts as them.
+  const email = finished.tokens.email;
+  deps.logger.success(
+    typeof email === "string"
+      ? `Signed in to ${site} as ${email}.`
+      : `Signed in to ${site}.`
+  );
   return 0;
 }
 

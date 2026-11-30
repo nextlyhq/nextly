@@ -63,6 +63,7 @@ beforeEach(() => {
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
     allowedOrigins: [],
+    emailOf: async (userId: string) => `${userId}@example.com`,
     // A session for `x-person`, an API key for `x-key`, else no one.
     authenticate: async (request: Request): Promise<AuthContext> => {
       const person = request.headers.get("x-person");
@@ -187,6 +188,7 @@ describe("a browser sign-in through the routes", () => {
 
     const finished = await signedInThroughTheBrowserFrom(requestId);
     expect(finished.status).toBe("signed-in");
+    expect(finished.email).toBe("user-1@example.com");
     expect(
       await credentials.verify(finished.accessToken, "command")
     ).toMatchObject({
@@ -288,7 +290,12 @@ async function signedInThroughTheBrowserFrom(requestId: string) {
       { requestId },
       { body: { code, codeVerifier: verifier } }
     )
-  )) as { status: string; accessToken: string; refreshToken: string };
+  )) as {
+    status: string;
+    accessToken: string;
+    refreshToken: string;
+    email: string | null;
+  };
 }
 
 describe("a phone sign-in through the routes", () => {
@@ -351,6 +358,7 @@ describe("a phone sign-in through the routes", () => {
       )
     );
     expect(finished.status).toBe("signed-in");
+    expect(finished.email).toBe("user-1@example.com");
     expect(audit).toEqual([
       expect.objectContaining({
         kind: "login-succeeded",

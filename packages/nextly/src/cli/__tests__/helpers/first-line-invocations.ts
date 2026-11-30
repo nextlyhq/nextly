@@ -38,6 +38,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "i18n:convert-zoned-dates": [],
     "i18n:restore": ["--collection", "fl_posts"],
     init: [],
+    login: ["https://first-line.invalid"],
+    logout: ["https://first-line.invalid"],
     media: [],
     "media orphans": [],
     "media reindex-usage": [],

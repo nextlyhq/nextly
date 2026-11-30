@@ -96,6 +96,8 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
+const CliSignInPage = lazyRoute(() => import("./(auth)/cli-sign-in"));
+const CliSignInCodePage = lazyRoute(() => import("./(auth)/cli-sign-in-code"));
 const MediaLibraryPage = lazyRoute(() => import("./dashboard/media/index"));
 const PluginDetailPage = lazyRoute(() => import("./dashboard/plugins/[slug]"));
 const PluginSettingsPage = lazyRoute(
@@ -346,6 +348,22 @@ export const routeConfig: Record<string, RouteConfig> = {
   [ROUTES.ACCOUNT]: {
     component: AccountPage,
     screenName: "Account settings",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  // Approving a command line's sign-in (experimental). Signed-in pages, so a
+  // signed-out visitor signs in and returns here with the same request or
+  // code (a public page is never returned to); no permission of their own,
+  // since a person approves only a sign-in as themselves; on no rail item.
+  [ROUTES.CLI_SIGN_IN]: {
+    component: CliSignInPage,
+    screenName: "Sign in a command line",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  [ROUTES.CLI_SIGN_IN_CODE]: {
+    component: CliSignInCodePage,
+    screenName: "Sign in a command line",
     type: "private",
     section: NO_RAIL_SECTION,
   },

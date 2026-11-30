@@ -74,6 +74,11 @@ export interface CliSignInRouteDeps {
   allowedOrigins: string[];
   /** The verified caller of a request: a session or an API key. */
   authenticate: (request: Request) => Promise<AuthContext>;
+  /**
+   * The email of the person a sign-in was made for, so the command line can
+   * say who it is signed in as; null when the account cannot be read.
+   */
+  emailOf?: (userId: string) => Promise<string | null>;
 }
 
 /** The longest machine or system name read from the command line. */
@@ -354,7 +359,11 @@ export function createCliSignInHandlers(
       const strategy = CLI_SIGN_IN_STRATEGIES.browser;
       await recordFinish(deps, request, strategy, result);
       if (!result.ok) return finishRefused(result.reason);
-      return respondData({ status: "signed-in", ...tokensBody(result.tokens) });
+      return respondData({
+        status: "signed-in",
+        ...tokensBody(result.tokens),
+        email: (await deps.emailOf?.(result.userId)) ?? null,
+      });
     }
   );
 
@@ -368,7 +377,11 @@ export function createCliSignInHandlers(
     const strategy = CLI_SIGN_IN_STRATEGIES.phone;
     await recordFinish(deps, request, strategy, result);
     if (!result.ok) return finishRefused(result.reason);
-    return respondData({ status: "signed-in", ...tokensBody(result.tokens) });
+    return respondData({
+      status: "signed-in",
+      ...tokensBody(result.tokens),
+      email: (await deps.emailOf?.(result.userId)) ?? null,
+    });
   });
 
   const describeBrowserSignIn = privateToSession(
