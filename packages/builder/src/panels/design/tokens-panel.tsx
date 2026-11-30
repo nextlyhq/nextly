@@ -456,18 +456,18 @@ function VariablesView({
             <ColoursTabFoot
               groups={groups}
               tokens={tokens}
+              current={() => currentTokens() ?? tokens}
               readOnly={readOnly}
               suppliedOf={identity => suppliedFor(supplied, identity)}
               startGroup={lastGroup ?? firstOpenGroup(tokens, folds)}
               onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
               onAdd={added => {
-                const made = added.tokens.tokens[added.at];
                 commitFrom(PINNED_ADD_KEY)(added.tokens);
+                // Its group opened for it; the foot puts focus on its row.
                 if (added.group !== undefined) {
                   setLastGroup(added.group);
                   openFold(folds, colourGroupFoldKey(added.group));
                 }
-                if (made !== undefined) focus(tokenIdentity(made));
               }}
             />
           }
@@ -1315,6 +1315,9 @@ function GroupEnd({
   onAdd: OnAdd;
 }): React.JSX.Element | null {
   if (folded) return null;
+  // With no colour yet there is no named group, and the tab's foot is where
+  // a first colour is added: no second "Add color" beside it.
+  if (group === "colours" && named === undefined) return null;
   return <AddRows group={group} onAdd={onAdd} into={named?.name} />;
 }
 

@@ -155,11 +155,19 @@ describe("the add rows", () => {
     ).toEqual(["Size", "Number", "Duration", "Custom value"]);
   });
 
-  it("keeps an empty group's line, with its add row under it", () => {
+  it("keeps an empty group's line; with no colour yet, the tab's foot adds the first", () => {
     render(<Host tokens={{ tokens: SITE.tokens.slice(2) }} />);
     const colours = group("colours");
     expect(colours.textContent).toContain("No colors yet.");
-    expect(addRows("colours")).toEqual(["Add color"]);
+    // No row of its own beside the foot's "Add color", which it would repeat.
+    expect(addRows("colours")).toEqual([]);
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Add color/ })
+        .map(button =>
+          button.closest(".nx-colours-foot") === null ? "list" : "foot"
+        )
+    ).toEqual(["foot"]);
   });
 
   it("adds a radius from its own row", async () => {
@@ -447,6 +455,98 @@ describe("the Colours tab's pinned Add color", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     expect(within(editor).getByRole("status").textContent).not.toBe("");
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("puts focus on the new colour's row once added", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    await waitFor(() =>
+      expect(
+        document.activeElement
+          ?.closest("[data-variable-key]")
+          ?.getAttribute("data-variable-key")
+      ).toBe("color.accent")
+    );
+    expect(
+      document.querySelector(".nx-colours-foot [role='status']")?.textContent
+    ).toBe("Accent added to Brand");
+  });
+
+  it("keeps focus on Add color, and says so, where a search hides the new colour", async () => {
+    function Searched(): React.JSX.Element {
+      const latest = React.useRef(GROUPED);
+      const [set, setSet] = React.useState(GROUPED);
+      return (
+        <TokensPanel
+          tokens={set}
+          currentTokens={() => latest.current}
+          onChange={next => {
+            latest.current = next;
+            setSet(next);
+          }}
+          search="brand"
+          groups={["colours"]}
+        />
+      );
+    }
+    render(<Searched />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Name"), {
+      target: { value: "Red" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add color" })
+      )
+    );
+    expect(
+      document.querySelector(".nx-colours-foot [role='status']")?.textContent
+    ).toBe("Red added to Brand");
+  });
+
+  it("says a light value that isn't a colour on the Light field, and clears it once changed", async () => {
+    const onChange = vi.fn();
+    render(<Spied onChange={onChange} />);
+    const editor = await openAdd();
+    const light = within(editor).getByLabelText("Light");
+    fireEvent.change(light, { target: { value: "12px" } });
+    fireEvent.blur(light);
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    expect(onChange).not.toHaveBeenCalled();
+    const said = within(editor).getByRole("status");
+    expect(said.textContent).not.toBe("");
+    expect(
+      within(editor).getByLabelText("Name").getAttribute("aria-invalid")
+    ).toBeNull();
+    expect(
+      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+        ""
+    ).toContain(said.id);
+    fireEvent.change(within(editor).getByLabelText("Light"), {
+      target: { value: "#ff0000" },
+    });
+    fireEvent.blur(within(editor).getByLabelText("Light"));
+    expect(within(editor).queryByRole("status")).toBeNull();
+  });
+
+  it("draws no second Add color where the site has no colours yet", () => {
+    const none = { tokens: [] } as SiteTokenSet;
+    render(
+      <TokensPanel
+        tokens={none}
+        currentTokens={() => none}
+        onChange={() => undefined}
+        groups={["colours"]}
+      />
+    );
+    expect(screen.getAllByRole("button", { name: /^Add color/ })).toHaveLength(
+      1
+    );
   });
 
   it("offers no add at all to a role that may not change Design", () => {

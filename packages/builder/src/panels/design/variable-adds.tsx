@@ -200,23 +200,28 @@ export interface ColourDraft {
   readonly group?: string | undefined;
 }
 
+/** Why a draft can't be added, and the field it is about. */
+export interface DraftIssue {
+  readonly issue: string;
+  readonly field: "name" | "light" | "dark";
+}
+
 /**
  * The site's colours with the draft added, named, valued and placed in its
  * group, as one change, so one undo takes it back; or why it can't be, in
- * words. An empty name keeps the name a new colour gets.
+ * words, with the field it is about. An empty name keeps the name a new
+ * colour gets.
  */
 export function addedColour(
   tokens: SiteTokenSet | undefined,
   draft: ColourDraft
-):
-  | { readonly tokens: SiteTokenSet; readonly at: number }
-  | { readonly issue: string } {
+): { readonly tokens: SiteTokenSet; readonly at: number } | DraftIssue {
   const made = addVariable(tokens, "colour");
   const { at } = made;
   let next = made.tokens;
   if (draft.name.trim() !== "") {
     const issue = variableLabelIssue(next, at, draft.name);
-    if (issue !== undefined) return { issue };
+    if (issue !== undefined) return { issue, field: "name" };
     next = labelNewVariable(next, at, draft.name);
   }
   for (const [mode, value] of [
@@ -225,7 +230,7 @@ export function addedColour(
   ] as const) {
     if (value === undefined) continue;
     const written = writeTokenValue(next, at, mode, value);
-    if ("issue" in written) return { issue: written.issue };
+    if ("issue" in written) return { issue: written.issue, field: mode };
     next = written.tokens;
   }
   return { tokens: inColourGroup(next, at, draft.group), at };
@@ -244,10 +249,12 @@ function startColour(tokens: SiteTokenSet): string {
  * The add editor: a preview of the colour, its name, the group it joins
  * (starting on the one handed in), its Light value and, with "Different
  * color in dark mode" on, its Dark one, its contrast, then Cancel and "Add
- * color". Nothing is written until "Add color".
+ * color". Nothing is written until "Add color". Why a value can't be used
+ * is said under the field it is about, and goes once that field changes.
  */
 export function ColourAddEditor({
   tokens,
+  current,
   suppliedOf,
   groups,
   startGroup,
@@ -255,6 +262,11 @@ export function ColourAddEditor({
   onCancel,
 }: {
   tokens: SiteTokenSet;
+  /**
+   * The site's colours as they are now, which the new one is added to: the
+   * latest, not the set this editor was drawn with.
+   */
+  current: () => SiteTokenSet;
   suppliedOf: (identity: string) => SiteToken | undefined;
   /** The named groups of colours, in the site's order. */
   groups: readonly string[];
@@ -273,11 +285,15 @@ export function ColourAddEditor({
       ? startGroup
       : groups[0]
   );
-  const [issue, setIssue] = React.useState<string | undefined>();
+  const [refused, setRefused] = React.useState<DraftIssue | undefined>();
+  const issueId = `${id}-issue`;
+  // The reason's id, on the field it is about.
+  const reasonFor = (field: DraftIssue["field"]): string | undefined =>
+    refused?.field === field ? issueId : undefined;
   const add = (): void => {
-    const made = addedColour(tokens, { name, light, dark, group });
+    const made = addedColour(current(), { name, light, dark, group });
     if ("issue" in made) {
-      setIssue(made.issue);
+      setRefused(made);
       return;
     }
     onAdd(made);
@@ -302,11 +318,11 @@ export function ColourAddEditor({
           autoComplete="off"
           placeholder="For example, Accent"
           value={name}
-          aria-invalid={issue === undefined ? undefined : true}
-          aria-describedby={issue === undefined ? undefined : `${id}-issue`}
+          aria-invalid={reasonFor("name") === undefined ? undefined : true}
+          aria-describedby={reasonFor("name")}
           onChange={event => {
             setName(event.currentTarget.value);
-            setIssue(undefined);
+            setRefused(undefined);
           }}
         />
       </div>
@@ -333,7 +349,11 @@ export function ColourAddEditor({
         label="Light"
         value={light}
         readOnly={false}
-        onCommit={setLight}
+        refusedBy={reasonFor("light")}
+        onCommit={value => {
+          setLight(value);
+          setRefused(undefined);
+        }}
         mode="light"
       />
       <div className="nx-colour-add__switch">
@@ -351,7 +371,11 @@ export function ColourAddEditor({
           label="Dark"
           value={dark}
           readOnly={false}
-          onCommit={setDark}
+          refusedBy={reasonFor("dark")}
+          onCommit={value => {
+            setDark(value);
+            setRefused(undefined);
+          }}
           mode="dark"
         />
       )}
@@ -359,9 +383,9 @@ export function ColourAddEditor({
         colour={{ light, dark }}
         partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
       />
-      {issue === undefined ? null : (
-        <p className="nx-vars-editor__issue" id={`${id}-issue`} role="status">
-          {issue}
+      {refused === undefined ? null : (
+        <p className="nx-vars-editor__issue" id={issueId} role="status">
+          {refused.issue}
         </p>
       )}
       <div className="nx-colour-add__actions">

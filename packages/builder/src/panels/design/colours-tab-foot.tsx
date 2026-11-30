@@ -9,7 +9,11 @@
  *
  * @module colours-tab-foot
  */
-import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  tokenIdentity,
+  type SiteToken,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { Popover } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
@@ -32,6 +36,7 @@ export interface PinnedAdd {
 export function ColoursTabFoot({
   groups,
   tokens,
+  current,
   readOnly,
   suppliedOf,
   startGroup,
@@ -40,6 +45,8 @@ export function ColoursTabFoot({
 }: {
   groups: readonly { readonly group: VariableGroup }[];
   tokens: SiteTokenSet;
+  /** The site's colours as they are now, which an add builds on. */
+  current: () => SiteTokenSet;
   readOnly: boolean;
   suppliedOf: (identity: string) => SiteToken | undefined;
   /** The group the add editor's menu starts on. */
@@ -55,6 +62,7 @@ export function ColoursTabFoot({
         <div className="nx-colours-foot__adds">
           <PinnedColourAdd
             tokens={tokens}
+            current={current}
             suppliedOf={suppliedOf}
             startGroup={startGroup}
             onAdd={onAdd}
@@ -76,23 +84,31 @@ export function ColoursTabFoot({
  * "+ Add color" and the add editor it opens beside the panel. Nothing is
  * written until the editor's own "Add color"; Cancel, Escape or a click
  * outside leave the colours as they were.
+ *
+ * Once a colour is added, focus goes to its row, its group opened for it;
+ * where a search or a filter hides the row, focus stays on this button. A
+ * line read out says what was added either way.
  */
 function PinnedColourAdd({
   tokens,
+  current,
   suppliedOf,
   startGroup,
   onAdd,
 }: {
   tokens: SiteTokenSet;
+  current: () => SiteTokenSet;
   suppliedOf: (identity: string) => SiteToken | undefined;
   startGroup: string | undefined;
   onAdd: (added: PinnedAdd) => void;
 }): React.JSX.Element {
   const host = React.useContext(ColourGroupHostContext);
   const [open, setOpen] = React.useState(false);
+  const [said, setSaid] = React.useState("");
   const line = React.useRef<HTMLDivElement>(null);
-  // Once a colour is added, focus goes to its row, not back to this button.
-  const added = React.useRef(false);
+  const button = React.useRef<HTMLButtonElement>(null);
+  // The row key of the colour just added, which focus goes to.
+  const added = React.useRef<string | null>(null);
   const names = [
     ...colourGroups(tokens).map(group => group.name),
     ...(host?.pending ?? []),
@@ -102,36 +118,59 @@ function PinnedColourAdd({
       <BesidePanelAnchor row={line} />
       <div className="nx-colours-foot__add" ref={line}>
         <button
+          ref={button}
           type="button"
           className="nx-vars__add-row"
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
-            added.current = false;
+            added.current = null;
+            setSaid("");
             setOpen(true);
           }}
         >
           <Plus aria-hidden="true" size={14} />
           Add color
         </button>
+        <span className="nx-sr-only" role="status">
+          {said}
+        </span>
       </div>
       <BesidePanelContent
         className="nx-vars-editor"
         aria-label="Add a color"
         onCloseAutoFocus={event => {
-          if (added.current) event.preventDefault();
+          const key = added.current;
+          if (key === null) return;
+          event.preventDefault();
+          // Once the panel has drawn the new row in its opened group.
+          window.setTimeout(() => {
+            const row =
+              button.current?.ownerDocument.querySelector<HTMLElement>(
+                `[data-variable-key="${CSS.escape(key)}"]`
+              );
+            (row ?? button.current)?.focus();
+          }, 0);
         }}
       >
         {open ? (
           <ColourAddEditor
             tokens={tokens}
+            current={current}
             suppliedOf={suppliedOf}
             groups={names}
             startGroup={startGroup}
             onCancel={() => setOpen(false)}
             onAdd={made => {
-              added.current = true;
-              const group = made.tokens.tokens[made.at]?.group;
+              const token = made.tokens.tokens[made.at];
+              const group = token?.group;
+              added.current = token === undefined ? null : tokenIdentity(token);
+              const name = token?.label ?? "New color";
+              setSaid(
+                group === undefined
+                  ? `${name} added`
+                  : `${name} added to ${group}`
+              );
               onAdd({ ...made, group });
               setOpen(false);
             }}
