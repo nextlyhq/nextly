@@ -437,7 +437,7 @@ describe("the canvas's right-click menu", () => {
     register();
     const { container } = mount(editorSpy(pair(), "a"));
     fireEvent.contextMenu(blockElement(container));
-    expect(screen.getByRole("menu").style.maxWidth).toBe("18rem");
+    expect(screen.getByRole("menu").style.maxWidth).toBe("288px");
   });
 
   it("keeps an unavailable verb, carrying the reason it is unavailable", () => {
@@ -572,6 +572,35 @@ describe("the canvas's right-click menu", () => {
       fireEvent.contextMenu(last);
       expect(offers("Move down")).toBe(false);
       expect(offers("Move up")).toBe(true);
+    });
+
+    it("offers Move out from inside a container, after Move down, in order", () => {
+      registerStack();
+      const { container } = mount(editorSpy(nested(), "a"));
+      fireEvent.contextMenu(blockElement(container));
+      const moves = itemNames()
+        .map(text =>
+          ["Select parent", "Move up", "Move down", "Move in", "Move out"].find(
+            name => text.startsWith(name)
+          )
+        )
+        .filter(name => name !== undefined);
+      // Move up (first here) and Move in (nothing above) can never apply.
+      expect(moves).toEqual(["Select parent", "Move down", "Move out"]);
+    });
+
+    it("leaves out a move a locked block could never make, though the lock refuses the rest", () => {
+      // Unlocking would not make Move up possible on the first block, so it
+      // is left out; Move down stays, dimmed with the lock's reason.
+      register();
+      const locked = pair({ locked: true } as Partial<BlockNode>);
+      const { container } = mount(editorSpy(locked, "a"));
+      fireEvent.contextMenu(blockElement(container));
+      expect(offers("Move up")).toBe(false);
+      const down = screen
+        .getAllByRole("menuitem")
+        .find(item => item.textContent?.startsWith("Move down"));
+      expect(down?.getAttribute("data-disabled")).not.toBeNull();
     });
 
     it("leaves out Select parent at the page's top level", () => {

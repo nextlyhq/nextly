@@ -316,8 +316,9 @@ describe("what a change to the component reaches", () => {
     expect(reachLine(undefined)).not.toMatch(/other pages/);
   });
 
-  it("says it is only on this page when one page uses it", () => {
+  it("says it is only on this page when one page uses it, or none saved yet does", () => {
     expect(reachLine(1)).toMatch(/^Only on this page\./);
+    expect(reachLine(0)).toMatch(/^Only on this page\./);
   });
 
   it("says how many pages use it when more than one do", () => {

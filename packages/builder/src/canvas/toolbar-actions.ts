@@ -575,6 +575,18 @@ function singleMove<Id extends string>(
   position: MovePosition = POSITION_WITHOUT_DEFINITIONS,
   judge?: MoveJudge
 ): Omit<ToolbarAction, "id"> & { readonly id: Id } {
+  const to = position(document, selectedId, direction);
+  // An edge first: a move with nowhere to go can never apply here, locked or
+  // not, since unlocking would not give it anywhere to go.
+  if (to === null) {
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
+  }
   const moveLock = lockBlockingMove(document, selectedId);
   if (moveLock !== undefined) {
     return {
@@ -584,7 +596,6 @@ function singleMove<Id extends string>(
       reason: lockedBy(moveLock, selectedId, "move"),
     };
   }
-  const to = position(document, selectedId, direction);
   // The placement rule's refusal, said where the author would press.
   const refused =
     to === null || judge === undefined

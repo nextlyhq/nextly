@@ -80,7 +80,7 @@ export function reachLine(usedOn: number | undefined): string {
   const where =
     usedOn === undefined
       ? "Not counted yet"
-      : usedOn === 1
+      : usedOn <= 1
         ? "Only on this page"
         : `Used on ${usedOn} pages`;
   return `${where}. A new setting keeps showing what each one shows now, until a page binds it or sets it.`;

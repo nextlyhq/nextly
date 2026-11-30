@@ -736,10 +736,28 @@ describe("a long name in a Layers row", () => {
     expect(label.textContent).toBe(long);
     // Its end in a part that never shrinks, so a cut falls in the middle.
     const end = label.querySelector(".nx-layer-row__label-end");
-    expect(end?.textContent).toBe("Excavators");
+    expect(end?.textContent).toBe(" · Excavators");
     expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
-      long.slice(0, long.length - "Excavators".length)
+      "Testimonials carousel with quotes"
     );
+  });
+
+  it("splits a short copy name at its dot, so the copy's own text is the part kept", () => {
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: "Category chip · Wheels" })],
+    } as BlockDocument);
+    const label = window.document.querySelector<HTMLElement>(
+      '.nx-layer-row__label[data-nx-layer="a"]'
+    );
+    // The space before the copy's text is the end's, where it is kept.
+    expect(label?.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Wheels"
+    );
+    expect(
+      label?.querySelector(".nx-layer-row__label-start")?.textContent
+    ).toBe("Category chip");
   });
 
   it("keeps a short name whole, in one piece", () => {

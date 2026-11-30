@@ -414,6 +414,10 @@ test.describe("a block locked in Layers", () => {
     );
     const width = (await menu.boundingBox())?.width ?? Infinity;
     expect(width).toBeLessThanOrEqual(288);
+    // Capped, not merely narrow today: a longer reason would wrap, not widen.
+    expect(
+      await menu.evaluate(element => getComputedStyle(element).maxWidth)
+    ).toBe("288px");
     const [verbBox, reasonBox] = await item.evaluate(element => {
       const [verb, reason] = [...element.querySelectorAll(":scope > span")];
       const box = (node: Element | undefined) => {

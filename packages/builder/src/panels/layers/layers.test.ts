@@ -16,6 +16,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type ComponentDocument,
+  settingBindingKey,
 } from "@nextlyhq/blocks-engine";
 
 import {
@@ -230,6 +231,36 @@ describe("a component placement's name", () => {
         props: { componentId: "cmp-plain" },
       });
       expect(layerLabel(rule, undefined, library)).toBe("Rule");
+    });
+
+    it("shortens a long text and reads a text of many lines as one", () => {
+      const long = "A".repeat(60);
+      const label = layerLabel(copy("e", { label: long }), undefined, library);
+      expect(label.startsWith("Category chip · ")).toBe(true);
+      // Capped, so the component's name is never pushed out of the row.
+      expect(label.length).toBeLessThanOrEqual("Category chip · ".length + 40);
+      expect(label.endsWith("…")).toBe(true);
+      expect(
+        layerLabel(
+          copy("f", { label: "Line one\n  Line two" }),
+          undefined,
+          library
+        )
+      ).toBe("Category chip · Line one Line two");
+    });
+
+    it("names a copy whose text is bound to a field by the component alone", () => {
+      // Its stored words are not what the page draws there.
+      const bound = copy(
+        "g",
+        { label: "Excavators" },
+        {
+          bindings: {
+            [settingBindingKey("label")]: { kind: "field", path: "title" },
+          },
+        }
+      );
+      expect(layerLabel(bound, undefined, library)).toBe("Category chip");
     });
 
     it("keeps the name an author gave a copy", () => {

@@ -45,6 +45,7 @@ import {
   hiddenOnDevice,
   instanceExposure,
   isComponentInstance,
+  settingBindingKey,
   type AnyBlockDefinition,
   type BlockDocument,
   type BlockNode,
@@ -112,13 +113,50 @@ function firstTextOf(
   placement: BlockNode
 ): string | undefined {
   if (document === null || document === undefined) return undefined;
+  // Kept per placement and component: Layers draws every row on every
+  // render, and a placement keeps its identity across unrelated edits.
+  let byDocument = FIRST_TEXTS.get(placement);
+  if (byDocument === undefined) {
+    byDocument = new WeakMap();
+    FIRST_TEXTS.set(placement, byDocument);
+  }
+  if (byDocument.has(document)) return byDocument.get(document);
+  const text = readFirstText(document, placement);
+  byDocument.set(document, text);
+  return text;
+}
+
+/** {@link firstTextOf}'s answers, by placement and component document. */
+const FIRST_TEXTS = new WeakMap<
+  BlockNode,
+  WeakMap<ComponentDocument, string | undefined>
+>();
+
+/** The longest a copy's own text runs in its name, so the title stays. */
+const COPY_TEXT_LONGEST = 40;
+
+function readFirstText(
+  document: ComponentDocument,
+  placement: BlockNode
+): string | undefined {
   const first = instanceExposure(document, placement).properties.find(
     row => row.property.type === "text"
   );
-  const value = first?.cleared === true ? undefined : first?.value;
+  if (first === undefined) return undefined;
+  // A text bound to a field shows the field's words, not its stored ones.
+  if (
+    placement.bindings?.[settingBindingKey(first.property.id)] !== undefined
+  ) {
+    return undefined;
+  }
+  const value = first.cleared ? undefined : first.value;
   if (typeof value !== "string") return undefined;
-  const words = value.trim();
-  return words === "" ? undefined : words;
+  // One line, as a row is: a text of many lines reads as one.
+  const words = value.replace(/\s+/g, " ").trim();
+  if (words === "") return undefined;
+  return words.length <= COPY_TEXT_LONGEST
+    ? words
+    : `${words.slice(0, COPY_TEXT_LONGEST - 1).trimEnd()}…`;
 }
 
 /**

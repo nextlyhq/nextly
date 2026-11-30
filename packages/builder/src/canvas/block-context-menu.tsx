@@ -156,7 +156,7 @@ interface MenuEntry {
 }
 
 /** The block menu's widest: 288px, so its reasons wrap under their items. */
-const BLOCK_MENU_MAX_WIDTH = "18rem";
+const BLOCK_MENU_MAX_WIDTH = "288px";
 
 /** The item's layout: stacked under a reason or note, with room for a mark. */
 function itemClass(action: MenuEntry): string | undefined {

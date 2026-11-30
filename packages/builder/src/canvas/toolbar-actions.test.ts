@@ -776,9 +776,13 @@ describe("depthMoveActions", () => {
       ]),
     ]);
     const moves = depthMoveActions(document, "outer");
-    expect(moves.map(move => [move.id, move.enabled, move.reason])).toEqual([
-      ["move-in", false, "Heading inside this block is locked."],
-      ["move-out", false, "Heading inside this block is locked."],
+    // Move out at the top level is an edge, not the lock's doing: unlocking
+    // would not give it anywhere to go, so it says the edge and is marked so.
+    expect(
+      moves.map(move => [move.id, move.enabled, move.reason, move.atEdge])
+    ).toEqual([
+      ["move-in", false, "Heading inside this block is locked.", undefined],
+      ["move-out", false, "Already at the top level of the page", true],
     ]);
   });
 

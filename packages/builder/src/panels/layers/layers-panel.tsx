@@ -303,18 +303,18 @@ function markOf(
   return node.component ? "component" : icons.get(node.type);
 }
 
-/** The names a row shortens in the middle rather than at the end. */
+/** A name with no copy's text in it, longer than this, is cut in the middle. */
 const MIDDLE_CUT_LONGER_THAN = 24;
 
-/** How much of a long name's end stays when it has no " · " part. */
+/** How much of such a name's end stays. */
 const KEPT_END = 10;
 
 /**
  * A row's name, shortened in the middle where the row is too narrow: its
- * start shrinks under an ellipsis and its end always shows, since the end is
- * what tells two long names apart (a copy's own text after its component's
- * name, "Category chip · Excavators"). The whole name is on hover. A short
- * name stays one piece, as it rarely needs cutting.
+ * start shrinks under an ellipsis and its end stays, since the end is what
+ * tells two names apart. A copy's name is cut at its " · ", so its own text
+ * ("Category chip · Excavators") is the end, whatever its length; another
+ * long name keeps its last few characters. The whole name is on hover.
  */
 function RowName({
   id,
@@ -323,18 +323,20 @@ function RowName({
   id: string;
   label: string;
 }): React.JSX.Element {
-  if (label.length <= MIDDLE_CUT_LONGER_THAN) {
+  const joint = label.indexOf(" · ");
+  const cut =
+    joint > 0
+      ? joint
+      : label.length > MIDDLE_CUT_LONGER_THAN
+        ? label.length - KEPT_END
+        : -1;
+  if (cut < 0) {
     return (
       <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
         {label}
       </span>
     );
   }
-  const joint = label.lastIndexOf(" · ");
-  const cut =
-    joint > 0 && label.length - joint - 3 > 0
-      ? joint + 3
-      : label.length - KEPT_END;
   return (
     <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
       <span className="nx-layer-row__label-start">{label.slice(0, cut)}</span>
