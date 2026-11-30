@@ -263,8 +263,11 @@ async function addForm(
     const tally = tallyOf(tallies, id);
     if (candidate.access === "read") {
       // Only what the removal must rewrite: a Menu's choice is left as it is
-      // wherever it is stored, so it holds nothing out of reach.
+      // wherever it is stored, so it holds nothing out of reach, and its
+      // Menus are counted all the same.
       if (use.styles + use.hides > 0) tally.unaddressable = true;
+      tally.menus += use.menus;
+      tally.draft ||= form.draft && use.menus > 0;
       continue;
     }
     tally.styles += use.styles;

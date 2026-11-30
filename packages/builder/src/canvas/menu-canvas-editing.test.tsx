@@ -231,10 +231,15 @@ const dropdownOf = (root: HTMLElement, id: string) =>
     .closest("[data-nx-menu-sub]")!
     .querySelector(":scope > [data-nx-menu-dropdown]")!;
 
-function click(element: Element, detail = 1): void {
+function click(element: Element, detail = 1, keys: MouseEventInit = {}): void {
   act(() => {
     element.dispatchEvent(
-      new MouseEvent("click", { bubbles: true, cancelable: true, detail })
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        detail,
+        ...keys,
+      })
     );
   });
 }
@@ -272,6 +277,18 @@ describe("a click on a menu link on the canvas", () => {
     click(label(root, "home"), 1);
     click(label(root, "home"), 2);
     expect(editor.askSetting).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a Shift, Ctrl or Cmd click to the canvas's own selection", async () => {
+    const { root, editor } = await mount("t");
+    for (const keys of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+    ]) {
+      click(label(root, "home"), 1, keys);
+    }
+    expect(editor.askSetting).not.toHaveBeenCalled();
   });
 
   it("asks nothing for a click elsewhere in the Menu, or on another block", async () => {
@@ -399,5 +416,21 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     await redrawPage();
     expect([...shown]).toEqual([]);
     moved = false;
+  });
+
+  it("moves the open row's dropdown from popover to fold when the Menu starts showing ☰ at this width", async () => {
+    const { root, wide } = await mount();
+    act(() => holders?.link.set("services"));
+    const item = label(root, "services").closest("[data-nx-menu-sub]")!;
+    const fold = item.querySelector("[data-nx-menu-fold]")!;
+    expect(shown.has(dropdownOf(root, "services"))).toBe(true);
+    // "Show ☰ menu on" changed: the same item, now drawn as a fold.
+    wide.textContent = "[data-nx-menu-fold]{display:block !important}";
+    await act(async () => {
+      root.querySelector("nav")!.setAttribute("data-nx-menu-phone", "991");
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(shown.has(dropdownOf(root, "services"))).toBe(false);
+    expect(fold.hasAttribute("open")).toBe(true);
   });
 });

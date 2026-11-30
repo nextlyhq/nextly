@@ -131,11 +131,17 @@ function hide(element: HTMLElement): void {
  * one, an open fold where the fold is what shows. Answers how to take it
  * back.
  */
+/** Whether a dropdown's item shows its fold rather than its popover. */
+function showsFold(item: Element): boolean {
+  const fold = childWith(item, FOLD);
+  const view = item.ownerDocument.defaultView;
+  return fold !== null && view?.getComputedStyle(fold).display !== "none";
+}
+
 function openDropdown(item: Element): (() => void) | undefined {
   const fold = childWith(item, FOLD);
   const list = childWith(item, DROPDOWN);
-  const view = item.ownerDocument.defaultView;
-  if (fold !== null && view?.getComputedStyle(fold).display !== "none") {
+  if (fold !== null && showsFold(item)) {
     if (fold.hasAttribute("open")) return undefined;
     fold.setAttribute("open", "");
     return () => fold.removeAttribute("open");
@@ -180,6 +186,12 @@ export function MenuCanvasEditing({
     if (root === null) return;
     const clicked = (event: MouseEvent): void => {
       if (event.detail > 1) return;
+      // A click with Shift, Ctrl or Cmd adds to the selection or takes from
+      // it, as on any block: no row is asked for, which would select the
+      // Menu alone.
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
       const { document, askSetting, select } = latest.current;
       const found = clickedLink(event.target, document);
       if (found === null) return;
@@ -209,15 +221,22 @@ export function MenuCanvasEditing({
   // out of its dropdown).
   React.useEffect(() => {
     if (selected === null || openLink === null) return;
-    let opened: Element | null = null;
+    let opened: { item: Element | null; asFold: boolean } = {
+      item: null,
+      asFold: false,
+    };
     let undo: (() => void) | undefined;
     const apply = (): void => {
       const root = rootOf();
       const menu = root === null ? null : menuElement(root, selected);
       const item = menu === null ? null : dropdownItemOf(menu, openLink);
-      if (item === opened) return;
+      // A fold where the Menu shows folds (its phone menu, or a browser with
+      // no popover), else a popover: "Show ☰ menu on" changed at the same
+      // width turns one into the other on the same item.
+      const asFold = item !== null && showsFold(item);
+      if (item === opened.item && asFold === opened.asFold) return;
       undo?.();
-      opened = item;
+      opened = { item, asFold };
       undo = item === null ? undefined : openDropdown(item);
     };
     apply();

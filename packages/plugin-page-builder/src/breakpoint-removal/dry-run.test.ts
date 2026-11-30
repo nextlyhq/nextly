@@ -245,6 +245,11 @@ describe("a breakpoint removal counted across the site", () => {
       ])
     );
     expect(run.removed[0]?.unaddressable).toBe(1);
+    // The Menu's page is counted, so the save asks first.
+    expect(run.removed[0]?.places.pages).toMatchObject({
+      documents: 1,
+      menus: 1,
+    });
   });
 
   it("names only what the caller may read, and lists the locked", async () => {
