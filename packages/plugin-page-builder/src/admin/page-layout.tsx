@@ -22,6 +22,7 @@ import {
   headerAndFooterLabel,
   ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
   ownHeaderMade,
 } from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
@@ -868,6 +869,8 @@ function offerUndo(
               );
             } else if (header === "in-use") {
               toast.message(ownHeaderKeptInUse(made.title));
+            } else if (header === "unchecked") {
+              toast.message(ownHeaderKeptUnchecked(made.title));
             } else if (header === "unfinished") {
               toast.message(ownHeaderDeleteUnfinished(made.title));
             }
