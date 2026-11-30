@@ -35,6 +35,7 @@ import {
 } from "../../panels/design/variable-choice";
 import { variablesFor, type SiteVariable } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
+import { useChoiceLine } from "../choice-line";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { arrowTo } from "../segment-choices";
@@ -129,6 +130,12 @@ export const CONTENT_WIDTH_CHOICES = [
 
 const CHOICES = CONTENT_WIDTH_CHOICES;
 
+/**
+ * What Full width does, in its tooltip, and under the buttons right after
+ * the author chooses it. Boxed's line says the width in force instead.
+ */
+const EDGE_TO_EDGE = "Content runs edge to edge.";
+
 /** Boxed and Full width, as a radio group of picture buttons. */
 function WidthChoices({
   contained,
@@ -156,6 +163,7 @@ function WidthChoices({
           writes={
             choice.contained ? `class="${CONTENT_WIDTH_CLASS}"` : undefined
           }
+          summary={choice.contained ? undefined : EDGE_TO_EDGE}
         >
           <button
             type="button"
@@ -292,6 +300,36 @@ function OwnWidthField({
 }
 
 /**
+ * Whether a container's own width field shows: while Boxed, once it holds a
+ * width of its own or the author asked to give it one.
+ */
+function ownFieldShown(
+  contained: boolean,
+  own: boolean,
+  changing: boolean
+): boolean {
+  return contained && (own || changing);
+}
+
+/**
+ * Full width's line: shown once the author chooses a width, until another
+ * block is selected, and the choice that shows it.
+ */
+function useFullWidthLine(onContained: (contained: boolean) => void): {
+  choose: (contained: boolean) => void;
+  fullWidthLine: string | null;
+} {
+  const line = useChoiceLine();
+  return {
+    choose: contained => {
+      line.chose();
+      onContained(contained);
+    },
+    fullWidthLine: line.shown ? EDGE_TO_EDGE : null,
+  };
+}
+
+/**
  * Content width: Boxed or Full width, what is in force, and a width of the
  * container's own.
  */
@@ -311,6 +349,7 @@ export function ContentWidthControl({
   const siteWords = siteWidthWords(variables);
   const own = width !== undefined;
   const isHeld = held !== undefined;
+  const { choose, fullWidthLine } = useFullWidthLine(onContained);
   return (
     // A fieldset, so a hold disables every control inside it at once: the
     // buttons, the field, and a held variable's chip and its list.
@@ -327,12 +366,12 @@ export function ContentWidthControl({
           contained={contained}
           labelId={labelId}
           held={isHeld}
-          onContained={onContained}
+          onContained={choose}
         />
       </div>
       <p className="nx-content-width__line" aria-live="polite">
         {!contained ? (
-          "Content runs edge to edge."
+          fullWidthLine
         ) : (
           <>
             Boxed to <b>{own ? widthWords(width, variables) : siteWords}</b>
@@ -355,7 +394,7 @@ export function ContentWidthControl({
           </>
         )}
       </p>
-      {contained && (own || changing) ? (
+      {ownFieldShown(contained, own, changing) ? (
         <OwnWidthField
           width={width}
           siteWords={siteWords}
