@@ -333,12 +333,10 @@ export const OWN_DESIGN_WORDS = {
     "It starts as a copy of the published template. Later changes to the template won't reach it.",
   /** The Design card's heading, naming the collection template that draws the entry. */
   heading: (template: string): string => `Design: ${template}`,
-  everyUses: (singular: string, plural: string): string =>
-    `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
   /**
-   * Said in place of `everyUses`, and of what visitors see of an own design,
-   * while the collection has no address: no entry is a page yet, whatever
-   * its design.
+   * Said under the card's line, and in place of what visitors see of an own
+   * design, while the collection has no address: no entry is a page yet,
+   * whatever its design.
    */
   noAddress: (plural: string): string =>
     `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
@@ -346,6 +344,8 @@ export const OWN_DESIGN_WORDS = {
   /** Said instead of "Set the address" to someone who may not set it. */
   whoSetsAddress: "Someone who manages template routing can set the address.",
   preview: "Preview",
+  /** The one-line card's ⋯ menu, named for a screen reader. */
+  moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",
   remove: "Remove own design…",

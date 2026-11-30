@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+
 import { Check, Copy } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import { useCopyToClipboard } from "@admin/hooks/useCopyToClipboard";
@@ -23,16 +25,38 @@ export function formatId(id: string | null | undefined): string {
 }
 
 /**
+ * Copies a document's id whole. The id on screen is shortened, so a copy the
+ * browser refuses says so and shows the whole id to copy by hand.
+ */
+function useCopyDocumentId(id: string | null | undefined): {
+  copied: boolean;
+  copy: () => void;
+} {
+  return useCopyToClipboard(id ?? "", () =>
+    toast.error("Couldn't copy the ID", { description: id ?? "" })
+  );
+}
+
+/**
+ * "Copy ID" as the title's menu runs it: the same copy as the panel's
+ * button, said in a toast once the copy is made, since the menu has closed
+ * and no mark beside the id is on screen.
+ */
+export function useCopyIdAction(id: string | null | undefined): () => void {
+  const { copied, copy } = useCopyDocumentId(id);
+  useEffect(() => {
+    if (copied) toast.success("ID copied");
+  }, [copied]);
+  return copy;
+}
+
+/**
  * A document's id, shortened, and a control that copies it whole. The rail
  * draws it on a wide screen and the meta strip wherever the rail is not, so
  * the id is offered at every width, copied the same way.
  */
 export function DocumentIdCopy({ id }: { id?: string | null | undefined }) {
-  // The id on screen is shortened, so a copy the browser refuses says so and
-  // shows the whole id to copy by hand.
-  const { copied, copy } = useCopyToClipboard(id ?? "", () =>
-    toast.error("Couldn't copy the ID", { description: id ?? "" })
-  );
+  const { copied, copy } = useCopyDocumentId(id);
 
   return (
     <>

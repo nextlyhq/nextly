@@ -119,7 +119,7 @@ test.describe("where a Single opens", () => {
       "What this is",
       "Last changed",
       "Shown on (from the builder)",
-      "For developers",
+      "Details",
     ]) {
       await expect(page.getByRole("region", { name: section })).toBeVisible();
     }

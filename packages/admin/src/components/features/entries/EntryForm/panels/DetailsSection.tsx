@@ -18,12 +18,39 @@ import { Check, Clock, Copy, Hash, Link } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useCopyToClipboard } from "@admin/hooks/useCopyToClipboard";
+import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import { usePersistedState } from "@admin/hooks/usePersistedState";
 
 import { DocumentIdCopy, formatId } from "../DocumentIdCopy";
 import { changerWords, type EntryChanger } from "../entry-details-read";
 import type { EntryData } from "../useEntryForm";
 
-import { PanelSection } from "./PanelSection";
+import { PanelSection, type PanelSectionFold } from "./PanelSection";
+
+/** Whether Details is open or folded, as it is remembered. */
+type DetailsFold = "open" | "folded";
+
+function isDetailsFold(value: string): value is DetailsFold {
+  return value === "open" || value === "folded";
+}
+
+/**
+ * Details' fold, the same on every entry and Single and remembered for the
+ * signed-in person, by their id, so two people sharing a browser keep their
+ * own. Open until they fold it.
+ */
+export function useDetailsFold(): PanelSectionFold {
+  const { user } = useDashboardUser();
+  const [fold, setFold] = usePersistedState<DetailsFold>(
+    `nextly:admin:details-fold:${user?.id ?? "signed-out"}`,
+    "open",
+    isDetailsFold
+  );
+  return {
+    open: fold === "open",
+    onOpenChange: open => setFold(open ? "open" : "folded"),
+  };
+}
 
 export interface DetailsSectionProps {
   entry?: EntryData | null;
@@ -54,8 +81,9 @@ export function DetailsSection({
     entry?.updatedAt ??
     (entry?.updated_at as string | undefined) ??
     undefined;
+  const fold = useDetailsFold();
   return (
-    <PanelSection title="Details">
+    <PanelSection title="Details" fold={fold}>
       <dl className="space-y-3">
         <DetailRow icon={Hash} label="ID">
           <DocumentIdCopy id={entry?.id} />

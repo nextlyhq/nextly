@@ -155,10 +155,6 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     word: "Shown on (from the builder)",
     file: "plugin-page-builder/src/shown-on-contract.ts",
   },
-  {
-    word: "For developers",
-    file: "admin/src/components/features/entries/EntryForm/panels/SinglePanelSections.tsx",
-  },
   ...["Pinned", "Recent", /^View all pins \(\{…\}\)$/].map(word => ({
     word,
     file: "admin/src/components/features/dashboard/ContinueCard.tsx",

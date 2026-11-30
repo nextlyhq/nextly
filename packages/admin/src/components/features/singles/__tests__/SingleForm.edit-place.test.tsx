@@ -259,7 +259,7 @@ describe("the edit page's place in the Single editor", () => {
     // After Details' place, which a Single's panel fills with "For
     // developers".
     expect(notes.previousElementSibling).toBe(
-      screen.getByRole("region", { name: "For developers" })
+      screen.getByRole("region", { name: "Details" })
     );
     expect(
       JSON.parse(screen.getByTestId("plugin-section").textContent ?? "")
