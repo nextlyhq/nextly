@@ -112,6 +112,7 @@ export { MENU_EMPTY_ATTRIBUTE } from "./blocks/menu";
 export {
   PHONE_MENU_ALWAYS,
   PHONE_MENU_NEVER,
+  phoneMenuSizeOf,
   phoneMenuWidthOf,
   type PhoneMenuWidth,
 } from "./blocks/menu-phone";

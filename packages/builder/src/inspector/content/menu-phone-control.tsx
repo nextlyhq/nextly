@@ -25,6 +25,7 @@ import {
 import {
   PHONE_MENU_ALWAYS,
   PHONE_MENU_NEVER,
+  phoneMenuSizeOf,
   phoneMenuWidthOf,
 } from "@nextlyhq/blocks-react";
 import {
@@ -99,22 +100,17 @@ function phoneMenuChoices(
 }
 
 /**
- * The choice a Menu's setting stands at: the one stored, where the site
- * still has it; else the default, the screen size the Menu shows "☰" at
- * when none is chosen (the widest with a width), or "Never" where the site
- * has none, as the Menu draws it then.
+ * The choice a Menu's setting stands at, as the Menu reads it where it is
+ * drawn: the one stored, where the site still has it; else the default.
  */
 function phoneMenuChoiceOf(
   stored: unknown,
   sizes: BreakpointSet | undefined
 ): string {
-  if (stored === PHONE_MENU_NEVER || stored === PHONE_MENU_ALWAYS) {
-    return stored;
-  }
-  const ordered = sizesWithWidth(sizes);
-  const kept = ordered.find(size => size.id === stored);
-  if (kept !== undefined) return kept.id;
-  return ordered[ordered.length - 1]?.id ?? PHONE_MENU_NEVER;
+  const size = phoneMenuSizeOf(stored, sizes?.viewport);
+  if (size === "never") return PHONE_MENU_NEVER;
+  if (size === "all") return PHONE_MENU_ALWAYS;
+  return size.id;
 }
 
 /**

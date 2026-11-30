@@ -15,6 +15,7 @@ import {
   type BreakpointDef,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
+import { phoneMenuSizeOf } from "@nextlyhq/blocks-react";
 
 import type {
   PlaceCount,
@@ -163,15 +164,16 @@ function menusOf(removed: RemovedBreakpoint): number {
 }
 
 /**
- * Where a Menu shows "☰" once the size it named is gone: at the default, the
- * first screen size below the base that `next` keeps (the widest with a
- * width), as the Menu itself reads it where it is drawn; or nowhere, its links
- * shown at every width, where no such size is left.
+ * Where a Menu shows "☰" once the size it named (`removed`) is gone, asked of
+ * the rule the Menu is drawn by: the default size's name, or `undefined`
+ * where none is left, its links then shown at every width.
  */
-function menuFallbackOf(next: BreakpointSet): string | undefined {
-  return next.viewport
-    .filter(def => typeof def.maxWidth === "number" && def.maxWidth > 0)
-    .sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0))[0]?.label;
+function menuFallbackOf(
+  removed: string,
+  next: BreakpointSet
+): string | undefined {
+  const size = phoneMenuSizeOf(removed, next.viewport);
+  return size === "never" || size === "all" ? undefined : size.label;
 }
 
 /**
@@ -186,7 +188,7 @@ function menuNoteOf(
   const menus = menusOf(removed);
   if (menus === 0) return undefined;
   const one = menus === 1;
-  const fallback = menuFallbackOf(next);
+  const fallback = menuFallbackOf(removed.id, next);
   const instead =
     fallback === undefined
       ? `${one ? "its" : "their"} links show at every screen size.`

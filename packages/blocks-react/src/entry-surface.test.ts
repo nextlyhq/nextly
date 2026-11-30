@@ -836,6 +836,7 @@ describe("the root entry", () => {
       // headings a page draws, for the editor's page checks to judge them by.
       "pageOutline",
       "pageStyleTrace",
+      "phoneMenuSizeOf",
       "phoneMenuWidthOf",
       // Added deliberately: the one reading of the form a Form block names,
       // for the editor's page checks to judge it by.
