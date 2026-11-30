@@ -38,7 +38,11 @@ import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { FONT_PICK_WORDS, FONT_ROLE_WORDS, fontRoleNamed } from "../../editor-words";
+import {
+  FONT_PICK_WORDS,
+  FONT_ROLE_WORDS,
+  fontRoleNamed,
+} from "../../editor-words";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { variableFor, type SiteVariable } from "../../styles/style-colour";
@@ -47,14 +51,15 @@ import { FontChoiceList } from "./font-choice-menu";
 import { familyStack, siteFamilies } from "./font-library";
 import { usePanelFont } from "./panel-fonts";
 import { fontRoleOfVariable } from "./site-font-roles-model";
-
-export { FontChoicesContext, type FontChoices } from "./font-choices";
 import {
   focusAfterUnlink,
   UnlinkButton,
   VariableTipped,
   variableTip,
 } from "./variable-choice";
+
+// The site's fonts, kept beside the previews' loading that reads them too.
+export { FontChoicesContext, type FontChoices } from "./font-choices";
 
 export interface FontFamilyFieldProps {
   /** The control's id, so its label can point at it. */

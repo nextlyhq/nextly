@@ -43,7 +43,6 @@ import {
 } from "./design-group-toggle";
 import { FontChoiceList } from "./font-choice-menu";
 import { usePanelFont } from "./panel-fonts";
-
 import {
   firstFamily,
   fontRoleSetting,

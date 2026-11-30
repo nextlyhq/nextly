@@ -130,18 +130,18 @@ export function FluidRangeBox({
         />
       </div>
       {fold?.folded === true ? null : (
-      <div className="nx-fluid-box__body">
-        <FluidRangeFields
-          range={range}
-          onRange={next => onChange(setFluidRange(tokens, next))}
-          readOnly={readOnly}
-        />
-        <RangeBar range={range} />
-        <p className="nx-fluid-box__line">{FLUID_WORDS.spacingToo}</p>
-        {example === undefined ? null : (
-          <Example example={example} range={range} />
-        )}
-      </div>
+        <div className="nx-fluid-box__body">
+          <FluidRangeFields
+            range={range}
+            onRange={next => onChange(setFluidRange(tokens, next))}
+            readOnly={readOnly}
+          />
+          <RangeBar range={range} />
+          <p className="nx-fluid-box__line">{FLUID_WORDS.spacingToo}</p>
+          {example === undefined ? null : (
+            <Example example={example} range={range} />
+          )}
+        </div>
       )}
     </section>
   );

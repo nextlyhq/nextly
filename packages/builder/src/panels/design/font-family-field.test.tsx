@@ -135,7 +135,11 @@ describe("FontFamilyField", () => {
     const headings = within(list)
       .getAllByRole("group")
       .map(group => group.getAttribute("aria-label"));
-    expect(headings).toEqual(["Your site's own font", "On this site", "System"]);
+    expect(headings).toEqual([
+      "Your site's own font",
+      "On this site",
+      "System",
+    ]);
     // The Headings font named with the font it is, not its code name.
     expect(optionsIn(list, "Your site's own font")).toEqual([
       "Body font (System UI)",

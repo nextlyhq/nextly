@@ -55,7 +55,7 @@ import { lineHeightFromText } from "../../styles/style-folded";
 
 import { SectionHeading, type SectionFold } from "./design-group-toggle";
 import { commitFocusedField } from "./editor-field-commit";
-import { type FluidHook } from "./fluid-popover";
+import type { FluidHook } from "./fluid-popover";
 import { usePanelFont } from "./panel-fonts";
 import {
   measureSiteText,
@@ -265,19 +265,19 @@ export function SiteTextSection({
       </div>
       {fold?.folded === true ? null : (
         <ul className="nx-vars__list">
-        {rows.map(row => (
-          <SiteTextRow
-            key={row.role}
-            row={row}
-            tokens={tokens}
-            onChange={onChange}
-            readOnly={readOnly}
-            mode={mode}
-            resetTo={supplied?.[row.role]}
-            classes={classes}
-            measured={measured?.[row.role]}
-          />
-        ))}
+          {rows.map(row => (
+            <SiteTextRow
+              key={row.role}
+              row={row}
+              tokens={tokens}
+              onChange={onChange}
+              readOnly={readOnly}
+              mode={mode}
+              resetTo={supplied?.[row.role]}
+              classes={classes}
+              measured={measured?.[row.role]}
+            />
+          ))}
         </ul>
       )}
     </section>

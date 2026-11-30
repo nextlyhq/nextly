@@ -621,11 +621,15 @@ describe("the section's fold", () => {
     const section = toggle.closest("section")!;
     // Marked as a group, so the panel's first visit finds it.
     expect(section.getAttribute("data-group")).toBe("text-styles");
+    expect(section.querySelector(".nx-vars__group-summary")?.textContent).toBe(
+      "1 style"
+    );
     expect(
-      section.querySelector(".nx-vars__group-summary")?.textContent
-    ).toBe("1 style");
-    expect(screen.queryByRole("button", { name: /^Text styles: Eyebrow/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "+ Add text style" })).toBeNull();
+      screen.queryByRole("button", { name: /^Text styles: Eyebrow/ })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "+ Add text style" })
+    ).toBeNull();
     fireEvent.click(toggle);
     expect(onFold).toHaveBeenCalledWith("text-styles", false);
   });
@@ -653,7 +657,10 @@ describe("a size made fluid", () => {
     ...eyebrow,
     styles: {
       base: {
-        [BASE_BREAKPOINT]: { fontSize: fluidValue(sizes, range), lineHeight: 1.4 },
+        [BASE_BREAKPOINT]: {
+          fontSize: fluidValue(sizes, range),
+          lineHeight: 1.4,
+        },
       },
     } as NodeStyles,
     fluidSizes: { [BASE_BREAKPOINT]: sizes },
@@ -663,10 +670,16 @@ describe("a size made fluid", () => {
     mount({ library: [madeFluid({ small: 16, large: 32 })] });
     openParts();
     expect(sizeChoice("Fluid").getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("16px at 360px, growing to 32px at 1280px")).toBeDefined();
+    expect(
+      screen.getByText("16px at 360px, growing to 32px at 1280px")
+    ).toBeDefined();
     const popup = screen.getByRole("dialog");
-    const fields = [...popup.querySelectorAll("input")].map(field => field.value);
-    expect([popup.textContent ?? "", ...fields].join(" ")).not.toMatch(/clamp\(/);
+    const fields = [...popup.querySelectorAll("input")].map(
+      field => field.value
+    );
+    expect([popup.textContent ?? "", ...fields].join(" ")).not.toMatch(
+      /clamp\(/
+    );
   });
 
   it("stores the size and the two sizes it was made from, in one edit each", async () => {

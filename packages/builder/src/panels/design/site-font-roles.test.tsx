@@ -235,9 +235,9 @@ describe("the Fonts section's fold", () => {
     expect(screen.queryByRole("button", { name: /^Body font \(/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Manage fonts…" })).toBeTruthy();
     // Marked as a group, so the panel's first visit opens it alone.
-    expect(
-      toggle.closest("section")?.getAttribute("data-group")
-    ).toBe("font-roles");
+    expect(toggle.closest("section")?.getAttribute("data-group")).toBe(
+      "font-roles"
+    );
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: /^Body font \(/ })).toBeTruthy();
@@ -330,7 +330,9 @@ describe("the Fonts header", () => {
 describe("what a font writes", () => {
   it("is said on hover: the variable and the rule reading it", async () => {
     render(<Hosted tokens={withFontRole(SITE, "body", '"Lora", serif')} />);
-    fireEvent.pointerMove(screen.getByRole("button", { name: /^Body font \(/ }));
+    fireEvent.pointerMove(
+      screen.getByRole("button", { name: /^Body font \(/ })
+    );
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toContain(
       '--site-font-body: "Lora", serif; .nx-pb-page { font-family: var(--site-font-body) }'

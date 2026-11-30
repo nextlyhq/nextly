@@ -420,6 +420,8 @@ test.describe("a builder popup holds still while its content changes", () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Type/ }).click();
+      // A first visit opens only the tab's first section: open Site text.
+      await openDesignGroup(panel, "Site text");
       const rows = panel
         .getByRole("region", { name: "Site text" })
         .getByRole("button", { name: /^Site text: / });
@@ -510,6 +512,8 @@ test.describe("a builder popup holds still while its content changes", () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Type/ }).click();
+      // A first visit opens only the tab's first section: open Text styles.
+      await openDesignGroup(panel, "Text styles");
       const section = panel.getByRole("region", { name: "Text styles" });
       const row = section.getByRole("button", { name: /^Text styles: Lead\b/ });
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -662,6 +666,8 @@ test.describe("what may move a builder popup", () => {
     await openEditorWith(page, NODES, TEXT);
     const panel = await openDesign(page);
     await panel.getByRole("tab", { name: /^Type/ }).click();
+    // A first visit opens only the tab's first section: open Site text.
+    await openDesignGroup(panel, "Site text");
     const row = panel
       .getByRole("region", { name: "Site text" })
       .getByRole("button", { name: /^Site text: / })

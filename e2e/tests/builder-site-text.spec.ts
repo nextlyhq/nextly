@@ -26,6 +26,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openDesignGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
@@ -109,6 +110,8 @@ async function openType(page: Page) {
       .click();
   }
   await panel.getByRole("tab", { name: /^Type/ }).click();
+  // A first visit opens only the tab's first section: open Site text.
+  await openDesignGroup(panel, "Site text");
   return panel.getByRole("region", { name: "Site text" });
 }
 

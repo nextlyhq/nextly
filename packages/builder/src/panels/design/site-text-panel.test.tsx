@@ -239,9 +239,9 @@ describe("a row's popup", () => {
     expect(last.siteText?.body).toEqual({ fontSize: "18px", lineHeight: 1.6 });
     // Fixed or Fluid is offered on a typed size, as on every size editor.
     expect(
-      within(popup).getByRole("radio", { name: "Fixed" }).getAttribute(
-        "aria-checked"
-      )
+      within(popup)
+        .getByRole("radio", { name: "Fixed" })
+        .getAttribute("aria-checked")
     ).toBe("true");
     expect(within(popup).getByRole("radio", { name: "Fluid" })).toBeDefined();
   });
@@ -254,7 +254,11 @@ describe("a row's popup", () => {
         tokens={{
           ...SITE,
           siteText: {
-            h1: { fontSize: fluidValue(sizes, range), fluid: sizes, lineHeight: 1.1 },
+            h1: {
+              fontSize: fluidValue(sizes, range),
+              fluid: sizes,
+              lineHeight: 1.1,
+            },
           },
         }}
         groups={["type", "fonts"]}
@@ -262,9 +266,9 @@ describe("a row's popup", () => {
     );
     const popup = await openRow(/^Heading 1/);
     expect(
-      within(popup).getByRole("radio", { name: "Fluid" }).getAttribute(
-        "aria-checked"
-      )
+      within(popup)
+        .getByRole("radio", { name: "Fluid" })
+        .getAttribute("aria-checked")
     ).toBe("true");
     expect(
       within(popup).getByText("32px at 360px, growing to 48px at 1280px")

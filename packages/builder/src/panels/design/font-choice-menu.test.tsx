@@ -32,7 +32,12 @@ const BEBAS: FontFaceDef = {
 };
 
 const CHOICES: readonly FontListEntry[] = [
-  { key: "own", group: "start", label: "Your site's own font", drawn: undefined },
+  {
+    key: "own",
+    group: "start",
+    label: "Your site's own font",
+    drawn: undefined,
+  },
   {
     key: "bebas",
     group: "site",
@@ -155,9 +160,9 @@ describe("the font list", () => {
     // The entry that writes nothing has no font of its own to draw.
     expect(drawnFamily("Your site's own font")).toBe("");
     // The name stays text a screen reader reads, not a picture of it.
-    expect(
-      screen.getByRole("option", { name: "Bebas Neue" }).textContent
-    ).toBe("Bebas Neue");
+    expect(screen.getByRole("option", { name: "Bebas Neue" }).textContent).toBe(
+      "Bebas Neue"
+    );
   });
 
   it("loads a font only once its row scrolls into view", () => {
@@ -165,7 +170,9 @@ describe("the font list", () => {
     mount();
     // Nothing is written while no row has been seen.
     expect(drawnFamily("Bebas Neue")).toBe("");
-    expect(document.head.querySelector("style[data-nx-panel-fonts]")).toBeNull();
+    expect(
+      document.head.querySelector("style[data-nx-panel-fonts]")
+    ).toBeNull();
     const row = watched.find(each =>
       each.element.closest("[role=option]")?.textContent?.includes("Bebas")
     );

@@ -1698,9 +1698,9 @@ describe("a Design tab's view of the variables", () => {
     // On the section's header row, after its heading: not a line of its own.
     const head = link.parentElement;
     expect(head?.classList.contains("nx-vars__group-head")).toBe(true);
-    expect(
-      head?.closest("section")?.getAttribute("data-group")
-    ).toBe("site-text");
+    expect(head?.closest("section")?.getAttribute("data-group")).toBe(
+      "site-text"
+    );
     expect(head?.lastElementChild).toBe(link);
   });
 
@@ -1722,7 +1722,9 @@ describe("a Design tab's view of the variables", () => {
     );
     const siteText = screen.getByRole("button", { name: /^Site text, \d+$/ });
     expect(siteText.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: /^Site text: Body/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Site text: Body/ })
+    ).toBeNull();
     // "How text works" stays on the header, in the summary's place.
     expect(screen.getByRole("link", { name: "How text works" })).toBeTruthy();
     const range = screen.getByRole("button", {
@@ -1731,9 +1733,9 @@ describe("a Design tab's view of the variables", () => {
     expect(range.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByLabelText("Starts growing at")).toBeNull();
     const box = range.closest("section")!;
-    expect(
-      box.querySelector(".nx-vars__group-summary")?.textContent
-    ).toBe("360 → 1280px");
+    expect(box.querySelector(".nx-vars__group-summary")?.textContent).toBe(
+      "360 → 1280px"
+    );
     fireEvent.click(range);
     expect(screen.getByLabelText("Starts growing at")).toBeTruthy();
     expect(box.querySelector(".nx-vars__group-summary")).toBeNull();

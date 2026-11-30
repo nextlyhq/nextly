@@ -16,12 +16,7 @@
  * @module fluid-popover
  */
 import { isFluidSize } from "@nextlyhq/blocks-engine";
-import {
-  Input,
-  Popover,
-  PopoverAnchor,
-  PopoverTrigger,
-} from "@nextlyhq/ui";
+import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { FLUID_WORDS, fluidSentence } from "../../editor-words";
