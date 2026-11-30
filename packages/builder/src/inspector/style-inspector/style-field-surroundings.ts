@@ -235,4 +235,11 @@ export interface EditedAddress {
    * block a value came from. Absent, it is "an enclosing block".
    */
   readonly nameOf?: (nodeId: string) => string | undefined;
+  /**
+   * What the edited values are called where a value comes from them at
+   * another state or device: "this style" while a style is edited on its
+   * own, over a stand-in block carrying its values. "this block" when
+   * omitted.
+   */
+  readonly ownName?: string;
 }

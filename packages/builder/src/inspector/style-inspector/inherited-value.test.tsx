@@ -1,0 +1,473 @@
+// @vitest-environment jsdom
+
+/**
+ * What a state shows in a field left empty: the value it inherits, grayed,
+ * with a short tag saying where it comes from, on a placed Button and in the
+ * Button's style editor (Design › Styles › Button › Primary), for Normal,
+ * Hover and Disabled. A colour is named by its variable, its swatch painted,
+ * and its code name shows only while "Show CSS names" is on.
+ *
+ * The cascades are the compiler's own (`pageStyleTrace`), from the core
+ * blocks and a fresh site's colours, so what a field claims is what the page
+ * draws.
+ *
+ * @module inherited-value.test
+ */
+import {
+  BASE_BREAKPOINT,
+  blockLooks,
+  blockOwnLooks,
+  clearBlocks,
+  defaultSiteTokens,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+  type NamedClass,
+  type NodeStyles,
+  type StyleState,
+} from "@nextlyhq/blocks-engine";
+import {
+  createBlockResolver,
+  pageStyleTrace,
+  type PageStyleCascade,
+} from "@nextlyhq/blocks-react";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import * as React from "react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import type { EditorState } from "../../editor-state";
+import { CssNamesContext } from "../css-names-context";
+import { InspectorPanel } from "../inspector-panel";
+import type { StyleStateBinding } from "../inspector-panel-types";
+
+import { StyleInspectorPanel } from "./style-inspector-panel";
+import type { SharedStylesHost } from "./style-target";
+
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+});
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => undefined;
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
+const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
+const BREAKPOINTS = {
+  viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
+  container: [],
+};
+const TOKENS = { tokens: defaultSiteTokens() };
+
+/** The site's looks for the core blocks, the Button's own Primary among them. */
+function looks(primaryStyles?: NodeStyles): NamedClass[] {
+  const own = blockOwnLooks(coreBlocks as never).map(look =>
+    look.blockType === "core/button" && primaryStyles !== undefined
+      ? { ...look, styles: primaryStyles }
+      : look
+  );
+  return [...own, ...blockLooks(coreBlocks as never)];
+}
+
+/** The compiler's cascade for a document, under the site's looks. */
+function traceOf(
+  document: BlockDocument,
+  library: readonly NamedClass[]
+): PageStyleCascade | undefined {
+  return pageStyleTrace({
+    document,
+    styleContext: { breakpoints: BREAKPOINTS, namedClasses: [...library] },
+    site: undefined,
+    blocks: createBlockResolver(coreBlocks as never),
+  });
+}
+
+function pageOf(node: Partial<BlockNode>): BlockDocument {
+  return {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      {
+        id: "b",
+        type: "core/button",
+        version: 1,
+        props: { label: "Go" },
+        ...node,
+      },
+    ],
+  } as unknown as BlockDocument;
+}
+
+function editorOf(
+  document: BlockDocument,
+  selectedId: string | null
+): EditorState {
+  return {
+    document,
+    selectedId,
+    selection: {
+      ids: selectedId === null ? [] : [selectedId],
+      primary: selectedId,
+    },
+    applyAll: vi.fn(() => document),
+    select: vi.fn(),
+    apply: vi.fn(() => document),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    canUndo: false,
+    canRedo: false,
+    undoDepth: 0,
+    lockRefusalFor: () => undefined,
+    composed: () => undefined,
+  } as unknown as EditorState;
+}
+
+/** Every style group open, so each field is drawn. */
+function openEveryGroup(): void {
+  for (const button of screen.getAllByRole("button")) {
+    if (button.getAttribute("aria-expanded") === "false") {
+      fireEvent.click(button);
+    }
+  }
+}
+
+/** What one field shows, by its label: the nth field of that name. */
+function field(label: string, nth = 0) {
+  const fields = [
+    ...document.querySelectorAll<HTMLElement>(".nx-inspector__field"),
+  ].filter(element => {
+    const own = element.querySelector("label");
+    return own?.firstChild?.textContent?.trim() === label;
+  });
+  const shown = fields[nth];
+  if (shown === undefined) throw new Error(`no field ${label} #${nth}`);
+  const box = shown.querySelector("input");
+  const swatch = shown.querySelector<HTMLElement>(
+    ".nx-style-inspector__swatch"
+  );
+  const tag = shown.querySelector("[data-source-tag]");
+  return {
+    tag: tag?.textContent ?? null,
+    whole: tag?.getAttribute("aria-label") ?? null,
+    placeholder: box?.placeholder ?? null,
+    value: box?.value ?? null,
+    painted: swatch?.style.getPropertyValue("--nx-swatch") || null,
+    swatchInherited: swatch?.hasAttribute("data-inherited") ?? false,
+    cssNames: shown.querySelector(".nx-css-names")?.textContent ?? null,
+  };
+}
+
+/** The Style tab of a placed Button, in a state. */
+function placedButton(
+  state: StyleState,
+  node: Partial<BlockNode> = {},
+  options: { cssNames?: boolean } = {}
+): void {
+  const library = looks();
+  const page = pageOf(node);
+  const worn = library.filter(cls => (node.classes ?? []).includes(cls.id));
+  const panel = (
+    <StyleInspectorPanel
+      editor={editorOf(page, "b")}
+      tokens={TOKENS}
+      state={state}
+      breakpoints={BREAKPOINTS}
+      cascade={traceOf(page, library)}
+      sideOrientation={LTR}
+      classLibrary={library}
+      target={{
+        kind: "block",
+        worn: worn.map(cls => ({
+          id: cls.id,
+          slug: cls.slug,
+          name: cls.label ?? cls.slug,
+          className: `.${cls.slug}`,
+          styles: cls.styles,
+          orderIndex: cls.orderIndex,
+          locked: false,
+          inCode: false,
+        })) as never,
+      }}
+    />
+  );
+  render(
+    options.cssNames === true ? (
+      <CssNamesContext.Provider value={{ shown: true, set: () => {} }}>
+        {panel}
+      </CssNamesContext.Provider>
+    ) : (
+      panel
+    )
+  );
+  openEveryGroup();
+}
+
+describe("a placed Button's empty fields in a state", () => {
+  for (const state of ["hover", "disabled"] as const) {
+    it(`shows the block's default colour in ${state}, named by its variable and tagged Block defaults`, () => {
+      placedButton(state);
+      const background = field("Background color");
+      expect(background.value).toBe("");
+      // The variable's name, grayed, never the code that reads it.
+      expect(background.placeholder).toBe("Primary");
+      expect(background.painted).toBe("#2563eb");
+      expect(background.swatchInherited).toBe(true);
+      // The tier alone: the field names the variable already.
+      expect(background.tag).toBe("Block defaults");
+      expect(background.whole).toBe(
+        "Comes from this block's defaults in its base state, as the Primary variable"
+      );
+      const text = field("Color");
+      expect(text.placeholder).toBe("Background");
+      expect(text.tag).toBe("Block defaults");
+    });
+
+    it(`says Normal in ${state} for a value the block sets in Normal`, () => {
+      placedButton(state, {
+        styles: {
+          base: { [BASE_BREAKPOINT]: { backgroundColor: "#ff0000" } },
+        },
+      });
+      const background = field("Background color");
+      expect(background.placeholder).toBe("#ff0000");
+      expect(background.painted).toBe("#ff0000");
+      expect(background.tag).toBe("Normal");
+    });
+
+    it(`names the block style the value comes from in ${state}`, () => {
+      placedButton(state, { classes: ["look:core/button:secondary"] });
+      const background = field("Background color");
+      expect(background.placeholder).toBe("Surface");
+      expect(background.tag).toBe("Secondary style");
+      expect(background.whole).toBe(
+        "Comes from Secondary block style in its base state, as the Surface variable"
+      );
+    });
+  }
+
+  it("keeps a value set in the state itself, with no tag", () => {
+    placedButton("hover", {
+      styles: {
+        hover: { [BASE_BREAKPOINT]: { backgroundColor: "#00ff00" } },
+      },
+    });
+    const background = field("Background color");
+    expect(background.value).toBe("#00ff00");
+    expect(background.tag).toBeNull();
+  });
+});
+
+describe("an inherited colour's code name", () => {
+  it("shows only while Show CSS names is on", () => {
+    placedButton("hover");
+    expect(field("Background color").cssNames).toBeNull();
+    cleanup();
+    placedButton("hover", {}, { cssNames: true });
+    expect(field("Background color").cssNames).toBe(
+      "background-color, --site-color-primary"
+    );
+  });
+});
+
+/** The look editor as the host draws it: no block selected. */
+const STAYS_NORMAL: StyleStateBinding = { state: "base", onChange: () => {} };
+
+/** Design › Styles › Button › a look, with the host's stand-in trace. */
+function styleEditor(
+  lookId: string,
+  library: NamedClass[],
+  trace: (document: BlockDocument) => PageStyleCascade | undefined = document =>
+    traceOf(document, library)
+): void {
+  const page = pageOf({ id: "page-block", type: "core/text" });
+  const host: SharedStylesHost = {
+    mayChange: true,
+    writeStyles: vi.fn(async () => undefined),
+  };
+  render(
+    <InspectorPanel
+      editor={editorOf(page, null)}
+      classLibrary={library}
+      tokens={TOKENS}
+      breakpoints={BREAKPOINTS}
+      cascade={traceOf(page, library)}
+      sharedStyles={host}
+      lookEditing={{
+        look: { id: lookId, blockType: "core/button" },
+        onExit: () => {},
+        trace,
+      }}
+      styleState={STAYS_NORMAL}
+    />
+  );
+  openEveryGroup();
+}
+
+/** Choose a state from the style editor's State switch. */
+async function chooseState(name: string): Promise<void> {
+  fireEvent.pointerDown(screen.getByRole("button", { name: /^State: / }), {
+    button: 0,
+    pointerType: "mouse",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: new RegExp(`^${name}`) })
+  );
+  openEveryGroup();
+}
+
+const PRIMARY = "look:core/button:primary";
+
+describe("the Button's style editor (Design › Styles › Button › Primary)", () => {
+  it("shows the block's defaults in Normal, grayed and tagged", () => {
+    styleEditor(PRIMARY, looks());
+    const background = field("Background color");
+    expect(background.value).toBe("");
+    expect(background.placeholder).toBe("Primary");
+    expect(background.painted).toBe("#2563eb");
+    expect(background.tag).toBe("Block defaults");
+    expect(field("Color").placeholder).toBe("Background");
+    expect(field("Color").tag).toBe("Block defaults");
+  });
+
+  for (const state of ["Hover", "Disabled"]) {
+    it(`shows in ${state} what the style sets in Normal, and the block's defaults under it`, async () => {
+      styleEditor(
+        PRIMARY,
+        looks({ base: { [BASE_BREAKPOINT]: { backgroundColor: "#123456" } } })
+      );
+      // Set here, in Normal: no tag.
+      expect(field("Background color").value).toBe("#123456");
+      expect(field("Background color").tag).toBeNull();
+      await chooseState(state);
+      const background = field("Background color");
+      expect(background.value).toBe("");
+      expect(background.placeholder).toBe("#123456");
+      expect(background.tag).toBe("Normal");
+      expect(background.whole).toBe("Comes from this style in its base state");
+      const text = field("Color");
+      expect(text.placeholder).toBe("Background");
+      expect(text.tag).toBe("Block defaults");
+    });
+  }
+
+  it("shows a worn style's Normal in its Hover", async () => {
+    styleEditor("look:core/button:secondary", looks());
+    await chooseState("Hover");
+    const background = field("Background color");
+    expect(background.placeholder).toBe("Surface");
+    expect(background.tag).toBe("Normal");
+  });
+
+  it("draws no inherited value while the host lends no stand-in trace", () => {
+    const page = pageOf({ id: "page-block", type: "core/text" });
+    render(
+      <InspectorPanel
+        editor={editorOf(page, null)}
+        classLibrary={looks()}
+        tokens={TOKENS}
+        breakpoints={BREAKPOINTS}
+        sharedStyles={{ mayChange: true, writeStyles: vi.fn() }}
+        lookEditing={{
+          look: { id: PRIMARY, blockType: "core/button" },
+          onExit: () => {},
+        }}
+        styleState={STAYS_NORMAL}
+      />
+    );
+    openEveryGroup();
+    expect(field("Background color").tag).toBeNull();
+    expect(field("Background color").placeholder).toBe("Name or hex");
+  });
+
+  it("asks the host to trace one block of the style's type carrying the values being edited", () => {
+    const styles = {
+      base: { [BASE_BREAKPOINT]: { backgroundColor: "#123456" } },
+    };
+    const library = looks(styles);
+    const trace = vi.fn((document: BlockDocument) =>
+      traceOf(document, library)
+    );
+    styleEditor(PRIMARY, library, trace);
+    const traced = trace.mock.calls.at(-1)?.[0];
+    expect(traced?.nodes).toHaveLength(1);
+    expect(traced?.nodes[0]).toMatchObject({ type: "core/button", styles });
+    // It wears no look, so no other style of the type can reach it.
+    expect(traced?.nodes[0]?.classes ?? []).toEqual([]);
+  });
+});
+
+describe("what the style editor claims agrees with a block wearing the style on the page", () => {
+  /*
+   * The same style read two ways: in its editor, through the stand-in, and on
+   * a placed block wearing it, through the page's own cascade. A field empty
+   * in the editor must show what a block wearing the style draws, from the
+   * same tier: the style's own values said as "Normal" in the editor and as
+   * the style by name on the block, the block's defaults as Block defaults in
+   * both.
+   */
+  const SECONDARY = "look:core/button:secondary";
+  const FIELDS = [
+    "Background color",
+    "Color",
+    "Padding top",
+    "Font size",
+    "Border radius",
+  ] as const;
+
+  for (const state of ["Hover", "Disabled"] as const) {
+    it(`agrees in ${state}`, async () => {
+      styleEditor(SECONDARY, looks());
+      await chooseState(state);
+      const inEditor = FIELDS.map(name => field(name));
+      cleanup();
+      placedButton(state === "Hover" ? "hover" : "disabled", {
+        classes: [SECONDARY],
+      });
+      const onBlock = FIELDS.map(name => field(name));
+      FIELDS.forEach((name, index) => {
+        const shown = inEditor[index];
+        const placed = onBlock[index];
+        expect({ name, shown: shown?.placeholder }).toEqual({
+          name,
+          shown: placed?.placeholder,
+        });
+        expect({ name, painted: shown?.painted }).toEqual({
+          name,
+          painted: placed?.painted,
+        });
+        // The style itself is "Normal" in its own editor.
+        const tier = placed?.tag?.replace("Secondary style", "Normal") ?? null;
+        expect({ name, tag: shown?.tag }).toEqual({ name, tag: tier });
+      });
+    });
+  }
+});
+
+describe("a field no tier sets", () => {
+  it("draws no tag", () => {
+    placedButton("hover");
+    expect(field("Box shadow").tag).toBeNull();
+  });
+});

@@ -341,6 +341,7 @@ export function InspectorPanel({
           look={look}
           host={panel.sharedStyles}
           onExit={panel.lookEditing.onExit}
+          trace={panel.lookEditing.trace}
           library={panel.classLibrary ?? []}
           canvasRoot={panel.canvasRoot}
           policy={panel.policy}

@@ -556,6 +556,11 @@ function StyleInspectorBody({
       const node = findNode(editor.document.nodes, id);
       return node === undefined ? undefined : layerLabel(node);
     },
+    // Over a stand-in carrying a style's values, those values are the
+    // style's: "Comes from this style in its base state".
+    ...(target.kind === "shared" && target.standIn === true
+      ? { ownName: "this style" }
+      : {}),
   };
   const blockProvenance = provenanceReader({
     cascade,

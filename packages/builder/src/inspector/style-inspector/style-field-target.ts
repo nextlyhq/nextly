@@ -234,13 +234,18 @@ export function sharedStyleNamer(
 
 /**
  * The provenance dots for the target: the block's, from the cascade, or none
- * for a shared target, whose values say where they come from in their own line.
+ * for a shared target, whose values say where they come from in their own
+ * line, unless it is edited over a stand-in carrying its values.
  */
 export function targetProvenance(
   target: StyleTarget,
   block: ProvenanceOf
 ): ProvenanceOf {
-  return target.kind === "shared" ? () => undefined : block;
+  // A style edited over a stand-in carrying its values: the stand-in's
+  // provenance is the style's own.
+  return target.kind === "shared" && target.standIn !== true
+    ? () => undefined
+    : block;
 }
 
 /**

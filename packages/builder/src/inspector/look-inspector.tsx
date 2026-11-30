@@ -27,13 +27,16 @@
 
 import {
   BASE_BREAKPOINT,
+  getBlock,
   type BlockDocument,
   type BlockNode,
   type BreakpointId,
   type BreakpointSet,
   type NamedClass,
+  type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
+import type { PageStyleCascade } from "@nextlyhq/blocks-react";
 import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
@@ -66,6 +69,15 @@ export interface LookEditing {
   readonly look: LookKey;
   /** Leave look editing, back to editing blocks. */
   readonly onExit: () => void;
+  /**
+   * The page's own cascade compile, asked of another document: the same
+   * compile, context and site the canvas is drawn with. Given, the look's
+   * controls show what each empty field inherits, read from one block of
+   * the look's type carrying the values being edited (`standInDocument`).
+   * Absent, they show no inherited value, which is the honest answer for a
+   * host that can't compile.
+   */
+  readonly trace?: (document: BlockDocument) => PageStyleCascade | undefined;
 }
 
 export interface LookInspectorProps
@@ -84,6 +96,8 @@ export interface LookInspectorProps
    * says which way the site runs.
    */
   readonly canvasRoot?: HTMLElement | null;
+  /** The host's compile, for what the look's empty fields inherit. */
+  readonly trace?: LookEditing["trace"];
 }
 
 /** Why an own look whose id another entry in the library carries is held. */
@@ -118,6 +132,69 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
     apply: () => null,
     applyAll: () => null,
   };
+}
+
+/**
+ * One block of a look's type carrying the look's working values as its own,
+ * for the host to compile as it compiles the page: what a block wearing the
+ * look draws, read where the values are the edited ones. Its own, rather
+ * than worn as a class, so a value set here reads as set here, and one set
+ * in another state as that state ("Normal"), by the rules a block's own
+ * values are read by. It wears no look, and its props are the type's own
+ * example, as a new block's are.
+ */
+function standInDocument(
+  page: Pick<BlockDocument, "formatVersion" | "kind">,
+  blockType: string,
+  styles: NodeStyles
+): BlockDocument {
+  const definition = getBlock(blockType);
+  return {
+    formatVersion: page.formatVersion,
+    kind: page.kind,
+    nodes: [
+      {
+        id: STAND_IN_ID,
+        type: blockType,
+        version: 1,
+        props: {
+          ...(definition?.defaultProps as Record<string, unknown> | undefined),
+          ...(definition?.example.props as Record<string, unknown> | undefined),
+        },
+        styles,
+      },
+    ],
+  };
+}
+
+/**
+ * The cascade the look's controls read: the host's compile of the stand-in,
+ * or `undefined` while the host lends none. Without the rules of any class,
+ * since the stand-in wears none: the only one reaching it would be the
+ * type's ★ look, which reaches blocks wearing no look, and a block wearing
+ * the edited look is not one of them (nor is the type's own look, which
+ * every other look is laid over).
+ */
+function useStandInCascade(
+  trace: LookEditing["trace"],
+  page: Pick<BlockDocument, "formatVersion" | "kind">,
+  blockType: string,
+  styles: NodeStyles | undefined
+): PageStyleCascade | undefined {
+  // Compiled again only when the look's values or the host's compile move,
+  // not on every edit to the page beside it.
+  const { formatVersion, kind } = page;
+  return React.useMemo(() => {
+    if (trace === undefined || styles === undefined) return undefined;
+    const traced = trace(
+      standInDocument({ formatVersion, kind }, blockType, styles)
+    );
+    if (traced === undefined) return undefined;
+    return {
+      ...traced,
+      entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
+    };
+  }, [trace, formatVersion, kind, blockType, styles]);
 }
 
 /**
@@ -232,6 +309,7 @@ export function LookInspector({
   onExit,
   library,
   canvasRoot,
+  trace,
   ...style
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
@@ -256,6 +334,14 @@ export function LookInspector({
   const stand = React.useMemo(
     () => standInEditor(editor, look.blockType),
     [editor, look.blockType]
+  );
+  // What each empty field inherits, from the host's compile of a block
+  // carrying the values being edited.
+  const standIn = useStandInCascade(
+    trace,
+    editor.document,
+    look.blockType,
+    target?.kind === "shared" ? target.style.styles : undefined
   );
   // The site's direction names the look's sides, as a block's box names its
   // own. Re-read on the signals that can restyle the page.
@@ -303,7 +389,9 @@ export function LookInspector({
             {...style}
             state={state}
             editor={stand}
-            target={target}
+            {...(standIn === undefined || target.kind !== "shared"
+              ? { target }
+              : { target: { ...target, standIn: true }, cascade: standIn })}
             sideOrientation={sideOrientation}
           />
         </StateTint>
