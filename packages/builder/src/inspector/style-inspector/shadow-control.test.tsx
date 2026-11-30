@@ -9,7 +9,7 @@
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import * as React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CssNamesContext } from "../css-names-context";
 import { ShadowControl } from "./shadow-control";
@@ -68,10 +68,20 @@ function layer(n: number): HTMLElement {
   return screen.getByRole("group", { name: `Layer ${n}` });
 }
 
+beforeAll(() => {
+  // Radix measures its slider; jsdom has no ResizeObserver.
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
 describe("a layer's fields", () => {
   it.each([
-    ["X offset", "2", "2px 4px 12px rgba(0, 0, 0, 0.2)"],
-    ["Y offset", "-3", "0 -3px 12px rgba(0, 0, 0, 0.2)"],
+    ["Across", "2", "2px 4px 12px rgba(0, 0, 0, 0.2)"],
+    ["Down", "-3", "0 -3px 12px rgba(0, 0, 0, 0.2)"],
     ["Blur", "20", "0 4px 20px rgba(0, 0, 0, 0.2)"],
     ["Spread", "1", "0 4px 12px 1px rgba(0, 0, 0, 0.2)"],
   ])("%s writes the stored shadow", (label, typed, written) => {
@@ -93,7 +103,9 @@ describe("a layer's fields", () => {
   it("Inside draws the layer inside the box", () => {
     const onWrite = vi.fn();
     render(<Host initial={ONE} onWrite={onWrite} />);
-    fireEvent.click(within(layer(1)).getByRole("switch", { name: "Inside" }));
+    fireEvent.click(
+      within(layer(1)).getByRole("switch", { name: "Inside the block" })
+    );
     expect(onWrite).toHaveBeenLastCalledWith(`inset ${ONE}`);
   });
 
@@ -175,7 +187,7 @@ describe("Edit as CSS", () => {
     expect(onWrite).toHaveBeenLastCalledWith(typed);
     expect(
       within(layer(1))
-        .getByRole("switch", { name: "Inside" })
+        .getByRole("switch", { name: "Inside the block" })
         .getAttribute("aria-checked")
     ).toBe("true");
     expect(layer(2)).toBeDefined();
@@ -238,6 +250,88 @@ describe("what it writes", () => {
     );
     expect(document.querySelector(".nx-css-names")?.textContent).toBe(
       "--site-shadow-card"
+    );
+  });
+});
+
+describe("the sliders", () => {
+  /** A slider's thumb in the first layer, by its name. */
+  const thumb = (name: string): HTMLElement =>
+    within(layer(1)).getByRole("slider", { name });
+
+  it.each([
+    ["Across slider", "1px 4px 12px rgba(0, 0, 0, 0.2)"],
+    ["Down slider", "0 5px 12px rgba(0, 0, 0, 0.2)"],
+    ["Blur slider", "0 4px 13px rgba(0, 0, 0, 0.2)"],
+    ["Spread slider", "0 4px 12px 1px rgba(0, 0, 0, 0.2)"],
+  ])("%s moves its size's number and keeps its unit", (name, written) => {
+    const onWrite = vi.fn();
+    render(<Host initial={ONE} onWrite={onWrite} />);
+    fireEvent.keyDown(thumb(name), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith(written);
+  });
+
+  it("moves a size in rem by a sixteenth, in rem", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 0.25rem 1rem #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Down slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 0.3125rem 1rem #000000");
+  });
+
+  it("draws a colour variable at an opacity, still through its variable", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host initial="0 4px 12px var(--site-color-text)" onWrite={onWrite} />
+    );
+    const opacity = thumb("Opacity of layer 1's color");
+    expect(opacity.getAttribute("aria-valuetext")).toBe("100 percent");
+    fireEvent.keyDown(opacity, { key: "PageDown" });
+    expect(onWrite).toHaveBeenLastCalledWith(
+      "0 4px 12px color-mix(in srgb, var(--site-color-text) 90%, transparent)"
+    );
+  });
+
+  it("reads a stored opacity back onto its slider", () => {
+    render(
+      <Host initial="0 4px 12px color-mix(in srgb, var(--site-color-text) 10%, transparent)" />
+    );
+    expect(
+      thumb("Opacity of layer 1's color").getAttribute("aria-valuetext")
+    ).toBe("10 percent");
+  });
+
+  it("writes the colour whole again at 100%", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 95%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    fireEvent.keyDown(thumb("Opacity of layer 1's color"), { key: "End" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 12px #000000");
+  });
+
+  it("holds the opacity while the layer sets no colour", () => {
+    render(<Host initial="0 4px 12px" />);
+    expect(
+      thumb("Opacity of layer 1's color").getAttribute("data-disabled")
+    ).not.toBe(null);
+  });
+
+  it("keeps the layer's opacity when its colour is picked anew", () => {
+    const onWrite = vi.fn();
+    render(
+      <Host
+        initial="0 4px 12px color-mix(in srgb, #000000 10%, transparent)"
+        onWrite={onWrite}
+      />
+    );
+    const colour = within(layer(1)).getByLabelText("Color");
+    fireEvent.change(colour, { target: { value: "#ff0000" } });
+    fireEvent.keyDown(colour, { key: "Enter" });
+    expect(onWrite).toHaveBeenLastCalledWith(
+      "0 4px 12px color-mix(in srgb, #ff0000 10%, transparent)"
     );
   });
 });

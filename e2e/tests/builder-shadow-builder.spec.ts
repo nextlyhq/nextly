@@ -105,10 +105,12 @@ test("a new shadow is built with fields and layers, and its preview follows a co
     const editor = page.getByRole("dialog", { name: "Edit New shadow" });
     const light = editor.getByRole("group", { name: "Light", exact: true });
     const first = light.getByRole("group", { name: "Layer 1" });
-    for (const label of ["X offset", "Y offset", "Blur", "Spread"]) {
+    for (const label of ["Across", "Down", "Blur", "Spread"]) {
       await expect(first.getByLabel(label, { exact: true })).toBeVisible();
     }
-    await expect(first.getByRole("switch", { name: "Inside" })).toBeVisible();
+    await expect(
+      first.getByRole("switch", { name: "Inside the block" })
+    ).toBeVisible();
 
     await enter(first.getByLabel("Blur", { exact: true }), "16");
     await expect
@@ -173,7 +175,7 @@ test("Edit as CSS reads typed CSS back into fields, keeps what can't be fields, 
     await expect(
       light
         .getByRole("group", { name: "Layer 1" })
-        .getByRole("switch", { name: "Inside" })
+        .getByRole("switch", { name: "Inside the block" })
     ).toBeChecked();
     await expect(light.getByRole("group", { name: "Layer 2" })).toBeVisible();
 

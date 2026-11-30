@@ -129,7 +129,9 @@ describe("a block's shadow field", () => {
     openTab("Style");
     openSection("effects");
     const layer = screen.getByRole("group", { name: "Layer 1" });
-    expect(within(layer).getByRole("switch", { name: "Inside" })).toBeDefined();
+    expect(
+      within(layer).getByRole("switch", { name: "Inside the block" })
+    ).toBeDefined();
     const blur = within(layer).getByLabelText("Blur");
     fireEvent.change(blur, { target: { value: "20" } });
     fireEvent.blur(blur);
