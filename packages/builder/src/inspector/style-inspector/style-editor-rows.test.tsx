@@ -236,13 +236,7 @@ describe("a block style, edited on its own", () => {
     editBlockStyle("core/button");
     expect(insideItsParent()).toBeNull();
     expect(addable()).toEqual(
-      expect.arrayContaining([
-        "flexGrow",
-        "flexShrink",
-        "flexBasis",
-        "alignSelf",
-        "order",
-      ])
+      expect.arrayContaining(["flexGrow", "flexShrink", "flexBasis", "alignSelf", "order"])
     );
   });
 });

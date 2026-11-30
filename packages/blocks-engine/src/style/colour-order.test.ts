@@ -27,12 +27,9 @@ describe("isColourOrder", () => {
 
 describe("inStoredOrder", () => {
   it("lists what the order names first, in its order, then the rest as they come", () => {
-    expect(inStoredOrder(["a", "b", "c", "d"], same, ["c", "a"])).toEqual([
-      "c",
-      "a",
-      "b",
-      "d",
-    ]);
+    expect(
+      inStoredOrder(["a", "b", "c", "d"], same, ["c", "a"])
+    ).toEqual(["c", "a", "b", "d"]);
   });
 
   it("reads only its own identities from an order that mixes kinds", () => {
@@ -40,10 +37,9 @@ describe("inStoredOrder", () => {
     expect(
       inStoredOrder(["space.sm", "space.md", "space.lg"], same, order)
     ).toEqual(["space.lg", "space.sm", "space.md"]);
-    expect(inStoredOrder(["color.brand", "color.text"], same, order)).toEqual([
-      "color.text",
-      "color.brand",
-    ]);
+    expect(
+      inStoredOrder(["color.brand", "color.text"], same, order)
+    ).toEqual(["color.text", "color.brand"]);
   });
 
   it("skips a name the list no longer has, and keeps the list as it is with no order", () => {
