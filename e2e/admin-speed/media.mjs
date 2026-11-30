@@ -111,14 +111,21 @@ export function uploadMediaFixture(page, { root, inFolder, tag }) {
         );
       };
 
-      const folderAnswer = await fetch("/admin/api/media/folders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: folderName }),
-      });
-      if (!folderAnswer.ok)
-        throw new Error(`creating the folder answered ${folderAnswer.status}`);
-      const folderId = (await folderAnswer.json()).item.id;
+      // A folder only when something goes in it: an empty one would add a
+      // folder card above the root's images that the run never asked for.
+      let folderId;
+      if (inFolder > 0) {
+        const folderAnswer = await fetch("/admin/api/media/folders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: folderName }),
+        });
+        if (!folderAnswer.ok)
+          throw new Error(
+            `creating the folder answered ${folderAnswer.status}`
+          );
+        folderId = (await folderAnswer.json()).item.id;
+      }
 
       // The folder's images first: the library's root lists every item,
       // newest first, so its first screen is then the root's own images, and
@@ -195,11 +202,25 @@ export function firstScreenDrawn({ count, contains }) {
     if (!item.textContent?.includes(contains)) return false;
     const img = item.querySelector("img");
     if (!img || !img.complete || img.naturalWidth === 0) return false;
+    // Every element up to the page's root: a fade on the grid or on the
+    // page around it hides the picture as surely as one on the tile.
     let opacity = 1;
-    for (let el = img; el && el !== item.parentElement; el = el.parentElement)
+    for (let el = img; el; el = el.parentElement)
       opacity *= Number(getComputedStyle(el).opacity);
     return opacity === 1;
   });
+}
+
+/**
+ * Waits until the toolbar shows `name` ("Grid view" or "List view") as the
+ * view chosen. The grid and the list download the same pictures, so without
+ * it a lost click, or a stored choice that did not hold, would measure the
+ * other view and look the same.
+ */
+export async function inView(page, name) {
+  await page
+    .getByRole("button", { name, exact: true, pressed: true })
+    .waitFor({ timeout: 30_000 });
 }
 
 /** Waits until the library's first screen of `contains` items is drawn. */

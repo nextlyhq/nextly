@@ -37,6 +37,7 @@ import {
   DASHBOARD_LINK,
   ROOT_PREFIX,
   firstScreenDrawn,
+  inView,
   mediaDrawn,
   railLink,
   removeUploadsSince,
@@ -73,6 +74,9 @@ const DOWNLOAD_BYTES_PER_S = 10_000_000 / 8;
 const TARGETS = { revisitMs: 150, firstClickMs: 550 };
 /** How long the screen is left to settle before each click. */
 const SETTLE_MS = 1000;
+
+/** The file in the build folder naming the commit it was built from. */
+const BUILT_FROM = "built-from-commit";
 
 const ITEMS = Number(option("items") ?? 300);
 const RUNS = Number(option("runs") ?? 5);
@@ -115,6 +119,27 @@ async function timeClick(page, link) {
   return page.evaluate("globalThis.__mediaDrawnMs");
 }
 
+/**
+ * HEAD, marked `-dirty` when the working tree differs from it, since a
+ * build of uncommitted changes is not the commit's.
+ */
+function builtFrom() {
+  const git = args =>
+    execFileSync("git", args, { cwd: ROOT }).toString().trim();
+  const head = git(["rev-parse", "HEAD"]);
+  return git(["status", "--porcelain", "--untracked-files=no"])
+    ? `${head}-dirty`
+    : head;
+}
+
+/** The commit the served build names, or why it names none. */
+function servedCommit() {
+  const file = path.join(PLAYGROUND, DIST_DIR, BUILT_FROM);
+  return fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").trim()
+    : "unknown: this build names no commit; run with --build";
+}
+
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -146,8 +171,15 @@ async function main() {
   // seed or build still removes it.
   try {
     prepare(env);
-    if (flag("build")) run("pnpm --filter playground exec next build", env);
-    else if (!fs.existsSync(path.join(PLAYGROUND, DIST_DIR)))
+    if (flag("build")) {
+      run("pnpm --filter playground exec next build", env);
+      // The commit the build was made from, so a later run without
+      // `--build` reports what it serves, not whatever is checked out.
+      fs.writeFileSync(
+        path.join(PLAYGROUND, DIST_DIR, BUILT_FROM),
+        builtFrom()
+      );
+    } else if (!fs.existsSync(path.join(PLAYGROUND, DIST_DIR)))
       throw new Error(
         `no build in apps/playground/${DIST_DIR}; run with --build`
       );
@@ -176,6 +208,7 @@ async function main() {
     await setupAgain
       .getByRole("button", { name: "Grid view", exact: true })
       .click();
+    await inView(setupAgain, "Grid view");
     await mediaDrawn(setupAgain, ROOT_PREFIX);
     await setupAgain.close();
 
@@ -184,6 +217,7 @@ async function main() {
       const page = await context.newPage();
       await page.goto(`${BASE}/admin/media`, { timeout: 120_000 });
       await mediaDrawn(page, ROOT_PREFIX);
+      await inView(page, "Grid view");
       await railLink(page, DASHBOARD_LINK).click();
       await widgetCell(page).waitFor({ timeout: 120_000 });
       await sleep(SETTLE_MS);
@@ -208,14 +242,14 @@ async function main() {
         uploadThroughput: -1,
       });
       firstClickMs.push(await timeClick(page, railLink(page, MEDIA_LINK)));
+      // After the time is taken, so the check costs the click nothing.
+      await inView(page, "Grid view");
       await page.close();
     }
 
     const cpus = os.cpus();
     const result = {
-      commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT })
-        .toString()
-        .trim(),
+      commit: servedCommit(),
       machine: {
         cpu: cpus[0]?.model,
         cores: cpus.length,
