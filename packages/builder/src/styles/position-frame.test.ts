@@ -42,7 +42,26 @@ const SCHEME: StyleAddress = {
   path: ["type"],
 };
 
-const anyone = { writable: (): boolean => true };
+/** The page's devices, widest first: every device, and a phone. */
+const DEVICES = ["base", "mobile"];
+
+const anyone = { writable: (): boolean => true, devices: DEVICES };
+
+/** The parent's own scheme on each device after a frame write. */
+function schemesAfter(
+  document: BlockDocument,
+  reading: Parameters<typeof frameWriteFor>[4] = anyone
+): Record<string, unknown> {
+  const write = frameWriteFor(document, "badge", SCHEME, "absolute", reading);
+  if (write?.kind !== "framed") throw new Error("no frame written");
+  const after = applyOp(document, write.op).document;
+  const styles = findNode(after.nodes, write.parent.id)?.styles as
+    | Record<string, Record<string, { position?: { type?: unknown } }>>
+    | undefined;
+  return Object.fromEntries(
+    DEVICES.map(device => [device, styles?.base?.[device]?.position?.type])
+  );
+}
 
 /** The Section's scheme after the write is applied. */
 function frameAfter(document: BlockDocument): unknown {
@@ -107,33 +126,61 @@ describe("making a block Absolute", () => {
     }
   });
 
-  it("leaves a parent positioned on one device only as it is", () => {
-    // Read where no cascade is compiled: the parent's own stored values.
-    const document = page({
-      base: { mobile: { position: { type: "sticky" } } },
-    });
+  it("frames it on the devices a parent positioned on one only doesn't", () => {
+    // Sticky on a phone, stored: Relative everywhere else, and the phone's
+    // own Sticky, which outranks a wider value, is left as it is.
     expect(
-      frameWriteFor(document, "badge", SCHEME, "absolute", anyone)
-    ).toBeUndefined();
+      schemesAfter(page({ base: { mobile: { position: { type: "sticky" } } } }))
+    ).toEqual({ base: "relative", mobile: "sticky" });
   });
 
-  it("leaves a parent the cascade positions as it is, as the cascade says", () => {
-    // A shared style or the block's defaults position it: nothing stored on
-    // the parent says so, and the cascade's answer is the one read.
+  it("keeps what frames it on a device, from the cascade, where Relative would reach", () => {
+    // Sticky on a phone from a shared style: the parent's own Relative for
+    // every device would outrank it there, so the phone's Sticky is written
+    // back as the parent's own, and the phone is unchanged.
     const applied = (scheme: string | undefined) => ({
       writable: () => true,
+      devices: DEVICES,
       applied: (id: string, css: string) =>
         id === "section" && css === "position" ? ["static", scheme] : [],
     });
-    for (const type of ["relative", "absolute", "fixed", "sticky"]) {
-      expect(
-        frameWriteFor(page(), "badge", SCHEME, "absolute", applied(type))
-      ).toBeUndefined();
+    for (const type of ["absolute", "fixed", "sticky"]) {
+      expect(schemesAfter(page(), applied(type))).toEqual({
+        base: "relative",
+        mobile: type,
+      });
     }
+    // Relative there already: the Relative for every device is the same, so
+    // the phone needs nothing of its own.
+    expect(schemesAfter(page(), applied("relative"))).toEqual({
+      base: "relative",
+      mobile: undefined,
+    });
+    // Framed on every device by the cascade: nothing written.
     expect(
-      frameWriteFor(page(), "badge", SCHEME, "absolute", applied(undefined))
-        ?.parent.id
-    ).toBe("section");
+      frameWriteFor(page(), "badge", SCHEME, "absolute", {
+        writable: () => true,
+        devices: DEVICES,
+        applied: (id: string, css: string) =>
+          id === "section" && css === "position" ? ["sticky", "sticky"] : [],
+      })
+    ).toBeUndefined();
+  });
+
+  it("keeps a device that frames by a transform unpositioned", () => {
+    // A transform on a phone frames there already: the Relative written for
+    // every device is held off it, so its position stays what it was.
+    expect(
+      schemesAfter(page({ base: { mobile: { transform: "rotate(2deg)" } } }))
+    ).toEqual({ base: "relative", mobile: "static" });
+  });
+
+  it("makes a device that frames nothing Relative under a wider own static", () => {
+    // Its own Default for every device and nothing on the phone: Relative on
+    // both, since the phone takes the wider value.
+    expect(
+      schemesAfter(page({ base: { base: { position: { type: "static" } } } }))
+    ).toEqual({ base: "relative", mobile: undefined });
   });
 
   it("passes over a parent the cascade draws no box for, on any device", () => {
@@ -156,6 +203,7 @@ describe("making a block Absolute", () => {
     } as BlockDocument;
     const reading = {
       writable: () => true,
+      devices: DEVICES,
       applied: (id: string, css: string) =>
         id === "wrap" && css === "display" ? ["flex", "contents"] : [],
     };
@@ -178,6 +226,7 @@ describe("making a block Absolute", () => {
   it("leaves a parent the author may not change as it is, and says so", () => {
     const write = frameWriteFor(page(), "badge", SCHEME, "absolute", {
       writable: id => id !== "section",
+      devices: DEVICES,
     });
     // Nothing written to it, and the panel is told why the block is not
     // framed by it.
@@ -209,13 +258,14 @@ describe("making a block Absolute", () => {
         )
       ).toBeUndefined();
     }
-    // Through the cascade too, on any device.
+    // Through the cascade too, on every device.
     expect(
       frameWriteFor(page(), "badge", SCHEME, "absolute", {
         writable: () => true,
+        devices: DEVICES,
         applied: (id: string, css: string) =>
           id === "section" && css === "filter"
-            ? [undefined, "grayscale(1)"]
+            ? ["grayscale(1)", "grayscale(1)"]
             : [],
       })
     ).toBeUndefined();

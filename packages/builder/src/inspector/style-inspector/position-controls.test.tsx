@@ -42,10 +42,30 @@ import { styleWriteOp } from "../../styles/style-values";
 import { pageStyleTrace } from "../../styles/style-trace";
 import { InspectorPanel } from "../inspector-panel";
 
+import { offeredStyleProperties } from "./style-inspector";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 /** Whether the Section's design is locked while the Text's is not. */
 const locks = vi.hoisted(() => ({ section: false }));
+
+/** Whether the Text is read as offering Position without Spacing or Size. */
+const supports = vi.hoisted(() => ({ positionOnly: false }));
+
+vi.mock("./style-inspector", async importOriginal => {
+  const real = await importOriginal<typeof import("./style-inspector")>();
+  return {
+    ...real,
+    offeredStyleProperties: (type: string) => {
+      const offered = real.offeredStyleProperties(type);
+      if (!supports.positionOnly) return offered;
+      return new Set(
+        [...offered].filter(
+          property => !["margin", "width", "height"].includes(property)
+        )
+      );
+    },
+  };
+});
 
 vi.mock("../inspector", async importOriginal => {
   const real = await importOriginal<typeof import("../inspector")>();
@@ -80,6 +100,7 @@ afterEach(() => {
   cleanup();
   clearBlocks();
   locks.section = false;
+  supports.positionOnly = false;
 });
 
 const BREAKPOINTS: BreakpointSet = {
@@ -409,6 +430,22 @@ describe("choosing Absolute", () => {
     expect(group().querySelector("[data-position-frame]")).toBeNull();
   });
 
+  it("frames it on every device but the one its parent is Sticky on", () => {
+    // The page's devices reach the frame write: Relative for every device,
+    // and the phone's own Sticky left as it is.
+    mount(
+      pageOf(undefined, {
+        base: { mobile: { position: { type: "sticky" } } },
+      })
+    );
+    chooseScheme("Absolute");
+    const styles = findNode(editor().document.nodes, "section")?.styles as
+      | Record<string, Record<string, { position?: { type?: unknown } }>>
+      | undefined;
+    expect(styles?.base?.[BASE_BREAKPOINT]?.position?.type).toBe("relative");
+    expect(styles?.base?.mobile?.position?.type).toBe("sticky");
+  });
+
   it("leaves a parent that frames it by a transform, and says nothing", () => {
     mount(
       pageOf(undefined, {
@@ -688,6 +725,41 @@ describe("Pin to", () => {
     );
     fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
     expect(insetOf()).toBeUndefined();
+  });
+
+  it("offers the middle points only where the block offers spacing and size", () => {
+    // The real reading: a Text offers both.
+    for (const property of ["position", "margin", "width", "height"]) {
+      expect(offeredStyleProperties("core/text").has(property)).toBe(true);
+    }
+    // A block offering Position alone: the corners and edges stay, the
+    // points that write margins and a size are off, and the panel says why.
+    supports.positionOnly = true;
+    mount(pageOf(absolute));
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    const off = within(pin)
+      .getAllByRole("radio")
+      .filter(radio => radio.getAttribute("aria-disabled") === "true")
+      .map(radio => radio.getAttribute("aria-label"));
+    expect(off).toEqual([
+      "Top center",
+      "Middle left",
+      "Center",
+      "Middle right",
+      "Bottom center",
+    ]);
+    expect(group().querySelector("[data-pin-note]")?.textContent).toBe(
+      POSITION_WORDS.middleNeedsSpacing
+    );
+    fireEvent.click(within(pin).getByRole("radio", { name: "Center" }));
+    expect(insetOf()).toBeUndefined();
+    fireEvent.click(within(pin).getByRole("radio", { name: "Bottom right" }));
+    expect(insetOf()).toEqual({
+      blockStart: "auto",
+      blockEnd: "0",
+      inlineStart: "auto",
+      inlineEnd: "0",
+    });
   });
 
   it("is off for a block that no longer offers Position", () => {

@@ -173,14 +173,18 @@ export interface PinnedValues {
  * Whether a size is one: anything in force that does not compute to `auto`.
  * Read as the browser reads a keyword (case, space and escapes), and
  * `initial`, `unset` and `revert` put a width or height back to `auto`.
- * `inherit` takes the parent's, which can be a definite size. A value that is
+ * `inherit` takes the parent's, which is most often `auto` itself and can't
+ * be told here, so it is not claimed as a size: Fit is given, and a block
+ * that inherits `auto` is centered rather than stretched. A value that is
  * not text, a variable, is one.
  */
 function isSize(value: unknown): boolean {
   if (value === undefined) return false;
   const keyword = keywordOf(value);
   if (keyword === undefined) return true;
-  return keyword !== "auto" && !resetsToInitial(keyword);
+  return (
+    keyword !== "auto" && keyword !== "inherit" && !resetsToInitial(keyword)
+  );
 }
 
 /** The sizes a block has, from its width and height in force. */

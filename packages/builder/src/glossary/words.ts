@@ -148,6 +148,9 @@ export const POSITION_WORDS = {
     "Pin to works where lines run across the block. Set the offsets below instead.",
   // Before the canvas has measured the block, which way its lines run.
   pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
+  // A middle point writes margins and a size, which some blocks don't offer.
+  middleNeedsSpacing:
+    "This block doesn't offer spacing and size, so it can't be pinned to a middle point.",
   // A shared style is worn by blocks of either text direction.
   sharedPinFollowsText:
     "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",

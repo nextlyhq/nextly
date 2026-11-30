@@ -29,7 +29,10 @@ import {
 } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
 import { radioGroupStep } from "../../roving-radios";
-import { compiledViewportOrder } from "../../styles/breakpoints";
+import {
+  BASE_BREAKPOINT,
+  compiledViewportOrder,
+} from "../../styles/breakpoints";
 import { ownCascade } from "../../styles/plain-layout";
 import { frameWriteFor } from "../../styles/position-frame";
 import {
@@ -58,6 +61,7 @@ import {
   useFieldTarget,
   type FrameFor,
 } from "./style-field-target";
+import { offeredStyleProperties } from "./style-inspector";
 import type { StyleTarget } from "./style-target";
 
 /** Each point's name, as "Pin to" says it. */
@@ -109,15 +113,17 @@ export function useFrameFor(
   address: StyleAddress
 ): FrameFor | undefined {
   const framedBy = React.useContext(FramedBy);
-  const appliedTo = React.useContext(AppliedToBlocks);
+  const blocks = React.useContext(AppliedToBlocks);
   if (framedBy === null) return undefined;
   return value => {
     const framed = frameWriteFor(editor.document, nodeId, address, value, {
       writable: id => designIsWritable(editor.document, id, lockViewOf(editor)),
-      // Whether the parent is positioned, and whether it draws a box at
+      // Device by device, widest first; the base alone outside a Style tab.
+      devices: blocks?.devices ?? [BASE_BREAKPOINT],
+      // Whether the parent frames the block, and whether it draws a box at
       // all, read through the cascade where there is one: a shared style or
       // one device's value counts as surely as its own Normal value.
-      ...(appliedTo === undefined ? {} : { applied: appliedTo }),
+      ...(blocks?.applied === undefined ? {} : { applied: blocks.applied }),
     });
     if (framed === undefined) return undefined;
     // A locked parent brings no write, and the group says why the block is
@@ -374,6 +380,20 @@ export function PositionExtras({
    * axis without one is given Fit, and one the author set is kept.
    */
   const sized = pinSizesOf(inForce);
+  /*
+   * A point is offered where the block offers everything it writes: a
+   * middle point writes margins and, without a size, Width or Height, which
+   * a block offering Position alone does not offer. Asked of the selected
+   * block's supports, as the Style tab's own rows are.
+   */
+  const offeredHere = offeredStyleProperties(
+    findNode(editor.document.nodes, nodeId)?.type ?? ""
+  );
+  const pointOffered = (point: PinPoint): boolean =>
+    pinWrites(point, axes, sized)?.every(write =>
+      offeredHere.has(write.property)
+    ) ?? false;
+  const someWithheld = PIN_POINTS.some(point => !pointOffered(point));
   // A vertical writing mode has no plain top and left to pin to.
   const pinnable = pinWrites("top-left", axes, sized) !== undefined;
   return (
@@ -417,18 +437,22 @@ export function PositionExtras({
           }}
           orientation={axes}
           unavailable={readOnly !== undefined || !pinnable || !offered}
+          offered={pointOffered}
           note={
             unmeasured
               ? POSITION_WORDS.pinWaitsForCanvas
               : !pinnable
                 ? POSITION_WORDS.pinUnavailable
-                : shared
-                  ? POSITION_WORDS.sharedPinFollowsText
-                  : undefined
+                : someWithheld && offered
+                  ? POSITION_WORDS.middleNeedsSpacing
+                  : shared
+                    ? POSITION_WORDS.sharedPinFollowsText
+                    : undefined
           }
           issue={field.issue}
           onPin={point => {
             const writes = pinWrites(point, axes, sized);
+            if (!pointOffered(point)) return;
             if (writes === undefined || readOnly !== undefined || !offered) {
               return;
             }
@@ -462,6 +486,7 @@ function PinTo({
   values,
   orientation,
   unavailable,
+  offered,
   note,
   issue,
   onPin,
@@ -470,6 +495,8 @@ function PinTo({
   orientation: SideOrientation | undefined;
   /** Locked, or with no plain top and left: drawn, but nothing chosen. */
   unavailable: boolean;
+  /** Whether one point is offered on this block; one that isn't is off. */
+  offered: (point: PinPoint) => boolean;
   /** A line under the points, saying how they read here. */
   note: string | undefined;
   /** The last pin's refusal, said under the points. */
@@ -484,7 +511,7 @@ function PinTo({
   const chosen = pinned === "custom" ? undefined : pinned;
   const focusable = chosen ?? "top-left";
   const choose = (point: PinPoint) => {
-    if (unavailable) return;
+    if (unavailable || !offered(point)) return;
     onPin(point);
   };
   const described = [
@@ -524,7 +551,7 @@ function PinTo({
               data-point={point}
               aria-checked={point === chosen}
               aria-label={POINT_NAMES[point]}
-              aria-disabled={unavailable ? true : undefined}
+              aria-disabled={unavailable || !offered(point) ? true : undefined}
               title={POINT_NAMES[point]}
               tabIndex={point === focusable ? 0 : -1}
               className="nx-pin__point"

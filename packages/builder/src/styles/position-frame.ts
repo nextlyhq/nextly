@@ -3,8 +3,10 @@
  * frames it (a positioned one, or one with a transform, a filter or a size
  * container), which on most pages is the page itself: a badge meant for a card's
  * corner lands in the page's. So choosing Absolute for a block whose parent
- * is not positioned also makes the parent Relative, its frame, in the same
- * edit, so one Undo takes both back.
+ * frames nothing also makes the parent Relative, its frame, in the same edit,
+ * so one Undo takes both back. Device by device: where the parent frames on
+ * some devices already (sticky on a phone, say), it is made Relative only on
+ * the others, and what frames it on those is kept as it is.
  *
  * Nothing new is stored: the frame is an ordinary `position: relative` on
  * the parent, as an author could set by hand.
@@ -20,12 +22,13 @@ import {
 
 import type { BuilderOp } from "../op-vocabulary";
 
-import { BASE_BREAKPOINT } from "./breakpoints";
 import { keywordOf, keywordsOf, resetsToInitial } from "./css-keyword";
+import { ownCascade } from "./plain-layout";
 import {
   readStyleValue,
-  styleWriteOp,
+  styleWriteOps,
   type StyleAddress,
+  type StyleWriteRequest,
 } from "./style-values";
 
 /** The schemes that make a box a frame its absolutely placed children sit in. */
@@ -35,11 +38,6 @@ const POSITIONED: ReadonlySet<unknown> = new Set([
   "fixed",
   "sticky",
 ]);
-
-/** Where a box's own scheme is read and the frame is written: every device. */
-function schemeAt(): Pick<StyleAddress, "state" | "breakpoint"> {
-  return { state: "base", breakpoint: BASE_BREAKPOINT };
-}
 
 /** Whether an address is a block's position scheme. */
 function isScheme(address: StyleAddress): boolean {
@@ -69,45 +67,59 @@ type FrameProperty = keyof typeof READ;
 export interface FrameReading {
   /** Whether the author may change a block's design. */
   readonly writable: (id: string) => boolean;
+  /** The devices the page's styles are written for, widest (the base) first. */
+  readonly devices: readonly string[];
   /**
-   * What the cascade applies to a block in its Normal state, at each device,
-   * by CSS property (`position`, `display`): its own values over a shared
-   * style it wears and its block's defaults. Absent where no cascade is
-   * compiled, and the block's own stored values are read instead.
+   * What the cascade applies to a block in its Normal state, one value for
+   * each of `devices`, by CSS property: its own values over a shared style it
+   * wears and its block's defaults. Absent where no cascade is compiled, and
+   * the block's own stored values are read instead.
    */
   readonly applied?:
     | ((id: string, cssProperty: FrameProperty) => readonly unknown[])
     | undefined;
 }
 
-/**
- * A box's own values for a property in its Normal state, one for each device
- * it stores values at: what is read where no cascade is compiled.
- */
-function storedOnDevices(
+/** A box's own stored value for a property in its Normal state, at a device. */
+function storedAt(
   node: BlockNode,
-  read: FrameProperty
-): readonly unknown[] {
-  const normal = node.styles?.base;
-  // Read as untrusted, as every stored envelope is: a malformed state record
-  // holds no value rather than throwing.
-  if (normal === null || typeof normal !== "object") return [];
-  return Object.keys(normal).map(device =>
-    readStyleValue(node.styles, {
-      state: "base",
-      breakpoint: device,
-      ...READ[read],
-    })
-  );
+  read: FrameProperty,
+  device: string
+): unknown {
+  return readStyleValue(node.styles, {
+    state: "base",
+    breakpoint: device,
+    ...READ[read],
+  });
 }
 
-/** A box's values for a property on every device, as the reading has them. */
+/** A stored value as the text `ownCascade` carries, a variable as its JSON. */
+function asText(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * A box's values for a property on each device, as the reading has them:
+ * the cascade's, or where there is none its own stored values cascading
+ * across devices, widest first.
+ */
 function onDevices(
   node: BlockNode,
   read: FrameProperty,
   reading: FrameReading
 ): readonly unknown[] {
-  return reading.applied?.(node.id, read) ?? storedOnDevices(node, read);
+  const applied = reading.applied?.(node.id, read);
+  if (applied !== undefined) return applied;
+  const inForce = ownCascade<"value">(
+    reading.devices,
+    () => ({}),
+    device => {
+      const value = asText(storedAt(node, read, device));
+      return value === undefined ? {} : { value };
+    }
+  );
+  return reading.devices.map(device => inForce(device).value);
 }
 
 /**
@@ -177,31 +189,83 @@ function isSizeContainer(value: unknown): boolean {
   );
 }
 
+/** Whether a scheme positions a box: Relative, Absolute, Fixed or Sticky. */
+function isPositioned(scheme: unknown): boolean {
+  return POSITIONED.has(keywordOf(scheme) ?? scheme);
+}
+
 /**
- * Whether a box is its absolutely placed children's frame already, on any
- * device, by anything that styles it: positioned, or with a transform, a
- * filter or a size container, each of which frames them while the box stays
+ * Whether a box is its absolutely placed children's frame on each device, by
+ * anything that styles it there: positioned, or with a transform, a filter
+ * or a size container, each of which frames them while the box stays
  * unpositioned. A value from a shared style or set for one device counts as
- * surely as its own, and a `relative` written over it would replace it or,
- * with offsets of its own, move the box.
+ * surely as its own.
  */
-function framesAlready(parent: BlockNode, reading: FrameReading): boolean {
-  const any = (read: FrameProperty, test: (value: unknown) => boolean) =>
-    onDevices(parent, read, reading).some(test);
-  return (
-    any("position", scheme => POSITIONED.has(keywordOf(scheme) ?? scheme)) ||
-    any("transform", isEffect) ||
-    any("filter", isEffect) ||
-    any("container-type", isSizeContainer)
+function framesOnDevices(
+  parent: BlockNode,
+  reading: FrameReading
+): readonly boolean[] {
+  const at = (read: FrameProperty) => onDevices(parent, read, reading);
+  const schemes = at("position");
+  const transforms = at("transform");
+  const filters = at("filter");
+  const containers = at("container-type");
+  return reading.devices.map(
+    (_, index) =>
+      isPositioned(schemes[index]) ||
+      isEffect(transforms[index]) ||
+      isEffect(filters[index]) ||
+      isSizeContainer(containers[index])
   );
 }
 
 /**
+ * The parent's own scheme writes that frame the block on every device while
+ * changing nothing where it frames already.
+ *
+ * Walked widest first, as the page's styles are written: a value set for a
+ * device holds on every narrower one until one of their own replaces it, and
+ * a block's own value outranks a shared style's or its defaults'. So a device
+ * that frames nothing gets `relative`, and a narrower device that framed by
+ * something else gets back the scheme it had (`static` for none), where the
+ * `relative` above it would otherwise reach it. Empty where nothing changes.
+ */
+function framePlan(
+  parent: BlockNode,
+  reading: FrameReading,
+  frames: readonly boolean[]
+): readonly StyleWriteRequest[] {
+  const schemes = onDevices(parent, "position", reading);
+  const writes: StyleWriteRequest[] = [];
+  // The parent's own scheme in force so far, stored or about to be written:
+  // the one that wins over every other tier's.
+  let own: unknown = undefined;
+  reading.devices.forEach((device, index) => {
+    const stored = storedAt(parent, "position", device);
+    if (stored !== undefined) own = stored;
+    const now = own ?? schemes[index];
+    const wanted = frames[index] ? (schemes[index] ?? "static") : "relative";
+    if ((keywordOf(now) ?? "static") === (keywordOf(wanted) ?? wanted)) return;
+    writes.push({
+      address: {
+        state: "base",
+        breakpoint: device,
+        property: "position",
+        path: ["type"],
+      },
+      value: wanted as StyleValue,
+    });
+    own = wanted;
+  });
+  return writes;
+}
+
+/**
  * What an edit that sets a block's scheme to Absolute does to its parent:
- * makes it Relative on every device, its frame, where it frames nothing on
- * any device yet; or `locked` where the author may not change it.
- * `undefined` for any other edit, a block at the top of the page, or a
- * parent that is its frame already.
+ * makes it Relative, its frame, on each device where it frames nothing yet,
+ * keeping whatever frames it on the others; or `locked` where the author may
+ * not change it. `undefined` for any other edit, a block at the top of the
+ * page, or a parent that frames it on every device already.
  */
 export function frameWriteFor(
   document: BlockDocument,
@@ -212,16 +276,14 @@ export function frameWriteFor(
 ): FrameWrite | undefined {
   if (value !== "absolute" || !isScheme(address)) return undefined;
   const parent = frameCandidate(document, nodeId, reading);
-  if (parent === undefined || framesAlready(parent, reading)) return undefined;
+  if (parent === undefined) return undefined;
+  const frames = framesOnDevices(parent, reading);
+  if (frames.every(Boolean)) return undefined;
   // Its design is left as it is, and the panel says the block is not framed
   // by it.
   if (!reading.writable(parent.id)) return { kind: "locked", parent };
-  const write = styleWriteOp(
-    parent.id,
-    parent.styles,
-    { ...schemeAt(), property: "position", path: ["type"] },
-    "relative"
-  );
+  const writes = framePlan(parent, reading, frames);
+  const write = styleWriteOps(parent.id, parent.styles, writes);
   return write.ok && write.op !== null
     ? { kind: "framed", parent, op: write.op }
     : undefined;

@@ -79,6 +79,7 @@ import {
 import { layerLabel } from "../../panels/layers/layers";
 import {
   breakpointQueries,
+  compiledViewportOrder,
   matchedBreakpoints,
 } from "../../styles/breakpoints";
 import type { SideOrientation } from "../../styles/side-orientation";
@@ -625,7 +626,10 @@ function StyleInspectorBody({
                 })}
               >
                 <AppliedToBlocks.Provider
-                  value={appliedOnDevicesReader({ cascade, breakpoints })}
+                  value={{
+                    devices: compiledViewportOrder(breakpoints),
+                    applied: appliedOnDevicesReader({ cascade, breakpoints }),
+                  }}
                 >
                   <CanvasTokenModeProvider value={tokenMode}>
                     {/*

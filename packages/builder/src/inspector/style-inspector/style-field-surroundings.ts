@@ -174,12 +174,20 @@ export type AppliedOnDevices = (
 ) => readonly (string | undefined)[];
 
 /**
- * What the cascade applies to any block of the page, for a control whose
- * edit depends on another block's applied values (Absolute, on whether the
- * parent is positioned). Absent where the host compiles no cascade.
+ * The page's devices and what the cascade applies to any block on each, for
+ * a control whose edit depends on another block's values (Absolute, on
+ * whether the parent frames it, device by device).
  */
-export const AppliedToBlocks: React.Context<AppliedOnDevices | undefined> =
-  React.createContext<AppliedOnDevices | undefined>(undefined);
+export interface BlocksOnDevices {
+  /** The devices the page's styles are written for, widest (the base) first. */
+  readonly devices: readonly string[];
+  /** What the cascade applies, or absent where the host compiles none. */
+  readonly applied: AppliedOnDevices | undefined;
+}
+
+/** {@link BlocksOnDevices} for the Style tab; absent outside one. */
+export const AppliedToBlocks: React.Context<BlocksOnDevices | undefined> =
+  React.createContext<BlocksOnDevices | undefined>(undefined);
 
 /**
  * Whether this field's form toggle is drawn just above it. A single control

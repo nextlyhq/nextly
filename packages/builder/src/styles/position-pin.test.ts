@@ -279,6 +279,8 @@ describe("the point a block's values read back as", () => {
       "revert-layer",
       " AUTO ",
       "\\61 uto",
+      // The parent's, most often `auto` itself: not claimed as a size.
+      "inherit",
     ]) {
       expect(pinSizesOf({ width: autoish, height: autoish })).toEqual({
         inline: false,
@@ -290,8 +292,8 @@ describe("the point a block's values read back as", () => {
         pinPointOf({ ...centered, width: autoish, height: autoish }, LTR)
       ).toBe("custom");
     }
-    // A definite size, and `inherit`, which takes the parent's, are sizes.
-    for (const size of ["120px", "50%", "fit-content", "inherit"]) {
+    // A definite size, or Fit, is one.
+    for (const size of ["120px", "50%", "fit-content"]) {
       expect(pinSizesOf({ width: size, height: size })).toEqual({
         inline: true,
         block: true,

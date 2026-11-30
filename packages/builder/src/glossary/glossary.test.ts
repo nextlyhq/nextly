@@ -141,6 +141,8 @@ describe("the glossary", () => {
       pinUnavailable:
         "Pin to works where lines run across the block. Set the offsets below instead.",
       pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
+      middleNeedsSpacing:
+        "This block doesn't offer spacing and size, so it can't be pinned to a middle point.",
       sharedPinFollowsText:
         "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
       framedOnlyIfPositioned:
