@@ -19,6 +19,7 @@
  */
 
 import type {
+  BlockDocument,
   BreakpointSet,
   NamedClass,
   NodeStyles,
@@ -26,7 +27,7 @@ import type {
   StyleState,
   TokenMode,
 } from "@nextlyhq/blocks-engine";
-import { findNode, getBlock } from "@nextlyhq/blocks-engine";
+import { findNode, getBlock, walkNodes } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
@@ -36,6 +37,7 @@ import type {
   SharedStylesAccess,
 } from "../../panels/design/shared-styles-panel";
 import { useSurvivingReport } from "../../shell/builder-notices";
+import { appliedClasses } from "../../styles/class-library";
 import { ClassSelector } from "../../styles/class-selector";
 import {
   sharedStyleReachSentence,
@@ -98,6 +100,12 @@ export type StyleTarget =
       readonly kind: "shared";
       readonly worn: readonly SharedStyleRow[];
       readonly style: SharedStyleRow;
+      /**
+       * The block types it is judged by, which rows fit: those of the blocks
+       * on the page wearing it. Absent, the edited block's own type (a block
+       * style's).
+       */
+      readonly wornBy?: readonly string[];
       /** Why its values can't be changed, when they can't. */
       readonly readOnly: string | undefined;
       /** Apply a change to its styles and store it; resolves to the refusal, or nothing. */
@@ -113,6 +121,33 @@ function lockedStyleReason(name: string): string {
 
 /** Nothing worn, as one value rather than a fresh array each render. */
 const NONE: readonly SharedStyleRow[] = Object.freeze([]);
+
+/** No block types, as one value. */
+const NO_TYPES: readonly string[] = Object.freeze([]);
+
+/**
+ * The block types of the blocks on a page wearing a shared style, as the
+ * page renders a block's classes (`appliedClasses`), components composed in:
+ * what a shared style edited from one of them is judged by.
+ */
+export function wearerTypes(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  styleId: string
+): readonly string[] {
+  const types = new Set<string>();
+  walkNodes(document.nodes, node => {
+    if (types.has(node.type) || (node.classes ?? []).length === 0) return;
+    if (
+      appliedClasses(library, node.classes ?? []).some(
+        choice => choice.id === styleId
+      )
+    ) {
+      types.add(node.type);
+    }
+  });
+  return [...types];
+}
 
 /**
  * The target for the selected block: the chosen shared style while the block
@@ -166,6 +201,15 @@ export function useStyleTarget(
       ? worn.find(row => row.id === chosen.id)
       : undefined;
   const queued = useQueuedStyles(read, host);
+  const readId = read?.id;
+  // Read again only as the page or the library changes, not per render.
+  const wornBy = React.useMemo(
+    () =>
+      readId === undefined || library === undefined
+        ? NO_TYPES
+        : wearerTypes(editor.composed() ?? editor.document, library, readId),
+    [editor, library, readId]
+  );
   if (read === undefined || host === undefined || queued === undefined) {
     return { target: { kind: "block", worn }, choose, held };
   }
@@ -174,6 +218,7 @@ export function useStyleTarget(
       kind: "shared",
       worn,
       style: queued.style,
+      wornBy,
       readOnly: !host.mayChange
         ? NO_DESIGN_RIGHT
         : read.locked
