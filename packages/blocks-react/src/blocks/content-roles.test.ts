@@ -33,7 +33,14 @@ const CONTENT: Record<string, readonly string[]> = {
     // Whether a click follows the link: chosen where the link is.
     "whenClicked",
   ],
-  "core/button": ["label", "href", "entryCollection", "entryId", "ariaLabel"],
+  "core/button": [
+    "label",
+    "href",
+    "entryCollection",
+    "entryId",
+    "ariaLabel",
+    "icon",
+  ],
   "core/icon": ["icon", "label", "href", "entryCollection", "entryId"],
   "core/quote": [
     "text",
