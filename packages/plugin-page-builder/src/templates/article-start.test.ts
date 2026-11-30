@@ -357,6 +357,35 @@ describe("which field fills each part", () => {
     ]);
   });
 
+  it("falls back to where the body has content where the admin's test and a block's would differ", () => {
+    const record = (condition: Record<string, unknown>) =>
+      withFields([
+        { name: "kind", type: "text" },
+        { name: "rank", type: "number" },
+        { name: "body", type: "richText", admin: { condition } },
+        { name: "layout", type: "blocks" },
+      ]);
+    const hasContent = [[{ field: "body", op: "exists" }]];
+    const bodyOf = (condition: Record<string, unknown>) =>
+      partsOf(record(condition)).at(-1)?.shownWhen;
+    // The admin matches words with their case and a block without, so
+    // "Blocks" would show one body in the form and the other on the page.
+    expect(bodyOf({ field: "kind", operator: "contains", value: "x" })).toEqual(
+      hasContent
+    );
+    expect(
+      bodyOf({ field: "kind", operator: "notContains", value: "x" })
+    ).toEqual(hasContent);
+    // The admin orders values only as numbers, which a date is not, and a
+    // block orders dates too: an order is kept out on every field.
+    expect(
+      bodyOf({ field: "rank", operator: "greaterThan", value: 1 })
+    ).toEqual(hasContent);
+    expect(bodyOf({ field: "rank", operator: "lessThan", value: 1 })).toEqual(
+      hasContent
+    );
+  });
+
   it("falls back to where the body has content when the save would refuse the admin's condition", () => {
     const bodies = (condition: Record<string, unknown>, only?: string[]) => {
       const record = withFields([

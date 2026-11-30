@@ -74,6 +74,19 @@ interface StoredField {
   readonly admin?: unknown;
 }
 
+/** The order the dialog names the parts in, whatever order they sit in. */
+const PART_ORDER: readonly ArticlePart[] = ["title", "image", "date", "body"];
+
+/** One block of the layout, and the part of the article it connects. */
+interface Piece {
+  readonly part: ArticlePart;
+  readonly node: BlockNode;
+}
+
+function piece(part: ArticlePart, node: BlockNode): Piece {
+  return { part, node };
+}
+
 /** The column's measure: an article's comfortable reading width. */
 const ARTICLE_MEASURE = "35rem";
 
@@ -110,25 +123,28 @@ export function articleStartOf(
     typeof slug === "string"
       ? { collection: slug, fields: visitorFields }
       : undefined;
-  const column: BlockNode[] = [
-    ...(date === undefined ? [] : [dateText(date)]),
-    ...(title === undefined ? [] : [titleHeading(title)]),
-    ...(image === undefined ? [] : [imageOf(image)]),
+  // Each block the layout holds, in its order, with the part it connects:
+  // the nodes and the parts said are both read from this one list.
+  const pieces: readonly Piece[] = [
+    ...(date === undefined ? [] : [piece("date", dateText(date))]),
+    ...(title === undefined ? [] : [piece("title", titleHeading(title))]),
+    ...(image === undefined ? [] : [piece("image", imageOf(image))]),
     ...(blocksBody === undefined
       ? []
-      : [shownFor(entryContentOf(blocksBody), blocksBody, bodies)]),
+      : [
+          piece(
+            "body",
+            shownFor(entryContentOf(blocksBody), blocksBody, bodies)
+          ),
+        ]),
     ...(richBody === undefined
       ? []
-      : [shownFor(richTextOf(richBody), richBody, bodies)]),
+      : [piece("body", shownFor(richTextOf(richBody), richBody, bodies))]),
   ];
-  const connects: ArticlePart[] = [
-    ...(title === undefined ? [] : (["title"] as const)),
-    ...(image === undefined ? [] : (["image"] as const)),
-    ...(date === undefined ? [] : (["date"] as const)),
-    ...(blocksBody === undefined && richBody === undefined
-      ? []
-      : (["body"] as const)),
-  ];
+  const column = pieces.map(each => each.node);
+  const connects = PART_ORDER.filter(part =>
+    pieces.some(each => each.part === part)
+  );
   const document = emptyBlockDocument(["template"]);
   if (column.length === 0) return { connects, document };
   // A copy of everything the parts are built from, so no template shares an
@@ -378,16 +394,18 @@ function adminCondition(field: StoredField): Condition | undefined {
     : { field: on, op: op.op };
 }
 
-/** The admin's field-condition operators a block's condition can say. */
+/**
+ * The admin's field-condition operators a block's condition decides the
+ * same way. Left out: matching words, which the admin does with their case
+ * and a block without, and ordering, which the admin does only on numbers
+ * and a block on dates too, so either would show one body in the form and
+ * the other on the page.
+ */
 const ADMIN_OPERATORS: Readonly<
   Record<string, { readonly op: ConditionOp; readonly takesValue: boolean }>
 > = {
   equals: { op: "equals", takesValue: true },
   notEquals: { op: "not_equals", takesValue: true },
-  contains: { op: "contains", takesValue: true },
-  notContains: { op: "not_contains", takesValue: true },
-  greaterThan: { op: "greater_than", takesValue: true },
-  lessThan: { op: "less_than", takesValue: true },
   isEmpty: { op: "not_exists", takesValue: false },
   isNotEmpty: { op: "exists", takesValue: false },
   isTrue: { op: "is_true", takesValue: false },
