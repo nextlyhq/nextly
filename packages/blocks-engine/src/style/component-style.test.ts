@@ -109,4 +109,31 @@ describe("blockStyleIndex", () => {
     );
     expect(index.worn(["rounded"], "core/button")).toBeNull();
   });
+
+  it("signs every decision it makes, and nothing else", () => {
+    const signature = blockStyleIndex(library).signature;
+    // The same styles in another list, repainted: the same decisions.
+    expect(
+      blockStyleIndex(
+        library.map(cls => ({
+          ...cls,
+          styles: { base: { base: { color: "red" } } },
+        }))
+      ).signature
+    ).toBe(signature);
+    // Two styles sharing a slug: their order decides which one is usable.
+    const first = style("first", { blockType: "core/button", orderIndex: 1 });
+    const second = {
+      ...style("second", { blockType: "core/button", orderIndex: 2 }),
+      slug: first.slug,
+    };
+    const one = blockStyleIndex([first, second]);
+    const other = blockStyleIndex([
+      { ...first, orderIndex: 2 },
+      { ...second, orderIndex: 1 },
+    ]);
+    expect(one.state("core/button", "second").kind).toBe("missing");
+    expect(other.state("core/button", "second").kind).toBe("style");
+    expect(one.signature).not.toBe(other.signature);
+  });
 });

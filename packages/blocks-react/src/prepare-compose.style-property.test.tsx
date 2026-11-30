@@ -267,6 +267,41 @@ describe("reusing a route's preparation", () => {
     ]);
   });
 
+  it("composes again where reordering two styles changes which one is usable", () => {
+    // Two styles sharing a name: the library's order decides which one the
+    // page can wear, so the same ids in another order are other styles.
+    const clash = { ...LIBRARY[1]!, slug: "chip-dark", orderIndex: 0 };
+    const darkFirst: NamedClass[] = [
+      { ...LIBRARY[0]!, orderIndex: 1 },
+      { ...clash, orderIndex: 2 },
+      LIBRARY[2]!,
+    ];
+    const yellowFirst: NamedClass[] = [
+      { ...LIBRARY[0]!, orderIndex: 2 },
+      { ...clash, orderIndex: 1 },
+      LIBRARY[2]!,
+    ];
+    const prepared = prepareDocument(CHIPS, {
+      resolver,
+      definitions,
+      namedClasses: yellowFirst,
+    });
+    expect(
+      readStagesFor(
+        CHIPS,
+        { resolver, definitions, namedClasses: yellowFirst },
+        prepared ?? undefined
+      )?.resolved.nodes[1]?.classes
+    ).toEqual(["chip-yellow", "rounded"]);
+    expect(
+      readStagesFor(
+        CHIPS,
+        { resolver, definitions, namedClasses: darkFirst },
+        prepared ?? undefined
+      )?.resolved.nodes[1]?.classes
+    ).toEqual(["chip-dark", "rounded"]);
+  });
+
   it("composes again for a copy that asked for one", () => {
     const prepared = prepareDocument(CHIPS, { resolver, definitions });
     const args = { resolver, definitions, namedClasses: LIBRARY };

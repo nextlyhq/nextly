@@ -95,6 +95,13 @@ export interface BlockStyleIndex {
     classes: readonly string[] | undefined,
     blockType: string
   ): string | null;
+  /**
+   * Every decision this index makes, as one string: each type's offered and
+   * bound styles, and which ids are usable at all. Two libraries with the
+   * same signature wear every stored value alike, so a composition made under
+   * one holds under the other.
+   */
+  readonly signature: string;
 }
 
 /**
@@ -176,7 +183,13 @@ export function blockStyleIndex(library: unknown): BlockStyleIndex {
     return offered(blockType).findLast(cls => listed.has(cls.id))?.id ?? null;
   };
 
-  return { offered, bound, state, wear, worn };
+  const signature = JSON.stringify([
+    [...offeredByType].map(([type, list]) => [type, list.map(cls => cls.id)]),
+    [...boundByType].map(([type, list]) => [type, list.map(cls => cls.id)]),
+    [...usableIds],
+  ]);
+
+  return { offered, bound, state, wear, worn, signature };
 }
 
 /**

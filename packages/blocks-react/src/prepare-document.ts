@@ -53,6 +53,7 @@
  */
 import {
   bindDocument,
+  blockStyleIndex,
   COMPONENT_INSTANCE_TYPE,
   createBindingRun,
   DEFAULT_LIMITS,
@@ -782,29 +783,15 @@ function sameStylesRead(
 const STYLES_KEYS = new WeakMap<readonly NamedClass[], string>();
 
 /**
- * What a copy's block style is worn from in a styles list, as one string:
- * each entry's id, slug, block type and marks, and whether its declarations
- * are a record the engine reads, in order. The declarations themselves are
- * left out: they decide how a style looks, never which one is worn.
+ * What a copy's block style is worn from in a styles list: the signature of
+ * the engine's own block style index over it, so two lists compare equal
+ * exactly when they wear every stored value alike.
  */
 function stylesKey(classes: readonly NamedClass[] | undefined): string {
   if (classes === undefined) return "";
   const known = STYLES_KEYS.get(classes);
   if (known !== undefined) return known;
-  const key = JSON.stringify(
-    classes.map(entry => {
-      const cls = entry as Partial<NamedClass> | null;
-      const styles: unknown = cls?.styles;
-      return [
-        cls?.id,
-        cls?.slug,
-        cls?.blockType,
-        cls?.isDefault,
-        cls?.role,
-        typeof styles === "object" && styles !== null && !Array.isArray(styles),
-      ];
-    })
-  );
+  const key = blockStyleIndex(classes).signature;
   STYLES_KEYS.set(classes, key);
   return key;
 }
