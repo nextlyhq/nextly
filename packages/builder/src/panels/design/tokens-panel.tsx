@@ -772,6 +772,11 @@ interface ListPart {
   readonly foldKey: string;
   readonly addTo: string;
   readonly empty: string;
+  /**
+   * What its add row is named for, beside the words it draws ("Add spacing
+   * to Spacing steps"), so it is told apart from the group's own.
+   */
+  readonly into: string;
 }
 
 /**
@@ -860,6 +865,7 @@ function spacingSections(
         foldKey: SPACING_STEPS_FOLD,
         addTo: SPACING_STEPS_GROUP,
         empty: DESIGN_ORDER_WORDS.noSpacingSteps,
+        into: DESIGN_ORDER_WORDS.spacingSteps,
       },
     },
   ];
@@ -1221,6 +1227,7 @@ function Group({
         <GroupEnd
           group={group}
           named={named}
+          into={part?.into}
           folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
@@ -1333,11 +1340,14 @@ function GroupHead({
 function GroupEnd({
   group,
   named,
+  into,
   folded,
   onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
+  /** The list's own heading, where it is a group's second list. */
+  into: string | undefined;
   /** Folded, a group ends with nothing, but for the colours' last. */
   folded: boolean;
   onAdd: OnAdd;
@@ -1349,7 +1359,7 @@ function GroupEnd({
   if (folded && named === undefined) return null;
   return (
     <>
-      <AddRows group={group} onAdd={onAdd} />
+      <AddRows group={group} onAdd={onAdd} into={into} />
       {named === undefined ? null : <NewGroupButton />}
     </>
   );
