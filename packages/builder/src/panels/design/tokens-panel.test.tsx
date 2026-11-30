@@ -502,7 +502,9 @@ describe("the editor beside the panel", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(within(editor).getByLabelText("Name"))
     );
-    expect(within(editor).getByText("--site-color-brand")).toBeDefined();
+    expect(
+      (within(editor).getByLabelText("Name") as HTMLInputElement).value
+    ).toBe("Brand");
     escape();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(row(/^Brand/));

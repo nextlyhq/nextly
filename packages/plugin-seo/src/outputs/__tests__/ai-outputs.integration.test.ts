@@ -85,12 +85,14 @@ const body = (...children: unknown[]) => ({
  * with, so a test can call an output with the plugin's own reads.
  */
 function seoHandingOverContext(
-  baseUrl: string | undefined
+  baseUrl: string | undefined,
+  sitemap = true
 ): ReturnType<typeof seoPlugin> {
   const plugin = seoPlugin({
     collections: ["posts", "members", "guides"],
     singles: ["home"],
     ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(sitemap ? {} : { sitemap: false }),
   });
   return {
     ...plugin,
@@ -103,14 +105,18 @@ function seoHandingOverContext(
 
 async function boot(
   dialect: TestDialect,
-  // Whether the plugin is given the site's address (`baseUrl`).
-  { addressed = true }: { addressed?: boolean } = {}
+  // Whether the plugin is given the site's address (`baseUrl`), and whether
+  // it serves the sitemap.
+  {
+    addressed = true,
+    sitemap = true,
+  }: { addressed?: boolean; sitemap?: boolean } = {}
 ) {
   current = await createTestNextly({
     dialect,
     // The Public role a real boot makes, which judges every visitor's read.
     seedPublic: true,
-    plugins: [seoHandingOverContext(addressed ? SITE : undefined)],
+    plugins: [seoHandingOverContext(addressed ? SITE : undefined, sitemap)],
     collections: [
       defineCollection({
         slug: "posts",
@@ -604,6 +610,21 @@ describe.each(getConfiguredTestDialects())(
         cache: "no-store",
         robots: "noindex",
       });
+    });
+
+    it("names the site by baseUrl in a copy with the sitemap off, so the copy is cached", async () => {
+      // No production address, only baseUrl: a site that serves its own
+      // sitemap still has its address for every other output.
+      const t = await boot(dialect, { sitemap: false });
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true, llmsTxt: true });
+
+      expect((await ask("/blog/hello.md")).link).toBe(
+        `<${SITE}/blog/hello>; rel="canonical", <${SITE}/llms.txt>; rel="describedby"; type="text/plain"`
+      );
+      expect((await servedWith("/blog/hello.md")).cache).toBe(
+        "public, max-age=300, s-maxage=300, stale-while-revalidate=300"
+      );
     });
 
     it("answers HEAD at a copy's own address with the copy's headers and no body", async () => {

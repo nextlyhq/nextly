@@ -452,6 +452,8 @@ export const tableOfContents: BlockDefinition<
     dimensions: true,
     background: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
     // The icon its folding title shows, and where, as an Accordion's.

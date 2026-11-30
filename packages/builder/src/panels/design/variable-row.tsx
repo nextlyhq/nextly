@@ -22,12 +22,11 @@ import {
   type TokenKind,
   type TokenMode,
 } from "@nextlyhq/blocks-engine";
-import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
+import { Input, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { Braces, Bold, Hash, Ruler, Timer, Type } from "lucide-react";
 import * as React from "react";
 
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { fluidRange, pxAtWidth } from "../../styles/fluid-size";
 import { colourHexOf } from "../../styles/style-colour";
 import { lengthInPx, variableValueText } from "../../styles/style-variables";
@@ -43,6 +42,7 @@ import {
   type VariableEntry,
 } from "./tokens-studio";
 import { VariableEditor, type VariableEditorProps } from "./variable-editor";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import { RowMenu, type RowMenuActions } from "./variable-row-menu";
 import { swatchStyle } from "./variable-swatch";
 import { variableCountWords, type VariableReach } from "./variable-usage";
@@ -105,6 +105,7 @@ export function VariableRow({
   const [renaming, setRenaming] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const button = React.useRef<HTMLButtonElement>(null);
+  const line = React.useRef<HTMLDivElement>(null);
   const opened = closingEndsRemove(setRemoving, onOpenChange);
   const handOff = useHandOff(opened);
   const shown = shownName(entry);
@@ -121,46 +122,46 @@ export function VariableRow({
   return (
     <li className="nx-vars__item" data-open={markOf(open)} {...drag}>
       <Popover open={open} onOpenChange={opened} modal>
-        {/* The editor opens beside the whole row, the ⋯ with it. */}
-        <PopoverAnchor asChild>
-          <div className="nx-vars__line">
-            <RowNameOrField
-              renaming={renaming}
-              onRenamed={() => setRenaming(false)}
-              entry={entry}
-              token={token}
-              tokens={tokens}
-              mode={mode}
-              reach={reach}
-              counted={usage !== undefined}
-              marked={fresh?.marked === true}
-              builtIn={builtIn}
-              open={open}
-              quiet={open || menuOpen}
-              button={button}
-              onChange={onChange}
-              onKeyDown={onKeyDown}
-            />
-            <RowActions
-              changing={changing}
-              entry={entry}
-              token={token}
-              tokens={tokens}
-              suppliedOf={suppliedOf}
-              usage={usage}
-              label={shown}
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onChange={onChange}
-              actions={menuActionsOf({
-                setRenaming,
-                setRemoving,
-                onDuplicate,
-                onOpenChange,
-              })}
-            />
-          </div>
-        </PopoverAnchor>
+        {/* The editor opens beside the whole row, the ⋯ with it, just
+            outside the panel. */}
+        <BesidePanelAnchor row={line} />
+        <div className="nx-vars__line" ref={line}>
+          <RowNameOrField
+            renaming={renaming}
+            onRenamed={() => setRenaming(false)}
+            entry={entry}
+            token={token}
+            tokens={tokens}
+            mode={mode}
+            reach={reach}
+            counted={usage !== undefined}
+            marked={fresh?.marked === true}
+            builtIn={builtIn}
+            open={open}
+            quiet={open || menuOpen}
+            button={button}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+          />
+          <RowActions
+            changing={changing}
+            entry={entry}
+            token={token}
+            tokens={tokens}
+            suppliedOf={suppliedOf}
+            usage={usage}
+            label={shown}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            onChange={onChange}
+            actions={menuActionsOf({
+              setRenaming,
+              setRemoving,
+              onDuplicate,
+              onOpenChange,
+            })}
+          />
+        </div>
         <RowEditor
           entry={entry}
           tokens={tokens}
@@ -305,12 +306,7 @@ function RowEditor({
   handOff: ReturnType<typeof useHandOff>;
 }): React.JSX.Element {
   return (
-    <BuilderPopoverContent
-      side="right"
-      align="start"
-      sideOffset={12}
-      // Kept inside the window, clear of its edges.
-      collisionPadding={8}
+    <BesidePanelContent
       className="nx-vars-editor"
       aria-label={`${editor.readOnly ? "" : "Edit "}${editor.entry.label}`}
       onCloseAutoFocus={handOff.onCloseAutoFocus}
@@ -321,7 +317,7 @@ function RowEditor({
           {...(usage === undefined ? {} : { usage })}
         />
       </CloseVariableEditor.Provider>
-    </BuilderPopoverContent>
+    </BesidePanelContent>
   );
 }
 

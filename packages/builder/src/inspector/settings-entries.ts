@@ -40,10 +40,10 @@ import { readStyleValue } from "../styles/style-values";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import {
-  ACCORDION_BLOCK,
   ACCORDION_ICON_WORDS,
   ACCORDION_ICONS,
   accordionIconHoldsValue,
+  offersFoldIcon,
 } from "./content/accordion-icon";
 import {
   galleryColumnsHoldValue,
@@ -182,8 +182,9 @@ function builderRows(
   if (node?.type === GALLERY_BLOCK) {
     return galleryRows(node, section, breakpoints);
   }
-  // An Accordion's Icon: the questions' icon, a style value.
-  if (node?.type === ACCORDION_BLOCK) {
+  // A fold icon (an Accordion's, a Table of contents'): the icon its
+  // folding titles show, a style value.
+  if (node !== undefined && offersFoldIcon(node.type)) {
     return [
       {
         id: "disclosureIcon",
@@ -256,7 +257,7 @@ export function contentEntries(
     )
   );
   // An Accordion's Icon is drawn after its Behaviour, so it is read there.
-  return inspection.blockName === ACCORDION_BLOCK
+  return offersFoldIcon(inspection.blockName)
     ? [...own, ...builder]
     : [...builder, ...own];
 }
