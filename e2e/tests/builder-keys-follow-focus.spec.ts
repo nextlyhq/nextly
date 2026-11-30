@@ -98,6 +98,23 @@ async function styleTabOf(page: Page, id: string): Promise<void> {
   ).toBeVisible();
 }
 
+/**
+ * Ctrl/Cmd+A as the editor reads it: the editor takes Cmd for its shortcuts
+ * on a platform that reports itself as Apple's, and Ctrl elsewhere, and the
+ * test browser may report a platform other than the machine it runs on.
+ */
+async function selectAllKeys(page: Page): Promise<string> {
+  const apple = await page.evaluate(() => {
+    const nav = navigator as Navigator & {
+      userAgentData?: { platform?: string };
+    };
+    return /mac|iphone|ipad|ipod/i.test(
+      nav.userAgentData?.platform ?? navigator.platform ?? ""
+    );
+  });
+  return apple ? "Meta+a" : "Control+a";
+}
+
 /** Click a blank spot of the right panel, below what it holds. */
 async function clickBlankOfPanel(page: Page): Promise<void> {
   const panel = page.getByRole("complementary", { name: "Inspector" });
@@ -144,13 +161,14 @@ test.describe("keys follow focus", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
 
-    // A dialog: Help.
+    // A dialog: Help. The rail is hidden from the accessibility tree while
+    // the dialog is open, so the panel is read once it has closed.
     await railItem(page, "Help").click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("p");
-    expect(await openPanel(page)).toBe("Design");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await openPanel(page)).toBe("Design");
 
     // The canvas: the same key switches the panel.
     await clickBlock(page, FIRST);
@@ -170,12 +188,13 @@ test.describe("keys follow focus", () => {
       FIRST
     );
     await styleTabOf(page, FIRST);
+    const selectAll = await selectAllKeys(page);
     await clickBlankOfPanel(page);
-    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press(selectAll);
     expect(await selection(page)).toEqual([FIRST]);
 
     await clickBlock(page, FIRST);
-    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press(selectAll);
     await expect
       .poll(async () => [...(await selection(page))].sort())
       .toEqual([FIRST, SECOND].sort());
