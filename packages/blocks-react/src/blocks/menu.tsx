@@ -10,8 +10,9 @@
  * marked for sight and for screen readers, and a link the page sits under
  * gets the "Current area" look (`menu-marks.ts`).
  *
- * Sub-links are drawn as a list under their top link, which is where every
- * browser starts; dropdowns and the phone menu build on this markup.
+ * A top link's sub-links open in a dropdown on a click, a tap or the
+ * keyboard, with no script (`menu-dropdown.tsx`); a browser with no popover
+ * lists them under their top link instead.
  *
  * A Menu with no link to draw draws nothing on the page a visitor is
  * served. Where an author is looking (the editor's canvas), it draws an empty
@@ -28,20 +29,20 @@ import { outlineAreaOf } from "../outline";
 
 import { INTERACTIVE } from "./categories";
 import {
+  MENU_DROPDOWN_PARTS,
+  MenuItem,
+  menuStemOf,
+  type DrawnMenuItem as DrawnItem,
+  type DrawnMenuLink as DrawnLink,
+} from "./menu-dropdown";
+import {
   everyLink,
   MENU_LINKS_PROP,
   menuLinksOf,
   type MenuLink,
 } from "./menu-links";
-import { markOf, topMarkOf, type MenuMark } from "./menu-marks";
-import {
-  addressLinkFor,
-  linksToEntry,
-  readClaimOf,
-  text,
-  url,
-  type LinkAttributes,
-} from "./props";
+import { markOf, topMarkOf } from "./menu-marks";
+import { addressLinkFor, linksToEntry, readClaimOf, text, url } from "./props";
 
 /** The block's type, as stored on its node. */
 const MENU_BLOCK = "core/menu";
@@ -156,14 +157,6 @@ async function resolveEntries(
   return new Map(refs.map((ref, at) => [keyOf(ref), answers[at] ?? null]));
 }
 
-/** One link as it is drawn: where it goes, its words and its mark. */
-interface DrawnLink {
-  readonly id: string;
-  readonly link: LinkAttributes | undefined;
-  readonly label: string;
-  readonly mark: MenuMark;
-}
-
 /**
  * A link as the page draws it. A picked entry's address beats a typed one,
  * as for every linking block, and its title fills an empty label; a typed
@@ -209,12 +202,6 @@ function isDrawable(drawn: DrawnLink): boolean {
   return drawn.link !== undefined && drawn.label !== "";
 }
 
-/** One top link and the sub-links it holds, as the page draws them. */
-interface DrawnItem {
-  readonly top: DrawnLink;
-  readonly children: readonly DrawnLink[];
-}
-
 /**
  * A top link as it is drawn, with its sub-links:
  * - with no sub-links left, a link it can follow, else nothing (a dropdown
@@ -242,37 +229,6 @@ function drawnItemsOf(top: DrawnLink, children: DrawnLink[]): DrawnItem[] {
       children: kept,
     },
   ];
-}
-
-/** The part classes a link or a label wears for its mark. */
-function markedClass(
-  base: string,
-  mark: MenuMark,
-  partClass: (name: string) => string
-): string {
-  if (mark === "current") return `${base} ${partClass("current-link")}`;
-  if (mark === "area") return `${base} ${partClass("current-area")}`;
-  return base;
-}
-
-function MenuAnchor({
-  drawn,
-  partClass,
-}: {
-  readonly drawn: DrawnLink;
-  readonly partClass: (name: string) => string;
-}): ReactElement {
-  return (
-    <a
-      {...drawn.link}
-      className={markedClass(partClass("link"), drawn.mark, partClass)}
-      // The page being read, for a screen reader; "Current area" is a look
-      // only, since the page is not the one the link leads to.
-      {...(drawn.mark === "current" ? { "aria-current": "page" as const } : {})}
-    >
-      {drawn.label}
-    </a>
-  );
 }
 
 async function renderMenu({
@@ -316,30 +272,19 @@ async function renderMenu({
   const name =
     text(props.ariaLabel).trim() ||
     (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
+  // What the menu's dropdowns are named by, unique on the page.
+  const stem = menuStemOf(node.id, ctx.itemPosition);
   return (
     <nav className={className} aria-label={name}>
       <ul className={partClass("list")}>
-        {items.map(({ top, children }) => (
-          <li key={top.id} className={partClass("item")}>
-            {top.link === undefined ? (
-              <span
-                className={markedClass(partClass("label"), top.mark, partClass)}
-              >
-                {top.label}
-              </span>
-            ) : (
-              <MenuAnchor drawn={top} partClass={partClass} />
-            )}
-            {children.length === 0 ? null : (
-              <ul className={partClass("dropdown")}>
-                {children.map(child => (
-                  <li key={child.id} className={partClass("item")}>
-                    <MenuAnchor drawn={child} partClass={partClass} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
+        {items.map((item, index) => (
+          <MenuItem
+            key={item.top.id}
+            item={item}
+            stem={stem}
+            index={index}
+            partClass={partClass}
+          />
         ))}
       </ul>
     </nav>
@@ -395,17 +340,6 @@ const MENU_PARTS = {
       hover: { base: { textDecoration: "underline 1px" } },
     },
   },
-  label: {
-    baseStyles: {
-      base: {
-        base: {
-          display: "inline-flex",
-          alignItems: "center",
-          minHeight: "24px",
-        },
-      },
-    },
-  },
   "current-link": {
     baseStyles: {
       base: { base: { textDecoration: "underline 2px", fontWeight: 600 } },
@@ -414,17 +348,7 @@ const MENU_PARTS = {
   "current-area": {
     baseStyles: { base: { base: { textDecoration: "underline 1px" } } },
   },
-  dropdown: {
-    baseStyles: {
-      base: {
-        base: {
-          listStyleType: "none",
-          margin: NO_MARGIN,
-          padding: { inlineStart: "1em" },
-        },
-      },
-    },
-  },
+  ...MENU_DROPDOWN_PARTS,
 } as const;
 
 /** What a new Menu stores: no links, so nothing is saved as sample content. */

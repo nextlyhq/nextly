@@ -118,8 +118,39 @@ describe("the Add panel's tiles", () => {
     expect(card).toMatch(/align-items:\s*stretch/);
     // The card's name at the editor's body size, its token rather than a
     // size of its own.
-    const name = rule('[data-insert-tile="picture"] > .nx-insert-panel__label');
+    // Under the card's name and mark, which sit together.
+    const name = rule('[data-insert-tile="picture"] .nx-insert-panel__label');
     expect(name).toMatch(/font-size:\s*var\(--nx-builder-font-size\)/);
+  });
+
+  it("mark a linked thing in the component colour and a copy in the muted one, and a card's on its picture", () => {
+    const mark = rule(".nx-reuse-mark");
+    expect(mark).toMatch(/color:\s*var\(--nx-muted-foreground\)/);
+    expect(mark).toMatch(/background:\s*var\(--nx-muted\)/);
+    // Never the heading's capitals, wherever it sits.
+    expect(mark).toMatch(/text-transform:\s*none/);
+    const linked = rule('.nx-reuse-mark[data-family="linked"]');
+    expect(linked).toMatch(/color:\s*var\(--nx-builder-component\)/);
+    expect(linked).toMatch(/var\(--nx-builder-component\) 12%/);
+    // Under a component's name, which keeps the tile's width.
+    expect(rule(".nx-insert-panel__named")).toMatch(/display:\s*grid/);
+    // On the corner of a saved section's picture.
+    const onPicture = rule(
+      '[data-insert-tile="picture"] > .nx-insert-panel__named .nx-reuse-mark'
+    );
+    expect(onPicture).toMatch(/position:\s*absolute/);
+    // Its icon at its own size, over a menu item's icon size.
+    const icon = rule(".nx-reuse-mark svg");
+    expect(icon).toMatch(/width:\s*0\.6875rem/);
+    expect(icon).toMatch(/height:\s*0\.6875rem/);
+    // In a heading, the name keeps its ellipsis beside the mark, and the
+    // mark the heading's own line.
+    const name = rule(".nx-insert-panel__heading-text");
+    expect(name).toMatch(/text-overflow:\s*ellipsis/);
+    expect(name).toMatch(/min-width:\s*0/);
+    expect(rule(".nx-insert-panel__heading .nx-reuse-mark")).toMatch(
+      /height:\s*1rem/
+    );
   });
 
   it("keep a pinned heading to one line, inside the clearance a reached tile keeps from it", () => {
