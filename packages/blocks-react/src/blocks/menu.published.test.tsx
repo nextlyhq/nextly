@@ -729,7 +729,9 @@ async function editorCount(
   nextly: Instance,
   document: BlockDocument,
   cap: number,
-  links?: Parameters<typeof countPageReads>[0]["links"]
+  links?: Parameters<typeof countPageReads>[0]["links"],
+  /** The id the editor holds the page by, as its reads return it. */
+  entryId = "p1"
 ): Promise<PageReadReport> {
   const reader = createPublicReader({ find: nextly.find as never }, {});
   return await countPageReads({
@@ -737,7 +739,7 @@ async function editorCount(
       blocks,
       definitions: new Map(),
       context: createStandaloneContext({
-        entry: { id: "p1" },
+        entry: { id: entryId },
         entryCollection: "pages",
         data: createDefaultDataProvider(reader as never),
       }),
@@ -807,6 +809,33 @@ describe("the editor's count of a page's links to entries", () => {
       const { route: routeReports, editor } = await atEveryAllowance(
         async cap => (await drawnUnder(route, instance(stored), cap)).report,
         cap => editorCount(instance(stored), document, cap, ROUTE_LINKS[route])
+      );
+      expect(editor).toEqual(routeReports);
+    }
+  );
+
+  // The pages route reads a list's link batch by its rows too, so ids a hook
+  // rewrites reach its slug lookups as well; the content route asks the
+  // store, so only the menu's visitor read meets them.
+  it.each(["store, many at once", "store, one at a time"] as const)(
+    "claims what the %s route claims at every allowance, for a menu over a collection whose reads return rewritten ids",
+    async route => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { document, stored, hrefs } = linkingPage(["menu"]);
+      const rewritten = () =>
+        instance(stored, {}, {}, id => `public-${String(id)}`);
+      expect((await drawnUnder(route, rewritten(), 500)).hrefs).toEqual(hrefs);
+      const { route: routeReports, editor } = await atEveryAllowance(
+        async cap => (await drawnUnder(route, rewritten(), cap)).report,
+        // The page itself is held by the id its read returns, here as there.
+        cap =>
+          editorCount(
+            rewritten(),
+            document,
+            cap,
+            ROUTE_LINKS[route],
+            "public-p1"
+          )
       );
       expect(editor).toEqual(routeReports);
     }

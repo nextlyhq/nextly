@@ -15,6 +15,7 @@
  */
 import { isPlainRecord, type PropSchema } from "@nextlyhq/blocks-engine";
 
+import { rowsById } from "./list-batch";
 import { LINK_PROPS, text, type LinkProps } from "./props";
 
 /** One of a Menu's links, read from what is stored. */
@@ -134,4 +135,25 @@ export function idsByCollection(
     );
   }
   return byCollection;
+}
+
+/**
+ * The rows of `items` by the id of `chunk` each answers, or `undefined`
+ * where they cannot be matched with certainty: the one rule the published
+ * menu read and the editor's count of it decide by. One id asked is answered by
+ * the one row its read found, whatever id that row is returned with.
+ */
+export function matchedRows(
+  items: readonly Readonly<Record<string, unknown>>[],
+  total: number | undefined,
+  chunk: readonly string[]
+): Map<string, Readonly<Record<string, unknown>>> | undefined {
+  const [only] = chunk;
+  if (chunk.length === 1 && only !== undefined) {
+    const [row] = items;
+    return items.length === 1 && row !== undefined
+      ? new Map([[only, row]])
+      : new Map();
+  }
+  return rowsById({ items, meta: { total: total ?? items.length } }, chunk);
 }

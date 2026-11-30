@@ -25,10 +25,18 @@
  * The caller draws the page (`draw`), since this entry renders with React
  * alone and a server renderer is the caller's to bring.
  *
- * Its known limit: the site's time zone. A list's days are compared in the
- * zone the page's bindings read, else in UTC, since the editor reads no site
- * settings of its own; the read the route makes for it is counted all the
- * same.
+ * Its known limits, each because the editor reads as the person editing,
+ * not as a visitor:
+ * - the site's time zone. A list's days are compared in the zone the page's
+ *   bindings read, else in UTC, since the editor reads no site settings of
+ *   its own; the read the route makes for it is counted all the same;
+ * - drafts. A list's or a menu's entries are read through the editor's data
+ *   provider, which shows the person editing drafts a visitor's read leaves
+ *   out, so their links are counted;
+ * - a title field kept from visitors. Where a visitor may not read the field
+ *   a collection names its entries with, the published menu reads that batch
+ *   again for the ids alone: one more read per batch, which the editor, who
+ *   can read the field, cannot see.
  *
  * @module page-read-count
  * @experimental Settles with the editor's read meter.
@@ -48,9 +56,8 @@ import {
   AHEAD_BATCH_SIZE,
   judgedStep,
   relatedThrough,
-  rowsById,
 } from "./blocks/list-batch";
-import { idsByCollection } from "./blocks/menu-links";
+import { idsByCollection, matchedRows } from "./blocks/menu-links";
 import { definitionsFor, type ComponentSource } from "./component-source";
 import {
   componentBatches,
@@ -383,13 +390,14 @@ function ownResolverLinks(
 }
 
 /**
- * The ids of `refs` whose entries the page's reads found: one read per
- * batch of each collection's ids, claimed as the route claims its visitor
- * read, and none after the first refused, as the route's read stops. Each
- * granted batch is read for real through the page's data provider, as a
- * list's entries are, so a link to a deleted entry, or one the provider
- * does not show, has no address read after it, as on the published page.
- * A batch the provider cannot answer is kept whole, so the count errs high.
+ * The ids of `refs` whose entries the page's reads found, read in the
+ * route's order: each batch of a collection's ids claimed as the route
+ * claims its visitor read, then read for real through the page's data
+ * provider, as a list's entries are, so a link to a deleted entry, or one
+ * the provider does not show, has no address read after it. Rows that
+ * cannot be matched to the ids asked ({@link matchedRows}, the route's own
+ * rule) are read again id by id, each claimed, as the route reads them. No
+ * read is made after the first refused, as the route's read stops.
  */
 async function visibleLinkIds(
   budget: QueryBudget,
@@ -397,19 +405,16 @@ async function visibleLinkIds(
   refs: readonly LinkRef[],
   claim: ReadClaim | undefined
 ): Promise<Map<string, Set<string>>> {
-  const granted = claimBatches(
-    budget,
-    idsByCollection(refs),
-    VISITOR_BATCH_READS,
-    claim
-  );
-  if (data === undefined) return granted;
+  const take = () =>
+    claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" });
   const found = new Map<string, Set<string>>();
-  for (const [collection, ids] of granted) {
+  for (const [collection, ids] of idsByCollection(refs)) {
     const all = [...ids];
     for (let at = 0; at < all.length; at += BATCH_SIZE) {
       const batch = all.slice(at, at + BATCH_SIZE);
-      for (const id of await foundIds(data, collection, batch)) {
+      const seen = await visibleIn(data, collection, batch, take);
+      if (seen === "spent") return found;
+      for (const id of seen) {
         found.set(collection, (found.get(collection) ?? new Set()).add(id));
       }
     }
@@ -417,27 +422,37 @@ async function visibleLinkIds(
   return found;
 }
 
-/** Which of `ids` the provider finds in `collection`; all, where it fails. */
-async function foundIds(
-  data: BlocksDataProvider,
+/**
+ * Which of `batch` the provider finds in `collection`, after one claimed
+ * read; every id where there is no provider or its read fails, so the
+ * count errs high; `spent` once a read is refused.
+ */
+async function visibleIn(
+  data: BlocksDataProvider | undefined,
   collection: string,
-  ids: readonly string[]
-): Promise<readonly string[]> {
+  batch: readonly string[],
+  take: () => boolean
+): Promise<"spent" | readonly string[]> {
+  if (!take()) return "spent";
+  if (data === undefined) return batch;
   const page = await data
     .find({
       collection,
-      filters: [{ field: "id", op: "in", value: [...ids] }],
-      limit: ids.length,
+      filters: [{ field: "id", op: "in", value: [...batch] }],
+      limit: batch.length,
       select: ["id"],
     })
     .catch(() => undefined);
-  if (page === undefined) return ids;
-  const rows = rowsById(
-    { items: page.items, meta: { total: page.total ?? page.items.length } },
-    ids
-  );
-  // Rows that cannot be matched to the ids asked settle nothing.
-  return rows === undefined ? ids : [...rows.keys()];
+  if (page === undefined) return batch;
+  const matched = matchedRows(page.items, page.total, batch);
+  if (matched !== undefined) return [...matched.keys()];
+  const seen: string[] = [];
+  for (const id of batch) {
+    const one = await visibleIn(data, collection, [id], take);
+    if (one === "spent") return "spent";
+    seen.push(...one);
+  }
+  return seen;
 }
 
 /**
