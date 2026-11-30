@@ -356,23 +356,10 @@ export async function runMigrateStatus(
 
   logger.debug(`Connecting to ${getDialectDisplayName(dialect)}...`);
 
-  // Opened read-only: a report changes nothing, so a SQLite file that is not there is not made
-  // (an empty database there would read as "nothing applied"), and nothing is set on the file.
-  let adapter: CLIDatabaseAdapter;
-  try {
-    const opened = await openDryRunAdapter({
-      dialect: dbValidation.dialect,
-      databaseUrl: dbValidation.databaseUrl,
-      logger: options.verbose ? logger : undefined,
-    });
-    if ("missing" in opened) {
-      throw connectionFailure(dialect, opened.missing);
-    }
-    adapter = opened;
-    logger.debug("Database connected");
-  } catch (error) {
-    endWithError(options, logger, openFailureText(error), error);
-  }
+  const adapter = await openReadOnly(options, logger, {
+    dialect,
+    databaseUrl: dbValidation.databaseUrl,
+  });
 
   try {
     // Read before the ledger, and again after it: a run holding the lock may have written part of
@@ -455,49 +442,91 @@ export async function runMigrateStatus(
       migrationsDir
     );
 
-    // F11: include the new status variants in the applied bucket so the
-    // summary count reflects "actually-applied rows" regardless of whether
-    // the file was modified or missing post-apply.
-    const summary = {
-      applied: migrationStatuses.filter(
-        m =>
-          m.status === "applied" ||
-          m.status === "applied (modified)" ||
-          m.status === "applied (file missing)" ||
-          m.status === "applied (file removed)"
-      ).length,
-      pending: migrationStatuses.filter(m => m.status === "pending").length,
-      failed: migrationStatuses.filter(m => m.status === "failed").length,
-      unfinished: migrationStatuses.filter(m => m.status === "unfinished")
-        .length,
-      collectionsWithPendingChanges: pendingCollections.length,
-    };
-
     const outOfStep =
       options.check === true ? outOfStepMigrations(migrationStatuses) : [];
 
-    if (options.json) {
-      const result: MigrateStatusResult = {
-        migrations: migrationStatuses,
-        failedRollbacks,
-        collections: pendingCollections,
-        registry,
-        ...(registryError !== undefined ? { registryError } : {}),
-        ignoredOldBuilderFiles,
-        ...(options.check === true ? { outOfStep } : {}),
-        summary,
-      };
-      console.log(JSON.stringify(result, null, 2));
-    } else {
-      displayStatus(migrationStatuses, pendingCollections, summary, context);
-      displayFailedRollbacks(failedRollbacks, context);
-      displayRegistryDisagreements(registry, registryError, context);
-      if (options.check === true) displayVerdict(outOfStep, logger);
-    }
+    printReport(options, context, {
+      migrations: migrationStatuses,
+      failedRollbacks,
+      collections: pendingCollections,
+      registry,
+      ...(registryError !== undefined ? { registryError } : {}),
+      ignoredOldBuilderFiles,
+      ...(options.check === true ? { outOfStep } : {}),
+      summary: summaryOf(migrationStatuses, pendingCollections),
+    });
     // The gate's verdict, once the report is printed: out of step is 2, in step leaves 0.
     if (outOfStep.length > 0) process.exitCode = 2;
   } finally {
     await adapter.disconnect();
+  }
+}
+
+/**
+ * The database, opened read-only: a report changes nothing, so a SQLite file that is not there
+ * is not made (an empty database there would read as "nothing applied"), and nothing is set on
+ * the file. One that is not there, or cannot be opened, ends the run as could-not-run.
+ */
+async function openReadOnly(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  target: { dialect: SupportedDialect; databaseUrl: string | undefined }
+): Promise<CLIDatabaseAdapter> {
+  try {
+    const opened = await openDryRunAdapter({
+      dialect: target.dialect,
+      databaseUrl: target.databaseUrl,
+      logger: options.verbose ? logger : undefined,
+    });
+    if ("missing" in opened) {
+      throw connectionFailure(target.dialect, opened.missing);
+    }
+    logger.debug("Database connected");
+    return opened;
+  } catch (error) {
+    endWithError(options, logger, openFailureText(error), error);
+  }
+}
+
+/**
+ * The summary's counts. Every applied variant counts as applied, so the count is of the rows
+ * actually applied, whether the file was modified, is missing or was removed since.
+ */
+function summaryOf(
+  statuses: readonly MigrationStatus[],
+  collections: readonly CollectionPendingChange[]
+): MigrateStatusResult["summary"] {
+  const count = (...wanted: MigrationStatus["status"][]) =>
+    statuses.filter(m => wanted.includes(m.status)).length;
+  return {
+    applied: count(
+      "applied",
+      "applied (modified)",
+      "applied (file missing)",
+      "applied (file removed)"
+    ),
+    pending: count("pending"),
+    failed: count("failed"),
+    unfinished: count("unfinished"),
+    collectionsWithPendingChanges: collections.length,
+  };
+}
+
+/** The report: the one document under `--json`, otherwise the listing and, with `--check`, its verdict. */
+function printReport(
+  options: ResolvedMigrateStatusOptions,
+  context: CommandContext,
+  result: MigrateStatusResult
+): void {
+  if (options.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  displayStatus(result.migrations, result.collections, result.summary, context);
+  displayFailedRollbacks(result.failedRollbacks, context);
+  displayRegistryDisagreements(result.registry, result.registryError, context);
+  if (result.outOfStep !== undefined) {
+    displayVerdict(result.outOfStep, context.logger);
   }
 }
 

@@ -664,10 +664,10 @@ export async function runChecks(args: {
   try {
     await args.beforeVerdict?.();
   } catch (error) {
-    exitWithError(logger, error);
+    return exitWithError(logger, error);
   }
 
-  if (findings.length > 0) endWithFindings(findings, logger);
+  if (findings.length > 0) return endWithFindings(findings, logger);
 
   logger.success(
     `migrate:check OK — ${sqlFiles.length} migration file(s), no drift.`

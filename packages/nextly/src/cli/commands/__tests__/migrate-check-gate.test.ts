@@ -42,15 +42,12 @@ vi.mock("../../utils/config-loader", async importOriginal => {
     await importOriginal<typeof import("../../utils/config-loader")>();
   return {
     ...actual,
-    loadConfig: async (
-      ...args: Parameters<typeof actual.loadConfig>
-    ): ReturnType<typeof actual.loadConfig> =>
+    // The configuration a test built with `defineConfig`, as the loader returns one; the parts of
+    // a loaded result the check does not read are left out, as the other command tests leave them.
+    loadConfig: async (...args: Parameters<typeof actual.loadConfig>) =>
       loaded.config === undefined
         ? actual.loadConfig(...args)
-        : ({
-            config: loaded.config,
-            dependencies: [],
-          } as Awaited<ReturnType<typeof actual.loadConfig>>),
+        : { config: loaded.config, dependencies: [] },
   };
 });
 

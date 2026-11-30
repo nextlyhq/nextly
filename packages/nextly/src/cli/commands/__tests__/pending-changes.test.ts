@@ -110,7 +110,7 @@ describe("a Schema Builder definition file", () => {
     expect(upSql).toMatch(/CREATE TABLE "dc_cases" \([\s\S]*"summary"/);
 
     const checked = await check(builderProject);
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(saidBy(checked)).toContain("(BUILDER_DEFINITION_IGNORED)");
     expect(saidBy(checked)).toMatch(/`\S*ui-schema\.json`, is ignored by git/);
   });
@@ -127,7 +127,7 @@ describe("a Schema Builder definition file", () => {
     // Read: an entity added to it is pending.
     await define("cases", "notes");
     const pending = await check(builderProject);
-    expect(pending.code).toBe(1);
+    expect(pending.code).toBe(2);
     expect(saidBy(pending)).toContain("dc_notes");
   });
 
@@ -137,7 +137,7 @@ describe("a Schema Builder definition file", () => {
 
     // A CI checkout of a project that ignores the file never holds it.
     const checked = await check(builderProject);
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(saidBy(checked)).toContain("(BUILDER_DEFINITION_IGNORED)");
     // migrate:create writes from no such file, so it names none.
     expect(saidBy(await create(builderProject))).not.toContain(
@@ -209,7 +209,7 @@ describe("an app with no migration yet whose plugin declares permissions", () =>
 
   it("fails migrate:check on the permissions migrate:create writes as the first migration, and passes once written", async () => {
     const checked = await check(appWith(["export"]));
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(saidBy(checked)).toContain("export-reports");
     expect(saidBy(checked)).toContain("1 pending permission change detected.");
     // The check reads no database, so it says nothing of one.
@@ -317,7 +317,7 @@ describe("one list", () => {
     expect((await create(described("Blog posts"))).code).toBeUndefined();
 
     const checked = await check(described("Articles"));
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(saidBy(checked)).toContain("(SETTINGS_CHANGE_WITHOUT_MIGRATION)");
     expect(listed(checked)).toEqual(["~ posts: description"]);
 
