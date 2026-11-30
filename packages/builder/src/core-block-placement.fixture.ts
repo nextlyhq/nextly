@@ -936,6 +936,35 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Links",
     label: "Links",
   },
+  // Where its phone menu shows and opens, and which way its links run.
+  {
+    block: "core/menu",
+    setting: "phoneMenuOn",
+    tab: "content",
+    section: "Phone menu",
+    label: "Show ☰ menu on",
+  },
+  {
+    block: "core/menu",
+    setting: "showMenuWord",
+    tab: "content",
+    section: "Phone menu",
+    label: "Show the word Menu",
+  },
+  {
+    block: "core/menu",
+    setting: "phoneMenuOpens",
+    tab: "content",
+    section: "Phone menu",
+    label: "Phone menu opens",
+  },
+  {
+    block: "core/menu",
+    setting: "direction",
+    tab: "content",
+    section: "Menu",
+    label: "Direction",
+  },
   {
     block: "core/menu",
     setting: "ariaLabel",

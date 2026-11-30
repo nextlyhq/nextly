@@ -213,6 +213,21 @@ export const LINK_HINT_WORDS = {
 } as const;
 
 /**
+ * Putting Design's values and text styles in order: the ⋯ menu's moves, why
+ * one is grayed at either end of its list, and Spacing's second group, which
+ * holds the spacing steps a site keeps as a scale.
+ */
+export const DESIGN_ORDER_WORDS = {
+  moveUp: "Move up",
+  moveDown: "Move down",
+  moveToGroup: "Move to group…",
+  atTop: "Already at the top",
+  atBottom: "Already at the bottom",
+  spacingSteps: "Spacing steps",
+  noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/**
  * Under a linked Box, Card or Column's Link, where neither a "Screen reader
  * label" nor a heading inside names the link, so a screen reader would read
  * its address; Page checks list the same block.

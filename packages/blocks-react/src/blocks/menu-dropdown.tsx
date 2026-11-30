@@ -172,8 +172,8 @@ export const MENU_DROPDOWN_PARTS = {
             },
             style: "none",
           },
-          backgroundColor: "transparent",
-          color: "inherit",
+          // Its colour and background are the Menu's Links values
+          // (`menu-looks.tsx`), read as a link's.
           fontFamily: "inherit",
           fontSize: "inherit",
           fontWeight: "inherit",
@@ -189,19 +189,13 @@ export const MENU_DROPDOWN_PARTS = {
       base: { base: { minHeight: "24px", gap: "0.25rem" } },
     },
   },
-  // The open list: the site's page colours over the page, a hairline edge,
-  // rounded corners and room inside.
+  // The open list: the site's text colour over the page, and a hairline
+  // edge.
   dropdown: {
     baseStyles: {
       base: {
         base: {
           listStyleType: "none",
-          padding: {
-            blockStart: "0.375rem",
-            blockEnd: "0.375rem",
-            inlineStart: "0.375rem",
-            inlineEnd: "0.375rem",
-          },
           border: {
             width: {
               blockStart: "1px",
@@ -212,8 +206,10 @@ export const MENU_DROPDOWN_PARTS = {
             style: "solid",
             color: { $token: "color.border" },
           },
-          borderRadius: "8px",
-          backgroundColor: { $token: "color.background" },
+          // The site's text on the Menu's Dropdown background, whatever
+          // colour the menu's own text is; its corners, shadow and padding
+          // are the Menu's Dropdown values too (`menu-looks.tsx`).
+          backgroundColor: "var(--nx-pb-menu-dropdown-background)",
           color: { $token: "color.text" },
         },
       },

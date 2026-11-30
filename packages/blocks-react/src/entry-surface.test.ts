@@ -183,6 +183,9 @@ const SOURCE_MODULES: ReadonlyArray<{
       "outlineAnchors",
       "outlineAreaOf",
       "outlineForPart",
+      // The site's screen sizes a page part is compiled under, for a block
+      // here that places a rule at one of them (a Menu's phone menu).
+      "outlineScreenSizesOf",
       "passageAnchors",
       "withOutline",
     ],

@@ -26,6 +26,12 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 
+import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
+import { screen, within } from "@testing-library/react";
+
+import type { EditorState } from "../editor-state";
+import { InsertPanel } from "../panels/add/insert-panel";
+
 import { Canvas } from "./canvas";
 import { EDGE_HOLD_MS, InsertionLine } from "./insertion-line";
 import {
@@ -874,3 +880,65 @@ function revealSpy(): () => unknown[][] {
   };
   return () => calls;
 }
+
+describe("the line follows the Add panel's switch and Alt", () => {
+  beforeAll(() => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    Element.prototype.scrollIntoView ??= () => {};
+  });
+
+  /** The Add panel and the canvas of one editor, with Hero selected. */
+  function panelAndCanvas() {
+    const editor = {
+      document: page,
+      limits: DEFAULT_LIMITS,
+      selectedId: "hero",
+      selection: { ids: ["hero"], primary: "hero" },
+      select: vi.fn(),
+      apply: vi.fn(() => page),
+      applyAll: vi.fn(() => page),
+      lockRefusalFor: () => undefined,
+    } as unknown as EditorState;
+    return render(
+      <InsertionPreviewProvider>
+        <InsertPanel editor={editor} />
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          <Canvas
+            document={page}
+            siteStyles={{ breakpoints: { viewport: [], container: [] } }}
+            selectedId="hero"
+            overlay={<InsertionLine document={page} />}
+          />
+        </div>
+      </InsertionPreviewProvider>
+    );
+  }
+
+  it("draws a pointed block inside Hero, after it once flipped, and inside again while Alt is held", async () => {
+    layOut();
+    const { container } = panelAndCanvas();
+    fireEvent.pointerMove(screen.getByRole("option", { name: /leaf/i }));
+    await act(async () => undefined);
+    // Inside Hero, at the end: just below its last block.
+    expect(lineIn(container)?.style.top).toBe("220px");
+
+    const group = screen.getByRole("group", {
+      name: "Where the next block goes",
+    });
+    fireEvent.click(within(group).getByRole("button", { name: "After it" }));
+    fireEvent.pointerMove(screen.getByRole("option", { name: /leaf/i }));
+    await act(async () => undefined);
+    // After Hero: half way between Hero's bottom (300) and the Box (320).
+    expect(lineIn(container)?.style.top).toBe("310px");
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Alt", altKey: true });
+    });
+    // Alt takes the other half from the flipped one: inside Hero again.
+    expect(lineIn(container)?.style.top).toBe("220px");
+  });
+});
