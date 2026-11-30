@@ -286,7 +286,7 @@ test.describe("the Releases views, read from Karachi", () => {
 
       // The List: in the reader's own zone, named, with Berlin beside it.
       await expect(zoneControl(page)).toHaveAccessibleName(
-        /^Times in Asia\/Karachi, your time zone/
+        /^Times in Asia\/Karachi \(your time zone\)/
       );
       const row = page
         .getByRole("table")

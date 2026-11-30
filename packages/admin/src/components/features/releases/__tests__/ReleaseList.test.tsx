@@ -271,7 +271,7 @@ describe("a release's row", () => {
     render(<ListOnPage />);
     expect(
       screen.getByRole("button", { name: /^Times in/ })
-    ).toHaveAccessibleName(/^Times in America\/New York, your time zone/);
+    ).toHaveAccessibleName(/^Times in America\/New York \(your time zone\)/);
   });
 
   it("reads every time in the zone chosen above it, with the release's own zone only where it differs", async () => {

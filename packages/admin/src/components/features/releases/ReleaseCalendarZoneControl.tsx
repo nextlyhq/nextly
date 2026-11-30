@@ -82,15 +82,20 @@ export function ReleaseCalendarZoneControl({
           {/* The spaces between the parts are text of their own: a name
             worked out from inline parts joins them as written, and "Times
             inAsia/Karachi" or "zoneGMT+5" is what a screen reader or a speech
-            user would otherwise get. The "your time zone" note sits inside
-            the zone's own span, so no gap opens before its comma. */}
+            user would otherwise get. The "your time zone" note is drawn off
+            screen, and a browser reads such a part with a space either side,
+            so it is worded to read the same with one: in brackets, after a
+            space of its own, as the calendar's note says it. */}
           <span className="truncate">
             <span className="text-muted-foreground">Times in</span>{" "}
             <span className="font-medium text-foreground">
               {zoneDisplayName(zone)}
             </span>
             {isReaderZone ? (
-              <span className="sr-only">, your time zone</span>
+              <>
+                {" "}
+                <span className="sr-only">(your time zone)</span>
+              </>
             ) : null}
           </span>{" "}
           {offset ? (

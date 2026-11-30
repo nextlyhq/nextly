@@ -164,7 +164,7 @@ describe("the Releases page's views", () => {
   it("starts every view in the reader's own zone, and keeps a zone chosen on the List through the Calendar and the Board", async () => {
     render(<ReleasesPage />);
     expect(zoneTrigger()).toHaveAccessibleName(
-      /^Times in Asia\/Karachi, your time zone/
+      /^Times in Asia\/Karachi \(your time zone\)/
     );
 
     await userEvent.click(zoneTrigger());

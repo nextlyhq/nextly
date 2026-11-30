@@ -185,7 +185,7 @@ describe("the Releases Board", () => {
     };
     render(<Board onShowTab={vi.fn()} />);
     const trigger = screen.getByRole("button", { name: /^Times in/ });
-    expect(trigger).toHaveAccessibleName(/^Times in UTC, your time zone/);
+    expect(trigger).toHaveAccessibleName(/^Times in UTC \(your time zone\)/);
 
     // 09:00 UTC on 28 Nov is 10:00 in Berlin.
     let tile = await screen.findByRole("link", { name: /Autumn launch/ });
