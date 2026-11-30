@@ -621,12 +621,7 @@
   color: var(--nx-foreground);
 }
 
-/* "Fluid…" under a size, and its two sizes in place while it is open. */
-.nx-vars-editor__fluid {
-  align-self: flex-start;
-  font-size: var(--text-xs);
-}
-
+/* A fluid size's two sizes, the sentence and "Change range". */
 .nx-fluid {
   display: grid;
   gap: 0.5rem;

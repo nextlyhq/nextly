@@ -233,12 +233,48 @@ describe("a row's popup", () => {
     );
     const popup = await openRow(/^Body/);
     fireEvent.click(within(popup).getByRole("radio", { name: "Custom size" }));
-    enter(within(popup).getByLabelText("Size"), "18");
+    enter(within(popup).getByLabelText("Size", { selector: "input" }), "18");
     enter(within(popup).getByLabelText("Line height"), "1.6");
     const last = onChange.mock.lastCall?.[0] as SiteTokenSet;
     expect(last.siteText?.body).toEqual({ fontSize: "18px", lineHeight: 1.6 });
-    // "Fluid…" is offered on a typed size.
-    expect(within(popup).getByRole("button", { name: "Fluid…" })).toBeDefined();
+    // Fixed or Fluid is offered on a typed size, as on every size editor.
+    expect(
+      within(popup).getByRole("radio", { name: "Fixed" }).getAttribute(
+        "aria-checked"
+      )
+    ).toBe("true");
+    expect(within(popup).getByRole("radio", { name: "Fluid" })).toBeDefined();
+  });
+
+  it("shows a fluid typed size as Fluid with its two sizes, never its code", async () => {
+    const range = { min: 360, max: 1280 };
+    const sizes = { small: 32, large: 48 };
+    render(
+      <Hosted
+        tokens={{
+          ...SITE,
+          siteText: {
+            h1: { fontSize: fluidValue(sizes, range), fluid: sizes, lineHeight: 1.1 },
+          },
+        }}
+        groups={["type", "fonts"]}
+      />
+    );
+    const popup = await openRow(/^Heading 1/);
+    expect(
+      within(popup).getByRole("radio", { name: "Fluid" }).getAttribute(
+        "aria-checked"
+      )
+    ).toBe("true");
+    expect(
+      within(popup).getByText("32px at 360px, growing to 48px at 1280px")
+    ).toBeDefined();
+    const fields = [...popup.querySelectorAll("input")].map(
+      field => field.value
+    );
+    expect([popup.textContent ?? "", ...fields].join(" ")).not.toMatch(
+      /clamp\(/
+    );
   });
 
   it("leaves a row to the site's own CSS", async () => {

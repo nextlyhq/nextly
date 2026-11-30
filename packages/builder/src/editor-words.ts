@@ -316,3 +316,27 @@ export function fluidExampleParts(
     ` on a ${String(range.max)}px screen`,
   ];
 }
+
+/**
+ * Design's font pickers and weight menus: the sections every font picker
+ * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
+ * a weight menu says of a weight the chosen font has no file for.
+ */
+export const FONT_PICK_WORDS = {
+  onThisSite: "On this site",
+  system: "System",
+  search: "Search fonts",
+  noMatch: "No fonts match this search.",
+  manage: "Manage fonts…",
+  notInFont: "Not in this font",
+  fakedWeight: "Browsers fake this weight",
+} as const;
+
+/** A site-wide font named with the font it is: "Body font (Inter)". */
+export function fontRoleNamed(
+  role: keyof Pick<typeof FONT_ROLE_WORDS, "body" | "heading">,
+  font: string | undefined
+): string {
+  const name = FONT_ROLE_WORDS[role];
+  return font === undefined || font === "" ? name : `${name} (${font})`;
+}

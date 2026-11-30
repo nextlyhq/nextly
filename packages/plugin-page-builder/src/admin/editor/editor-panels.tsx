@@ -1275,20 +1275,21 @@ export function editorPanelRenderer({
                 limits={documentLimits}
               />
             ),
-            // Type: the Fonts header ("Manage fonts…" at its end, where
-            // focus returns when the Fonts screen closes) over the Body and
-            // Headings fonts, then the type sizes and the font and weight
-            // variables.
+            // Type, top to bottom: the Fonts header ("Manage fonts…" at its
+            // end, where focus returns when the Fonts screen closes) over
+            // the Body and Headings fonts; the text styles, near the top
+            // where they are reached for; then Site text, the screen sizes
+            // fluid text grows between, the type sizes and the font and
+            // weight variables.
             type: () => (
               <>
                 <FontRolesTab />
-                <VariablesTab tab="type" />
-                {/* After the type sizes they are built on. */}
                 <TextStylesTab
                   classes={classes}
                   breakpoints={classSummaryContext.breakpoints}
                   pageBlocks={pageClassBlocks}
                 />
+                <VariablesTab tab="type" />
               </>
             ),
             spacing: () => <VariablesTab tab="spacing" />,
