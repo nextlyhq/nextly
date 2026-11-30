@@ -10,6 +10,7 @@ import {
   alignmentGroupFor,
   drawsIcons,
   flowOf,
+  spreadIcon,
   type Flow,
 } from "./style-alignment-icons";
 
@@ -377,5 +378,36 @@ describe("flowOf", () => {
       flex: false,
       direction: "row",
     });
+  });
+});
+
+describe("a Row's Spread icons", () => {
+  it("draws each choice along the axis Spread takes", () => {
+    expect(
+      (["packed", "between", "around", "even"] as const).map(each =>
+        spreadIcon(each, "x")
+      )
+    ).toEqual([
+      "AlignHorizontalJustifyStart",
+      "AlignHorizontalSpaceBetween",
+      "AlignHorizontalSpaceAround",
+      "AlignHorizontalDistributeCenter",
+    ]);
+    expect(spreadIcon("between", "y")).toBe("AlignVerticalSpaceBetween");
+  });
+
+  it("draws Spread out as justify-content's own space-between", () => {
+    const between = alignmentGroupFor(
+      "justify-content",
+      JUSTIFY,
+      ROW
+    )?.options.find(option => option.value === "space-between");
+    expect(spreadIcon("between", "x")).toBe(between?.icon);
+    const down = alignmentGroupFor(
+      "justify-content",
+      JUSTIFY,
+      COLUMN
+    )?.options.find(option => option.value === "space-between");
+    expect(spreadIcon("between", "y")).toBe(down?.icon);
   });
 });

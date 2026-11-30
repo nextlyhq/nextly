@@ -18,7 +18,13 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { TooltipProvider } from "@nextlyhq/ui";
+import {
+  Checkbox,
+  RadioGroup,
+  RadioGroupItem,
+  Switch,
+  TooltipProvider,
+} from "@nextlyhq/ui";
 import type { Node as AstNode } from "oxc-parser";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -291,5 +297,78 @@ describe("the builder's chrome tooltips", () => {
         "inspector/style-inspector/icon-choice-field.tsx",
       ])
     );
+  });
+});
+
+describe("a control under the chrome's tooltip", () => {
+  /** The attributes a control draws its state by, and its classes. */
+  const drawn = (element: Element) => ({
+    state: element.getAttribute("data-state"),
+    checked: element.getAttribute("aria-checked"),
+    pressed: element.getAttribute("aria-pressed"),
+    className: element.getAttribute("class"),
+  });
+
+  /** One control's look alone, and under a tooltip, found by role and name. */
+  function alongside(control: React.ReactElement, role: string, name: string) {
+    const bare = render(control);
+    const alone = drawn(bare.getByRole(role, { name }));
+    bare.unmount();
+    const tipped = render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content="flex-wrap: wrap">{control}</ChromeTooltip>
+      </TooltipProvider>
+    );
+    const underTip = drawn(tipped.getByRole(role, { name }));
+    tipped.unmount();
+    return { alone, underTip };
+  }
+
+  it.each([
+    [
+      "a switch that is on",
+      <Switch key="s" aria-label="Wrap" checked />,
+      "switch",
+      "Wrap",
+    ],
+    [
+      "a switch that is off",
+      <Switch key="s" aria-label="Wrap" checked={false} />,
+      "switch",
+      "Wrap",
+    ],
+    [
+      "a checkbox that is ticked",
+      <Checkbox key="c" aria-label="Tick" checked />,
+      "checkbox",
+      "Tick",
+    ],
+    [
+      "a radio that is chosen",
+      <RadioGroup key="r" value="a" aria-label="Pick">
+        <RadioGroupItem value="a" aria-label="First" />
+      </RadioGroup>,
+      "radio",
+      "First",
+    ],
+    [
+      "a segmented choice that is chosen",
+      <button key="b" type="button" role="radio" aria-checked="true">
+        Fit
+      </button>,
+      "radio",
+      "Fit",
+    ],
+    [
+      "a toggle that is pressed",
+      <button key="t" type="button" aria-pressed="true">
+        Bold
+      </button>,
+      "button",
+      "Bold",
+    ],
+  ] as const)("keeps the drawn state of %s", (_, control, role, name) => {
+    const { alone, underTip } = alongside(control, role, name);
+    expect(underTip).toEqual(alone);
   });
 });

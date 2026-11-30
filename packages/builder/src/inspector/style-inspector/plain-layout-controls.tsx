@@ -25,6 +25,7 @@ import * as React from "react";
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
 import type { EditorState } from "../../editor-state";
+import { GAP_WORDS } from "../../glossary/words";
 import {
   LAYOUT_CSS_NAMES,
   LAYOUT_PROPERTIES,
@@ -66,6 +67,8 @@ import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
 import { SegmentChoices } from "../segment-choices";
 
+import { IconChoices } from "./icon-choice-field";
+import { spreadIcon } from "./style-alignment-icons";
 import {
   AppliedAtTier,
   BeneathAtTier,
@@ -586,6 +589,7 @@ function ModeRows({
       {align}
       <SpreadRow
         spread={arrange.spread}
+        axis={spreadAxis(arrange.stacked, tiers.flow)}
         writes={
           Object.fromEntries(
             SPREADS.map(each => [
@@ -719,20 +723,28 @@ function spreadWritesText(writes: readonly LayoutWrite[]): string {
     ? layoutWritesText(writes)
     : "justify-content (from Align)";
 }
+/** Spread's choices in words, said on hover and to assistive technology. */
 const SPREAD_LABELS = {
   packed: "Packed",
-  between: "Space between",
+  between: GAP_WORDS.spreadOut,
   around: "Space around",
   even: "Even",
 } as const;
 
-/** A Row's Spread along its main axis, each choice hinted by what it writes. */
+/**
+ * A Row's Spread along its main axis: four icons, each named and hinted by
+ * what it writes, so the row's label reads in full at the panel's narrowest,
+ * where four choices in words squeezed it to a letter.
+ */
 function SpreadRow({
   spread,
+  axis,
   writes,
   onChoose,
 }: {
   spread: Spread;
+  /** The axis Spread takes on screen, which way its icons point. */
+  axis: "x" | "y";
   writes: Readonly<Record<Spread, string>>;
   onChoose: (spread: Spread) => void;
 }): React.JSX.Element {
@@ -742,11 +754,14 @@ function SpreadRow({
       <span className="nx-inspector__field-name" id={labelId}>
         Spread
       </span>
-      <SegmentChoices
-        options={SPREADS}
+      <IconChoices
+        options={SPREADS.map(each => ({
+          value: each,
+          label: SPREAD_LABELS[each],
+          icon: spreadIcon(each, axis),
+        }))}
         on={spread}
-        labels={SPREAD_LABELS}
-        labelId={labelId}
+        labelledBy={labelId}
         writes={writes}
         onChoose={onChoose}
       />

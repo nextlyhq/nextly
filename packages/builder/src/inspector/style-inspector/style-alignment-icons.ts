@@ -409,6 +409,26 @@ function alignedOptions(
 }
 
 /**
+ * The icons for a Row's Spread, by choice: the blocks packed at its start,
+ * spread out to its ends, given equal space around, or spaced evenly. Named
+ * by lucide export, along the axis Spread takes on screen (`x` across, `y`
+ * down), the same icons `justify-content`'s values draw.
+ */
+export function spreadIcon(
+  spread: "packed" | "between" | "around" | "even",
+  axis: "x" | "y"
+): string {
+  const along = axis === "x" ? "Horizontal" : "Vertical";
+  const shapes = {
+    packed: "JustifyStart",
+    between: "SpaceBetween",
+    around: "SpaceAround",
+    even: "DistributeCenter",
+  } as const;
+  return `Align${along}${shapes[spread]}`;
+}
+
+/**
  * The icon buttons for a CSS property's values, in the inspector's order,
  * with the accepted values that have no icon; `undefined` for a property not
  * drawn as icons.

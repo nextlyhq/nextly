@@ -132,6 +132,77 @@ function useClosedByFrames(): {
   return { open, onOpenChange: setOpen, trigger };
 }
 
+/** What the trigger hands its control: handlers, a ref, and its own state. */
+type TriggerProps = Record<string, unknown> & {
+  readonly children: React.ReactElement<Record<string, unknown>>;
+  readonly "data-state"?: unknown;
+};
+
+/** Both refs set to the element, the trigger's and the control's own. */
+function bothRefs(
+  first: React.Ref<HTMLElement> | undefined,
+  second: unknown
+): React.RefCallback<HTMLElement> {
+  return element => {
+    for (const ref of [first, second]) {
+      if (typeof ref === "function") ref(element);
+      else if (ref !== null && typeof ref === "object" && "current" in ref) {
+        (ref as React.RefObject<HTMLElement | null>).current = element;
+      }
+    }
+  };
+}
+
+/**
+ * The trigger's props laid over the control's own as the trigger itself would
+ * lay them (its handlers after the control's, classes joined, the control's
+ * values winning), except its `data-state`.
+ */
+function mergedOver(
+  trigger: Record<string, unknown>,
+  own: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...trigger, ...own };
+  for (const [name, value] of Object.entries(trigger)) {
+    const mine = own[name];
+    if (/^on[A-Z]/.test(name) && typeof value === "function") {
+      merged[name] =
+        typeof mine === "function"
+          ? (...args: unknown[]) => {
+              mine(...args);
+              value(...args);
+            }
+          : value;
+    }
+  }
+  if (
+    typeof trigger.className === "string" &&
+    typeof own.className === "string"
+  )
+    merged.className = `${trigger.className} ${own.className}`;
+  return merged;
+}
+
+/**
+ * The control under a tooltip, handed everything its trigger passes but the
+ * trigger's `data-state`: that is the tooltip's open state, and laid over a
+ * switch, a checkbox or a radio it replaced the control's own (checked,
+ * unchecked), which the control draws itself by. A switch with a hint drew
+ * as an empty outline, on or off.
+ */
+const KeepsOwnState = React.forwardRef<HTMLElement, TriggerProps>(
+  function KeepsOwnState(
+    { children, "data-state": _tooltipState, ...trigger },
+    ref
+  ) {
+    const own = children.props;
+    return React.cloneElement(children, {
+      ...mergedOver(trigger, own),
+      ref: bothRefs(ref, own.ref),
+    });
+  }
+);
+
 export function ChromeTooltip({
   content,
   children,
@@ -152,7 +223,7 @@ export function ChromeTooltip({
         onFocus={held.onFocus}
         {...(held.held ? { onPointerMove: held.release } : {})}
       >
-        {children}
+        <KeepsOwnState>{children}</KeepsOwnState>
       </TooltipTrigger>
       <TooltipContent
         side={side}
