@@ -157,7 +157,9 @@ function pressedHalf(page: Page): Locator {
 
 /**
  * The highlighted tile's name and where its description says it goes
- * ("inside Hero, at the end"), or no place for a tile refused here.
+ * ("inside Hero, at the end"), or no place for a tile refused here: a
+ * refused tile's description gives its reason, which can also start "Goes
+ * inside …" ("Goes inside a Columns. Select a Columns first…").
  */
 async function highlightedPlace(
   page: Page
@@ -166,6 +168,9 @@ async function highlightedPlace(
     .locator('.nx-insert-panel__list [cmdk-item][aria-selected="true"]')
     .first();
   const name = (await current.getAttribute("aria-label")) ?? "";
+  if ((await current.getAttribute("data-refused")) === "true") {
+    return { name, where: undefined };
+  }
   // The tile's description spans sit inside it, its place first.
   const said = await current.evaluate(tile =>
     Array.from(tile.querySelectorAll(".nx-insert-panel__description"))
