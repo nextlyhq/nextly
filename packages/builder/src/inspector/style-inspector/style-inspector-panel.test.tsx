@@ -4838,10 +4838,10 @@ describe("naming the place a value came from", () => {
 
     it("calls a block's defaults and the typography baseline defaults", () => {
       expect(sourceFor({ kind: "blockType", type: "acme/box" })).toBe(
-        "block defaults"
+        "Block defaults"
       );
       expect(sourceFor({ kind: "blockType", type: "acme/section" })).toBe(
-        "enclosing block defaults"
+        "Enclosing block defaults"
       );
       // A heading's weight from the h2 baseline: the element an author sees
       // in the HTML tag control, not the tier's internal name.
@@ -4881,7 +4881,7 @@ describe("naming the place a value came from", () => {
           { kind: "blockType", type: "acme/box" },
           at({ breakpoint: "md" })
         )
-      ).toBe("block defaults");
+      ).toBe("Block defaults");
     });
 
     it("names the control a descendant rule came from by its label alone", () => {

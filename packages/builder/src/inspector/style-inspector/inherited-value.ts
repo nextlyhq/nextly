@@ -27,6 +27,15 @@ export const InheritedSource: React.Context<string | undefined> =
   React.createContext<string | undefined>(undefined);
 
 /**
+ * The name of the site variable that inherited value reads, for a control
+ * that names a value rather than showing it: a colour field says "Primary",
+ * grayed, with its swatch painted, where the variable reaches it. `undefined`
+ * where the value reads no variable of the site's, or nothing reaches it.
+ */
+export const InheritedName: React.Context<string | undefined> =
+  React.createContext<string | undefined>(undefined);
+
+/**
  * What an unset control says: the inherited value where one reaches it, so
  * the field shows what the canvas draws, and otherwise the control's own hint.
  * Shown as a placeholder, greyed, so it never reads as set here.
