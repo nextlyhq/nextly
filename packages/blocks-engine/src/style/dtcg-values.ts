@@ -9,6 +9,7 @@
 import type { ValidationIssue } from "../validation";
 
 import { TOKEN_KINDS, type TokenKind } from "./catalog-types";
+import { readColourValue } from "./colour-text";
 // The colour reader the contrast utility already uses. One parser rather than
 // two, because a second would have to be kept in step with it by hand and the
 // symptom of failure is silent: an exported `$value` that describes a different
@@ -427,6 +428,14 @@ const FROM_DTCG: Readonly<
 // RELOCATED, not written here — see the docblock of `dtcg.ts`.
 // fallow-ignore-next-line complexity
 function colorFromDtcg(value: unknown): string | undefined {
+  // A color written as text, as hex, `rgb()` or `hsl()`, which tools other
+  // than the format's own write: read by the one reader a pasted line goes
+  // through, so a value one accepts the other accepts, stored in the same
+  // clean form.
+  if (typeof value === "string") {
+    const read = readColourValue(value);
+    return read.ok ? read.value : undefined;
+  }
   if (!isPlainObject(value)) return undefined;
   // `alpha` is a member of its own, and `hex` is the six-digit fallback for the
   // colour WITHOUT it. Taking the hex on its own therefore imports a

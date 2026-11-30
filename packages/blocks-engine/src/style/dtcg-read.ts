@@ -8,6 +8,7 @@
 import type { ValidationIssue } from "../validation";
 
 import type { TokenKind } from "./catalog-types";
+import { codeNameOf } from "./colour-text";
 import {
   DTCG_TYPE,
   type DtcgNode,
@@ -21,7 +22,9 @@ import {
 } from "./dtcg-format";
 import {
   authoredDescription,
+  colourRefusal,
   kindRefusal,
+  nameRefusal,
   reportOverridden,
   reportUnreadMembers,
   statedLabelOf,
@@ -33,6 +36,7 @@ import {
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_NAME_SEGMENTS,
   type SiteToken,
+  tokenLabelIssue,
   tokenNamingProblem,
 } from "./site-tokens";
 
@@ -109,6 +113,40 @@ function isFluidSizes(
       size => typeof size === "number" && Number.isFinite(size) && size > 0
     )
   );
+}
+
+/**
+ * The name a file wrote for a token, kept as its label where the code name
+ * made from it differs: "Yellow 50" for `yellow-50`, never `blue-900` for
+ * itself. Nothing where it couldn't be shown as a label.
+ */
+function writtenLabelOf(
+  path: readonly string[],
+  coded: readonly string[]
+): string | undefined {
+  const last = path.length - 1;
+  const written = path[last]?.trim();
+  if (written === undefined || written === coded[last]) return undefined;
+  return tokenLabelIssue(written) === undefined ? written : undefined;
+}
+
+/**
+ * Top-level group names that say what a file's values are rather than how
+ * an author grouped them: a file from this site, or from Figma, puts every
+ * color under `color`, and that is not a group of the kit.
+ */
+const VALUE_TYPE_GROUPS = new Set(["color", "colour", "colors", "colours"]);
+
+/**
+ * The color group a file puts a color in: its top-level group, as written.
+ * Nothing for a color at the file's root, or under a group that only says
+ * the values are colors.
+ */
+function fileGroupOf(path: readonly string[]): string | undefined {
+  if (path.length < 2) return undefined;
+  const top = path[0]?.trim() ?? "";
+  if (top === "" || VALUE_TYPE_GROUPS.has(top.toLowerCase())) return undefined;
+  return top;
 }
 
 /**
@@ -438,11 +476,21 @@ export function readToken(
   // WRITTEN under depends on the id below, which has not been read yet — and a
   // file may legitimately carry a long label for a token whose stated id is
   // short. The cap is applied once the identity is known.
-  if (!isAuthorableTokenName(name)) {
-    return refuse(
-      issue(`"${name}" is not a usable token name, so it was skipped.`)
-    );
+  //
+  // A name as people write one, "Yellow 50" under "Brand", gets a code name
+  // made from it by the rule a new variable's code name follows, and keeps
+  // its last part as written for its label. A part already usable stays as
+  // it is, so a file that imported before still names the same variables.
+  const coded = path.map(part =>
+    isAuthorableTokenName(part) ? part : codeNameOf(part)
+  );
+  const blank = coded.findIndex(part => part === "");
+  if (blank !== -1) {
+    const colour = (statedType(node) ?? inherited) === "color";
+    return refuse(issue(nameRefusal(path, path[blank] ?? "", colour)));
   }
+  const codeName = coded.join(".");
+  const written = writtenLabelOf(path, coded);
 
   const declared = statedExtensions(node);
   const extensions = declared === undefined ? {} : { ...declared };
@@ -487,16 +535,16 @@ export function readToken(
   // A stated id equal to the name says exactly what an absent one says, so it
   // is normalised away — `id === undefined` then means one thing everywhere in
   // the model rather than two spellings of it.
-  const id = stated === name ? undefined : stated;
+  const id = stated === codeName ? undefined : stated;
 
-  const label = statedLabelOf(own, name, issues);
+  const label = statedLabelOf(own, name, issues) ?? written;
   const shown = statedShown(own, name, issues);
 
   // The cap, now that the identity is settled. Held here rather than on either
   // field alone because the identity is what a stylesheet is written under: a
   // token whose stated id is short imports normally however long its label, and
   // one with no id is capped by that label because the label IS the identity.
-  const naming = tokenNamingProblem({ name, id });
+  const naming = tokenNamingProblem({ name: codeName, id });
   if (naming !== undefined) {
     return refuse(
       issue(
@@ -530,14 +578,21 @@ export function readToken(
     // a token, so a token refused afterwards never reports how it was read.
     for (const line of [typeUnread(node, name, groupType), ...decided])
       if (line !== undefined) issues.push(issue(line));
+    // A color from another tool's file sits in the group its file puts it
+    // in. This site's own file states a color's group where it has one, so
+    // there the absence of one is kept.
+    const group =
+      shown.group ??
+      (kind === "color" && own === undefined ? fileGroupOf(path) : undefined);
     return {
       ...(id !== undefined ? { id } : {}),
-      name,
+      name: codeName,
       ...(label !== undefined ? { label } : {}),
       kind,
       values,
       ...(description !== undefined ? { description } : {}),
       ...shown,
+      ...(group === undefined ? {} : { group }),
       ...(carried !== undefined ? { extensions: carried } : {}),
       ...(unread !== undefined ? { unreadExtension: unread } : {}),
     };
@@ -575,8 +630,13 @@ export function readToken(
 
   const light = fromDtcgValue(node.$value, kind);
   if (light === undefined) {
+    // A color says what would work, as a pasted color line does.
     return refuse(
-      issue(`"${name}" has a value that could not be read, so it was skipped.`)
+      issue(
+        kind === "color"
+          ? colourRefusal(path, node.$value)
+          : `"${name}" has a value that could not be read, so it was skipped.`
+      )
     );
   }
 

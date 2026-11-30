@@ -24,6 +24,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyImport,
+  colorsWithoutAGroup,
   exportDtcg,
   exportDtcgWithTheme,
   exportForFigma,
@@ -2172,5 +2173,125 @@ describe("the CSS variables an author copies", () => {
     const copied = variableCss({ ...DARK, prefix: "--brand-" }).css;
     expect(copied).toContain("--brand-color-brand:");
     expect(copied).not.toContain("--site-");
+  });
+});
+
+describe("colors a file adds with no group", () => {
+  /** A site with a group of its own and a color the file names again. */
+  const KIT_SITE: SiteTokenSet = {
+    tokens: [
+      {
+        name: "brand.deep-blue",
+        label: "Deep Blue",
+        kind: "color",
+        group: "Mine",
+        values: { light: "#000080" },
+      },
+      { name: "color.ink", kind: "color", values: { light: "#111111" } },
+    ],
+  };
+  const FILE = JSON.stringify({
+    Brand: {
+      "Deep Blue": { $type: "color", $value: "#1E40AF" },
+      "Yellow 50": { $type: "color", $value: "#FFFBE0" },
+    },
+    "Accent Pink": { $type: "color", $value: "#E85C9F" },
+    "Stack M": { $type: "dimension", $value: { value: 16, unit: "px" } },
+  });
+  const plan = planImport([{ name: "kit.json", text: FILE }], KIT_SITE);
+  if (!plan.ok) throw new Error(plan.error);
+
+  it("are the colors the site doesn't have yet, with no group of their own", () => {
+    expect(colorsWithoutAGroup(plan).map(token => token.label)).toEqual([
+      "Accent Pink",
+    ]);
+  });
+
+  it("go in the group chosen, and nothing else moves or changes", () => {
+    const applied = applyImport(plan, KIT_SITE, new Map(), {
+      ungroupedInto: "Mine",
+    });
+    if (!applied.ok) throw new Error(applied.error);
+    const byName = new Map(applied.tokens.tokens.map(t => [t.name, t]));
+    expect(byName.get("accent-pink")?.group).toBe("Mine");
+    expect(byName.get("brand.yellow-50")?.group).toBe("Brand");
+    // The site's own color is updated in place: its value as the author was
+    // asked (keep or use, which an unanswered question takes), its group as
+    // it was.
+    expect(byName.get("brand.deep-blue")).toMatchObject({
+      group: "Mine",
+      values: { light: "#1e40af" },
+    });
+    expect(byName.get("color.ink")).toEqual(KIT_SITE.tokens[1]);
+    expect(byName.get("stack-m")).not.toHaveProperty("group");
+  });
+
+  it("never move a color the site has to another group", () => {
+    // Only its value differs, which is the one question asked.
+    expect(plan.conflicts.map(conflict => conflict.fields)).toEqual([
+      [{ field: "Light", mine: "#000080", imported: "#1e40af" }],
+    ]);
+  });
+
+  it("keep the site's color whole where the author keeps it", () => {
+    const applied = applyImport(
+      plan,
+      KIT_SITE,
+      new Map([["brand.deep-blue", "keep"]]),
+      { ungroupedInto: "Brand" }
+    );
+    if (!applied.ok) throw new Error(applied.error);
+    expect(
+      applied.tokens.tokens.find(t => t.name === "brand.deep-blue")
+    ).toEqual(KIT_SITE.tokens[0]);
+  });
+
+  it("are left as an import always left them where no group is chosen", () => {
+    const applied = applyImport(plan, KIT_SITE, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+    expect(
+      applied.tokens.tokens.find(t => t.name === "accent-pink")
+    ).not.toHaveProperty("group");
+  });
+});
+
+describe("a color the site has, in a file that puts it in another group", () => {
+  it("is updated in place from this site's own file, keeping the site's group", () => {
+    // Another site's export names the same color in its own group, Brand.
+    const theirs: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.brand",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#1e40af" },
+        },
+      ],
+    };
+    const mine: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.brand",
+          kind: "color",
+          group: "Mine",
+          values: { light: "#000080" },
+        },
+      ],
+    };
+    const plan = planImport(
+      [{ name: "variables.tokens.json", text: exported(theirs) }],
+      mine
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    const applied = applyImport(plan, mine, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+    expect(applied.tokens.tokens).toEqual([
+      {
+        name: "color.brand",
+        kind: "color",
+        group: "Mine",
+        values: { light: "#1e40af" },
+      },
+    ]);
   });
 });

@@ -240,6 +240,24 @@ export type ImportPlan =
 export type ConflictChoice = "keep" | "use";
 
 /**
+ * The colors an import adds that no group in the file holds: the ones the
+ * preview asks where to put. A color the site already has stays where it is.
+ */
+export function colorsWithoutAGroup(
+  plan: Extract<ImportPlan, { ok: true }>
+): SiteToken[] {
+  return plan.added.filter(
+    token => token.kind === "color" && token.group === undefined
+  );
+}
+
+/** How an import is applied beyond each conflict's answer. */
+export interface ImportOptions {
+  /** The group the colors a file adds with no group of their own go in. */
+  readonly ungroupedInto?: string;
+}
+
+/**
  * The files an author chose, read and compared with the site, changing nothing.
  *
  * Three shapes are read: a theme (resolver) file with the token files it
@@ -483,7 +501,9 @@ function sortAgainst(
  * A file's token laid onto the site's: a field the file states replaces the
  * stored one, and an optional field it leaves out (a dark value, a label, a
  * description, another tool's data) keeps the stored value rather than being
- * deleted by an import that never mentioned it.
+ * deleted by an import that never mentioned it. A color is updated in place:
+ * it stays in the group the site lists it in, whatever group the file puts
+ * it in, since the site's groups are its authors' own arrangement.
  */
 function laidOnto(held: SiteToken, stated: SiteToken): SiteToken {
   const dark = stated.values.dark ?? held.values.dark;
@@ -492,8 +512,10 @@ function laidOnto(held: SiteToken, stated: SiteToken): SiteToken {
   const fluid =
     stated.fluid ??
     (stated.values.light === held.values.light ? held.fluid : undefined);
+  const { group: _filed, ...laid } = keptOptional(held, stated);
   return {
-    ...keptOptional(held, stated),
+    ...laid,
+    ...(held.group === undefined ? {} : { group: held.group }),
     name: stated.name,
     kind: stated.kind,
     values:
@@ -614,7 +636,8 @@ function conflictFields(mine: SiteToken, imported: SiteToken): ConflictField[] {
 export function applyImport(
   plan: Extract<ImportPlan, { ok: true }>,
   into: SiteTokenSet,
-  choices: ReadonlyMap<string, ConflictChoice>
+  choices: ReadonlyMap<string, ConflictChoice>,
+  options: ImportOptions = {}
 ): ImportResult {
   // Only what changes the site is applied and counted: a variable the file
   // holds unchanged, or a conflict kept as the site has it, is no change, and
@@ -625,9 +648,16 @@ export function applyImport(
       .filter(conflict => choices.get(conflict.identity) === "keep")
       .map(conflict => conflict.identity),
   ]);
-  const taken = plan.incoming.filter(
-    token => !standing.has(tokenIdentity(token))
-  );
+  // The colors the file holds in no group go in the one the author chose.
+  const ungrouped = new Set(colorsWithoutAGroup(plan).map(tokenIdentity));
+  const chosen = options.ungroupedInto;
+  const taken = plan.incoming
+    .filter(token => !standing.has(tokenIdentity(token)))
+    .map(token =>
+      chosen !== undefined && ungrouped.has(tokenIdentity(token))
+        ? { ...token, group: chosen }
+        : token
+    );
   const styles = textStylesTaken(plan.extras.textStyles);
   const siteChanges = siteDataChanges(into, plan.extras.site);
   if (taken.length === 0 && styles === 0 && !siteChanges) {

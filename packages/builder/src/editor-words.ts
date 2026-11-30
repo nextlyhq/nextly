@@ -248,3 +248,17 @@ export const DARK_MODE_NOTE_WORDS = {
   note: "Not adapted to dark mode.",
   advice: "Choose a variable to follow light and dark.",
 } as const;
+
+/**
+ * The import preview's words for a file's colors: the groups it adds, the
+ * question where its colors without a group go, and the panel's message
+ * about what an import skipped, which stays until dismissed.
+ */
+export const IMPORT_COLOR_WORDS = {
+  newGroup: "New group",
+  withoutGroup: "Colors without a group",
+  putInto: "Put colors without a group in:",
+  newGroupOption: "New group…",
+  groupName: "Group name",
+  dismiss: "Dismiss",
+} as const;
