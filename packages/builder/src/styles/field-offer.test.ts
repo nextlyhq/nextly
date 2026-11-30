@@ -1,0 +1,98 @@
+/**
+ * What saved values each size field offers, for every length the style
+ * catalog has: a field offers only the values made for what it is for.
+ *
+ * Read from the catalog itself rather than from a list written here, so a
+ * length the catalog gains is judged by the same rule the day it lands.
+ *
+ * @module field-offer.test
+ */
+import {
+  STYLE_CATALOG,
+  type SiteTokenSet,
+  type StyleLeaf,
+} from "@nextlyhq/blocks-engine";
+import { describe, expect, it } from "vitest";
+
+import { variableGroupOf } from "../panels/design/tokens-studio";
+
+import { variablesFor } from "./style-colour";
+
+/** One value of every kind of saved length, beside the site's defaults. */
+const TOKENS: SiteTokenSet = {
+  tokens: [
+    { name: "space.md", kind: "dimension", values: { light: "16px" } },
+    { name: "radius.md", kind: "dimension", values: { light: "8px" } },
+    { name: "content.width", kind: "dimension", values: { light: "72rem" } },
+    { name: "font-size.lead", kind: "dimension", values: { light: "1.25rem" } },
+  ],
+};
+
+/** Every length leaf in the catalog, found wherever its shapes nest it. */
+function lengthLeaves(): StyleLeaf[] {
+  const found = new Map<string, StyleLeaf>();
+  const visit = (shape: unknown): void => {
+    if (shape === null || typeof shape !== "object") return;
+    const record = shape as Record<string, unknown>;
+    if (record.kind === "dimension" && typeof record.cssProperty === "string") {
+      found.set(record.cssProperty, shape as StyleLeaf);
+    }
+    for (const value of Object.values(record)) visit(value);
+  };
+  for (const entry of STYLE_CATALOG as unknown as readonly {
+    shape: unknown;
+  }[]) {
+    visit(entry.shape);
+  }
+  return [...found.values()];
+}
+
+/** The kind of saved value a field is for, by the property it writes. */
+function madeFor(cssProperty: string): string | undefined {
+  if (/^(margin|padding)(-|$)/.test(cssProperty)) return "spacing";
+  if (/(^|-)gap$/.test(cssProperty)) return "spacing";
+  if (/^(top|right|bottom|left|inset)(-|$)/.test(cssProperty)) {
+    return "spacing";
+  }
+  if (/^(min-|max-)?width$/.test(cssProperty)) return "content";
+  if (/radius$/.test(cssProperty)) return "radius";
+  if (cssProperty === "font-size") return "type";
+  return undefined;
+}
+
+describe("the saved values a size field offers", () => {
+  const leaves = lengthLeaves();
+
+  it("reads every length in the catalog", () => {
+    const properties = leaves.map(leaf => leaf.cssProperty);
+    for (const property of [
+      "width",
+      "height",
+      "gap",
+      "font-size",
+      "letter-spacing",
+      "border-radius",
+    ]) {
+      expect(properties).toContain(property);
+    }
+  });
+
+  it.each(lengthLeaves().map(leaf => [leaf.cssProperty, leaf] as const))(
+    "%s offers only the values made for it",
+    (cssProperty, leaf) => {
+      const groups = new Set(
+        variablesFor(leaf, TOKENS).map(variable => variableGroupOf(variable))
+      );
+      const wanted = madeFor(cssProperty);
+      expect([...groups]).toEqual(wanted === undefined ? [] : [wanted]);
+    }
+  );
+
+  it("never offers a heading size outside a font size", () => {
+    for (const leaf of leaves) {
+      if (leaf.cssProperty === "font-size") continue;
+      const names = variablesFor(leaf, TOKENS).map(variable => variable.name);
+      expect(names.filter(name => name.startsWith("font-size."))).toEqual([]);
+    }
+  });
+});
