@@ -24,7 +24,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { Logger } from "../../shared";
 import { DashboardService } from "../dashboard-service";
-import { allResources } from "../readable-resources";
+import { allResources, type ReadCaller } from "../readable-resources";
 
 const COLLECTIONS = [
   {
@@ -41,6 +41,8 @@ const COLLECTIONS = [
   },
   { slug: "pages", tableName: "pages", labels: { plural: "Pages" } },
 ];
+
+const CALLER: ReadCaller = { user: { id: "admin", roles: ["admin"] } };
 
 function makeService(): DashboardService {
   const adapter = {
@@ -84,7 +86,10 @@ beforeEach(() => {
 
 describe("the dashboard's per-collection groups", () => {
   it("answer each collection's Content menu group, the alias named as the lists name it", async () => {
-    const stats = await makeService().getStats({ scope: allResources() });
+    const stats = await makeService().getStats({
+      scope: allResources(),
+      caller: CALLER,
+    });
 
     expect(
       Object.fromEntries(
