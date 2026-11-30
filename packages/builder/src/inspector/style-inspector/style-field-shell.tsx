@@ -36,6 +36,7 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
 import { FieldPathWrites } from "./field-path-writes";
 import { InheritedSource, InheritedValue } from "./inherited-value";
+import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
 import { useFrameFor } from "./position-controls";
 import {
@@ -59,7 +60,6 @@ import {
   type EditedAddress,
 } from "./style-field-surroundings";
 import { targetKey, useFieldTarget } from "./style-field-target";
-import { inheritedVariable } from "./inherited-variable";
 import {
   describeProvenance,
   SharedValueLine,

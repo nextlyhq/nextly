@@ -7,18 +7,16 @@
  *
  * @module style-provenance-indicators
  */
-import type {
-  BreakpointId,
-  BreakpointSet,
-  NodeStyles,
-  StyleOrigin,
-  StyleTraceEntry,
-} from "@nextlyhq/blocks-engine";
 import {
   DEFAULT_TOKEN_PREFIX,
   SITE_TEXT_LABELS,
   siteTextRoleOf,
+  type BreakpointId,
+  type BreakpointSet,
+  type NodeStyles,
   type SiteTextRole,
+  type StyleOrigin,
+  type StyleTraceEntry,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 

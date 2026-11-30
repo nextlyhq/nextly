@@ -35,8 +35,8 @@ import {
 } from "../../panels/design/variable-choice";
 import { variablesFor, type SiteVariable } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
-import { commitOnEnter } from "../commit-on-enter";
 import { useChoiceLine } from "../choice-line";
+import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { arrowTo } from "../segment-choices";
 

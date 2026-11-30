@@ -30,7 +30,6 @@ import {
 } from "../../editor-words";
 import { useLiveGesture } from "../../live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
-import { contrastWords } from "../../panels/design/variable-contrast";
 import {
   RecentColoursStore,
   rememberColour,
@@ -41,6 +40,7 @@ import {
   VariableTipped,
   variableTip,
 } from "../../panels/design/variable-choice";
+import { contrastWords } from "../../panels/design/variable-contrast";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { PreferenceStore } from "../../shell-state";
 import {
