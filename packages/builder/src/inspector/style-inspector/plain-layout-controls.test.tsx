@@ -15,6 +15,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -108,12 +109,15 @@ function Host({
     () => ({ shown: cssNamesShown, set: () => {} }),
     []
   );
+  // The State menu, as the shell lends it.
+  const [styleState, setStyleState] = React.useState<StyleState>("base");
   return (
     <CssNamesContext.Provider value={cssNames}>
       <InspectorPanel
         editor={state}
         breakpoints={BREAKPOINTS}
         breakpoint={device}
+        styleState={{ state: styleState, onChange: setStyleState }}
       />
     </CssNamesContext.Provider>
   );
@@ -564,6 +568,48 @@ describe("Align while Spread is on", () => {
     expect(within(arrange()).getByRole("status").textContent).toContain(
       "Nothing moves"
     );
+  });
+
+  it("writes nothing for a press that moves nothing, so an inherited Align keeps cascading", () => {
+    const panel = mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        },
+      },
+    });
+    panel.at("sm");
+    fireEvent.click(
+      within(group("Align")).getByRole("radio", { name: "Middle right" })
+    );
+    expect(within(arrange()).getByRole("status")).toBeDefined();
+    // Mobile still takes Desktop's values: no override was written there.
+    expect(stored("sm")).toEqual({});
+  });
+
+  it("clears the line in another state", () => {
+    mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        },
+      },
+    });
+    fireEvent.click(
+      within(group("Align")).getByRole("radio", { name: "Middle right" })
+    );
+    expect(within(arrange()).getByRole("status")).toBeDefined();
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^State/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Hover/ }));
+    openLayout();
+    expect(within(arrange()).queryByRole("status")).toBeNull();
   });
 
   it("marks nothing while Spread is Packed", () => {

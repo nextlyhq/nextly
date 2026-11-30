@@ -510,6 +510,12 @@ export function ArrangeFields({
         arrange={arrange}
         tiers={tiers}
         editing={editing}
+        editedAs={[
+          surroundings.nodeId,
+          target.kind === "shared" ? target.style.id : "block",
+          surroundings.state,
+          editing,
+        ].join(" ")}
         breakpoints={surroundings.breakpoints}
         apply={apply}
         space={space}
@@ -537,6 +543,7 @@ function ModeRows({
   arrange,
   tiers,
   editing,
+  editedAs,
   breakpoints,
   apply,
   space,
@@ -544,6 +551,8 @@ function ModeRows({
   arrange: PlainArrange;
   tiers: LayoutTiers;
   editing: string;
+  /** What is edited: the block or shared style, its state and device. */
+  editedAs: string;
   breakpoints: BreakpointSet | undefined;
   apply: (writes: readonly LayoutWrite[]) => void;
   /** The gap, drawn in the mode's order. */
@@ -552,9 +561,9 @@ function ModeRows({
   if (arrange.mode === "custom") return null;
   const align = (
     <AlignGrid
-      // A device of its own: what was said after a press at another device
-      // is not said here.
-      key={editing}
+      // Its own for each block or shared style, state and device: what was
+      // said after a press elsewhere is not said here.
+      key={editedAs}
       point={arrange.align}
       onChoose={point => apply(planAlign(tiers, editing, point))}
       held={
@@ -698,11 +707,13 @@ function AlignGrid({
       (held === "x"
         ? to.y === point.y && to.x !== point.x
         : to.x === point.x && to.y !== point.y);
-    setUnmoved(
-      onlyHeldAxis && point !== undefined && held !== undefined
-        ? { over: point, held }
-        : null
-    );
+    if (onlyHeldAxis && point !== undefined && held !== undefined) {
+      // Written, it would store nothing new here but could pin a value a
+      // wider device or the Normal state lends: so nothing is written.
+      setUnmoved({ over: point, held });
+      return;
+    }
+    setUnmoved(null);
     onChoose(to);
   };
   const saysUnmoved =
