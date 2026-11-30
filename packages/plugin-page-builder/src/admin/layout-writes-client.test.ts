@@ -87,7 +87,18 @@ describe("taking back a page's own header & footer", () => {
       kind: "failed",
       message: "no",
     });
-    await expect(undoOwnHeader(MADE)).resolves.toBe("in-use");
+    // Not a use found: the notice must not say another page uses it.
+    await expect(undoOwnHeader(MADE)).resolves.toBe("unchecked");
+    expect(deletes.stepComponentDelete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the copied header, unchecked, where the check never reaches its end", async () => {
+    for (let slice = 0; slice < 40; slice += 1) {
+      deletes.checkComponentDelete.mockResolvedValueOnce(
+        answer("counting", { next: `c${slice}` })
+      );
+    }
+    await expect(undoOwnHeader(MADE)).resolves.toBe("unchecked");
     expect(deletes.stepComponentDelete).not.toHaveBeenCalled();
   });
 

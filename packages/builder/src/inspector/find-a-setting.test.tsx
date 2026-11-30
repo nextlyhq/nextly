@@ -384,12 +384,12 @@ describe("Style while filtered", () => {
   });
 });
 
-describe("a Section's Height presets over its min height", () => {
-  it("stay shown for a search that finds them", () => {
+describe("a Section's Full screen over its min height", () => {
+  it("stays shown for a search that finds it", () => {
     mount("section");
     openTab("Style");
     type("full screen");
-    const preset = screen.getByRole("radio", { name: "Full screen" });
+    const preset = screen.getByRole("button", { name: "Full screen" });
     expect(preset.closest("[hidden]")).toBeNull();
   });
 });

@@ -723,7 +723,7 @@ describe("a page's unsaved choice in the counts", () => {
     expect(rows()[1]?.textContent).toContain("Header & footer: Campaign1 page");
   });
 
-  it("leaves the site default's count alone when the page leaves a header & footer the author cannot read", () => {
+  it("says the site default's count as a floor when the page leaves a header & footer the author cannot read", () => {
     answer([set("main", "Main"), set("landing", "Landing")]);
     counts = {
       data: {
@@ -740,8 +740,34 @@ describe("a page's unsaved choice in the counts", () => {
         chosen: { layout: "landing", noHeaderFooter: false },
       })
     );
-    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+    // The server counted the page for the default only if that set is
+    // unpublished, which the author's list cannot say: at least 10 either way.
+    expect(rows()[0]?.textContent).toContain(
+      "Site default · At least 10 pages"
+    );
     expect(rows()[1]?.textContent).toContain("Header & footer: Landing4 pages");
+  });
+
+  it("moves no count where the page's saved choice is a working draft the counts do not read", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        landing: { pages: 3, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        // The live page may follow the default whatever its draft says, so
+        // where it sits in the counts is not known from the form.
+        saved: { layout: "landing", noHeaderFooter: false },
+        chosen: { layout: null, noHeaderFooter: false },
+        savedIsLive: false,
+      })
+    );
+    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+    expect(rows()[1]?.textContent).toContain("Header & footer: Landing3 pages");
   });
 
   it("reads the counts again once the page is saved", () => {

@@ -128,6 +128,11 @@ function setNote(
  * with to the one its menu now names, before the Save stores it: the page
  * counted by the server's own rule once as saved and once as chosen, so a
  * draft chosen still counts it for the site default it falls back to.
+ *
+ * A set the author's list does not hold (one past the list, or one they
+ * cannot read) may be published or not, which the rule needs to place the
+ * page. The move is made both ways; where they differ the lower is shown,
+ * as a floor, so a count is never more than the truth.
  */
 function countsWithChoice(
   counts: LayoutPageCountsResponse | undefined,
@@ -137,22 +142,45 @@ function countsWithChoice(
   if (counts === undefined || unsaved === null || choices === undefined) {
     return counts;
   }
+  // Where the page was saved as a working draft, the live page the counts
+  // read may choose otherwise: nothing is moved rather than guessed.
+  if (unsaved.savedIsLive === false) return counts;
   const listed = new Set(choices.items.map(set => set.id));
-  const named = [unsaved.saved, unsaved.chosen]
+  const published = choices.items
+    .filter(set => set.published)
+    .map(set => set.id);
+  const unknown = [unsaved.saved, unsaved.chosen]
     .map(choice => layoutRelationId(choice.layout))
-    .filter((id): id is string => id !== null);
-  const site: SetCountSite = {
-    defaultLayout: choices.meta.defaultLayout,
-    // The author's list says which of ITS sets are published; a set it does
-    // not hold (cut off, or one the author cannot read) may be published, so
-    // the rule then leaves the default out of the move rather than guess.
-    published: {
-      ids: new Set(
-        choices.items.filter(set => set.published).map(set => set.id)
-      ),
-      complete: !choices.meta.more && named.every(id => listed.has(id)),
-    },
-  };
+    .filter((id): id is string => id !== null && !listed.has(id));
+  const sets = [
+    ...new Set([...Object.keys(counts), ...choices.items.map(set => set.id)]),
+  ];
+  // The sets the list does not hold, taken as unpublished, then as published.
+  const ways = [published, [...published, ...unknown]].map(ids =>
+    movesBy(sets, unsaved, {
+      defaultLayout: choices.meta.defaultLayout,
+      published: { ids: new Set(ids), complete: true },
+    })
+  );
+  const moved: Record<string, LayoutPageCount> = { ...counts };
+  for (const id of sets) {
+    const [one = 0, other = 0] = ways.map(way => way.get(id) ?? 0);
+    if (one === 0 && other === 0) continue;
+    const count = counts[id];
+    moved[id] = {
+      pages: Math.max(0, (count?.pages ?? 0) + Math.min(one, other)),
+      floor: (count?.floor ?? false) || one !== other,
+    };
+  }
+  return moved;
+}
+
+/** How far the open page's choice moves each set's count, by the rule. */
+function movesBy(
+  sets: readonly string[],
+  unsaved: UnsavedPageChoice,
+  site: SetCountSite
+): Map<string, number> {
   const asPage = (choice: StoredLayoutChoice) => ({
     pages: [
       {
@@ -163,22 +191,11 @@ function countsWithChoice(
     ],
     complete: true,
   });
-  const sets = [
-    ...new Set([...Object.keys(counts), ...choices.items.map(set => set.id)]),
-  ];
   const before = countSetPages(sets, asPage(unsaved.saved), site);
   const after = countSetPages(sets, asPage(unsaved.chosen), site);
-  const moved: Record<string, LayoutPageCount> = { ...counts };
-  for (const id of sets) {
-    const by = (after[id]?.pages ?? 0) - (before[id]?.pages ?? 0);
-    if (by === 0) continue;
-    const count = counts[id];
-    moved[id] = {
-      pages: Math.max(0, (count?.pages ?? 0) + by),
-      floor: count?.floor ?? false,
-    };
-  }
-  return moved;
+  return new Map(
+    sets.map(id => [id, (after[id]?.pages ?? 0) - (before[id]?.pages ?? 0)])
+  );
 }
 
 /** The header & footer the open page's unsaved choice moves it to, if any. */

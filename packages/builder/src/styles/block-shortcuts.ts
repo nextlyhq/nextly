@@ -1,6 +1,6 @@
 /**
- * Shortcuts over a block's Style values: a Section's height, a Button's size
- * and its full width. Each writes the ordinary Style value at the device and
+ * Shortcuts over a block's Style values: a Section's Full screen, a Button's
+ * size and its full width. Each writes the ordinary Style value at the device and
  * state being edited, and reads back from what is stored there, so a value
  * set any other way shows as none of its choices rather than as a wrong one.
  *
@@ -106,44 +106,41 @@ function written(
   );
 }
 
-// --- a Section's height
+// --- a Section's Full screen
 
 /** At least the screen's height: `svh`, so a phone's toolbar hides none of it. */
 /** What Full screen writes as a Section's min height. */
 export const FULL_SCREEN = "100svh";
 
-export type HeightChoice = "auto" | "screen";
-
 /**
- * Fit content while no min height is set here, Full screen for its own, else
- * none.
+ * Whether the Section's min height shown here is Full screen: its own at the
+ * edited address, else the one reaching it from elsewhere.
  */
-export function heightOf(
+export function fullScreenOf(
   node: BlockNode,
   at: ShortcutAt,
   reaching: Reaching = NOTHING_REACHES
-): HeightChoice | undefined {
-  const shown = storedAt(node, at, "minHeight") ?? reaching("min-height");
-  // `auto` is what Fit content writes over a min height reaching from
-  // elsewhere.
-  if (shown === undefined || shown === "auto") return "auto";
-  return shown === FULL_SCREEN ? "screen" : undefined;
+): boolean {
+  return (
+    (storedAt(node, at, "minHeight") ?? reaching("min-height")) === FULL_SCREEN
+  );
 }
 
 /**
- * Full screen writes its min height here; Fit content clears it, or, where
- * one reaches from elsewhere, writes `auto` over it, since a clear would
- * leave that one in force.
+ * Full screen on writes its min height here. Off takes it away: the min
+ * height set here is cleared, so whatever lies beneath shows again (none on
+ * a plain Section, a Hero's own on a Hero), unless Full screen itself lies
+ * beneath (a wider device's, a style's), where a clear would leave it in
+ * force, and `auto` is written over it.
  */
-export function planHeight(
+export function planFullScreen(
   node: BlockNode,
-  choice: HeightChoice,
+  on: boolean,
   at: ShortcutAt,
   reaching: Reaching = NOTHING_REACHES
 ): BuilderOp | null {
-  if (choice === "screen")
-    return written(node, at, [["minHeight", FULL_SCREEN]]);
-  const over = reaching("min-height") === undefined ? null : "auto";
+  if (on) return written(node, at, [["minHeight", FULL_SCREEN]]);
+  const over = reaching("min-height") === FULL_SCREEN ? "auto" : null;
   return written(node, at, [["minHeight", over]]);
 }
 

@@ -152,6 +152,8 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
       ...guard,
     }),
     waitingEntries: async () => 0,
+    servedEntries: async () => [],
+    followingEntries: async () => [],
   };
   return { setup, addressHolderOf, readCollection };
 }

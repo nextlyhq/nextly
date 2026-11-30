@@ -137,17 +137,21 @@ export {
  * form of that, and two readers is not.
  */
 export {
+  asOneLine,
   codeTokenClass,
   hasFormat,
   isOneParagraphProp,
   isRichTextNode,
   isRichTextValue,
+  LINE_BREAKS_OPTION,
   ONE_PARAGRAPH_OPTION,
   oneParagraphLines,
   oneParagraphWords,
   RICH_TEXT_PROP_TYPE,
   richTextToPlainText,
+  takesLineBreaks,
   TEXT_FORMAT,
+  textLines,
   toOneParagraph,
   type OneParagraph,
   type RichTextNode,

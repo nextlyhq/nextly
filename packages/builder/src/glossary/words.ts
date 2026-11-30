@@ -283,6 +283,15 @@ export function ownHeaderKeptInUse(page: string): string {
 }
 
 /**
+ * "The Pricing header stays in Components because its other uses couldn't be
+ * checked.": an Undo that kept the copied header because whether anything
+ * else places it could not be read to the end.
+ */
+export function ownHeaderKeptUnchecked(page: string): string {
+  return `The ${page} header stays in Components because its other uses couldn't be checked.`;
+}
+
+/**
  * "The Pricing header's delete stopped part-way. Delete it from Components
  * to finish.": an Undo whose delete of the copied header started and could
  * not be carried to its end; the author's own delete resumes from there.
@@ -337,6 +346,14 @@ export function savedACopy(name: string): string {
  */
 export function turnedIntoComponent(name: string): string {
   return `Turned “${name}” into a component. It stays linked: edit it once and every page updates.`;
+}
+
+/**
+ * "Style changed to Hero": said when a block style changes from the keyboard,
+ * beside an Undo, so a key pressed on a style tile by mistake is seen.
+ */
+export function styleChangedTo(name: string): string {
+  return `Style changed to ${name}`;
 }
 
 /** The plain names for choices whose CSS names say nothing to an author. */

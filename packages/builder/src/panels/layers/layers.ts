@@ -41,6 +41,7 @@
 
 import {
   allBlocks,
+  asOneLine,
   COLLECTION_LIST_TYPE,
   hiddenOnDevice,
   instanceExposure,
@@ -229,8 +230,9 @@ function readFirstText(
   if (bound) return undefined;
   const value = shown.cleared ? undefined : shown.value;
   if (typeof value !== "string") return undefined;
-  // One line, as a row is: a text of many lines reads as one.
-  const words = value.replace(/\s+/g, " ").trim();
+  // One line, as a row is: a text of many lines reads as one, a heading's
+  // line break a space, read as the outline reads a heading.
+  const words = asOneLine(value);
   if (words === "") return undefined;
   // Counted in graphemes, so an emoji is never split at the cut.
   const chars = graphemesOf(words);

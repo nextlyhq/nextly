@@ -44,6 +44,7 @@
  * @module @nextlyhq/plugin-page-builder/admin/page-sections
  */
 import {
+  asOneLine,
   authoredText,
   deriveSeoFromDocument,
   type BlockDocument,
@@ -149,7 +150,8 @@ function sectionLineBlocks(
     return {
       ...definition,
       seo: (props: object) => ({
-        title: authoredText((props as { text?: unknown }).text),
+        // One line, as the outline reads it: a line break is a space.
+        title: asOneLine(authoredText((props as { text?: unknown }).text)),
       }),
     };
   };
