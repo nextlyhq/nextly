@@ -4,14 +4,19 @@
  * The site's header links to its pages through a Collection list, which reads
  * the pages collection after the canvas first draws. Drawn at once, the header
  * was a line high until its links came, then grew by 150px or more, pushing
- * every block below it down after the author had seen them. Here the list's
- * read is held back for a while, and the page's first block is watched on
- * every frame from the moment the editor opens: from the first frame it is
- * painted to after the header's links have come, it never moves.
+ * every block below it down after the author had seen them. The canvas now
+ * keeps a header it has drawn whole before at that height while its links are
+ * on their way.
+ *
+ * Here the editor is opened once, so the header is drawn whole in this
+ * browser, then opened again with the list's read held back, and the page's
+ * first block is watched on every frame from the moment the editor opens:
+ * from the first frame it is painted to after the header's links have come,
+ * it never moves.
  *
  * @module tests/builder-header-holds-page-still.spec
  */
-import { expect, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { canvasRoot, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
@@ -78,24 +83,12 @@ async function createPage(request: APIRequestContext): Promise<string> {
   return ((await created.json()) as { item: { id: string } }).item.id;
 }
 
-test("a block below the site's header stays where it is first painted while the header's links arrive", async ({
-  page,
-}) => {
-  // The first open of the builder compiles it, on a development server.
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const id = await createPage(page.request);
-  // The header's list of pages answers late, as on a slow connection.
-  await page.route("**/list-entries", async route => {
-    try {
-      await new Promise(resolve => setTimeout(resolve, READ_DELAY_MS));
-      await route.continue();
-    } catch {
-      // The page closed while the read was held back.
-    }
-  });
-  // Every frame of the editor's window, from before the canvas exists: where
-  // the first block is whenever it is painted, and how far the header is drawn.
+/**
+ * Records, on every frame of the editor's window from before the canvas
+ * exists, where the first block is whenever it is painted and how far the
+ * header is drawn. Runs on each page the window loads.
+ */
+async function watchFrames(page: Page): Promise<void> {
   await page.addInitScript(hero => {
     if (window !== window.top) return;
     const samples: {
@@ -127,7 +120,13 @@ test("a block below the site's header stays where it is first painted while the 
     };
     requestAnimationFrame(sample);
   }, HERO);
+}
 
+/**
+ * Opens the builder on the page and waits until the header's page links have
+ * come, then answers every frame recorded meanwhile.
+ */
+async function openAndWatch(page: Page, id: string): Promise<Sample[]> {
   await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
@@ -142,20 +141,50 @@ test("a block below the site's header stays where it is first painted while the 
     .toBeGreaterThan(2);
   // A few more frames, for anything still to move after them.
   await page.waitForTimeout(500);
-
-  const samples = await page.evaluate(
+  return await page.evaluate(
     () => (window as unknown as { nxHeaderStill: Sample[] }).nxHeaderStill
   );
-  // Each change on the way, for the report: when, the block's top, the
-  // header's height and how many of its buttons were drawn.
-  const changes = samples.filter(
+}
+
+/** Each change on the way, for the report: when, the top, the header. */
+function changesOf(samples: readonly Sample[]): Sample[] {
+  return samples.filter(
     (sample, at) =>
       at === 0 ||
       sample.top !== samples[at - 1]?.top ||
       sample.buttons !== samples[at - 1]?.buttons
   );
-  await test.info().attach("painted frames", {
-    body: JSON.stringify(changes, null, 2),
+}
+
+test("a block below the site's header stays where it is first painted while the header's links arrive", async ({
+  page,
+}) => {
+  // The first open of the builder compiles it, on a development server.
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const id = await createPage(page.request);
+  // The header's list of pages answers late, as on a slow connection.
+  await page.route("**/list-entries", async route => {
+    try {
+      await new Promise(resolve => setTimeout(resolve, READ_DELAY_MS));
+      await route.continue();
+    } catch {
+      // The page closed while the read was held back.
+    }
+  });
+  await watchFrames(page);
+
+  // The first open: the header is drawn whole once in this browser.
+  const first = await openAndWatch(page, id);
+  await test.info().attach("first open, painted frames", {
+    body: JSON.stringify(changesOf(first), null, 2),
+    contentType: "application/json",
+  });
+
+  // Opened again, a new page load: its links are read afresh, and late.
+  const samples = await openAndWatch(page, id);
+  await test.info().attach("second open, painted frames", {
+    body: JSON.stringify(changesOf(samples), null, 2),
     contentType: "application/json",
   });
   expect(samples.length, "frames with the block painted").toBeGreaterThan(0);
@@ -163,6 +192,11 @@ test("a block below the site's header stays where it is first painted while the 
     samples.some(sample => sample.buttons > 2),
     "a frame with the header's links drawn"
   ).toBe(true);
+  // Painted before the links came, so the frames do cover their arrival.
+  expect(
+    samples[0]?.buttons,
+    "the header's buttons on the first painted frame"
+  ).toBeLessThanOrEqual(2);
   // Where it was first painted is where it stays.
   const tops = [...new Set(samples.map(sample => sample.top))];
   expect(tops, "the block's top on every painted frame").toEqual([

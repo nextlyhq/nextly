@@ -21,13 +21,11 @@ import {
 } from "@nextlyhq/blocks-react/environment";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { useHeaderHold } from "./canvas-header-hold";
 import type { CanvasEditingRegion } from "./canvas-props";
 import {
   CanvasRegionFrame,
   EditedRegionFrame,
   EmptyRegionBand,
-  HELD_STYLE,
   REGION_ATTRIBUTE,
   type CanvasRegion,
   type EmptyRegionBandProps,
@@ -131,11 +129,6 @@ function drawnRegion(
  * edited, with the other region likewise, and the edited one is drawn from
  * its live document. Leaving gives that region back its focus, where the
  * author went in.
- *
- * As the canvas first draws, the header, the page and the footer are held
- * unpainted while the header's async blocks are still on their way, so the
- * page is first painted where it stays rather than pushed down as the header
- * grows (`canvas-header-hold`).
  */
 export function RegionsAround({
   drawn,
@@ -167,10 +160,6 @@ export function RegionsAround({
   const pagePart = useRef<HTMLDivElement | null>(null);
   useFocusBackOnLeaving(pagePart, editing?.area);
   const dimmed = editing !== undefined;
-  const held = useHeaderHold(
-    pagePart,
-    drawn?.header !== undefined && editing?.area !== "header"
-  );
   // An area with no region, and a band for it: the band in the region's
   // place, while nothing is edited in place.
   const band = (area: RegionArea) => {
@@ -208,7 +197,6 @@ export function RegionsAround({
             onSelect={selection.onSelectRegion}
             onEdit={selection.onEditRegion}
             dimmed={dimmed}
-            held={held}
           />
         )}
       </BlockEnvironmentProvider>
@@ -221,8 +209,6 @@ export function RegionsAround({
         className={PAGE_PART_CLASS}
         inert={dimmed}
         aria-hidden={dimmed ? "true" : undefined}
-        // Hidden through `display: contents`: what it holds inherits it.
-        style={held ? HELD_STYLE : undefined}
       >
         {children}
       </div>
