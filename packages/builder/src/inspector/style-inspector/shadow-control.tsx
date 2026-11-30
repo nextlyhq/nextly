@@ -594,7 +594,7 @@ function LayerColour({
   return (
     <div className="nx-shadow__colour">
       <label className="nx-vars-editor__label" id={`${id}-label`} htmlFor={id}>
-        Colour
+        Color
       </label>
       {readOnly || SHADOW_COLOUR_CONTROL === undefined ? (
         <input

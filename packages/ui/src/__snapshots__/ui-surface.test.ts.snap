@@ -335,6 +335,7 @@ exports[`ui public export surface > ./color surface is unchanged 1`] = `
   "hueSliderValue (value)",
   "normalizeHue (value)",
   "oklchToRgb (value)",
+  "parseColour (value)",
   "parseHex (value)",
   "pointOnSurface (value)",
   "readableOn (value)",

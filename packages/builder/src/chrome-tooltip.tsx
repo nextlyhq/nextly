@@ -12,6 +12,13 @@
  *   tooltip itself still keeps it (WCAG 1.4.13), and so does keyboard focus on
  *   its control: for an icon-only control the tooltip is its only visible
  *   name, and the author is still on it.
+ * - **Focus handed back is not the author arriving.** A control whose own
+ *   popup or menu is open keeps its tooltip closed (`popupOpen`); closing,
+ *   that popup hands focus back to it. Opened by that focus, the tooltip
+ *   covered the list the author had come back to, and with no pointer on it
+ *   and nothing to blur it, it stayed. So the focus that arrives as the
+ *   popup closes opens no tooltip; the pointer moving on the control, or a
+ *   later focus, does.
  * - **Rows sit close.** Below its control by default, over the next row, which
  *   the author is not reading while pointing here; above, it covered the value
  *   of the row before. Kept clear of the panel's edges.
@@ -43,6 +50,57 @@ export interface ChromeTooltipProps {
    * tooltip comes and goes keeps one element, so focus on it survives.
    */
   disabled?: boolean;
+  /**
+   * The control's own popup or menu is open: the tooltip stays closed, and
+   * the focus the popup hands back as it closes does not open it.
+   */
+  popupOpen?: boolean;
+}
+
+/**
+ * How long after a popup closes a focus on its control counts as the one
+ * the popup handed back, in milliseconds: the popup returns focus as it
+ * goes, within a frame or two, never as late as an author's next key.
+ */
+const HANDED_BACK_MS = 400;
+
+/**
+ * The tooltip held closed once the control's popup closes: closed at once,
+ * whatever opened it meanwhile, and a focus that arrives in the moment
+ * after is taken as the popup's hand-back, which opens nothing. The pointer
+ * moving on the control lets it go, as does any later focus.
+ */
+function useHeldAfterPopup(
+  popupOpen: boolean,
+  onOpenChange: (open: boolean) => void
+): {
+  held: boolean;
+  release: () => void;
+  /** Prevents a handed-back focus, which then opens no tooltip. */
+  onFocus: (event: React.FocusEvent) => void;
+} {
+  const [held, setHeld] = React.useState(false);
+  const was = React.useRef(popupOpen);
+  const closedAt = React.useRef(Number.NEGATIVE_INFINITY);
+  React.useLayoutEffect(() => {
+    if (was.current && !popupOpen) {
+      closedAt.current = performance.now();
+      onOpenChange(false);
+      setHeld(true);
+    }
+    was.current = popupOpen;
+  }, [popupOpen, onOpenChange]);
+  const release = React.useCallback(() => setHeld(false), []);
+  const onFocus = React.useCallback((event: React.FocusEvent) => {
+    if (performance.now() - closedAt.current < HANDED_BACK_MS) {
+      // Before the tooltip's own focus handler, which a prevented event
+      // skips, so the handed-back focus does not open it.
+      event.preventDefault();
+      return;
+    }
+    setHeld(false);
+  }, []);
+  return { held, release, onFocus };
 }
 
 /**
@@ -81,11 +139,19 @@ export function ChromeTooltip({
   align = "center",
   className,
   disabled = false,
+  popupOpen = false,
 }: ChromeTooltipProps): React.JSX.Element {
   const { trigger, open, onOpenChange } = useClosedByFrames();
+  const held = useHeldAfterPopup(popupOpen, onOpenChange);
+  const shown = open && !disabled && !popupOpen && !held.held;
   return (
-    <Tooltip open={open && !disabled} onOpenChange={onOpenChange}>
-      <TooltipTrigger asChild ref={trigger}>
+    <Tooltip open={shown} onOpenChange={onOpenChange}>
+      <TooltipTrigger
+        asChild
+        ref={trigger}
+        onFocus={held.onFocus}
+        {...(held.held ? { onPointerMove: held.release } : {})}
+      >
         {children}
       </TooltipTrigger>
       <TooltipContent

@@ -28,9 +28,9 @@ describe("the stamp of a stored sheet, for custom CSS", () => {
     // The stamp the code before custom CSS existed gave these inputs, so a
     // change that moved every stamp, checker or not, fails here: it would
     // recompile every stored sheet on sites that draw no custom CSS. Pinned
-    // at the current encoding (v13, a stored Browser default disclosure icon
-    // drawing the plus), which moves every stamp on purpose.
-    expect(stamp()).toBe("v13:1yra78zo94z");
+    // at the current encoding (v14, an Accordion question's blocks in its
+    // body), which moves every stamp on purpose.
+    expect(stamp()).toBe("v14:140rn81okkv");
   });
 
   it("moves when a checker judges the compile", () => {

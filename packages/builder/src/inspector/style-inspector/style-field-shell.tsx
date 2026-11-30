@@ -34,7 +34,7 @@ import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
 import { FieldPathWrites } from "./field-path-writes";
-import { InheritedValue } from "./inherited-value";
+import { InheritedSource, InheritedValue } from "./inherited-value";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
 import {
   RENDERED_TEXT_SIZES,
@@ -57,7 +57,11 @@ import {
   type EditedAddress,
 } from "./style-field-surroundings";
 import { targetKey, useFieldTarget } from "./style-field-target";
-import { SharedValueLine, ProvenanceDot } from "./style-provenance-indicators";
+import {
+  describeProvenance,
+  SharedValueLine,
+  ProvenanceDot,
+} from "./style-provenance-indicators";
 import { editableText } from "./style-text-field";
 import { labelFocusOnly } from "./style-value-fields";
 import { lineHeightPairFor, TypeSizeLineHint } from "./type-size-pair";
@@ -187,6 +191,27 @@ function inheritedShown(
   return rendered[leaf.cssProperty];
 }
 
+/**
+ * Where an inherited value shown in a control comes from, in brief, as the
+ * caption under its label says it; `undefined` while nothing is inherited.
+ */
+function inheritedSourceOf(
+  inherited: string | undefined,
+  answer: ProvenanceAnswer | undefined,
+  editing: EditedAddress,
+  descendant: string | undefined,
+  tokenPrefix: string
+): string | undefined {
+  if (inherited === undefined) return undefined;
+  const described = describeProvenance(
+    answer?.provenance,
+    editing,
+    descendant,
+    tokenPrefix
+  );
+  return described?.kind === "inherited" ? described.source : undefined;
+}
+
 export function StyleControlField({
   control,
   side,
@@ -289,6 +314,16 @@ export function StyleControlField({
   // The sizes the canvas drew the block at, for an inherited variable.
   const rendered = React.useContext(RenderedLengths);
   const inherited = inheritedShown(stored, answer, control.leaf, rendered);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  // Where it comes from, in the caption's words, for a control that names
+  // the source inside itself as well.
+  const inheritedFrom = inheritedSourceOf(
+    inherited,
+    answer,
+    editing,
+    control.leaf.descendant,
+    tokenPrefix
+  );
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -307,7 +342,6 @@ export function StyleControlField({
   // The refusal alone: whether the control is invalid is read from it. The
   // CSS names join the description through `FieldNamesId` below.
   const describedBy = issueId(issue, errorId);
-  const tokenPrefix = React.useContext(TokenPrefixContext);
 
   if (!control.supported) {
     return (
@@ -357,27 +391,29 @@ export function StyleControlField({
                 descendant={control.leaf.descendant}
               />
               <InheritedValue.Provider value={inherited}>
-                {/* Several paths in one edit, for a control that sets more than its own. */}
-                <FieldPathWrites.Provider value={writes.commitPaths}>
-                  <FieldValue
-                    asSide={asSide}
-                    id={id}
-                    labelledBy={labelId}
-                    control={control}
-                    stored={stored}
-                    inherited={inherited}
-                    actionName={actionName}
-                    clearOnly={clearOnly}
-                    tokens={tokens}
-                    prefersDark={prefersDark}
-                    pairedColour={pairedColour}
-                    obscuredBy={obscuredBy}
-                    describedBy={describedBy}
-                    onCommit={commit}
-                    onCommitSides={writes.commitSides}
-                    refusal={issue}
-                  />
-                </FieldPathWrites.Provider>
+                <InheritedSource.Provider value={inheritedFrom}>
+                  {/* Several paths in one edit, for a control that sets more than its own. */}
+                  <FieldPathWrites.Provider value={writes.commitPaths}>
+                    <FieldValue
+                      asSide={asSide}
+                      id={id}
+                      labelledBy={labelId}
+                      control={control}
+                      stored={stored}
+                      inherited={inherited}
+                      actionName={actionName}
+                      clearOnly={clearOnly}
+                      tokens={tokens}
+                      prefersDark={prefersDark}
+                      pairedColour={pairedColour}
+                      obscuredBy={obscuredBy}
+                      describedBy={describedBy}
+                      onCommit={commit}
+                      onCommitSides={writes.commitSides}
+                      refusal={issue}
+                    />
+                  </FieldPathWrites.Provider>
+                </InheritedSource.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
             <CssNamesLine id={namesId} names={[control.leaf.cssProperty]} />

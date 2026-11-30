@@ -23,9 +23,9 @@ import { z } from "zod";
  */
 export type TemplateAction =
   /**
-   * Give a collection its template: an empty template document, saved as a
-   * draft unless `publish` is set. Refused when the collection already has
-   * one, naming it.
+   * Give a collection its template, always saved as a draft: publishing it
+   * is `publish-template`, its own action. Refused when the collection
+   * already has one, naming it.
    */
   | {
       readonly kind: "create-template";
@@ -33,7 +33,19 @@ export type TemplateAction =
       readonly collection: string;
       /** The template's name in the admin; the collection's name by default. */
       readonly title?: string;
-      readonly publish?: boolean;
+      /**
+       * What the template starts from: `"article"`, the collection's fields
+       * already connected, or `"blank"`, an empty template. By default
+       * Article where the collection has a title field, else Blank.
+       */
+      readonly start?: TemplateStart;
+      /**
+       * The address the collection's entries are served at, as
+       * `set-template-address` takes it: needs the routing permission
+       * (`manage-template-routing`), asked before anything else. An empty
+       * value is none.
+       */
+      readonly address?: string;
     }
   /** Publish a template, its working draft included, as the editor's Publish does. */
   | {
@@ -90,6 +102,13 @@ export type TemplateAction =
       readonly address: string | null;
     };
 
+/**
+ * What a new collection template starts from.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export type TemplateStart = "article" | "blank";
+
 const id = z.string().min(1).max(512);
 
 /**
@@ -101,7 +120,10 @@ const templateActionOptions = [
     kind: z.literal("create-template"),
     collection: id,
     title: z.string().trim().min(1).max(255).optional(),
-    publish: z.boolean().optional(),
+    start: z.enum(["article", "blank"]).optional(),
+    // The address's form is the server's to judge, as for
+    // `set-template-address`; the schema bounds its length only.
+    address: z.string().max(255).optional(),
   }),
   z.strictObject({
     kind: z.literal("publish-template"),

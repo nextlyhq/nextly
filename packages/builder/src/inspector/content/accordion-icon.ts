@@ -1,9 +1,9 @@
 /**
- * An Accordion's Icon, chosen in its Content tab: "+ / −", "Chevron" or
- * "None".
+ * The fold icon of a block that folds (an Accordion, a Table of contents),
+ * chosen in its Content tab: "+ / −", "Chevron" or "None".
  *
- * Which icon the questions show is what the block shows, so it is a Content
- * choice, though it writes a style value: the accordion's own
+ * Which icon its folding titles show is what the block shows, so it is a
+ * Content choice, though it writes a style value: the block's own
  * `disclosureIcon` at its base values, whatever device or state the Style
  * tab is editing, as a Gallery's Columns tiles write its grid. How the icon
  * sits (Icon position) stays in Style.
@@ -19,6 +19,7 @@ import {
   BASE_BREAKPOINT,
   decodeIdentifier,
   getBlock,
+  supportsAllowStyleProperty,
   trimCssWhitespace,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
@@ -26,9 +27,6 @@ import {
 import { chainedStyleOp } from "../../canvas/columns-layout";
 import type { BuilderOp } from "../../op-vocabulary";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
-
-/** The Accordion's registered name. */
-export const ACCORDION_BLOCK = "core/accordion";
 
 /** The icons the Content tab offers, in its order. */
 export const ACCORDION_ICONS = ["plus", "chevron", "none"] as const;
@@ -45,6 +43,17 @@ export const ACCORDION_ICON_WORDS: Readonly<Record<AccordionIcon, string>> = {
 
 /** The style key the choice writes. */
 const PROPERTY = "disclosureIcon";
+
+/**
+ * Whether a block type offers the fold icon choice: one whose own `supports`
+ * allow the disclosure icon (an Accordion, a Table of contents, or a
+ * plugin's block), read from what the block declares, as the engine reads
+ * it, rather than from its name, so every block that draws a folding title
+ * is offered the same row.
+ */
+export function offersFoldIcon(type: string): boolean {
+  return supportsAllowStyleProperty(getBlock(type)?.supports, PROPERTY);
+}
 
 /** Where the choice writes: the accordion's own base values. */
 const ADDRESS: StyleAddress = {

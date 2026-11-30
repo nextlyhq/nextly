@@ -42,6 +42,10 @@ export function installLayoutComponentGuard(ctx: InitContext): void {
     componentsCollection:
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
     layoutsCollection: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+    // So a refusal calls the site default that, not by its stored name.
+    settingsSingle:
+      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+      PAGE_BUILDER_SETTINGS_SLUG,
   });
 }
 

@@ -118,7 +118,7 @@ describe("the regions of a set's own screen", () => {
       "footer",
     ]);
     expect(regions?.canvas[0]?.label).toBe(
-      "Site header, from the Main header & footer"
+      "Site header, from Header & footer: Main"
     );
     expect(
       regions?.cards.map(card => [card.area, card.componentId, card.setId])
@@ -127,8 +127,8 @@ describe("the regions of a set's own screen", () => {
       ["footer", "base", "main"],
     ]);
     expect(regions?.layers.map(row => row.origin)).toEqual([
-      "Main header & footer",
-      "Main header & footer",
+      "Header & footer: Main",
+      "Header & footer: Main",
     ]);
   });
 

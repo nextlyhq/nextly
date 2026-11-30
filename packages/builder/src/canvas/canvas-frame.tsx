@@ -83,6 +83,7 @@ import {
   frameInsetOf,
   framePaintedScale,
   frameViewportOf,
+  layoutParentOf,
   rootInFrameViewport,
 } from "./geometry-dom";
 import { useSiteChrome, type SiteChromeDrawn } from "./site-chrome";
@@ -855,25 +856,6 @@ function readinessDeadline(
 }
 
 /**
- * The nearest ancestor that lays the stage out, skipping boxless wrappers.
- *
- * A `display: contents` element — the block menu's trigger wraps the canvas in
- * one — generates no box, and an observer on it reports a size of zero.
- */
-function layoutRegionOf(element: HTMLElement | null): HTMLElement | null {
-  const view = element?.ownerDocument.defaultView ?? null;
-  if (view === null) return null;
-  for (
-    let node = element?.parentElement ?? null;
-    node !== null;
-    node = node.parentElement
-  ) {
-    if (view.getComputedStyle(node).display !== "contents") return node;
-  }
-  return null;
-}
-
-/**
  * The room the region gives the frame: its CONTENT box, padding excluded, or
  * `undefined` until it has been measured.
  *
@@ -886,7 +868,10 @@ function useRegionSize(
 ): FrameSize | undefined {
   const [size, setSize] = React.useState<FrameSize | undefined>(undefined);
   React.useEffect(() => {
-    const region = layoutRegionOf(stage.current);
+    // The nearest ancestor that lays the stage out, past boxless wrappers:
+    // the block menu's trigger wraps the canvas in a `display: contents`
+    // one, and an observer on it reports a size of zero.
+    const region = layoutParentOf(stage.current);
     // From the region's own window, the realm of what it observes.
     const Sizes = region?.ownerDocument.defaultView?.ResizeObserver;
     if (region === null || typeof Sizes !== "function") return;

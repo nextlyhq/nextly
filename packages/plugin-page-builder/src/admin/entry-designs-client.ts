@@ -210,6 +210,80 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * What a collection template is, said where people first meet one: the
+ * Design card of an entry whose collection has none, and the Pages panel's
+ * empty Collection templates group. "post" stands for the collection's own
+ * singular name, and "entry" for any collection where none is named.
+ */
+export const TEMPLATE_INTRO_WORDS = {
+  /** The name used where the line names no one collection. */
+  anyEntry: "Entry",
+  line: (singular: string): string =>
+    `Each ${inSentence(singular)} can have its own page on your site, all with one shared design. Design it once, and every ${inSentence(singular)} follows.`,
+  /** The picture's three steps: the entry's form, the design, its page. */
+  form: (singular: string): string => `${singular} form`,
+  sharedDesign: "Shared design",
+  itsPage: "Its page",
+  /**
+   * An example entry's page: at the collection's address where it is known
+   * ("/blog/hello"), else with the address left out.
+   */
+  examplePage: (address: string | null): string =>
+    `${address === null ? "/…" : address.replace(/\/+$/, "")}/hello`,
+  /** The picture, read aloud as one image. */
+  pictureLabel: (singular: string, page: string): string =>
+    `${singular} form, then one shared design, then the ${inSentence(singular)}'s page at ${page}`,
+  /** The new-template menu's heading over collections with no pages yet. */
+  otherCollections: "Other collections",
+} as const;
+
+/**
+ * What the "Design how each post looks" dialog says: the collection's first
+ * template, its address and what it starts from. "post" stands for the
+ * collection's own singular name, and "posts" for its plural.
+ */
+export const TEMPLATE_CREATE_WORDS = {
+  title: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
+  says: (singular: string): string =>
+    `One design for every ${inSentence(singular)}. It starts as a draft, so nothing changes on your site until you publish.`,
+  address: "Address",
+  /** Where each entry gets its page, with its own part of the address. */
+  pageAt: (singular: string, address: string): string =>
+    `Each ${inSentence(singular)} gets a page at ${address.replace(/\/+$/, "")}/<${inSentence(singular)} address>.`,
+  /** The part of an entry's address its own value fills. */
+  entryPart: (singular: string): string => `/<${inSentence(singular)} address>`,
+  setInCode: "Set in code by your developer.",
+  onlyRouting: "Only people who manage template routing can change it.",
+  savedAs: (address: string): string => `Will be saved as ${address}.`,
+  leaveEmpty: (plural: string): string =>
+    `Leave it empty to set it later. ${capitalized(inSentence(plural))} won't get pages until it's set.`,
+  unusable: "Use letters, numbers and hyphens, like /blog.",
+  askAdmin: "Ask an admin to set the address",
+  askAdminSays: (plural: string): string =>
+    `${capitalized(inSentence(plural))} won't get pages until it's set. You can design them now.`,
+  checking: "Checking the address…",
+  checkFailed: "The address couldn't be checked.",
+  retry: "Retry",
+  startFrom: "Start from",
+  article: "Article",
+  /** Article's line: the parts the start connects, the title where there is one. */
+  articleSays: (title: boolean): string =>
+    title
+      ? "Title, image, date and body, already connected"
+      : "Image, date and body, already connected",
+  blank: "Blank",
+  blankSays: "An empty canvas. Connect fields as you go.",
+  savedDraft: "Saved as a draft.",
+  cancel: "Cancel",
+  create: "Create and open builder",
+  creating: "Creating…",
+  /** Offered where the template was made but the builder did not open. */
+  open: (template: string): string => `Open ${theTemplate(template)}`,
+  failed: "The collection template couldn't be created.",
+} as const;
+
 /** The words every surface of an own design says, in one place. */
 export const OWN_DESIGN_WORDS = {
   pill: "Own design",
@@ -230,6 +304,16 @@ export const OWN_DESIGN_WORDS = {
   heading: (template: string): string => `Design: ${template}`,
   everyUses: (singular: string, plural: string): string =>
     `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
+  /**
+   * Said in place of `everyUses`, and of what visitors see of an own design,
+   * while the collection has no address: no entry is a page yet, whatever
+   * its design.
+   */
+  noAddress: (plural: string): string =>
+    `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
+  setAddress: "Set the address",
+  /** Said instead of "Set the address" to someone who may not set it. */
+  whoSetsAddress: "Someone who manages template routing can set the address.",
   preview: "Preview",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",
@@ -246,22 +330,22 @@ export const OWN_DESIGN_WORDS = {
     `Deleting this ${inSentence(singular)} deletes its own design too.`,
   /** The Design card's heading while no published template draws the entry. */
   noDesignHeading: "Design: none yet",
-  noPublishedTemplate: (
-    singular: string,
-    plural: string,
-    template: string | null
-  ): string =>
-    template === null
-      ? `${plural} have no collection template yet, so this ${inSentence(singular)} isn't shown as a page on the site.`
-      : `${capitalized(theTemplate(template))} isn't published yet, so this ${inSentence(singular)} isn't shown as a page on the site.`,
+  /** The Design card's pill beside a collection template not published yet. */
+  draft: "Draft",
+  /** What a collection template not published yet means for its entries. */
+  followOncePublished: (plural: string): string =>
+    `${capitalized(inSentence(plural))} follow it once it's published.`,
   /** The Design card's heading while the site's own page shows the entry. */
   servedBySiteHeading: "Design: your site's own page",
   servedBySite: (plural: string): string =>
     `${plural} are shown on the site by its own page, not by a template.`,
   servedAt: (singular: string): string => `This ${inSentence(singular)} is at`,
-  createTemplate: (plural: string): string =>
-    `Create a collection template for ${inSentence(plural)}`,
-  creatingTemplate: "Creating the template…",
+  /**
+   * The offer of a collection's first template, on the Design card and in
+   * the Pages panel: what it is for, said as the thing an author wants.
+   */
+  designEach: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
   removeTitle: (singular: string): string =>
     `Remove this ${inSentence(singular)}'s own design?`,
   removeSays: (

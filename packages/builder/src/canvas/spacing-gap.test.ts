@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+
+/**
+ * Which container's gap a block's top space is, for blocks inside an
+ * Accordion question: they sit in the question's body, which draws no box of
+ * its own until the question is arranged, so the gap is still the
+ * question's, the first block's included (it follows the title).
+ *
+ * @module spacing-gap.test
+ */
+import {
+  CHILD_GAP_CLASS,
+  type AnyBlockDefinition,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
+import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { gapOwnerOf } from "./spacing-gap";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+const DOCUMENT = {
+  formatVersion: 1,
+  kind: "page",
+  nodes: [
+    {
+      id: "q",
+      type: "core/accordion-item",
+      version: 1,
+      props: { title: "Q" },
+      slots: {
+        children: [
+          { id: "a", type: "core/text", version: 1, props: {} },
+          { id: "b", type: "core/text", version: 1, props: {} },
+        ],
+      },
+    },
+  ],
+} as unknown as BlockDocument;
+
+const lookup = (type: string) =>
+  (type === "core/accordion-item"
+    ? { name: type, editor: { label: "Question" } }
+    : undefined) as AnyBlockDefinition | undefined;
+
+/**
+ * A question drawn as the canvas draws it, its body's display as given; the
+ * blocks' top margin is the gap while the question wears the gap marker.
+ */
+function drawn(bodyDisplay: string) {
+  document.body.innerHTML = `
+    <details ${NODE_ID_ATTRIBUTE}="q" class="${CHILD_GAP_CLASS}" open>
+      <summary>Q</summary>
+      <div class="body"><p ${NODE_ID_ATTRIBUTE}="a">A</p><p ${NODE_ID_ATTRIBUTE}="b">B</p></div>
+    </details>`;
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(((
+    element: Element
+  ) => {
+    const style = real(element);
+    if (element.classList.contains("body")) {
+      return { ...style, display: bodyDisplay } as CSSStyleDeclaration;
+    }
+    if (element.tagName === "P") {
+      const spaced =
+        bodyDisplay === "contents" &&
+        element.closest("details")?.classList.contains(CHILD_GAP_CLASS);
+      return {
+        ...style,
+        display: "block",
+        writingMode: "horizontal-tb",
+        marginTop: spaced ? "16px" : "0px",
+      } as CSSStyleDeclaration;
+    }
+    return style;
+  }) as typeof window.getComputedStyle);
+  const block = (id: string) =>
+    document.querySelector(`[${NODE_ID_ATTRIBUTE}="${id}"]`) as Element;
+  return { first: block("a"), second: block("b") };
+}
+
+describe("the gap of an Accordion question", () => {
+  it("is the question's for each block in its body, the first one too", () => {
+    const { first, second } = drawn("contents");
+    expect(gapOwnerOf(first, DOCUMENT, lookup)).toBe("Question");
+    expect(gapOwnerOf(second, DOCUMENT, lookup)).toBe("Question");
+  });
+
+  it("is no one's once the body is arranged, which spaces them with its gap", () => {
+    const { first, second } = drawn("flex");
+    expect(gapOwnerOf(first, DOCUMENT, lookup)).toBeUndefined();
+    expect(gapOwnerOf(second, DOCUMENT, lookup)).toBeUndefined();
+  });
+});

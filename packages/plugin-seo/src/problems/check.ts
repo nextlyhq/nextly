@@ -11,6 +11,7 @@
  * @module problems/check
  */
 import {
+  addressOfRequest,
   publicAddressOf,
   typesWithoutAddress,
   type PageMetadataInput,
@@ -26,7 +27,7 @@ import {
   type KnownHolders,
 } from "../address-record/participant";
 import { productionAddressesOf } from "../canonical";
-import type { CodeRoute } from "../code-pages/routes";
+import type { ReadCodeRoutes } from "../code-pages/routes";
 import { readConnections } from "../connections/store";
 import { refreshContentDates } from "../content-dates/record";
 import { pruneContentDates } from "../content-dates/store";
@@ -40,6 +41,17 @@ import {
 } from "../languages/versions";
 import { originOf } from "../origin";
 import {
+  copyFailures,
+  forgetCopyFailures,
+  type CopyFailure,
+} from "../outputs/copy-failures";
+import {
+  forgetFullFileCuts,
+  fullFileCuts,
+  type FullFileCut,
+} from "../outputs/full-file-cut";
+import {
+  listedPageAt,
   listPages,
   type ListedPage,
   type ListingProblem,
@@ -55,6 +67,7 @@ import { designLevelOf } from "../resolver/design-level";
 import { addressOf } from "../resolver/page-levels";
 import { resolveSeo, type ReadRules } from "../resolver/provider";
 import { readRouteValues, routeValuesKey } from "../route-values/store";
+import { servesFolderFiles } from "../settings/ai-files";
 import {
   crawledPathOf,
   robotsBlockOf,
@@ -85,6 +98,8 @@ import { canonicalIsOwn, pageProblems } from "./page-checks";
 import { pageTypeOf, singleKey } from "./page-types";
 import {
   connectionProblems,
+  llmsFullCutProblems,
+  plainCopyProblems,
   listingProblems,
   noAddressProblems,
   productionAddressProblems,
@@ -139,7 +154,7 @@ export interface ProblemChecks {
    * The pages the site's routes render from their own code, which the
    * sitemap lists beside the entries, where the site has any.
    */
-  codeRoutes?: () => readonly CodeRoute[];
+  codeRoutes?: ReadCodeRoutes;
   /**
    * What the sitemap lists, where the site serves one: its collections
    * where it names only some.
@@ -1180,22 +1195,126 @@ async function siteProblems(
     ...productionAddressProblems(addresses, standing),
     ...noAddressProblems(types),
     // Redirects are site-wide SEO's: their count is told no one else.
-    ...(reader.seesRedirects ? await unservedRedirects(ctx) : []),
+    ...(reader.seesRedirects ? await unservedRedirects(ctx, checks) : []),
     ...connectionProblems(await connectionsReport(ctx, checks)),
+    // Pages whose copy failed are public pages the sitemap lists, by address.
+    ...plainCopyProblems(await servedCopyFailures(ctx, checks)),
+    ...llmsFullCutProblems(await servedFullFileCuts(ctx, checks)),
   ];
 }
 
 /**
- * The site's saved redirects going unserved for want of a running Proxy. A
- * status that cannot be read is reported as nothing, never as a failed list.
+ * The llms-full.txt files noted as stopping short that are still served:
+ * while llms.txt and llms-full.txt are on, the site's own, and a folder's
+ * while the settings give it files of its own. The rest are forgotten. A
+ * site with none pays one read.
  */
-async function unservedRedirects(ctx: PluginContext): Promise<Problem[]> {
+async function servedFullFileCuts(
+  ctx: PluginContext,
+  checks: ProblemChecks
+): Promise<FullFileCut[]> {
+  const cuts = await fullFileCuts(ctx);
+  if (cuts.length === 0) return [];
+  const rules = await checks.readers.readRules(ctx, undefined);
+  const on = rules.llmsTxt === true && rules.llmsFullTxt === true;
+  // Where the site names its production addresses, a file at any other
+  // origin is no longer one it serves.
+  const production = productionAddressesOf(rules.productionAddresses);
+  const kept: FullFileCut[] = [];
+  const gone: string[] = [];
+  for (const cut of cuts) {
+    const path = new URL(cut.file).pathname;
+    const folder = /^\/([^/]+)\/llms-full\.txt$/.exec(path)?.[1];
+    const served =
+      on &&
+      (production.length === 0 ||
+        production.includes(new URL(cut.file).origin)) &&
+      (path === "/llms-full.txt" ||
+        (folder !== undefined && servesFolderFiles(rules, folder)));
+    if (served) kept.push(cut);
+    else gone.push(cut.file);
+  }
+  if (gone.length > 0) await forgetFullFileCuts(ctx, gone);
+  return kept;
+}
+
+/**
+ * The pages whose copy failed that still have one to make: while copies or
+ * llms-full.txt are on, and the page is still listed, as the outputs list
+ * it. The rest, whose copy will never be asked for again to settle them (a
+ * page deleted, unpublished or left out, or the outputs switched off), are
+ * forgotten. Nothing is read beyond the failures' own notes where there are
+ * none, so a site with none pays one read.
+ */
+async function servedCopyFailures(
+  ctx: PluginContext,
+  checks: ProblemChecks
+): Promise<CopyFailure[]> {
+  const failures = await copyFailures(ctx);
+  if (failures.length === 0) return [];
+  const rules = await checks.readers.readRules(ctx, undefined);
+  const served =
+    rules.plainTextCopies === true ||
+    (rules.llmsTxt === true && rules.llmsFullTxt === true);
+  const kept: CopyFailure[] = [];
+  const gone: string[] = [];
+  for (const failure of failures) {
+    if (served && (await stillListed(ctx, checks, failure.url))) {
+      kept.push(failure);
+    } else {
+      gone.push(failure.url);
+    }
+  }
+  await forgetCopyFailures(ctx, gone);
+  return kept;
+}
+
+/** Whether the page at `url` is still one the outputs list. */
+async function stillListed(
+  ctx: PluginContext,
+  checks: ProblemChecks,
+  url: string
+): Promise<boolean> {
+  const page = new URL(url);
+  const address = await addressOfRequest(page);
+  if (address === undefined) return false;
+  const { path, locale } = address;
+  // Kept without its trailing slash, as the record keys it.
+  const kept = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  const listed = await listedPageAt(
+    ctx,
+    { path: kept, language: locale, served: page.pathname },
+    {
+      origin: page.origin,
+      readRules: checks.readers.readRules,
+      ...(checks.codeRoutes === undefined
+        ? {}
+        : { codeRoutes: checks.codeRoutes }),
+      ...(checks.sitemap?.collections === undefined
+        ? {}
+        : { collections: checks.sitemap.collections }),
+    }
+  );
+  return listed !== null;
+}
+
+/**
+ * The site's saved redirects, and its plain-text copies where they are
+ * switched on, going unserved for want of a running Proxy. A status that
+ * cannot be read is reported as nothing, never as a failed list.
+ */
+async function unservedRedirects(
+  ctx: PluginContext,
+  checks: ProblemChecks
+): Promise<Problem[]> {
   try {
     const status = await readProxyStatus(ctx);
     if (status.state === "running") return [];
+    const rules = await checks.readers.readRules(ctx, undefined);
     return proxyProblems(
       status,
-      await ctx.services.ownCollections.count(redirectsSlug(ctx))
+      await ctx.services.ownCollections.count(redirectsSlug(ctx)),
+      rules.plainTextCopies === true
     );
   } catch (error) {
     ctx.logger.warn("Whether the Proxy runs could not be read", { error });

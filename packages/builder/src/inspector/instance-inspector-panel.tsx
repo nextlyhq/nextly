@@ -73,6 +73,7 @@ import type { UnbindPlanAnswer } from "../bindings/binding-services";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
 import type { EditorState } from "../editor-state";
+import { propertyCount } from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import { useStoredDraft } from "../stored-draft";
 
@@ -318,8 +319,9 @@ export function InstanceInspectorPanel({
           <NoFieldsNote verbs={verbs} />
         ) : (
           <section aria-labelledby={headingId}>
+            {/* "Feature card · 2 properties": what each page may change. */}
             <h3 id={headingId} className="nx-inspector__heading">
-              Fields
+              {propertyCount(inspection.label, inspection.rows.length)}
             </h3>
             <HeldByLock reasonId={locked ? lockedReasonId : undefined}>
               <div className="nx-inspector__fields">
@@ -1180,7 +1182,7 @@ function OrphanedOverrides({
  * component's own design next.
  */
 /**
- * What a component with no fields says. It points at Edit component only
+ * What a component with no properties says. It points at Edit component only
  * where that button is offered: an author who may not edit components is not
  * sent to an action they lack.
  */
@@ -1191,7 +1193,7 @@ function NoFieldsNote({
 }): React.JSX.Element {
   return (
     <p className="nx-inspector__note">
-      This component has no fields to change on this page.
+      This component has no properties to change on this page.
       {editComponentOffered(verbs)
         ? " Use Edit component to change its content."
         : null}
