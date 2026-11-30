@@ -43,6 +43,7 @@ describe("the command line's sign-in routes", () => {
     ["POST", ["cli-sign-in", "phone", "deny"], "denyPhoneSignIn", {}],
     ["POST", ["cli-sign-in", "phone", "token"], "pollPhoneSignIn", {}],
     ["POST", ["cli-sign-in", "sign-out"], "signOutCli", {}],
+    ["POST", ["cli-sign-in", "renew"], "renewCliSignIn", {}],
     ["GET", ["cli-sign-ins"], "listCliSignIns", {}],
     [
       "DELETE",

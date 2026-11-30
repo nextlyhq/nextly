@@ -199,6 +199,14 @@ export function buildServiceConfig(
       serviceConfig.security = nextlyConfig.security;
     }
 
+    // How the command line and agents may reach the site, carried so the
+    // command line's sign-in routes read the app's choice from the DI's
+    // "config" service; dropped here, `agents.phoneSignIn: false` would
+    // validate and turn nothing off.
+    if (!serviceConfig.agents && nextlyConfig?.agents) {
+      serviceConfig.agents = nextlyConfig.agents;
+    }
+
     // Admin config (branding, plugin overrides, devAutoLogin) - carry
     // through so DI consumers can read admin-level toggles.
     if (!serviceConfig.admin && nextlyConfig?.admin) {

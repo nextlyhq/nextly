@@ -366,6 +366,7 @@ import { replaceFieldFunctions } from "../shared/lib/field-level-registry";
 import type {
   AdminConfig,
   AuthConfig,
+  SanitizedAgentsConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
@@ -599,6 +600,14 @@ export interface NextlyServiceConfig {
 
   /** Security configuration (headers, CORS, uploads, sanitization). */
   security?: SecurityConfig;
+
+  /**
+   * How the command line and agents may reach this site, with defaults
+   * applied: read by the command line's sign-in routes.
+   *
+   * @experimental
+   */
+  agents?: SanitizedAgentsConfig;
 
   /**
    * Rate limiting, with defaults applied.

@@ -1,0 +1,399 @@
+/**
+ * `nextly login` and `nextly logout` against a site in this process: the
+ * site's real sign-in routes over memory stores, a person who approves in
+ * the page, and the real loopback listener the browser returns to.
+ *
+ * Checked: both ways of signing in, falling back to phone where no browser
+ * opens, the site's refusals said plainly, signing out on the site as well
+ * as here, renewing one at a time, and that nothing either command prints,
+ * at any level, holds a token, a code or a verifier.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Command } from "commander";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  createCliSignInHandlers,
+  dispatchCliSignIn,
+} from "../../../api/cli-sign-in";
+import { memoryCliCredentialStore } from "../../../auth/cli-credentials/__tests__/memory-store";
+import {
+  createCliCredentialService,
+  type CliCredentialService,
+} from "../../../auth/cli-credentials/service";
+import { memoryCliSignInRequestStore } from "../../../auth/cli-sign-in/__tests__/memory-request-store";
+import { createCliSignInService } from "../../../auth/cli-sign-in/service";
+import type { AuthContext } from "../../../auth/middleware";
+import { RateLimiter } from "../../../auth/middleware/rate-limiter";
+import { SlidingWindowMemoryStore } from "../../../auth/middleware/sliding-window-store";
+import { NextlyError } from "../../../errors/nextly-error";
+import { parseRestRoute } from "../../../route-handler/route-parser";
+import { openSignInStore, type SignInStore } from "../../keychain";
+import { runLogin, type LoginDeps } from "../login";
+import { registerLoginCommands } from "../login.command";
+import { listenForRedirect } from "../login-loopback";
+import type { SiteFetch } from "../login-site";
+import { runLogout } from "../logout";
+
+const site = "https://site.example";
+const person = "user-1";
+
+let folder: string;
+let project: string;
+let phoneOn: boolean;
+let siteUp: boolean;
+let credentials: CliCredentialService;
+let handlers: ReturnType<typeof createCliSignInHandlers>;
+let store: SignInStore;
+let printed: string[];
+/** Every secret the site handed out or the command line made, to look for in its output. */
+let secrets: Set<string>;
+/** The person's answer in the browser, and how a browser opening is answered. */
+let browserAnswer: "approve" | "deny" | "none";
+let pending: Promise<unknown>[];
+
+beforeEach(async () => {
+  folder = mkdtempSync(join(tmpdir(), "nextly-login-settings-"));
+  project = mkdtempSync(join(tmpdir(), "nextly-login-project-"));
+  phoneOn = true;
+  siteUp = true;
+  browserAnswer = "approve";
+  printed = [];
+  secrets = new Set();
+  pending = [];
+  credentials = createCliCredentialService({
+    store: memoryCliCredentialStore(),
+    secret: "fixture-".repeat(6),
+  });
+  const signIns = createCliSignInService({
+    store: memoryCliSignInRequestStore(),
+    credentials,
+    secret: "fixture-".repeat(6),
+    phoneSignInAllowed: () => phoneOn,
+  });
+  handlers = createCliSignInHandlers(async () => ({
+    signIns,
+    credentials,
+    auditLog: { write: async () => {} },
+    codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
+    proxyTrust: { trustProxy: false, trustedProxyIps: [] },
+    allowedOrigins: [],
+    authenticate: async (request: Request): Promise<AuthContext> => {
+      const who = request.headers.get("x-person");
+      if (!who) throw NextlyError.authRequired();
+      return {
+        userId: who,
+        permissions: [],
+        roles: [],
+        authMethod: "session",
+      } as AuthContext;
+    },
+  }));
+  ({ store } = await openSignInStore({
+    settingsFolder: folder,
+    projectFolder: project,
+    loadBinding: async () => {
+      throw new Error("no keychain in this test");
+    },
+  }));
+});
+
+afterEach(async () => {
+  await Promise.allSettled(pending);
+  rmSync(folder, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
+});
+
+/** The site, reached in this process; every answer's secrets are noted. */
+const siteFetch: SiteFetch = async (url, init) => {
+  if (!siteUp) throw new Error("connect ECONNREFUSED");
+  const { pathname } = new URL(url);
+  const parsed = parseRestRoute(
+    pathname.replace("/admin/api/", "").split("/"),
+    init.method
+  );
+  const body = init.body
+    ? (JSON.parse(init.body) as Record<string, unknown>)
+    : {};
+  for (const key of ["codeVerifier", "pollToken", "refreshToken", "code"]) {
+    if (typeof body[key] === "string") secrets.add(body[key] as string);
+  }
+  const response = await dispatchCliSignIn(
+    handlers,
+    new Request(url, init),
+    parsed.method ?? "",
+    parsed.routeParams ?? {}
+  );
+  const answer = (await response.json()) as Record<string, unknown>;
+  for (const key of ["accessToken", "refreshToken", "pollToken"]) {
+    if (typeof answer[key] === "string") secrets.add(answer[key] as string);
+  }
+  return { status: response.status, json: async () => answer };
+};
+
+/** A request from the person's signed-in admin page. */
+function asPerson(path: string, body: unknown = {}) {
+  const parsed = parseRestRoute(path.split("/"), "POST");
+  return dispatchCliSignIn(
+    handlers,
+    new Request(`${site}/admin/api/${path}`, {
+      method: "POST",
+      headers: {
+        "x-person": person,
+        origin: site,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    }),
+    parsed.method ?? "",
+    parsed.routeParams ?? {}
+  );
+}
+
+/** The person in the browser: approves or denies, then follows the redirect home. */
+function browser(page: URL): boolean {
+  if (browserAnswer === "none") return false;
+  const requestId = page.searchParams.get("request") ?? "";
+  pending.push(
+    (async () => {
+      const decided = await asPerson(
+        `cli-sign-in/browser/${requestId}/${browserAnswer}`
+      );
+      const { redirect } = (await decided.json()) as { redirect: string };
+      await fetch(redirect);
+    })()
+  );
+  return true;
+}
+
+/** The person on their phone: reads the link the terminal printed and approves. */
+async function approveFromThePrintedLink() {
+  const line =
+    printed.find(text => text.includes("/admin/cli-sign-in/code?code=")) ?? "";
+  const code = /code=([A-Z-]+)/.exec(line)?.[1] ?? "";
+  await asPerson("cli-sign-in/phone/approve", { code });
+}
+
+function deps(overrides: Partial<LoginDeps> = {}): LoginDeps {
+  const record = (text: string) => {
+    printed.push(text);
+  };
+  return {
+    fetch: siteFetch,
+    openStore: async () => ({
+      store,
+      warning: "No system keychain was found.",
+    }),
+    openBrowser: browser,
+    listen: listenForRedirect,
+    logger: {
+      info: record,
+      warn: record,
+      error: record,
+      success: record,
+      debug: record,
+    },
+    device: () => ({ machine: "test-machine", system: "TestOS 1" }),
+    // A poll's wait is the moment the person approves on their phone.
+    sleep: async () => {
+      await approveFromThePrintedLink();
+    },
+    now: Date.now,
+    ...overrides,
+  };
+}
+
+/** Whether any printed line holds any secret seen on the way. */
+function printedSecrets(): string[] {
+  return [...secrets].filter(secret =>
+    printed.some(line => line.includes(secret))
+  );
+}
+
+describe("nextly login", () => {
+  it("signs in through the browser and keeps the sign-in under the site's issuer", async () => {
+    expect(await runLogin(site, {}, deps())).toBe(0);
+    const kept = await store.read(site);
+    expect(kept?.issuer).toBe(site);
+    expect(
+      await credentials.verify(kept?.accessToken ?? "", "command")
+    ).toMatchObject({
+      ok: true,
+      credential: { userId: person, machine: "test-machine" },
+    });
+    expect(printed.at(-1)).toBe(`Signed in to ${site}.`);
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("says the person denied it in the browser, and keeps nothing", async () => {
+    browserAnswer = "deny";
+    expect(await runLogin(site, {}, deps())).toBe(1);
+    expect(printed).toContain("The sign-in was denied.");
+    expect(await store.read(site)).toBeNull();
+  });
+
+  it("offers phone sign-in where no browser can be opened", async () => {
+    browserAnswer = "none";
+    expect(await runLogin(site, {}, deps())).toBe(0);
+    expect(printed.join("\n")).toMatch(/sign in by phone/i);
+    expect(printed.join("\n")).toMatch(
+      /Check that it shows the code [A-Z]{4}-[A-Z]{4}/
+    );
+    expect(await store.read(site)).not.toBeNull();
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("signs in by phone with --device, opening no browser", async () => {
+    let opened = false;
+    const result = await runLogin(
+      site,
+      { device: true },
+      deps({
+        openBrowser: () => {
+          opened = true;
+          return true;
+        },
+      })
+    );
+    expect(result).toBe(0);
+    expect(opened).toBe(false);
+  });
+
+  it("says so when the site turns phone sign-in off", async () => {
+    phoneOn = false;
+    expect(await runLogin(site, { device: true }, deps())).toBe(1);
+    expect(printed.join("\n")).toMatch(
+      /phone sign-in is turned off on this site/i
+    );
+    expect(await store.read(site)).toBeNull();
+  });
+
+  it("still opens the browser, or prints the link, for an agent with no terminal", async () => {
+    const before = { agent: process.env.AI_AGENT, tty: process.stdin.isTTY };
+    process.env.AI_AGENT = "an-agent";
+    process.stdin.isTTY = false;
+    try {
+      let opened = false;
+      await runLogin(
+        site,
+        {},
+        deps({
+          openBrowser: page => {
+            opened = true;
+            return browser(page);
+          },
+        })
+      );
+      expect(opened).toBe(true);
+      browserAnswer = "none";
+      printed = [];
+      await runLogin(site, {}, deps());
+      expect(printed.join("\n")).toContain(
+        `${site}/admin/cli-sign-in/code?code=`
+      );
+    } finally {
+      if (before.agent === undefined) delete process.env.AI_AGENT;
+      else process.env.AI_AGENT = before.agent;
+      process.stdin.isTTY = before.tty;
+    }
+  });
+
+  it.each([
+    ["http, which it never sends a sign-in over", "http://site.example"],
+    ["no address at all", "site.example"],
+  ])("refuses %s", async (_case, given) => {
+    expect(await runLogin(given, {}, deps())).toBe(1);
+    expect(printed.join("\n")).toMatch(/https address/);
+  });
+
+  it("refuses a sign-in page on another origin, opening nothing", async () => {
+    let opened = false;
+    const tampered: SiteFetch = async (url, init) => {
+      const answer = await siteFetch(url, init);
+      const body = (await answer.json()) as Record<string, unknown>;
+      if (typeof body.page === "string")
+        body.page = "https://evil.example/admin/cli-sign-in";
+      return { status: answer.status, json: async () => body };
+    };
+    expect(
+      await runLogin(
+        site,
+        {},
+        deps({
+          fetch: tampered,
+          openBrowser: () => {
+            opened = true;
+            return true;
+          },
+        })
+      )
+    ).toBe(1);
+    expect(opened).toBe(false);
+  });
+
+  it("has no option that takes a password or a token", () => {
+    const program = new Command();
+    registerLoginCommands(program);
+    for (const command of program.commands) {
+      for (const option of command.options) {
+        expect(option.long ?? "").not.toMatch(
+          /pass|token|secret|key|credential/i
+        );
+      }
+      expect(
+        command.registeredArguments.map(argument => argument.name())
+      ).toEqual(["site"]);
+    }
+  });
+});
+
+describe("nextly logout", () => {
+  const logoutDeps = () => ({
+    fetch: siteFetch,
+    openStore: async () => ({ store, warning: null }),
+    settingsFolder: folder,
+    logger: deps().logger,
+    now: Date.now,
+  });
+
+  it("revokes the sign-in on the site, so its token is refused, and forgets it here", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    expect(await runLogout(site, logoutDeps())).toBe(0);
+    expect(
+      await credentials.verify(kept?.accessToken ?? "", "command")
+    ).toMatchObject({ ok: false });
+    expect(await store.read(site)).toBeNull();
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("renews an access token past its end before revoking with it", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    if (!kept) throw new Error("not signed in");
+    await store.write({
+      ...kept,
+      accessTokenExpiresAt: new Date(0).toISOString(),
+    });
+    expect(await runLogout(site, logoutDeps())).toBe(0);
+    expect(await credentials.verify(kept.accessToken, "command")).toMatchObject(
+      { ok: false }
+    );
+  });
+
+  it("forgets the sign-in here when the site cannot be reached, and says it stays live there", async () => {
+    await runLogin(site, {}, deps());
+    siteUp = false;
+    expect(await runLogout(site, logoutDeps())).toBe(1);
+    expect(await store.read(site)).toBeNull();
+    expect(printed.join("\n")).toMatch(/stays live on the site/);
+  });
+
+  it("says so when this command line is not signed in", async () => {
+    expect(await runLogout(site, logoutDeps())).toBe(0);
+    expect(printed.join("\n")).toMatch(/not signed in/);
+  });
+});

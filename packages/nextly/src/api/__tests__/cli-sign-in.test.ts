@@ -1,0 +1,493 @@
+/**
+ * The command line's sign-in routes, through their handlers: who may call
+ * each step, what the command line and the pages are answered, what the
+ * sign-in audit trail records, and that a revoked sign-in is refused at its
+ * next call. The services underneath are the real ones over memory stores.
+ */
+import { createHash, randomBytes } from "node:crypto";
+
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { memoryCliCredentialStore } from "../../auth/cli-credentials/__tests__/memory-store";
+import {
+  createCliCredentialService,
+  type CliCredentialService,
+} from "../../auth/cli-credentials/service";
+import { memoryCliSignInRequestStore } from "../../auth/cli-sign-in/__tests__/memory-request-store";
+import { createCliSignInService } from "../../auth/cli-sign-in/service";
+import type { AuthContext } from "../../auth/middleware";
+import { RateLimiter } from "../../auth/middleware/rate-limiter";
+import { SlidingWindowMemoryStore } from "../../auth/middleware/sliding-window-store";
+import type { AuditEvent } from "../../domains/audit/audit-log-writer";
+import { CLI_SIGN_IN_CODE_ENTRY_LIMIT } from "../../domains/limits/cli-sign-in-code-entry";
+import { NextlyError } from "../../errors/nextly-error";
+import {
+  createCliSignInHandlers,
+  dispatchCliSignIn,
+  type CliSignInHandlers,
+} from "../cli-sign-in";
+
+const site = "https://site.example";
+const secret = "fixture-".repeat(6);
+const verifier = randomBytes(32).toString("base64url");
+const challenge = createHash("sha256").update(verifier).digest("base64url");
+const redirectUri = "http://127.0.0.1:49152/callback";
+const state = "state-of-the-command-line-0123";
+
+let audit: AuditEvent[];
+let phoneOn: boolean;
+let credentials: CliCredentialService;
+let handlers: CliSignInHandlers;
+
+beforeEach(() => {
+  audit = [];
+  phoneOn = true;
+  credentials = createCliCredentialService({
+    store: memoryCliCredentialStore(),
+    secret,
+  });
+  const signIns = createCliSignInService({
+    store: memoryCliSignInRequestStore(),
+    credentials,
+    secret,
+    phoneSignInAllowed: () => phoneOn,
+  });
+  const deps = {
+    signIns,
+    credentials,
+    auditLog: {
+      write: async (event: AuditEvent) => {
+        audit.push(event);
+      },
+    },
+    codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
+    proxyTrust: { trustProxy: false, trustedProxyIps: [] },
+    allowedOrigins: [],
+    // A session for `x-person`, an API key for `x-key`, else no one.
+    authenticate: async (request: Request): Promise<AuthContext> => {
+      const person = request.headers.get("x-person");
+      const key = request.headers.get("x-key");
+      if (person) {
+        return {
+          userId: person,
+          permissions: [],
+          roles: [],
+          authMethod: "session",
+        } as AuthContext;
+      }
+      if (key) {
+        return {
+          userId: key,
+          permissions: [],
+          roles: [],
+          authMethod: "api-key",
+        } as AuthContext;
+      }
+      throw NextlyError.authRequired();
+    },
+  };
+  handlers = createCliSignInHandlers(async () => deps);
+});
+
+/** A request to a route, from the command line or from a page. */
+function call(
+  method: string,
+  routeParams: Record<string, string>,
+  init: {
+    verb?: string;
+    body?: unknown;
+    person?: string;
+    key?: string;
+    origin?: string;
+    bearer?: string;
+  } = {}
+) {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (init.person) headers["x-person"] = init.person;
+  if (init.key) headers["x-key"] = init.key;
+  if (init.origin) headers.origin = init.origin;
+  if (init.bearer) headers.authorization = `Bearer ${init.bearer}`;
+  const request = new Request(`${site}/admin/api/cli-sign-in`, {
+    method: init.verb ?? "POST",
+    headers,
+    body: init.verb === "GET" ? undefined : JSON.stringify(init.body ?? {}),
+  });
+  return dispatchCliSignIn(handlers, request, method, routeParams);
+}
+
+/** The page's own request: the signed-in person, from the site. */
+const page = (person = "user-1") => ({ person, origin: site });
+
+async function json(response: Response) {
+  return (await response.json()) as Record<string, unknown> & {
+    error?: { code: string; message: string; data?: Record<string, unknown> };
+  };
+}
+
+async function startBrowser() {
+  const response = await call(
+    "startBrowserSignIn",
+    {},
+    {
+      body: {
+        codeChallenge: challenge,
+        redirectUri,
+        state,
+        machine: "laptop",
+        system: "macOS",
+      },
+    }
+  );
+  expect(response.status).toBe(201);
+  return (await json(response)) as { requestId: string; page: string };
+}
+
+async function signedInThroughTheBrowser(person = "user-1") {
+  const { requestId } = await startBrowser();
+  const approved = await json(
+    await call("approveBrowserSignIn", { requestId }, page(person))
+  );
+  const code =
+    new URL(String(approved.redirect)).searchParams.get("code") ?? "";
+  const finished = await json(
+    await call(
+      "exchangeBrowserSignIn",
+      { requestId },
+      { body: { code, codeVerifier: verifier } }
+    )
+  );
+  return finished as {
+    status: string;
+    accessToken: string;
+    refreshToken: string;
+    credentialId: string;
+  };
+}
+
+describe("a browser sign-in through the routes", () => {
+  it("starts from the command line, is approved on the page, and finishes with tokens recorded as cli-browser", async () => {
+    const { requestId, page: pagePath } = await startBrowser();
+    expect(pagePath).toBe(`/admin/cli-sign-in?request=${requestId}`);
+
+    const shown = await json(
+      await call(
+        "describeBrowserSignIn",
+        { requestId },
+        { ...page(), verb: "GET" }
+      )
+    );
+    expect(shown).toMatchObject({
+      flow: "browser",
+      machine: "laptop",
+      system: "macOS",
+      place: null,
+    });
+
+    const finished = await signedInThroughTheBrowserFrom(requestId);
+    expect(finished.status).toBe("signed-in");
+    expect(
+      await credentials.verify(finished.accessToken, "command")
+    ).toMatchObject({
+      ok: true,
+      credential: { userId: "user-1" },
+    });
+    expect(audit).toEqual([
+      expect.objectContaining({
+        kind: "login-succeeded",
+        actorUserId: "user-1",
+        metadata: { strategy: "cli-browser" },
+      }),
+    ]);
+    expect(JSON.stringify(audit)).not.toContain(finished.accessToken);
+    expect(JSON.stringify(audit)).not.toContain(finished.refreshToken);
+  });
+
+  it("records a failed finish naming no one", async () => {
+    const { requestId } = await startBrowser();
+    await call("approveBrowserSignIn", { requestId }, page());
+    const response = await call(
+      "exchangeBrowserSignIn",
+      { requestId },
+      {
+        body: { code: "x".repeat(43), codeVerifier: verifier },
+      }
+    );
+    expect(response.status).toBe(403);
+    expect(audit).toEqual([
+      expect.objectContaining({
+        kind: "login-failed",
+        metadata: { strategy: "cli-browser", reason: "strategy-fail" },
+      }),
+    ]);
+    expect(audit[0]?.actorUserId).toBeUndefined();
+  });
+
+  it("cannot be approved with an API key", async () => {
+    const { requestId } = await startBrowser();
+    const response = await call(
+      "approveBrowserSignIn",
+      { requestId },
+      { key: "key-1", origin: site }
+    );
+    expect(response.status).toBe(403);
+    expect((await json(response)).error?.message).toMatch(
+      /only a signed-in person/i
+    );
+  });
+
+  it("cannot be approved from another site's page with the person's cookie", async () => {
+    const { requestId } = await startBrowser();
+    const response = await call(
+      "approveBrowserSignIn",
+      { requestId },
+      {
+        person: "user-1",
+        origin: "https://evil.example",
+      }
+    );
+    expect(response.status).toBe(403);
+    expect((await json(response)).error?.code).toBe("CSRF_FAILED");
+  });
+
+  it("cannot be shown or approved by no one", async () => {
+    const { requestId } = await startBrowser();
+    expect(
+      (await call("approveBrowserSignIn", { requestId }, { origin: site }))
+        .status
+    ).toBe(401);
+  });
+
+  it("refuses a start whose redirect leaves this machine", async () => {
+    const response = await call(
+      "startBrowserSignIn",
+      {},
+      {
+        body: {
+          codeChallenge: challenge,
+          redirectUri: "http://evil.example:49152/cb",
+          state,
+        },
+      }
+    );
+    expect(response.status).toBe(400);
+  });
+});
+
+/** Approve and exchange a browser sign-in already started. */
+async function signedInThroughTheBrowserFrom(requestId: string) {
+  const approved = await json(
+    await call("approveBrowserSignIn", { requestId }, page())
+  );
+  const code =
+    new URL(String(approved.redirect)).searchParams.get("code") ?? "";
+  return (await json(
+    await call(
+      "exchangeBrowserSignIn",
+      { requestId },
+      { body: { code, codeVerifier: verifier } }
+    )
+  )) as { status: string; accessToken: string; refreshToken: string };
+}
+
+describe("a phone sign-in through the routes", () => {
+  async function startPhone() {
+    const response = await call(
+      "startPhoneSignIn",
+      {},
+      { body: { machine: "server", system: "Linux" } }
+    );
+    return { status: response.status, body: await json(response) };
+  }
+
+  it("shows the code to compare, is approved, and finishes with tokens recorded as cli-phone", async () => {
+    const started = await startPhone();
+    expect(started.status).toBe(201);
+    const userCode = String(started.body.userCode);
+    expect(started.body.page).toBe("/admin/cli-sign-in/code");
+    expect(started.body.pageWithCode).toBe(
+      `/admin/cli-sign-in/code?code=${userCode}`
+    );
+
+    const pending = await json(
+      await call(
+        "pollPhoneSignIn",
+        {},
+        { body: { pollToken: started.body.pollToken } }
+      )
+    );
+    expect(pending).toEqual({ status: "pending" });
+    expect(audit).toEqual([]);
+
+    const found = await json(
+      await call(
+        "findPhoneSignIn",
+        {},
+        { ...page(), body: { code: userCode.toLowerCase() } }
+      )
+    );
+    expect(found).toMatchObject({
+      flow: "phone",
+      userCode,
+      machine: "server",
+      system: "Linux",
+    });
+
+    expect(
+      (
+        await call(
+          "approvePhoneSignIn",
+          {},
+          { ...page(), body: { code: userCode } }
+        )
+      ).status
+    ).toBe(200);
+    const finished = await json(
+      await call(
+        "pollPhoneSignIn",
+        {},
+        { body: { pollToken: started.body.pollToken } }
+      )
+    );
+    expect(finished.status).toBe("signed-in");
+    expect(audit).toEqual([
+      expect.objectContaining({
+        kind: "login-succeeded",
+        metadata: { strategy: "cli-phone" },
+      }),
+    ]);
+  });
+
+  it("refuses a person past the limit on entering codes, saying when to try again", async () => {
+    await startPhone();
+    for (let i = 0; i < CLI_SIGN_IN_CODE_ENTRY_LIMIT.perPerson; i++) {
+      const wrong = await call(
+        "findPhoneSignIn",
+        {},
+        { ...page(), body: { code: "BCDF-GHJK" } }
+      );
+      expect(wrong.status).toBe(404);
+    }
+    const refused = await call(
+      "findPhoneSignIn",
+      {},
+      { ...page(), body: { code: "BCDF-GHJK" } }
+    );
+    expect(refused.status).toBe(429);
+    expect((await json(refused)).error?.data).toMatchObject({
+      retryAfterSeconds: expect.any(Number),
+    });
+  });
+
+  it("is refused, and says so, when the configuration turns it off", async () => {
+    phoneOn = false;
+    const started = await startPhone();
+    expect(started.status).toBe(409);
+    expect(started.body.error?.message).toMatch(/phone sign-in is turned off/i);
+  });
+
+  it("tells the command line a sign-in turned off while it waited", async () => {
+    const started = await startPhone();
+    phoneOn = false;
+    expect(
+      await json(
+        await call(
+          "pollPhoneSignIn",
+          {},
+          { body: { pollToken: started.body.pollToken } }
+        )
+      )
+    ).toEqual({ status: "phone-sign-in-off" });
+  });
+});
+
+describe("signing out and the person's list", () => {
+  it("signs the command line out on the site: its token is refused afterwards", async () => {
+    const signedIn = await signedInThroughTheBrowser();
+    const response = await call(
+      "signOutCli",
+      {},
+      { bearer: signedIn.accessToken }
+    );
+    expect(response.status).toBe(200);
+    expect(
+      await credentials.verify(signedIn.accessToken, "command")
+    ).toMatchObject({ ok: false });
+    expect(
+      (
+        await call(
+          "renewCliSignIn",
+          {},
+          { body: { refreshToken: signedIn.refreshToken } }
+        )
+      ).status
+    ).toBe(401);
+  });
+
+  it("refuses to sign out without the command line's own token", async () => {
+    expect((await call("signOutCli", {})).status).toBe(401);
+    expect(
+      (await call("signOutCli", {}, { bearer: "not-a-token" })).status
+    ).toBe(401);
+  });
+
+  it("renews a sign-in with its refresh token", async () => {
+    const signedIn = await signedInThroughTheBrowser();
+    const renewed = await json(
+      await call(
+        "renewCliSignIn",
+        {},
+        { body: { refreshToken: signedIn.refreshToken } }
+      )
+    );
+    expect(renewed.status).toBe("signed-in");
+    expect(renewed.refreshToken).not.toBe(signedIn.refreshToken);
+  });
+
+  it("lists the person's sign-ins, and Revoke refuses the next call at once", async () => {
+    const signedIn = await signedInThroughTheBrowser();
+    const listed = await json(
+      await call("listCliSignIns", {}, { ...page(), verb: "GET" })
+    );
+    expect(listed.items).toEqual([
+      expect.objectContaining({
+        credentialId: signedIn.credentialId,
+        kind: "cli-sign-in",
+        machine: "laptop",
+      }),
+    ]);
+
+    const revoked = await call(
+      "revokeCliSignIn",
+      { credentialId: signedIn.credentialId },
+      { ...page(), verb: "DELETE" }
+    );
+    expect(revoked.status).toBe(200);
+    expect(
+      await credentials.verify(signedIn.accessToken, "command")
+    ).toMatchObject({
+      ok: false,
+      reason: "revoked",
+    });
+  });
+
+  it("answers another person's sign-in as missing, and leaves it standing", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const response = await call(
+      "revokeCliSignIn",
+      { credentialId: signedIn.credentialId },
+      { ...page("user-2"), verb: "DELETE" }
+    );
+    expect(response.status).toBe(404);
+    expect(
+      await credentials.verify(signedIn.accessToken, "command")
+    ).toMatchObject({ ok: true });
+  });
+
+  it("is a signed-in person's alone: an API key lists nothing", async () => {
+    expect(
+      (await call("listCliSignIns", {}, { key: "key-1", verb: "GET" })).status
+    ).toBe(403);
+  });
+});

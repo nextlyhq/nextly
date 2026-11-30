@@ -1,0 +1,581 @@
+/**
+ * The command line's sign-in to a site, and a person's list of their
+ * command line sign-ins and agent passes (@experimental).
+ *
+ * Three callers, kept apart:
+ *
+ * - **The command line**, holding no session: it starts a sign-in, exchanges
+ *   a browser sign-in's code with its PKCE verifier, polls a phone sign-in,
+ *   renews its sign-in, and signs out. What it proves is a secret only it
+ *   holds (the verifier, the poll token, the refresh token, the access
+ *   token), never a cookie.
+ * - **The sign-in pages**, which only a person signed in to the admin may
+ *   use, from the site's own origin: an API key cannot approve a command
+ *   line, and a page on another site cannot approve one with the person's
+ *   cookie. Entering a phone code is limited per person and per address.
+ * - **The person's list**, also a signed-in person only: their sign-ins and
+ *   agent passes, each revocable at once.
+ *
+ * A finished sign-in is recorded on the sign-in audit trail under its own
+ * strategy, `cli-browser` or `cli-phone`, naming the person on success and
+ * no one on failure, as every sign-in is. A poll still waiting records
+ * nothing. No token is ever logged or put in an error.
+ *
+ * @module api/cli-sign-in
+ */
+import { z } from "zod";
+
+import type {
+  CliCredentialService,
+  CliSignInTokens,
+  HeldCliCredential,
+} from "../auth/cli-credentials/service";
+import { approximatePlace } from "../auth/cli-sign-in/place";
+import {
+  CLI_SIGN_IN_STRATEGIES,
+  type CliSignInDetails,
+  type CliSignInRefusal,
+  type CliSignInService,
+} from "../auth/cli-sign-in/service";
+import { validateOrigin } from "../auth/csrf/validate";
+import type { AuthContext } from "../auth/middleware";
+import type { RateLimiter } from "../auth/middleware/rate-limiter";
+import type { AuditLogWriter } from "../domains/audit/audit-log-writer";
+import { auditReason } from "../domains/audit/audit-reasons";
+import { admitCliSignInCodeEntry } from "../domains/limits/cli-sign-in-code-entry";
+import { NextlyError } from "../errors/nextly-error";
+import { getTrustedClientIp } from "../utils/get-trusted-client-ip";
+import type { ProxyTrustSettings } from "../utils/proxy-trust";
+
+import { readJsonBody } from "./read-json-body";
+import {
+  privateToSession,
+  respondAction,
+  respondData,
+  respondDoc,
+  respondList,
+} from "./response-shapes";
+import { withErrorHandler } from "./with-error-handler";
+
+/** Where the admin's sign-in pages are, for the command line to open. */
+export const CLI_SIGN_IN_PAGES = {
+  browser: "/admin/cli-sign-in",
+  phone: "/admin/cli-sign-in/code",
+} as const;
+
+/** What the handlers are built from. */
+export interface CliSignInRouteDeps {
+  signIns: CliSignInService;
+  credentials: CliCredentialService;
+  auditLog: Pick<AuditLogWriter, "write">;
+  /** Counts phone code entries in the site's limit store. */
+  codeEntryLimiter: RateLimiter;
+  proxyTrust: ProxyTrustSettings;
+  allowedOrigins: string[];
+  /** The verified caller of a request: a session or an API key. */
+  authenticate: (request: Request) => Promise<AuthContext>;
+}
+
+/** The longest machine or system name read from the command line. */
+const DEVICE_TEXT = z.string().max(200).nullable().optional();
+
+const deviceSchema = z.object({ machine: DEVICE_TEXT, system: DEVICE_TEXT });
+
+const startBrowserSchema = deviceSchema.extend({
+  codeChallenge: z.string().max(200),
+  redirectUri: z.string().max(200),
+  state: z.string().max(200),
+});
+
+const exchangeSchema = z.object({
+  code: z.string().max(200),
+  codeVerifier: z.string().max(200),
+});
+
+const pollSchema = z.object({ pollToken: z.string().max(200) });
+const codeSchema = z.object({ code: z.string().max(40) });
+const renewSchema = z.object({ refreshToken: z.string().max(400) });
+
+/** A body read and parsed, or a validation error naming no value. */
+async function bodyOf<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  const parsed = schema.safeParse(await readJsonBody(request));
+  if (!parsed.success) {
+    throw NextlyError.validation({
+      errors: parsed.error.issues.map(issue => ({
+        path: issue.path.join("."),
+        code: "INVALID",
+        message: "Is not what this sign-in step takes.",
+      })),
+    });
+  }
+  return parsed.data;
+}
+
+/** What a page shows of a sign-in, as JSON. */
+function detailsBody(details: CliSignInDetails) {
+  return {
+    flow: details.flow,
+    machine: details.machine,
+    system: details.system,
+    place: details.place,
+    userCode: details.userCode,
+    startedAt: details.startedAt.toISOString(),
+    expiresAt: details.expiresAt.toISOString(),
+  };
+}
+
+/** The tokens handed to the command line, as JSON. */
+function tokensBody(tokens: CliSignInTokens) {
+  return {
+    credentialId: tokens.credentialId,
+    accessToken: tokens.accessToken,
+    accessTokenExpiresAt: tokens.accessTokenExpiresAt.toISOString(),
+    refreshToken: tokens.refreshToken,
+    signInEndsAt: tokens.signInEndsAt.toISOString(),
+  };
+}
+
+/** One of a person's credentials, as their list shows it. */
+function heldBody(held: HeldCliCredential) {
+  return {
+    credentialId: held.credentialId,
+    kind: held.purpose,
+    parentId: held.parentId,
+    agentName: held.agentName,
+    machine: held.machine,
+    createdAt: held.createdAt.toISOString(),
+    lastUsedAt: held.lastUsedAt?.toISOString() ?? null,
+    endsAt: held.endsAt.toISOString(),
+  };
+}
+
+/** The message a refused page step shows. */
+const PAGE_MESSAGES = {
+  ended:
+    "This sign-in has ended or does not exist. Start it again from your terminal.",
+  decided: "This sign-in was already approved or denied.",
+  noCode:
+    "No sign-in is waiting for that code. Check the code in your terminal; it lasts ten minutes.",
+  phoneOff:
+    "Phone sign-in is turned off on this site. Sign in through the browser instead.",
+} as const;
+
+/** A refused page step as the error the page shows. */
+function pageRefusal(
+  reason: CliSignInRefusal,
+  requestKind: string
+): NextlyError {
+  const logContext = { reason: `cli-sign-in-${reason}`, requestKind };
+  switch (reason) {
+    case "decided":
+      return NextlyError.conflict({
+        reason: "state",
+        message: PAGE_MESSAGES.decided,
+        logContext,
+      });
+    case "phone-sign-in-off":
+      return NextlyError.conflict({
+        reason: "state",
+        message: PAGE_MESSAGES.phoneOff,
+        logContext,
+      });
+    case "not-found":
+      return NextlyError.notFound({
+        message: PAGE_MESSAGES.noCode,
+        logContext,
+      });
+    default:
+      return NextlyError.notFound({ message: PAGE_MESSAGES.ended, logContext });
+  }
+}
+
+/**
+ * What the command line is told of a sign-in that did not finish. The
+ * states it can act on (still waiting, denied, ended, turned off, the
+ * account refused) are answers, not errors; a token that is not one, or a
+ * sign-in finished already, is refused without saying which.
+ */
+const CLI_STATUS: Partial<Record<CliSignInRefusal, string>> = {
+  denied: "denied",
+  expired: "expired",
+  "phone-sign-in-off": "phone-sign-in-off",
+  account: "account-refused",
+};
+
+export function createCliSignInHandlers(
+  load: () => Promise<CliSignInRouteDeps>
+) {
+  /** The client address, where the site trusts its proxy to name it. */
+  const clientIp = (deps: CliSignInRouteDeps, request: Request) =>
+    getTrustedClientIp(request, deps.proxyTrust);
+
+  /** The signed-in person behind a page step, from the site's own origin. */
+  async function signedInPerson(
+    deps: CliSignInRouteDeps,
+    request: Request
+  ): Promise<string> {
+    const caller = await deps.authenticate(request);
+    if (caller.authMethod !== "session") {
+      throw NextlyError.personOnly({
+        doing: "approve a command line's sign-in",
+        logContext: { authMethod: caller.authMethod },
+      });
+    }
+    if (
+      request.method !== "GET" &&
+      !validateOrigin(request, deps.allowedOrigins)
+    ) {
+      throw NextlyError.csrfFailed({
+        logContext: { reason: "cli-sign-in-cross-site" },
+      });
+    }
+    return caller.userId;
+  }
+
+  /** Count a phone code entry, refusing past the limit. */
+  async function admitCodeEntry(
+    deps: CliSignInRouteDeps,
+    request: Request,
+    userId: string
+  ): Promise<void> {
+    const admission = await admitCliSignInCodeEntry(deps.codeEntryLimiter, {
+      userId,
+      clientIp: clientIp(deps, request),
+    });
+    if (!admission.allowed) {
+      throw NextlyError.rateLimited({
+        retryAfterSeconds: admission.retryAfterSeconds,
+        logContext: { reason: "cli-sign-in-code-entry-limit" },
+      });
+    }
+  }
+
+  /** Record how a sign-in the command line tried to finish ended. */
+  async function recordFinish(
+    deps: CliSignInRouteDeps,
+    request: Request,
+    strategy: string,
+    outcome: { userId: string } | { reason: CliSignInRefusal }
+  ): Promise<void> {
+    const where = {
+      ipAddress: clientIp(deps, request),
+      userAgent: request.headers.get("user-agent"),
+    };
+    if ("userId" in outcome) {
+      await deps.auditLog.write({
+        kind: "login-succeeded",
+        actorUserId: outcome.userId,
+        ...where,
+        metadata: { strategy },
+      });
+      return;
+    }
+    await deps.auditLog.write({
+      kind: "login-failed",
+      ...where,
+      metadata: {
+        strategy,
+        reason: auditReason(
+          outcome.reason === "account" ? "inactive" : "strategy-fail"
+        ),
+      },
+    });
+  }
+
+  /** The command line's answer for a finish that did not sign in. */
+  function finishRefused(reason: CliSignInRefusal): Response {
+    const status = CLI_STATUS[reason];
+    if (status) return respondData({ status });
+    throw NextlyError.forbidden({
+      logContext: { reason: `cli-sign-in-${reason}` },
+    });
+  }
+
+  const startBrowserSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const body = await bodyOf(request, startBrowserSchema);
+    const started = await deps.signIns.startBrowser({
+      codeChallenge: body.codeChallenge,
+      redirectUri: body.redirectUri,
+      state: body.state,
+      machine: body.machine ?? null,
+      system: body.system ?? null,
+      place: approximatePlace(request, deps.proxyTrust),
+    });
+    if (!started.ok) {
+      throw NextlyError.validation({
+        errors: [
+          {
+            path: "",
+            code: "INVALID",
+            message:
+              "The sign-in's challenge, address or state is not one this site takes.",
+          },
+        ],
+      });
+    }
+    return respondData(
+      {
+        requestId: started.requestId,
+        page: `${CLI_SIGN_IN_PAGES.browser}?request=${started.requestId}`,
+        expiresAt: started.expiresAt.toISOString(),
+      },
+      { status: 201 }
+    );
+  });
+
+  const startPhoneSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const body = await bodyOf(request, deviceSchema);
+    const started = await deps.signIns.startPhone({
+      machine: body.machine ?? null,
+      system: body.system ?? null,
+      place: approximatePlace(request, deps.proxyTrust),
+    });
+    if (!started.ok) throw pageRefusal(started.reason, "start-phone");
+    return respondData(
+      {
+        userCode: started.userCode,
+        pollToken: started.pollToken,
+        page: CLI_SIGN_IN_PAGES.phone,
+        pageWithCode: `${CLI_SIGN_IN_PAGES.phone}?code=${started.userCode}`,
+        expiresAt: started.expiresAt.toISOString(),
+        intervalSeconds: started.intervalSeconds,
+      },
+      { status: 201 }
+    );
+  });
+
+  const exchangeBrowserSignIn = withErrorHandler(
+    async (request: Request, requestId: string) => {
+      const deps = await load();
+      const body = await bodyOf(request, exchangeSchema);
+      const result = await deps.signIns.exchange({ requestId, ...body });
+      const strategy = CLI_SIGN_IN_STRATEGIES.browser;
+      await recordFinish(deps, request, strategy, result);
+      if (!result.ok) return finishRefused(result.reason);
+      return respondData({ status: "signed-in", ...tokensBody(result.tokens) });
+    }
+  );
+
+  const pollPhoneSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const body = await bodyOf(request, pollSchema);
+    const result = await deps.signIns.poll(body.pollToken);
+    if (result.ok && result.status === "pending") {
+      return respondData({ status: "pending" });
+    }
+    const strategy = CLI_SIGN_IN_STRATEGIES.phone;
+    await recordFinish(deps, request, strategy, result);
+    if (!result.ok) return finishRefused(result.reason);
+    return respondData({ status: "signed-in", ...tokensBody(result.tokens) });
+  });
+
+  const describeBrowserSignIn = privateToSession(
+    withErrorHandler(async (request: Request, requestId: string) => {
+      const deps = await load();
+      await signedInPerson(deps, request);
+      const shown = await deps.signIns.describeBrowser(requestId);
+      if (!shown.ok) throw pageRefusal(shown.reason, "describe-browser");
+      return respondDoc(detailsBody(shown.details));
+    })
+  );
+
+  const approveBrowserSignIn = withErrorHandler(
+    async (request: Request, requestId: string) => {
+      const deps = await load();
+      const userId = await signedInPerson(deps, request);
+      const approved = await deps.signIns.approveBrowser({ requestId, userId });
+      if (!approved.ok) throw pageRefusal(approved.reason, "approve-browser");
+      return respondAction(
+        "Approved. Your terminal is finishing the sign-in.",
+        {
+          redirect: approved.redirect,
+        }
+      );
+    }
+  );
+
+  const denyBrowserSignIn = withErrorHandler(
+    async (request: Request, requestId: string) => {
+      const deps = await load();
+      await signedInPerson(deps, request);
+      const denied = await deps.signIns.denyBrowser(requestId);
+      if (!denied.ok) throw pageRefusal(denied.reason, "deny-browser");
+      return respondAction("Denied. The command line was not signed in.", {
+        redirect: denied.redirect,
+      });
+    }
+  );
+
+  const findPhoneSignIn = privateToSession(
+    withErrorHandler(async (request: Request) => {
+      const deps = await load();
+      const userId = await signedInPerson(deps, request);
+      const { code } = await bodyOf(request, codeSchema);
+      await admitCodeEntry(deps, request, userId);
+      const found = await deps.signIns.findPhone(code);
+      if (!found.ok) throw pageRefusal(found.reason, "find-phone");
+      return respondDoc(detailsBody(found.details));
+    })
+  );
+
+  const approvePhoneSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const userId = await signedInPerson(deps, request);
+    const { code } = await bodyOf(request, codeSchema);
+    await admitCodeEntry(deps, request, userId);
+    const approved = await deps.signIns.approvePhone({
+      userCode: code,
+      userId,
+    });
+    if (!approved.ok) throw pageRefusal(approved.reason, "approve-phone");
+    return respondAction("Approved. Your terminal is finishing the sign-in.");
+  });
+
+  const denyPhoneSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const userId = await signedInPerson(deps, request);
+    const { code } = await bodyOf(request, codeSchema);
+    await admitCodeEntry(deps, request, userId);
+    const denied = await deps.signIns.denyPhone(code);
+    if (!denied.ok) throw pageRefusal(denied.reason, "deny-phone");
+    return respondAction("Denied. The command line was not signed in.");
+  });
+
+  /** The command line's own sign-in, from its bearer access token. */
+  async function commandLineCredential(
+    deps: CliSignInRouteDeps,
+    request: Request
+  ) {
+    const header = request.headers.get("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    const verified = token
+      ? await deps.credentials.verify(token, "command")
+      : null;
+    if (!verified?.ok) {
+      throw NextlyError.authRequired({
+        logContext: { reason: `cli-sign-in-${verified?.reason ?? "no-token"}` },
+      });
+    }
+    return verified.credential;
+  }
+
+  const signOutCli = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const credential = await commandLineCredential(deps, request);
+    // The sign-in itself, and with it every pass made from it, whichever
+    // of them the command line signed out with.
+    await deps.credentials.revoke(
+      { credentialId: credential.familyId, userId: credential.userId },
+      "revoked"
+    );
+    return respondAction("Signed out. This command line's sign-in is revoked.");
+  });
+
+  const renewCliSignIn = withErrorHandler(async (request: Request) => {
+    const deps = await load();
+    const { refreshToken } = await bodyOf(request, renewSchema);
+    const renewed = await deps.credentials.renew(refreshToken);
+    if (!renewed.ok) {
+      throw NextlyError.authRequired({
+        logContext: { reason: `cli-sign-in-renew-${renewed.reason}` },
+      });
+    }
+    const { ok: _ok, ...tokens } = renewed;
+    return respondData({ status: "signed-in", ...tokensBody(tokens) });
+  });
+
+  const listCliSignIns = privateToSession(
+    withErrorHandler(async (request: Request) => {
+      const deps = await load();
+      const userId = await signedInPerson(deps, request);
+      const held = (await deps.credentials.listFor(userId)).map(heldBody);
+      return respondList(held, {
+        total: held.length,
+        page: 1,
+        limit: Math.max(held.length, 1),
+        totalPages: 1,
+        hasNext: false,
+        hasPrev: false,
+      });
+    })
+  );
+
+  const revokeCliSignIn = withErrorHandler(
+    async (request: Request, credentialId: string) => {
+      const deps = await load();
+      const userId = await signedInPerson(deps, request);
+      const revoked = await deps.credentials.revoke(
+        { credentialId, userId },
+        "revoked"
+      );
+      // Another person's credential answers as a missing one: a known id is
+      // not enough to learn whether it exists.
+      if (!revoked) {
+        throw NextlyError.notFound({
+          logContext: { reason: "cli-credential-not-held" },
+        });
+      }
+      return respondAction("Revoked. It is refused from its next call.", {
+        credentialId,
+      });
+    }
+  );
+
+  return {
+    startBrowserSignIn,
+    describeBrowserSignIn,
+    approveBrowserSignIn,
+    denyBrowserSignIn,
+    exchangeBrowserSignIn,
+    startPhoneSignIn,
+    findPhoneSignIn,
+    approvePhoneSignIn,
+    denyPhoneSignIn,
+    pollPhoneSignIn,
+    signOutCli,
+    renewCliSignIn,
+    listCliSignIns,
+    revokeCliSignIn,
+  };
+}
+
+/** The handlers, by the method name the route table gives them. */
+export type CliSignInHandlers = ReturnType<typeof createCliSignInHandlers>;
+
+/**
+ * Send a parsed route to its handler: the path's request or credential id,
+ * where it has one, goes with it.
+ */
+export function dispatchCliSignIn(
+  handlers: CliSignInHandlers,
+  request: Request,
+  method: string,
+  routeParams: Record<string, string>
+): Promise<Response> {
+  const requestId = routeParams.requestId ?? "";
+  switch (method) {
+    case "describeBrowserSignIn":
+    case "approveBrowserSignIn":
+    case "denyBrowserSignIn":
+    case "exchangeBrowserSignIn":
+      return handlers[method](request, requestId);
+    case "revokeCliSignIn":
+      return handlers.revokeCliSignIn(request, routeParams.credentialId ?? "");
+    case "startBrowserSignIn":
+    case "startPhoneSignIn":
+    case "findPhoneSignIn":
+    case "approvePhoneSignIn":
+    case "denyPhoneSignIn":
+    case "pollPhoneSignIn":
+    case "signOutCli":
+    case "renewCliSignIn":
+    case "listCliSignIns":
+      return handlers[method](request);
+    default:
+      throw NextlyError.notFound({
+        logContext: { service: "cliSignIn", method },
+      });
+  }
+}
