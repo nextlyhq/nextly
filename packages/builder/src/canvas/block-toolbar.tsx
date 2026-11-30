@@ -87,8 +87,8 @@ import * as React from "react";
 
 import { ReuseMark } from "../block-icon";
 import type { EditorState } from "../editor-state";
-import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import type { Rect } from "../geometry";
+import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import {
   layersLockChangeable,
   lockOp,

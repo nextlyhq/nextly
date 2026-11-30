@@ -25,8 +25,8 @@ import {
   REUSE_FAMILY_WORDS,
   type ReuseFamily,
 } from "../../glossary/words";
-import { exposedFields, exposedSlotIds } from "../components/component-fields";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { exposedFields, exposedSlotIds } from "../components/component-fields";
 
 import type { EntryOffer } from "./insert-panel-offers";
 import { cardAnchor, NOWHERE, type Measurable } from "./insert-panel-summon";
