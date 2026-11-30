@@ -17,7 +17,7 @@ import {
   Button,
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import {
   AlertTriangle,
@@ -48,6 +48,33 @@ import {
 } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
+
+import { isOnFirstScreen, MediaPicture } from "../MediaCard/MediaPicture";
+
+/**
+ * A row's picture, as the grid's tiles draw theirs: it arrives as
+ * `MediaPicture` shows it, and a picture that cannot be loaded gives way to
+ * its type's icon, so the box is never left empty.
+ */
+function RowPicture({
+  item,
+  eager,
+}: {
+  item: Media;
+  eager: boolean;
+}): JSX.Element {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <MediaTypeIcon mimeType={item.mimeType} />;
+  return (
+    <MediaPicture
+      src={mediaImageSrc(item, { purpose: "tile" })}
+      alt={item.altText || item.originalFilename}
+      eager={eager}
+      onError={() => setFailed(true)}
+      className="block max-h-full max-w-full object-contain"
+    />
+  );
+}
 
 // Re-use the same props interface as MediaGrid for easy swap
 interface MediaListViewProps {
@@ -127,6 +154,16 @@ export function MediaListView({
   emptyStateMessage,
   pagination,
 }: MediaListViewProps): JSX.Element {
+  // The rows on the first screen, whose pictures load at once; the rest
+  // load lazily, as the grid's tiles do.
+  const firstScreenIds = useMemo(
+    () =>
+      new Set(
+        media.filter((_, index) => isOnFirstScreen(index)).map(item => item.id)
+      ),
+    [media]
+  );
+
   const columns = useMemo<NextlyColumn<Media>[]>(() => {
     const allColumns: NextlyColumn<Media>[] = [
       {
@@ -137,15 +174,13 @@ export function MediaListView({
           const isImage = type === "image";
           return (
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-card/50">
-                {/* The grid's tiles choose their image the same way. */}
+              {/* The tile's backdrop, at the box's final size, holds the
+                  place while the picture downloads. */}
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
+                {/* The grid's tiles choose their image, and show it as it
+                    arrives, the same way. */}
                 {isImage && (item.thumbnailUrl || item.url) ? (
-                  <img
-                    src={mediaImageSrc(item, { purpose: "tile" })}
-                    alt={item.altText || item.originalFilename}
-                    className="block max-h-full max-w-full object-contain"
-                    loading="lazy"
-                  />
+                  <RowPicture item={item} eager={firstScreenIds.has(item.id)} />
                 ) : (
                   <MediaTypeIcon mimeType={item.mimeType} />
                 )}
@@ -215,7 +250,7 @@ export function MediaListView({
       ...col,
       hidden: hiddenColumns.has(col.name),
     }));
-  }, [hiddenColumns]);
+  }, [hiddenColumns, firstScreenIds]);
 
   const selection = useMemo<DataTableSelection<Media> | undefined>(() => {
     if (!onSelectionChange) return undefined;
