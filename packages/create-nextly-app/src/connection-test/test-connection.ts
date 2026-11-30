@@ -6,7 +6,7 @@
  */
 import { classify, failureMessage, versionMessage } from "./causes";
 import { connectWithDriver } from "./drivers";
-import { readTarget } from "./target";
+import { printable, readTarget } from "./target";
 import type {
   Connect,
   ConnectionResult,
@@ -155,5 +155,5 @@ export function connectedLine(result: {
   server: string;
   database: string;
 }): string {
-  return `Connected to ${result.server}, database "${result.database}" (tested)`;
+  return `Connected to ${printable(result.server)}, database "${printable(result.database)}" (tested)`;
 }

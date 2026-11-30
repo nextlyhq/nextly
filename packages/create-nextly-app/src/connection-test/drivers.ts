@@ -37,6 +37,9 @@ export const connectWithDriver: Connect = async (dialect, url) => {
     uri: url,
     connectTimeout: CONNECT_TIMEOUT_MS,
   });
+  // As for PostgreSQL: a connection lost between queries must not be an
+  // unhandled error event that ends the process.
+  connection.on("error", () => {});
   return {
     async rows(sql) {
       const [rows] = await connection.query({

@@ -6,7 +6,7 @@
  */
 import { classify, failureMessage } from "./causes";
 import { connectWithDriver } from "./drivers";
-import { readTarget } from "./target";
+import { printable, readTarget } from "./target";
 import type { Connect, ServerDialect } from "./types";
 
 /** `name` as an identifier the server reads as exactly that name. */
@@ -55,7 +55,7 @@ export async function createDatabase(
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     // The person may lack the right to create databases.
-    return `The server did not create "${target.database}"${typeof code === "string" ? ` (${code})` : ""}. Create it yourself, or use a login that may create databases.`;
+    return `The server did not create "${printable(target.database)}"${typeof code === "string" ? ` (${code})` : ""}. Create it yourself, or use a login that may create databases.`;
   } finally {
     await connection.close();
   }

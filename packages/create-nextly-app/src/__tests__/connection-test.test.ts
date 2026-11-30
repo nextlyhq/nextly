@@ -3,9 +3,8 @@
  * query, or fails with the code a real server gives. What a real PostgreSQL
  * and MySQL say is in connection-test.integration.test.ts.
  */
-import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -26,11 +25,7 @@ import {
   testConnection,
 } from "../connection-test/test-connection";
 import type { Connect, ServerDialect } from "../connection-test/types";
-import {
-  MIN_VERSIONS,
-  MYSQL_VARIANTS,
-  judgeVersion,
-} from "../connection-test/version";
+import { judgeVersion } from "../connection-test/version";
 
 /** A driver error with a code, as pg and mysql2 throw them. */
 function failure(code: string, message = `failed for user "alice"`) {
@@ -188,23 +183,61 @@ describe("where the server is", () => {
 });
 
 describe("the versions Nextly runs on", () => {
-  it("holds the same minimums the adapters refuse below", async () => {
-    const source = await readFile(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        "../../../adapter-drizzle/src/version-check.ts"
-      ),
-      "utf8"
-    );
+  it("accepts and refuses exactly the versions the adapters do at connect", async () => {
+    // The adapters' own check, run on the same answers a server gives.
+    const { checkDialectVersion } = (await import(
+      pathToFileURL(
+        path.resolve(
+          path.dirname(fileURLToPath(import.meta.url)),
+          "../../../adapter-drizzle/src/version-check.ts"
+        )
+      ).href
+    )) as {
+      checkDialectVersion: (
+        client: { query: (sql: string) => Promise<unknown> },
+        dialect: ServerDialect
+      ) => Promise<unknown>;
+    };
+    const answers: Record<ServerDialect, string[]> = {
+      postgresql: [
+        "PostgreSQL 17.2 on x86_64-pc-linux-gnu",
+        "PostgreSQL 15.0",
+        "PostgreSQL 14.11 on aarch64",
+        "PostgreSQL 9.6.24",
+        "EnterpriseDB 15.2",
+      ],
+      mysql: [
+        "8.0.36",
+        "8.4.3",
+        "5.7.44-log",
+        "11.2.2-MariaDB-1:11.2.2",
+        "5.7.25-TiDB-v7.5.0",
+        "8.0.mysql_aurora.3.04.0",
+        "not a version",
+      ],
+    };
+    let refused = 0;
     for (const dialect of ["postgresql", "mysql"] as const) {
-      const { major, minor } = MIN_VERSIONS[dialect];
-      expect(source).toMatch(
-        new RegExp(`${dialect}: \\{ major: ${major}, minor: ${minor} \\}`)
-      );
+      for (const version of answers[dialect]) {
+        const client = {
+          query: async () =>
+            dialect === "postgresql"
+              ? { rows: [{ version }] }
+              : [[{ version }]],
+        };
+        const adapterAccepts = await checkDialectVersion(client, dialect).then(
+          () => true,
+          () => false
+        );
+        if (!adapterAccepts) refused += 1;
+        expect(
+          judgeVersion(dialect, version).supported,
+          `${dialect} ${version}`
+        ).toBe(adapterAccepts);
+      }
     }
-    for (const variant of MYSQL_VARIANTS) {
-      expect(source).toContain(`"${variant}"`);
-    }
+    // Both answers occur, so the comparison is not one-sided.
+    expect(refused).toBeGreaterThan(0);
   });
 
   it("accepts PostgreSQL 15 and later, and refuses 14", () => {

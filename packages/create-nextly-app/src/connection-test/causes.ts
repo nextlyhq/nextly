@@ -4,7 +4,7 @@
  * the database's name only: a driver's own message can quote the user name,
  * so it is never printed, and an unknown failure shows its code alone.
  */
-import type { Target } from "./target";
+import { printable, type Target } from "./target";
 import type { FailureCause, ServerDialect } from "./types";
 
 /** The codes a server or the network gives that mean the server was not reached. */
@@ -68,7 +68,7 @@ export function failureMessage(
   target: Target,
   error?: unknown
 ): string {
-  const at = `the ${LABELS[dialect]} server at ${target.server}`;
+  const at = `the ${LABELS[dialect]} server at ${printable(target.server)}`;
   switch (cause) {
     case "unreachable":
       return `Can't reach ${at}. Check that it is running and that the host and port in the connection string are right.`;
@@ -76,11 +76,11 @@ export function failureMessage(
       // MySQL answers this for a login without rights on the database, and
       // for a database that does not exist when the login may not see it.
       return errorCode(error) === "ER_DBACCESS_DENIED_ERROR"
-        ? `${capitalise(at)} did not let this login use the database${target.database ? ` "${target.database}"` : ""}. Check that it exists and that the login may use it.`
+        ? `${capitalise(at)} did not let this login use the database${target.database ? ` "${printable(target.database)}"` : ""}. Check that it exists and that the login may use it.`
         : `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
     case "database-missing":
       return target.database
-        ? `The database "${target.database}" doesn't exist on ${at}.`
+        ? `The database "${printable(target.database)}" doesn't exist on ${at}.`
         : `The connection string names no database. Add its name after the host, as in ${dialect === "postgresql" ? "postgresql://localhost:5432/my_site" : "mysql://localhost:3306/my_site"}.`;
     case "other": {
       const code = errorCode(error);

@@ -108,6 +108,18 @@ describe("the connection test's place in a run", () => {
     );
   });
 
+  it("tests a string the person gave even when it reads exactly as the example one", async () => {
+    const { DATABASE_CONFIGS } = await import("../prompts/database");
+    const example = DATABASE_CONFIGS.postgresql.connectionUrl;
+    const code = await runCli([...FLAGS, "--database-url", example], {
+      cwd: work,
+    });
+    expect(code).toBe(0);
+    expect(seen.calls).toEqual([
+      { dialect: "postgresql", url: example, folderExisted: false },
+    ]);
+  });
+
   it("tests nothing for SQLite, nor for --yes with no string at all (the placeholder)", async () => {
     expect(
       await runCli(["my-app", "-t", "blank", "-d", "sqlite", ...HERMETIC], {

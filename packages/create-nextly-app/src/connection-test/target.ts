@@ -139,3 +139,21 @@ export function readTarget(url: string, dialect: ServerDialect): Target {
   // mysql2 connects to localhost when the string names no host.
   return hostTarget(host || "localhost", port, database);
 }
+
+/**
+ * `text` with its control characters (a newline, an escape sequence) shown
+ * as `\xNN`, for a name a server or a string gives that is printed: a quoted
+ * PostgreSQL identifier may hold any of them, and printed as they are they
+ * could forge a line of output or drive the terminal.
+ */
+export function printable(text: string): string {
+  let out = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    out +=
+      code < 0x20 || (code >= 0x7f && code <= 0x9f)
+        ? `\\x${code.toString(16).padStart(2, "0")}`
+        : char;
+  }
+  return out;
+}

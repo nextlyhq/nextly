@@ -5,7 +5,7 @@
  * untouched, and no user name, password or query in anything printed. A run
  * given no string reads DATABASE_URL and tests that.
  */
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,6 +102,33 @@ describe("the connection test before anything is written", () => {
     expect(await exists(path.join(work, "my-app"))).toBe(false);
     expect(await fakes.calls()).toEqual([]);
     holdsNoSecret(allOutput());
+  });
+
+  it("keeps a non-empty folder the person chose to clear when the connection then fails", async () => {
+    const target = path.join(work, "my-app");
+    await mkdir(target);
+    await writeFile(path.join(target, "keep.txt"), "the person's file");
+    // "Remove existing files and continue", asked at a terminal.
+    ui.answers.select = "remove";
+    const code = await runCli(
+      [
+        "my-app",
+        "-t",
+        "blank",
+        "-d",
+        "postgresql",
+        "--yes",
+        "--database-url",
+        UNREACHABLE,
+        ...HERMETIC,
+      ],
+      { cwd: work, tty: true }
+    );
+    expect(code).toBe(1);
+    expect(ui.asked.join("\n")).toContain("is not empty");
+    expect(await readFile(path.join(target, "keep.txt"), "utf8")).toBe(
+      "the person's file"
+    );
   });
 
   it("without a terminal and no --database-url, reads DATABASE_URL and tests it", async () => {

@@ -10,6 +10,7 @@ import * as p from "@clack/prompts";
 import { redactConnection } from "../lib/connection-string";
 
 import { createDatabase } from "./create-database";
+import { printable } from "./target";
 import { connectedLine, testConnection } from "./test-connection";
 import type { Connect, Connected, ServerDialect } from "./types";
 
@@ -83,7 +84,7 @@ export async function connectInteractively(
     if (result.canCreate && result.database) {
       options.push({
         value: "create",
-        label: `Create "${result.database}" on this machine`,
+        label: `Create "${printable(result.database)}" on this machine`,
       });
     }
     options.push(

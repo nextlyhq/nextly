@@ -476,10 +476,6 @@ export async function createNextly(
     }
   }
 
-  // The answer to the directory conflict, carried out now that nothing left
-  // can refuse the scaffold.
-  if (clearTargetDir) await emptyDirectory(clearTargetDir);
-
   // --- Step 3: Schema approach (only for content templates with approaches) ---
 
   let approach: ProjectApproach | undefined;
@@ -580,6 +576,9 @@ export async function createNextly(
   // --- Step 6: Database connection string (only for PostgreSQL/MySQL) ---
 
   let databaseUrl: string;
+  // Whether the person gave the string (a flag, DATABASE_URL or an answer),
+  // rather than the run falling back to the example one.
+  let urlGiven = false;
 
   if (projectType === "plugin" && options.databaseUrl) {
     p.log.warn(
@@ -590,13 +589,16 @@ export async function createNextly(
   if (options.databaseUrl && projectType !== "plugin") {
     // Given with --database-url (from the arguments or standard input).
     databaseUrl = options.databaseUrl;
+    urlGiven = true;
   } else if (databaseType === "sqlite") {
     // SQLite: auto-fill, no prompt needed
     databaseUrl = "file:./data/nextly.db";
   } else if (defaults) {
     // Defaults mode for PG/MySQL: DATABASE_URL, else a placeholder the
     // person sets in .env.
-    databaseUrl = environmentUrlFor(databaseType) || database.connectionUrl;
+    const fromEnvironment = environmentUrlFor(databaseType);
+    databaseUrl = fromEnvironment || database.connectionUrl;
+    urlGiven = fromEnvironment !== undefined;
   } else {
     const placeholders: Record<string, string> = {
       postgresql: "postgresql://user:password@localhost:5432/nextly",
@@ -618,8 +620,9 @@ export async function createNextly(
     }
 
     // The answer, else DATABASE_URL, else a placeholder.
-    databaseUrl =
-      url?.trim() || environmentUrlFor(databaseType) || database.connectionUrl;
+    const given = url?.trim() || environmentUrlFor(databaseType);
+    databaseUrl = given || database.connectionUrl;
+    urlGiven = Boolean(given);
   }
 
   // --- The connection is tested before anything is written ---
@@ -630,7 +633,7 @@ export async function createNextly(
   if (
     projectType !== "plugin" &&
     databaseType !== "sqlite" &&
-    databaseUrl !== database.connectionUrl &&
+    urlGiven &&
     (options.interactive === false || defaults)
   ) {
     const tested = await testConnection(databaseType, databaseUrl);
@@ -670,6 +673,11 @@ export async function createNextly(
       );
     }
   }
+
+  // The answer to the directory conflict, carried out now that nothing left
+  // can refuse the scaffold: after the connection test, so a failed test
+  // leaves the folder as it was.
+  if (clearTargetDir) await emptyDirectory(clearTargetDir);
 
   // --- Step 7: Skills for coding agents ---
   //
