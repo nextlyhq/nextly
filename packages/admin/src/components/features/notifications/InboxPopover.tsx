@@ -101,7 +101,11 @@ export function InboxPopover({
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           onClick={() => {
             if (!nothingToMark && shown !== null) {
-              markRead.mutate({ all: true, tab: shown });
+              markRead.mutate({
+                all: true,
+                tab: shown,
+                ...(shown === "alerts" ? { open: true } : {}),
+              });
             }
           }}
         >

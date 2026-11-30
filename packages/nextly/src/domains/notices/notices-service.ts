@@ -126,6 +126,8 @@ export interface NoticesDb extends NoticesWriter {
   delete(table: string, where: VersionsWhere): Promise<number>;
   /** The dialect's own Drizzle database, for the reads that collapse groups. */
   getDrizzle<T = unknown>(): T;
+  /** Run `work` so that either all of its writes land or none do. */
+  transaction<T>(work: (tx: NoticesWriter) => Promise<T>): Promise<T>;
 }
 
 /** Where warnings go. */
@@ -269,9 +271,6 @@ export interface InboxCounts {
 /** Notices per page when the caller asks for none, and the most it may. */
 export const DEFAULT_NOTICE_PAGE_SIZE = 20;
 export const MAX_NOTICE_PAGE_SIZE = 100;
-
-/** How many open alerts' subjects one read asks their kinds about. */
-const SETTLE_LIMIT = 500;
 
 /** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
 const ID_CHUNK = 500;
@@ -504,12 +503,11 @@ export class NoticesService {
 
   /**
    * Mark a subject's open alerts of one kind fixed, for everyone: those of
-   * `occurrence` when given, and only those last written by `writtenBy` when
-   * given, so a check's answer closes nothing recorded after it asked.
+   * `occurrence` when given, every occurrence otherwise.
    */
   private closeAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
-    scope: { subjectId: string; occurrence?: string; writtenBy?: Date },
+    scope: { subjectId: string; occurrence?: string },
     writer: NoticesWriter
   ): Promise<number> {
     const conditions: VersionsWhereCondition[] = [
@@ -523,13 +521,6 @@ export class NoticesService {
         column: "occurrence",
         op: "=",
         value: scope.occurrence,
-      });
-    }
-    if (scope.writtenBy !== undefined) {
-      conditions.push({
-        column: "updatedAt",
-        op: "<=",
-        value: scope.writtenBy,
       });
     }
     return writer.updateCount(
@@ -673,21 +664,25 @@ export class NoticesService {
    * @returns how many notices this call marked.
    */
   async markRead(
-    input: { userId: string } & (
+    input: { userId: string; open?: boolean } & (
       | { ids: string[] }
       | { all: true; tab?: NoticeTab }
     )
   ): Promise<number> {
     if ("ids" in input && input.ids.length === 0) return 0;
+    // `open` is the view the person was shown, the open alerts: a row of it
+    // reads only the open members it stood for, and "Mark all read" only
+    // the open alerts, never fixed ones that have left that view unseen.
+    const open = input.open === true ? { open: true } : {};
     // Named rows are looked up read or not: an open alert already read still
     // heads its group in Alerts, and opening it reads the members under it.
     // The write marks only those still unread.
     const ids =
       "ids" in input
-        ? await this.idsCovered(input.userId, {}, input.ids)
+        ? await this.idsCovered(input.userId, open, input.ids)
         : await this.idsCovered(
             input.userId,
-            { unread: true, tab: input.tab },
+            { unread: true, tab: input.tab, ...open },
             undefined
           );
     return this.updateByIds(ids, { readAt: new Date() }, [
@@ -734,27 +729,29 @@ export class NoticesService {
     // Everything the named rows stand for, groups included, so a request
     // that would reach an open alert through its group is refused whole too.
     const ids = await this.idsCovered(input.userId, {}, input.ids);
-    const open = await new NoticeQuery(this.deps.db, input.userId, kinds, {
-      tab: "alerts",
-      open: true,
-    }).ids(ids);
-    if (open.length > 0) {
-      throw NextlyError.conflict({
-        message:
-          "An alert can't be marked Done while its problem is still open.",
-        logContext: { reason: "notice-done-open-alert", count: open.length },
-      });
-    }
-    // Asked again in the write, so an alert reopened since is not filed away.
-    return this.updateByIds(ids, { doneAt: new Date() }, [
-      { column: "doneAt", op: "IS NULL" },
-      {
-        or: [
-          { column: "intent", op: "=", value: "activity" },
-          { column: "resolvedAt", op: "IS NOT NULL" },
+    // Asked before the write and again after it, in one transaction: an
+    // alert reopened between the two (a changed repeat) is skipped by the
+    // write's own condition, and the second answer then refuses the whole
+    // request, so nothing is filed away while the person is told no.
+    return this.deps.db.transaction(async tx => {
+      await refuseOpenAlerts(tx, ids);
+      const marked = await this.updateByIds(
+        ids,
+        { doneAt: new Date() },
+        [
+          { column: "doneAt", op: "IS NULL" },
+          {
+            or: [
+              { column: "intent", op: "=", value: "activity" },
+              { column: "resolvedAt", op: "IS NOT NULL" },
+            ],
+          },
         ],
-      },
-    ]);
+        tx
+      );
+      await refuseOpenAlerts(tx, ids);
+      return marked;
+    });
   }
 
   /**
@@ -839,23 +836,73 @@ export class NoticesService {
     // Only what was open when the kinds were asked is closed by their answer:
     // an alert written since (the problem back again) is not.
     const checkedAt = new Date();
+    // Every open alert, so none waits behind newer ones that stay open; a
+    // kind is asked of its subjects, and their alerts closed, a batch at a
+    // time.
     const open = await new NoticeQuery(this.deps.db, userId, asked, {
       tab: "alerts",
       open: true,
-    }).openSubjects(SETTLE_LIMIT);
+    }).openSubjects();
     for (const [key, subjects] of open) {
       const kind = registeredNoticeKind(key);
       if (kind?.intent !== "operational") continue;
-      for (const subjectId of await subjectsFixed(kind, [...subjects.keys()])) {
-        for (const occurrence of subjects.get(subjectId) ?? []) {
-          await this.closeAlerts(
-            kind,
-            { subjectId, occurrence, writtenBy: checkedAt },
-            this.deps.db
-          );
-        }
+      const ids = [...subjects.keys()];
+      for (let at = 0; at < ids.length; at += ID_CHUNK) {
+        const fixed = await subjectsFixed(kind, ids.slice(at, at + ID_CHUNK));
+        await this.closeFixed(
+          kind,
+          [...fixed].map(subjectId => ({
+            subjectId,
+            occurrences: subjects.get(subjectId) ?? [],
+          })),
+          checkedAt
+        );
       }
     }
+  }
+
+  /**
+   * Close these subjects' open alerts of one kind, of the occurrences found
+   * open, written by `checkedAt`: one statement for many subjects, sized so
+   * its parameters stay inside SQLite's per-statement limit.
+   */
+  private async closeFixed<TData>(
+    kind: OperationalNoticeKind<TData>,
+    fixed: readonly { subjectId: string; occurrences: readonly string[] }[],
+    checkedAt: Date
+  ): Promise<void> {
+    let batch: VersionsWhere[] = [];
+    let params = 0;
+    const flush = async () => {
+      if (batch.length === 0) return;
+      await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date() },
+        {
+          and: [
+            { column: "kind", op: "=", value: kind.key },
+            { column: "subjectType", op: "=", value: kind.subjectType },
+            { column: "resolvedAt", op: "IS NULL" },
+            { column: "updatedAt", op: "<=", value: checkedAt },
+            { or: batch },
+          ],
+        }
+      );
+      batch = [];
+      params = 0;
+    };
+    for (const { subjectId, occurrences } of fixed) {
+      if (occurrences.length === 0) continue;
+      if (params + 1 + occurrences.length > ID_CHUNK) await flush();
+      batch.push({
+        and: [
+          { column: "subjectId", op: "=", value: subjectId },
+          { column: "occurrence", op: "IN", value: [...occurrences] },
+        ],
+      });
+      params += 1 + occurrences.length;
+    }
+    await flush();
   }
 
   /** The kinds this person may see, and the query for a filter over them. */
@@ -903,11 +950,12 @@ export class NoticesService {
   private async updateByIds(
     ids: readonly string[],
     data: Record<string, unknown>,
-    still: (VersionsWhereCondition | VersionsWhere)[]
+    still: (VersionsWhereCondition | VersionsWhere)[],
+    writer: NoticesWriter = this.deps.db
   ): Promise<number> {
     let changed = 0;
     for (let at = 0; at < ids.length; at += ID_CHUNK) {
-      changed += await this.deps.db.updateCount(NOTICES_TABLE, data, {
+      changed += await writer.updateCount(NOTICES_TABLE, data, {
         and: [idIn([...ids.slice(at, at + ID_CHUNK)]), ...still],
       });
     }
@@ -1150,6 +1198,38 @@ function parsedOrSelf(text: string): unknown {
     return JSON.parse(text);
   } catch {
     return text;
+  }
+}
+
+/**
+ * Refuse, with the Done route's conflict, when any of these notices is an
+ * alert still open: read through `writer`, so inside a transaction it sees
+ * what that transaction is about to commit.
+ */
+async function refuseOpenAlerts(
+  writer: NoticesWriter,
+  ids: readonly string[]
+): Promise<void> {
+  for (let at = 0; at < ids.length; at += ID_CHUNK) {
+    const open = await writer.select<{ id: string }>(NOTICES_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [
+          idIn([...ids.slice(at, at + ID_CHUNK)]),
+          { column: "intent", op: "=", value: "operational" },
+          { column: "resolvedAt", op: "IS NULL" },
+          { column: "doneAt", op: "IS NULL" },
+        ],
+      },
+      limit: 1,
+    });
+    if (open.length > 0) {
+      throw NextlyError.conflict({
+        message:
+          "An alert can't be marked Done while its problem is still open.",
+        logContext: { reason: "notice-done-open-alert" },
+      });
+    }
   }
 }
 

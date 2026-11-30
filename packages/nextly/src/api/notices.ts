@@ -51,9 +51,17 @@ const markIdsBody = z
 const tabName = z.enum(NOTICE_TABS);
 
 /** The ids a mark-read names, or every unread notice, in both tabs or one. */
+// `open` (experimental) is the view shown, the open alerts: a row of it reads
+// only the open members it stands for, and "Mark all read" only open alerts.
 const markReadBody = z.union([
-  markIdsBody,
-  z.object({ all: z.literal(true), tab: tabName.optional() }).strict(),
+  markIdsBody.extend({ open: z.boolean().optional() }).strict(),
+  z
+    .object({
+      all: z.literal(true),
+      tab: tabName.optional(),
+      open: z.boolean().optional(),
+    })
+    .strict(),
 ]);
 
 function service(): NoticesService {
@@ -149,7 +157,7 @@ export const markNoticesRead = withErrorHandler(async (req: Request) => {
   if (!parsed.success) {
     throw NextlyError.invalidInput({
       message:
-        "The body must be `{ ids: string[] }` or `{ all: true, tab? }`, with `tab` one of: " +
+        "The body must be `{ ids: string[], open? }` or `{ all: true, tab?, open? }`, with `tab` one of: " +
         `${NOTICE_TABS.join(", ")}.`,
     });
   }

@@ -61,10 +61,11 @@ export interface NoticesNamespace {
    * tabs or, with `tab` (experimental), in one.
    */
   markRead(
-    args: { userId: string } & (
-      | { ids: string[] }
-      | { all: true; tab?: NoticeTab }
-    )
+    args: {
+      userId: string;
+      /** Only the open alerts, the view the person was shown. @experimental */
+      open?: boolean;
+    } & ({ ids: string[] } | { all: true; tab?: NoticeTab })
   ): Promise<MutationResult<{ marked: number }>>;
   /**
    * Make this person's named notices unread again.

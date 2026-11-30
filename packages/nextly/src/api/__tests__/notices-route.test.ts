@@ -187,6 +187,24 @@ describe("/api/notices", () => {
     });
   });
 
+  it("passes on the open view a mark-read was made from, by ids or for a whole tab", async () => {
+    await markNoticesRead(post({ ids: ["n1"], open: true }));
+    expect(service.markRead).toHaveBeenLastCalledWith({
+      userId: "alice",
+      ids: ["n1"],
+      open: true,
+    });
+    await markNoticesRead(post({ all: true, tab: "alerts", open: true }));
+    expect(service.markRead).toHaveBeenLastCalledWith({
+      userId: "alice",
+      all: true,
+      tab: "alerts",
+      open: true,
+    });
+    const refused = await markNoticesRead(post({ ids: ["n1"], open: "yes" }));
+    expect(refused.status).toBe(400);
+  });
+
   it("marks items unread again, for the signed-in person only", async () => {
     const res = await markNoticesUnread(post({ ids: ["n1"] }, "unread"));
     expect(res.status).toBe(200);

@@ -21,10 +21,9 @@
  * @module domains/notices/fill-existing-notices
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, or } from "drizzle-orm";
 
 import { noticesTables } from "../../schemas/notices";
-import { affectedRowCount } from "../../shared/lib/affected-row-count";
 
 /**
  * The kinds that reported site problems before notices had an intent. Their
@@ -34,7 +33,12 @@ import { affectedRowCount } from "../../shared/lib/affected-row-count";
 const KINDS_WRITTEN_AS_ALERTS = ["releases.stopped", "releases.overdue"];
 
 /** The slice of a Drizzle handle the fill uses. */
-interface UpdateCapable {
+interface FillCapable {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): Promise<Array<{ rows: unknown }>>;
+    };
+  };
   update(table: unknown): {
     set(data: unknown): { where(condition: unknown): Promise<unknown> };
   };
@@ -43,26 +47,29 @@ interface UpdateCapable {
 /**
  * Carry existing notices over to the Inbox's tabs and order.
  *
- * @returns how many rows changed
+ * @returns how many notices were carried over, each once though a release
+ *   notice is changed by both statements
  */
 export async function fillExistingNotices(
   db: unknown,
   dialect: SupportedDialect
 ): Promise<number> {
   const { nextlyNotices: t } = noticesTables(dialect);
-  const handle = db as UpdateCapable;
-  const alerts = await handle
+  const handle = db as FillCapable;
+  const notYetAlerts = and(
+    inArray(t.kind, KINDS_WRITTEN_AS_ALERTS),
+    or(ne(t.intent, "operational"), eq(t.critical, false))
+  );
+  const unordered = isNull(t.updatedAt);
+  // Counted before the writes, as rows either statement will change.
+  const [carried] = await handle
+    .select({ rows: count() })
+    .from(t)
+    .where(or(notYetAlerts, unordered));
+  await handle
     .update(t)
     .set({ intent: "operational", critical: true })
-    .where(
-      and(
-        inArray(t.kind, KINDS_WRITTEN_AS_ALERTS),
-        or(ne(t.intent, "operational"), eq(t.critical, false))
-      )
-    );
-  const ordered = await handle
-    .update(t)
-    .set({ updatedAt: t.createdAt })
-    .where(isNull(t.updatedAt));
-  return affectedRowCount(alerts, dialect) + affectedRowCount(ordered, dialect);
+    .where(notYetAlerts);
+  await handle.update(t).set({ updatedAt: t.createdAt }).where(unordered);
+  return Number(carried?.rows ?? 0);
 }

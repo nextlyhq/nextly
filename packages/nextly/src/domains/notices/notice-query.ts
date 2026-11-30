@@ -31,7 +31,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  max,
   notExists,
   or,
   type SQL,
@@ -308,13 +307,11 @@ export class NoticeQuery {
   /**
    * The person's open alerts among the filter, by kind, then subject, with
    * each subject's open occurrences: what a read asks each kind whether it is
-   * fixed, and closes by occurrence. At most `limit` subjects and occurrences,
-   * the most recently written first, so the alerts a person is looking at are
-   * the ones checked.
+   * fixed, and closes by occurrence. All of them, so an older alert is never
+   * left unasked behind newer ones that stay open; one row per occurrence,
+   * which a person has few of.
    */
-  async openSubjects(
-    limit: number
-  ): Promise<Map<string, Map<string, string[]>>> {
+  async openSubjects(): Promise<Map<string, Map<string, string[]>>> {
     const t = this.table;
     const rows = await this.drizzle()
       .select({
@@ -325,8 +322,7 @@ export class NoticeQuery {
       .from(t)
       .where(and(this.matches(t), openAlert(t)))
       .groupBy(t.kind, t.subjectId, t.occurrence)
-      .orderBy(desc(max(t.updatedAt)), t.kind, t.subjectId, t.occurrence)
-      .limit(limit);
+      .orderBy(t.kind, t.subjectId, t.occurrence);
     const byKind = new Map<string, Map<string, string[]>>();
     for (const row of rows) {
       if (

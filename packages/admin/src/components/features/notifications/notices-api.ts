@@ -67,7 +67,14 @@ export interface InboxCounts {
 }
 
 /** What marking read names: some by id, or every unread one in a tab. */
-export type MarkNoticesRead = { ids: string[] } | { all: true; tab: InboxTab };
+/**
+ * What a mark-read names. `open` is set from the Alerts tab, which shows only
+ * the open alerts, so a mark there never reaches fixed ones it did not show.
+ */
+export type MarkNoticesRead = { open?: boolean } & (
+  | { ids: string[] }
+  | { all: true; tab: InboxTab }
+);
 
 /** The items shown at once in the Inbox's popover. */
 const NOTICES_PAGE_SIZE = 20;

@@ -481,6 +481,33 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     });
   });
 
+  it("reads only the open members of a group when the row was opened from the open alerts", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const subjectId of ["d1", "d2"]) {
+      await notices.record({
+        kind: failed,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { address: "orders.example.com" },
+      });
+    }
+    // One member fixed but still unread: it is no longer in the open view.
+    await notices.resolve({ kind: failed, subjectId: "d1" });
+    const [head] = (
+      await notices.find({ userId: alice, tab: "alerts", open: true })
+    ).rows;
+    expect(head?.subject.id).toBe("d2");
+
+    expect(
+      await notices.markRead({ userId: alice, ids: [head!.id], open: true })
+    ).toBe(1);
+    const all = await notices.find({ userId: alice, tab: "alerts" });
+    const fixed = all.rows.find(row => row.subject.id === "d1");
+    expect(fixed?.readAt).toBeNull();
+  });
+
   it("refuses Done whole when the row named stands for a group with an alert still open", async () => {
     const { notices, people } = await boot(dialect);
     const alice = people.alice!;

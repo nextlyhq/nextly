@@ -20,6 +20,7 @@ import {
   noMigrationsDir,
 } from "../../../__tests__/helpers/migrate-core";
 import { noticesTables } from "../../../schemas/notices";
+import { fillExistingNotices } from "../fill-existing-notices";
 
 /** The columns the Inbox added to the table, which an upgrade must bring. */
 const INBOX_COLUMNS = [
@@ -189,6 +190,13 @@ describe.each(availableDialects())(
           // Workflow notices stay in For you, read as they were.
           ["w", "activity", false, null, null, true, 1],
         ]);
+
+        // A release notice both statements change counts once: one row as
+        // it stood before the Inbox, carried over again.
+        await fresh.exec(
+          `UPDATE nextly_notices SET intent = 'activity', critical = ${sqlite ? 0 : "false"}, updated_at = NULL WHERE id = 's'`
+        );
+        expect(await fillExistingNotices(fresh.db, fresh.dialect)).toBe(1);
 
         // Carried over once: the next run has nothing left to do.
         expect(await migrateFresh(fresh, NO_MIGRATIONS)).toBe(false);

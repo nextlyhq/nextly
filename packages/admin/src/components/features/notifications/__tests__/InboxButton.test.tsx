@@ -68,12 +68,18 @@ vi.mock("@admin/lib/api/protectedApi", () => {
     inTab(tab).filter(item => item.readAt === null).length;
   const named = (body: Record<string, unknown>, id: string) =>
     Array.isArray(body.ids) && body.ids.includes(id);
-  /** Read the named items, or every unread one in the tab, as the route does. */
+  /**
+   * Read the named items, or every unread one in the tab, as the route does;
+   * with `open`, only alerts still open.
+   */
   const markRead = (body: Record<string, unknown>): number => {
     const pool = body.all === true ? inTab(body.tab) : all();
     const marked = pool.filter(
       item =>
-        item.readAt === null && (body.all === true || named(body, item.id))
+        item.readAt === null &&
+        (body.open !== true ||
+          (item.intent === "operational" && item.resolvedAt === null)) &&
+        (body.all === true || named(body, item.id))
     );
     for (const item of marked) item.readAt = new Date().toISOString();
     return marked.length;
@@ -844,6 +850,26 @@ describe("Inbox alerts", () => {
     expect(server.asked).toContain(
       "GET /notices?tab=alerts&open=true&page=1&limit=20"
     );
+  });
+
+  it("marks read only the open alerts it shows, never a fixed one it left out", async () => {
+    fill("alerts", [
+      item("a1", "Release stopped", { fixed: true }),
+      item("a2", "Webhook failed"),
+    ]);
+    renderInbox();
+    const tabs = await openInbox();
+    fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+    await screen.findByRole("list", { name: "Alerts" });
+    fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    await waitFor(() =>
+      expect(
+        server.items.alerts.find(entry => entry.id === "a2")?.readAt
+      ).not.toBeNull()
+    );
+    expect(
+      server.items.alerts.find(entry => entry.id === "a1")?.readAt
+    ).toBeNull();
   });
 
   it.each([

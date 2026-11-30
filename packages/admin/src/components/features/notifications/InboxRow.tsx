@@ -60,7 +60,12 @@ export function InboxRow({
   // Opening is the one act that reads an item; an item already read is left
   // with the time it was first read.
   const markOpened = (): void => {
-    if (unread) markRead.mutate({ ids: [notice.id] });
+    if (unread) {
+      markRead.mutate({
+        ids: [notice.id],
+        ...(isOpenAlert(notice) ? { open: true } : {}),
+      });
+    }
   };
 
   const content = <InboxRowContent notice={notice} unread={unread} />;
