@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { hintsFor } from "../hints";
+import { highestLevel, hintsFor } from "../hints";
 
 import { fixtureToolSet } from "./fixtures";
 
@@ -19,6 +19,8 @@ const EXPECTED: Readonly<
   list_tags: [true, false, true, false],
   get_thing: [true, false, true, false],
   get_renamed: [true, false, true, false],
+  // read, but a raise rule can make a run a draft write: never read-only.
+  get_raised: [false, false, true, false],
   // draft: writes, so never read-only; idempotent only when it says so.
   create_draft: [false, false, false, false],
   update_draft: [false, false, true, false],
@@ -78,5 +80,22 @@ describe("hints from the risk level", () => {
       idempotentHint: true,
       openWorldHint: false,
     });
+  });
+
+  it("follows the highest level any raise rule can reach", () => {
+    expect(highestLevel({ level: "read" })).toBe("read");
+    expect(
+      highestLevel({
+        level: "read",
+        raise: [{ level: "draft" }, { level: "change" }],
+      })
+    ).toBe("change");
+    expect(
+      highestLevel({ level: "change", raise: [{ level: "critical" }] })
+    ).toBe("critical");
+    // A rule naming a lower level never lowers it.
+    expect(highestLevel({ level: "change", raise: [{ level: "read" }] })).toBe(
+      "change"
+    );
   });
 });

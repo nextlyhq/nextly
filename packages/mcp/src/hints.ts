@@ -10,7 +10,7 @@
  * @module hints
  * @experimental
  */
-import type { AgentOperation } from "./operation";
+import type { AgentOperation, RiskLevel } from "./operation";
 
 /** The four hints, every one stated. */
 export interface ToolHints {
@@ -20,11 +20,35 @@ export interface ToolHints {
   readonly openWorldHint: boolean;
 }
 
+/** The levels lowest first, as core orders them. */
+const LEVEL_ORDER: readonly RiskLevel[] = [
+  "read",
+  "draft",
+  "change",
+  "critical",
+];
+
+/**
+ * The highest level any run of `operation` can reach: its declared level, or
+ * a higher one a raise rule names. Hints are fixed for every call, so they
+ * follow this rather than the declared level alone.
+ */
+export function highestLevel(
+  operation: Pick<AgentOperation, "level" | "raise">
+): RiskLevel {
+  let highest = LEVEL_ORDER.indexOf(operation.level);
+  for (const rule of operation.raise ?? []) {
+    highest = Math.max(highest, LEVEL_ORDER.indexOf(rule.level));
+  }
+  return LEVEL_ORDER[highest] ?? "critical";
+}
+
 /**
  * The hints for `operation`:
  *
- * - read-only only when its level is `read` and it destroys nothing, so a
- *   mislabelled read that removes data is still not run unasked;
+ * - read-only only when no run can rise above `read` and it destroys
+ *   nothing, so a read that some inputs turn into a write, or a mislabelled
+ *   read that removes data, is never run unasked;
  * - destructive when it removes or overwrites data that exists;
  * - idempotent when it is read-only (reading twice changes nothing) or says
  *   running it twice changes nothing more;
@@ -32,9 +56,10 @@ export interface ToolHints {
  *   addresses).
  */
 export function hintsFor(
-  operation: Pick<AgentOperation, "level" | "effects">
+  operation: Pick<AgentOperation, "level" | "raise" | "effects">
 ): ToolHints {
-  const readOnly = operation.level === "read" && !operation.effects.destroys;
+  const readOnly =
+    highestLevel(operation) === "read" && !operation.effects.destroys;
   return {
     readOnlyHint: readOnly,
     destructiveHint: operation.effects.destroys,

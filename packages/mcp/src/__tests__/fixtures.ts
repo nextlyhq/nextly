@@ -160,6 +160,7 @@ interface FixtureOptions {
   readonly chatExposed?: boolean;
   readonly doors?: AgentOperation["doors"];
   readonly toolNameAliases?: AgentOperation["toolNameAliases"];
+  readonly raise?: AgentOperation["raise"];
 }
 
 /** A simple operation that takes `{ id }` and answers `{ id, done }`. */
@@ -177,6 +178,7 @@ function simpleOperation(options: FixtureOptions): AgentOperation {
     ...(options.toolNameAliases
       ? { toolNameAliases: options.toolNameAliases }
       : {}),
+    ...(options.raise ? { raise: options.raise } : {}),
   };
 }
 
@@ -228,6 +230,13 @@ export const KIND_OPERATIONS: Readonly<Record<string, AgentOperation>> = {
     id: "things.delete",
     level: "change",
     effects: { destroys: true, idempotent: true },
+  }),
+  // A read that some inputs raise to a draft write, so no call is read-only.
+  get_raised: simpleOperation({
+    id: "raised.get",
+    level: "read",
+    effects: { idempotent: true },
+    raise: [{ level: "draft" }],
   }),
   run_webhook: simpleOperation({
     id: "webhooks.run",

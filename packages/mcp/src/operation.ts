@@ -83,6 +83,12 @@ export interface AgentOperation {
   readonly input: DescribedSchema;
   readonly output: DescribedSchema;
   readonly level: RiskLevel;
+  /**
+   * The cases that raise a run above `level`, by the level each raises it
+   * to. The adapter reads only the levels: a tool's hints must hold for every
+   * run, so they follow the highest level any run can reach.
+   */
+  readonly raise?: readonly { readonly level: RiskLevel }[];
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   /** Whether chat apps may see it. */

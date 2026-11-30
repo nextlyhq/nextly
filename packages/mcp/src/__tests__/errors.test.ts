@@ -177,3 +177,35 @@ describe("an unexpected failure", () => {
     expect(logged[0]?.context.error).toEqual({ type: "string" });
   });
 });
+
+describe("the size of an error answer", () => {
+  it("leaves out details too long to send, keeping the code, next step and request ID", () => {
+    const issues = Array.from({ length: 3000 }, (_, index) => ({
+      path: `items.${index}.title`,
+      code: "INVALID",
+      message: "Must be a string of at most 200 characters.",
+    }));
+    const result = answer(NextlyError.validation({ errors: issues }));
+    const whole = JSON.stringify(result);
+    expect(whole.length).toBeLessThan(50_000);
+    const data = (result.structuredContent as unknown as ErrorAnswerData).error;
+    expect(data.code).toBe("VALIDATION_ERROR");
+    expect(data.requestId).toBe(REQUEST_ID);
+    expect(data.next.length).toBeGreaterThan(20);
+    expect(data.data).toBeUndefined();
+    expect(data.detailsLeftOut).toContain("left out");
+  });
+
+  it("keeps the details when they fit", () => {
+    const result = answer(
+      NextlyError.validation({
+        errors: [{ path: "title", code: "INVALID", message: "Required." }],
+      })
+    );
+    const data = (result.structuredContent as unknown as ErrorAnswerData).error;
+    expect(data.data).toEqual({
+      errors: [{ path: "title", code: "INVALID", message: "Required." }],
+    });
+    expect(data.detailsLeftOut).toBeUndefined();
+  });
+});

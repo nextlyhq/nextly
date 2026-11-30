@@ -217,7 +217,11 @@ function issuesRefusal(
 
 /** What the call's arguments ask of the adapter, and what goes to the operation. */
 interface PreparedCall {
-  readonly input: Readonly<Record<string, unknown>>;
+  /**
+   * The input as the operation's schema parsed it, whatever value that is: a
+   * schema may transform the object it checks into something else.
+   */
+  readonly input: unknown;
   /**
    * The inputs as the caller sent them, before the operation's schema parsed
    * them: what a cursor is fingerprinted on, both when it is handed out and
@@ -373,7 +377,7 @@ async function prepareCall(
   const checked = await tool.operation.input["~standard"].validate(input);
   if (checked.issues) return { refused: issuesRefusal(checked.issues) };
   return {
-    input: isRecord(checked.value) ? checked.value : input,
+    input: checked.value,
     query: input,
     format,
   };

@@ -27,6 +27,8 @@ import {
   type NextlyErrorResponseJSON,
 } from "nextly/errors";
 
+import { MAX_ANSWER_CHARACTERS } from "./answers";
+
 /** Where a tool's unexpected failures are written. */
 export interface ToolLogger {
   error(message: string, context: Record<string, unknown>): void;
@@ -190,6 +192,8 @@ export interface ErrorAnswerData {
   readonly error: NextlyErrorResponseJSON & {
     readonly next: string;
     readonly suggestions?: readonly string[];
+    /** Set, in place of `data`, when the details were too long to send. */
+    readonly detailsLeftOut?: string;
   };
 }
 
@@ -253,6 +257,23 @@ function suggestionLine(
     : `${missing}, and none you may use is close to it.`;
 }
 
+/**
+ * `data` as the answer sends it: whole when its JSON fits the answer cap,
+ * otherwise without the refusal's details (`data`), which then say so. A call
+ * that sends thousands of bad inputs is refused in a few lines, as a large
+ * result would be.
+ */
+function withinCap(data: ErrorAnswerData): ErrorAnswerData {
+  if (JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS) return data;
+  const { data: _details, ...rest } = data.error;
+  return {
+    error: {
+      ...rest,
+      detailsLeftOut: `The details of this refusal were longer than ${MAX_ANSWER_CHARACTERS} characters, so they were left out. Fix the first problems you can find and call again, or send less in one call.`,
+    },
+  };
+}
+
 /** The tool error answering `error`. */
 export function errorAnswer(
   error: unknown,
@@ -275,13 +296,13 @@ export function errorAnswer(
     "",
     `Request ID: ${code(requestId)}. \`structuredContent.error\` has the same, with the details as data.`,
   ];
-  const data: ErrorAnswerData = {
+  const data = withinCap({
     error: {
       ...json,
       next,
       ...(suggestions.length > 0 ? { suggestions } : {}),
     },
-  };
+  });
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     structuredContent: { ...data },

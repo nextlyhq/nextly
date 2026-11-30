@@ -467,6 +467,39 @@ describe("what an answer's data is made of", () => {
     expect(result.structuredContent).toMatchObject({ body: "Kept." });
   });
 
+  it("runs the operation on the input as its schema parsed it, transformed or not", async () => {
+    const received: unknown[] = [];
+    const trimmed = {
+      ...GET_ENTRY,
+      id: "trim.get",
+      input: z
+        .object({ value: z.string() })
+        .strict()
+        .transform(({ value }) => value.trim()),
+      output: z.object({ id: z.string(), done: z.boolean() }).strict(),
+    };
+    const toolSet = buildToolSet(
+      {
+        operations: [trimmed],
+        toolNameOf: () => "get_trimmed",
+        run: async (_operation, input) => {
+          received.push(input);
+          return { result: { id: "1", done: true } };
+        },
+      },
+      { door: "chat", table: [{ name: "get_trimmed", operation: "trim.get" }] }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "get_trimmed",
+      arguments: { value: "  hello  " },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(received).toEqual(["hello"]);
+  });
+
   it("carries the operation's page size, total and truncation, and says when the page is the last", async () => {
     const source = fixtureSource();
     const toolSet = buildToolSet(
