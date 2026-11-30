@@ -188,11 +188,21 @@ async function browserSignIn(
   }
 }
 
-/** The phone way: show the code and the link, then wait for the approval. */
-async function phoneSignIn(
+/** A phone sign-in the site started: what to show, and how to wait for it. */
+interface StartedPhoneSignIn {
+  userCode: string;
+  pollToken: string;
+  link: URL;
+  /** When the sign-in ends unapproved, in milliseconds. */
+  endsAt: number;
+  everyMs: number;
+}
+
+/** Ask the site to start a phone sign-in, and read its answer. */
+async function startPhoneSignIn(
   site: string,
   deps: LoginDeps
-): Promise<Record<string, unknown>> {
+): Promise<StartedPhoneSignIn> {
   const started = await callSite(deps.fetch, site, "/cli-sign-in/phone", {
     body: deps.device(),
   });
@@ -209,26 +219,37 @@ async function phoneSignIn(
   ) {
     throw signInNotStarted(site, siteMessage(started));
   }
-  const link = onSite(site, pageWithCode);
+  return {
+    userCode,
+    pollToken,
+    link: onSite(site, pageWithCode),
+    endsAt:
+      typeof expiresAt === "string"
+        ? Date.parse(expiresAt)
+        : deps.now() + APPROVAL_WAIT_MS,
+    everyMs: (typeof intervalSeconds === "number" ? intervalSeconds : 5) * 1000,
+  };
+}
+
+/** The phone way: show the code and the link, then wait for the approval. */
+async function phoneSignIn(
+  site: string,
+  deps: LoginDeps
+): Promise<Record<string, unknown>> {
+  const started = await startPhoneSignIn(site, deps);
   deps.logger.info(
     `To sign in to ${site}, open this link on a device where you are signed in to its admin:\n` +
-      `  ${link.href}\n` +
-      `Check that it shows the code ${userCode}, then approve.`
+      `  ${started.link.href}\n` +
+      `Check that it shows the code ${started.userCode}, then approve.`
   );
-  const ends =
-    typeof expiresAt === "string"
-      ? Date.parse(expiresAt)
-      : deps.now() + APPROVAL_WAIT_MS;
-  const everyMs =
-    (typeof intervalSeconds === "number" ? intervalSeconds : 5) * 1000;
-  while (deps.now() < ends) {
-    await deps.sleep(everyMs);
+  while (deps.now() < started.endsAt) {
+    await deps.sleep(started.everyMs);
     const answer = await callSite(
       deps.fetch,
       site,
       "/cli-sign-in/phone/token",
       {
-        body: { pollToken },
+        body: { pollToken: started.pollToken },
       }
     );
     if (answer?.status === 200 && answer.body.status === "pending") continue;

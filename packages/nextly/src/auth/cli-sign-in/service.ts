@@ -40,6 +40,7 @@ import type {
 
 import { loopbackRedirect } from "./loopback";
 import { pkceVerifierHolds, isPkceChallenge } from "./pkce";
+import { plainText } from "./plain-text";
 import type {
   CliSignInFlow,
   CliSignInRequestRow,
@@ -196,20 +197,9 @@ function sameDigest(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-/**
- * A detail the command line sent, as the page may show it: trimmed plain
- * text of a name's length, else nothing. No control characters, which in a
- * sentence on the page could pass for words of the page's own.
- */
+/** A detail the command line sent, as the page may show it ({@link plainText}). */
 function shownDetail(value: string | null): string | null {
-  if (value === null) return null;
-  const text = value.trim();
-  if (text === "" || text.length > LONGEST_DETAIL) return null;
-  for (const character of text) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code < 0x20 || (code >= 0x7f && code < 0xa0)) return null;
-  }
-  return text;
+  return plainText(value, LONGEST_DETAIL);
 }
 
 function detailsOf(
@@ -264,6 +254,25 @@ function finishRefusal(
   if (row.deniedAt !== null) return "denied";
   if (row.approvedBy === null) return "pending";
   return null;
+}
+
+/**
+ * An approved browser sign-in's challenge and approver, when `code` is the
+ * code the browser carried back for it; null otherwise.
+ */
+function exchangeable(
+  row: CliSignInRequestRow,
+  code: string
+): { codeChallenge: string; approvedBy: string } | null {
+  if (
+    row.exchangeCodeHash === null ||
+    row.codeChallenge === null ||
+    row.approvedBy === null ||
+    !sameDigest(sha256(code), row.exchangeCodeHash)
+  ) {
+    return null;
+  }
+  return { codeChallenge: row.codeChallenge, approvedBy: row.approvedBy };
 }
 
 export function createCliSignInService(
@@ -330,6 +339,42 @@ export function createCliSignInService(
     return row && row.flow === "phone" ? { row, code } : null;
   }
 
+  /**
+   * A browser sign-in that can still be decided now, with where to send the
+   * browser back to, or why it cannot.
+   */
+  async function decidableBrowserRow(
+    requestId: string,
+    at: number
+  ): Promise<
+    | { row: CliSignInRequestRow; redirectUri: string; state: string }
+    | { refusal: CliSignInRefusal }
+  > {
+    const row = await browserRow(requestId);
+    const refusal = openRefusal(row, "browser", at);
+    if (refusal || !row?.redirectUri || !row.state) {
+      return { refusal: refusal ?? "invalid" };
+    }
+    return { row, redirectUri: row.redirectUri, state: row.state };
+  }
+
+  /** The phone sign-in a poll token names, when the token is that sign-in's. */
+  async function phoneRowFor(
+    pollToken: string
+  ): Promise<CliSignInRequestRow | null> {
+    const parsed = POLL_TOKEN_PATTERN.exec(pollToken);
+    const row = parsed ? await store.find(parsed[1]) : null;
+    if (
+      !row ||
+      row.flow !== "phone" ||
+      row.pollTokenHash === null ||
+      !sameDigest(sha256(pollToken), row.pollTokenHash)
+    ) {
+      return null;
+    }
+    return row;
+  }
+
   async function browserRow(requestId: string) {
     return REQUEST_ID_PATTERN.test(requestId)
       ? store.find(requestId)
@@ -370,40 +415,34 @@ export function createCliSignInService(
     },
 
     async approveBrowser({ requestId, userId }) {
-      const row = await browserRow(requestId);
       const at = now();
-      const refusal = openRefusal(row, "browser", at);
-      if (refusal || !row?.redirectUri || !row.state) {
-        return refused(refusal ?? "invalid");
-      }
+      const open = await decidableBrowserRow(requestId, at);
+      if ("refusal" in open) return refused(open.refusal);
       const code = randomSecret();
       const decided = await store.decide(
-        row.id,
+        open.row.id,
         { approvedBy: userId, approvedAt: at, exchangeCodeHash: sha256(code) },
         at
       );
       if (!decided) return refused("decided");
       return {
         ok: true,
-        redirect: redirectWith(row.redirectUri, { code, state: row.state }),
+        redirect: redirectWith(open.redirectUri, { code, state: open.state }),
       };
     },
 
     async denyBrowser(requestId) {
-      const row = await browserRow(requestId);
       const at = now();
-      const refusal = openRefusal(row, "browser", at);
-      if (refusal || !row?.redirectUri || !row.state) {
-        return refused(refusal ?? "invalid");
-      }
-      if (!(await store.decide(row.id, { deniedAt: at }, at))) {
+      const open = await decidableBrowserRow(requestId, at);
+      if ("refusal" in open) return refused(open.refusal);
+      if (!(await store.decide(open.row.id, { deniedAt: at }, at))) {
         return refused("decided");
       }
       return {
         ok: true,
-        redirect: redirectWith(row.redirectUri, {
+        redirect: redirectWith(open.redirectUri, {
           error: "access_denied",
-          state: row.state,
+          state: open.state,
         }),
       };
     },
@@ -414,21 +453,15 @@ export function createCliSignInService(
       const refusal = finishRefusal(row, now());
       if (refusal === "pending") return refused("invalid");
       if (refusal) return refused(refusal);
-      if (
-        row.exchangeCodeHash === null ||
-        row.codeChallenge === null ||
-        row.approvedBy === null ||
-        !sameDigest(sha256(code), row.exchangeCodeHash)
-      ) {
-        return refused("invalid");
-      }
-      if (!pkceVerifierHolds(codeVerifier, row.codeChallenge)) {
+      const approved = exchangeable(row, code);
+      if (!approved) return refused("invalid");
+      if (!pkceVerifierHolds(codeVerifier, approved.codeChallenge)) {
         // The code without its verifier was taken from the command line:
         // spent now, so whoever holds it cannot keep trying.
         await store.spend(row.id, now());
         return refused("invalid");
       }
-      return finish(row, row.approvedBy);
+      return finish(row, approved.approvedBy);
     },
 
     async startPhone(device) {
@@ -493,16 +526,8 @@ export function createCliSignInService(
     },
 
     async poll(pollToken) {
-      const parsed = POLL_TOKEN_PATTERN.exec(pollToken);
-      const row = parsed ? await store.find(parsed[1]) : null;
-      if (
-        !row ||
-        row.flow !== "phone" ||
-        row.pollTokenHash === null ||
-        !sameDigest(sha256(pollToken), row.pollTokenHash)
-      ) {
-        return refused("invalid");
-      }
+      const row = await phoneRowFor(pollToken);
+      if (!row) return refused("invalid");
       if (!deps.phoneSignInAllowed()) return refused("phone-sign-in-off");
       const refusal = finishRefusal(row, now());
       if (refusal === "pending") return { ok: true, status: "pending" };

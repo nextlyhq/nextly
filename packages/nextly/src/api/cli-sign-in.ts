@@ -58,7 +58,7 @@ import {
 import { withErrorHandler } from "./with-error-handler";
 
 /** Where the admin's sign-in pages are, for the command line to open. */
-export const CLI_SIGN_IN_PAGES = {
+const CLI_SIGN_IN_PAGES = {
   browser: "/admin/cli-sign-in",
   phone: "/admin/cli-sign-in/code",
 } as const;
@@ -421,37 +421,38 @@ export function createCliSignInHandlers(
     }
   );
 
+  /**
+   * A step a signed-in person takes on a phone sign-in by its code: the
+   * person, from the site's own origin, the code, counted against the entry
+   * limit before it is looked up, and the service.
+   */
+  async function phoneStep(request: Request) {
+    const deps = await load();
+    const userId = await signedInPerson(deps, request);
+    const { code } = await bodyOf(request, codeSchema);
+    await admitCodeEntry(deps, request, userId);
+    return { signIns: deps.signIns, userId, code };
+  }
+
   const findPhoneSignIn = privateToSession(
     withErrorHandler(async (request: Request) => {
-      const deps = await load();
-      const userId = await signedInPerson(deps, request);
-      const { code } = await bodyOf(request, codeSchema);
-      await admitCodeEntry(deps, request, userId);
-      const found = await deps.signIns.findPhone(code);
+      const { signIns, code } = await phoneStep(request);
+      const found = await signIns.findPhone(code);
       if (!found.ok) throw pageRefusal(found.reason, "find-phone");
       return respondDoc(detailsBody(found.details));
     })
   );
 
   const approvePhoneSignIn = withErrorHandler(async (request: Request) => {
-    const deps = await load();
-    const userId = await signedInPerson(deps, request);
-    const { code } = await bodyOf(request, codeSchema);
-    await admitCodeEntry(deps, request, userId);
-    const approved = await deps.signIns.approvePhone({
-      userCode: code,
-      userId,
-    });
+    const { signIns, userId, code } = await phoneStep(request);
+    const approved = await signIns.approvePhone({ userCode: code, userId });
     if (!approved.ok) throw pageRefusal(approved.reason, "approve-phone");
     return respondAction("Approved. Your terminal is finishing the sign-in.");
   });
 
   const denyPhoneSignIn = withErrorHandler(async (request: Request) => {
-    const deps = await load();
-    const userId = await signedInPerson(deps, request);
-    const { code } = await bodyOf(request, codeSchema);
-    await admitCodeEntry(deps, request, userId);
-    const denied = await deps.signIns.denyPhone(code);
+    const { signIns, code } = await phoneStep(request);
+    const denied = await signIns.denyPhone(code);
     if (!denied.ok) throw pageRefusal(denied.reason, "deny-phone");
     return respondAction("Denied. The command line was not signed in.");
   });

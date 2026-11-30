@@ -9,7 +9,7 @@
  * @module cli/commands/login-site
  */
 /** Where a site serves its API, under its own origin. */
-export const SITE_API_PATH = "/admin/api";
+const SITE_API_PATH = "/admin/api";
 
 /** The narrow view of `fetch` the command line uses. */
 export type SiteFetch = (

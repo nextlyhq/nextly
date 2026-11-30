@@ -21,28 +21,78 @@ import {
   approvePhoneSignIn,
   denyPhoneSignIn,
   findPhoneSignIn,
-  type CliSignInDetails,
 } from "@admin/services/cliSignInApi";
 
 import {
-  CliSignInLoading,
-  CliSignInOutcome,
-  CliSignInRequestCard,
+  CliSignInDecision,
+  type CliSignInPageState,
 } from "./cli-sign-in-details";
 
 interface CliSignInCodePageProps {
   searchParams?: Record<string, string | string[] | undefined>;
 }
 
-type PageState =
-  | { kind: "entering"; problem?: string }
-  | { kind: "loading" }
-  | { kind: "asking"; details: CliSignInDetails }
-  | { kind: "approved" | "denied" }
-  | { kind: "refused"; message: string };
+type PageState = { kind: "entering"; problem?: string } | CliSignInPageState;
 
 const NOT_FOUND =
   "No sign-in is waiting for that code. Check the code in your terminal; it lasts ten minutes.";
+
+/** Where the person types the code their terminal shows. */
+function CodeEntryCard({
+  code,
+  problem,
+  onChange,
+  onSubmit,
+}: {
+  code: string;
+  problem?: string;
+  onChange: (code: string) => void;
+  onSubmit: () => void;
+}): JSX.Element {
+  function submit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (code.trim()) onSubmit();
+  }
+  return (
+    <AuthStatusCard
+      title="Sign in a command line"
+      description="Enter the code your terminal shows. You will see what is asking before you approve."
+    >
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <label
+          htmlFor="cli-sign-in-code"
+          className="text-sm font-medium text-foreground"
+        >
+          Code
+        </label>
+        <Input
+          id="cli-sign-in-code"
+          value={code}
+          onChange={event => onChange(event.target.value)}
+          autoComplete="one-time-code"
+          autoCapitalize="characters"
+          spellCheck={false}
+          placeholder="BCDF-GHJK"
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? "cli-sign-in-code-problem" : undefined}
+          className="font-mono tracking-widest"
+        />
+        {problem ? (
+          <p
+            id="cli-sign-in-code-problem"
+            role="alert"
+            className="text-sm text-destructive"
+          >
+            {problem}
+          </p>
+        ) : null}
+        <Button type="submit" disabled={!code.trim()}>
+          Continue
+        </Button>
+      </form>
+    </AuthStatusCard>
+  );
+}
 
 export default function CliSignInCodePage({
   searchParams,
@@ -68,6 +118,7 @@ export default function CliSignInCodePage({
     }
   }
 
+  // The code the link carried is looked up once, as the page opens.
   useEffect(() => {
     if (fromLink) void find(fromLink);
   }, [fromLink]);
@@ -85,62 +136,21 @@ export default function CliSignInCodePage({
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    if (code.trim()) void find(code);
-  }
-
-  if (state.kind === "loading") return <CliSignInLoading />;
-  if (state.kind === "asking") {
+  if (state.kind === "entering") {
     return (
-      <CliSignInRequestCard
-        details={state.details}
-        busy={busy}
-        onApprove={() => void decide("approve")}
-        onDeny={() => void decide("deny")}
+      <CodeEntryCard
+        code={code}
+        problem={state.problem}
+        onChange={setCode}
+        onSubmit={() => void find(code)}
       />
     );
   }
-  if (state.kind !== "entering") return <CliSignInOutcome outcome={state} />;
   return (
-    <AuthStatusCard
-      title="Sign in a command line"
-      description="Enter the code your terminal shows. You will see what is asking before you approve."
-    >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <label
-          htmlFor="cli-sign-in-code"
-          className="text-sm font-medium text-foreground"
-        >
-          Code
-        </label>
-        <Input
-          id="cli-sign-in-code"
-          value={code}
-          onChange={event => setCode(event.target.value)}
-          autoComplete="one-time-code"
-          autoCapitalize="characters"
-          spellCheck={false}
-          placeholder="BCDF-GHJK"
-          aria-invalid={state.problem ? true : undefined}
-          aria-describedby={
-            state.problem ? "cli-sign-in-code-problem" : undefined
-          }
-          className="font-mono tracking-widest"
-        />
-        {state.problem ? (
-          <p
-            id="cli-sign-in-code-problem"
-            role="alert"
-            className="text-sm text-destructive"
-          >
-            {state.problem}
-          </p>
-        ) : null}
-        <Button type="submit" disabled={!code.trim()}>
-          Continue
-        </Button>
-      </form>
-    </AuthStatusCard>
+    <CliSignInDecision
+      state={state}
+      busy={busy}
+      onDecide={choice => void decide(choice)}
+    />
   );
 }

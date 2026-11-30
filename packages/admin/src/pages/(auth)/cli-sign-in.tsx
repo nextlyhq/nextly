@@ -18,24 +18,16 @@ import {
   approveBrowserSignIn,
   denyBrowserSignIn,
   describeBrowserSignIn,
-  type CliSignInDetails,
 } from "@admin/services/cliSignInApi";
 
 import {
-  CliSignInLoading,
-  CliSignInOutcome,
-  CliSignInRequestCard,
+  CliSignInDecision,
+  type CliSignInPageState,
 } from "./cli-sign-in-details";
 
 interface CliSignInPageProps {
   searchParams?: Record<string, string | string[] | undefined>;
 }
-
-type PageState =
-  | { kind: "loading" }
-  | { kind: "asking"; details: CliSignInDetails }
-  | { kind: "approved" | "denied" }
-  | { kind: "refused"; message: string };
 
 const ENDED =
   "This sign-in has ended or does not exist. Start it again from your terminal.";
@@ -45,7 +37,7 @@ export default function CliSignInPage({
 }: CliSignInPageProps): JSX.Element {
   const requestId =
     typeof searchParams?.request === "string" ? searchParams.request : "";
-  const [state, setState] = useState<PageState>(
+  const [state, setState] = useState<CliSignInPageState>(
     requestId ? { kind: "loading" } : { kind: "refused", message: ENDED }
   );
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
@@ -81,16 +73,11 @@ export default function CliSignInPage({
     }
   }
 
-  if (state.kind === "loading") return <CliSignInLoading />;
-  if (state.kind === "asking") {
-    return (
-      <CliSignInRequestCard
-        details={state.details}
-        busy={busy}
-        onApprove={() => void decide("approve")}
-        onDeny={() => void decide("deny")}
-      />
-    );
-  }
-  return <CliSignInOutcome outcome={state} />;
+  return (
+    <CliSignInDecision
+      state={state}
+      busy={busy}
+      onDecide={choice => void decide(choice)}
+    />
+  );
 }

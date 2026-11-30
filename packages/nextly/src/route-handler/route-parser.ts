@@ -3820,6 +3820,35 @@ function parseSchemaRoutes(
  * - POST /api/collections/products/entries → create entry
  * - POST /api/forms/contact/submit → submit form
  */
+/**
+ * A request's search parameters as route params, which the route's own path
+ * parts are added to. Read in a function of its own so the route table below
+ * holds only route matching.
+ */
+function routeParamsFromSearch(
+  searchParams: URLSearchParams | undefined
+): Record<string, string> {
+  const routeParams: Record<string, string> = {};
+  if (!searchParams) return routeParams;
+  const bracketWhere = new URLSearchParams();
+
+  for (const [key, value] of searchParams.entries()) {
+    if (key.startsWith("where[")) {
+      bracketWhere.append(key, value);
+    } else {
+      routeParams[key] = value;
+    }
+  }
+
+  // Bracket notation where params (e.g. where[slug][equals]=value) travel
+  // to the dispatcher as written, and are parsed there by parseWhereParam()
+  // beside any JSON `where`. Parsing them here would put a refusal outside
+  // the dispatcher's error mapping, where it answers 500 instead of 400.
+  const brackets = bracketWhere.toString();
+  if (brackets) routeParams.whereBrackets = brackets;
+  return routeParams;
+}
+
 export function parseRestRoute(
   params: string[],
   httpMethod: string,
@@ -3828,27 +3857,7 @@ export function parseRestRoute(
   if (params.length === 0) return {};
 
   const [resource, id, subresource, subId, ...additionalParams] = params;
-  const routeParams: Record<string, string> = {};
-
-  // Add search parameters to routeParams
-  if (searchParams) {
-    const bracketWhere = new URLSearchParams();
-
-    for (const [key, value] of searchParams.entries()) {
-      if (key.startsWith("where[")) {
-        bracketWhere.append(key, value);
-      } else {
-        routeParams[key] = value;
-      }
-    }
-
-    // Bracket notation where params (e.g. where[slug][equals]=value) travel
-    // to the dispatcher as written, and are parsed there by parseWhereParam()
-    // beside any JSON `where`. Parsing them here would put a refusal outside
-    // the dispatcher's error mapping, where it answers 500 instead of 400.
-    const brackets = bracketWhere.toString();
-    if (brackets) routeParams.whereBrackets = brackets;
-  }
+  const routeParams = routeParamsFromSearch(searchParams);
 
   // Handle /api/me endpoint for current user
   // For /api/me/permissions, id = "permissions" (sub-resource)

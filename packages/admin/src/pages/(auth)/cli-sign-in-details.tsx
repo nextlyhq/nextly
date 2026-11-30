@@ -34,7 +34,7 @@ function Detail({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-export interface CliSignInRequestCardProps {
+interface CliSignInRequestCardProps {
   details: CliSignInDetails;
   /** Which choice is being sent, while it is. */
   busy: "approve" | "deny" | null;
@@ -43,7 +43,7 @@ export interface CliSignInRequestCardProps {
 }
 
 /** The sign-in a command line asks for, and Approve or Deny. */
-export function CliSignInRequestCard({
+function CliSignInRequestCard({
   details,
   busy,
   onApprove,
@@ -89,7 +89,7 @@ export function CliSignInRequestCard({
 }
 
 /** A sign-in page waiting for the site's answer. */
-export function CliSignInLoading(): JSX.Element {
+function CliSignInLoading(): JSX.Element {
   return (
     <AuthStatusCard
       title="Sign in a command line"
@@ -104,7 +104,7 @@ export function CliSignInLoading(): JSX.Element {
 }
 
 /** How a sign-in page ends: approved, denied, or refused with the site's words. */
-export function CliSignInOutcome({
+function CliSignInOutcome({
   outcome,
 }: {
   outcome: { kind: "approved" | "denied" | "refused"; message?: string };
@@ -133,4 +133,35 @@ export function CliSignInOutcome({
       }
     />
   );
+}
+
+/** Where a sign-in page stands, once it is past asking for a code. */
+export type CliSignInPageState =
+  | { kind: "loading" }
+  | { kind: "asking"; details: CliSignInDetails }
+  | { kind: "approved" | "denied" }
+  | { kind: "refused"; message: string };
+
+/** A sign-in page's card for where it stands: loading, asking, or how it ended. */
+export function CliSignInDecision({
+  state,
+  busy,
+  onDecide,
+}: {
+  state: CliSignInPageState;
+  busy: "approve" | "deny" | null;
+  onDecide: (choice: "approve" | "deny") => void;
+}): JSX.Element {
+  if (state.kind === "loading") return <CliSignInLoading />;
+  if (state.kind === "asking") {
+    return (
+      <CliSignInRequestCard
+        details={state.details}
+        busy={busy}
+        onApprove={() => onDecide("approve")}
+        onDeny={() => onDecide("deny")}
+      />
+    );
+  }
+  return <CliSignInOutcome outcome={state} />;
 }

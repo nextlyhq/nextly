@@ -29,7 +29,7 @@ export interface LoopbackListener {
 }
 
 /** The only address the listener binds. */
-export const LOOPBACK_HOST = "127.0.0.1";
+const LOOPBACK_HOST = "127.0.0.1";
 
 const CALLBACK_PATH = "/callback";
 

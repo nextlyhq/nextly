@@ -11,6 +11,7 @@
  *
  * @module auth/cli-sign-in/place
  */
+import { plainText } from "./plain-text";
 
 /** Country codes that name no place: unknown, and Tor. */
 const NO_PLACE_COUNTRIES = new Set(["XX", "T1"]);
@@ -36,20 +37,11 @@ function countryOf(value: string | null): string | null {
  */
 function cityOf(value: string | null): string | null {
   if (value === null) return null;
-  let city: string;
   try {
-    city = decodeURIComponent(value).trim();
+    return plainText(decodeURIComponent(value), LONGEST_CITY);
   } catch {
     return null;
   }
-  if (city === "" || city.length > LONGEST_CITY) return null;
-  // No control characters: the page shows the city in a sentence, where a
-  // line break could pass for words of the page's own.
-  for (const character of city) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code < 0x20 || (code >= 0x7f && code < 0xa0)) return null;
-  }
-  return city;
 }
 
 /** Where the request came from, roughly, or null when that is unknown. */
