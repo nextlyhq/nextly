@@ -221,6 +221,8 @@ Releases up to now: a running site sends nothing. Still to come: from the releas
 
 The site ID is a random site ID, made when the site first starts and kept in the site's own database, never worked out from the site's address, its owner, its content or its server. A copy of the database keeps the ID and reports its own role, so a copy is not counted as a second site. A `.nextly` archive, an import or a copy between sites never carries the ID.
 
+The milestones also carry the project's install ID, if the installer made one.
+
 A site sends while its "Share anonymous usage data" switch is on. The switch is on the first admin screen and in Settings, and only people who may change the site's general settings can change it. It starts off for a project whose installer run was told no. A site sends nothing when `NEXTLY_TELEMETRY_DISABLED` or `DO_NOT_TRACK` is set to `1` or `true` on its server, when `CI` is set, or when it runs under a test runner: `NODE_ENV=test`, or any of these variables:
 
 {/* telemetry-catalog:site-off-rules start */}
