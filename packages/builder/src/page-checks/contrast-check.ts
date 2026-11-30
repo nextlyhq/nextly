@@ -292,31 +292,44 @@ function contrastFinding(
     needs
   );
   if (tooLow === undefined) return undefined;
-  const [first, ...rest] = tooLow.modes.map(mode =>
-    waysToRead(color, background, tokens, mode)
-  );
-  // A dark-mode pair can need the opposite of the light one (gray text on a
-  // pale surface, and on a near-black one): one direction can't fix both, so
-  // dark mode then gets its own words rather than advice that makes it worse.
+  return {
+    nodeId: node.id,
+    what: tooLow.what,
+    why: WHY,
+    todo: adviceWords(
+      tooLow.modes.map(mode => waysToRead(color, background, tokens, mode)),
+      needs
+    ),
+    fix: { tab: "style", id: "color" },
+  };
+}
+
+/**
+ * The advice for the failing modes, first-named first. A dark-mode pair can
+ * need the opposite of the light one (gray text on a pale surface, and on a
+ * near-black one): one direction can't fix both, so dark mode then gets its
+ * own words rather than advice that makes it worse.
+ */
+function adviceWords(ways: readonly Ways[], needs: number): string {
+  const [first = { text: "darker", background: "lighter" }, ...rest] = ways;
   const darkOwn = rest.find(
-    way => way.text !== first?.text || way.background !== first.background
+    way => way.text !== first.text || way.background !== first.background
   );
   const inDark =
     darkOwn === undefined
       ? ""
       : ` In dark mode, use a ${darkOwn.text} text color, or a ${darkOwn.background} background.`;
-  const way = first ?? { text: "darker", background: "lighter" };
-  return {
-    nodeId: node.id,
-    what: tooLow.what,
-    why: WHY,
-    todo: `Use a ${way.text} text color, or a ${way.background} background, for at least ${String(needs)}:1.${inDark}`,
-    fix: { tab: "style", id: "color" },
-  };
+  return `Use a ${first.text} text color, or a ${first.background} background, for at least ${String(needs)}:1.${inDark}`;
 }
 
 /** Which way a color should move for the pair to read. */
 type Way = "lighter" | "darker";
+
+/** Which way the text and the background should each go. */
+interface Ways {
+  readonly text: Way;
+  readonly background: Way;
+}
 
 const WHITE: Rgb = { r: 255, g: 255, b: 255, a: 1 };
 const BLACK: Rgb = { r: 0, g: 0, b: 0, a: 1 };
@@ -347,7 +360,7 @@ function waysToRead(
   background: StyleValue,
   tokens: SiteTokenSet | undefined,
   mode: TokenMode
-): { readonly text: Way; readonly background: Way } {
+): Ways {
   const ground = channelsOf(background, tokens, mode);
   const ink = channelsOf(color, tokens, mode);
   // Both were read to measure the ratio, so this never answers here; the
