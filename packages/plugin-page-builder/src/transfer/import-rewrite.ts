@@ -279,13 +279,23 @@ function rewritePlacement(
 const NO_EXPOSURES: ReadonlySet<string> = new Set();
 
 /**
+ * What a style value the file does not carry becomes: its id behind a
+ * prefix no style the site makes can hold, so it never binds to a style
+ * this site keeps under the same id.
+ */
+const UNCARRIED_STYLE_PREFIX = "missing:";
+
+/**
  * Values keyed by exposure, with the media an image value names and the
  * block style a style value chooses mapped; every other value as it was.
  *
  * A block style the file does not carry was no style on the source either
- * (a deleted one, drawing the component's own there), so its value is left
- * behind, as a class the file does not carry is, and the copy draws its
- * component's own style here too. The import is never refused for one.
+ * (a deleted one, drawing the component's own there). Its value is kept as
+ * one that names no style here ({@link UNCARRIED_STYLE_PREFIX}), so it still
+ * takes the place of the variant's, and the copy draws its component's own
+ * style here too, as it did there, its panel saying so. It never binds to
+ * whatever this site holds under the same id, as a class the file does not
+ * carry never does, and the import is never refused for one.
  */
 function rewriteValues(
   overrides: Record<string, unknown>,
@@ -299,8 +309,8 @@ function rewriteValues(
   for (const [exposure, value] of Object.entries(overrides)) {
     const style = exposures.styles.has(exposure) ? styleIdOf(value) : undefined;
     if (style !== undefined) {
-      const to = maps.classes.get(style);
-      if (to !== undefined) next[exposure] = to;
+      next[exposure] =
+        maps.classes.get(style) ?? `${UNCARRIED_STYLE_PREFIX}${style}`;
       continue;
     }
     const media = exposures.images.has(exposure) ? mediaIdOf(value) : undefined;

@@ -347,7 +347,7 @@ describe("a component's block style values", () => {
       new Set(id === "c-src" ? ["look"] : []),
   };
 
-  it("maps a copy's style to the style as the site will hold it, and leaves one the file doesn't carry", () => {
+  it("maps a copy's style to the style as the site will hold it, and keeps one the file doesn't carry naming none", () => {
     const page: BlockDocument = {
       formatVersion: 1,
       kind: "page",
@@ -378,9 +378,11 @@ describe("a component's block style values", () => {
     const rewritten = rewriteDocument(page, maps, styled);
     expect(rewritten.nodes.map(node => node.props.overrides)).toEqual([
       { look: "k-dst" },
-      // Not carried: the copy draws its component's own style, and the import
-      // is not refused for it.
-      { title: "Kept" },
+      // Not carried: kept as a value naming no style here, so it still takes
+      // the place of a variant's and the copy draws its component's own
+      // style, never one this site holds under the same id. The import is
+      // not refused for it.
+      { look: "missing:k-gone", title: "Kept" },
       // The block's own look names no style.
       { look: "" },
     ]);

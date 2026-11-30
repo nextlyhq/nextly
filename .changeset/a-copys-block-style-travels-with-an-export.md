@@ -30,4 +30,4 @@
 "nextly": patch
 ---
 
-Exporting a pattern, a component or a Layout carries the block styles its component copies and variants choose through a Style property, and importing it points each one at the style as the destination site holds it, renamed where it clashes. A style the file doesn't carry (deleted on the source) is left out, so the copy draws its component's own style and the import goes ahead.
+Exporting a pattern, a component or a Layout carries the block styles its component copies and variants choose through a Style property, and importing it points each one at the style as the destination site holds it, renamed where it clashes. A style the file doesn't carry (deleted on the source) is kept as a value naming no style, so the copy still draws its component's own style, as it did on the source, and the import goes ahead.
