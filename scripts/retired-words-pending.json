@@ -164,9 +164,6 @@
     "Not saved: this field {…}.",
     "That field is no longer on this component."
   ],
-  "packages/builder/src/panels/design/block-look-rows.ts": [
-    "Default · every {…} starts from this look; other looks are laid on top"
-  ],
   "packages/builder/src/panels/design/tokens-studio.ts": [
     "A token needs a name.",
     "A name is at most {…} characters when it is what the token is written under.",
@@ -209,9 +206,6 @@
     "Inspector"
   ],
   "packages/builder/src/shell/shell-top-bar.tsx": ["Inspector"],
-  "packages/builder/src/styles/block-style-actions.ts": [
-    "Saved looks for one kind of block. ★ is the look a block has until you pick another."
-  ],
   "packages/builder/src/styles/breakpoints.ts": [
     "A viewport breakpoint needs a maximum width. Without one it would apply at every width and override the base."
   ],

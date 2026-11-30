@@ -212,7 +212,7 @@ describe("the list", () => {
       )?.textContent;
     };
     expect(lineOf("Block styles")).toBe(
-      "Saved looks for one kind of block. ★ is the look a block has until you pick another."
+      "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
     );
     expect(lineOf("Shared styles")).toBe("Your own styles for any block.");
     // Shown as text, not only said.
@@ -246,7 +246,7 @@ describe("the list", () => {
     expect(within(looks).getByText("Outline")).toBeTruthy();
   });
 
-  it("lists each block type's own look first, with the ★ Default chip and no count, and edits a look on a click", async () => {
+  it("lists each block type's own look first, with the ★ Default badge and no count, and edits a look on a click", async () => {
     const primary: NamedClass = {
       id: "look:core/button:primary",
       slug: "button-primary",
@@ -274,7 +274,7 @@ describe("the list", () => {
     });
     const looks = screen.getByRole("region", { name: "Block styles" });
     const rows = [
-      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__row"),
+      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__pick"),
     ];
     // What each row draws: its name is heard from a hidden text of its own.
     const drawn = (each: HTMLElement): string => {
@@ -286,9 +286,10 @@ describe("the list", () => {
       "ButtonPrimary★ Default",
       "ButtonOutline",
     ]);
-    // The own look says what it covers, on hover and to a screen reader.
-    expect(rows[0]?.getAttribute("aria-description")).toBe(
-      "Default · every Button starts from this look; other looks are laid on top"
+    // The own look says what it covers, in place of a count, to a screen
+    // reader as in its tooltip.
+    expect(nameOf(rows[0] as HTMLElement)).toBe(
+      "Primary, default, Every button starts from this style"
     );
     expect(rows.map(each => each.getAttribute("aria-pressed"))).toEqual([
       "false",
@@ -358,8 +359,12 @@ describe("the list", () => {
     const looks = screen.getByRole("region", { name: "Block styles" });
     const look = within(looks).getByRole("button", { name: /^Outline, / });
     expect(nameOf(look)).toBe("Outline, 2 blocks on this page · on 3 pages");
-    expect(look.getAttribute("title")).toBe(
-      "2 blocks on this page · on 3 pages"
+    // Said on hover and focus too, in the card's tooltip.
+    await act(async () => {
+      look.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Outline2 blocks on this page · on 3 pages"
     );
     // The control: the shared style beside it says its page blocks the same way.
     expect(nameOf(row(/^Card, \.nx-c-card/))).toBe(
@@ -396,11 +401,13 @@ describe("the list", () => {
         .getAllByRole("button", { pressed: false })
         .map(each => nameOf(each));
     // The control: with no search, both are listed.
-    expect(lookNames()).toEqual(["Primary, default", "Square, default"]);
+    const primaryName = "Primary, default, Every button starts from this style";
+    const squareName = "Square, default, Every image starts from this style";
+    expect(lookNames()).toEqual([primaryName, squareName]);
     fireEvent.change(search, { target: { value: "Square" } });
-    expect(lookNames()).toEqual(["Square, default"]);
+    expect(lookNames()).toEqual([squareName]);
     fireEvent.change(search, { target: { value: "Primary" } });
-    expect(lookNames()).toEqual(["Primary, default"]);
+    expect(lookNames()).toEqual([primaryName]);
   });
 
   it("finds a look by a value it sets, as it finds a shared style", async () => {
