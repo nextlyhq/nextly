@@ -35,6 +35,7 @@ import {
 import { decodeCursor, encodeCursor } from "./cursors";
 import {
   errorAnswer,
+  logSafely,
   nearestNames,
   newRequestId,
   type ToolLogger,
@@ -92,8 +93,6 @@ export interface ServedTool {
 export interface ToolSetOptions {
   /** The door these tools are for; only operations that run on it are served. */
   readonly door: Door;
-  /** The adapter's table; the package's own unless a test gives another. */
-  readonly table?: readonly ToolTableRow[];
   /** The most elements one call's arguments may hold. */
   readonly maxInputElements?: number;
 }
@@ -408,7 +407,8 @@ async function validResult(
 ): Promise<{ readonly result: unknown } | undefined> {
   const context = { requestId, tool: tool.name, operation: tool.operation.id };
   if (tool.paged && outcome.page === undefined) {
-    logger.error(
+    logSafely(
+      logger,
       "@nextlyhq/mcp: a list operation answered without its page",
       context
     );
@@ -418,7 +418,8 @@ async function validResult(
     outcome.result
   );
   if (!checked.issues) return { result: checked.value };
-  logger.error(
+  logSafely(
+    logger,
     "@nextlyhq/mcp: an operation's result failed its output schema",
     {
       ...context,
@@ -539,13 +540,44 @@ function answerTooLargeNext(tool: ServedTool): string {
 }
 
 /**
+ * This call's request ID: the door's, or a fresh one when the door gives none,
+ * gives something that isn't text, or throws. The door's function runs before
+ * anything can be answered, so a throw from it, or a value the answer can't
+ * write, would reach the protocol library, which sends the thrown message to
+ * the agent.
+ */
+function requestIdFor(binding: ToolBinding<unknown>): string {
+  try {
+    const given: unknown = binding.requestId?.();
+    return typeof given === "string" ? given : newRequestId();
+  } catch {
+    return newRequestId();
+  }
+}
+
+/**
  * Builds a door's tools from `source`, once. Throws (`INVALID_INPUT`) with
  * every problem found when any tool can't be served: no row in the table, a
- * bad name, a schema that can't describe itself.
+ * bad name, a schema that can't describe itself. Every tool is checked
+ * against the adapter's own table, which no door can replace.
  */
 export function buildToolSet<Caller>(
   source: OperationSource<Caller>,
   options: ToolSetOptions
+): ToolSet<Caller> {
+  return toolSetWithTable(source, options, TOOL_TABLE);
+}
+
+/**
+ * {@link buildToolSet} against `table` instead of the adapter's own, for the
+ * package's tests, whose fixture operations have no row there. The package's
+ * entry point doesn't export it, so a door can't serve a tool the reviewed
+ * table doesn't name.
+ */
+export function toolSetWithTable<Caller>(
+  source: OperationSource<Caller>,
+  options: ToolSetOptions,
+  table: readonly ToolTableRow[]
 ): ToolSet<Caller> {
   const maxInputElements =
     options.maxInputElements ?? DEFAULT_MAX_INPUT_ELEMENTS;
@@ -553,7 +585,7 @@ export function buildToolSet<Caller>(
     .filter(operation => servedOn(operation, options.door))
     .map(operation => ({ name: source.toolNameOf(operation), operation }));
 
-  const names = nameMapOf(named, options.table ?? TOOL_TABLE);
+  const names = nameMapOf(named, table);
   const problems = [...names.problems];
   const tools: ServedTool[] = [];
   for (const { name, operation } of named) {
@@ -573,7 +605,7 @@ export function buildToolSet<Caller>(
     tool: ServedTool,
     args: unknown
   ): Promise<CallToolResult> {
-    const requestId = binding.requestId?.() ?? newRequestId();
+    const requestId = requestIdFor(binding);
     const refuse = (
       error: unknown,
       extra: {
