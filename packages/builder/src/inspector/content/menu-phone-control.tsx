@@ -7,11 +7,12 @@
  * size below it ("Tablet and smaller"). Left unset, the first screen size
  * below Desktop is the one chosen, as the Menu reads it where it is drawn.
  *
- * Under it, while the canvas shows a screen size the Menu shows "☰" at,
+ * Under it, while the canvas is laid out at a width the Menu shows "☰" at,
  * "Preview: Closed · Open" opens the phone menu on the canvas only. Whether
  * "☰" shows there is asked of the rule the Menu's own rules are written
- * from (`phoneMenuWidthOf`), at the screen size the canvas is laid out at,
- * so the panel and the canvas can't disagree about it. Nothing about the
+ * from (`phoneMenuWidthOf`), at the width the canvas's window has, which is
+ * what their `max-width` query reads, so the panel and the canvas can't
+ * disagree about it (a preview width dragged between two sizes included). Nothing about the
  * preview is stored: the page a visitor gets starts closed.
  *
  * @module menu-phone-control
@@ -36,24 +37,16 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { useCanvasFrame } from "../../canvas/canvas-frame-context";
 import { useHeld, useMenuShownHolders } from "../../canvas/hovered-block";
 import { MENU_WORDS } from "../../glossary/words";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps } from "./content-services";
 
-/**
- * The site's screen sizes and the one the canvas is laid out at, as the
- * Content tab knows them. Nothing outside a Content tab.
- */
-export interface MenuScreenSizes {
-  readonly sizes: BreakpointSet | undefined;
-  /** The screen size the canvas shows, by id; the base where unset. */
-  readonly shown: string | undefined;
-}
-
-export const MenuScreenSizesContext: React.Context<MenuScreenSizes> =
-  React.createContext<MenuScreenSizes>({ sizes: undefined, shown: undefined });
+/** The site's screen sizes, as the Content tab knows them. */
+export const MenuScreenSizesContext: React.Context<BreakpointSet | undefined> =
+  React.createContext<BreakpointSet | undefined>(undefined);
 
 /** The site's screen sizes with a width, smallest first. */
 function sizesWithWidth(sizes: BreakpointSet | undefined): BreakpointDef[] {
@@ -113,24 +106,30 @@ function phoneMenuChoiceOf(
 }
 
 /**
- * Whether the Menu draws "☰" at the screen size the canvas shows: the width
- * its rules show "☰" at, from the one rule they are written from, against
- * that size's own largest width. The canvas is laid out at a width inside
- * the size it shows, and a size's range runs from above the next smaller one
- * up to its own width, so the rules' `max-width` query holds there exactly
- * when it holds at the size's own width. The base, with no width, is wider
- * than any size, so "☰" shows there only at "All screen sizes".
+ * Whether the Menu draws "☰" on a canvas laid out `canvasWidth` wide: the
+ * width its rules show "☰" at, from the one rule they are written from, and
+ * their `max-width` query, read against the canvas's width. Nothing where
+ * the canvas's width is not known.
  */
 export function phoneMenuDrawnAt(
   stored: unknown,
   sizes: BreakpointSet | undefined,
-  shown: string | undefined
+  canvasWidth: number | undefined
 ): boolean {
   const width = phoneMenuWidthOf(stored, sizes?.viewport);
   if (width === "all") return true;
-  if (width === "never") return false;
-  const size = sizes?.viewport.find(each => each.id === shown);
-  return typeof size?.maxWidth === "number" && size.maxWidth <= width;
+  if (width === "never" || canvasWidth === undefined) return false;
+  return canvasWidth <= width;
+}
+
+/**
+ * The width the canvas's page is laid out at, as its media queries read it:
+ * its window's, scrollbar and all, as the canvas reads it to stripe the
+ * blocks hidden there. Read again whenever the frame reports a new viewport.
+ */
+function useCanvasMediaWidth(): number | undefined {
+  const canvas = useCanvasFrame();
+  return canvas.window?.innerWidth ?? canvas.viewport?.width;
 }
 
 /** The row of choices the Content tab draws a few options with. */
@@ -177,7 +176,7 @@ function PhonePreview({
 
 /**
  * "Show ☰ menu on", and "Preview: Closed · Open" under it while the canvas
- * shows a screen size the Menu shows "☰" at. `Segmented` is the Content
+ * is laid out at a width the Menu shows "☰" at. `Segmented` is the Content
  * tab's own row of choices, handed in so the two read alike.
  */
 export function MenuPhoneMenuOnControl({
@@ -189,10 +188,10 @@ export function MenuPhoneMenuOnControl({
 }: ContentControlProps & {
   readonly Segmented: SegmentedComponent;
 }): React.JSX.Element {
-  const { sizes, shown } = React.useContext(MenuScreenSizesContext);
+  const sizes = React.useContext(MenuScreenSizesContext);
   const { options, labels } = phoneMenuChoices(prop.schema, sizes);
   const chosen = phoneMenuChoiceOf(prop.value, sizes);
-  const drawn = phoneMenuDrawnAt(prop.value, sizes, shown);
+  const drawn = phoneMenuDrawnAt(prop.value, sizes, useCanvasMediaWidth());
   return (
     <>
       <div className="nx-inspector__field" data-content-control="select">

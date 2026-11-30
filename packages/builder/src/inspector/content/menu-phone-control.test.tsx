@@ -24,7 +24,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { editedBreakpointAtWidth } from "../../canvas/canvas-width";
 import {
   HoveredBlockProvider,
   useMenuShownHolders,
@@ -81,14 +80,23 @@ function Holders(): null {
   return null;
 }
 
-/** A Menu, its panel open on it at the screen size the canvas shows. */
+/** The canvas's window laid out `width` wide, as its media queries read it. */
+function canvasAt(width: number): void {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    value: width,
+  });
+}
+
+/** A Menu, its panel open on it, the canvas laid out `width` wide. */
 async function mount(
   props: Record<string, unknown>,
   {
     sizes = DEFAULT_SIZES,
-    shown = "desktop",
-  }: { sizes?: BreakpointSet; shown?: string } = {}
+    width = 1440,
+  }: { sizes?: BreakpointSet; width?: number } = {}
 ) {
+  canvasAt(width);
   const { menu } = await import("@nextlyhq/blocks-react/blocks");
   registerBlocks([menu] as never, { source: "menu-phone-control-test" });
   const document = {
@@ -118,14 +126,21 @@ async function mount(
     undoDepth: 0,
     composed: () => undefined,
   } as unknown as EditorState;
-  const panel = (at: string) => (
+  const panel = (at: number) => (
     <HoveredBlockProvider>
       <Holders />
-      <InspectorPanel editor={editor} breakpoints={sizes} breakpoint={at} />
+      {/* Keyed by the width only so a test can draw it again at another. */}
+      <InspectorPanel key={String(at)} editor={editor} breakpoints={sizes} />
     </HoveredBlockProvider>
   );
-  const view = render(panel(shown));
-  return { apply, show: (at: string) => view.rerender(panel(at)) };
+  const view = render(panel(width));
+  return {
+    apply,
+    show: (at: number) => {
+      canvasAt(at);
+      view.rerender(panel(at));
+    },
+  };
 }
 
 /** "Show ☰ menu on", its choices as the menu lists them, and the one chosen. */
@@ -201,34 +216,31 @@ describe('"Preview: Closed · Open"', () => {
     const { show } = await mount({});
     // Desktop: the links show, no ☰.
     expect(preview()).toBeNull();
-    show("tablet");
+    show(900);
     expect(preview()).not.toBeNull();
-    show("mobile");
+    show(500);
     expect(preview()).not.toBeNull();
   });
 
   it("follows the Menu's own choice", async () => {
-    const { show } = await mount(
-      { phoneMenuOn: "mobile" },
-      { shown: "tablet" }
-    );
+    const { show } = await mount({ phoneMenuOn: "mobile" }, { width: 900 });
     expect(preview()).toBeNull();
-    show("mobile");
+    show(500);
     expect(preview()).not.toBeNull();
   });
 
   it("asks nothing of a Menu that never folds, and everything of one that always does", async () => {
-    const { show } = await mount({ phoneMenuOn: "never" }, { shown: "mobile" });
+    const { show } = await mount({ phoneMenuOn: "never" }, { width: 500 });
     expect(preview()).toBeNull();
     cleanup();
     clearBlocks();
-    await mount({ phoneMenuOn: "always" }, { shown: "desktop" });
+    await mount({ phoneMenuOn: "always" }, { width: 1440 });
     expect(preview()).not.toBeNull();
     void show;
   });
 
   it("opens the phone menu on the canvas, and closes it, storing nothing", async () => {
-    const { apply, show } = await mount({}, { shown: "mobile" });
+    const { apply, show } = await mount({}, { width: 500 });
     const group = preview();
     if (group === null) throw new Error("no preview");
     expect(
@@ -258,17 +270,16 @@ describe('"Preview: Closed · Open"', () => {
       within(group).getByRole("radio", { name: "Open", hidden: true })
     );
     // Gone once the canvas shows a size with no ☰.
-    show("desktop");
+    show(1440);
     expect(holders?.phone.get()).toBeNull();
     expect(apply).not.toHaveBeenCalled();
   });
 });
 
 describe("the panel's rule and the canvas's media query", () => {
-  it("agree at every width, between screen sizes as well as at them", () => {
-    // The canvas is laid out at a width; the Menu's rules show ☰ where that
-    // width is at most the chosen size's (`@media (max-width: W)`). The panel
-    // asks the screen size the canvas shows at that width instead.
+  it("follow the canvas's own width, a preview width dragged between screen sizes included", () => {
+    // The Menu's rules show ☰ where the canvas's width is at most the
+    // chosen size's (`@media (max-width: W)`); the panel asks the same.
     for (const sizes of [DEFAULT_SIZES, WITH_SMALL_PHONE]) {
       for (const choice of [
         undefined,
@@ -283,13 +294,18 @@ describe("the panel's rule and the canvas's media query", () => {
           const at = phoneMenuWidthOf(choice, sizes.viewport);
           const query =
             at === "all" ? true : at === "never" ? false : width <= at;
-          const shown = editedBreakpointAtWidth(sizes, width);
           expect(
-            phoneMenuDrawnAt(choice, sizes, shown),
-            `${String(choice)} at ${String(width)}px (${shown})`
+            phoneMenuDrawnAt(choice, sizes, width),
+            `${String(choice)} at ${String(width)}px`
           ).toBe(query);
         }
       }
     }
+    // Between Mobile (767) and Tablet (991), a Menu showing ☰ at Mobile
+    // and smaller shows the links; one at Tablet and smaller shows ☰.
+    expect(phoneMenuDrawnAt("mobile", DEFAULT_SIZES, 880)).toBe(false);
+    expect(phoneMenuDrawnAt("tablet", DEFAULT_SIZES, 880)).toBe(true);
+    // A canvas whose width is not known shows nothing to preview.
+    expect(phoneMenuDrawnAt("tablet", DEFAULT_SIZES, undefined)).toBe(false);
   });
 });

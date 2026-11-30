@@ -55,6 +55,14 @@ function Canvas({ initial }: { initial: BlockDocument }) {
       <button type="button" onClick={() => toggled.push("more")}>
         <span data-nx-prop={menuLabelProp("more")}>More</span>
       </button>
+      {/* The same words in the fold the phone menu shows in its place. */}
+      <details data-nx-menu-fold="">
+        <summary>
+          <span data-nx-prop={menuLabelProp("more")} data-fold="">
+            More
+          </span>
+        </summary>
+      </details>
       {linksOf(node?.props.links)
         .flatMap(link => [link, ...link.children])
         .map(link => (
@@ -225,5 +233,22 @@ describe("a Menu link's label, edited on the canvas", () => {
     type("more", "Shop");
     press("more", "Enter");
     expect(stored()).toMatchObject({ more: "Shop" });
+  });
+
+  it("opens the copy of a label the canvas shows, from the keyboard", () => {
+    mount();
+    // The phone menu: the button is hidden, the fold's words are drawn.
+    const fold = document.querySelector<HTMLElement>("[data-fold]")!;
+    fold.getClientRects = () =>
+      ({
+        length: 1,
+        item: () => null,
+        [Symbol.iterator]: [][Symbol.iterator],
+      }) as unknown as DOMRectList;
+    act(() => {
+      inline?.begin("m", menuLabelProp("more"));
+    });
+    expect(fold.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(document.activeElement).toBe(fold);
   });
 });

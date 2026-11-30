@@ -102,14 +102,9 @@ function DrawnContentTab({
 }): React.JSX.Element {
   // Why a write was refused, for a field that says so (`prop-refusal.ts`).
   const refusal = usePropRefusal(editor);
-  // The site's screen sizes and the one the canvas shows, for a Menu's
-  // "Show ☰ menu on" and its preview.
-  const sizes = React.useMemo(
-    () => ({ sizes: around?.breakpoints, shown: around?.shown }),
-    [around?.breakpoints, around?.shown]
-  );
   return (
-    <MenuScreenSizesContext.Provider value={sizes}>
+    // The site's screen sizes, for a Menu's "Show ☰ menu on".
+    <MenuScreenSizesContext.Provider value={around?.breakpoints}>
       <PropRefusalContext.Provider value={refusal}>
         <ContentSurface
           // Keyed by node, so a custom inspector holding local state does not
@@ -136,8 +131,6 @@ function DrawnContentTab({
  */
 interface ContentAround {
   readonly breakpoints: BreakpointSet | undefined;
-  /** The screen size the canvas shows, by id; the base where unset. */
-  readonly shown?: string | undefined;
   readonly cascade: PageStyleCascade | undefined;
   readonly renderedTag: string | undefined;
 }

@@ -143,7 +143,11 @@ function Holders(): null {
 async function mount(selectedId: string | null = "m") {
   const root = document.createElement("div");
   root.className = CANVAS_ROOT_CLASS;
-  root.innerHTML = await canvasHtml();
+  // The page as the canvas draws it, in a part of its own, so a test can
+  // draw it again as the canvas does after an edit.
+  const pagePart = document.createElement("div");
+  pagePart.innerHTML = await canvasHtml();
+  root.append(pagePart);
   // As wide screens draw it: each dropdown a popover, its fold hidden.
   const wide = document.createElement("style");
   wide.textContent = "[data-nx-menu-fold]{display:none}";
@@ -172,6 +176,15 @@ async function mount(selectedId: string | null = "m") {
     editor,
     wide,
     redraw: (document: BlockDocument) => view.rerender(drawn(document)),
+    /** The Menu drawn again, new elements in place of the old. */
+    redrawPage: async () => {
+      const html = await canvasHtml();
+      await act(async () => {
+        pagePart.innerHTML = html;
+        // Let the canvas's watcher hear it.
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+    },
   };
 }
 
@@ -307,6 +320,29 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     redraw({ ...DOCUMENT });
     expect(shown.has(dropdown)).toBe(true);
     expect(toggles).toEqual([]);
+  });
+
+  it("opens the open row's dropdown again on the Menu drawn anew", async () => {
+    const { root, redrawPage } = await mount();
+    act(() => holders?.link.set("services"));
+    const before = dropdownOf(root, "services");
+    await redrawPage();
+    const after = dropdownOf(root, "services");
+    expect(after).not.toBe(before);
+    expect(shown.has(after)).toBe(true);
+  });
+
+  it("opens the phone menu again on the Menu drawn anew, and hears its Close", async () => {
+    const { root, redrawPage } = await mount();
+    act(() => holders?.phone.set(true));
+    const before = root.querySelector<HTMLElement>("[data-nx-menu-panel]")!;
+    await redrawPage();
+    const after = root.querySelector<HTMLElement>("[data-nx-menu-panel]")!;
+    expect(after).not.toBe(before);
+    expect(shown.has(after)).toBe(true);
+    expect(holders?.phone.get()).toBe(true);
+    act(() => after.hidePopover());
+    expect(holders?.phone.get()).toBeNull();
   });
 
   it("leaves the cursor where the author chose Open, not in the canvas's Close", async () => {

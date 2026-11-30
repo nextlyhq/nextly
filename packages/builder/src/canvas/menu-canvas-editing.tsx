@@ -223,32 +223,43 @@ export function MenuCanvasEditing({
     };
   }, [selected, openLink, rootOf, canvasFrame]);
 
-  // The phone menu, open while the panel's Preview says so; closed on the
-  // canvas, the Preview goes back to Closed.
+  // The phone menu, open while the panel's Preview says so, on the panel the
+  // canvas draws now: a Menu drawn again (moved in Layers, say) has a new
+  // one, opened in its turn. Closed on the canvas, the Preview goes back to
+  // Closed.
   React.useEffect(() => {
     if (selected === null || !phoneOpen) return;
-    const root = rootOf();
-    const menu = root === null ? null : menuElement(root, selected);
-    const panel =
-      menu === null
-        ? null
-        : (menu.querySelector<HTMLElement>(`[${PANEL}]`) ?? null);
-    if (panel === null) return;
+    let current: HTMLElement | null = null;
     let ours = true;
     const toggled = (event: Event): void => {
       const state = (event as Event & { newState?: string }).newState;
-      if (state === "closed" && ours) holders.phone.set(null);
+      if (state === "closed" && ours && event.target === current) {
+        holders.phone.set(null);
+      }
     };
-    panel.addEventListener("toggle", toggled);
-    // The panel's Close takes focus as it opens, for a visitor; here the
-    // author stays where they chose Open.
-    const focused = layer.current?.ownerDocument.activeElement;
-    show(panel);
-    if (isHTMLElement(focused)) focused.focus({ preventScroll: true });
+    const apply = (): void => {
+      const root = rootOf();
+      const menu = root === null ? null : menuElement(root, selected);
+      const panel = menu?.querySelector<HTMLElement>(`[${PANEL}]`) ?? null;
+      if (panel === current) return;
+      current?.removeEventListener("toggle", toggled);
+      current = panel;
+      if (panel === null) return;
+      panel.addEventListener("toggle", toggled);
+      // The panel's Close takes focus as it opens, for a visitor; here the
+      // author stays where they chose Open.
+      const focused = layer.current?.ownerDocument.activeElement;
+      show(panel);
+      if (isHTMLElement(focused)) focused.focus({ preventScroll: true });
+    };
+    apply();
+    const stop = watchCanvasFor(() => layer.current, apply);
     return () => {
       ours = false;
-      panel.removeEventListener("toggle", toggled);
-      hide(panel);
+      stop?.();
+      if (current === null) return;
+      current.removeEventListener("toggle", toggled);
+      hide(current);
     };
   }, [selected, phoneOpen, rootOf, canvasFrame, holders.phone]);
 

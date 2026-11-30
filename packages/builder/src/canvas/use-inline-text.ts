@@ -274,6 +274,10 @@ export function editableElement(
 ): HTMLElement | null {
   const owners = root.querySelectorAll<HTMLElement>("[data-nx-node]");
   let found: HTMLElement | null = null;
+  // Every element of the owner carrying the value: one, but for a value a
+  // block draws twice for different widths (a Menu's label-only top, in its
+  // button and in the phone menu's fold), whose copy on screen is the one.
+  const copies: HTMLElement[] = [];
   // `forEach` rather than `for…of`: a `NodeList` is only iterable under a lib
   // that declares its iterator, and this package compiles without one.
   owners.forEach(owner => {
@@ -294,8 +298,14 @@ export function editableElement(
       // so without this a container answers with its child's text and the
       // caret lands in a block the author did not select.
       if (candidate.closest("[data-nx-node]") !== owner) return;
-      found = candidate;
+      copies.push(candidate);
     });
+    if (found === null && copies.length > 0) {
+      found =
+        copies.find(copy => copy.getClientRects().length > 0) ??
+        copies[0] ??
+        null;
+    }
   });
   return found;
 }
