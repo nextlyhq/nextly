@@ -12,7 +12,12 @@
  *
  * @module variables-transfer-colours
  */
-import { type SiteToken, tokenDisplayLabel } from "@nextlyhq/blocks-engine";
+import {
+  MAX_TOKEN_LABEL_LENGTH,
+  type SiteToken,
+  tokenDisplayLabel,
+  tokenLabelIssue,
+} from "@nextlyhq/blocks-engine";
 import {
   Input,
   Select,
@@ -97,13 +102,15 @@ export function useImportColours(
   );
   const [typed, type] = React.useState("");
   const named = typed.trim();
+  // A new group's name is taken only as one the site can store.
+  const storable = named !== "" && tokenLabelIssue(named) === undefined;
   const into =
     ungrouped.length === 0
       ? undefined
       : picked === NEW_GROUP
-        ? named === ""
-          ? undefined
-          : named
+        ? storable
+          ? named
+          : undefined
         : options[Number(picked)];
   return {
     ungrouped,
@@ -128,8 +135,15 @@ export function ImportColours({
   choice: ColourChoice;
 }): React.JSX.Element {
   const byGroup = groupedColours(plan);
+  // Every other new variable under the panel's own headings, the colors the
+  // question doesn't ask about among them, so each is named before import.
+  const asked = new Set(choice.ungrouped);
   const others = variableGroups({
-    tokens: plan.added.filter(token => token.kind !== "color"),
+    tokens: plan.added.filter(
+      token =>
+        !asked.has(token) &&
+        (token.kind !== "color" || token.group === undefined)
+    ),
   }).filter(group => group.entries.length > 0);
   return (
     <>
@@ -247,6 +261,7 @@ function UngroupedQuestion({
         {choice.picked === NEW_GROUP ? (
           <Input
             aria-label={WORDS.groupName}
+            maxLength={MAX_TOKEN_LABEL_LENGTH}
             placeholder={WORDS.groupName}
             value={choice.typed}
             onChange={event => choice.type(event.target.value)}

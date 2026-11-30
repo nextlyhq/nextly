@@ -36,6 +36,7 @@ import {
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_NAME_SEGMENTS,
   type SiteToken,
+  tokenDisplayLabel,
   tokenLabelIssue,
   tokenNamingProblem,
 } from "./site-tokens";
@@ -256,18 +257,21 @@ function distinctWrittenLabels(tokens: SiteToken[], from: number): void {
     const token = tokens[at];
     const path = token === undefined ? undefined : WRITTEN_PATHS.get(token);
     if (token === undefined || path === undefined) continue;
-    if ((shared.get(token.label?.toLowerCase() ?? "") ?? 0) < 2) continue;
+    if ((shared.get(tokenDisplayLabel(token).toLowerCase()) ?? 0) < 2) continue;
     const label = path.map(part => part.trim()).join(" ");
     if (tokenLabelIssue(label) === undefined) tokens[at] = { ...token, label };
   }
 }
 
-/** How many of the tokens carry each written label, case aside. */
+/**
+ * How many of the tokens show each name, case aside: a written label, or the
+ * name any other shows, made from its code name where it states none. Only a
+ * written label is changed, but one it shares with any of them counts.
+ */
 function writtenLabelCounts(tokens: readonly SiteToken[]): Map<string, number> {
   const count = new Map<string, number>();
   for (const token of tokens) {
-    if (!WRITTEN_PATHS.has(token) || token.label === undefined) continue;
-    const key = token.label.toLowerCase();
+    const key = tokenDisplayLabel(token).toLowerCase();
     count.set(key, (count.get(key) ?? 0) + 1);
   }
   return count;

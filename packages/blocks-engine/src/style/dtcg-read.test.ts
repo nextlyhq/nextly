@@ -92,6 +92,19 @@ describe("a name written with spaces and capitals", () => {
     ]);
   });
 
+  it("tells a written label from a name already shown alike", () => {
+    // `color.blue` shows as "Blue" by its code name; "Brand" / "Blue" is
+    // written "Blue". The written one takes its path.
+    const tokens = dtcgToTokens({
+      color: { blue: { $type: "color", $value: "#0000FF" } },
+      Brand: { Blue: { $type: "color", $value: "#1E40AF" } },
+    }).tokens;
+    expect(tokens.map(token => [token.name, token.label])).toEqual([
+      ["color.blue", undefined],
+      ["brand.blue", "Brand Blue"],
+    ]);
+  });
+
   it("leaves a label this site stated as it is, whatever repeats", () => {
     const own = (label: string) => ({
       $type: "color",

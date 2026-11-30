@@ -8,6 +8,7 @@
 import {
   compileSiteSheet,
   emitTokenBlocks,
+  MAX_TOKEN_LABEL_LENGTH,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { Toaster } from "@nextlyhq/ui";
@@ -707,6 +708,29 @@ describe("importing a kit with grouped colors", () => {
     ).toBeNull();
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the colors it asks nothing about, by name", async () => {
+    render(<Host tokens={{ tokens: [] }} />);
+    const preview = await previewOf(
+      JSON.stringify({ "Accent Pink": { $type: "color", $value: "#e85c9f" } })
+    );
+    const colors = within(preview).getByRole("listitem", { name: "Colors" });
+    expect(within(colors).getByText("Accent Pink")).toBeDefined();
+  });
+
+  it("takes a new group's name only where it can be stored", async () => {
+    render(<Host tokens={GROUPED} />);
+    const preview = await previewOf(KIT);
+    await putInto(preview, "New group…");
+    const name = within(preview).getByRole("textbox", { name: "Group name" });
+    expect(name).toHaveProperty("maxLength", MAX_TOKEN_LABEL_LENGTH);
+    fireEvent.change(name, {
+      target: { value: "g".repeat(MAX_TOKEN_LABEL_LENGTH + 1) },
+    });
+    expect(
+      within(preview).getByRole("button", { name: "Import" })
+    ).toHaveProperty("disabled", true);
   });
 
   it("asks nothing when every new color has a group", async () => {
