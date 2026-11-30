@@ -69,6 +69,15 @@ const DROPDOWN = `${SUB}>[${DROPDOWN_ATTRIBUTE}]`;
 const SUMMARY = `[${FOLD_ATTRIBUTE}]>summary`;
 
 /**
+ * Where an anchored dropdown goes, in order: under its item, lined up with
+ * its start; with its end; above it; above and with its end; and, when none
+ * of those fits (a long list under a low item), the whole window's height,
+ * still lined up with its item, scrolling inside.
+ */
+const IN_WINDOW = "--nx-menu-in-window";
+const TRIES = `flip-inline,flip-block,flip-block flip-inline,${IN_WINDOW},${IN_WINDOW} flip-inline`;
+
+/**
  * The rules a part's styles can't say: what shows in which browser, where a
  * dropdown sits, and how it opens. Hoisted and deduped to one copy per page
  * (`<style href>` with `precedence`), and carried by every dropdown so none
@@ -92,9 +101,11 @@ const SUMMARY = `[${FOLD_ATTRIBUTE}]>summary`;
  * - With anchor positioning: under its item, lined up with its start (its
  *   left, or its right on a right-to-left page); else
  *   with its end (near the window's edge); else above it (a header low in a
- *   short window). Both names of the fallbacks property are given, since
- *   Chromium 125 to 127 read only the older one. It is never taller than the
- *   window less 6rem, and scrolls inside past that.
+ *   short window); else, where neither below nor above has room for it,
+ *   from just under the window's top, as tall as the window allows. Both
+ *   names of the fallbacks property are given, since Chromium 125 to 127
+ *   read only the older one. It is never taller than the window less 6rem
+ *   beside its item, and scrolls inside past that.
  * - Without: a panel near the top of the window, centred, fully on screen,
  *   scrolling inside itself if it is taller. It sits 4.5rem from the top
  *   whatever the header's height, since nothing places it against the
@@ -118,7 +129,7 @@ const MENU_DROPDOWN_CSS: string = [
   `${DROPDOWN},${SUB}>[${FOLD_ATTRIBUTE}][open]+[${DROPDOWN_ATTRIBUTE}]{display:revert;flex-basis:auto;box-sizing:border-box;position:fixed;min-width:12rem;margin:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
   `@starting-style{${DROPDOWN}:popover-open{opacity:0;transform:translateY(-6px)}}`,
   `${SUB}:has(>[${DROPDOWN_ATTRIBUTE}]:popover-open) [${CARET_ATTRIBUTE}]{transform:rotate(-135deg);margin-bottom:-.2em}`,
-  `@supports ${ANCHOR_SUPPORT}{${DROPDOWN}{inset:auto;margin:.35rem 0;top:anchor(bottom);inset-inline-start:anchor(start);max-height:calc(100vh - 6rem);overflow-y:auto;position-try-options:flip-inline,flip-block,flip-block flip-inline;position-try-fallbacks:flip-inline,flip-block,flip-block flip-inline}}`,
+  `@supports ${ANCHOR_SUPPORT}{@position-try ${IN_WINDOW}{top:.5rem;bottom:auto;margin:0;max-height:calc(100vh - 1rem)}${DROPDOWN}{inset:auto;margin:.35rem 0;top:anchor(bottom);inset-inline-start:anchor(start);max-height:calc(100vh - 6rem);overflow-y:auto;position-try-options:${TRIES};position-try-fallbacks:${TRIES}}}`,
   `@supports not ${ANCHOR_SUPPORT}{${DROPDOWN}{inset:4.5rem 0 auto 0;margin:0 auto;width:min(22rem,calc(100vw - 2rem));max-height:calc(100vh - 5.5rem);overflow:auto}}`,
   `@media (prefers-reduced-motion:reduce){${DROPDOWN}{transition:none}@starting-style{${DROPDOWN}:popover-open{opacity:1;transform:none}}}`,
   `}`,

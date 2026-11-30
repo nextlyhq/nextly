@@ -80,7 +80,7 @@ const LINKS = [
 ];
 
 /** The Menu, as the published page draws it. */
-async function menuMarkup(): Promise<string> {
+async function menuMarkup(links: readonly object[] = LINKS): Promise<string> {
   const stream = await renderToReadableStream(
     createElement(PageRenderer, {
       document: {
@@ -91,7 +91,7 @@ async function menuMarkup(): Promise<string> {
             id: "main-menu",
             type: "core/menu",
             version: 1,
-            props: { links: LINKS, ariaLabel: "Main menu" },
+            props: { links, ariaLabel: "Main menu" },
           },
         ],
       },
@@ -171,8 +171,21 @@ const ENGINES: readonly {
 
 let html = "";
 let markup = "";
+/** A menu whose one dropdown holds more links than a window shows. */
+let tallMarkup = "";
 test.beforeAll(async () => {
   markup = await menuMarkup();
+  tallMarkup = await menuMarkup([
+    {
+      id: "everything",
+      label: "Everything",
+      children: Array.from({ length: 40 }, (_, at) => ({
+        id: `page-${at}`,
+        label: `Page ${at + 1}`,
+        href: `#page-${at}`,
+      })),
+    },
+  ]);
   html = sitePage(markup);
 });
 
@@ -516,6 +529,30 @@ for (const engine of ENGINES) {
               )
           ).toBe("static");
         }
+        await page.context().close();
+      });
+
+      test("a list taller than the room above and below its item stays in the window, and scrolls to its last link", async () => {
+        // The header low in a short window: neither below nor above fits.
+        const page = await pageWith(
+          sitePage(tallMarkup).replace(
+            "<body>",
+            '<body style="padding-top:160px">'
+          ),
+          { viewport: { width: 1280, height: 600 } }
+        );
+        const toggle = page.getByRole("button", { name: "Everything" });
+        const list = page.locator("ul[popover]");
+        await toggle.click();
+        await settled(list);
+        expect(await drawnWhole(page, list)).toBe(true);
+        const last = list.getByRole("link", { name: "Page 40" });
+        await list.evaluate(element => {
+          element.scrollTop = element.scrollHeight;
+        });
+        const box = (await last.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height).toBeLessThanOrEqual(600);
         await page.context().close();
       });
 

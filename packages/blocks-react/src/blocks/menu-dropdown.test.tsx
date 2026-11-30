@@ -260,6 +260,9 @@ describe("core/menu's dropdowns on the published page", () => {
     expect(css).toContain("@supports not (anchor-name:--nx-a)");
     expect(css).toContain("position-try-options:");
     expect(css).toContain("position-try-fallbacks:");
+    // And, where neither below nor above has room, the window's height.
+    expect(css).toContain("@position-try --nx-menu-in-window{");
+    expect(css).toMatch(/position-try-fallbacks:[^;}]*--nx-menu-in-window/);
     expect(css).toContain("prefers-reduced-motion:reduce");
   });
 
