@@ -42,7 +42,11 @@ import {
   savedACopy,
   turnedIntoComponent,
 } from "./index";
-import { parentIsNowItsFrame, parentLockedNotFrame } from "./words";
+import {
+  parentIsNowItsFrame,
+  parentLockedNotFrame,
+  parentOffersNoPosition,
+} from "./words";
 
 /** The groups of words the glossary sets, by name. */
 const GROUPS = {
@@ -82,6 +86,7 @@ function glossaryTexts(): string[] {
     turnedIntoComponent("Pricing table"),
     parentIsNowItsFrame("Section"),
     parentLockedNotFrame("Section"),
+    parentOffersNoPosition("Section"),
   ];
 }
 
@@ -150,6 +155,9 @@ describe("the glossary", () => {
     });
     expect(parentIsNowItsFrame("Section")).toBe(
       "Its parent Section is now its frame. Undo puts it back."
+    );
+    expect(parentOffersNoPosition("Section")).toBe(
+      "Its parent Section doesn't offer Position, so it can't be its frame: the block is placed against a box further up."
     );
     expect(parentLockedNotFrame("Section")).toBe(
       "Its parent Section is locked, so it can't be its frame: the block is placed against a box further up."

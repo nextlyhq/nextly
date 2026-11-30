@@ -164,6 +164,11 @@ export function parentIsNowItsFrame(name: string): string {
   return `Its parent ${name} is now its frame. Undo puts it back.`;
 }
 
+/** What the panel says when a parent offering no Position can't be the frame. */
+export function parentOffersNoPosition(name: string): string {
+  return `Its parent ${name} doesn't offer Position, so it can't be its frame: the block is placed against a box further up.`;
+}
+
 /** What the panel says when a locked parent could not be made the frame. */
 export function parentLockedNotFrame(name: string): string {
   return `Its parent ${name} is locked, so it can't be its frame: the block is placed against a box further up.`;

@@ -67,6 +67,12 @@ type FrameProperty = keyof typeof READ;
 export interface FrameReading {
   /** Whether the author may change a block's design. */
   readonly writable: (id: string) => boolean;
+  /**
+   * Whether a block offers Position at all. One that doesn't keeps a stored
+   * scheme only to clear it, so no frame is written on it. Absent, every
+   * block is taken to offer it.
+   */
+  readonly offersPosition?: ((id: string) => boolean) | undefined;
   /** The devices the page's styles are written for, widest (the base) first. */
   readonly devices: readonly string[];
   /**
@@ -130,7 +136,7 @@ function onDevices(
  */
 function drawsNoBox(node: BlockNode, reading: FrameReading): boolean {
   return onDevices(node, "display", reading).some(
-    display => display === "contents"
+    display => keywordOf(display) === "contents"
   );
 }
 
@@ -154,7 +160,8 @@ function frameCandidate(
 /**
  * What an edit making a block Absolute does to its parent: makes it the
  * frame (`framed`, with the write), or would, but the author may not change
- * it (`locked`), so the block is placed against a box further up.
+ * it (`locked`) or its block doesn't offer Position (`unoffered`), so the
+ * block is placed against a box further up.
  */
 export type FrameWrite =
   | {
@@ -162,7 +169,7 @@ export type FrameWrite =
       readonly parent: BlockNode;
       readonly op: BuilderOp;
     }
-  | { readonly kind: "locked"; readonly parent: BlockNode };
+  | { readonly kind: "locked" | "unoffered"; readonly parent: BlockNode };
 
 /**
  * Whether a `transform` or `filter` draws one, and so frames: anything but
@@ -282,6 +289,10 @@ export function frameWriteFor(
   // Its design is left as it is, and the panel says the block is not framed
   // by it.
   if (!reading.writable(parent.id)) return { kind: "locked", parent };
+  // A Position its block doesn't offer is not authored through it.
+  if (reading.offersPosition?.(parent.id) === false) {
+    return { kind: "unoffered", parent };
+  }
   const writes = framePlan(parent, reading, frames);
   const write = styleWriteOps(parent.id, parent.styles, writes);
   return write.ok && write.op !== null

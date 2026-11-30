@@ -48,8 +48,14 @@ import { StyleInspectorPanel } from "./style-inspector-panel";
 /** Whether the Section's design is locked while the Text's is not. */
 const locks = vi.hoisted(() => ({ section: false }));
 
-/** Whether the Text is read as offering Position without Spacing or Size. */
-const supports = vi.hoisted(() => ({ positionOnly: false }));
+/**
+ * Whether the Text is read as offering Position without Spacing or Size, and
+ * whether the Section is read as offering no Position.
+ */
+const supports = vi.hoisted(() => ({
+  positionOnly: false,
+  sectionNoPosition: false,
+}));
 
 vi.mock("./style-inspector", async importOriginal => {
   const real = await importOriginal<typeof import("./style-inspector")>();
@@ -57,6 +63,11 @@ vi.mock("./style-inspector", async importOriginal => {
     ...real,
     offeredStyleProperties: (type: string) => {
       const offered = real.offeredStyleProperties(type);
+      if (supports.sectionNoPosition && type === "core/section") {
+        return new Set(
+          [...offered].filter(property => property !== "position")
+        );
+      }
       if (!supports.positionOnly) return offered;
       return new Set(
         [...offered].filter(
@@ -101,6 +112,7 @@ afterEach(() => {
   clearBlocks();
   locks.section = false;
   supports.positionOnly = false;
+  supports.sectionNoPosition = false;
 });
 
 const BREAKPOINTS: BreakpointSet = {
@@ -458,6 +470,20 @@ describe("choosing Absolute", () => {
     expect(group().querySelector("[data-position-frame]")).toBeNull();
   });
 
+  it("says when a parent offering no Position can't become the frame", () => {
+    supports.sectionNoPosition = true;
+    mount(pageOf());
+    chooseScheme("Absolute");
+    // The block's own edit goes ahead; nothing is written to the parent.
+    expect(schemeOf("badge")).toBe("absolute");
+    expect(schemeOf("section")).toBeUndefined();
+    expect(
+      group().querySelector('[data-position-frame="unoffered"]')?.textContent
+    ).toBe(
+      "Its parent Section doesn't offer Position, so it can't be its frame: the block is placed against a box further up."
+    );
+  });
+
   it("says when a locked parent can't become the frame", () => {
     locks.section = true;
     mount(pageOf());
@@ -778,6 +804,17 @@ describe("Pin to", () => {
     expect(pin.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
     expect(insetOf()).toBeUndefined();
+  });
+
+  it("reads a scheme as the browser does, whatever its case or escapes", () => {
+    for (const type of ["ABSOLUTE", " absolute ", "\\61 bsolute"]) {
+      mount(pageOf({ base: { [BASE_BREAKPOINT]: { position: { type } } } }));
+      expect(hint()).toBe("Placed on top of its parent, out of the flow.");
+      expect(
+        within(group()).queryByRole("radiogroup", { name: "Pin to" })
+      ).not.toBeNull();
+      cleanup();
+    }
   });
 
   it("reads Custom for offsets set another way", () => {

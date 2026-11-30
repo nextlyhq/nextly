@@ -223,6 +223,41 @@ describe("making a block Absolute", () => {
     expect(frameAfter(document)).toBe("relative");
   });
 
+  it("passes over a wrapper whose contents display is spelled any way the browser reads", () => {
+    for (const display of ["CONTENTS", " contents ", "\\63 ontents"]) {
+      const document = {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          node("card", "core/section", {
+            slots: {
+              children: [
+                node("wrap", "core/section", {
+                  styles: { base: { base: { display } } },
+                  slots: { children: [node("badge", "core/text")] },
+                }),
+              ],
+            },
+          }),
+        ],
+      } as BlockDocument;
+      expect(
+        frameWriteFor(document, "badge", SCHEME, "absolute", anyone)?.parent.id
+      ).toBe("card");
+    }
+  });
+
+  it("leaves a parent whose block offers no Position as it is, and says so", () => {
+    const write = frameWriteFor(page(), "badge", SCHEME, "absolute", {
+      ...anyone,
+      offersPosition: id => id !== "section",
+    });
+    // Nothing authored through a Position the parent's block doesn't offer.
+    expect(write?.kind).toBe("unoffered");
+    expect(write?.parent.id).toBe("section");
+    expect(write).not.toHaveProperty("op");
+  });
+
   it("leaves a parent the author may not change as it is, and says so", () => {
     const write = frameWriteFor(page(), "badge", SCHEME, "absolute", {
       writable: id => id !== "section",

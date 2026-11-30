@@ -25,6 +25,7 @@ import type { EditorState } from "../../editor-state";
 import {
   parentIsNowItsFrame,
   parentLockedNotFrame,
+  parentOffersNoPosition,
   POSITION_WORDS,
 } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
@@ -33,6 +34,7 @@ import {
   BASE_BREAKPOINT,
   compiledViewportOrder,
 } from "../../styles/breakpoints";
+import { keywordOf } from "../../styles/css-keyword";
 import { ownCascade } from "../../styles/plain-layout";
 import { frameWriteFor } from "../../styles/position-frame";
 import {
@@ -88,11 +90,12 @@ const SCHEME_HINTS: Readonly<Record<string, string>> = {
 
 /**
  * What an Absolute edit did to the block's parent, for the Position group to
- * say: made it the frame, or found it locked and left it, by its name.
+ * say, by its name: made it the frame, or left it, locked or offering no
+ * Position.
  */
 export interface FrameNote {
   readonly name: string;
-  readonly locked: boolean;
+  readonly kind: "framed" | "locked" | "unoffered";
 }
 
 /**
@@ -124,17 +127,19 @@ export function useFrameFor(
       // all, read through the cascade where there is one: a shared style or
       // one device's value counts as surely as its own Normal value.
       ...(blocks?.applied === undefined ? {} : { applied: blocks.applied }),
+      // Asked of the parent's supports, as its own Style tab's rows are.
+      offersPosition: id =>
+        offeredStyleProperties(
+          findNode(editor.document.nodes, id)?.type ?? ""
+        ).has("position"),
     });
     if (framed === undefined) return undefined;
-    // A locked parent brings no write, and the group says why the block is
-    // not framed by it.
+    // A parent left as it is brings no write, and the group says why the
+    // block is not framed by it.
     return {
       op: framed.kind === "framed" ? framed.op : undefined,
       applied: () =>
-        framedBy({
-          name: layerLabel(framed.parent),
-          locked: framed.kind === "locked",
-        }),
+        framedBy({ name: layerLabel(framed.parent), kind: framed.kind }),
     };
   };
 }
@@ -361,8 +366,9 @@ export function PositionExtras({
     breakpoint,
     breakpoints,
   });
-  // Nothing in force draws as the default scheme, so that is the line shown.
-  const shown = inForce.scheme ?? "static";
+  // Nothing in force draws as the default scheme, so that is the line shown;
+  // a scheme is read as the browser reads its keyword (`ABSOLUTE`, escapes).
+  const shown = keywordOf(inForce.scheme) || "static";
   const absolute = shown === "absolute";
   const shared = field.target.kind === "shared";
   const stillThere = findNode(editor.document.nodes, nodeId) !== undefined;
@@ -410,11 +416,13 @@ export function PositionExtras({
         <p
           className="nx-inspector__note"
           role="status"
-          data-position-frame={framed.locked ? "locked" : ""}
+          data-position-frame={framed.kind === "framed" ? "" : framed.kind}
         >
-          {framed.locked
+          {framed.kind === "locked"
             ? parentLockedNotFrame(framed.name)
-            : parentIsNowItsFrame(framed.name)}
+            : framed.kind === "unoffered"
+              ? parentOffersNoPosition(framed.name)
+              : parentIsNowItsFrame(framed.name)}
         </p>
       ) : null}
       {absolute && stillThere ? (
