@@ -17,6 +17,7 @@ import { SAMPLE_CURVE } from "../../styles/fluid-size";
 import {
   planTextStyle,
   textStyleOptions,
+  textStyleOrderKey,
   textStylePreview,
   wornTextStyle,
 } from "./text-style-choice";
@@ -111,7 +112,11 @@ describe("the site's text styles, as the picker lists them", () => {
     const ids = textStyleOptions(library, tokens, "light").map(o => o.id);
     const moved: SiteTokenSet = {
       ...tokens,
-      order: ["color.brand", ...[...ids].reverse(), "space.card"],
+      order: [
+        "color.brand",
+        ...[...ids].reverse().map(textStyleOrderKey),
+        "space.card",
+      ],
     };
     expect(
       textStyleOptions(library, moved, "light").map(option => option.name)
@@ -124,6 +129,23 @@ describe("the site's text styles, as the picker lists them", () => {
         "light"
       ).map(option => option.name)
     ).toEqual(["Display", "Eyebrow"]);
+  });
+
+  it("is never moved by a variable's move, even where a text style's id reads like a variable's", () => {
+    // A text style's id can be any string, a variable's code name too: a
+    // radius moved writes its names to the order, which must not reach a
+    // text style that happens to share one.
+    const like = { ...eyebrow, id: "radius.small", slug: "like" };
+    const lead = { ...display, id: "lead" };
+    expect(
+      textStyleOptions(
+        [lead, like],
+        { ...tokens, order: ["radius.large", "radius.small"] },
+        "light"
+      ).map(option => option.id)
+    ).toEqual(
+      textStyleOptions([lead, like], tokens, "light").map(option => option.id)
+    );
   });
 
   it("says each one's size and line height, read through its variables", () => {
