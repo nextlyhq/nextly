@@ -135,7 +135,7 @@ function tileStyle(
 
 /** Each tile's button's background, by state. */
 async function tileBackgrounds(page: Page): Promise<Record<string, string>> {
-  const states = ["base", "hover", "focus", "active"];
+  const states = ["base", "hover", "focus", "active", "disabled"];
   const read = await Promise.all(
     states.map(state => tileStyle(page, state, "background-color"))
   );
@@ -205,7 +205,7 @@ test.describe("a block style's sample", () => {
     await expect(sampleRegion(page)).toBeVisible();
     await expect(sampleRegion(page)).toContainText("Desktop · Light");
     const tiles = sampleFrame(page).locator("[data-sample-state]");
-    await expect(tiles).toHaveCount(4);
+    await expect(tiles).toHaveCount(5);
     await expect(tiles.nth(0)).toHaveAttribute("aria-label", "Outline, Normal");
     await expect(tiles.nth(1)).toHaveAttribute("aria-label", "Outline, Hover");
     await expect(tiles.nth(2)).toHaveAttribute("aria-label", "Outline, Focus");
@@ -232,6 +232,7 @@ test.describe("a block style's sample", () => {
     expect(now.base).toBe(was.base);
     expect(now.focus).toBe(was.focus);
     expect(now.active).toBe(was.active);
+    expect(now.disabled).toBe(was.disabled);
     release();
   });
 

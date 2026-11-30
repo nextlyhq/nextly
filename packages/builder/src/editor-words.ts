@@ -260,6 +260,64 @@ export const SIDE_LINK_WORDS = {
 } as const;
 
 /**
+ * How a size is set in Design: "Fixed", one number and its unit, or
+ * "Fluid", two sizes the size grows between across the site's screen sizes,
+ * and the Text tab's box for those screen sizes. A fluid value no editor
+ * made is named for what it is, never shown as its code.
+ */
+export const FLUID_WORDS = {
+  size: "Size",
+  fixed: "Fixed",
+  fluid: "Fluid",
+  onSmall: "On small screens",
+  onLarge: "On large screens",
+  custom: "Custom fluid size",
+  changeRange: "Change range",
+  screenSizes: "Screen sizes for fluid text",
+  startsAt: "Starts growing at",
+  stopsAt: "Stops growing at",
+  aboutPhone: "About a phone",
+  aboutLaptop: "About a laptop",
+  spacingToo: "Fluid spacing uses the same screen sizes.",
+  typeTwo: "Type two sizes in px.",
+  rangeRefused: "Starts growing at must be the smaller width, both in px.",
+} as const;
+
+/** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */
+export function fluidSentence(
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): string {
+  return `${String(small)}px at ${String(range.min)}px, growing to ${String(large)}px at ${String(range.max)}px`;
+}
+
+/** A fluid value no editor made, by its smallest and largest sizes. */
+export function customFluidSizes(smallest: number, largest: number): string {
+  return `${String(smallest)}px to ${String(largest)}px`;
+}
+
+/**
+ * The screen-sizes box's example, from one of the site's fluid type sizes,
+ * in parts so its two sizes can stand out: "For example, Heading 1 is 32px
+ * on a 360px screen and grows to 48px on a 1280px screen".
+ */
+export function fluidExampleParts(
+  name: string,
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): readonly [string, string, string, string, string] {
+  return [
+    `For example, ${name} is `,
+    `${String(small)}px`,
+    ` on a ${String(range.min)}px screen and grows to `,
+    `${String(large)}px`,
+    ` on a ${String(range.max)}px screen`,
+  ];
+}
+
+/**
  * A style editor's sample: the style drawn on its block in each state, under
  * a header naming the device and the page's mode it is drawn at.
  */

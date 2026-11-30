@@ -212,11 +212,12 @@ describe("a Button style's editor", () => {
       "Outline, Hover",
       "Outline, Focus",
       "Outline, Pressed",
+      "Outline, Disabled",
     ]);
     await waitFor(() =>
       expect(
         frame.querySelectorAll("button.nx-l-" + SAMPLE_STYLE_ID)
-      ).toHaveLength(4)
+      ).toHaveLength(5)
     );
   });
 

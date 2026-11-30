@@ -102,7 +102,7 @@ describe("a style's sample", () => {
     );
   });
 
-  it("draws a Button in every state, each tile named by its state, the edited one current", () => {
+  it("draws a Button in every state the State menu offers, each tile named by its state, the edited one current", () => {
     const { container } = render(<StyleSample {...props} />);
     const frame = loadedFrame(container);
     const tiles = Array.from(frame.querySelectorAll("[data-sample-state]"));
@@ -111,13 +111,11 @@ describe("a style's sample", () => {
       "Outline, Hover",
       "Outline, Focus",
       "Outline, Pressed",
+      "Outline, Disabled",
     ]);
-    expect(tiles.map(tile => tile.getAttribute("role"))).toEqual([
-      "img",
-      "img",
-      "img",
-      "img",
-    ]);
+    expect(new Set(tiles.map(tile => tile.getAttribute("role")))).toEqual(
+      new Set(["img"])
+    );
     expect(
       tiles.filter(tile => tile.getAttribute("aria-current") === "true")
     ).toEqual([tiles[1]]);

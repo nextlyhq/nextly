@@ -25,6 +25,7 @@ beforeAll(() => {
         example: { props: {} },
         props: {},
         contentModel: () => ({ is: ["flow", "phrasing", "interactive"] }),
+        mayBeDisabled: true,
         render: () => null,
       },
       {
@@ -49,7 +50,7 @@ const hoverOnly = {
 } as NodeStyles;
 
 describe("the states a sample draws", () => {
-  it("draws every offered state for a block visitors press, values or not", () => {
+  it("draws every state the State menu offers for a block visitors press, Disabled included", () => {
     expect(showsEveryState("acme/button")).toBe(true);
     expect(
       sampleStates({
@@ -58,7 +59,8 @@ describe("the states a sample draws", () => {
         editing: "base",
         breakpoints: SITE,
       })
-    ).toEqual(STYLE_STATES);
+    ).toEqual(["base", "hover", "focus", "active", "disabled"]);
+    expect(STYLE_STATES).toContain("disabled");
   });
 
   it("draws Normal alone for another block's style that sets no state", () => {

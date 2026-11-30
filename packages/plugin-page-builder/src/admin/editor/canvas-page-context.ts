@@ -242,6 +242,8 @@ export function useCanvasPageContext(
         diagnostics: true,
         // The canvas acts on a note's action: see `onListSortField`.
         listNoteActions: true,
+        // Blocks are selected by a click here: see `PageContext.canvas`.
+        canvas: true,
         ...(entryCollection === undefined || entryId === undefined
           ? {}
           : { entry: { id: entryId }, entryCollection }),

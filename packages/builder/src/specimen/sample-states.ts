@@ -15,20 +15,13 @@ import {
   type BreakpointSet,
   getBlock,
   type NodeStyles,
-  STYLE_STATES,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 
+// The State menu's own list, so the sample can never draw a state the menu
+// doesn't offer, or miss one it does.
+import { offeredStates } from "../inspector/style-inspector/state-switcher";
 import { stateHasOwnValues } from "../styles/style-values";
-
-/**
- * The states the State menu offers for a style: the same list the menu
- * draws its items from, so the sample can never offer a state the menu
- * doesn't, or miss one it does.
- */
-function offeredStates(): readonly StyleState[] {
-  return STYLE_STATES;
-}
 
 /**
  * Whether a block type is one visitors press or use: its definition says
@@ -60,7 +53,7 @@ export function sampleStates({
   editing,
   breakpoints,
 }: SampleStatesInput): readonly StyleState[] {
-  const offered = offeredStates();
+  const offered = offeredStates(blockType);
   if (showsEveryState(blockType)) return offered;
   return offered.filter(
     state =>

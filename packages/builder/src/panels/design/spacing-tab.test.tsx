@@ -113,7 +113,9 @@ describe("the Spacing tab's groups", () => {
     const steps = screen.getByRole("region", { name: "Spacing steps" });
     expect(within(steps).getByText("No spacing steps yet.")).toBeDefined();
     expect(
-      within(steps).getByRole("button", { name: "Add spacing" })
+      within(steps).getByRole("button", {
+        name: "Add spacing to Spacing steps",
+      })
     ).toBeDefined();
     cleanup();
     render(
@@ -139,7 +141,11 @@ describe("the Spacing tab's groups", () => {
   it("adds a spacing from Spacing steps' add row into Spacing steps", async () => {
     render(<SpacingTab />);
     const steps = screen.getByRole("region", { name: "Spacing steps" });
-    fireEvent.click(within(steps).getByRole("button", { name: "Add spacing" }));
+    fireEvent.click(
+      within(steps).getByRole("button", {
+        name: "Add spacing to Spacing steps",
+      })
+    );
     await screen.findByRole("dialog", { name: "Edit New spacing" });
     expect(
       document.querySelector(
@@ -147,6 +153,24 @@ describe("the Spacing tab's groups", () => {
       )
     ).not.toBeNull();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+
+  it("names its two add rows apart, each by the list it adds to", () => {
+    // Both read "Add spacing"; Spacing steps' is named for its list too, so
+    // assistive technology tells the two apart.
+    render(<SpacingTab />);
+    const spacing = screen.getByRole("region", { name: "Spacing" });
+    const steps = screen.getByRole("region", { name: "Spacing steps" });
+    const names = [spacing, steps].map(region =>
+      within(region)
+        .getAllByRole("button", { name: /^Add spacing/ })
+        .map(button => button.getAttribute("aria-label") ?? button.textContent)
+    );
+    expect(names).toEqual([["Add spacing"], ["Add spacing to Spacing steps"]]);
+    // The words drawn stay the same, inside the name.
+    expect(
+      within(steps).getByRole("button", { name: /^Add spacing/ }).textContent
+    ).toBe("Add spacing");
   });
 
   it("lists the Section padding family flat, in full plain names, with no folder rows", () => {
