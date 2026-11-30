@@ -114,7 +114,9 @@ async function removeHeadline(
     timeout: 30_000,
   });
   const list = page.getByRole("region", { name: "Properties" });
-  await list.getByRole("button", { name: "Remove the property Headline" }).click();
+  await list
+    .getByRole("button", { name: "Remove the property Headline" })
+    .click();
   const dialog = page.getByRole("dialog", {
     name: "Remove the property “Headline”?",
   });

@@ -23,7 +23,10 @@ import type { EditorState } from "../../editor-state";
 import { builderContentSectionsOf, inspectSelection } from "../inspector";
 import { contentEntries } from "../settings-entries";
 
-import { AccordionIconField, accordionContentSections } from "./accordion-icon-field";
+import {
+  AccordionIconField,
+  accordionContentSections,
+} from "./accordion-icon-field";
 import { accordionIconOf, offersFoldIcon } from "./accordion-icon";
 
 beforeEach(() => {
