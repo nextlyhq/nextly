@@ -100,8 +100,17 @@ export interface TextStylesSectionProps {
    * one does, since the route reads only saved documents. Absent: read as worn.
    */
   readonly pageBlocks?: PageClassBlocks | undefined;
-  /** Change the site's variables, for the fluid range a fluid size sets. */
+  /**
+   * Change the site's variables: the fluid range a fluid size sets, and the
+   * order text styles are listed in.
+   */
   readonly onTokens?: ((tokens: SiteTokenSet) => void) | undefined;
+  /**
+   * The author's change to the variables is done: stored now as a step of
+   * its own rather than joined to what comes before the author's pause. Told
+   * after each move, as each move of a block or a value is its own step.
+   */
+  readonly onSettle?: (() => void) | undefined;
 }
 
 /** The sample every row previews its look with, as Site text's rows do. */
@@ -202,6 +211,7 @@ function moveTextStyleIn(
   if (next === undefined) return undefined;
   if (panel.onTokens === undefined) return NO_WRITE;
   panel.onTokens(next);
+  panel.onSettle?.();
   return undefined;
 }
 

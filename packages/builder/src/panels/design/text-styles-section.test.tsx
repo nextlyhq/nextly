@@ -111,7 +111,13 @@ function mount(
     async (_id: string, _change: SharedStyleChange) =>
       undefined as string | undefined
   );
-  const onTokens = vi.fn((_tokens: SiteTokenSet) => undefined);
+  const told: string[] = [];
+  const onTokens = vi.fn((_tokens: SiteTokenSet) => {
+    told.push("change");
+  });
+  const onSettle = vi.fn(() => {
+    told.push("settle");
+  });
   const access = {
     usage: vi.fn(),
     uses: vi.fn(),
@@ -134,10 +140,19 @@ function mount(
         host={{ mayChange: !(options.readOnly ?? false), writeStyles }}
         access={access}
         onTokens={onTokens}
+        onSettle={onSettle}
       />
     </FontChoicesContext.Provider>
   );
-  return { edit, writeStyles, access, onTokens, stored: () => library, view };
+  return {
+    edit,
+    writeStyles,
+    access,
+    onTokens,
+    told,
+    stored: () => library,
+    view,
+  };
 }
 
 /** What a part's change writes over the styles given. */
@@ -807,6 +822,22 @@ describe("putting text styles in order", () => {
     mount({ library: LIBRARY, tokens: after });
     expect(drawn()).toEqual(["Eyebrow", "Lead", "Quote"]);
     expect(listedBy(after)).toEqual(drawn());
+  });
+
+  it("ends the author's work after each move, so each is its own step to undo", () => {
+    // As every other Design value, each move of a block in Layers and each
+    // move of a menu link: the host joins changes made before the author's
+    // pause into one step, unless told the work has ended.
+    const { told } = mount({ library: LIBRARY, tokens: TOKENS });
+    fireEvent.keyDown(row(/^Text styles: Eyebrow/), {
+      key: "ArrowDown",
+      altKey: true,
+    });
+    fireEvent.keyDown(row(/^Text styles: Eyebrow/), {
+      key: "ArrowDown",
+      altKey: true,
+    });
+    expect(told).toEqual(["change", "settle", "change", "settle"]);
   });
 
   it("grays Move up on the first text style, saying why", () => {

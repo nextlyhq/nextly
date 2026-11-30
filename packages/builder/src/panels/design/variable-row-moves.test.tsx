@@ -74,6 +74,9 @@ const SITE: SiteTokenSet = {
 /** The latest set the panel wrote. */
 let saved: SiteTokenSet = SITE;
 
+/** What the panel told its host, in order: each change and each settle. */
+let told: string[] = [];
+
 function Host({
   readOnly = false,
   tab = "spacing",
@@ -92,14 +95,17 @@ function Host({
       onChange={next => {
         latest.current = next;
         saved = next;
+        told.push("change");
         setSet(next);
       }}
+      onSettle={() => told.push("settle")}
     />
   );
 }
 
 afterEach(() => {
   saved = SITE;
+  told = [];
 });
 
 /** The names one group lists, in order, as the panel lists them. */
@@ -212,6 +218,35 @@ describe("moving a value from the keyboard", () => {
     expect(saved).toBe(before);
     fireEvent.keyDown(rowButton("Small"), { key: "ArrowUp", altKey: true });
     expect(namesIn("Radius")).toEqual(["Medium", "Small", "Large"]);
+  });
+});
+
+/** For each change told, whether a settle came straight after it. */
+const settledAfterEach = (events: readonly string[]): boolean[] =>
+  events.flatMap((event, at) =>
+    event === "change" ? [events[at + 1] === "settle"] : []
+  );
+
+describe("undoing moves", () => {
+  it("ends the author's work after each move, so two quick moves are two steps to undo", () => {
+    // As each move of a block in Layers and each move of a menu link is its
+    // own step: the host stores a change at the author's pause, joining the
+    // changes before it, unless told the work has ended.
+    render(<Host />);
+    fireEvent.keyDown(rowButton("Small"), { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(rowButton("Small"), { key: "ArrowDown", altKey: true });
+    expect(namesIn("Radius")).toEqual(["Medium", "Large", "Small"]);
+    expect(settledAfterEach(told)).toEqual([true, true]);
+  });
+
+  it("ends the author's work after a move from the menu and after a drop", async () => {
+    render(<Host />);
+    fireEvent.click(
+      within(await openMenu("Small")).getByRole("menuitem", {
+        name: "Move down",
+      })
+    );
+    expect(settledAfterEach(told)).toEqual([true]);
   });
 });
 
