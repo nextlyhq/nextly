@@ -208,6 +208,26 @@ describe("where the picked pages stand, as Page checks reads it", () => {
     expect(readPluginRoute).toHaveBeenCalledTimes(1);
   });
 
+  it("answers nothing for another language until that language's read lands, never the last language's", async () => {
+    readPluginRoute.mockResolvedValueOnce({
+      items: [
+        { id: "a", collection: "pages", title: "About", status: "published" },
+      ],
+      meta: {},
+    });
+    const picks = [{ collection: "pages", id: "a" }];
+    const { result, rerender } = renderHook(
+      ({ locale }) => useLinkedPages(picks, locale),
+      { initialProps: { locale: "en" as string | undefined } }
+    );
+    await waitFor(() => expect(result.current).toBeDefined());
+    // French fails to read: English's answer must not stand in for it.
+    readPluginRoute.mockRejectedValueOnce(new Error("down"));
+    rerender({ locale: "fr" });
+    await waitFor(() => expect(readPluginRoute).toHaveBeenCalledTimes(2));
+    expect(result.current).toBeUndefined();
+  });
+
   it("reads a page's picks over one answer's worth in chunks of it", async () => {
     readPluginRoute.mockResolvedValue({ items: [], meta: {} });
     const picks = Array.from({ length: 25 }, (_, at) => ({

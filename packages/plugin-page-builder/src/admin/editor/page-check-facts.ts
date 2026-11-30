@@ -126,10 +126,13 @@ export function useLinkedPages(
   picks: readonly PickedRef[],
   locale: string | undefined
 ): PageFacts["linkedPages"] {
-  const key = picks
+  const set = picks
     .map(pick => `${pick.collection}\u0000${pick.id}`)
     .sort()
     .join("\u0001");
+  // The language with the pages: an answer read in one language never
+  // stands in for another, whose titles may differ.
+  const key = set === "" ? "" : `${locale ?? ""}\u0002${set}`;
   const latest = useRef(picks);
   latest.current = picks;
   const [read, setRead] = useState<{
