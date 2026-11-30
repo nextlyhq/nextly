@@ -47,9 +47,10 @@ function usableWidth(width: number | undefined): width is number {
 }
 
 /**
- * Where "☰" shows, from the author's choice and the site's screen sizes:
+ * The screen size "☰" shows at and below, from the author's choice and the
+ * site's screen sizes:
  * - "Never" and "All screen sizes" as they say;
- * - a screen size the site has, at its width and below;
+ * - a screen size the site has;
  * - none chosen, or one the site no longer has: the default, the first
  *   screen size below Desktop (the widest that has a width), so a menu
  *   follows a site that changes its sizes;
@@ -57,19 +58,43 @@ function usableWidth(width: number | undefined): width is number {
  *   drawn on its own): never, so the links show at every width rather than
  *   at a width made up here.
  *
+ * The one rule: the width the rules are written at ({@link phoneMenuWidthOf}),
+ * the choice the editor shows, and where a removed size's Menus go are all
+ * read from it.
+ *
+ * @experimental
+ */
+export function phoneMenuSizeOf(
+  choice: unknown,
+  sizes: readonly BreakpointDef[] | undefined
+): BreakpointDef | "never" | "all" {
+  if (choice === PHONE_MENU_NEVER) return "never";
+  if (choice === PHONE_MENU_ALWAYS) return "all";
+  const widths = (sizes ?? []).filter(size => usableWidth(size.maxWidth));
+  const chosen = widths.find(size => size.id === choice);
+  if (chosen !== undefined) return chosen;
+  let widest: BreakpointDef | undefined;
+  for (const size of widths) {
+    if (widest === undefined || (size.maxWidth ?? 0) > (widest.maxWidth ?? 0)) {
+      widest = size;
+    }
+  }
+  return widest ?? "never";
+}
+
+/**
+ * Where "☰" shows: never, at every width, or at the width of the screen size
+ * {@link phoneMenuSizeOf} answers, and below.
+ *
  * @experimental
  */
 export function phoneMenuWidthOf(
   choice: unknown,
   sizes: readonly BreakpointDef[] | undefined
 ): PhoneMenuWidth {
-  if (choice === PHONE_MENU_NEVER) return "never";
-  if (choice === PHONE_MENU_ALWAYS) return "all";
-  const widths = (sizes ?? []).filter(size => usableWidth(size.maxWidth));
-  const chosen = widths.find(size => size.id === choice);
-  if (chosen?.maxWidth !== undefined) return chosen.maxWidth;
-  const widest = Math.max(0, ...widths.map(size => size.maxWidth ?? 0));
-  return widest > 0 ? widest : "never";
+  const size = phoneMenuSizeOf(choice, sizes);
+  if (size === "never" || size === "all") return size;
+  return size.maxWidth ?? "never";
 }
 
 /** The markers the rules select by. */

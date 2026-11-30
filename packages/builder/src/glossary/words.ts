@@ -417,3 +417,24 @@ export const INDUSTRY_KEYWORDS: Readonly<
   [EDITOR_WORDS.variables]: { keywords: ["token"] },
   [EDITOR_WORDS.add]: { keywords: ["insert"] },
 };
+
+/**
+ * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * "All screen sizes" are the Menu's own setting and choice labels, read from
+ * its block; a screen size is called by the site's own name for it.
+ */
+export const MENU_WORDS = {
+  // "Tablet and smaller": a screen size with every smaller one.
+  andSmaller: "and smaller",
+  // The phone menu as the canvas shows it, never stored.
+  preview: "Preview",
+  closed: "Closed",
+  open: "Open",
+  noLinks: "No links",
+} as const;
+
+/** "5 links", "1 link", "No links": how many links a Menu holds. */
+export function menuLinkCount(count: number): string {
+  if (count === 0) return MENU_WORDS.noLinks;
+  return count === 1 ? "1 link" : `${String(count)} links`;
+}

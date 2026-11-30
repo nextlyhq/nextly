@@ -15,6 +15,7 @@ import {
   type BreakpointDef,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
+import { phoneMenuSizeOf } from "@nextlyhq/blocks-react";
 
 import type {
   PlaceCount,
@@ -154,6 +155,50 @@ function rowsOf(removed: RemovedBreakpoint): CountRow[] {
   return rows;
 }
 
+/** How many Menus show "☰" at a removed screen size, across every place. */
+function menusOf(removed: RemovedBreakpoint): number {
+  return Object.values(removed.places).reduce(
+    (sum, place) => sum + place.menus,
+    0
+  );
+}
+
+/**
+ * Where a Menu shows "☰" once the size it named (`removed`) is gone, asked of
+ * the rule the Menu is drawn by: the default size's name, or `undefined`
+ * where none is left, its links then shown at every width.
+ */
+function menuFallbackOf(
+  removed: string,
+  next: BreakpointSet
+): string | undefined {
+  const size = phoneMenuSizeOf(removed, next.viewport);
+  return size === "never" || size === "all" ? undefined : size.label;
+}
+
+/**
+ * What the Menus showing "☰" at a removed size do instead, or `undefined`
+ * where none does. Nothing is deleted from a Menu: it shows "☰" at the
+ * default.
+ */
+function menuNoteOf(
+  removed: RemovedBreakpoint,
+  next: BreakpointSet
+): RemovalNote | undefined {
+  const menus = menusOf(removed);
+  if (menus === 0) return undefined;
+  const one = menus === 1;
+  const fallback = menuFallbackOf(removed.id, next);
+  const instead =
+    fallback === undefined
+      ? `${one ? "its" : "their"} links show at every screen size.`
+      : `${one ? "it shows" : "they show"} it at ${fallback} and smaller.`;
+  return {
+    lead: "Menus change too.",
+    rest: `${count(menus, "menu shows", "menus show")} ☰ at ${removed.label}; from now on ${instead}`,
+  };
+}
+
 /** "38 style values and 6 hidden blocks in all, on …", or null for none. */
 function totalsOf(removed: RemovedBreakpoint): string | null {
   const places = Object.values(removed.places);
@@ -161,11 +206,13 @@ function totalsOf(removed: RemovedBreakpoint): string | null {
     places.reduce((sum, place) => sum + place.styles, 0) +
     removed.sharedStyles.styles;
   const hides = places.reduce((sum, place) => sum + place.hides, 0);
-  if (styles === 0 && hides === 0) return null;
-  const what = [
+  const menus = menusOf(removed);
+  if (styles === 0 && hides === 0 && menus === 0) return null;
+  const what = joinNames([
     ...(styles > 0 ? [count(styles, "style value", "style values")] : []),
     ...(hides > 0 ? [count(hides, "hidden block", "hidden blocks")] : []),
-  ].join(" and ");
+    ...(menus > 0 ? [count(menus, "menu", "menus")] : []),
+  ]);
   const { named, unnamed } = removed.documents;
   // Named only where some are: a list of none but a count would say less
   // than the rows above it already do.
@@ -174,9 +221,14 @@ function totalsOf(removed: RemovedBreakpoint): string | null {
 }
 
 /** The notes about one breakpoint, each only where it applies. */
-function notesOf(removed: RemovedBreakpoint): RemovalNote[] {
+function notesOf(
+  removed: RemovedBreakpoint,
+  next: BreakpointSet
+): RemovalNote[] {
   const { label } = removed;
   const notes: RemovalNote[] = [];
+  const menus = menuNoteOf(removed, next);
+  if (menus !== undefined) notes.push(menus);
   const { locked } = removed;
   if (locked.named.length + locked.unnamed > 0) {
     notes.push({
@@ -309,7 +361,7 @@ export function confirmWords(
       label: removed.label,
       rows: rowsOf(removed),
       totals: totalsOf(removed),
-      notes: notesOf(removed),
+      notes: notesOf(removed, next),
     })),
     notes,
     undo: "You can undo this from Settings for 30 days.",
