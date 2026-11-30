@@ -149,3 +149,35 @@ describe("the dim over the rest of the page", () => {
     );
   });
 });
+
+describe("the banner over a component's own view", () => {
+  it("is tinted with the warning amber, in both themes", () => {
+    // Every bar for an edit that reaches many pages is amber: the header's
+    // and footer's bar, and this banner.
+    const light = ruleBody(/^\.nx-component-banner\s*\{/m);
+    const dark = ruleBody(/^\.dark \.nx-component-banner,/m);
+    for (const body of [light, dark]) {
+      for (const tint of [
+        "--nx-component-banner-wash",
+        "--nx-component-banner-line",
+      ]) {
+        expect(declared(body, tint)).toMatch(/var\(--nx-builder-warning\)/);
+        expect(declared(body, tint)).not.toMatch(/--nx-builder-component\b/);
+      }
+    }
+  });
+});
+
+describe("the style box in the right panel", () => {
+  it("keeps its green while a shared style is edited", () => {
+    // Not a bar over the canvas: a style's own box, in the shared style's
+    // green.
+    const box = ruleBody(
+      /^\.nx-editing-bar__target\[data-tone="shared"\]\s*\{/m
+    );
+    expect(box).toMatch(
+      /background:\s*var\(--nx-builder-target-shared-ground\)/
+    );
+    expect(box).not.toMatch(/--nx-builder-warning/);
+  });
+});
