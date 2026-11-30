@@ -322,20 +322,69 @@ describe("core/menu's direction", () => {
 });
 
 describe("core/menu's focus rings", () => {
-  it("draws a visible ring on every menu control as it takes keyboard focus", async () => {
+  it("draws a visible ring on every menu control as it takes keyboard focus, and on no other element", async () => {
     const css = [...(await drawn(documentOf())).querySelectorAll("style")]
       .map(style => style.textContent ?? "")
       .join("\n");
-    for (const control of [
-      "a",
-      "[data-nx-menu-toggle]",
-      "summary",
-      "[data-nx-menu-open]",
-      "[data-nx-menu-close]",
-    ]) {
-      expect(css, control).toContain(`${control}:focus-visible`);
+    for (const part of ["link", "toggle", "fold", "menu-button", "close"]) {
+      expect(css, part).toContain(`.nx-bp-core--menu--${part}:focus-visible`);
     }
-    expect(css).toMatch(/:focus-visible\{outline:2px solid/);
+    expect(css).toMatch(
+      /:focus-visible\{outline:2px solid var\(--nx-pb-menu-focus-ring,currentColor\)/
+    );
+    // Not every nav on the page: another landmark keeps its own ring.
+    expect(css).not.toMatch(/(^|[},])nav [^{]*:focus-visible/);
+  });
+});
+
+describe("core/menu's panel on its own background", () => {
+  it("unsets the Links colours inside the open panel, so its links take the panel's text", async () => {
+    const css = phoneRules(await drawn(documentOf()));
+    expect(css).toMatch(
+      /\[data-nx-menu-phone="1024"\]>\[data-nx-menu-panel\]\{--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial\}/
+    );
+  });
+
+  it("reaches from under the header to the window's bottom, so every link can be scrolled to", async () => {
+    const css = phoneRules(await drawn(documentOf()));
+    expect(css).toContain("top:anchor(bottom);bottom:0;height:auto");
+    expect(css).toContain("max-height:100dvh");
+  });
+
+  it("gives a header's and a footer's menu of one node id two panels", async () => {
+    const shared = {
+      context: createStandaloneContext({}),
+      blocks,
+      styleContext: { breakpoints: SIZES },
+    };
+    const html = await renderToHtml(
+      <>
+        {drawWithRegions({
+          regions: [
+            {
+              region: { area: "header", componentId: "header-component" },
+              document: documentOf(),
+              prepared: null,
+            },
+            {
+              region: { area: "footer", componentId: "footer-component" },
+              document: documentOf(),
+              prepared: null,
+            },
+          ],
+          page: { ...shared, document: documentOf({ links: [] }) },
+          shared,
+          siteStyles: undefined,
+          definitions: new Map(),
+        })}
+      </>
+    );
+    window.document.body.innerHTML = html;
+    const ids = [
+      ...window.document.querySelectorAll("[data-nx-menu-open]"),
+    ].map(button => button.getAttribute("popovertarget"));
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });
 

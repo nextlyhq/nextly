@@ -83,21 +83,11 @@ const BARS = "data-nx-menu-bars";
 /** The site header's anchor name, given by the rules below. */
 const HEADER_ANCHOR = "--nx-site-header";
 
-/** Every control a menu draws, for the focus ring. */
-const CONTROLS = [
-  "a",
-  "[data-nx-menu-toggle]",
-  "summary",
-  `[${OPEN}]`,
-  `[${CLOSE}]`,
-] as const;
-
 /**
  * The rules every menu shares, hoisted once per page:
  * - everywhere: "☰" and "Close" hidden, the wrapper drawn in place
  *   (`display: contents`, so the list lays out as the landmark's own row);
- *   Direction's "Down" lays the links in a column; every menu control
- *   draws a ring as it takes keyboard focus, in the text's colour;
+ *   Direction's "Down" lays the links in a column;
  * - with popover, the site header named as the anchor "Below the header"
  *   places the panel under. The rules that make the wrapper a panel at all
  *   are each width's ({@link phoneWidthCss}).
@@ -107,10 +97,6 @@ const MENU_PHONE_CSS: string = [
   `[${PANEL}]{display:contents}`,
   `[${DOWN}] ul:not([popover]){flex-direction:column;align-items:flex-start}`,
   `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
-  ...CONTROLS.map(
-    control =>
-      `nav ${control}:focus-visible{outline:2px solid var(--nx-pb-menu-focus-ring,currentColor);outline-offset:2px}`
-  ),
   `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
 ].join("");
 
@@ -124,8 +110,8 @@ function widthKey(width: Exclude<PhoneMenuWidth, "never">): string {
  * width per page, scoped to the menus that use it:
  * - with no popover: the list a column, each link and fold 44px tall;
  * - with popover: "☰" and "Close" shown, the wrapper a panel (fixed, from the
- *   window's top, under the header where anchor positioning places it, or
- *   the whole screen), shut until "☰" opens it; inside it the list a column,
+ *   window's top, from under the header to the window's bottom where anchor
+ *   positioning places it, or the whole screen), shut until "☰" opens it; inside it the list a column,
  *   every link 44px tall, each dropdown's toggle hidden and its fold shown,
  *   its list drawn in the panel's flow while its fold is open; the page held
  *   still while it is open; it fades in, and with reduced motion just
@@ -149,17 +135,21 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
     at(
       [
         `${menu}>[${OPEN}]{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;min-width:44px}`,
-        `${panel}{display:block;box-sizing:border-box;position:fixed;inset:0 0 auto 0;margin:0;width:auto;max-width:none;max-height:100vh;overflow:auto;border:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
+        `${panel}{display:block;box-sizing:border-box;position:fixed;inset:0 0 auto 0;margin:0;width:auto;max-width:none;max-height:100vh;max-height:100dvh;overflow:auto;border-block-width:0 1px;border-inline-width:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
         `${panel}:not(:popover-open){display:none}`,
+        // On the panel's own background its links take its text, not the
+        // Links colours chosen for the menu's row (a light text on a dark
+        // header would vanish): unset here, they fall back to inherit.
+        `${panel}{--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial}`,
         `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
-        `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;max-height:none}`,
-        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);max-height:calc(100vh - 4rem)}}`,
-        `${panel}>[${CLOSE}]{display:flex;align-items:center;margin:0 0 .5rem auto;min-height:44px;min-width:44px}`,
+        `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;height:100dvh;max-height:none}`,
+        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);bottom:0;height:auto;max-height:none}}`,
+        `${panel}>[${CLOSE}]{display:flex;align-items:center;margin-block:0 .5rem;margin-inline:auto 0;min-height:44px;min-width:44px}`,
         `${panel}>ul{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:0}`,
         `${panel} ul a,${panel} summary{min-height:44px}`,
         `${sub}>[data-nx-menu-toggle]{display:none}`,
         `${fold}{display:block}`,
-        `${fold}+[data-nx-menu-dropdown]{display:none;position:static;inset:auto;margin:0 0 .5rem 1rem;width:auto;min-width:0;max-height:none;overflow:visible;box-shadow:none;border:0;padding:0;background:none;opacity:1;transform:none;transition:none}`,
+        `${fold}+[data-nx-menu-dropdown]{display:none;position:static;inset:auto;margin-block:0 .5rem;margin-inline:1rem 0;width:auto;min-width:0;max-height:none;overflow:visible;box-shadow:none;border:0;padding:0;background:none;opacity:1;transform:none;transition:none}`,
         `${fold}[open]+[data-nx-menu-dropdown]{display:block}`,
         `html:has(${panel}:popover-open){overflow:hidden}`,
         `@media (prefers-reduced-motion:reduce){${panel}{transition:none}@starting-style{${panel}:popover-open{opacity:1;transform:none}}}`,

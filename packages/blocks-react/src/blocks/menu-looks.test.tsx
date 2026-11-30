@@ -184,6 +184,26 @@ describe("a Menu's looks take the site's variables", () => {
 });
 
 describe("each of a Menu's style values reaches the element it is for", () => {
+  it("keeps the current link's and area's own look in a state the author left unset", async () => {
+    const css = await pageCss();
+    expect(ruleFor(css, `${part("current-link")}:hover`)).toContain(
+      "color:var(--nx-pb-menu-link-hover-color,var(--nx-pb-menu-current-color,var(--nx-pb-menu-link-color)))"
+    );
+    expect(ruleFor(css, `${part("current-area")}:active`)).toContain(
+      "background-color:var(--nx-pb-menu-link-pressed-background,var(--nx-pb-menu-area-background,var(--nx-pb-menu-link-background)))"
+    );
+    // At the plain link's weight, and after it, so it wins on a current link.
+    expect(css.indexOf(`${part("current-link")}:hover{`)).toBeGreaterThan(
+      css.indexOf(`${part("link")}:hover,`)
+    );
+  });
+
+  it("unsets the Links colours inside a dropdown, so its links take the dropdown's text", async () => {
+    expect(ruleFor(await pageCss(), part("dropdown"))).toContain(
+      "--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial"
+    );
+  });
+
   it("reads each link state on the link in that state, never on the menu in it", async () => {
     const css = await pageCss();
     expect(ruleFor(css, part("link"))).toContain(

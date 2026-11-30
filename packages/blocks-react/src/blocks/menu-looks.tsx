@@ -52,34 +52,74 @@ export const MENU_LOOK_DEFAULTS: NodeStyles = {
   },
 };
 
-/** A link's colour and background in one state, else at rest. */
-function linkState(state: string): string {
-  return `color:${read(`link-${state}-color`, read("link-color"))};background-color:${read(`link-${state}-background`, read("link-background"))}`;
+/** A link's colour and background at rest, by the mark it wears. */
+const REST = {
+  link: { color: read("link-color"), background: read("link-background") },
+  "current-link": {
+    color: read("current-color", read("link-color")),
+    background: read("current-background", read("link-background")),
+  },
+  "current-area": {
+    color: read("area-color", read("link-color")),
+    background: read("area-background", read("link-background")),
+  },
+} as const;
+
+/** The link states, each with the name its Style values carry. */
+const STATES = [
+  [":hover", "hover"],
+  [":focus-visible", "focus"],
+  [":active", "pressed"],
+] as const;
+
+/** A link's colour and background in one state, else as it rests. */
+function inState(
+  state: string,
+  rest: (typeof REST)[keyof typeof REST]
+): string {
+  return `color:${read(`link-${state}-color`, rest.color)};background-color:${read(`link-${state}-background`, rest.background)}`;
 }
 
 /**
  * The rules that read the Menu's Style values, for the part classes the
  * menu draws with. Hoisted once per page: every Menu's parts wear the same
  * classes.
+ *
+ * Each mark's rules follow the plain link's at the same weight, so the
+ * current link and area keep their own look in a state the author left
+ * unset. Inside a dropdown, the Links colours are unset, so its links take
+ * the dropdown's own text on its own background, whatever colour the
+ * menu's row is.
  */
 function menuLookCss(partClass: (name: string) => string): string {
   const at = (name: string) => `.${partClass(name)}`;
   // Each control a visitor reads as a link: a link, a label-only top's
-  // toggle, and a fold's summary.
-  const links = [at("link"), at("toggle"), at("fold")];
-  const each = (state: string) =>
-    links.map(link => `${link}${state}`).join(",");
+  // toggle, and a fold's summary; a mark is worn by any of them.
+  const controls = [at("link"), at("toggle"), at("fold")];
+  const marked = (mark: keyof typeof REST, state: string) =>
+    (mark === "link" ? controls : [at(mark)])
+      .map(control => `${control}${state}`)
+      .join(",");
+  const looks = (mark: keyof typeof REST) => [
+    `${marked(mark, "")}{color:${REST[mark].color};background-color:${REST[mark].background}}`,
+    ...STATES.map(
+      ([selector, state]) =>
+        `${marked(mark, selector)}{${inState(state, REST[mark])}}`
+    ),
+  ];
+  const buttons = [at("menu-button"), at("close")];
   return [
     `${at("list")}{gap:.25rem ${read("gap")};justify-content:${read("align")}}`,
     `[data-nx-menu-down] ${at("list")}{gap:${read("gap")}}`,
-    `${each("")}{color:${read("link-color")};background-color:${read("link-background")}}`,
-    `${each(":hover")}{${linkState("hover")}}`,
-    `${each(":focus-visible")}{${linkState("focus")}}`,
-    `${each(":active")}{${linkState("pressed")}}`,
-    `${at("current-link")}{color:${read("current-color", read("link-color"))};background-color:${read("current-background", read("link-background"))};font-weight:${read("current-weight", "600")}}`,
-    `${at("current-area")}{color:${read("area-color", read("link-color"))};background-color:${read("area-background", read("link-background"))}}`,
-    `${at("dropdown")}{border-radius:${read("dropdown-radius")};box-shadow:${read("dropdown-shadow")};padding:${read("dropdown-padding")}}`,
-    `${at("menu-button")},${at("close")}{color:${read("button-color")};background-color:${read("button-background")};border-radius:${read("button-radius")};padding:${read("button-padding")}}`,
+    ...looks("link"),
+    ...looks("current-link"),
+    `${at("current-link")}{font-weight:${read("current-weight", "600")}}`,
+    ...looks("current-area"),
+    // A ring on every control as it takes keyboard focus, in the Menu's
+    // focus ring colour, else its text's.
+    `${[...controls, ...buttons].map(control => `${control}:focus-visible`).join(",")}{outline:2px solid ${read("focus-ring", "currentColor")};outline-offset:2px}`,
+    `${at("dropdown")}{--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial;border-radius:${read("dropdown-radius")};box-shadow:${read("dropdown-shadow")};padding:${read("dropdown-padding")}}`,
+    `${buttons.join(",")}{color:${read("button-color")};background-color:${read("button-background")};border-radius:${read("button-radius")};padding:${read("button-padding")}}`,
     `${at("phone-menu")}{padding:${read("panel-padding")}}`,
   ].join("");
 }

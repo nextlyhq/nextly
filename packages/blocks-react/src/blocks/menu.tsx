@@ -355,11 +355,14 @@ function phoneSetupOf(
     outlineScreenSizesOf(ctx.outline)
   );
   if (width === "never") return undefined;
+  // Node ids are unique only within one part of the page, so a header's and
+  // a footer's menus may share one: the panel's id names the part too.
+  const area = outlineAreaOf(ctx.outline);
   return {
     width,
-    panelId: `nx-menu-${stem}-panel`,
+    panelId: `nx-menu-${area}-${stem}-panel`,
     anchor: `--nx-menu-${stem}`,
-    inHeader: outlineAreaOf(ctx.outline) === "header",
+    inHeader: area === "header",
     opens: props.phoneMenuOpens === "full" ? "full" : "below",
     showWord: props.showMenuWord !== false,
   };
