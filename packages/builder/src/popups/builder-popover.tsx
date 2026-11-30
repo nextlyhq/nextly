@@ -174,10 +174,11 @@ function nextPlace(
     width: lengthOn(wrapper, "--radix-popper-anchor-width"),
     height: lengthOn(wrapper, "--radix-popper-anchor-height"),
   });
+  const viewport = { width: view.innerWidth, height: view.innerHeight };
   const plan = planPopup({
     anchor,
     size: { width: natural.width, height: natural.height },
-    viewport: { width: view.innerWidth, height: view.innerHeight },
+    viewport,
     insets,
     side: asked.side,
     align: asked.align,
@@ -187,7 +188,7 @@ function nextPlace(
   });
   const size = { width: natural.width, height: natural.height };
   return {
-    hold: holdFor(plan, anchor, size, asked.sideOffset, insets),
+    hold: holdFor(plan, anchor, size, asked.sideOffset, insets, viewport),
     planned: plan.side,
     insets,
   };

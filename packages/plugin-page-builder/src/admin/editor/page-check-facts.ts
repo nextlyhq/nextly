@@ -145,10 +145,10 @@ function doubledRegionFacts(
     pageAsDrawn(inputs.document, inputs.applied),
     inputs.regionCards,
     inputs.areaOf
-  ).map(({ region, set }) => ({
+  ).map(({ region }) => ({
     area: region.area,
     nodeIds: region.nodeIds,
-    said: twoRegionsWords(region.area, set.setTitle),
+    said: twoRegionsWords(region.area),
   }));
 }
 

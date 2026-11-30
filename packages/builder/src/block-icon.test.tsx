@@ -14,7 +14,7 @@ import { BLOCK_ICONS } from "@nextlyhq/blocks-engine";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BlockIconMark, DRAWN_ICONS } from "./block-icon";
+import { BlockIconMark, DRAWN_ICONS, ReuseMark } from "./block-icon";
 
 /*
  * Nothing unmounts a render on its own here: this package configures no setup
@@ -123,5 +123,35 @@ describe("a block's mark", () => {
     const mark = document.querySelector(".nx-block-icon");
     expect(mark?.getAttribute("aria-hidden")).toBe("true");
     expect(screen.queryByRole("img")).toBeNull();
+  });
+});
+
+describe("the mark of a reusable thing's family", () => {
+  it("says Linked with the link icon, and its tip", () => {
+    render(<ReuseMark family="linked" />);
+    const mark = screen.getByText("Linked").closest(".nx-reuse-mark");
+    expect(mark?.getAttribute("data-family")).toBe("linked");
+    expect(mark?.getAttribute("title")).toBe(
+      "Linked: change it once, and every page that uses it changes."
+    );
+    expect(mark?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+      "true"
+    );
+  });
+
+  it("says Copy, or Copies over a group of them", () => {
+    const { rerender } = render(<ReuseMark family="copy" />);
+    const mark = screen.getByText("Copy").closest(".nx-reuse-mark");
+    expect(mark?.getAttribute("data-family")).toBe("copy");
+    expect(mark?.getAttribute("title")).toBe(
+      "Copy: added to a page as a copy. Changing it changes only that page."
+    );
+    rerender(<ReuseMark family="copy" plural />);
+    expect(screen.getByText("Copies")).not.toBeNull();
+  });
+
+  it("keeps its word for a screen reader when it draws the icon alone", () => {
+    render(<ReuseMark family="linked" iconOnly />);
+    expect(screen.getByText("Linked").className).toBe("nx-sr-only");
   });
 });

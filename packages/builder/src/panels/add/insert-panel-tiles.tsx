@@ -16,11 +16,17 @@ import { Popover, PopoverAnchor, useCommandHighlight } from "@nextlyhq/ui";
 import { CornerDownRight } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { withEntryContentField } from "../../canvas/entry-content-rules";
 import { usePublishInsertionPreview } from "../../canvas/insertion-preview";
+import {
+  propertiesCount,
+  REUSE_FAMILY_WORDS,
+  type ReuseFamily,
+} from "../../glossary/words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { exposedFields, exposedSlotIds } from "../components/component-fields";
 
 import type { EntryOffer } from "./insert-panel-offers";
 import { cardAnchor, NOWHERE, type Measurable } from "./insert-panel-summon";
@@ -52,13 +58,6 @@ import {
  * listbox semantics the palette announces.
  */
 export const GRID_COLUMNS = 2;
-
-/**
- * How many tiles sit in a row where each draws a picture of its saved
- * section: two, so a picture is wide enough to read at the panel's default
- * width. Fixed per tab for the reason {@link GRID_COLUMNS} is.
- */
-export const PICTURE_COLUMNS = 2;
 
 /**
  * What a press does, for the pointer that has no other way to ask.
@@ -100,6 +99,50 @@ export function TouchGestureHint({
     <p aria-hidden className="nx-insert-panel__gesture-hint">
       Press to read · lift to insert
     </p>
+  );
+}
+
+/**
+ * Which family a tile's entry is in: a component is linked, a saved section
+ * a copy. A block is neither, and carries no mark.
+ */
+export function familyOf(entry: InsertEntry): ReuseFamily | undefined {
+  if (entry.kind === "component") return "linked";
+  if (entry.kind === "pattern") return "copy";
+  return undefined;
+}
+
+/**
+ * What a component says about its reach, from what the panel already holds:
+ * how many pages place it, where the library counted that, and how many
+ * properties each copy may change, read from its definition. Nothing for an
+ * entry that is not a component.
+ */
+export function componentReach(entry: InsertEntry): string | undefined {
+  if (entry.kind !== "component") return undefined;
+  const properties =
+    exposedFields(entry.document).length +
+    exposedSlotIds(entry.document).length;
+  const parts = [
+    entry.usedOn === undefined
+      ? undefined
+      : `Used on ${entry.usedOn} ${entry.usedOn === 1 ? "page" : "pages"}`,
+    properties === 0 ? undefined : propertiesCount(properties),
+  ].filter(part => part !== undefined);
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+/** The family a hover card names, in one line beside its mark. */
+function FamilyLine({ family }: { family: ReuseFamily }): React.JSX.Element {
+  return (
+    <span className="nx-insert-popover__family">
+      <ReuseMark family={family} />
+      <span>
+        {family === "linked"
+          ? REUSE_FAMILY_WORDS.linkedLine
+          : REUSE_FAMILY_WORDS.copyLine}
+      </span>
+    </span>
   );
 }
 
@@ -200,6 +243,8 @@ export function TilePopover({
   const offer = offers.get(entry.id);
   const refusal = offer?.refusal;
   const preview = renderPreview?.(entry);
+  const family = familyOf(entry);
+  const reach = componentReach(entry);
   return (
     <Popover
       open
@@ -238,6 +283,10 @@ export function TilePopover({
           {preview ?? <BlockIconMark icon={entry.icon} size={28} />}
         </div>
         <b className="nx-insert-popover__name">{entry.label}</b>
+        {family === undefined ? null : <FamilyLine family={family} />}
+        {reach === undefined ? null : (
+          <span className="nx-insert-popover__reach">{reach}</span>
+        )}
         {entry.description === "" ? null : (
           <span className="nx-insert-popover__description">
             {entry.description}

@@ -73,7 +73,7 @@ export const EMPTY_SEED_MOVED_OPTION = "empty-seed-pages-moved";
 
 /** Why each moved page changed, as its history keeps it. */
 export const MOVE_REASON =
-  "Moved to the site default: this page named the empty seeded header & footer set.";
+  "Moved to the site default: this page named the empty seeded header & footer.";
 
 /** Where the move's finish is recorded. */
 export interface EmptySeedMark {

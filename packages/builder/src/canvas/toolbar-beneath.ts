@@ -1,5 +1,5 @@
 /**
- * What the block toolbar covers, read when the pointer comes onto it.
+ * What the block toolbar covers.
  *
  * The toolbar steps aside over a block it covers once that block is the
  * hovered one, but a block the toolbar covers whole can never be hovered: the
@@ -9,19 +9,59 @@
  * pointer coming up from the selection is heading for the toolbar's buttons,
  * so it is left on them.
  *
+ * A block inside the selection is measured against the toolbar too. One that
+ * sticks out past the selection's box (a negative margin, a positioned
+ * layout) can lie under a toolbar drawn above the selection, and a press
+ * there is meant for it; one clear of the toolbar is where a pointer heading
+ * for the buttons comes from.
+ *
  * @module canvas/toolbar-beneath
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import type { Rect } from "../geometry";
 import { pathTo } from "../panels/layers/layers";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
-import { nodeIdFromEvent } from "./canvas-addressing";
+import { nodeIdFromEvent, outermostElementsOf } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
+import { overlaps } from "./canvas-tab-places";
 import { isElement } from "./dom-kind";
-import { overlaySpaceOf } from "./geometry-dom";
-import { useHoveredBlockSetter } from "./hovered-block";
+import {
+  canvasContentRect,
+  drawnBoxes,
+  overlaySpaceOf,
+  visiblePartOf,
+} from "./geometry-dom";
+import { useHoveredBlock, useHoveredBlockSetter } from "./hovered-block";
+import { TOOLBAR_GAP_PX, type ToolbarPlacement } from "./toolbar-actions";
+
+/**
+ * The elements the bar is placed against for the selected blocks: every
+ * outermost element each one draws, not its first — a placement whose
+ * definition draws a headline and an intro is both, and a bar placed under the
+ * headline alone would sit over the intro's line. Only those that draw a box
+ * (`drawnBoxes`), so a part hidden on this device adds no zero rectangle at
+ * the canvas origin; a block none of whose elements draws one keeps its
+ * elements, as it had before. One list for the measurement and for what is
+ * watched for a change of size, so the two cannot disagree; and the list a
+ * block inside the selection is measured by against the bar.
+ */
+export function measuredPartsOf(
+  root: HTMLElement,
+  selectedIds: readonly string[]
+): Element[] {
+  const parts: Element[] = [];
+  for (const elements of outermostElementsOf(
+    root,
+    new Set(selectedIds)
+  ).values()) {
+    const drawn = elements.flatMap(drawnBoxes);
+    parts.push(...(drawn.length > 0 ? drawn : elements));
+  }
+  return parts;
+}
 
 /**
  * The block under a point of the editor's document, looking through the
@@ -46,7 +86,7 @@ function blockBeneath(
 }
 
 /** Whether `id` is one of `selectedIds` or inside one of them. */
-function withinSelection(
+export function withinSelection(
   document: BlockDocument,
   id: string,
   selectedIds: readonly string[]
@@ -125,4 +165,100 @@ export function useLookBeneath(
     },
     [document, selectedIds, setHovered]
   );
+}
+
+/**
+ * Shared by less than this on either axis, two boxes only touch. A block flush
+ * with the top of a selection meets the strip under a bar drawn above it edge
+ * to edge, and the sums that place the bar can leave a sliver of overlap there
+ * that is not a block lying under the bar.
+ */
+const TOUCHING_PX = 0.5;
+
+/**
+ * The box the bar takes the pointer in, in the chrome's coordinates, where it
+ * is placed: its own box, and the strip spanning the gap under a bar drawn
+ * above its block, which is the bar's too (`block-toolbar.css`). Drawn
+ * smaller by {@link TOUCHING_PX} on every side.
+ */
+function barReach(
+  placement: ToolbarPlacement,
+  size: { readonly width: number; readonly height: number }
+): Rect {
+  const strip = placement.side === "above" ? TOOLBAR_GAP_PX : 0;
+  return {
+    x: placement.x + TOUCHING_PX,
+    y: placement.y + TOUCHING_PX,
+    width: size.width - 2 * TOUCHING_PX,
+    height: size.height + strip - 2 * TOUCHING_PX,
+  };
+}
+
+/**
+ * Whether any part of block `id` the page shows lies under the bar. Measured
+ * as the bar's own block is, and cut to what its clipping ancestors leave
+ * visible, so a part a container clips away lies under nothing.
+ */
+function liesUnderBar(
+  bar: HTMLElement,
+  placement: ToolbarPlacement,
+  id: string
+): boolean {
+  const space = overlaySpaceOf(bar, CANVAS_ROOT_CLASS);
+  if (space === null) return false;
+  const reach = barReach(placement, space.sizeOf(bar));
+  return measuredPartsOf(space.root, [id]).some(part => {
+    const visible = visiblePartOf(part, space.root);
+    if (visible === "hidden") return false;
+    return overlaps(
+      reach,
+      space.place(visible ?? canvasContentRect(part, space.root))
+    );
+  });
+}
+
+/**
+ * The hovered block, and whether it is one inside the selection that lies
+ * under the bar (`covered`), as a block sticking out past the selection's box
+ * can.
+ *
+ * Only asked of a block inside the selection, never the selection itself, and
+ * only while the bar is drawn above the selection. A bar drawn inside its
+ * corner, or pinned to the screen's top over a tall selection scrolled past
+ * its own, sits over the selection's own content: every block at the top of
+ * the selection lies under it without sticking out of anything, and letting
+ * the pointer through there would leave the bar out of reach from inside the
+ * selection. A child moving on its own while it stays hovered (a transition
+ * still running) is measured again only when the bar is next placed.
+ * Measured after the bar is placed, and again whenever it is placed anew, which
+ * it is after every edit, scroll or zoom.
+ */
+export function useHoveredAgainstBar(
+  bar: React.RefObject<HTMLElement | null>,
+  selectedIds: readonly string[],
+  document: BlockDocument,
+  placement: ToolbarPlacement | null
+): { hovered: string | null; covered: boolean } {
+  const hovered = useHoveredBlock();
+  const asked =
+    hovered !== null &&
+    placement !== null &&
+    placement.side === "above" &&
+    !selectedIds.includes(hovered) &&
+    withinSelection(document, hovered, selectedIds)
+      ? hovered
+      : null;
+  const [covered, setCovered] = React.useState<string | null>(null);
+  React.useLayoutEffect(() => {
+    const element = bar.current;
+    setCovered(
+      asked !== null &&
+        placement !== null &&
+        element !== null &&
+        liesUnderBar(element, placement, asked)
+        ? asked
+        : null
+    );
+  }, [bar, asked, placement]);
+  return { hovered, covered: asked !== null && covered === asked };
 }

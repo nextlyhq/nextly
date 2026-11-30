@@ -53,9 +53,9 @@
  */
 import {
   getCachedNextly,
-  NextlyError,
   publicAddressOf,
   respondList,
+  typesWithoutAddress,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
@@ -73,6 +73,12 @@ import { readingAsUser } from "../library-route";
 import { parseRouteQuery } from "../route-query";
 
 import {
+  collectionHasPages,
+  isSiteType,
+  servedBySiteAmong,
+  type AddresslessType,
+} from "./collection-pages";
+import {
   ENTRY_DESIGNS_ENTRIES_MAX,
   ENTRY_DESIGNS_MAX,
   ENTRY_DESIGNS_PARAMS,
@@ -86,7 +92,7 @@ import {
   templateCollectionProblem,
   type TemplateGuardSetup,
 } from "./template-guard";
-import { storedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
+import { servedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
 
 /**
  * The filter the Direct API's `find` takes, as the plugin SDK's own handle
@@ -226,15 +232,16 @@ export interface EntryDesignsReads {
     ids: readonly string[]
   ): Promise<ReadonlySet<string>>;
   /**
-   * Where the site declares `collection`'s entries are shown
-   * (`publicAddressOf`): null where it declares nothing, else `entry`'s path,
-   * read as the caller, or null for no entry or one with no value yet to
-   * fill the address.
+   * Core's list of the site's types with no public address
+   * (`typesWithoutAddress`), read by {@link servedBySiteAmong}, the one
+   * answer to whether the site's own route shows a collection.
    */
-  siteAddress(
-    collection: string,
-    entry: string | undefined
-  ): Promise<{ readonly address: string | null } | null>;
+  typesWithoutAddress(): Promise<readonly AddresslessType[]>;
+  /**
+   * `entry`'s path where the site's own route shows it (`publicAddressOf`),
+   * read as the caller, or null for one with no value yet to fill it.
+   */
+  entryAddress(collection: string, entry: string): Promise<string | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -309,6 +316,9 @@ function withheldAnswer(
       mayCreateTemplate: false,
       mayGiveDesign: false,
       servedBySite: null,
+      // Withheld with the template, which is where a stored one is read.
+      address: null,
+      hasPages: false,
       entry: ask.entry ?? null,
       templatesCollection,
       names,
@@ -510,15 +520,31 @@ export async function readEntryDesigns(
   const template = templateOf(base.rows[0]);
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
-  // in code or stored on the template. Without one, a collection that
-  // declares a public address is shown by the site's own route, so the card
-  // must not say its entries are off the site for want of a template.
-  const pageBuilderServes =
-    guard.declaredAddresses.has(collection) ||
-    storedAddressOf(base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]) !== null;
-  const servedBySite = pageBuilderServes
-    ? null
-    : await reads.siteAddress(collection, ask.entry);
+  // in code (which wins) or stored on the template. Without one, a collection
+  // that declares a public address is shown by the site's own route, so the
+  // card must not say its entries are off the site for want of a template.
+  const address = servedAddressOf(
+    guard.declaredAddresses,
+    collection,
+    base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
+  );
+  // Asked only where the page builder has no address for the entries, of
+  // the one answer the Pages panel reads too.
+  const servedBySite =
+    address !== null ||
+    !(
+      await servedBySiteAmong(
+        [{ slug: collection, siteType: isSiteType(record) }],
+        () => reads.typesWithoutAddress()
+      )
+    ).has(collection)
+      ? null
+      : {
+          address:
+            ask.entry === undefined
+              ? null
+              : await reads.entryAddress(collection, ask.entry),
+        };
 
   return {
     items,
@@ -535,6 +561,14 @@ export async function readEntryDesigns(
       mayCreateTemplate: mayCreate && templateAllowed && template === null,
       mayGiveDesign: mayCreate && template?.status === "published",
       servedBySite,
+      address,
+      // From what this read already holds: a template address in code, the
+      // site's own route, or the template itself. No read of its own.
+      hasPages: collectionHasPages(collection, {
+        declared: guard.declaredAddresses,
+        servedBySite: servedBySite !== null,
+        templated: template !== null,
+      }),
       entry: ask.entry ?? null,
       templatesCollection: templates,
       names,
@@ -633,18 +667,10 @@ function directEntryDesignsReads(
       );
       return new Set(rows.flatMap(row => idOf(row) ?? []));
     },
-    // Core's one answer for where an entry is shown. Asked first with no
-    // entry, which reads nothing and says whether the site declares an
-    // address at all; only then is the entry read, as the caller, to fill it.
-    siteAddress: async (collection, entry) => {
-      const type = { kind: "collection", slug: collection } as const;
-      // A collection core does not know is shown nowhere.
-      const declared = await publicAddressOf(type).catch((error: unknown) => {
-        if (NextlyError.isNotFound(error)) return null;
-        throw error;
-      });
-      if (declared === null || declared.status === "none") return null;
-      if (entry === undefined) return { address: null };
+    typesWithoutAddress: async () => typesWithoutAddress(),
+    // Core's one answer for where an entry is shown, filled from the entry
+    // as the caller reads it.
+    entryAddress: async (collection, entry) => {
       const row = await readOrNull(async () =>
         (await getCachedNextly()).findByID({
           collection,
@@ -654,9 +680,12 @@ function directEntryDesignsReads(
           depth: 0,
         })
       );
-      if (!isRecord(row)) return { address: null };
-      const found = await publicAddressOf(type, row);
-      return { address: found.status === "resolved" ? found.path : null };
+      if (!isRecord(row)) return null;
+      const found = await publicAddressOf(
+        { kind: "collection", slug: collection },
+        row
+      );
+      return found.status === "resolved" ? found.path : null;
     },
   };
 }
