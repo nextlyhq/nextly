@@ -611,12 +611,16 @@ describe("a block style changed from the keyboard", () => {
   function StyleWithNotices({
     node,
     onApply,
+    replace = false,
   }: {
     readonly node: BlockNode;
     readonly onApply: (ops: readonly Op[]) => void;
+    /** The block as another surface changed it, in place of the held one. */
+    readonly replace?: boolean;
   }): React.JSX.Element {
     const notices = useNoticeQueue();
-    const [held, setHeld] = React.useState(node);
+    const [kept, setHeld] = React.useState(node);
+    const held = replace ? node : kept;
     const base = editorFor(held);
     const editor = {
       ...base,
@@ -700,20 +704,40 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
   });
 
-  it("keeps a style chosen after it, and the block's other classes", () => {
-    const onApply = mountWithNotices(
-      nodeOf("core/button", ["shared-brand"])
-    );
+  it("goes when a click chooses after it, so its Undo can't overwrite that choice", () => {
+    mountWithNotices(nodeOf("core/button"));
     fireEvent.click(tile("Secondary"), { detail: 0 });
-    // Then a deliberate click on another style.
+    // Then deliberate clicks, back to the style the notice named.
     fireEvent.click(tile("Outline"), { detail: 1 });
+    expect(notice().textContent).toBe("");
+    fireEvent.click(tile("Secondary"), { detail: 1 });
+
+    expect(notice().textContent).toBe("");
+    expect(tile("Secondary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("leaves a style changed elsewhere since, when the run is still going", () => {
+    // Undo puts back only the change it named: once the block wears another
+    // style by any other way, the newer one is kept.
+    const node = nodeOf("core/button");
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <StyleWithNotices node={node} onApply={onApply} />
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    rerender(
+      <StyleWithNotices
+        node={nodeOf("core/button", [lookId("core/button", "outline")])}
+        onApply={onApply}
+        replace
+      />
+    );
     const writes = onApply.mock.calls.length;
 
     undo();
 
-    // The notice's change is no longer what the block wears.
     expect(onApply.mock.calls.length).toBe(writes);
-    expect(tile("Outline").getAttribute("aria-checked")).toBe("true");
   });
 
   it("swaps only the block style back, keeping the block's other classes", () => {

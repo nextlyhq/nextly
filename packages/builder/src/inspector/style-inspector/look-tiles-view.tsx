@@ -303,10 +303,20 @@ export function blockStyleTilesOf(
   return tiles.length === 0 ? undefined : { node, worn, tiles };
 }
 
-/** A run of keyboard changes to one block's style, and what it wore before. */
+/**
+ * A run of keyboard changes to one block's style, what it wore before, and
+ * the signal that withdraws the run's notice when the run ends.
+ */
 interface KeyRun {
   readonly nodeId: string;
   readonly before: string | null;
+  readonly ends: AbortController;
+}
+
+/** End the run going, if any, withdrawing its notice. */
+function endRun(keyRun: React.MutableRefObject<KeyRun | null>): void {
+  keyRun.current?.ends.abort();
+  keyRun.current = null;
 }
 
 /**
@@ -390,15 +400,10 @@ export function LookTiles({
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
   const keyRun = React.useRef<KeyRun | null>(null);
-  // Aborted when the tiles go (another tab, another block): the notice's
-  // Undo reads the block through them, so it goes with them rather than
-  // acting on what they last saw.
-  const mounted = React.useRef<AbortController | null>(null);
-  React.useEffect(() => {
-    const controller = new AbortController();
-    mounted.current = controller;
-    return () => controller.abort();
-  }, []);
+  // The run ends when the tiles go (another tab, another block): the
+  // notice's Undo reads the block through them, so it goes with them rather
+  // than acting on what they last saw.
+  React.useEffect(() => () => endRun(keyRun), []);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -426,22 +431,31 @@ export function LookTiles({
     // A click on a tile is meant. A key may not be: Space or an arrow on a
     // tile that had focus while the author typed elsewhere changes the
     // block's style, so the change is said, with the way back.
+    // A deliberate choice ends the run: its notice goes, so its Undo can
+    // never overwrite the newer choice.
     if (from === "pointer") {
-      keyRun.current = null;
+      endRun(keyRun);
       return;
     }
-    const run =
-      keyRun.current?.nodeId === node.id
-        ? keyRun.current
-        : { nodeId: node.id, before: worn };
-    keyRun.current = run;
+    if (keyRun.current?.nodeId !== node.id) {
+      endRun(keyRun);
+      keyRun.current = {
+        nodeId: node.id,
+        before: worn,
+        ends: new AbortController(),
+      };
+    }
+    const run = keyRun.current;
     notify(styleChangedTo(tile.name), {
       key: BLOCK_STYLE_NOTICE,
-      signal: mounted.current?.signal,
+      signal: run.ends.signal,
       action: {
         label: "Undo",
         run: () => {
-          if (keyRun.current === run) keyRun.current = null;
+          // Only the run still going: one ended is no longer the author's
+          // last word on the style.
+          if (keyRun.current !== run) return;
+          endRun(keyRun);
           undoStyleChange(latest.current, run, tile.id);
         },
       },
