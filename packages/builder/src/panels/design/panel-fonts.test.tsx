@@ -120,6 +120,13 @@ describe("a preview of a site font", () => {
     expect(plan.hosted[0]?.alias).not.toBe("nx-panel-font-1");
   });
 
+  it("keeps a font listed before a hosted family first, as the page does", () => {
+    const doc = document.implementation.createHTMLDocument("x");
+    const plan = panelFontPlan(doc, 'Georgia, "Bebas Neue", serif', [BEBAS]);
+    const alias = plan.hosted[0]?.alias ?? "";
+    expect(plan.stack).toBe(`Georgia, "${alias}", ${CHROME_FALLBACK}`);
+  });
+
   it("draws a system stack as written, and a stack only the page resolves as the row would", () => {
     const doc = document.implementation.createHTMLDocument("x");
     expect(panelFontPlan(doc, "Georgia, serif", [BEBAS]).stack).toBe(

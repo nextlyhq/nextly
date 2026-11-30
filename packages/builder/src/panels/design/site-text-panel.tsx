@@ -160,13 +160,19 @@ const MEASURE_TRIES = 20;
 
 /**
  * What the canvas draws each row's text at, measured again after each edit
- * once the canvas has drawn it, when the canvas's width changes (its media
- * queries may change the sizes), and when it loads another document; tried
+ * once the canvas has drawn it, when the canvas's width (its media queries
+ * may change the sizes), its light or dark mode or the site's text styles
+ * change, and when it loads another document; tried
  * again each frame while the canvas has no page drawn yet.
  */
 function useMeasuredSiteText(
-  tokens: SiteTokenSet,
-  width: number
+  /** What the canvas draws from: a change of any of these re-measures. */
+  drawnFrom: {
+    tokens: SiteTokenSet;
+    width: number;
+    mode: TokenMode;
+    classes: readonly NamedClass[] | undefined;
+  }
 ): Partial<Record<SiteTextRole, MeasuredText>> | undefined {
   const doc = useCanvasFrame().document;
   const [measured, setMeasured] = React.useState<
@@ -197,7 +203,13 @@ function useMeasuredSiteText(
       if (view?.cancelAnimationFrame === undefined) clearTimeout(pending);
       else view.cancelAnimationFrame(pending);
     };
-  }, [doc, tokens, width]);
+  }, [
+    doc,
+    drawnFrom.tokens,
+    drawnFrom.width,
+    drawnFrom.mode,
+    drawnFrom.classes,
+  ]);
   return measured;
 }
 
@@ -212,7 +224,12 @@ export function SiteTextSection({
 }: SiteTextSectionProps): React.JSX.Element {
   const id = React.useId();
   const rows = siteTextRowViews(tokens, mode, classes);
-  const measured = useMeasuredSiteText(tokens, useCanvasWidth());
+  const measured = useMeasuredSiteText({
+    tokens,
+    width: useCanvasWidth(),
+    mode,
+    classes,
+  });
   return (
     <section className="nx-vars__group nx-site-text" aria-labelledby={id}>
       <div className="nx-vars__group-head">
@@ -289,6 +306,7 @@ function SiteTextRow({
                 tokens={tokens}
                 mode={mode}
                 measured={measured}
+                classes={classes}
               />
               <span
                 className="nx-vars__chip"
@@ -356,17 +374,19 @@ function RowSample({
   tokens,
   mode,
   measured,
+  classes,
 }: {
   row: SiteTextRowView;
   tokens: SiteTokenSet;
   mode: TokenMode;
   measured: MeasuredText | undefined;
+  classes: readonly NamedClass[] | undefined;
 }): React.JSX.Element {
   const width = useCanvasWidth();
   const family = usePanelFont(
-    rowOwnFontStack(tokens, row.role, mode) ??
+    rowOwnFontStack(tokens, row.role, mode, classes) ??
       measured?.family ??
-      rowFontStack(tokens, row.role, mode)
+      rowFontStack(tokens, row.role, mode, classes)
   );
   const heading = /^h[1-6]$/.test(row.role);
   return (

@@ -3,11 +3,16 @@
  * designer writes ("28 / 1.2"), the type sizes a row can point at, and the
  * token set an edit of a row produces.
  */
-import { resolveSiteTokens, type SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  resolveSiteTokens,
+  type NamedClass,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import {
   pairWords,
+  rowOwnFontStack,
   siteTextRowViews,
   siteTextUseWords,
   siteTextWrites,
@@ -167,6 +172,43 @@ describe("a removal a row refuses", () => {
     };
     expect(siteTextUseWords(set, ["font-size.display"])).toBe(
       "Site text: Heading 2"
+    );
+  });
+});
+
+describe("a row pointing at a type size", () => {
+  it("says the line height the row writes, beside the type size's name", () => {
+    const tokens: SiteTokenSet = {
+      ...SITE,
+      siteText: { h1: { fontSize: { $token: "font-size.h1" }, lineHeight: 2 } },
+    };
+    const h1 = siteTextRowViews(tokens, "light").find(row => row.role === "h1");
+    expect(h1?.pair).toBe("H1 · 36 / 2");
+  });
+});
+
+describe("the font a row writes", () => {
+  it("is the followed text style's, not the row's own kept beside it", () => {
+    const display: NamedClass = {
+      id: "t-display-style",
+      slug: "display",
+      label: "Display",
+      orderIndex: 0,
+      role: "text",
+      styles: { base: { base: { fontFamily: "Georgia, serif" } } },
+    };
+    const tokens: SiteTokenSet = {
+      ...SITE,
+      siteText: {
+        h1: { fontFamily: "Inter, sans-serif", textStyle: "t-display-style" },
+      },
+    };
+    expect(rowOwnFontStack(tokens, "h1", "light", [display])).toBe(
+      "Georgia, serif"
+    );
+    // Without the style in the library, the row's own font.
+    expect(rowOwnFontStack(tokens, "h1", "light", [])).toBe(
+      "Inter, sans-serif"
     );
   });
 });

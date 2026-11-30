@@ -52,11 +52,6 @@ export interface TypeSizeChoice {
   readonly name: string;
   /** Its size and line height, as {@link pairWords} says them. */
   readonly pair: string;
-  /**
-   * Its name and values, as a row pointing at it says them: "H1 · 36 / 1.15",
-   * a fluid one by its two ends, "H1 · 32 → 48 / 1.17".
-   */
-  readonly words: string;
   /** Its size, as written, to draw a preview of it at its true size. */
   readonly value: string;
 }
@@ -134,18 +129,14 @@ export function typeSizeChoices(
       lineHeight: entry.lineHeight?.identity,
       name: entry.label,
       pair: pairWords(entry.row.value, entry.lineHeight?.value),
-      words: typeSizeWords(
-        entry.label,
-        entry.row.value,
-        entry.lineHeight?.value
-      ),
       value: entry.row.value,
     }));
 }
 
 /**
  * A type size as a row pointing at it says it: its name, its size in px (a
- * fluid size by its smallest and largest), then its line height.
+ * fluid size by its smallest and largest), then the line height the row
+ * writes: "H1 · 36 / 1.15", "H1 · 32 → 48 / 1.17".
  */
 function typeSizeWords(
   name: string,
@@ -280,14 +271,22 @@ function drawableStack(value: string | undefined): string | undefined {
     : value;
 }
 
-/** The font a row itself writes, as a stack, or `undefined` for none. */
+/**
+ * The font a row itself writes, as a stack, or `undefined` for none: as the
+ * engine writes the row, so a row following a text style writes the style's
+ * font, not the one it keeps for when it stops following it.
+ *
+ * @param classes - the site's classes, where its text styles are
+ */
 export function rowOwnFontStack(
   tokens: SiteTokenSet,
   role: SiteTextRole,
-  mode: TokenMode
+  mode: TokenMode,
+  classes?: readonly NamedClass[]
 ): string | undefined {
   const rows = resolveSiteText(tokens.siteText);
-  return drawableStack(valueText(rows[role]?.fontFamily, tokens, mode));
+  const written = siteTextStyles(role, rows[role], classes)?.base?.base;
+  return drawableStack(valueText(written?.fontFamily, tokens, mode));
 }
 
 /**
@@ -298,11 +297,12 @@ export function rowOwnFontStack(
 export function rowFontStack(
   tokens: SiteTokenSet,
   role: SiteTextRole,
-  mode: TokenMode
+  mode: TokenMode,
+  classes?: readonly NamedClass[]
 ): string | undefined {
-  const own = rowOwnFontStack(tokens, role, mode);
+  const own = rowOwnFontStack(tokens, role, mode, classes);
   if (own !== undefined || !HEADING_ROLES.has(role)) return own;
-  return rowOwnFontStack(tokens, "body", mode);
+  return rowOwnFontStack(tokens, "body", mode, classes);
 }
 
 /**
@@ -388,6 +388,7 @@ export function siteTextRowViews(
       };
     }
     const size = valueText(entry?.fontSize, tokens, mode);
+    const line = valueText(entry?.lineHeight, tokens, mode);
     const pointed = entry?.fontSize;
     const typeSize = isTokenRef(pointed)
       ? choices.find(choice => choice.size === pointed.$token)
@@ -396,10 +397,11 @@ export function siteTextRowViews(
       role,
       label: SITE_TEXT_LABELS[role],
       entry,
-      // A row pointing at a type size names it with its values.
+      // A row pointing at a type size names it, with the values it writes.
       pair:
-        typeSize?.words ??
-        rowPair(role, entry, size, valueText(entry?.lineHeight, tokens, mode)),
+        typeSize === undefined
+          ? rowPair(role, entry, size, line)
+          : typeSizeWords(typeSize.name, typeSize.value, line),
       typeSize,
       px: size === undefined ? undefined : lengthInPx(size),
       size,

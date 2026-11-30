@@ -475,7 +475,6 @@ test("Design's text previews draw the site's fonts from the site only, and leave
         family
       );
     const fontBefore = await chromeFont();
-    const interBefore = await faces("Inter");
 
     const requests = record(page);
     const panel = page.getByRole("region", { name: "Design panel" });
@@ -508,9 +507,20 @@ test("Design's text previews draw the site's fonts from the site only, and leave
     expect(foreignFonts(requests, own), "preview fonts from elsewhere").toEqual(
       []
     );
-    // The builder's own font is as it was: no face named Inter was added.
+    // The builder's own font is as it was, and the previews wrote no face
+    // under a site font's own name. (A page drawn in the builder, such as a
+    // style card's, brings the site's sheet with it; that is not the
+    // previews', and its faces are not checked here.)
     expect(await chromeFont()).toBe(fontBefore);
-    expect(await faces("Inter")).toEqual(interBefore);
+    const previews = await page.evaluate(
+      () =>
+        document.head.querySelector("style[data-nx-panel-fonts]")
+          ?.textContent ?? ""
+    );
+    expect(previews).toMatch(/font-family:"nx-panel-font-\d+"/);
+    expect(previews).not.toMatch(
+      /font-family:"(Inter|Fixture Sans|Fixture Serif)"/
+    );
   } finally {
     await writeStyle(page, { tokens: before.tokens, fonts: before.fonts });
   }

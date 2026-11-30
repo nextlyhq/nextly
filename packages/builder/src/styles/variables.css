@@ -698,7 +698,7 @@
 .nx-vars__bar-faded {
   display: block;
   height: 8px;
-  background: var(--nx-primary);
+  background: var(--nx-info-solid);
 }
 
 .nx-vars__bar-solid {
@@ -713,7 +713,7 @@
 .nx-vars__bar-longer {
   margin-inline-start: 2px;
   font: 600 10px/1 var(--font-mono, ui-monospace, monospace);
-  color: var(--nx-primary);
+  color: var(--nx-info-solid);
 }
 
 /* A radius's preview: one corner wearing the radius, or a pill. */
@@ -721,14 +721,14 @@
   display: block;
   width: 16px;
   height: 16px;
-  border-top: 2px solid var(--nx-primary);
-  border-left: 2px solid var(--nx-primary);
+  border-top: 2px solid var(--nx-info-solid);
+  border-left: 2px solid var(--nx-info-solid);
 }
 
 .nx-vars__corner[data-pill] {
   width: 20px;
   height: 12px;
-  border: 2px solid var(--nx-primary);
+  border: 2px solid var(--nx-info-solid);
   /* Round ends at any size: the admin's corner, many times over. */
   border-radius: calc(var(--radius-sm) * 100);
 }
@@ -738,6 +738,7 @@
   display: block;
   width: 18px;
   height: 13px;
+  border: 1px solid var(--nx-border);
   border-radius: var(--radius-sm);
   background: var(--nx-card);
 }
@@ -751,14 +752,14 @@
   width: 60px;
   height: 8px;
   border-radius: var(--radius-sm);
-  background: var(--nx-muted);
+  background: var(--nx-border);
 }
 
 .nx-vars__width-content {
   display: block;
   height: 100%;
   border-radius: var(--radius-sm);
-  background: var(--nx-primary);
+  background: var(--nx-info-solid);
 }
 
 /* ☀ or ☾ before "Light" or "Dark", muted beside the words. */

@@ -140,11 +140,12 @@ export interface PanelFontPlan {
 
 /**
  * How a font stack is drawn in a preview. Each family the site hosts is drawn
- * by its alias, and the builder's own font follows, so a preview never draws
- * in a font that only looks like the site's. A stack of fonts the site does
- * not host, such as "Georgia, serif", is drawn as written: the browser has
- * those itself. A stack that only resolves on the page (`var()`) draws as the
- * row would.
+ * by its alias, in its place, so a font listed before it still wins as it
+ * does on the page; the stack's closing generic families give way to the
+ * builder's own font, so a site face that fails draws as the row would. A
+ * stack of fonts the site does not host, such as "Georgia, serif", is drawn
+ * as written: the browser has those itself. A stack that only resolves on
+ * the page (`var()`) draws as the row would.
  */
 export function panelFontPlan(
   doc: Document,
@@ -157,14 +158,20 @@ export function panelFontPlan(
   const read = readFamilyList(stack);
   if (read.kind !== "families") return { stack: undefined, hosted: [] };
   const reading = readStack(stack, faces);
-  const hosted = reading.families
-    .filter(family => family.source === "hosted")
-    .map(({ family }) => ({ family, alias: aliasOf(doc, family, faces) }));
+  const hosted: { family: string; alias: string }[] = [];
+  const drawn = read.parts.map((entry, at) => {
+    if (reading.families[at]?.source !== "hosted") return entry;
+    const alias = aliasOf(doc, entry.part.name, faces);
+    hosted.push({ family: entry.part.name, alias });
+    return { ...entry, part: { ...entry.part, raw: `"${alias}"` } };
+  });
   if (hosted.length === 0) return { stack, hosted };
-  return {
-    stack: `${hosted.map(each => `"${each.alias}"`).join(", ")}, ${CHROME_FALLBACK}`,
-    hosted,
-  };
+  // The closing generic families are the page's last resort; the builder's
+  // own font is the preview's.
+  let end = drawn.length;
+  while (end > 0 && drawn[end - 1]?.kind === "generic") end -= 1;
+  const kept = drawn.slice(0, end).map(entry => entry.part.raw);
+  return { stack: [...kept, CHROME_FALLBACK].join(", "), hosted };
 }
 
 /** The faces the canvas loads, as Design's host gives them. */
