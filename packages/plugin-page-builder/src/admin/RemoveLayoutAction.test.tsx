@@ -519,9 +519,7 @@ describe("moving the pages to the site default first", () => {
       )
     ).toBeTruthy();
     // Every live version moved, so nothing is left for a publisher.
-    expect(
-      screen.queryByText(/still name this header & footer/)
-    ).toBeNull();
+    expect(screen.queryByText(/still name this header & footer/)).toBeNull();
     // The outcome is marked by an icon beside the title, not by colouring
     // the sentence.
     expect(

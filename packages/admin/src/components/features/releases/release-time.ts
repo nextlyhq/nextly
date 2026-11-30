@@ -187,7 +187,9 @@ const UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
 export function relativeTime(at: number, now: number): string {
   const diff = at - now;
   const distance = Math.abs(diff);
-  if (distance < MINUTE) return diff >= 0 ? "in under a minute" : "just now";
+  // The moment itself is past: at its time a release has run, so only a time
+  // still ahead is "in under a minute".
+  if (distance < MINUTE) return diff > 0 ? "in under a minute" : "just now";
 
   const locale = getGlobalDateTimeConfig().locale ?? "en-US";
   const format = new Intl.RelativeTimeFormat(locale, { numeric: "always" });

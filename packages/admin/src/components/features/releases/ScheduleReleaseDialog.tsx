@@ -3,14 +3,14 @@
 /**
  * Committing a release to an instant, in a named zone.
  *
- * Two fields and no cleverness. The date and time are entered as wall-clock
- * values and the ZONE is chosen beside them, because those are two independent
- * decisions and an editor holds them separately: "9am, Berlin" is one thought,
- * and converting it to an instant is this component's job rather than theirs.
+ * The moment is asked with the same control the document's Schedule dialog
+ * uses (`ScheduleMomentField`): the date and time as wall-clock values, the
+ * zone chosen from a searchable list beside them, and the quick choices.
+ * Converting them to an instant is this component's job, not the editor's.
  *
- * The zone defaults to the reader's own — the overwhelmingly common case is
- * scheduling for where you are — and stays visible so the less common case is
- * one control away rather than hidden behind an assumption.
+ * The zone defaults to the release's own when it is being rescheduled, and
+ * otherwise to the reader's, the common case of scheduling for where you
+ * are; it stays visible so another zone is one control away.
  *
  * @module components/features/releases/ScheduleReleaseDialog
  */
@@ -26,8 +26,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
-  Label,
 } from "@admin/components/ui";
 import {
   useReleaseBlockers,
@@ -40,6 +38,8 @@ import { useReturnFocusOnClose } from "./dialog-opener";
 import { blockerSummary } from "./release-blockers";
 import { describeHiddenNeedFix, hiddenTotal } from "./release-hidden";
 import { instantFor, readerZone } from "./release-timezone";
+import { ScheduleMomentField } from "./ScheduleMomentField";
+import { useMinuteClock } from "./useMinuteClock";
 
 /**
  * Whether the write may be attempted at all.
@@ -122,7 +122,12 @@ export function ScheduleReleaseDialog({
   // Focus goes back to what opened the dialog when it closes.
   const returnFocus = useReturnFocusOnClose(open);
   const [wall, setWall] = useState("");
-  const [zone, setZone] = useState(() => release.timezone ?? readerZone());
+  // The reader's zone, or the release's own when it is being rescheduled.
+  const reader = readerZone();
+  const [zone, setZone] = useState(() => release.timezone ?? reader);
+  // Read again at each draw while the dialog is open, for the zones'
+  // offsets. Past dates stay open: a missed launch window may be corrected.
+  const now = useMinuteClock(open);
   const schedule = useScheduleRelease(release.id);
 
   const zoneUsable = isValidTimezone(zone);
@@ -187,40 +192,23 @@ export function ScheduleReleaseDialog({
           </DialogHeader>
 
           <div className="flex flex-col gap-4 py-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="release-instant">Date and time</Label>
-              <Input
-                id="release-instant"
-                type="datetime-local"
-                value={wall}
-                autoFocus
-                onChange={event => setWall(event.target.value)}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="release-zone">Timezone</Label>
-              <Input
-                id="release-zone"
-                value={zone}
-                onChange={event => setZone(event.target.value)}
-                placeholder="Europe/Berlin"
-                aria-invalid={!zoneUsable || undefined}
-                aria-describedby="release-zone-help"
-              />
-              <p
-                id="release-zone-help"
-                className="text-sm text-muted-foreground"
-              >
-                {zoneUsable
-                  ? "The time above is read in this zone, and stored with it — so a daylight-saving change does not move the launch."
-                  : "Not a timezone this browser recognises. Use an IANA name such as Europe/Berlin."}
-              </p>
-            </div>
+            <ScheduleMomentField
+              wall={wall}
+              onWallChange={setWall}
+              zone={zone}
+              onZoneChange={setZone}
+              readerZone={reader}
+              instant={instant}
+              now={now}
+              problem={
+                skipped
+                  ? `${zone} has no such time on that date: the clocks go forward past it. Pick a time before or after.`
+                  : null
+              }
+              autoFocus
+            />
 
             <ScheduleNotices
-              zone={zone}
-              skipped={skipped}
               inThePast={inThePast}
               checkFailed={blockers.isError}
               scheduleFailed={schedule.isError}
@@ -249,27 +237,16 @@ export function ScheduleReleaseDialog({
 
 /** Everything the dialog needs to say before it will accept a submission. */
 function ScheduleNotices({
-  zone,
-  skipped,
   inThePast,
   checkFailed,
   scheduleFailed,
 }: {
-  zone: string;
-  skipped: boolean;
   inThePast: boolean;
   checkFailed: boolean;
   scheduleFailed: boolean;
 }) {
   return (
     <>
-      {skipped ? (
-        <p role="alert" className="text-sm text-destructive">
-          {zone} has no such time on that date — the clocks go forward and that
-          hour does not exist. Pick a time before or after it.
-        </p>
-      ) : null}
-
       {inThePast ? (
         <p role="status" className="text-sm text-warning-foreground">
           That moment has already passed — this release will go live at the next
