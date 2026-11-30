@@ -137,6 +137,7 @@ import {
   type RowKeyAction,
 } from "./layer-row-actions";
 import { LayerRowMenu, type RowMenuItem } from "./layer-row-menu";
+import { RowName } from "./layer-row-name";
 import { rowIdOf, RowShortcuts } from "./layer-row-shortcuts";
 import {
   ancestorIds,
@@ -571,9 +572,7 @@ function LayerRow({
           every paragraph is "Text" — so it is the one stable way to find a
           given block's row, the Layers counterpart of the canvas's
           `data-nx-node`. */
-        <span className="nx-layer-row__label" data-nx-layer={node.id}>
-          {node.label}
-        </span>
+        <RowName id={node.id} label={node.label} copyText={node.copyText} />
       )}
       <ComponentTag node={node} />
       <EntryContentRowFact facts={view.entryContent.get(node.id)} />

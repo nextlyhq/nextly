@@ -85,6 +85,7 @@ function save(
     agentName: null,
     door: null,
     approvedVia: null,
+    approvalDecision: null,
     deploymentHost: null,
     deploymentCommit: null,
     locale: null,

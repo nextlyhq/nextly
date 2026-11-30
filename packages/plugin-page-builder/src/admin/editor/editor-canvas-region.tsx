@@ -45,6 +45,7 @@ import type { EditorView } from "./editor-view";
 import { EmptyRegionBandsOverlay } from "./empty-region-bands";
 import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
 import { SiteLayoutNote } from "./site-canvas";
+import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
 
 /**
@@ -446,6 +447,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                       view.locale,
                       view.userId
                     ).sources,
+                    // A Menu's first step lists the pages this author may
+                    // link to, as the Pages panel lists them.
+                    findSitePages: findSitePagesIn(view.locale),
                   }}
                 />
                 {/* "+ Add a question" under a selected Accordion: it adds the

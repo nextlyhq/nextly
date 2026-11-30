@@ -320,11 +320,16 @@ function optionsFor(
     : [...address, ...found];
 }
 
-/** What a chosen row writes. */
-function pickOf(option: LinkOption): LinkPick {
+/**
+ * What a chosen row writes. A page is linked by the address it is served
+ * at where it has one; `byReference`, as a Menu links its pages, it is
+ * linked by reference even then, so a rename or a new address reaches the
+ * link with no edit.
+ */
+function pickOf(option: LinkOption, byReference = false): LinkPick {
   if (option.kind === "address") return { kind: "address", href: option.href };
   const { target } = option;
-  return target.path === undefined
+  return target.path === undefined || byReference
     ? { kind: "entry", collection: target.collection, id: target.id }
     : { kind: "address", href: target.path };
 }
@@ -414,7 +419,7 @@ function pickKey(pick: LinkPick): string | undefined {
 function triggerLabel(label: string, words: ChipWords | undefined): string {
   // The placeholder's own words, so someone who says what they see
   // reaches it; the search field it opens says it in full.
-  if (words === undefined) return `${label}: search or paste a URL`;
+  if (words === undefined) return `${label}: search or paste a link`;
   const detail = words.detail === undefined ? "" : `, ${words.detail}`;
   return `${label}: ${words.title}${detail}. Change`;
 }
@@ -433,9 +438,9 @@ function TriggerContent({
           className="nx-link-pick__placeholder"
           // Short enough for the control column; the search field it opens
           // says it in full.
-          title="Search pages or paste a URL"
+          title="Search pages or paste a link"
         >
-          Search or paste a URL
+          Search or paste a link
         </span>
       </>
     );
@@ -466,7 +471,8 @@ function TriggerContent({
  */
 function useChipWords(
   find: FindLinkTargets | undefined,
-  value: LinkValue
+  value: LinkValue,
+  known: LinkTarget | undefined
 ): {
   words: ChipWords | undefined;
   remember: (key: string | undefined, target: LinkTarget) => void;
@@ -478,10 +484,14 @@ function useChipWords(
   } | null>(null);
   // Only a page or an entry has a key; a typed address is shown as itself.
   const key = linkKey(value);
+  // The last row chosen here, else what the caller already knows of the
+  // stored entry (a Menu reads its pages itself), else a lookup.
   const pickedHere =
     picked !== null && picked.key !== undefined && picked.key === key
       ? picked.target
-      : undefined;
+      : known !== undefined && key === linkKey({ kind: "entry", ...known })
+        ? known
+        : undefined;
   const { lookup, retry } = useStoredTarget(
     pickedHere === undefined ? find : undefined,
     value
@@ -515,6 +525,10 @@ interface LinkControlProps {
   readonly clearable: boolean;
   /** The id of the words under the row that explain the link, if it has any. */
   readonly describedBy?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
+  /** The stored entry as the caller already read it, named without a lookup. */
+  readonly known?: LinkTarget | undefined;
 }
 
 /** The link combobox: an empty trigger or the chosen link's chip, and the list. */
@@ -529,10 +543,12 @@ function LinkControl({
   onClear,
   clearable,
   describedBy,
+  byReference = false,
+  known,
 }: LinkControlProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [typed, setTyped] = React.useState("");
-  const { words, remember, retry } = useChipWords(find, value);
+  const { words, remember, retry } = useChipWords(find, value, known);
 
   const openWith = (next: boolean): void => {
     // Opened on a typed address, the field starts from it, so a typo is
@@ -570,7 +586,7 @@ function LinkControl({
   });
 
   const choose = (option: LinkOption): void => {
-    const pick = pickOf(option);
+    const pick = pickOf(option, byReference);
     if (option.kind === "target") remember(pickKey(pick), option.target);
     setOpen(false);
     onPick(pick);
@@ -663,6 +679,88 @@ function LinkControl({
 function typesALetter(event: React.KeyboardEvent): boolean {
   if (event.metaKey || (event.ctrlKey && !event.altKey)) return false;
   return event.key.length === 1 && event.key !== " ";
+}
+
+/**
+ * The site's link picker on its own, opened beside `children`, for a
+ * control that adds a link rather than changing one (a Menu's "Add link"):
+ * "Search pages or paste" an address, and a choice hands the pick on. A page
+ * is picked by reference, as a block that holds one links it.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export function LinkPicker({
+  open,
+  onOpenChange,
+  label,
+  find,
+  byReference = false,
+  onPick,
+  asTrigger = false,
+  returnFocusTo,
+  children,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** What the link being added is called, for the search's name. */
+  readonly label: string;
+  readonly find: FindLinkTargets | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean;
+  readonly onPick: (pick: LinkPick) => void;
+  /**
+   * Whether `children` is the button that opens and closes the picker, to
+   * which focus goes back as it closes.
+   */
+  readonly asTrigger?: boolean;
+  /**
+   * Where focus goes as the picker closes, for one opened from elsewhere
+   * (a row's ⋯ menu) beside `children`, which takes no focus itself.
+   */
+  readonly returnFocusTo?: () => HTMLElement | null | undefined;
+  /** What the picker opens beside. */
+  readonly children: React.ReactElement;
+}): React.JSX.Element {
+  const [typed, setTyped] = React.useState("");
+  return (
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        if (next) setTyped("");
+        onOpenChange(next);
+      }}
+      modal={false}
+    >
+      {asTrigger ? (
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+      ) : (
+        <PopoverAnchor asChild>{children}</PopoverAnchor>
+      )}
+      <BuilderPopoverContent
+        align="start"
+        sideOffset={4}
+        className="nx-link-pick__popover"
+        onCloseAutoFocus={event => {
+          const back = returnFocusTo?.();
+          if (back === null || back === undefined) return;
+          event.preventDefault();
+          back.focus();
+        }}
+      >
+        <LinkList
+          label={label}
+          typed={typed}
+          onType={setTyped}
+          find={find}
+          entryLinks
+          onChoose={option => {
+            onOpenChange(false);
+            onPick(pickOf(option, byReference));
+          }}
+        />
+      </BuilderPopoverContent>
+    </Popover>
+  );
 }
 
 /** One collection's rows, under its heading. */
@@ -867,7 +965,7 @@ function LinkList({
         <Input
           type="text"
           role="combobox"
-          aria-label={`Search pages or paste a URL for ${label.toLowerCase()}`}
+          aria-label={`Search pages or paste a link for ${label.toLowerCase()}`}
           aria-controls={listId}
           aria-expanded="true"
           aria-autocomplete="list"
@@ -875,7 +973,7 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? "Paste a URL" : "Search pages or paste a URL"
+            find === undefined ? "Paste a link" : "Search pages or paste a link"
           }
           autoComplete="off"
           spellCheck={false}
@@ -1051,6 +1149,23 @@ function RelFlag({
   );
 }
 
+/**
+ * What the new-tab switch stores. Off clears the target rather than storing
+ * `_self`: the same tab is what a link does with none. Unless the block's
+ * own default is a new tab, which a cleared target falls back to: then off
+ * is stored as `_self`, or it would not stay off.
+ */
+function newTabValue(
+  on: boolean,
+  target: string,
+  props: readonly EditableProp[]
+): string | undefined {
+  if (on) return "_blank";
+  const fallsBackToNewTab =
+    props.find(prop => prop.name === target)?.defaultValue === "_blank";
+  return fallsBackToNewTab ? "_self" : undefined;
+}
+
 /** A field drawn as it is, where the inspector offers no binding controls. */
 const asDrawn: BindableWrapper = (_name, field) => field;
 
@@ -1071,6 +1186,14 @@ export interface LinkGroupFieldProps {
   readonly document?: BlockDocument | undefined;
   /** The block's id. */
   readonly nodeId?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
+  /**
+   * The stored entry as the caller already read it (a Menu reads every page
+   * it picks in one batch), so its chip names it without a lookup, which
+   * searches only the first pages and would call one past them unreachable.
+   */
+  readonly known?: LinkTarget | undefined;
 }
 
 /**
@@ -1131,6 +1254,25 @@ function bindOptions(
   };
 }
 
+/** What the link's row is called: its prop's own label, else "Link". */
+function linkLabelOf(
+  linkProp: Pick<EditableProp, "name" | "schema"> | undefined
+): string {
+  return linkProp === undefined
+    ? "Link"
+    : propLabel(linkProp.name, linkProp.schema);
+}
+
+/** The props a pick writes together: the link, and an entry reference. */
+function destinationOf(group: LinkGroup): string[] {
+  return [
+    group.link,
+    ...(group.entry === undefined
+      ? []
+      : [group.entry.collection, group.entry.id]),
+  ];
+}
+
 /** The link's hint under it, read as its description, where it has one. */
 function LinkHint({
   id,
@@ -1171,6 +1313,8 @@ export function LinkGroupField({
   bindable,
   document,
   nodeId,
+  byReference,
+  known,
 }: LinkGroupFieldProps): React.JSX.Element {
   const id = React.useId();
   const tabId = React.useId();
@@ -1182,8 +1326,7 @@ export function LinkGroupField({
     props.map(prop => [prop.name, prop.value ?? prop.defaultValue])
   );
   const linkProp = props.find(prop => prop.name === group.link);
-  const label =
-    linkProp === undefined ? "Link" : propLabel(linkProp.name, linkProp.schema);
+  const label = linkLabelOf(linkProp);
   const hint = linkHintOf(linkProp);
   const hintId = hint === undefined ? undefined : ownHintId;
   const value = linkValueOf(group, values);
@@ -1195,12 +1338,7 @@ export function LinkGroupField({
   // The destination is the link and, on a button, the entry reference that
   // replaces it: a pick writes them together, so it may change only when all
   // of them may. Otherwise the link is drawn held, pointing at the reason.
-  const destination = [
-    group.link,
-    ...(group.entry === undefined
-      ? []
-      : [group.entry.collection, group.entry.id]),
-  ];
+  const destination = destinationOf(group);
   const destinationWritable = destination.every(writable);
   // Something stored to clear: a link that is only the block's default has
   // none, and is changed by picking another rather than removed.
@@ -1225,6 +1363,8 @@ export function LinkGroupField({
               find={services?.findLinkTargets}
               clearable={clearable}
               describedBy={hintId}
+              byReference={byReference}
+              known={known}
               onPick={pick => {
                 const changes = pickChanges(group, pick);
                 if (changes !== undefined && destinationWritable) {
@@ -1259,18 +1399,11 @@ export function LinkGroupField({
               id={tabId}
               disabled={!writable(group.target)}
               checked={values[group.target] === "_blank"}
-              // Off clears the target rather than storing `_self`: the same
-              // tab is what a link does with none. Unless the block's own
-              // default is a new tab, which a cleared target falls back to:
-              // then off is stored as `_self`, or it would not stay off.
+              // What off stores: see `newTabValue`.
               onCheckedChange={on => {
                 const target = group.target;
                 if (target === undefined) return;
-                const fallsBackToNewTab =
-                  props.find(prop => prop.name === target)?.defaultValue ===
-                  "_blank";
-                const off = fallsBackToNewTab ? "_self" : undefined;
-                onCommitMany({ [target]: on ? "_blank" : off });
+                onCommitMany({ [target]: newTabValue(on, target, props) });
               }}
             />
           </div>

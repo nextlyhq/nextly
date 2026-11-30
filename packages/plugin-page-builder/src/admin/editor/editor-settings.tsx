@@ -27,6 +27,8 @@ import {
   type Path,
 } from "react-hook-form";
 
+import { usePageChoiceFollowed } from "../page-layout";
+
 import type { EditorView } from "./editor-view";
 import { ManageSetsContext } from "./manage-sets";
 import {
@@ -186,6 +188,18 @@ type RenderSettings = NonNullable<
 >;
 
 /**
+ * The builder's own list of header & footers: the Pages panel, opened at
+ * its Header & footer group. Where a page's "Manage headers & footers"
+ * goes, from Page settings and from the right panel alike.
+ */
+export function openBuilderSets(
+  view: Pick<EditorView, "requestPanel" | "pages">
+): void {
+  view.requestPanel("pages");
+  view.pages.revealSets();
+}
+
+/**
  * Page settings, as the shell's rail opens it: the entry's own fields and a
  * share preview built from the page as it is now, and the site's
  * breakpoints, read from the same answer the canvas and the device buttons
@@ -220,10 +234,10 @@ export function useEditorSettings(
   // The page's header & footer menu's "Manage headers & footers", and the
   // site default line: Settings closes itself first, as it may be left (it
   // asks over an unsaved draft); then the Pages panel opens on its sets.
-  const manageSets = useLatestCallback(() => {
-    view.requestPanel("pages");
-    view.pages.revealSets();
-  });
+  const manageSets = useLatestCallback(() => openBuilderSets(view));
+  // The page's header & footer choice, followed for as long as the page is
+  // open here rather than while one of its menus is drawn.
+  usePageChoiceFollowed(control, hasPageLayout && kind === "page");
   const address = useMemo(
     () => pageAddressOf({ locale }, { address: savedAddress }),
     [locale, savedAddress]

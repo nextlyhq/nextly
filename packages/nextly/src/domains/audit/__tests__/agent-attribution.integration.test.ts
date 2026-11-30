@@ -70,6 +70,7 @@ interface AttributedRow {
   approvalRequestId: string | null;
   approvedByUserId: string | null;
   approvedVia: string | null;
+  approvalDecision: string | null;
   grantId: string | null;
   undoesSessionId: string | null;
   deploymentHost: string | null;
@@ -281,6 +282,103 @@ describe.each(getConfiguredTestDialects())(
       expect(own?.agentName ?? null).toBeNull();
     });
 
+    it("records an approved and a refused request, each with who decided it and where", async () => {
+      const t = await boot(dialect);
+      const request = (requestId: string, decision: "approved" | "refused") =>
+        ({
+          door: "command",
+          agent: { name: "Claude Code", sessionId: SESSION_ID },
+          credentialId: PASS_ID,
+          approval: { requestId, approvedBy: APPROVER, via: "phone", decision },
+        }) satisfies ActorAttribution;
+      // An approved request runs its operation; a refused one runs nothing,
+      // and the decision is recorded on the trail as its own event.
+      await createAs(t, request("req-approved", "approved"));
+      const writer = auditWriter(t);
+      await writer.write({
+        kind: "role-assigned",
+        actorUserId: PERSON.id,
+        attribution: request("req-approved", "approved"),
+      });
+      await writer.write({
+        kind: "role-assigned",
+        actorUserId: PERSON.id,
+        attribution: request("req-refused", "refused"),
+      });
+
+      const [activity] = await activityRows(t);
+      expect(activity).toMatchObject({
+        approvalRequestId: "req-approved",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+        approvalDecision: "approved",
+      });
+      const audits = await auditRows(t);
+      const decided = (id: string) =>
+        audits.find(row => row.approvalRequestId === id);
+      expect(decided("req-approved")).toMatchObject({
+        approvalDecision: "approved",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+      });
+      expect(decided("req-refused")).toMatchObject({
+        approvalDecision: "refused",
+        approvedByUserId: APPROVER,
+        approvedVia: "phone",
+      });
+
+      // An activity row records an operation that ran, which a refused
+      // request never does: a refused decision is not stored there, and the
+      // row says nothing of an approval rather than calling it refused.
+      await createAs(t, request("req-refused-row", "refused"), "refused row");
+      await grantTo(t, PERSON.id, "read", ["posts"]);
+      const fed = (
+        await t.getService("activityLogService").getRecentActivity({
+          scope: allResources(),
+          caller: { user: { id: PERSON.id, roles: [] } },
+        })
+      ).activities;
+      expect(fed.find(row => row.entryTitle === "refused row")).toMatchObject({
+        approvedVia: null,
+        approvalDecision: null,
+      });
+      // The approved one reads back as approved, as the feed hands it on.
+      expect(fed.find(row => row.entryTitle !== "refused row")).toMatchObject({
+        approvedVia: "phone",
+        approvalDecision: "approved",
+      });
+    });
+
+    it("leaves the decision empty on a request recorded without one, which reads as approved", async () => {
+      const t = await boot(dialect);
+      await createAs(t, {
+        door: "command",
+        agent: { name: "Claude Code" },
+        approval: {
+          requestId: "req-legacy",
+          approvedBy: APPROVER,
+          via: "browser",
+        },
+      });
+      const [activity] = await activityRows(t);
+      expect(activity).toMatchObject({
+        approvalRequestId: "req-legacy",
+        approvalDecision: null,
+      });
+      // As the feed hands it to its readers.
+      await grantTo(t, PERSON.id, "read", ["posts"]);
+      const [row] = (
+        await t.getService("activityLogService").getRecentActivity({
+          scope: allResources(),
+          caller: { user: { id: PERSON.id, roles: [] } },
+        })
+      ).activities;
+      expect(row).toMatchObject({
+        approvedVia: "browser",
+        approvalDecision: null,
+      });
+    });
+
     it("records the approval on the row it let run", async () => {
       const t = await boot(dialect);
       const attribution: ActorAttribution = {
@@ -446,11 +544,24 @@ describe.each(getConfiguredTestDialects())(
         "another agent"
       );
       await createAs(t, undefined, "by hand");
+      // An agent whose name was dropped (it held a credential) is still an
+      // agent: its session was kept.
+      await createAs(
+        t,
+        { door: "command", agent: { name: TOKEN, sessionId: "s-dropped" } },
+        "name dropped"
+      );
       // The feed authorizes each row's document as its reader: the person
       // reads the collection by a grant, as a reader on a real site would.
       await grantTo(t, PERSON.id, "read", ["posts"]);
 
-      const feed = (filters: { agentName?: string; agentSessionId?: string }) =>
+      const feed = (filters: {
+        agentName?: string;
+        agentSessionId?: string;
+        agentsOnly?: boolean;
+        agentsFor?: string;
+        door?: string;
+      }) =>
         t
           .getService("activityLogService")
           .getRecentActivity({
@@ -463,13 +574,42 @@ describe.each(getConfiguredTestDialects())(
             result.activities.map(row => [row.entryTitle, row.agentName])
           );
 
-      expect((await feed({})).length).toBe(4);
+      expect((await feed({})).length).toBe(5);
       expect((await feed({ agentName: "Claude Code" })).sort()).toEqual([
         ["first session", "Claude Code"],
         ["second session", "Claude Code"],
       ]);
       expect(await feed({ agentSessionId: SESSION_ID })).toEqual([
         ["first session", "Claude Code"],
+      ]);
+      // A session asked for in another spelling is the same session.
+      expect(await feed({ agentSessionId: SESSION_ID.toUpperCase() })).toEqual([
+        ["first session", "Claude Code"],
+      ]);
+      // Any agent's rows: the four an agent acted on, the one whose name was
+      // dropped among them, and not the person's own.
+      expect((await feed({ agentsOnly: true })).length).toBe(4);
+      expect(
+        (await feed({ agentsOnly: true })).map(([title]) => title)
+      ).not.toContain("by hand");
+      // The agents that acted for this person, and none for anyone else.
+      expect((await feed({ agentsFor: PERSON.id })).length).toBe(4);
+      expect(await feed({ agentsFor: APPROVER })).toEqual([]);
+      // A key's id is not a person: rows a key made never match `for`, even
+      // when the key's id is asked for.
+      await container
+        .get<ActivityLogService>("activityLogService")
+        .logActivityOrThrow({
+          actorType: "apiKey",
+          userId: "key-for-agents",
+          action: "update",
+          collection: "posts",
+          attribution: { door: "rest-key", agent: { name: "Cursor" } },
+        });
+      expect(await feed({ agentsFor: "key-for-agents" })).toEqual([]);
+      // One door.
+      expect(await feed({ door: "chat-app" })).toEqual([
+        ["another agent", "ChatGPT"],
       ]);
       // Each row says who stood behind it, as the readers draw it.
       const [row] = (

@@ -27,6 +27,8 @@ import * as embedModule from "./blocks/embed";
 import * as embedProvidersModule from "./blocks/embed-providers";
 import * as blocksEntry from "./blocks/index";
 import * as listReadModule from "./blocks/list-read";
+import * as menuModule from "./blocks/menu";
+import * as menuLinksModule from "./blocks/menu-links";
 import * as blockPropsModule from "./blocks/props";
 import * as typographyDefaultsModule from "./blocks/typography-defaults";
 import * as formModule from "./blocks/form";
@@ -232,6 +234,26 @@ const SOURCE_MODULES: ReadonlyArray<{
       "COMPONENT_TAG_COLLECTION",
       "EMPTY_DEFINITIONS",
       "MAX_DISCOVERED_COMPONENTS",
+    ],
+  },
+  {
+    name: "blocks/menu",
+    module: menuModule,
+    // `MENU_EMPTY_ATTRIBUTE` is public, for the editor's canvas to find an
+    // empty Menu's box. The block itself is published from `./blocks`.
+    internal: ["menu"],
+  },
+  {
+    name: "blocks/menu-links",
+    module: menuLinksModule,
+    // `menuLinksOf` is public, for the editor to read a Menu's links as the
+    // page does. The rest is the block's own declaration and how its read
+    // batches, which the block and the published routes drive.
+    internal: [
+      "MENU_LINKS_PROP",
+      "everyLink",
+      "idsByCollection",
+      "matchedRows",
     ],
   },
   {
@@ -682,6 +704,9 @@ describe("the root entry", () => {
       // The log reference that note's copy button carries, public for the same
       // reason: the canvas copies the value the renderer wrote.
       "LIST_REF_ATTRIBUTE",
+      // Added deliberately: what marks an empty Menu's box on the canvas, so
+      // the editor finds it by the same string the block writes.
+      "MENU_EMPTY_ATTRIBUTE",
       "NODE_ID_ATTRIBUTE",
       // The container names a preview compile aims its breakpoints at. Public
       // because the surface doing the previewing must put the same identifier
@@ -769,6 +794,9 @@ describe("the root entry", () => {
       // The same walk with a binding run, so the editor's change check
       // watches the collection a bound list draws.
       "listCollectionsWhere",
+      // Added deliberately: a Menu's stored links read as the page reads
+      // them, so the editor's panel and page checks read the links it draws.
+      "menuLinksOf",
       "migrationSourceFor",
       // Whether a recorded lookup found no field a visitor may read, so the
       // editor can say a whole source is hidden from visitors.
@@ -981,6 +1009,9 @@ describe("the blocks entry", () => {
       // Added deliberately: the editor's count of the entries a list draws,
       // read through the list's own read.
       "listShownCount",
+      // Added deliberately: the Menu block, a site's navigation, offered in
+      // the Add panel once the editor can pick and edit its links.
+      "menu",
       // Added deliberately: how a list's stored custom source reads, for the
       // editor's choice of it and the host that runs it.
       "namedListBase",

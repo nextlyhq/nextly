@@ -514,6 +514,21 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Button",
     label: "Screen reader label",
   },
+  // A button's icon and where it sits beside the label.
+  {
+    block: "core/button",
+    setting: "icon",
+    tab: "content",
+    section: "Button",
+    label: "Icon",
+  },
+  {
+    block: "core/button",
+    setting: "iconPlace",
+    tab: "content",
+    section: "Button",
+    label: "Place",
+  },
   {
     block: "core/button",
     setting: "rel",
@@ -856,5 +871,20 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     tab: "style",
     section: "Layout",
     label: "Width for this section",
+  },
+  // A Menu's links, drawn as its rows, and its name for screen readers.
+  {
+    block: "core/menu",
+    setting: "links",
+    tab: "content",
+    section: "Links",
+    label: "Links",
+  },
+  {
+    block: "core/menu",
+    setting: "ariaLabel",
+    tab: "advanced",
+    section: "HTML",
+    label: "Screen reader label",
   },
 ];

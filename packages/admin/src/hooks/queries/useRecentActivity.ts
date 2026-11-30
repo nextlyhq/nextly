@@ -68,6 +68,7 @@ interface ActivityLogEntry {
   agentName?: string | null;
   door?: string | null;
   approvedVia?: string | null;
+  approvalDecision?: string | null;
   deploymentHost?: string | null;
   deploymentCommit?: string | null;
 }
@@ -139,6 +140,7 @@ function attributionOf(
     agentName: entry.agentName ?? null,
     door: entry.door ?? null,
     approvedVia: entry.approvedVia ?? null,
+    approvalDecision: entry.approvalDecision ?? null,
     deploymentHost: entry.deploymentHost ?? null,
     deploymentCommit: entry.deploymentCommit ?? null,
   };
@@ -263,6 +265,7 @@ export function activityFromRow(
     agentName: textOrNull(row.agentName),
     door: textOrNull(row.door),
     approvedVia: textOrNull(row.approvedVia),
+    approvalDecision: textOrNull(row.approvalDecision),
     deploymentHost: textOrNull(row.deploymentHost),
     deploymentCommit: textOrNull(row.deploymentCommit),
     ...(typeof row.count === "number" ? { count: row.count } : {}),

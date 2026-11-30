@@ -74,21 +74,44 @@ vi.mock("../release-timezone", async importOriginal => ({
   readerZone: () => "America/New_York",
 }));
 
+import {
+  useReleaseZoneChoice,
+  type ReleaseZoneChoice,
+} from "../release-calendar-zones";
 import { ReleaseList } from "../ReleaseList";
 
 /**
  * The list as the Releases page holds it: the page keeps "Hide single
  * documents", so the switch outlives the list while another view is shown.
  */
-function ListOnPage(props: { onCreate?: () => void }) {
+function ListOnPage({
+  zoneChoice,
+  ...props
+}: {
+  onCreate?: () => void;
+  /** A fixed choice from the page, in place of one that follows the control. */
+  zoneChoice?: ReleaseZoneChoice;
+}) {
   const [hideSingles, setHideSingles] = useState(false);
+  const own = useReleaseZoneChoice();
   return (
     <ReleaseList
       {...props}
       hideSingles={hideSingles}
       onHideSinglesChange={setHideSingles}
+      zoneChoice={zoneChoice ?? own}
     />
   );
+}
+
+/** Choose `zone` in the zone control above the list. */
+async function chooseZone(search: string, name: RegExp) {
+  await userEvent.click(screen.getByRole("button", { name: /^Times in/ }));
+  await userEvent.type(
+    await screen.findByPlaceholderText("Search time zones"),
+    search
+  );
+  await userEvent.click(await screen.findByRole("option", { name }));
 }
 
 const NO_CAPABILITIES = {
@@ -242,6 +265,53 @@ describe("a release's row", () => {
     expect(
       row.getByText(/Sat, Oct 17, 2026 7:00\sAM Asia\/Karachi/)
     ).toBeTruthy();
+  });
+
+  it("names the zone its times are in above the list, starting at the reader's own", () => {
+    render(<ListOnPage />);
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in America\/New York \(your time zone\)/);
+  });
+
+  it("reads every time in the zone chosen above it, with the release's own zone only where it differs", async () => {
+    render(<ListOnPage />);
+    // In the zone it was scheduled in, the one time is the scheduled one.
+    await chooseZone("Karachi", /Asia\/Karachi/);
+    let row = table();
+    expect(row.getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+    expect(row.queryByText(/as scheduled/)).toBeNull();
+    expect(row.queryByText(/your time/)).toBeNull();
+
+    // In a third zone, the time is read there and named, and the release's
+    // own zone stands beside it; "your time" would no longer be true.
+    await chooseZone("London", /Europe\/London/);
+    row = table();
+    expect(row.getByText(/Sat, Oct 17, 2026 3:00\sAM/)).toBeTruthy();
+    expect(row.getByText(/Europe\/London/)).toBeTruthy();
+    expect(row.getByText(/7:00\sAM Asia\/Karachi/)).toBeTruthy();
+    expect(row.queryByText(/your time/)).toBeNull();
+  });
+
+  it("is read in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ListOnPage
+        zoneChoice={{
+          zone: "Asia/Karachi",
+          reader: "America/New_York",
+          onChange,
+        }}
+      />
+    );
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+    await chooseZone("London", /Europe\/London/);
+    expect(onChange).toHaveBeenCalledWith("Europe/London");
+    // The page decides: until it hands the new zone back, the list stays.
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Asia\/Karachi/);
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
   });
 
   it("says what it does, how many documents are ready, its state and its owner", () => {
