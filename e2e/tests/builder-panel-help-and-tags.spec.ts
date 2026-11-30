@@ -378,17 +378,24 @@ test.describe("the block panel's rows", () => {
       await openSections(inspector);
       // The row after Color in its group: rows are the slots' children, the
       // slots themselves drawing no box.
+      // The row after Color in its group: rows are the slots' children, the
+      // slots themselves drawing no box. Measured from the group's top.
       const below = () =>
         inspector.evaluate(root => {
+          const colour = root.querySelector<HTMLElement>(
+            '.nx-style-inspector__property[data-property="color"]'
+          );
+          const group = colour?.closest<HTMLElement>("[data-section]");
+          if (colour === null || colour === undefined || !group) return -1;
           const rows = [
-            ...root.querySelectorAll<HTMLElement>(
-              '[data-section="typography"] .nx-style-inspector__property'
+            ...group.querySelectorAll<HTMLElement>(
+              ".nx-style-inspector__property"
             ),
           ];
-          const at = rows.findIndex(row => row.dataset.property === "color");
-          const next = rows.slice(at + 1).find(row => row.offsetHeight > 0);
-          const group = root.querySelector('[data-section="typography"]');
-          return at === -1 || next === undefined || group === null
+          const next = rows
+            .slice(rows.indexOf(colour) + 1)
+            .find(row => row.offsetHeight > 0);
+          return next === undefined
             ? -1
             : Math.round(
                 next.getBoundingClientRect().top -
@@ -428,6 +435,9 @@ test.describe("the block panel's rows", () => {
       },
     };
     let before: unknown[] | null = null;
+    // The page wearing the text style, removed before the classes are put
+    // back: a text style still in use can't be.
+    let made: string | null = null;
 
     async function classesIn(api: APIRequestContext): Promise<unknown[]> {
       const response = await api.get(SITE_STYLE);
@@ -468,6 +478,7 @@ test.describe("the block panel's rows", () => {
         storageState: await fileAccount(baseURL, testInfo),
       });
       try {
+        if (made !== null) await api.delete(`${ENTRIES}/${made}`);
         if (before !== null) await storeClasses(api, before);
       } finally {
         await api.dispose();
@@ -481,6 +492,7 @@ test.describe("the block panel's rows", () => {
       const id = await createPage(page.request, [
         { ...(nodeOf(BLOCKS[9]!, 9) as object), classes: [LONG.id] },
       ]);
+      made = id;
       const inspector = await openBuilder(page, id);
       await select(page, text);
       await chooseStyle(inspector);

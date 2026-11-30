@@ -340,7 +340,7 @@ describe("a style field's row", () => {
     /*
      * One line per row, as the design draws it: stacking every label over its
      * control at the default 1440 panel (about 18.5rem of fields) doubled the
-     * inspector's height. The label column is at most 7rem, so the widest icon
+     * inspector's height. The label column is at most 7.5rem, so the widest icon
      * strip (five icons and More) beside it still starts where the other
      * controls do at 1440, and it gives way to
      * a control that needs the room, since an icon strip never shrinks; the
@@ -348,7 +348,7 @@ describe("a style field's row", () => {
      * every control ends at one edge.
      */
     expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7rem) minmax(min-content, 1fr) 1.5rem; }"
+      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem; }"
     );
     // Placed by name, so the shared rule below 18rem, which sends every child
     // to column 1, does not stack a style row the panel still has room for.

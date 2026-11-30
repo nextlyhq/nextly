@@ -283,8 +283,9 @@ fieldset.nx-inspector__fields {
  * A style field's row: its label, its control, then a fixed slot for the
  * reset, on one line at the panel's default width as the design draws it.
  *
- * The label column is at most 7rem: wide enough for the longest common label
- * ("Justify content"), and narrow enough that the widest icon strip (five
+ * The label column is at most 7.5rem: wide enough for the longest common
+ * label beside its value dot ("Background color", which 7rem cut short at
+ * every width), and narrow enough that the widest icon strip (five
  * icons and More) beside it starts where every other control does at the
  * default width. It gives way to a control that needs more room:
  * an icon strip never shrinks, so its column is at least its own width, and a
@@ -295,7 +296,7 @@ fieldset.nx-inspector__fields {
  * ends at one edge and none changes width when a value is set or reset.
  */
 .nx-style-inspector .nx-inspector__field {
-  grid-template-columns: minmax(0, 7rem) minmax(min-content, 1fr) 1.5rem;
+  grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem;
 }
 
 /*
@@ -394,7 +395,7 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 /*
  * Narrow, a style field stacks: its label on a line of its own, then its
  * control with the reset's slot at that line's end. Only below 17rem, near the
- * inspector's narrowest (16rem of fields at its 280px minimum), where a 7rem
+ * inspector's narrowest (16rem of fields at its 280px minimum), where a 7.5rem
  * label beside a control leaves the control too little room. Above it, a wide
  * control narrows the label column instead.
  */
