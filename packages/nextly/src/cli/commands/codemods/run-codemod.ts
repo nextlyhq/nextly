@@ -6,16 +6,20 @@
  *
  * It reads and writes the project's files only, never a database. Folders a
  * build or a package manager writes (`node_modules`, `.next`, `dist` and the
- * like) are never read.
+ * like) are never read, and a package's `build`, `out` and `coverage` beside
+ * its `package.json` are not either. A dry run prints the plan as every
+ * command's dry run does. Either run exits 0: what is left for hand is
+ * listed, and `--json` names it for a script to act on.
  *
  * @module cli/commands/codemods/run-codemod
  */
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 
 import type { Command } from "commander";
 
 import { createContext } from "../../context";
+import { projectPath, reportDryRun } from "../../dry-run";
 import { exitWithError } from "../../errors";
 import type { CodemodName } from "../codemods.command";
 
@@ -50,6 +54,13 @@ const SKIPPED_FOLDERS: ReadonlySet<string> = new Set([
   ".turbo",
   ".vercel",
   "dist",
+]);
+
+/**
+ * Folders a package's build or test run writes beside its `package.json`.
+ * Elsewhere they are the project's own, such as an app's `build` route.
+ */
+const SKIPPED_BESIDE_PACKAGE: ReadonlySet<string> = new Set([
   "build",
   "out",
   "coverage",
@@ -71,12 +82,17 @@ interface FileReport {
 async function sourceFiles(path: string): Promise<string[]> {
   const info = await stat(path);
   if (info.isFile()) return SOURCE_EXTENSIONS.has(extname(path)) ? [path] : [];
+  const entries = await readdir(path, { withFileTypes: true });
+  const isPackage = entries.some(
+    entry => entry.isFile() && entry.name === "package.json"
+  );
   const files: string[] = [];
-  for (const entry of await readdir(path, { withFileTypes: true })) {
+  for (const entry of entries) {
     if (entry.isDirectory()) {
-      if (!SKIPPED_FOLDERS.has(entry.name)) {
-        files.push(...(await sourceFiles(join(path, entry.name))));
-      }
+      const skipped =
+        SKIPPED_FOLDERS.has(entry.name) ||
+        (isPackage && SKIPPED_BESIDE_PACKAGE.has(entry.name));
+      if (!skipped) files.push(...(await sourceFiles(join(path, entry.name))));
     } else if (entry.isFile() && SOURCE_EXTENSIONS.has(extname(entry.name))) {
       files.push(join(path, entry.name));
     }
@@ -102,6 +118,12 @@ async function filesUnder(root: string, paths: string[]): Promise<string[]> {
   ).flat();
 }
 
+/** The logger a run reports through. */
+type Logger = ReturnType<typeof createContext>["logger"];
+
+/** What a run came to. */
+type Ran = Awaited<ReturnType<typeof runOver>>;
+
 /** What the codemod came to over `files`, written unless `dryRun`. */
 async function runOver(
   files: string[],
@@ -117,7 +139,7 @@ async function runOver(
   const unreadable: { path: string; error: string }[] = [];
   for (const file of files) {
     const source = await readFile(file, "utf8");
-    const path = relative(root, file);
+    const path = projectPath(root, file);
     const result = codemod(source, file, parse);
     if ("unreadable" in result) {
       unreadable.push({ path, error: result.unreadable });
@@ -133,28 +155,48 @@ async function runOver(
   return { reports, unreadable };
 }
 
+/** The calls a run left for hand, and the files it could not read, as lines. */
+function leftForHand(ran: Ran): { calls: string[]; files: string[] } {
+  return {
+    calls: ran.reports.flatMap(report =>
+      report.unrewritable.map(
+        site => `${where(report.path, site)}: ${site.reason ?? ""}`
+      )
+    ),
+    files: ran.unreadable.map(file => `${file.path}: ${file.error}`),
+  };
+}
+
+/** A dry run's plan, worded as every command's dry run is. */
+function tellDryRun(logger: Logger, ran: Ran): void {
+  const left = leftForHand(ran);
+  reportDryRun(logger, {
+    changes: ran.reports.flatMap(report =>
+      report.rewritten.map(site => ({
+        action: "edit",
+        target: `${where(report.path, site)} to ask for trust`,
+      }))
+    ),
+    notes: [
+      ...left.calls.map(line => `Left for you to change by hand: ${line}`),
+      ...left.files.map(line => `Could not read, left as it is: ${line}`),
+    ],
+  });
+}
+
 /** The report, told as lines for a person. */
-function tell(
-  logger: ReturnType<typeof createContext>["logger"],
-  ran: Awaited<ReturnType<typeof runOver>>,
-  filesRead: number,
-  dryRun: boolean
-): void {
-  const { reports, unreadable } = ran;
+function tell(logger: Logger, ran: Ran, filesRead: number): void {
+  const { reports } = ran;
   const rewritten = reports.flatMap(report =>
     report.rewritten.map(site => where(report.path, site))
   );
-  const unrewritable = reports.flatMap(report =>
-    report.unrewritable.map(
-      site => `${where(report.path, site)}: ${site.reason ?? ""}`
-    )
-  );
+  const { calls: unrewritable, files: unreadable } = leftForHand(ran);
   if (rewritten.length === 0) {
     logger.info(`No call needed changing in ${counted(filesRead, "file")}.`);
   } else {
     const changed = reports.filter(report => report.rewritten.length > 0);
     logger.success(
-      `${dryRun ? "Would rewrite" : "Rewrote"} ${counted(rewritten.length, "call")} in ${counted(changed.length, "file")}:`
+      `Rewrote ${counted(rewritten.length, "call")} in ${counted(changed.length, "file")}:`
     );
     for (const line of rewritten) logger.item(line);
   }
@@ -170,7 +212,7 @@ function tell(
     logger.warn(
       `Could not read ${counted(unreadable.length, "file")}, left as they were:`
     );
-    for (const file of unreadable) logger.item(`${file.path}: ${file.error}`);
+    for (const line of unreadable) logger.item(line);
   }
 }
 
@@ -204,7 +246,8 @@ export async function runCodemodAction(
       );
       return;
     }
-    tell(logger, ran, files.length, dryRun);
+    if (dryRun) tellDryRun(logger, ran);
+    else tell(logger, ran, files.length);
   } catch (error) {
     exitWithError(logger, error);
   }

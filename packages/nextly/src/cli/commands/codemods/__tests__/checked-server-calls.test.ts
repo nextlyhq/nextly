@@ -209,17 +209,96 @@ describe("a Direct API call that relied on the trusted default", () => {
     ]);
   });
 
+  it("lists a call on requireNextly(config)'s instance, whose default it cannot see, and never trusts it", () => {
+    const source = [
+      "const api = requireNextly({ overrideAccess: false });",
+      "await api.find({ collection: 'orders', user });",
+      "await requireNextly(config).users.find({ limit: 1 });",
+      "await requireNextly(config).find({ collection: 'a', overrideAccess: true });",
+    ].join("\n");
+    const { output, rewritten, unrewritable } = run(source);
+    // The control a broken codemod fails: a checked read made trusted.
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => site.call)).toEqual([
+      "api.find",
+      "requireNextly(config).users.find",
+    ]);
+  });
+
+  it("lists a Direct API call on what a function it does not know returns", () => {
+    const source = [
+      "const read = async (args) => (await instance()).findSingle(args);",
+      "await site().users.find({ limit: 1 });",
+      // Methods other objects have too are left alone on an unknown call.
+      "rows().find(row => row.id === id);",
+      "await store().update({ id });",
+    ].join("\n");
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.call)).toEqual([
+      "(await instance()).findSingle",
+      "site().users.find",
+    ]);
+    expect(unrewritable[0]?.reason).toContain("`instance()`");
+  });
+
+  it("follows the Direct API through a second name for it", () => {
+    const source = [
+      'import { nextly as cms } from "nextly";',
+      "const alias = cms;",
+      "let later;",
+      "later = await getNextly();",
+      "await cms.find({ collection: 'a' });",
+      "await alias.find({ collection: 'a' });",
+      "await later.find({ collection: 'a' });",
+    ].join("\n");
+    expect(run(source).output).toBe(
+      [
+        'import { nextly as cms } from "nextly";',
+        "const alias = cms;",
+        "let later;",
+        "later = await getNextly();",
+        "await cms.find({ overrideAccess: true, collection: 'a' });",
+        "await alias.find({ overrideAccess: true, collection: 'a' });",
+        "await later.find({ overrideAccess: true, collection: 'a' });",
+      ].join("\n")
+    );
+  });
+
+  it("reaches media.folders, a namespace inside media", () => {
+    expect(run(`await nextly.media.folders.list({ parent });`).output).toBe(
+      `await nextly.media.folders.list({ overrideAccess: true, parent });`
+    );
+  });
+
+  it("lists an instance of one's own built from options in a variable", () => {
+    const source = `const api = new Nextly(config);`;
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.call)).toEqual(["new Nextly"]);
+  });
+
+  it("keeps a Windows line break where options span lines", () => {
+    expect(run(`nextly.find({\r\n  collection: "posts",\r\n});`).output).toBe(
+      `nextly.find({\r\n  overrideAccess: true,\r\n  collection: "posts",\r\n});`
+    );
+  });
+
   it("leaves what the default does not judge, and other objects' methods", () => {
     for (const source of [
       `nextly.login({ email, password });`,
       `nextly.jobs.queue({ task: "x" });`,
       `nextly.principals.byId(kind, id);`,
+      // Asks about a person it names, and takes no access options.
+      `nextly.access.check({ userId, resource, operation });`,
       `repository.find({ collection: "posts" });`,
       `db.users.find({ id });`,
     ]) {
       expect(run(source).output).toBe(source);
     }
     expect(DIRECT_NAMESPACES.has("jobs")).toBe(false);
+    expect(DIRECT_NAMESPACES.has("access")).toBe(false);
   });
 });
 
