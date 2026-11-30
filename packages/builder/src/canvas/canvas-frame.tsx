@@ -369,9 +369,7 @@ function FramedCanvas({
   const { shown, pending, refuse } = useShownSource(source, onSourceFallback);
   const { page, mountPoint } = useFramePage(frame, shown, refuse);
   const siteChrome = useSiteChrome(page, mountPoint, onSiteChrome);
-  // The site's page asked for, and the canvas not drawn in it yet.
-  const awaited = "src" in shown && mountPoint === null;
-  const waitingShown = useShownAfter(awaited, WAITING_SHOWN_AFTER_MS);
+  const awaited = waitsForSite(shown, mountPoint);
 
   const region = useRegionSize(stage);
   const { height, scale } = frameLayout(width, statedHeight, region, zoom);
@@ -417,18 +415,10 @@ function FramedCanvas({
             height,
             transform: `scale(${String(scale)})`,
             ...frameColorScheme(markers.theme),
-            ...(awaited ? { visibility: "hidden" as const } : {}),
+            ...hiddenWhile(awaited),
           }}
         />
-        {waitingShown && waiting !== undefined ? (
-          <div
-            data-nx-canvas-waiting=""
-            // Over the frame's box, at the top where the page starts.
-            className="absolute inset-0 flex items-start justify-center pt-12"
-          >
-            {waiting}
-          </div>
-        ) : null}
+        <FrameWaiting awaited={awaited}>{waiting}</FrameWaiting>
         <ChromeLayer
           layer={layer}
           content={layerContent}
@@ -456,6 +446,44 @@ function FramedCanvas({
         />
       </div>
       <FramePage mountPoint={mountPoint}>{children}</FramePage>
+    </div>
+  );
+}
+
+/** Whether the site's page is asked for, and the canvas not drawn in it yet. */
+function waitsForSite(
+  shown: CanvasFrameSource,
+  mountPoint: HTMLElement | null
+): boolean {
+  return "src" in shown && mountPoint === null;
+}
+
+/** Hidden while the site's page has no canvas drawn in it yet. */
+function hiddenWhile(
+  awaited: boolean
+): { visibility: "hidden" } | Record<string, never> {
+  return awaited ? { visibility: "hidden" } : {};
+}
+
+/**
+ * What the host gave the frame to wait with, over the frame's box at the top
+ * where the page starts, once the wait has lasted a moment.
+ */
+function FrameWaiting({
+  awaited,
+  children,
+}: {
+  awaited: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element | null {
+  const shown = useShownAfter(awaited, WAITING_SHOWN_AFTER_MS);
+  if (!shown || children === undefined) return null;
+  return (
+    <div
+      data-nx-canvas-waiting=""
+      className="absolute inset-0 flex items-start justify-center pt-12"
+    >
+      {children}
     </div>
   );
 }

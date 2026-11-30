@@ -122,6 +122,40 @@ export function canvasPathFor(path: string, code: string | null): string {
   return filled.replace(/\/{2,}/g, "/");
 }
 
+/**
+ * The frame source for the canvas route at `path`, and a way to try it again.
+ *
+ * One source per path, so the frame loads the route once per language and
+ * holds a refusal against the source it was made for. "Try again" makes a
+ * new source for the same path, which the frame loads afresh. It is dropped
+ * once the path changes, so a language come back to is tried afresh rather
+ * than on a source the frame may hold a refusal against.
+ */
+function useCanvasRouteSource(path: string | undefined): {
+  canvasSource: CanvasFrameSource | undefined;
+  retry: () => void;
+} {
+  const firstTry = useMemo(
+    () => (path === undefined ? undefined : siteCanvasSource(path)),
+    [path]
+  );
+  const [retried, setRetried] = useState<{
+    readonly path: string;
+    readonly source: CanvasFrameSource;
+  } | null>(null);
+  if (retried !== null && retried.path !== path) setRetried(null);
+  const retry = useCallback(() => {
+    if (path !== undefined) {
+      setRetried({ path, source: siteCanvasSource(path) });
+    }
+  }, [path]);
+  return {
+    canvasSource:
+      retried !== null && retried.path === path ? retried.source : firstTry,
+    retry,
+  };
+}
+
 /** The canvas's source, its fallback and its direction, for the editor. */
 export function useSiteCanvas(
   clientConfig: Record<string, unknown> | undefined
@@ -132,31 +166,14 @@ export function useSiteCanvas(
     configured === undefined
       ? undefined
       : canvasPathFor(configured, locale?.code ?? null);
-  // One source per path, so the frame loads the route once per language and
-  // holds a refusal against the source it was made for.
-  const firstTry = useMemo(
-    () => (path === undefined ? undefined : siteCanvasSource(path)),
-    [path]
-  );
-  // The source "Try again" made, for the path it was made for: a new source
-  // per try, which the frame loads afresh. Dropped once the path changes, so
-  // a language come back to is tried afresh rather than on a source the
-  // frame may hold a refusal against.
-  const [retried, setRetried] = useState<{
-    readonly path: string;
-    readonly source: CanvasFrameSource;
-  } | null>(null);
-  if (retried !== null && retried.path !== path) setRetried(null);
-  const canvasSource =
-    retried !== null && retried.path === path ? retried.source : firstTry;
+  const { canvasSource, retry } = useCanvasRouteSource(path);
   const [refused, setRefused] = useState<CanvasFrameFallback | null>(null);
   const retryCanvas = useCallback(() => {
-    if (path === undefined) return;
     // Nothing said about a fallback while the route loads again; the frame
     // says so again if it falls back from this source too.
     setRefused(null);
-    setRetried({ path, source: siteCanvasSource(path) });
-  }, [path]);
+    retry();
+  }, [retry]);
   const [siteChrome, setSiteChrome] = useState<SiteChromeDrawn>(NO_SITE_CHROME);
   return {
     canvasSource,
