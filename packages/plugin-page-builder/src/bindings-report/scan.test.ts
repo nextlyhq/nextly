@@ -807,13 +807,39 @@ describe("a collection template's bindings", () => {
     ]);
   });
 
-  it("leaves a template whose collection can't be read marked, rather than judge it as another", async () => {
+  it("leaves a template whose collection can't be read marked, and judges it against that collection once it can", async () => {
     const { document } = articleStartOf(POSTS_RECORD);
-    const { memory, using, walk } = templatesSite({ t1: document });
+    // The heading bound to a field Posts lacks, so the later judgement
+    // against Posts has one row to show.
+    const withBroken = {
+      ...document,
+      nodes: [
+        ...document.nodes,
+        {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "", level: "h2" },
+          bindings: { text: { $bind: "headline" } },
+        },
+      ],
+    };
+    const draws: Record<string, string> = {};
+    const { memory, using, walk } = templatesSite({ t1: withBroken }, draws);
     await runFullCheck(walk, using, LATER());
-    // Judged as the templates collection, its bindings would be listed.
+    // Not judged against the templates collection, whose rows would list
+    // every connection to a post field.
     expect(await memory.store.list()).toEqual([]);
-    // Marked, so a later pass judges it once its collection can be read.
-    expect(memory.rows.get(templateKey("t1"))?.dirty).not.toBeNull();
+    // Marked with a token, so a later pass judges it.
+    expect(typeof memory.rows.get(templateKey("t1"))?.dirty).toBe("string");
+
+    // Once its collection can be read, the next pass judges it against
+    // Posts: only the binding Posts can't fill is listed.
+    draws.t1 = "posts";
+    await runFullCheck(walk, using, LATER());
+    expect(await reportedBindings(memory.store)).toEqual([
+      { document: templateKey("t1"), bound: ["headline"] },
+    ]);
+    expect(memory.rows.get(templateKey("t1"))?.dirty).toBeNull();
   });
 });
