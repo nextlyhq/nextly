@@ -11,7 +11,9 @@ import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
+  COPY_MARK_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
+  LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
   REMOVE_LAYOUT_ACTION_COMPONENT,
@@ -22,7 +24,9 @@ import {
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import {
@@ -41,6 +45,13 @@ import {
   hostStoreOf,
 } from "./options";
 import type { Definition } from "./state";
+
+/**
+ * The libraries' lists' column of family marks. The builder glossary's
+ * `REUSE_FAMILY_WORDS.reuse`, kept here because this module is read on the
+ * server, where the editor is not loaded; its test holds the two together.
+ */
+export const REUSE_COLUMN_LABEL = "Reuse";
 
 /** The plugin's admin contributions, from its options. */
 export function adminContributions(def: Definition): PluginAdminContributions {
@@ -168,6 +179,31 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         place: "single.edit",
         label: SHOWN_ON_TITLE,
         component: SINGLE_SHOWN_ON_SECTION_COMPONENT,
+      },
+      // Every row of the libraries' lists says its family, in a "Reuse"
+      // column: Linked on Components (the host's own store where it names
+      // one), Header & footer and Collection templates; Copy on Saved
+      // sections. Named by the slugs the plugin declares, which core
+      // serves under the host's renames; no sort is offered on it.
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-linked",
+        kind: "column",
+        place: "collection.list",
+        collections: [
+          hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG,
+          LAYOUTS_SLUG,
+          TEMPLATES_SLUG,
+        ],
+        label: REUSE_COLUMN_LABEL,
+        component: LINKED_MARK_CELL_COMPONENT,
+      },
+      {
+        id: "nextlyhq-plugin-page-builder.reuse-copy",
+        kind: "column",
+        place: "collection.list",
+        collections: [PATTERNS_SLUG],
+        label: REUSE_COLUMN_LABEL,
+        component: COPY_MARK_CELL_COMPONENT,
       },
     ],
     // Delete component on the component store, wherever it is: the

@@ -29,10 +29,12 @@ import {
   BUILDER_VIEW_COMPONENT,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
   COMPONENT_LIST_TOOLS_COMPONENT,
+  COPY_MARK_CELL_COMPONENT,
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   FONTS_PAGE_COMPONENT,
   LAYOUT_LIST_TOOLS_COMPONENT,
+  LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
   OVERVIEW_PAGE_COMPONENT,
@@ -65,6 +67,11 @@ import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
+import { registerReuseColumnPlace } from "./reuse-column-place";
+import type {
+  CopyMarkCell as CopyMarkCellPart,
+  LinkedMarkCell as LinkedMarkCellPart,
+} from "./reuse-mark-cell";
 import type { SavedSectionSizeField as SavedSectionSizeFieldPart } from "./saved-section-size-field";
 import type { ShownOnSection as ShownOnSectionPart } from "./shown-on/ShownOnSection";
 import type { TemplateAddressField as TemplateAddressFieldPart } from "./TemplateAddressField";
@@ -128,8 +135,11 @@ const NewPageCreateDialog: typeof NewPageCreateDialogPart = lazyPart(() =>
     m => m.NewPageCreateDialog
   )
 );
+// With the editor's stylesheet, which draws the Linked and Copies marks.
 const PageBuilderOverview: typeof PageBuilderOverviewPart = lazyPart(() =>
-  import("./overview/PageBuilderOverview").then(m => m.PageBuilderOverview)
+  withEditorStylesheet(import("./overview/PageBuilderOverview")).then(
+    m => m.PageBuilderOverview
+  )
 );
 const PageBuilderView: typeof PageBuilderViewPart = lazyPart(() =>
   withEditorStylesheet(import("./editor/PageBuilderView")).then(
@@ -170,6 +180,13 @@ const TemplateOwnDesigns: typeof TemplateOwnDesignsPart = lazyPart(() =>
 );
 const TransferImport: typeof TransferImportPart = lazyPart(() =>
   withEditorStylesheet(import("./transfer-import")).then(m => m.TransferImport)
+);
+// The admin lists' "Reuse" column: the builder's mark, with its stylesheet.
+const LinkedMarkCell: typeof LinkedMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.LinkedMarkCell)
+);
+const CopyMarkCell: typeof CopyMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.CopyMarkCell)
 );
 
 /**
@@ -261,6 +278,9 @@ const COMPONENTS = {
   [SAVED_SECTION_SIZE_FIELD_PATH]: SavedSectionSizeField,
   // The template's collection, by its name.
   [TEMPLATE_COLLECTION_FIELD_PATH]: TemplateCollectionField,
+  // Each row's family on the libraries' lists: Linked, or Copy.
+  [LINKED_MARK_CELL_COMPONENT]: LinkedMarkCell,
+  [COPY_MARK_CELL_COMPONENT]: CopyMarkCell,
 };
 
 // Eager registration on module load.
@@ -272,6 +292,9 @@ registerExportActions();
 
 // The Design column on the lists of collections that have a template.
 registerEntryDesignColumn();
+
+// The libraries' Reuse column, right after each row's name.
+registerReuseColumnPlace();
 
 // Opened straight at the builder's address: its code and its start-up read
 // are asked for now, as the admin loads, rather than once it is drawn.
@@ -291,11 +314,13 @@ export {
   BlocksField,
   ComponentListTools,
   ComponentStoreDeleteHost,
+  CopyMarkCell,
   DeleteComponentReplacement,
   EntryDesignSection,
   FontsPage,
   LayoutAreasField,
   LayoutListTools,
+  LinkedMarkCell,
   NewPageCreateDialog,
   PageBuilderOverview,
   PageBuilderView,

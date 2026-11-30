@@ -81,7 +81,7 @@ import {
 import { X } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
@@ -97,6 +97,7 @@ import { useInsertOffers } from "./insert-panel-offers";
 import { useSummonAnswer } from "./insert-panel-summon";
 import {
   beginEntryDrag,
+  familyOf,
   GRID_COLUMNS,
   InsertAnnouncement,
   movesTheHighlight,
@@ -109,6 +110,7 @@ import type { InsertPanelProps } from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
+  COMPONENT_CATEGORY,
   paletteGroups,
   UNCATEGORISED,
   type InsertEntry,
@@ -374,6 +376,13 @@ export function InsertPanel({
               const why = token === undefined ? undefined : `${token}-why`;
               // A saved section's picture, drawn in place of the mark.
               const picture = tilePicture(entry, renderPicture);
+              // Linked for a component, Copy for a saved section: said on
+              // the tile, and to a screen reader after what it is.
+              const family = familyOf(entry);
+              const markId =
+                family === undefined || token === undefined
+                  ? undefined
+                  : `${token}-family`;
               return (
                 <CommandItem
                   // `value` is what cmdk reports on selection. The entry id is
@@ -410,9 +419,13 @@ export function InsertPanel({
                    * still matches what is written on the tile.
                    */
                   aria-label={entry.label}
-                  aria-describedby={
-                    aside === undefined ? token : `${why} ${token}`
-                  }
+                  aria-describedby={[
+                    aside === undefined ? undefined : why,
+                    token,
+                    markId,
+                  ]
+                    .filter(part => part !== undefined)
+                    .join(" ")}
                   // Greyed by the stylesheet. Not `disabled`: see this
                   // module's documentation on why a refused tile stays
                   // reachable.
@@ -469,7 +482,20 @@ export function InsertPanel({
                   }}
                 >
                   {picture ?? <BlockIconMark icon={entry.icon} size={20} />}
-                  <span className="nx-insert-panel__label">{entry.label}</span>
+                  {family === undefined ? (
+                    <span className="nx-insert-panel__label">
+                      {entry.label}
+                    </span>
+                  ) : (
+                    // The name keeps the tile's width, and the mark sits
+                    // under it, or on a saved section's picture.
+                    <span className="nx-insert-panel__named">
+                      <span className="nx-insert-panel__label">
+                        {entry.label}
+                      </span>
+                      <ReuseMark family={family} id={markId} />
+                    </span>
+                  )}
                   {/* Kept in the tile and not drawn: `aria-describedby`
                       needs an element to point at, and keeping it here is what
                       stops a tile and the sentence describing it from being
@@ -671,11 +697,28 @@ function tilePicture(
 /**
  * A group's heading. Patterns that declared no category are the Sections
  * tab's remainder, so they read as more sections rather than more blocks.
+ *
+ * The components' heading and every saved sections heading say their family
+ * once, as each tile under them does.
  */
-function groupHeading(category: string, tab: PanelTab): string {
-  return tab === "sections" && category === UNCATEGORISED
-    ? `More ${TAB_WORDS.sections}`
-    : categoryHeading(category);
+function groupHeading(category: string, tab: PanelTab): React.ReactNode {
+  const text =
+    tab === "sections" && category === UNCATEGORISED
+      ? `More ${TAB_WORDS.sections}`
+      : categoryHeading(category);
+  const family =
+    tab === "sections"
+      ? "copy"
+      : category === COMPONENT_CATEGORY
+        ? "linked"
+        : undefined;
+  if (family === undefined) return text;
+  return (
+    <span className="nx-insert-panel__heading">
+      <span className="nx-insert-panel__heading-text">{text}</span>
+      <ReuseMark family={family} />
+    </span>
+  );
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */

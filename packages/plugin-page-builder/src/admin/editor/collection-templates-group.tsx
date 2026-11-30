@@ -12,17 +12,20 @@
  * first the ones that have pages (`collectionHasPages`: an address in code
  * or the site's own route), then every other one a template could draw under
  * "Other collections", so a Schema Builder collection meant for pages gets
- * its first template here. Choosing one makes its template and opens it.
+ * its first template here. Choosing one opens the dialog its template is
+ * made from (`TemplateCreateDialog`), which opens it in the builder,
+ * previewing the most recent entry.
  *
  * With no template yet, the group says what one is, in the same line and
  * picture as an entry's Design card, with "+ Design how each post looks"
- * for each collection that has pages.
+ * for each collection that has pages, which opens the same dialog.
  *
  * Hidden from an author who may not read templates: the read is refused, and
  * the group is not drawn at all.
  *
  * @module admin/editor/collection-templates-group
  */
+import { ReuseMark } from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { navigateTo, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -33,7 +36,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
-  toast,
 } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
@@ -53,12 +55,14 @@ import {
 import {
   builderHref,
   OWN_DESIGN_WORDS,
-  reasonOf,
-  runTemplateAction,
   TEMPLATE_INTRO_WORDS,
 } from "../entry-designs-client";
 import { useDocumentPictures } from "../header-footer-pictures";
 import { useRefreshOnReturn } from "../refresh-on-return";
+import {
+  TemplateCreateDialog,
+  type TemplateCreateFacts,
+} from "../TemplateCreateDialog";
 import { TemplateIntro } from "../TemplateIntro";
 
 /** The group's key in the panel's fold memory. */
@@ -73,27 +77,6 @@ function noteOf(template: PanelTemplate): string {
   const use = `Used by ${String(entries)} ${entries === 1 ? "entry" : "entries"}`;
   const state = template.published ? use : `${use} · Draft`;
   return template.address === null ? `${state} · No address` : state;
-}
-
-/**
- * Make `collection`'s template and open it in the builder, or say why it
- * could not be made: what every offer of a new template in the group runs.
- */
-function makeTemplate(
-  collection: string,
-  templatesCollection: string
-): Promise<void> {
-  return runTemplateAction({ kind: "create-template", collection }).then(
-    result => {
-      const id = result?.template?.id;
-      if (id !== undefined) navigateTo(builderHref(templatesCollection, id));
-    },
-    (error: unknown) => {
-      toast.error(
-        reasonOf(error, "The collection template could not be made.")
-      );
-    }
-  );
 }
 
 /** Whether a failed read was the author being refused. */
@@ -184,49 +167,100 @@ function GroupBody({
     );
   }
   if (read.data === undefined) return null;
-  const { items, meta } = read.data;
-  const paged = new Set(meta.withPages.map(entry => entry.collection));
+  return <GroupRows data={read.data} picture={picture} without={without} />;
+}
+
+/** The group's rows, its offers of a first template, and their dialog. */
+function GroupRows({
+  data,
+  picture,
+  without,
+}: {
+  data: TemplatesPanelResponse;
+  picture: ReturnType<typeof useDocumentPictures>;
+  without: readonly TemplateCollectionChoice[];
+}): React.JSX.Element {
+  const { items, meta } = data;
+  const paged = new Map(
+    meta.withPages.map(entry => [entry.collection, entry] as const)
+  );
+  // The dialog's facts, taken as the collection is chosen, so a refresh of
+  // the panel while it is open (the template it made now listed) keeps it.
+  const [asking, setAsking] = React.useState<TemplateCreateFacts | null>(null);
+  const ask = (slug: string): void => {
+    const choice = without.find(each => each.slug === slug);
+    if (choice === undefined) return;
+    setAsking({
+      collection: choice.slug,
+      singular: choice.singular,
+      plural: choice.label,
+      // With no template yet, the address the page builder has for a
+      // collection with pages is the one its code sets.
+      declaredAddress: paged.get(choice.slug)?.address ?? null,
+      templatesCollection: meta.templatesCollection,
+      // From the panel, the builder previews the most recent entry.
+      previewEntry: null,
+    });
+  };
+  const dialog =
+    asking === null ? null : (
+      <TemplateCreateDialog
+        open
+        onOpenChange={next => {
+          if (!next) setAsking(null);
+        }}
+        facts={asking}
+      />
+    );
   // Offered to an author who may create a template, for the collections
   // that have none: those with pages first, then the others.
   const add =
     !meta.canCreateTemplates || without.length === 0 ? null : (
       <NewTemplateMenu
-        withPages={without.filter(choice => paged.has(choice.slug))}
-        others={without.filter(choice => !paged.has(choice.slug))}
-        templatesCollection={meta.templatesCollection}
+        withPages={without.filter(each => paged.has(each.slug))}
+        others={without.filter(each => !paged.has(each.slug))}
+        onChoose={ask}
       />
     );
   if (items.length === 0) {
-    const offerable = new Set(without.map(choice => choice.slug));
+    const offerable = new Set(without.map(each => each.slug));
+    // The dialog first in both shapes of the group, so a refresh that
+    // lists the template it just made keeps it, and what it holds.
     return (
-      <EmptyGroup
-        withPages={meta.withPages}
-        offered={
-          meta.canCreateTemplates
-            ? meta.withPages.filter(entry => offerable.has(entry.collection))
-            : []
-        }
-        templatesCollection={meta.templatesCollection}
-        add={add}
-      />
+      <>
+        {dialog}
+        <EmptyGroup
+          withPages={meta.withPages}
+          offered={
+            meta.canCreateTemplates
+              ? meta.withPages.filter(entry => offerable.has(entry.collection))
+              : []
+          }
+          onChoose={ask}
+          add={add}
+        />
+      </>
     );
   }
   return (
-    <ul aria-label="Collection templates" className="grid gap-0.5">
-      {items.map(template => (
-        <TemplateRow
-          key={template.id}
-          template={template}
-          picture={
-            template.document === null ? null : picture([template.document])
-          }
-          onOpen={() =>
-            navigateTo(builderHref(meta.templatesCollection, template.id))
-          }
-        />
-      ))}
-      {add === null ? null : <li>{add}</li>}
-    </ul>
+    <>
+      {dialog}
+      <ul aria-label="Collection templates" className="grid gap-0.5">
+        {items.map(template => (
+          <TemplateRow
+            key={template.id}
+            template={template}
+            picture={
+              template.document === null ? null : picture([template.document])
+            }
+            onOpen={() =>
+              navigateTo(builderHref(meta.templatesCollection, template.id))
+            }
+          />
+        ))}
+        {add === null ? null : <li>{add}</li>}
+      </ul>
+    </>
   );
 }
 
@@ -241,11 +275,14 @@ function TemplateRow({
   onOpen: () => void;
 }): React.JSX.Element {
   const note = noteOf(template);
+  const familyId = React.useId();
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
+        // Linked: said after the row's name, as its mark shows it.
+        aria-describedby={familyId}
         className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-left text-sm hover:bg-[color:var(--nx-builder-hover)]"
       >
         <span
@@ -259,6 +296,9 @@ function TemplateRow({
             {template.collectionLabel}
           </span>
           <span className="truncate text-xs text-muted-foreground">{note}</span>
+        </span>
+        <span aria-hidden="true" className="ml-auto flex shrink-0">
+          <ReuseMark family="linked" id={familyId} />
         </span>
       </button>
     </li>
@@ -274,24 +314,16 @@ function TemplateRow({
 function EmptyGroup({
   withPages,
   offered,
-  templatesCollection,
+  onChoose,
   add,
 }: {
   withPages: readonly CollectionWithPages[];
   offered: readonly CollectionWithPages[];
-  templatesCollection: string;
+  /** Ask for `collection`'s first template, in the dialog. */
+  onChoose: (collection: string) => void;
   add: React.ReactNode;
 }): React.JSX.Element {
   const named = withPages[0];
-  // One template is made at a time: a second press would ask for the
-  // collection's template again, which the site refuses.
-  const [making, setMaking] = React.useState(false);
-  const make = (collection: string) => {
-    setMaking(true);
-    void makeTemplate(collection, templatesCollection).finally(() =>
-      setMaking(false)
-    );
-  };
   return (
     <div className="grid gap-2 px-1.5 pb-1">
       <TemplateIntro
@@ -308,8 +340,7 @@ function EmptyGroup({
               size="sm"
               variant="outline"
               className="h-auto whitespace-normal py-1 text-left"
-              disabled={making}
-              onClick={() => make(entry.collection)}
+              onClick={() => onChoose(entry.collection)}
             >
               <Plus aria-hidden="true" className="size-3.5" />
               {OWN_DESIGN_WORDS.designEach(entry.label)}
@@ -325,23 +356,21 @@ function EmptyGroup({
 /**
  * "+ New collection template": the collections with no template, those
  * with pages first and the rest under "Other collections", and the one
- * chosen given its template, then opened in the builder.
+ * chosen asked for in the dialog its first template is made from.
  */
 function NewTemplateMenu({
   withPages,
   others,
-  templatesCollection,
+  onChoose,
 }: {
   withPages: readonly TemplateCollectionChoice[];
   others: readonly TemplateCollectionChoice[];
-  templatesCollection: string;
+  /** Ask for `collection`'s first template, in the dialog. */
+  onChoose: (collection: string) => void;
 }): React.JSX.Element {
   const othersHeading = React.useId();
   const item = (choice: TemplateCollectionChoice) => (
-    <DropdownMenuItem
-      key={choice.slug}
-      onSelect={() => void makeTemplate(choice.slug, templatesCollection)}
-    >
+    <DropdownMenuItem key={choice.slug} onSelect={() => onChoose(choice.slug)}>
       {choice.label}
     </DropdownMenuItem>
   );
