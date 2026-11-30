@@ -50,7 +50,9 @@ const MIGRATIONS_CREATE = op(["migrations", "create"], {
 const PLUGINS_SYNC = op(["plugins", "sync"], {
   command: ["plugins", "install"],
 });
-const SITE_REBUILD = op(["site", "rebuild"], { command: ["pages", "rebuild"] });
+const SITE_REBUILD = op(["site", "rebuild"], {
+  command: ["backups", "rebuild"],
+});
 const PLUGINS_ADD = op(["plugins", "add"]);
 const DB_SYNC = op(["db", "sync"], { command: ["db:sync"] });
 const TYPES_GENERATE = op(["types", "generate"], {
@@ -186,13 +188,24 @@ describe("an old name", () => {
 
   it("makes a group of its own hidden, with no singular spelling", async () => {
     const { program, ran } = built([SITE_REBUILD]);
-    expect(program.helpInformation()).not.toContain("pages");
-    expect(resolve(program, ["pages"])?.aliases()).toEqual([]);
+    expect(program.helpInformation()).not.toContain("backups");
+    expect(resolve(program, ["backups"])?.aliases()).toEqual([]);
     await expect(
-      program.parseAsync(["page", "rebuild"], { from: "user" })
+      program.parseAsync(["backup", "rebuild"], { from: "user" })
     ).rejects.toThrow();
-    await program.parseAsync(["pages", "rebuild"], { from: "user" });
+    await program.parseAsync(["backups", "rebuild"], { from: "user" });
     expect(ran.map(each => each.id)).toEqual(["site.rebuild"]);
+  });
+
+  // Only a group made for an old name is hidden: an operation's own groups, at every depth, are
+  // shown and answer to their singular.
+  it("leaves an operation's own groups shown with their singular, past the first word too", () => {
+    const { program } = built([op(["sites", "backups", "list"])]);
+    expect(program.helpInformation()).toContain("sites");
+    expect(resolve(program, ["sites"])?.helpInformation()).toContain("backups");
+    expect(resolve(program, ["sites", "backups"])?.aliases()).toEqual([
+      "backup",
+    ]);
   });
 
   it("is refused where a command registered by hand already answers to its words", () => {

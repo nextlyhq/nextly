@@ -131,7 +131,8 @@ export function addOperationCommands<Op extends BuiltOperation>(
     const groups = operation.command.slice(0, -1);
     const verb = operation.command.at(-1);
     if (verb === undefined) continue;
-    const parent = groups.reduce(groupUnder, program);
+    // Called with two arguments only: `reduce` would pass its index as `forOldName`.
+    const parent = groups.reduce((at, word) => groupUnder(at, word), program);
     const holder = childNamed(parent, verb);
     if (holder !== undefined) {
       taken.push(
