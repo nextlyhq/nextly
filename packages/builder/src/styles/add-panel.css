@@ -955,7 +955,7 @@
 /*
  * The in-place picker: a search, the line saying where a block goes, the six
  * blocks the author adds most (a grid of three) or the search's results (a
- * list), and "Browse all blocks and sections →".
+ * list), and "Browse all blocks and saved sections →".
  *
  * Portalled to the shell's overlay host, outside the chrome but carrying the
  * editor's token scope, so it reads the builder's tokens and is drawn on the panel surface. Doubled class for

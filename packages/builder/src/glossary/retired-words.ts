@@ -161,6 +161,27 @@ const HEADER_FOOTER_PLACES = [
   "packages/plugin-page-builder/src/default-layout/",
 ] as const;
 
+/**
+ * "areas" for a header & footer's parts, the rows its form once listed: a
+ * plural "areas", or "header area" / "footer area". A lone "area" stays: a
+ * locked area is another idea.
+ */
+const HEADER_FOOTER_AREAS = /\bareas\b|\b(?:header|footer)\s+areas?\b/i;
+
+/** "layout" for a header & footer, the old name of its store. */
+const HEADER_FOOTER_LAYOUTS = /\blayouts?\b/i;
+
+/**
+ * "Main", the seeded header & footer's stored name, said as though it were
+ * the site default's: case-sensitive, so "main content" stays.
+ */
+const HEADER_FOOTER_MAIN = /\bMain\b/;
+
+/** Whether a text speaks of a header & footer, by its words or its screen. */
+function aboutHeaderFooter(text: string, path: string): boolean {
+  return HEADER_OR_FOOTER.test(text) || inPlaces(path, HEADER_FOOTER_PLACES);
+}
+
 /** What follows "look" when it is the verb: "looks right", "look at". */
 const LOOK_VERB = String.raw`(?!\s+(?:at|for|like|up|into|through|over|right|wrong|empty|exactly|good|fine|best|better|great|ok|okay|off|as|the same|different|nice|bad)\b)`;
 
@@ -284,6 +305,27 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
     test: (text, path) =>
       SET_NOUN.test(text) &&
       (HEADER_OR_FOOTER.test(text) || inPlaces(path, HEADER_FOOTER_PLACES)),
+  },
+  {
+    id: "header-footer-areas",
+    says: `${HEADER_FOOTER_WORDS.header} · ${HEADER_FOOTER_WORDS.footer}`,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_AREAS.test(text) && aboutHeaderFooter(text, path),
+  },
+  {
+    id: "header-footer-layouts",
+    says: HEADER_FOOTER_WORDS.headerAndFooter,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_LAYOUTS.test(text) && aboutHeaderFooter(text, path),
+  },
+  {
+    id: "header-footer-main",
+    says: HEADER_FOOTER_WORDS.siteDefault,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_MAIN.test(text) && aboutHeaderFooter(text, path),
   },
   {
     id: "look",

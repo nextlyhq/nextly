@@ -138,7 +138,7 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
     .first()
     .click();
   const section = page.getByRole("region", {
-    name: "Make this a setting of the component",
+    name: "Make this a property of the component",
   });
   await section
     .getByRole("button", {
