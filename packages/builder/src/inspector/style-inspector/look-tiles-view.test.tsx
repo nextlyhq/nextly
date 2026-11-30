@@ -216,7 +216,7 @@ describe("the Block style section", () => {
       "PrimaryDefault",
       "Secondary",
       "Outline",
-      "Text",
+      "Link style",
     ]);
     expect(
       within(tiles())

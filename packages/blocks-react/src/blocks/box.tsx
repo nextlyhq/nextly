@@ -38,7 +38,7 @@ export const box: BlockDefinition<ContainerProps, PageContext> = defineBlock({
   // What the block does, for whoever maintains it: A generic container. Full
   // width with no padding of its own; use display to make it a flex row, a
   // stack, or a grid.
-  description: "A plain container for grouping blocks.",
+  description: "An empty box that holds other blocks.",
   // Palette metadata. The category is imported rather than spelled here so
   // nineteen blocks cannot drift into nineteen headings; keywords are what
   // let a search for a word the description never uses still find this.

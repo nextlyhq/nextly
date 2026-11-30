@@ -24,7 +24,7 @@ describe("the looks the core blocks ship with", () => {
     expect(looks.map(look => [look.blockType, look.slug, look.label])).toEqual([
       ["core/button", "button-secondary", "Secondary"],
       ["core/button", "button-outline", "Outline"],
-      ["core/button", "button-text", "Text"],
+      ["core/button", "button-text", "Link style"],
       ["core/image", "image-rounded", "Rounded"],
       ["core/image", "image-circle", "Circle"],
       ["core/section", "section-hero", "Hero"],

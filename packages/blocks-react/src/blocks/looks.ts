@@ -71,7 +71,8 @@ export function buttonLooks<P extends object>(): BlockVariation<P>[] {
     },
     {
       name: "text",
-      label: "Text",
+      // Drawn as a link: underlined words with no box.
+      label: "Link style",
       styles: values({
         backgroundColor: "transparent",
         color: { $token: "color.primary" },
