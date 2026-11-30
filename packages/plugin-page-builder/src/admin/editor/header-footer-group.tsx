@@ -137,6 +137,9 @@ function countsWithChoice(
   if (counts === undefined || unsaved === null || choices === undefined) {
     return counts;
   }
+  // Where the page was saved as a working draft, the live page the counts
+  // read may choose otherwise: nothing is moved rather than guessed.
+  if (unsaved.savedIsLive === false) return counts;
   const listed = new Set(choices.items.map(set => set.id));
   const named = [unsaved.saved, unsaved.chosen]
     .map(choice => layoutRelationId(choice.layout))

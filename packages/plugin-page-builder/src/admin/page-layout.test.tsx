@@ -35,6 +35,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: vi.fn(),
   useDocumentIdentity: vi.fn(),
   useDocumentLocale: vi.fn(() => null),
+  useDocumentStatus: vi.fn(() => null),
   usePluginClientConfig: () => clientConfig,
   // The right panel's other rows, which these tests do not draw.
   useDocumentField: () => null,
@@ -90,6 +91,7 @@ vi.mock("./header-footer-pictures", () => ({
 import {
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 
@@ -1600,6 +1602,20 @@ describe("the open page's unsaved choice, shared with the Pages panel", () => {
     // The page is left: nothing unsaved is said any more.
     cleanup();
     expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
+  });
+
+  it("says where its saved choice is a working draft, not the live page", async () => {
+    answering(choices);
+    vi.mocked(useDocumentStatus).mockReturnValue({
+      status: "published",
+      hasWorkingDraft: true,
+    } as never);
+    render(<OpenPage menu />);
+    await choose("Header & footer: Landing");
+    expect(
+      renderHook(() => useUnsavedPageChoice()).result.current?.savedIsLive
+    ).toBe(false);
+    vi.mocked(useDocumentStatus).mockReturnValue(null);
   });
 
   it("takes a choice of a deleted header & footer back to the site's own while no menu is drawn", async () => {

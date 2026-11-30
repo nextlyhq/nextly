@@ -29,6 +29,7 @@ import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import {
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Button, Label, toast } from "@nextlyhq/ui";
@@ -106,6 +107,12 @@ const TITLE_FIELD = "title";
 export interface UnsavedPageChoice {
   readonly saved: StoredLayoutChoice;
   readonly chosen: StoredLayoutChoice;
+  /**
+   * False where the form's saved values are a pending working draft: the
+   * counts read the live page, which may choose otherwise, so nothing is
+   * moved. True, or absent, where they are the live page's.
+   */
+  readonly savedIsLive?: boolean;
 }
 
 /** The one page menu's unsaved choice, and the header & footers to drop. */
@@ -673,7 +680,10 @@ export function usePageChoiceFollowed<T extends FieldValues>(
   follow: boolean
 ): void {
   const stored = useWatchedLayout(control);
-  useUnsavedChoiceShared(control, stored, follow);
+  // The form holds a pending working draft where there is one: its saved
+  // choice is then not the live page's, which the counts read.
+  const savedIsLive = useDocumentStatus()?.hasWorkingDraft !== true;
+  useUnsavedChoiceShared(control, stored, follow, savedIsLive);
   // Written through the page's form, which the builder sits inside.
   const form = useFormContext() as ReturnType<typeof useFormContext> | null;
   const write = useCallback(
@@ -695,7 +705,8 @@ export function usePageChoiceFollowed<T extends FieldValues>(
 function useUnsavedChoiceShared<T extends FieldValues>(
   control: Control<T>,
   stored: StoredLayoutChoice,
-  share: boolean
+  share: boolean,
+  savedIsLive: boolean
 ): void {
   const { defaultValues } = useFormState({ control });
   const savedLayout: unknown = (
@@ -712,9 +723,9 @@ function useUnsavedChoiceShared<T extends FieldValues>(
   useEffect(() => {
     if (!share) return;
     setUnsavedPageChoice(
-      sameChoice(saved, stored) ? null : { saved, chosen: stored }
+      sameChoice(saved, stored) ? null : { saved, chosen: stored, savedIsLive }
     );
-  }, [share, saved, stored]);
+  }, [share, saved, stored, savedIsLive]);
   // The page left, or no longer followed: nothing unsaved is said.
   useEffect(() => {
     if (!share) return;
