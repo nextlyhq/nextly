@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { render } from "@admin/__tests__/utils";
+import { MEDIA_FIRST_SCREEN_COUNT } from "@admin/components/features/media-library/MediaCard/MediaPicture";
 
 import { MediaOutline } from "../outlines";
 
@@ -37,6 +38,15 @@ describe("Media's loading outline", () => {
     expect(
       container.querySelector('[aria-label="Loading media files"]')
     ).not.toBeNull();
+    // Still, as every loading outline is.
+    expect(container.querySelector(".animate-pulse")).toBeNull();
+  });
+
+  it("draws as many tiles as Media's first screen holds", () => {
+    const { container } = render(<MediaOutline />);
+    expect(gridOutline(container)?.children).toHaveLength(
+      MEDIA_FIRST_SCREEN_COUNT
+    );
   });
 
   it("draws the grid's tiles for someone who chose the grid", () => {

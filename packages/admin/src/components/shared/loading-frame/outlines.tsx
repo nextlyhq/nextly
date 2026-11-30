@@ -96,7 +96,10 @@ import {
   LIST_TOOLBAR_ROW,
   LIST_TOOLBAR_SEARCH,
 } from "@admin/components/ui/table/list-view/toolbar-layout";
-import { MEDIA_GRID_CLASSES } from "@admin/constants/media";
+import {
+  DEFAULT_MEDIA_SKELETON_COUNT,
+  MEDIA_GRID_CLASSES,
+} from "@admin/constants/media";
 import { cn } from "@admin/lib/utils";
 
 import { LOADING_FRAME_TIMES, useDelayedReveal } from "./delayed-reveal";
@@ -690,12 +693,15 @@ export function MediaOutline(): JSX.Element {
           ) : (
             /* The media grid's own classes, so each tile stands where a real one lands. */
             <div className={MEDIA_GRID_CLASSES} data-media-outline="grid">
-              {Array.from({ length: 12 }, (_, tile) => (
-                <OutlineBar
-                  key={tile}
-                  className="aspect-square w-full rounded-lg"
-                />
-              ))}
+              {Array.from(
+                { length: DEFAULT_MEDIA_SKELETON_COUNT },
+                (_, tile) => (
+                  <OutlineBar
+                    key={tile}
+                    className="aspect-square w-full rounded-lg"
+                  />
+                )
+              )}
             </div>
           )}
         </div>

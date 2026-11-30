@@ -21,13 +21,15 @@
 import type React from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { DEFAULT_MEDIA_SKELETON_COUNT } from "@admin/constants/media";
 import { cn } from "@admin/lib/utils";
 
 /**
  * How many items make Media's first screen, in the grid, the list and the
- * picker: their pictures load at once, and the rest lazily.
+ * picker: their pictures load at once, and the rest lazily. The same count the
+ * loading outlines draw, so what waits and what arrives first agree.
  */
-export const MEDIA_FIRST_SCREEN_COUNT = 12;
+export const MEDIA_FIRST_SCREEN_COUNT = DEFAULT_MEDIA_SKELETON_COUNT;
 
 /** Whether the item at `index` in a page is on the first screen. */
 export function isOnFirstScreen(index: number): boolean {

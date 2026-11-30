@@ -160,38 +160,37 @@ test("on a cached revisit every picture is at full opacity in every frame its ti
   page,
 }) => {
   await gotoAdmin(page, "/media", "light");
-  await upload(
-    page,
-    Array.from({ length: 4 }, (_, i) => `${unique(`revisit-${i}`)}.png`)
+  // This test's own pictures, measured alone: another test's uploads on the
+  // same library may come and go meanwhile.
+  const names = Array.from(
+    { length: 4 },
+    (_, i) => `${unique(`revisit-${i}`)}.png`
   );
+  await upload(page, names);
   await page.getByRole("button", { name: "Grid view", exact: true }).click();
 
-  // Every picture on the first screen has arrived: these are the ones the
-  // browser now holds. A lazy one further down that was never fetched is
-  // not cached, and is left out.
-  await expect
-    .poll(() =>
-      page.$$eval(TILE_PICTURE, images =>
+  /** The addresses of this test's pictures the browser holds now. */
+  const heldOwn = () =>
+    page.$$eval(
+      TILE_PICTURE,
+      (images, own) =>
         images
-          .slice(0, 12)
-          .every(
-            image =>
-              (image as HTMLImageElement).complete &&
-              (image as HTMLImageElement).naturalWidth > 0
-          )
-      )
-    )
-    .toBe(true);
-  const held = await page.$$eval(TILE_PICTURE, images =>
-    images
-      .filter(
-        image =>
-          (image as HTMLImageElement).complete &&
-          (image as HTMLImageElement).naturalWidth > 0
-      )
-      .map(image => (image as HTMLImageElement).currentSrc)
-  );
-  expect(held.length).toBeGreaterThanOrEqual(4);
+          .filter(image => {
+            const label =
+              image.closest("[data-row-id]")?.getAttribute("aria-label") ?? "";
+            const picture = image as HTMLImageElement;
+            return (
+              own.some(name => label.startsWith(name)) &&
+              picture.complete &&
+              picture.naturalWidth > 0
+            );
+          })
+          .map(image => (image as HTMLImageElement).currentSrc),
+      names
+    );
+  // Every one of them has arrived, so the browser holds them all.
+  await expect.poll(async () => (await heldOwn()).length).toBe(names.length);
+  const held = await heldOwn();
 
   await railLink(page, DASHBOARD_LINK).click();
   await expect(page.locator(TILE_PICTURE)).toHaveCount(0);
@@ -316,7 +315,14 @@ test("a picture still downloading holds its tile's place, fades in briefly, and 
   await upload(page, [`${stem}.png`]);
   await page.getByRole("button", { name: "Grid view", exact: true }).click();
 
-  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  for (const [scheme, reducedMotion] of [
+    ["light", "no-preference"],
+    ["light", "reduce"],
+    ["dark", "no-preference"],
+    ["dark", "reduce"],
+  ] as const) {
+    // The scheme the admin draws in, kept across the reload below.
+    await gotoAdmin(page, "/media", scheme);
     await page.emulateMedia({ reducedMotion });
     await watchTileShifts(page);
     const pictures = await holdPictures(page, stem);
@@ -327,6 +333,26 @@ test("a picture still downloading holds its tile's place, fades in briefly, and 
     await expect(picture).toBeAttached({ timeout: 30_000 });
     const square = tile.locator("div").first();
     const before = await square.boundingBox();
+
+    // The backdrop is a colour of its own in this scheme, unlike the card
+    // behind the tiles, so the waiting tile reads as a tile.
+    const colours = await square.evaluate(element => {
+      const paint = (node: Element) => getComputedStyle(node).backgroundColor;
+      let behind: Element | null = element.parentElement;
+      while (
+        behind &&
+        ["rgba(0, 0, 0, 0)", "transparent"].includes(paint(behind))
+      ) {
+        behind = behind.parentElement;
+      }
+      return { backdrop: paint(element), behind: behind ? paint(behind) : "" };
+    });
+    expect(colours.backdrop, `${scheme} backdrop`).not.toMatch(
+      /^(transparent|rgba\(0, 0, 0, 0\))$/
+    );
+    expect(colours.backdrop, `${scheme} backdrop against the card`).not.toBe(
+      colours.behind
+    );
 
     // Waiting: hidden over the square's plain backdrop, which nothing pulses.
     await expect(picture).toHaveCSS("opacity", "0");

@@ -1,7 +1,8 @@
 /**
  * The list's loading rows: what the list draws while its first page loads,
  * and what Media's loading outline draws for someone who keeps the list, so
- * the two waits look the same and nothing changes shape between them.
+ * the two waits look the same and nothing changes shape between them. Still,
+ * as every loading outline is: nothing pulses while Media waits.
  */
 
 import type { JSX } from "react";
@@ -23,7 +24,7 @@ export function MediaListLoading({
       {Array.from({ length: DEFAULT_MEDIA_SKELETON_COUNT }).map((_, i) => (
         <div
           key={i}
-          className="flex items-center gap-4 p-3 rounded-md  border border-border animate-pulse"
+          className="flex items-center gap-4 p-3 rounded-md border border-border"
         >
           <div className="w-10 h-10 rounded-md bg-muted" />
           <div className="flex-1 space-y-1.5">
