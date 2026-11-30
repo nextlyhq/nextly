@@ -803,11 +803,14 @@ describe("typing that starts on the link before its search has focus", () => {
     });
     // Taken here, so no shortcut on the page acts on it as well.
     expect(slash.defaultPrevented).toBe(true);
-    fireEvent.keyDown(trigger(), { key: "p" });
     const field = search() as HTMLInputElement;
+    // The search has focus with the caret after the letter, not the letter
+    // selected for the next one to replace.
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 1]);
+    // A letter still landing on the trigger, as the list opens, is added.
+    fireEvent.keyDown(trigger(), { key: "p" });
     expect(field.value).toBe("/p");
-    // The search has focus with the caret after them, not the text selected
-    // for the next letter to replace.
     expect(document.activeElement).toBe(field);
     expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
   });

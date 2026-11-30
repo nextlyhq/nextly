@@ -551,18 +551,22 @@ function LinkControl({
   // list's search to take focus.
   const content = React.useRef<HTMLDivElement | null>(null);
   const searchWaits = React.useRef(false);
-  // Focus goes into the search with the caret after what was typed, before
+  // Focus goes into the search with the caret after what was typed, where
   // the popover's own focusing would select it all and let the next letter
-  // replace it.
-  useIsomorphicLayoutEffect(() => {
-    if (!open || !searchWaits.current) return;
+  // replace it. Whether the list opens with the letter (below, as it mounts)
+  // or was already open (here, once the letter is drawn).
+  const focusSearchAtEnd = (): boolean => {
     const field = content.current?.querySelector<HTMLInputElement>(
       'input[role="combobox"]'
     );
-    if (field === null || field === undefined) return;
+    if (field === null || field === undefined) return false;
     searchWaits.current = false;
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
+    return true;
+  };
+  useIsomorphicLayoutEffect(() => {
+    if (open && searchWaits.current) focusSearchAtEnd();
   });
 
   const choose = (option: LinkOption): void => {
@@ -633,6 +637,9 @@ function LinkControl({
         align="end"
         sideOffset={4}
         className="nx-link-pick__popover"
+        onOpenAutoFocus={event => {
+          if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
+        }}
       >
         <LinkList
           label={label}
