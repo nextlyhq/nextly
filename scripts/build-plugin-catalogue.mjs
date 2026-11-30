@@ -168,7 +168,14 @@ export function checkCommand(base = root, { log = console.log, error = console.e
     return 0;
   }
   for (const difference of differences) error(`plugin-catalogue: ${difference}`);
-  error(`plugin-catalogue: run \`pnpm plugins:catalogue write\` and commit ${CATALOGUE_PATH}`);
+  // When the catalogue cannot be made at all, `write` refuses the same
+  // packages, so the fix starts in them rather than in a rebuild.
+  const unbuildable = buildPluginCatalogue(base).problems.length > 0;
+  error(
+    unbuildable
+      ? `plugin-catalogue: fix each package.json named above (or ${SOURCES_PATH}), then run \`pnpm plugins:catalogue write\` and commit ${CATALOGUE_PATH}`
+      : `plugin-catalogue: run \`pnpm plugins:catalogue write\` and commit ${CATALOGUE_PATH}`
+  );
   return 1;
 }
 

@@ -206,6 +206,19 @@ describe("checking the catalogue against its packages", () => {
       "plugin-catalogue: run `pnpm plugins:catalogue write` and commit packages/nextly/src/plugins/catalogue/catalogue.json"
     );
   });
+
+  it("says to fix the package first when the catalogue cannot be made from it", async () => {
+    twoPlugins();
+    await writePluginCatalogue(base);
+    editPackage("plugin-seo", pkg => ({ ...pkg, description: "Experimental: SEO for Nextly" }));
+
+    const errors = [];
+    expect(checkCommand(base, { log: () => {}, error: line => errors.push(line) })).toBe(1);
+    // `write` refuses the same package, so running it is not the fix.
+    expect(errors.at(-1)).toBe(
+      "plugin-catalogue: fix each package.json named above (or packages/nextly/src/plugins/catalogue/sources.json), then run `pnpm plugins:catalogue write` and commit packages/nextly/src/plugins/catalogue/catalogue.json"
+    );
+  });
 });
 
 describe("the catalogue this repository ships", () => {
