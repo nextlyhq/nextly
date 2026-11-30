@@ -25,6 +25,7 @@ import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from ".";
 import { menu } from "./menu";
+import { menuStemOf } from "./menu-dropdown";
 
 const blocks = createBlockResolver([...coreBlocks, menu]);
 
@@ -299,5 +300,22 @@ describe("core/menu's dropdowns on the published page", () => {
     expect(body.querySelector("nav button")).toBeNull();
     expect(body.querySelector("nav details")).toBeNull();
     expect(body.querySelector("nav [popover]")).toBeNull();
+  });
+});
+
+describe("menuStemOf", () => {
+  it("never gives two different nodes, or a node in a list and another outside it, one stem", () => {
+    const stems = [
+      menuStemOf("m", "0"),
+      menuStemOf("m-0", undefined),
+      menuStemOf("m_0", undefined),
+      menuStemOf("m", "0-1"),
+      menuStemOf("m-0", "1"),
+      menuStemOf("header menu", undefined),
+      menuStemOf("header-menu", undefined),
+    ];
+    expect(new Set(stems).size).toBe(stems.length);
+    // Each is usable inside an id and a CSS anchor name.
+    for (const stem of stems) expect(stem).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 });

@@ -6,8 +6,9 @@
  * The browser's own parts do all of it:
  * - each dropdown is a `popover="auto"` list opened by a button naming it
  *   (`popovertarget`). An `auto` popover closes on Escape and on a click
- *   outside it, closes any other `auto` popover that is not its ancestor
- *   when it opens, and gives focus back to its button. The button says
+ *   outside it, and closes any other `auto` popover that is not its
+ *   ancestor when it opens. Escape gives focus back to its button. The
+ *   button says
  *   whether its list is open. Nothing opens on a resting pointer;
  * - a top that is a link goes to its page, and an arrow button beside it
  *   ("More in Services") opens its list. A top with no link is itself the
@@ -71,29 +72,37 @@ const SUMMARY = `[${FOLD_ATTRIBUTE}]>summary`;
  * The rules a part's styles can't say: what shows in which browser, where a
  * dropdown sits, and how it opens. Hoisted and deduped to one copy per page
  * (`<style href>` with `precedence`), and carried by every dropdown so none
- * reaches a page without them. They set only what no part sets (display,
- * position, placement, motion), so an author's look for a part always
- * applies.
+ * reaches a page without them. They own a dropdown's display, position,
+ * margin, size and motion, and its links' `display`. The look (colours,
+ * edges, corners, padding, type) is the parts', so an author's look for a
+ * part applies.
  *
  * - Everywhere: a top holding sub-links wraps them onto a line of their own;
  *   the buttons are hidden, and the sub-links show while their fold is open.
  *   The folds' caret is drawn with borders, so it adds nothing to the
- *   summary's name.
+ *   summary's name. A dropdown's links fill its width, with room around
+ *   their words that an author's Links padding still outweighs (`:where`).
  * - With popover: the folds hide and the buttons show. A dropdown's
  *   `display` goes back to the browser's (`revert`), which hides a popover
  *   while it is shut: a page rule outweighs the browser's own
  *   `[popover]:not(:popover-open) { display: none }`. It fades in and
- *   drops 6px, and with reduced motion it just appears.
- * - With anchor positioning: under its item, lined up with its start; else
+ *   drops 6px as it opens, and with reduced motion it just appears. It
+ *   closes at once: a list kept drawn while it faded out could still take
+ *   focus from a quick Tab after Escape.
+ * - With anchor positioning: under its item, lined up with its start (its
+ *   left, or its right on a right-to-left page); else
  *   with its end (near the window's edge); else above it (a header low in a
  *   short window). Both names of the fallbacks property are given, since
  *   Chromium 125 to 127 read only the older one. It is never taller than the
  *   window less 6rem, and scrolls inside past that.
  * - Without: a panel near the top of the window, centred, fully on screen,
- *   scrolling inside itself if it is taller.
+ *   scrolling inside itself if it is taller. It sits 4.5rem from the top
+ *   whatever the header's height, since nothing places it against the
+ *   header without anchor positioning: a taller sticky header is covered
+ *   while it is open.
  */
 const MENU_DROPDOWN_CSS: string = [
-  `${SUB}{display:flex;flex-wrap:wrap;align-items:center}`,
+  `${SUB}{display:flex;flex-wrap:wrap;align-items:center;column-gap:.25rem}`,
   `[${TOGGLE_ATTRIBUTE}]{display:none;cursor:pointer}`,
   `${SUMMARY}{display:inline-flex;align-items:center;list-style:none;cursor:pointer}`,
   `${SUMMARY}::-webkit-details-marker{display:none}`,
@@ -102,29 +111,21 @@ const MENU_DROPDOWN_CSS: string = [
   `[${DROPDOWN_ATTRIBUTE}]{display:none;flex-basis:100%;margin:0 0 .25rem .75rem}`,
   `[${FOLD_ATTRIBUTE}][open]+[${DROPDOWN_ATTRIBUTE}]{display:block}`,
   `[${DROPDOWN_ATTRIBUTE}] a{display:flex}`,
+  `:where([${DROPDOWN_ATTRIBUTE}] a){padding:.375rem .5rem}`,
   `@supports ${POPOVER_SUPPORT}{`,
   `${SUB}>[${FOLD_ATTRIBUTE}]{display:none}`,
   `${SUB}>[${TOGGLE_ATTRIBUTE}]{display:inline-flex}`,
-  `${DROPDOWN},${SUB}>[${FOLD_ATTRIBUTE}][open]+[${DROPDOWN_ATTRIBUTE}]{display:revert;flex-basis:auto;box-sizing:border-box;position:fixed;min-width:12rem;margin:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease,display 160ms allow-discrete,overlay 160ms allow-discrete}`,
-  `${DROPDOWN}:not(:popover-open){opacity:0;transform:translateY(-6px)}`,
+  `${DROPDOWN},${SUB}>[${FOLD_ATTRIBUTE}][open]+[${DROPDOWN_ATTRIBUTE}]{display:revert;flex-basis:auto;box-sizing:border-box;position:fixed;min-width:12rem;margin:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
   `@starting-style{${DROPDOWN}:popover-open{opacity:0;transform:translateY(-6px)}}`,
   `${SUB}:has(>[${DROPDOWN_ATTRIBUTE}]:popover-open) [${CARET_ATTRIBUTE}]{transform:rotate(-135deg);margin-bottom:-.2em}`,
-  `@supports ${ANCHOR_SUPPORT}{${DROPDOWN}{inset:auto;margin:.35rem 0;top:anchor(bottom);left:anchor(left);max-height:calc(100vh - 6rem);overflow-y:auto;position-try-options:flip-inline,flip-block,flip-block flip-inline;position-try-fallbacks:flip-inline,flip-block,flip-block flip-inline}}`,
+  `@supports ${ANCHOR_SUPPORT}{${DROPDOWN}{inset:auto;margin:.35rem 0;top:anchor(bottom);inset-inline-start:anchor(start);max-height:calc(100vh - 6rem);overflow-y:auto;position-try-options:flip-inline,flip-block,flip-block flip-inline;position-try-fallbacks:flip-inline,flip-block,flip-block flip-inline}}`,
   `@supports not ${ANCHOR_SUPPORT}{${DROPDOWN}{inset:4.5rem 0 auto 0;margin:0 auto;width:min(22rem,calc(100vw - 2rem));max-height:calc(100vh - 5.5rem);overflow:auto}}`,
-  `@media (prefers-reduced-motion:reduce){${DROPDOWN}{transition:none}${DROPDOWN}:not(:popover-open){transform:none}@starting-style{${DROPDOWN}:popover-open{opacity:1;transform:none}}}`,
+  `@media (prefers-reduced-motion:reduce){${DROPDOWN}{transition:none}@starting-style{${DROPDOWN}:popover-open{opacity:1;transform:none}}}`,
   `}`,
 ].join("");
 
 /** The key the dropdown rules are hoisted under, once per page. */
 const MENU_DROPDOWN_STYLE_KEY = "nx-menu-dropdown";
-
-/** No space a reset stylesheet, or a browser's own, would leave. */
-const NONE = {
-  blockStart: "0",
-  blockEnd: "0",
-  inlineStart: "0",
-  inlineEnd: "0",
-} as const;
 
 /**
  * A dropdown's parts, for the Menu to declare among its own, so they take
@@ -143,8 +144,23 @@ export const MENU_DROPDOWN_PARTS = {
           gap: "0.25rem",
           minHeight: "24px",
           minWidth: "24px",
-          padding: NONE,
-          border: { width: NONE, style: "none" },
+          // No space or edge of a button's own, spelled out rather than
+          // shared: an exported value's type must be readable from it alone.
+          padding: {
+            blockStart: "0",
+            blockEnd: "0",
+            inlineStart: "0",
+            inlineEnd: "0",
+          },
+          border: {
+            width: {
+              blockStart: "0",
+              blockEnd: "0",
+              inlineStart: "0",
+              inlineEnd: "0",
+            },
+            style: "none",
+          },
           backgroundColor: "transparent",
           color: "inherit",
           fontFamily: "inherit",
@@ -195,13 +211,14 @@ export const MENU_DROPDOWN_PARTS = {
 } as const;
 
 /**
- * A name made safe for an id and a CSS anchor name: letters, digits and "-"
- * as they are, anything else as `_<hex>_`, so two different names never meet
- * in one.
+ * A name made safe for an id and a CSS anchor name: letters and digits as
+ * they are, anything else (a "-" too) as `_<hex>_`, so two different names
+ * never meet in one, and a "-" between two of them can't be read as part of
+ * either.
  */
 function safeName(name: string): string {
   return name.replace(
-    /[^A-Za-z0-9-]/g,
+    /[^A-Za-z0-9]/g,
     character => `_${character.codePointAt(0)?.toString(16) ?? ""}_`
   );
 }
@@ -209,19 +226,20 @@ function safeName(name: string): string {
 /**
  * The stem a menu's dropdown ids and anchor names are made from: its node,
  * and inside a list the entry's position too, since a list draws one copy
- * of the node per entry.
+ * of the node per entry. Each is made safe on its own and joined by "-",
+ * which neither then holds.
  */
 export function menuStemOf(
   nodeId: string,
   itemPosition: string | undefined
 ): string {
-  return safeName(
-    itemPosition === undefined ? nodeId : `${nodeId}-${itemPosition}`
-  );
+  return itemPosition === undefined
+    ? safeName(nodeId)
+    : `${safeName(nodeId)}-${safeName(itemPosition)}`;
 }
 
 /** The part classes a link or a toggle wears for its mark. */
-export function markedClass(
+function markedClass(
   base: string,
   mark: MenuMark,
   partClass: (name: string) => string
@@ -231,7 +249,7 @@ export function markedClass(
   return base;
 }
 
-export function MenuAnchor({
+function MenuAnchor({
   drawn,
   partClass,
 }: {
