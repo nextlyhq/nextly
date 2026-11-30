@@ -92,17 +92,18 @@ export async function judgeOwnComposition(args: {
   const library = heldLibrary(
     self === undefined ? undefined : new Map([[self, document]])
   );
-  const composed = await composeWithReads({
+  const { composed, namedClasses } = await composedAsDrawn({
     host: document,
     library,
     read,
-    limits: setup.limits,
+    setup,
     work,
   });
   if (read.exhausted() || work.left <= 0) {
     report.add("COMPOSITION_UNCHECKED", OUTGROWN);
     return;
   }
+  const reading = { library, read, limits: setup.limits, work, namedClasses };
   // Composed again only once a lock or a placement is found broken, so a save
   // breaking neither composes nothing more.
   const faults = await measuredAgainstStored(
@@ -113,7 +114,7 @@ export async function judgeOwnComposition(args: {
       document,
       composition: composed.composition,
       setup,
-      reading: { library, read, limits: setup.limits, work },
+      reading,
       stored: args.stored,
       field: args.field,
       writtenTo: args.writtenTo,
@@ -126,7 +127,7 @@ export async function judgeOwnComposition(args: {
     document,
     composed: composed.composition.document,
     setup,
-    reading: { library, read, limits: setup.limits, work },
+    reading,
     stored: args.stored,
     write: args.write,
     data: args.data,
@@ -142,16 +143,15 @@ export async function judgeOwnComposition(args: {
     report.add("COMPOSITION_UNCHECKED", OUTGROWN);
     return;
   }
-  // A copy's block style changes the block it lands on as the page draws
-  // it, so the locks are judged with the site's styles wherever a component
-  // the page places has a style property; they are read only then.
-  const namedClasses = holdsStyleProperty(library.held.values())
-    ? (await setup.siteDefinitions?.())?.classes
-    : undefined;
+  // Asked again: a definition a condition gates, read just now, may be the
+  // one with a style property.
   await judgePlacedLocks({
     document,
     composed: composed.composition.document,
-    reading: { library, read, limits: setup.limits, work, namedClasses },
+    reading: {
+      ...reading,
+      namedClasses: namedClasses ?? (await stylesFor(library, setup)),
+    },
     stored: args.stored,
     report,
     setup,
@@ -402,6 +402,51 @@ const PLACEMENT_VALUE_CODES: Readonly<Record<PlacementValueProblem, string>> = {
   "unknown-style": "PLACEMENT_STYLE_UNKNOWN",
 };
 
+/**
+ * The site's styles, where a component the library holds has a style
+ * property: what composing it as the page draws it needs. Read only then.
+ */
+async function stylesFor(
+  library: HeldLibrary,
+  setup: CompositionSetup
+): Promise<readonly NamedClass[] | undefined> {
+  return holdsStyleProperty(library.held.values())
+    ? (await setup.siteDefinitions?.())?.classes
+    : undefined;
+}
+
+/**
+ * A document composed as the page draws it: with the site's styles where a
+ * component it places has a style property, so every lock and placement
+ * judged over it sees the block style a copy wears. Composed once more only
+ * then, the definitions already read.
+ */
+async function composedAsDrawn(args: {
+  host: BlockDocument;
+  library: HeldLibrary;
+  read: BoundedReader;
+  setup: CompositionSetup;
+  work: WorkAllowance;
+}): Promise<{
+  composed: Awaited<ReturnType<typeof composeWithReads>>;
+  namedClasses: readonly NamedClass[] | undefined;
+}> {
+  const base = {
+    host: args.host,
+    library: args.library,
+    read: args.read,
+    limits: args.setup.limits,
+    work: args.work,
+  };
+  const first = await composeWithReads(base);
+  const namedClasses = await stylesFor(args.library, args.setup);
+  if (namedClasses === undefined) return { composed: first, namedClasses };
+  return {
+    composed: await composeWithReads({ ...base, namedClasses }),
+    namedClasses,
+  };
+}
+
 /** Nothing: what a style value is first judged against, to find any at all. */
 const NO_STYLES: readonly NamedClass[] = [];
 
@@ -561,6 +606,8 @@ export async function measuredAgainstStored(
       read: BoundedReader;
       limits: DocumentLimits;
       work: WorkAllowance;
+      /** The site's styles, so the baselines wear a copy's block style. */
+      namedClasses?: readonly NamedClass[] | undefined;
     };
     stored: () => Promise<StoredRead>;
     field: string | undefined;
