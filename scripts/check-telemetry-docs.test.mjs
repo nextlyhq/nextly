@@ -57,7 +57,11 @@ describe("a catalog that changed and a page that did not", () => {
       values: ["sweet", "sour"],
     };
     const findings = checkPage(page, changed);
-    expect(findings.some(f => f.includes("flavour"))).toBe(true);
+    // The words finding itself: a drift finding quotes the changed line, which
+    // names the property too, so matching the name alone would pass without it.
+    expect(findings).toContainEqual(
+      expect.stringMatching(/property `flavour` of `command_run` has no words/)
+    );
   });
 
   it("fails on the page's drift alone when the new property has its words", () => {
@@ -94,7 +98,9 @@ describe("a catalog that changed and a page that did not", () => {
       optional: {},
     };
     const findings = checkPage(page, changed);
-    expect(findings.some(f => f.includes("plugin_added"))).toBe(true);
+    expect(findings).toContainEqual(
+      expect.stringMatching(/event `plugin_added` has no words/)
+    );
   });
 
   it("fails when a pattern changes, though the page never prints it", () => {
@@ -102,7 +108,30 @@ describe("a catalog that changed and a page that did not", () => {
     changed.catalog.events.command_run.optional.error_code.pattern =
       "^[A-Z_]{1,200}$";
     const findings = checkPage(page, changed);
-    expect(findings.some(f => f.includes("error_code"))).toBe(true);
+    expect(findings).toContainEqual(
+      expect.stringMatching(
+        /property `error_code` of `command_run` has a pattern with no words/
+      )
+    );
+  });
+
+  it("fails when a pattern changes even with words for the new one", () => {
+    // The page prints the words, not the pattern, so with words for the new
+    // pattern the page would not move: the length the words were written for
+    // is what still catches a pattern that now allows more.
+    const changed = copy(real);
+    const spec = changed.catalog.events.command_run.optional.error_code;
+    spec.pattern = "^[A-Z_]{1,200}$";
+    spec.maxLength = 200;
+    changed.words = {
+      patterns: { "^[A-Z_]{1,200}$": { maxLength: 64, words: "A code." } },
+    };
+    const findings = checkPage(page, changed);
+    expect(findings).toContainEqual(
+      expect.stringMatching(
+        /`error_code` of `command_run`.*at most 64.*allows 200/
+      )
+    );
   });
 
   it("fails when a notice version rises", () => {
