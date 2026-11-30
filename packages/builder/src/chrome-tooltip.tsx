@@ -133,14 +133,14 @@ function useClosedByFrames(): {
 }
 
 /** What the trigger hands its control: handlers, a ref, and its own state. */
-type TriggerProps = Record<string, unknown> & {
-  readonly children: React.ReactElement<Record<string, unknown>>;
-  readonly "data-state"?: unknown;
-};
+interface TriggerProps {
+  readonly children: React.ReactElement;
+  readonly [prop: string]: unknown;
+}
 
 /** Both refs set to the element, the trigger's and the control's own. */
 function bothRefs(
-  first: React.Ref<HTMLElement> | undefined,
+  first: unknown,
   second: unknown
 ): React.RefCallback<HTMLElement> {
   return element => {
@@ -190,18 +190,19 @@ function mergedOver(
  * unchecked), which the control draws itself by. A switch with a hint drew
  * as an empty outline, on or off.
  */
-const KeepsOwnState = React.forwardRef<HTMLElement, TriggerProps>(
-  function KeepsOwnState(
-    { children, "data-state": _tooltipState, ...trigger },
-    ref
-  ) {
-    const own = children.props;
-    return React.cloneElement(children, {
-      ...mergedOver(trigger, own),
-      ref: bothRefs(ref, own.ref),
-    });
-  }
-);
+function KeepsOwnState(props: TriggerProps): React.JSX.Element {
+  // The trigger's ref arrives as a prop, as React hands a function component
+  // one, and is set together with the control's own.
+  const { children, ref, "data-state": _tooltipState, ...trigger } = props;
+  // A host or component element: its props are a record, whatever its type
+  // leaves them as.
+  const control = children as React.ReactElement<Record<string, unknown>>;
+  const own = control.props;
+  return React.cloneElement(control, {
+    ...mergedOver(trigger, own),
+    ref: bothRefs(ref, own.ref),
+  });
+}
 
 export function ChromeTooltip({
   content,
