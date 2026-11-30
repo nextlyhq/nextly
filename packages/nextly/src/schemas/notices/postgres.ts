@@ -11,18 +11,31 @@
  * `data` is the kind's snapshot of what the notice is about, so it still reads
  * correctly after its subject is deleted.
  *
+ * `intent` is the Inbox tab the notice is listed in, copied from its kind when
+ * it is written so a page and a count are one indexed read; `critical` is
+ * copied the same way, for the Inbox button's mark. An alert is open until
+ * `resolved_at` is set, and a person files a notice away with `done_at`.
+ * `updated_at` is when it was last written: a changed repeat of the same
+ * notice moves it up, and the list pages in its order. `group_key` is what the
+ * kind collapses its items by, or null for an item that stands alone.
+ *
+ * `updated_at`'s database default is the epoch rather than now: it is only
+ * ever used for the rows that already exist when the column is added, and it
+ * marks them as not yet carried over, so the upgrade sets them to their
+ * `created_at` once and never touches a row written since.
+ *
  * @module schemas/notices/postgres
  */
 // The same table in each dialect's Drizzle builders: each dialect's column
 // functions are distinct, so the declarations cannot be shared, and the
 // parity test is what holds them in step.
 // fallow-ignore-file code-duplication
-import { pgTable, text, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { boolean, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 import { NOTICES_INDEXES, pgIndexes } from "../_internal/core-indexes-postgres";
 import { users } from "../users/postgres";
 
-import { NOTICES_TABLE } from "./table-name";
+import { NOTICE_UPDATED_AT_UNSET, NOTICES_TABLE } from "./table-name";
 
 export const nextlyNoticesPg = pgTable(
   NOTICES_TABLE,
@@ -43,6 +56,14 @@ export const nextlyNoticesPg = pgTable(
       .$defaultFn(() => new Date())
       .notNull(),
     readAt: timestamp("read_at", { withTimezone: true }),
+    intent: text("intent").notNull().default("activity"),
+    groupKey: text("group_key"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .default(NOTICE_UPDATED_AT_UNSET),
+    critical: boolean("critical").notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => pgIndexes(NOTICES_INDEXES, table)

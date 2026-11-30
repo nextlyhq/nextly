@@ -112,6 +112,19 @@ export const NOTICES_INDEXES = [
   },
   // Retention removes the oldest first.
   { name: "nextly_notices_created_idx", columns: ["createdAt"] },
+  // A tab's page, in the order it pages: the person's items of one intent
+  // not yet Done (or Done), newest written first, ties by id. The unread
+  // count reads `nextly_notices_user_idx`, which starts with the person and
+  // `readAt`.
+  {
+    name: "nextly_notices_tab_idx",
+    columns: ["userId", "intent", "doneAt", "updatedAt", "id"],
+  },
+  // A person's open alerts, which the Alerts count and the critical mark read.
+  {
+    name: "nextly_notices_open_idx",
+    columns: ["userId", "intent", "resolvedAt"],
+  },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const DASHBOARD_PINS_INDEXES = [

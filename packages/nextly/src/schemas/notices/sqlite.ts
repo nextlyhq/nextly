@@ -19,7 +19,7 @@ import {
 } from "../_internal/core-indexes-sqlite";
 import { users } from "../users/sqlite";
 
-import { NOTICES_TABLE } from "./table-name";
+import { NOTICE_UPDATED_AT_UNSET, NOTICES_TABLE } from "./table-name";
 
 export const nextlyNoticesSqlite = sqliteTable(
   NOTICES_TABLE,
@@ -40,6 +40,14 @@ export const nextlyNoticesSqlite = sqliteTable(
       .$defaultFn(() => new Date())
       .notNull(),
     readAt: integer("read_at", { mode: "timestamp" }),
+    intent: text("intent").notNull().default("activity"),
+    groupKey: text("group_key"),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+    doneAt: integer("done_at", { mode: "timestamp" }),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .default(NOTICE_UPDATED_AT_UNSET),
+    critical: integer("critical", { mode: "boolean" }).notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.
   table => sqliteIndexes(NOTICES_INDEXES, table)
