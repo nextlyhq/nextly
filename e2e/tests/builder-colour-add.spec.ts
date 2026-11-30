@@ -222,8 +222,14 @@ test("the pinned Add color works from the keyboard alone", async ({ page }) => {
       exact: true,
     });
     await pinned.focus();
+    // Closed with Escape, focus is back on Add color, ready to open it again.
     await page.keyboard.press("Enter");
     const editor = page.getByRole("dialog", { name: "Add a color" });
+    await expect(editor).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(pinned).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(editor).toBeVisible();
     const name = editor.getByLabel("Name", { exact: true });
     await expect(name).toBeFocused();

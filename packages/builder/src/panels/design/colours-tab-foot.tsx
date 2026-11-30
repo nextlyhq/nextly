@@ -147,8 +147,14 @@ function PinnedColourAdd({
         aria-label="Add a color"
         onCloseAutoFocus={event => {
           const key = added.current;
-          if (key === null) return;
           event.preventDefault();
+          // Closed without adding (Cancel, Escape, a click outside): focus
+          // goes back to this button, which opened it but isn't the
+          // popover's own trigger, so nothing else would put it there.
+          if (key === null) {
+            button.current?.focus();
+            return;
+          }
           // Once the panel has drawn the new row in its opened group.
           window.setTimeout(() => {
             const row =

@@ -36,11 +36,10 @@ import {
   addVariable,
   labelNewVariable,
   variableLabelIssue,
-  writeTokenValue,
   type NewVariable,
   type VariableGroup,
 } from "./tokens-studio";
-import { ColourValue } from "./variable-editor";
+import { ColourValue, valueWritten } from "./variable-editor";
 import { swatchStyle } from "./variable-swatch";
 
 /** One add row: its words, and the kinds it adds (a menu for several). */
@@ -229,7 +228,9 @@ export function addedColour(
     ["dark", draft.dark],
   ] as const) {
     if (value === undefined) continue;
-    const written = writeTokenValue(next, at, mode, value);
+    // As a row's own edit writes it: what the site's stylesheet would
+    // refuse (an empty or unsafe value) is refused here, not at the save.
+    const written = valueWritten(next, at, mode, value);
     if ("issue" in written) return { issue: written.issue, field: mode };
     next = written.tokens;
   }

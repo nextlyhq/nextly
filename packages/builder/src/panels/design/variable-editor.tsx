@@ -410,7 +410,7 @@ function useValueWrites(
  * stylesheet would not write it, a value that would load a file among them,
  * rather than at the save. The one judgement a write and a preview share.
  */
-function valueWritten(
+export function valueWritten(
   tokens: SiteTokenSet,
   at: number,
   mode: TokenMode,

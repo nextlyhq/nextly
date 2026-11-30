@@ -674,6 +674,40 @@ describe("the Colours tab's pinned Add color", () => {
     );
   });
 
+  it("returns focus to Add color when the add editor closes without adding", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    let editor = await openAdd();
+    fireEvent.keyDown(editor, { key: "Escape" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add color", exact: true })
+      )
+    );
+    editor = await openAdd();
+    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add color", exact: true })
+      )
+    );
+  });
+
+  it("refuses a value the site's stylesheet would refuse, under its field, and adds nothing", async () => {
+    const onChange = vi.fn();
+    render(<Spied onChange={onChange} />);
+    const editor = await openAdd();
+    const light = within(editor).getByLabelText("Light");
+    fireEvent.change(light, { target: { value: "red;color:blue" } });
+    fireEvent.blur(light);
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    expect(onChange).not.toHaveBeenCalled();
+    const said = within(editor).getByRole("status");
+    expect(
+      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+        ""
+    ).toContain(said.id);
+  });
+
   it("offers no add at all to a role that may not change Design", () => {
     render(<Spied onChange={vi.fn()} readOnly />);
     expect(screen.queryByRole("button", { name: /^Add color/ })).toBeNull();
