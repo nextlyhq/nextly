@@ -13,7 +13,12 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { useForm, type Control, type FieldValues } from "react-hook-form";
+import {
+  FormProvider,
+  useForm,
+  type Control,
+  type FieldValues,
+} from "react-hook-form";
 import {
   afterEach,
   beforeAll,
@@ -31,6 +36,31 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentIdentity: vi.fn(),
   useDocumentLocale: vi.fn(() => null),
   usePluginClientConfig: () => clientConfig,
+  // The right panel's other rows, which these tests do not draw.
+  useDocumentField: () => null,
+  TargetSlot: () => null,
+}));
+
+const ownHeaderWrites = vi.hoisted(() => ({
+  makeOwnHeader: vi.fn(async (title: string) => ({
+    id: "own",
+    title,
+    header: { id: "own-h", title: `${title} header` },
+  })),
+  undoOwnHeader: vi.fn(
+    async (): Promise<"gone" | "kept" | "in-use" | "unfinished"> => "gone"
+  ),
+}));
+vi.mock("./layout-writes-client", () => ownHeaderWrites);
+
+const toasts = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  message: vi.fn(),
+}));
+vi.mock("@nextlyhq/ui", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
+  toast: toasts,
 }));
 
 /** The plugin's client config, as the site sets it. */
@@ -68,12 +98,17 @@ import {
 } from "../layout-choices-contract";
 
 import {
+  dropPageChoiceOf,
   NewPageLayoutPicker,
   PageLayoutPicker,
+  usePageChoiceFollowed,
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
+  useUnsavedPageChoice,
 } from "./page-layout";
+import { DocumentSettingsPanel } from "./editor/document-settings-panel";
+import { withBuilderSets } from "./editor/editor-inspector";
 import { ManageSetsContext } from "./editor/manage-sets";
 
 const read = vi.mocked(usePluginRoute);
@@ -941,13 +976,15 @@ describe("the regions the editor draws from the choice", () => {
       ["Site header", "Site default"],
     ]);
     // What the sidebar card is drawn from: the component the region places,
-    // the set it comes from, and nothing said of drafts.
+    // the set it comes from (the site default here), and nothing said of
+    // drafts.
     expect(cards).toEqual([
       {
         area: "header",
         componentId: "h",
         setId: "main",
         setTitle: "Main",
+        isDefault: true,
         starter: false,
       },
     ]);
@@ -1164,5 +1201,353 @@ describe("the default's empty areas, where the canvas draws its band", () => {
       meta: { ...choices.meta, defaultLayout: null },
     });
     expect(emptyFor({ layout: null, noHeaderFooter: false })).toEqual([]);
+  });
+});
+
+describe("the menu on a site with one header & footer", () => {
+  const oneSet = (canCreateLayouts: boolean): LayoutChoicesResponse => ({
+    ...choices,
+    items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
+    meta: { ...choices.meta, canCreateLayouts },
+  });
+
+  function renderInBuilder(
+    defaults: FieldValues = {
+      title: "Pricing",
+      layout: null,
+      noHeaderFooter: false,
+    }
+  ) {
+    return render(
+      <ManageSetsContext.Provider value={() => {}}>
+        <Form defaults={defaults}>
+          {control => <PageLayoutPicker control={control} />}
+        </Form>
+      </ManageSetsContext.Provider>
+    );
+  }
+
+  /** The options the open menu lists, by name. */
+  function optionNames(): string[] {
+    return screen
+      .getAllByRole("option")
+      .map(
+        option =>
+          option.querySelector('[data-slot="hf-name"]')?.textContent ?? ""
+      );
+  }
+
+  beforeEach(() => {
+    ownHeaderWrites.makeOwnHeader.mockClear();
+    ownHeaderWrites.undoOwnHeader.mockClear();
+    toasts.success.mockClear();
+    toasts.error.mockClear();
+  });
+
+  it("offers the site's header & footer, None and a different header to an author who may make headers & footers", async () => {
+    answering(oneSet(true));
+    renderInBuilder();
+    await openMenu();
+    expect(optionNames()).toEqual([
+      "Site header & footer",
+      "None",
+      "Use a different header on this page",
+    ]);
+    // No list of sets to manage on a one-header site.
+    expect(
+      screen.queryByRole("option", { name: /Manage headers & footers/ })
+    ).toBeNull();
+  });
+
+  it("offers no different header to an author who may not make them", async () => {
+    answering(oneSet(false));
+    renderInBuilder();
+    await openMenu();
+    expect(optionNames()).toEqual(["Site header & footer", "None"]);
+  });
+
+  it("offers no different header outside the builder, where it cannot be edited in place", async () => {
+    answering(oneSet(true));
+    renderPicker();
+    await openMenu();
+    expect(optionNames()).toEqual(["Site header & footer", "None"]);
+  });
+
+  it("makes the page its own header named after it, chooses it and starts editing its header in place", async () => {
+    answering(oneSet(true));
+    const asks = await import("./editor/region-edit-asks");
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() =>
+      expect(values()).toMatchObject({ layout: "own", noHeaderFooter: false })
+    );
+    expect(ownHeaderWrites.makeOwnHeader).toHaveBeenCalledWith("Pricing");
+    // The edit waits for the canvas to draw the new header & footer.
+    const edited = vi.fn();
+    const { useRegionAsks } = await import("./editor/region-editing");
+    renderHook(() =>
+      useRegionAsks({
+        cards: [
+          {
+            area: "header",
+            componentId: "own-h",
+            setId: "own",
+            setTitle: "Pricing",
+            starter: false,
+          },
+        ],
+        area: undefined,
+        requestEdit: edited,
+        done: () => {},
+      })
+    );
+    expect(edited).toHaveBeenCalledWith("header");
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Pricing now has its own header, a copy of the site header.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Undo" }),
+      })
+    );
+    asks.forgetRegionEditAsk("own");
+  });
+
+  it("takes the choice and the new header & footer back with Undo, before the page is saved", async () => {
+    answering(oneSet(true));
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "own" })
+    );
+    await vi.waitFor(() =>
+      expect(values()).toMatchObject({ layout: null, noHeaderFooter: false })
+    );
+  });
+
+  it("says the copied header stays where something else uses it now", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("in-use");
+    toasts.message.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.message).toHaveBeenCalledWith(
+        "The Pricing header stays in Components because another page uses it now."
+      )
+    );
+    expect(values()).toMatchObject({ layout: null });
+  });
+
+  it("says the copied header's delete stopped part-way, to finish from Components", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockResolvedValueOnce("unfinished");
+    toasts.message.mockClear();
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.message).toHaveBeenCalledWith(
+        "The Pricing header's delete stopped part-way. Delete it from Components to finish."
+      )
+    );
+  });
+
+  it("keeps Undo offered while the new header is edited, taking nothing back until Done", async () => {
+    answering(oneSet(true));
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    const asks = await import("./editor/region-edit-asks");
+    asks.setEditedRegionSet("own");
+    const preventDefault = vi.fn();
+    await act(async () => {
+      options.action.onClick({ preventDefault });
+    });
+    asks.setEditedRegionSet(undefined);
+    // The toast stays, so Undo is there after Done.
+    expect(preventDefault).toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledWith(
+      "Press Done on the header first, then Undo."
+    );
+    expect(ownHeaderWrites.undoOwnHeader).not.toHaveBeenCalled();
+    expect(values()).toMatchObject({ layout: "own" });
+    asks.forgetRegionEditAsk("own");
+  });
+
+  it("keeps the page's choice when the server refuses to take the header & footer back", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockRejectedValueOnce(
+      new Error("These pages use this header & footer.")
+    );
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "These pages use this header & footer."
+      )
+    );
+    expect(values()).toMatchObject({ layout: "own" });
+  });
+
+  it("says why when the header could not be made, choosing nothing", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.makeOwnHeader.mockRejectedValueOnce(
+      new Error("You may not publish components.")
+    );
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "You may not publish components."
+      )
+    );
+    expect(values()).toMatchObject({ layout: null });
+  });
+});
+
+describe("the right panel's page settings, in the builder", () => {
+  const oneSet = (): LayoutChoicesResponse => ({
+    ...choices,
+    items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
+    meta: { ...choices.meta, canCreateLayouts: true },
+  });
+
+  /** The builder's view, as far as the right panel reaches it. */
+  function builderView() {
+    return { requestPanel: vi.fn(), pages: { revealSets: vi.fn() } };
+  }
+
+  /** The right panel with nothing selected, as the builder draws it. */
+  function renderRightPanel(view: ReturnType<typeof builderView>) {
+    return render(
+      <Form
+        defaults={{ title: "Pricing", layout: null, noHeaderFooter: false }}
+      >
+        {control =>
+          withBuilderSets(
+            view as never,
+            <DocumentSettingsPanel
+              kind="page"
+              own={null}
+              control={control}
+              onOpenSettings={() => {}}
+              address={null}
+              place={null}
+            />
+          )
+        }
+      </Form>
+    );
+  }
+
+  it("offers a different header there, as Page settings does", async () => {
+    answering(oneSet());
+    renderRightPanel(builderView());
+    await openMenu();
+    expect(optionNamed("Use a different header on this page")).toBeTruthy();
+  });
+
+  it("opens the Pages panel at its sets from Manage headers & footers, not a new tab", async () => {
+    answering(choices);
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const view = builderView();
+    renderRightPanel(view);
+    await openMenu();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: /Manage headers & footers/ })
+      );
+    });
+    expect(view.requestPanel).toHaveBeenCalledWith("pages");
+    expect(view.pages.revealSets).toHaveBeenCalledTimes(1);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
+  });
+});
+
+describe("the open page's unsaved choice, shared with the Pages panel", () => {
+  /**
+   * The page open in the builder, its menu drawn or not: the editor sits
+   * inside the entry's form, as the document view draws it.
+   */
+  function OpenPage({ menu }: { menu: boolean }) {
+    const form = useForm({
+      defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
+    });
+    values = form.getValues;
+    return (
+      <FormProvider {...form}>
+        <Editor control={form.control} menu={menu} />
+      </FormProvider>
+    );
+  }
+
+  function Editor({
+    control,
+    menu,
+  }: {
+    control: Control<FieldValues>;
+    menu: boolean;
+  }) {
+    usePageChoiceFollowed(control, true);
+    return menu ? <PageLayoutPicker control={control} /> : null;
+  }
+
+  it("keeps the choice while no menu is drawn, for as long as the page is open", async () => {
+    answering(choices);
+    const { rerender } = render(<OpenPage menu />);
+    const seen = renderHook(() => useUnsavedPageChoice());
+    expect(seen.result.current).toBeNull();
+    await choose("Header & footer: Landing");
+    seen.rerender();
+    expect(seen.result.current?.chosen.layout).toBe("landing");
+    expect(seen.result.current?.saved.layout).toBeNull();
+    // A block is selected, or the header is edited in place: the right
+    // panel's menu goes, and the form still holds the choice.
+    rerender(<OpenPage menu={false} />);
+    seen.rerender();
+    expect(seen.result.current?.chosen.layout).toBe("landing");
+    // The page is left: nothing unsaved is said any more.
+    cleanup();
+    expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
+  });
+
+  it("takes a choice of a deleted header & footer back to the site's own while no menu is drawn", async () => {
+    answering(choices);
+    const { rerender } = render(<OpenPage menu />);
+    await choose("Header & footer: Landing");
+    rerender(<OpenPage menu={false} />);
+    act(() => dropPageChoiceOf("landing"));
+    expect(values().layout).toBeNull();
+    expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
   });
 });
