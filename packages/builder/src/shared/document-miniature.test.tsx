@@ -756,6 +756,28 @@ describe("a picture drawn with its links as plain text", () => {
     expect(row.textContent).toBe("Contact usMenu");
   });
 
+  it("is not copied again when nothing in its drawing changed", async () => {
+    // An image arriving fires `load` in the drawing but changes no markup:
+    // the copy the row shows is kept, not rebuilt.
+    const { container } = render(
+      <DocumentMiniature
+        documents={[LINKS]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const page = container.querySelector(
+      '[data-slot="picture-surface"] .nx-picture__page'
+    );
+    const shown = page?.firstElementChild;
+    expect(shown).not.toBeNull();
+    const source = document.body.querySelector('[data-slot="picture-source"]');
+    source?.querySelector("nav")?.dispatchEvent(new Event("load"));
+    await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+    expect(page?.firstElementChild).toBe(shown);
+  });
+
   it("draws real links where it is not asked to, and React then reports the nesting", () => {
     // The control: the same picture without the input is the renderer's own
     // drawing, links and all, which is what a picture drawn elsewhere keeps.

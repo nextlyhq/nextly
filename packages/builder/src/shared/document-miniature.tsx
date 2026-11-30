@@ -536,13 +536,20 @@ function matchLooks(
     if (!(copied instanceof HTMLElement)) continue;
     const was = view.getComputedStyle(original);
     const is = view.getComputedStyle(copied);
+    // Every value read before any is written: a write between two reads
+    // makes the browser restyle for each, which costs a picture whole
+    // frames; read first, the element is restyled once.
+    const differing: [string, string][] = [];
     for (let index = 0; index < was.length; index += 1) {
       const property = was.item(index);
       if (HOLDER_LOOKS.has(property)) continue;
       const value = was.getPropertyValue(property);
       if (value !== is.getPropertyValue(property)) {
-        copied.style.setProperty(property, value);
+        differing.push([property, value]);
       }
+    }
+    for (const [property, value] of differing) {
+      copied.style.setProperty(property, value);
     }
     if (SIZED_CONTROLS.has(original.tagName) && was.display === "inline") {
       copied.style.setProperty("display", "inline-block");
@@ -599,7 +606,14 @@ function usePlainCopy(
     // The page inside the off-screen surface, whose children are the
     // drawing; `host` is the page inside the visible one. The picture's
     // scheme goes with it, so a colour the system names resolves alike.
+    // The drawing's markup at the last copy: a change that leaves it as it
+    // was (an image arriving, which the copy's own image loads too) is not
+    // copied again.
+    let copiedFrom: string | undefined;
     const copy = (): void => {
+      const drawing = source.querySelector(`.${PAGE_CLASS}`)?.innerHTML;
+      if (drawing !== undefined && drawing === copiedFrom) return;
+      copiedFrom = drawing;
       if (frame.current !== null && view !== null) {
         source.style.colorScheme = view.getComputedStyle(
           frame.current
