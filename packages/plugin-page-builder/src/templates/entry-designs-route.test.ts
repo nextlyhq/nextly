@@ -394,6 +394,57 @@ describe("readEntryDesigns", () => {
     expect(none.meta.address).toBeNull();
   });
 
+  it("names the asked entry's own page where the page builder serves the entries", async () => {
+    const { injected, entryAddress } = reads(ALL_RIGHTS, {}, undefined, {
+      address: "/blog/hello",
+    });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      injected
+    );
+    expect(answer.meta.entryPage).toBe("/blog/hello");
+    expect(entryAddress).toHaveBeenCalledWith("posts", "p1");
+  });
+
+  it("names no page for an entry the caller may not read, and reads none", async () => {
+    const { injected, entryAddress } = reads(ALL_RIGHTS, {}, ["p2"], {
+      address: "/blog/hello",
+    });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+    expect(entryAddress).not.toHaveBeenCalled();
+  });
+
+  it("names no page without an address, or without one entry asked about", async () => {
+    const site = { address: "/blog/hello" };
+    const noAddress = reads(ALL_RIGHTS, {}, undefined, site);
+    expect(
+      (
+        await readEntryDesigns(
+          { collection: "posts", entry: "p1" },
+          guard().setup,
+          noAddress.injected
+        )
+      ).meta.entryPage
+    ).toBeNull();
+    const list = reads(ALL_RIGHTS, {}, undefined, site);
+    expect(
+      (
+        await readEntryDesigns(
+          POSTS_ASK,
+          guard(POSTS, new Map([["posts", "/blog"]])).setup,
+          list.injected
+        )
+      ).meta.entryPage
+    ).toBeNull();
+    expect(list.entryAddress).not.toHaveBeenCalled();
+  });
+
   it("gives no address to a caller who may not read templates", async () => {
     const answer = await readEntryDesigns(
       POSTS_ASK,
@@ -402,6 +453,7 @@ describe("readEntryDesigns", () => {
     );
     expect(answer.meta.templateReadable).toBe(false);
     expect(answer.meta.address).toBeNull();
+    expect(answer.meta.entryPage).toBeNull();
     expect(answer.meta.hasPages).toBe(false);
   });
 

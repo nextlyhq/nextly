@@ -140,6 +140,7 @@ function answer(
       servedBySite: null,
       // Served by the page builder unless a test takes the address away.
       address: "/blog",
+      entryPage: null,
       entry: "p1",
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
@@ -276,6 +277,20 @@ describe("the entry's Design section", () => {
     expect([...new Set(asked)]).toEqual([
       "/templates/entry-designs?collection=posts&entry=p1",
     ]);
+  });
+
+  it("ends the line with View page, the entry's own page, where it has one", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    section();
+    const page = screen.getByRole("link", { name: "View page" });
+    expect(page.getAttribute("href")).toBe("/blog/hello");
+    expect(page.getAttribute("target")).toBe("_blank");
+  });
+
+  it("offers no View page where the entry has no page of its own", () => {
+    read = { data: answer(), error: null };
+    section();
+    expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
   });
 
   it("offers no own design to an author who may not give one", async () => {
@@ -590,8 +605,13 @@ describe("a collection with no address", () => {
     "The design is ready, but no posts are shown as pages yet: they have no address.";
 
   it("says no post is shown as a page yet, and offers to set the address to someone who may", () => {
-    read = { data: answer({ address: null }), error: null };
+    // A page named without an address is still no page to view.
+    read = {
+      data: answer({ address: null, entryPage: "/blog/hello" }),
+      error: null,
+    };
     section();
+    expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
     expect(
       screen.getByRole("heading", { name: "Design: Blog post" })
     ).toBeTruthy();

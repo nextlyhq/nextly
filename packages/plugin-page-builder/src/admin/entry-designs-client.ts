@@ -344,6 +344,8 @@ export const OWN_DESIGN_WORDS = {
   /** Said instead of "Set the address" to someone who may not set it. */
   whoSetsAddress: "Someone who manages template routing can set the address.",
   preview: "Preview",
+  /** The entry's own page on the site, opened from the card's line. */
+  viewPage: "View page",
   /** The one-line card's ⋯ menu, named for a screen reader. */
   moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,

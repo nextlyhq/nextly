@@ -318,6 +318,7 @@ function withheldAnswer(
       servedBySite: null,
       // Withheld with the template, which is where a stored one is read.
       address: null,
+      entryPage: null,
       hasPages: false,
       entry: ask.entry ?? null,
       templatesCollection,
@@ -546,6 +547,12 @@ export async function readEntryDesigns(
               : await reads.entryAddress(collection, ask.entry),
         };
 
+  // The asked entry's own page, where the page builder serves the entries.
+  const entryPage =
+    address === null || ask.entry === undefined
+      ? null
+      : await entryPageOf(collection, ask.entry, reads);
+
   return {
     items,
     meta: {
@@ -562,6 +569,7 @@ export async function readEntryDesigns(
       mayGiveDesign: mayCreate && template?.status === "published",
       servedBySite,
       address,
+      entryPage,
       // From what this read already holds: a template address in code, the
       // site's own route, or the template itself. No read of its own.
       hasPages: collectionHasPages(collection, {
@@ -575,6 +583,20 @@ export async function readEntryDesigns(
       collection,
     },
   };
+}
+
+/**
+ * Where one entry is shown, by core's one answer, filled as the caller reads
+ * the entry; null for an entry the caller may not read, so a page is never
+ * named for a document its reader cannot open.
+ */
+async function entryPageOf(
+  collection: string,
+  entry: string,
+  reads: EntryDesignsReads
+): Promise<string | null> {
+  const readable = await reads.readableEntries(collection, [entry]);
+  return readable.has(entry) ? reads.entryAddress(collection, entry) : null;
 }
 
 /** Whether `value` is a row: an object, not an array. */

@@ -19,7 +19,8 @@
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: one line, "Design: <template> · Preview", with
+ * - **Uses the template**: one line, "Design: <template> · Preview · View
+ *   page" ("View page" where the entry has a page of its own), with
  *   its ⋯ menu holding the offer to give the entry its own design (a copy of
  *   the published template, said under the offer) and the template to open.
  * - **No address**: the template is published, but the page builder serves
@@ -417,7 +418,8 @@ function NoAddressSays({
 
 /**
  * The card while the entry follows its collection's template: one line,
- * "Design: Post template · Preview", its other actions in its ⋯ menu.
+ * "Design: Post template · Preview · View page", its other actions in its ⋯
+ * menu. "View page" only where the entry has a page of its own.
  * Without an address it keeps saying no entry is a page yet, under the line.
  */
 function UsesTemplate({
@@ -468,6 +470,22 @@ function UsesTemplate({
             >
               {WORDS.preview}
             </Button>
+          </>
+        )}
+        {/* The entry's own page on the site, where it has one. */}
+        {noAddress || meta.entryPage === null ? null : (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <a
+              href={meta.entryPage}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
+            >
+              {WORDS.viewPage}
+            </a>
           </>
         )}
         {offersGive || template !== null ? (
