@@ -26,7 +26,7 @@ export function leftWords(reason: LeftDocumentReason): string {
     case "write-refused":
       return "Saving the converted copy was refused by the document's own rules.";
     case "layout":
-      return "A header & footer set uses the component. Choose a different component in that header & footer set first.";
+      return "A header & footer uses the component. Choose a different component in that header & footer first.";
   }
 }
 

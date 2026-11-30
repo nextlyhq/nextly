@@ -92,11 +92,9 @@ async function seed(page: Page): Promise<Seeded> {
 /** Open a Layout's edit screen and its Remove Layout dialog. */
 async function openRemove(page: Page, id: string) {
   await gotoAdmin(page, `/collections/layouts/${id}`);
-  await page
-    .getByRole("button", { name: "Remove header & footer set…" })
-    .click();
+  await page.getByRole("button", { name: "Remove header & footer…" }).click();
   const dialog = page.getByRole("alertdialog", {
-    name: "Remove header & footer set",
+    name: "Remove header & footer",
   });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -111,11 +109,11 @@ test("refuses the site's default, saying why, with nothing to confirm", async ({
 
   await expect(
     dialog.getByText(
-      "This header & footer set is the site's default. Choose another default first."
+      "This is the site default. Make another header & footer the default before deleting it."
     )
   ).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Delete header & footer set" })
+    dialog.getByRole("button", { name: "Delete header & footer" })
   ).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
@@ -130,7 +128,7 @@ test("lists the pages that use a Layout, each opening the page, and offers only 
 
   await expect(
     dialog.getByText(
-      /^1 page uses this header & footer set\. Move it to the site default, .+, and then delete or unpublish it, or close and choose another header & footer set for it yourself\.$/
+      /^1 page uses this header & footer\. Move it to the site default, and then delete or unpublish it, or close and choose another header & footer for it yourself\.$/
     )
   ).toBeVisible();
   await expect(
@@ -143,7 +141,7 @@ test("lists the pages that use a Layout, each opening the page, and offers only 
   );
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(
-    dialog.getByRole("button", { name: "Delete header & footer set" })
+    dialog.getByRole("button", { name: "Delete header & footer" })
   ).toHaveCount(0);
 });
 
@@ -168,7 +166,7 @@ test("is the only way: the Layout's own delete is refused, naming it", async ({
 
   expect(refused.status()).toBe(409);
   expect(await refused.text()).toContain(
-    "Use Remove header & footer set… on the set's screen to take it down safely."
+    "Use Remove header & footer… on its own screen to take it down safely."
   );
 });
 
@@ -179,12 +177,10 @@ test("deletes a Layout no page uses, after a confirm, and returns to the list", 
 
   const dialog = await openRemove(page, unused);
   await expect(
-    dialog.getByText(/No page uses this header & footer set\./)
+    dialog.getByText(/No page uses this header & footer\./)
   ).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Unpublish" })).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "Delete header & footer set" })
-    .click();
+  await dialog.getByRole("button", { name: "Delete header & footer" }).click();
 
   await expect(page).toHaveURL(/\/admin\/collections\/layouts$/, {
     timeout: 30_000,

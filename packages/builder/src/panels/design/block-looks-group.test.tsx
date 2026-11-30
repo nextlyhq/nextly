@@ -299,14 +299,59 @@ describe("a block style's ⋯ menu", () => {
     ]);
   });
 
-  it("offers a built-in style Edit, ★, Duplicate and Hide, never Rename or Remove", async () => {
+  it("offers a built-in style Edit, ★, Duplicate and Hide, with Rename and Remove grayed and saying why", async () => {
     const { section } = draw(LIBRARY, { actions: actionsOf() });
     expect(await menuOf(section, "Text")).toEqual([
       "Edit",
       "Set as default ★",
+      "Rename. Built-in styles keep their name",
       "Duplicate",
       "Hide",
+      "Remove. Built-in styles can be hidden, not removed",
     ]);
+    const menu = screen.getByRole("menu");
+    for (const name of [/^Rename/, /^Remove/]) {
+      const item = within(menu).getByRole("menuitem", { name });
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      // Grayed, not drawn as a danger it cannot be.
+      expect(item.hasAttribute("data-danger")).toBe(false);
+    }
+  });
+
+  it("is drawn as every Design menu is: an icon each, lines between kinds, Remove last in the danger color", async () => {
+    const { section } = draw(LIBRARY, { actions: actionsOf() });
+    await menuOf(section, "Ghost");
+    const menu = screen.getByRole("menu");
+    const drawn = [...menu.children].map(child =>
+      child.getAttribute("role") === "separator" ? "—" : child.textContent
+    );
+    expect(drawn).toEqual([
+      "Edit",
+      "Set as default ★",
+      "—",
+      "Rename",
+      "Duplicate",
+      "—",
+      "Remove",
+    ]);
+    const entries = within(menu).getAllByRole("menuitem");
+    for (const entry of entries) {
+      expect(entry.querySelector("svg.nx-vars__menu-icon")).not.toBeNull();
+    }
+    expect(entries.at(-1)?.hasAttribute("data-danger")).toBe(true);
+  });
+
+  it("grays Set as default on the style that is already the default, saying so", async () => {
+    const starred = LIBRARY.map(entry =>
+      entry === GHOST ? { ...GHOST, starred: true as const } : entry
+    );
+    const { section } = draw(starred, { actions: actionsOf() });
+    await menuOf(section, "Ghost");
+    const item = within(screen.getByRole("menu")).getByRole("menuitem", {
+      name: /^Set as default/,
+    });
+    expect(item.textContent).toBe("Set as default ★. Already the default");
+    expect(item.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("moves ★, and gives it back to the block's own style", async () => {

@@ -94,6 +94,11 @@ const ALLOWED = [
     why: "The stored style record's checks, read by a developer writing the record, which name its stored keys (tokens, breakpoints, viewport, colour values).",
   },
   {
+    place: "packages/plugin-page-builder/src/default-layout/seed-names.ts",
+    rules: ["header-footer-main"],
+    why: "The seeded header & footer's stored title. Wherever the default is picked or listed it reads Site default; this name is shown only in its own settings.",
+  },
+  {
     place: "packages/plugin-page-builder/src/starter-pages/",
     rules: ["look"],
     why: "Sample copy written onto a starter's pages: the site's content, not the editor's words.",
@@ -152,12 +157,26 @@ const FAILS = {
     "Give the header & footer set a name.",
     "Header sets",
   ],
+  "header-footer-areas": [
+    "Choose the header & footer's areas",
+    "Two rows both fill the header area",
+  ],
+  "header-footer-layouts": [
+    "Edit the header & footer layout",
+    "Header and footer layouts",
+  ],
+  "header-footer-main": [
+    "From the Main header & footer.",
+    'For example "Main" and "Landing" headers and footers',
+  ],
   look: [
     "Keep the look on this block only",
     "A look for {…} blocks",
     "Default · every {…} starts from this look; other looks are laid on top",
     "{…} look",
     "Button look",
+    "Change how the button look works",
+    "Pick how a {…} look applies",
     "by {…}'s built-in look",
     "Rename look",
     "Looks",
@@ -206,6 +225,21 @@ const FAILS_IN_PLACE = [
       "{…} is this set's own {…} now.",
       "Sets",
     ],
+  },
+  {
+    rule: "header-footer-areas",
+    file: "packages/plugin-page-builder/src/admin/editor/set-settings-panel.tsx",
+    texts: ["Areas", "No areas yet"],
+  },
+  {
+    rule: "header-footer-layouts",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer-group.tsx",
+    texts: ["Layouts", "Delete layout"],
+  },
+  {
+    rule: "header-footer-main",
+    file: "packages/plugin-page-builder/src/default-layout/ensure-default.ts",
+    texts: ["Main", "Copy of Main"],
   },
   {
     rule: "component-fields",
@@ -267,11 +301,18 @@ const PASSES = [
   "Your image looks",
   "spacing looks",
   "See how your page looks",
+  "Design how each post looks",
+  "Design how each {…} looks",
+  "See how each block looks",
   "It looks",
   "The footer sets its own color",
   "The value is bound by its parent",
   "The space between the paragraphs of rich text.",
   "The space between columns, and between gallery images.",
+  "The area it sits in fixes this.",
+  "Some locked areas can’t be repaired here",
+  "Choose a layout",
+  "Skip to main content",
 ];
 
 const BUILDER_FILE = "packages/builder/src/probe.tsx";

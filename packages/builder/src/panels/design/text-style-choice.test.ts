@@ -12,6 +12,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
+import { SAMPLE_CURVE } from "../../styles/fluid-size";
+
 import {
   planTextStyle,
   textStyleOptions,
@@ -133,10 +135,24 @@ describe("a text style's preview", () => {
   it("scales its size into a row, so a large style still fits", () => {
     const big = textStylePreview(display.styles, tokens, "light");
     const small = textStylePreview(eyebrow.styles, tokens, "light");
-    expect(Number.parseFloat(big.fontSize ?? "")).toBeLessThanOrEqual(20);
+    expect(Number.parseFloat(big.fontSize ?? "")).toBeLessThanOrEqual(
+      SAMPLE_CURVE.ceiling
+    );
     expect(Number.parseFloat(small.fontSize ?? "")).toBeGreaterThanOrEqual(11);
     expect(Number.parseFloat(big.fontSize ?? "")).toBeGreaterThan(
       Number.parseFloat(small.fontSize ?? "")
+    );
+  });
+
+  it("keeps large styles in the order of their sizes, a fluid one measured", () => {
+    const drawn = (fontSize: string): number =>
+      Number.parseFloat(
+        textStylePreview(base({ fontSize }), tokens, "light").fontSize ?? ""
+      );
+    expect(drawn("56px")).toBeGreaterThan(drawn("40px"));
+    // Fluid from 32px to 48px: measured at the widest device, 48px.
+    expect(drawn("clamp(2rem, 1.6087rem + 1.7391vw, 3rem)")).toBeGreaterThan(
+      drawn("40px")
     );
   });
 

@@ -75,8 +75,9 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  * - `removed-from-code-singles-list`: the Singles list it reads is the Schema
  *   Builder's, which a production build turns off.
  * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
- *   `builder-repeater-row`, `release-add-documents`, `template-addresses`:
- *   each makes its collection through the Schema Builder's own calls.
+ *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
+ *   `builder-design-card-address`: each makes its collection through the
+ *   Schema Builder's own calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -97,6 +98,7 @@ const DEV_SPECS = [
   "**/builder-repeater-row.spec.ts",
   "**/release-add-documents.spec.ts",
   "**/template-addresses.spec.ts",
+  "**/builder-design-card-address.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
@@ -235,6 +237,10 @@ export default defineConfig({
   // stays 1 and nothing at the workflow level distinguishes it.
   reporter: process.env.CI
     ? [
+        // Each test's verdict and time as it ends, in the job's log: a job its
+        // timeout stops uploads no report, and this log is then the only record
+        // of which test it was in and how long each before it took.
+        ["list"],
         ["github"],
         ["./flaky-reporter.ts"],
         [

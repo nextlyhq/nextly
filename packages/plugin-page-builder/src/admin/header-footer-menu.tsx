@@ -146,7 +146,7 @@ function SearchNote({ search }: { search: MenuSearch }): JSX.Element {
     <>
       {search.searching && !search.answered
         ? "Searching…"
-        : "No header & footer sets match."}
+        : "No headers & footers match."}
     </>
   );
 }

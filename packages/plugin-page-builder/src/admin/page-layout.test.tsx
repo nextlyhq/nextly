@@ -257,7 +257,10 @@ describe("on a site that draws its header and footer in code", () => {
   });
 });
 
-describe("the page's Layout picker", () => {
+// Its searches draw the first answer's 200 Layouts, each with its picture and
+// note: 1 to 2.5 s a test locally, and 4 to 5 s on a loaded CI runner, at
+// Vitest's 5 s default. Three times that, for this describe alone.
+describe("the page's Layout picker", { timeout: 15_000 }, () => {
   it("is one labelled control, described by the line saying which Layout is in effect", () => {
     renderPicker();
     const trigger = screen.getByRole("combobox", { name: "Header & footer" });
@@ -265,14 +268,14 @@ describe("the page's Layout picker", () => {
       trigger.getAttribute("aria-describedby") ?? ""
     );
     expect(why?.textContent).toBe(
-      "Follows the site default, Main, because this page doesn't choose its own header & footer set."
+      "Follows the site default, because this page doesn't choose its own header & footer."
     );
-    expect(trigger.textContent).toContain("Site default (Main)");
+    expect(trigger.textContent).toContain("Site default");
   });
 
   it("writes the Layout and clears the switch when a Layout is chosen", async () => {
     renderPicker({ layout: null, noHeaderFooter: true });
-    await choose("Landing");
+    await choose("Header & footer: Landing");
     expect(values()).toMatchObject({
       layout: "landing",
       noHeaderFooter: false,
@@ -284,11 +287,15 @@ describe("the page's Layout picker", () => {
     await openMenu();
     expect(rows()).toEqual([
       {
-        name: "Site default (Main)",
+        name: "Site default",
         note: "Follows the site if the default changes",
         picture: "h",
       },
-      { name: "Landing", note: "Header and footer", picture: "lh,lf" },
+      {
+        name: "Header & footer: Landing",
+        note: "Header and footer",
+        picture: "lh,lf",
+      },
       { name: "None", note: "No header or footer", picture: "" },
       // Not a choice: it opens the list of sets.
       { name: "", note: null, picture: "none" },
@@ -303,9 +310,9 @@ describe("the page's Layout picker", () => {
           element.textContent)
     );
     expect(order).toEqual([
-      "Site default (Main)",
+      "Site default",
       "—",
-      "Landing",
+      "Header & footer: Landing",
       "None",
       "—",
       "Manage headers & footers ↗(opens in a new tab)",
@@ -323,14 +330,16 @@ describe("the page's Layout picker", () => {
   it("shows the current choice in the trigger with its picture, and checks it in the list", async () => {
     renderPicker({ layout: "landing", noHeaderFooter: false });
     const trigger = screen.getByRole("combobox", { name: "Header & footer" });
-    expect(trigger.textContent).toBe("Landing");
+    expect(trigger.textContent).toBe("Header & footer: Landing");
     expect(
       trigger
         .querySelector('[data-testid="picture"]')
         ?.getAttribute("data-regions")
     ).toBe("lh,lf");
     await openMenu();
-    expect(optionNamed("Landing").textContent).toContain("(current)");
+    expect(optionNamed("Header & footer: Landing").textContent).toContain(
+      "(current)"
+    );
     expect(optionNamed("None").textContent).not.toContain("(current)");
   });
 
@@ -402,7 +411,7 @@ describe("the page's Layout picker", () => {
     const trigger = screen.getByRole("combobox", { name: "Header & footer" });
     expect(trigger).toHaveProperty("disabled", true);
     expect(
-      screen.getAllByText("A header & footer set you can't view").length
+      screen.getAllByText("A header & footer you can't view").length
     ).toBeGreaterThan(0);
   });
 
@@ -484,7 +493,9 @@ describe("the page's Layout picker", () => {
     await act(async () => {
       fireEvent.change(search, { target: { value: "Layout 230" } });
     });
-    const found = await screen.findByRole("option", { name: /^Layout 230/ });
+    const found = await screen.findByRole("option", {
+      name: /^Header & footer: Layout 230/,
+    });
     await act(async () => {
       fireEvent.click(found);
     });
@@ -583,7 +594,7 @@ describe("the page's Layout picker", () => {
         path => path.includes("q=Layout+230") && path.includes("pictures=1")
       )
     ).toBe(true);
-    const picture = optionNamed("Layout 230").querySelector(
+    const picture = optionNamed("Header & footer: Layout 230").querySelector(
       '[data-testid="picture"]'
     );
     expect(picture?.getAttribute("data-defined")).toBe("true");
@@ -622,12 +633,12 @@ describe("the page's Layout picker", () => {
       },
       "zzz"
     );
-    expect(screen.getByText("No header & footer sets match.")).toBeTruthy();
+    expect(screen.getByText("No headers & footers match.")).toBeTruthy();
     expect(screen.queryAllByRole("option")).toEqual([]);
     // The trigger still says what is chosen.
     expect(
       screen.getByRole("combobox", { name: "Header & footer" }).textContent
-    ).toContain("Site default (Layout 0)");
+    ).toContain("Site default");
   });
 
   it("keeps the rows the server matched, however their titles compare here", async () => {
@@ -665,7 +676,7 @@ describe("the page's Layout picker", () => {
       },
       "cafe"
     );
-    expect(rows().map(row => row.name)).toEqual(["Café"]);
+    expect(rows().map(row => row.name)).toEqual(["Header & footer: Café"]);
   });
 
   it("says a search failed and offers to try again, with no stale options", async () => {
@@ -756,7 +767,7 @@ describe("the page's Layout picker", () => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 250));
     });
-    expect(screen.getByText("No header & footer sets match.")).toBeTruthy();
+    expect(screen.getByText("No headers & footers match.")).toBeTruthy();
     expect(screen.queryAllByRole("option")).toEqual([]);
   });
 
@@ -845,7 +856,7 @@ describe("the Settings section for the page's Layout", () => {
       screen.getByRole("heading", { level: 3, name: "Header and footer" })
     ).toBeTruthy();
     expect(section.textContent).toContain(
-      "Which header & footer set this page is drawn inside."
+      "Which header & footer this page is drawn inside."
     );
     expect(
       section.contains(
@@ -898,13 +909,13 @@ describe("the regions the editor draws from the choice", () => {
       return usePageLayoutRegions(form.control, null);
     });
     expect(hook.result.current.canvas[0]?.label).toBe(
-      "Site header, from the Main header & footer"
+      "Site header, from the site default"
     );
     await act(async () => {
       form?.setValue("layout", "landing");
     });
     expect(hook.result.current.canvas[0]?.label).toBe(
-      "Site header, from the Main header & footer"
+      "Site header, from the site default"
     );
   });
 
@@ -916,18 +927,18 @@ describe("the regions the editor draws from the choice", () => {
     expect(canvas).toHaveLength(1);
     expect(canvas[0]).toMatchObject({
       area: "header",
-      label: "Site header, from the Main header & footer",
-      badge: "Site header · Main",
+      label: "Site header, from the site default",
+      badge: "Site header · Site default",
       name: "Site header",
       // The page data panel's way to the set, for a block of it unread.
       edit: {
         href: "/admin/collections/layouts/main",
-        text: "Edit header & footer set ↗",
-        name: "Edit header & footer set Main (opens in a new tab)",
+        text: "Edit header & footer ↗",
+        name: "Edit Site default (opens in a new tab)",
       },
     });
     expect(layers.map(row => [row.name, row.origin])).toEqual([
-      ["Site header", "Main header & footer"],
+      ["Site header", "Site default"],
     ]);
     // What the sidebar card is drawn from: the component the region places,
     // the set it comes from, and nothing said of drafts.
@@ -945,8 +956,8 @@ describe("the regions the editor draws from the choice", () => {
   it("says on the card when the set in effect has changes a visitor does not see yet", () => {
     const { cards } = regionsFor({ layout: "landing", noHeaderFooter: false });
     expect(cards.map(card => card.note)).toEqual([
-      "Draft changes not live: header & footer set Landing",
-      "Draft changes not live: header & footer set Landing",
+      "Draft changes not live: Header & footer: Landing",
+      "Draft changes not live: Header & footer: Landing",
     ]);
   });
 
@@ -982,10 +993,10 @@ describe("the regions the editor draws from the choice", () => {
     });
     expect(canvas.map(region => [region.label, region.badge])).toEqual([
       [
-        "Starter header, from the Landing header & footer",
+        "Starter header, from the site default",
         "Starter header · edit or replace",
       ],
-      ["Starter footer, from the Landing header & footer", "Starter footer"],
+      ["Starter footer, from the site default", "Starter footer"],
     ]);
     expect(cards.map(card => card.starter)).toEqual([true, true]);
     // The set the starter is replaced in: the one the page is drawn inside.
@@ -1004,7 +1015,7 @@ describe("the regions the editor draws from the choice", () => {
       layout: null,
       noHeaderFooter: false,
     });
-    expect(canvas[0]?.badge).toBe("Site header · Main");
+    expect(canvas[0]?.badge).toBe("Site header · Site default");
     expect(cards[0]?.starter).toBe(false);
   });
 });
@@ -1025,13 +1036,13 @@ describe("a save refused for its Layout", () => {
 
     act(() =>
       setError?.(
-        "This header & footer set is being removed, so pages can't choose it. Choose another header & footer set."
+        "This header & footer is being removed, so pages can't choose it. Choose another header & footer."
       )
     );
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(
-      "This header & footer set is being removed, so pages can't choose it. Choose another header & footer set."
+      "This header & footer is being removed, so pages can't choose it. Choose another header & footer."
     );
     const control = screen.getByRole("combobox", { name: "Header & footer" });
     expect(control.getAttribute("aria-invalid")).toBe("true");
@@ -1059,12 +1070,12 @@ describe("a Layout behind Remove Layout's fence in the list", () => {
     renderPicker();
     await openMenu();
 
-    const option = optionNamed("Campaign");
+    const option = optionNamed("Header & footer: Campaign");
     expect(option.textContent).toBe(
-      "CampaignUnpublished. Publish it again to choose it."
+      "Header & footer: CampaignUnpublished. Publish it again to choose it."
     );
     const reason =
-      "This header & footer set was unpublished with Remove header & footer set, so pages can't choose it until it is published again. Choose another header & footer set.";
+      "This header & footer was unpublished with Remove header & footer, so pages can't choose it until it is published again. Choose another header & footer.";
     expect(option.getAttribute("title")).toBe(reason);
     expect(option.getAttribute("aria-description")).toBe(reason);
     expect(option.getAttribute("aria-disabled")).toBe("true");
