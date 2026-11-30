@@ -297,7 +297,9 @@ function contrastFinding(
     what: tooLow.what,
     why: WHY,
     todo: adviceWords(
-      tooLow.modes.map(mode => waysToRead(color, background, tokens, mode)),
+      tooLow.modes.map(mode =>
+        waysToRead(color, background, tokens, mode, needs)
+      ),
       needs
     ),
     fix: { tab: "style", id: "color" },
@@ -311,15 +313,22 @@ function contrastFinding(
  * own words rather than advice that makes it worse.
  */
 function adviceWords(ways: readonly Ways[], needs: number): string {
-  const [first = { text: "darker", background: "lighter" }, ...rest] = ways;
-  const darkOwn = rest.find(
-    way => way.text !== first.text || way.background !== first.background
-  );
-  const inDark =
-    darkOwn === undefined
-      ? ""
-      : ` In dark mode, use a ${darkOwn.text} text color, or a ${darkOwn.background} background.`;
-  return `Use a ${first.text} text color, or a ${first.background} background, for at least ${String(needs)}:1.${inDark}`;
+  const [first = changeWords(UNREAD_WAYS), ...rest] = ways.map(changeWords);
+  const darkOwn = rest.find(words => words !== first);
+  const inDark = darkOwn === undefined ? "" : ` In dark mode, use ${darkOwn}.`;
+  return `Use ${first}, for at least ${String(needs)}:1.${inDark}`;
+}
+
+/**
+ * What to change, in words: the text color's way, solid where see-through
+ * text is what holds it back, and the background's way where one can reach
+ * the ratio.
+ */
+function changeWords(way: Ways): string {
+  const text = `a ${way.text}${way.solid ? ", solid" : ""} text color`;
+  return way.background === undefined
+    ? text
+    : `${text}, or a ${way.background} background`;
 }
 
 /** Which way a color should move for the pair to read. */
@@ -328,8 +337,18 @@ type Way = "lighter" | "darker";
 /** Which way the text and the background should each go. */
 interface Ways {
   readonly text: Way;
-  readonly background: Way;
+  /** Whether the text color is see-through, so it should be made solid. */
+  readonly solid: boolean;
+  /** None where no background can reach the ratio under this text. */
+  readonly background: Way | undefined;
 }
+
+/** The words a light page needs, for colors this can't read. */
+const UNREAD_WAYS: Ways = {
+  text: "darker",
+  solid: false,
+  background: "lighter",
+};
 
 const WHITE: Rgb = { r: 255, g: 255, b: 255, a: 1 };
 const BLACK: Rgb = { r: 0, g: 0, b: 0, a: 1 };
@@ -353,29 +372,41 @@ function channelsOf(
  * on a dark section, where no darker text can read, and darker on a light
  * one. The background: lighter under dark text, darker under light or
  * mid-gray text, which reads better on black than on white (a white
- * background can't go lighter, so it is never told to). A translucent text
- * color is measured as drawn over each end.
+ * background can't go lighter, so it is never told to).
+ *
+ * A see-through text color is measured as drawn over each end, and is asked
+ * to be solid: half-black text on white can't go darker as it is. Under such
+ * text even the better end may fall short (no background lifts half-black
+ * text to 4.5:1), and then no background way is named. Solid text always has
+ * one end that reaches 4.5:1, so it always gets one.
  */
 function waysToRead(
   color: StyleValue,
   background: StyleValue,
   tokens: SiteTokenSet | undefined,
-  mode: TokenMode
+  mode: TokenMode,
+  needs: number
 ): Ways {
   const ground = channelsOf(background, tokens, mode);
   const ink = channelsOf(color, tokens, mode);
-  // Both were read to measure the ratio, so this never answers here; the
-  // words a light page needs stand in should that ever change.
-  if (ground === undefined || ink === undefined) {
-    return { text: "darker", background: "lighter" };
-  }
+  // Both were read to measure the ratio, so this never answers here.
+  if (ground === undefined || ink === undefined) return UNREAD_WAYS;
   const text: Way =
     contrastRatio(WHITE, ground) > contrastRatio(BLACK, ground)
       ? "lighter"
       : "darker";
   const onWhite = contrastRatio(compositeOver(ink, WHITE), WHITE);
   const onBlack = contrastRatio(compositeOver(ink, BLACK), BLACK);
-  return { text, background: onWhite > onBlack ? "lighter" : "darker" };
+  const reachable = Math.max(onWhite, onBlack) >= needs;
+  return {
+    text,
+    solid: ink.a < 1,
+    background: reachable
+      ? onWhite > onBlack
+        ? "lighter"
+        : "darker"
+      : undefined,
+  };
 }
 
 /**

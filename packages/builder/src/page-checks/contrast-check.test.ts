@@ -195,6 +195,21 @@ describe("the contrast check", () => {
       ]);
     });
 
+    it("asks for solid text where see-through text can't reach the ratio on any background", () => {
+      // Half-black on white is 3.9:1, and no background reaches 4.5:1 under
+      // it: only a solid color can.
+      expect(advice("rgba(0, 0, 0, 0.5)", "#ffffff")).toEqual([
+        "Use a darker, solid text color, for at least 4.5:1.",
+      ]);
+    });
+
+    it("keeps the background half for see-through text where a background can reach the ratio", () => {
+      // Mostly-white text on a pale gray reads on black.
+      expect(advice("rgba(255, 255, 255, 0.8)", "#e5e7eb")).toEqual([
+        "Use a darker, solid text color, or a darker background, for at least 4.5:1.",
+      ]);
+    });
+
     it("names the ratio a heading needs", () => {
       expect(
         findings([
