@@ -366,7 +366,6 @@ function keepsAttribute(name: string): boolean {
   return (
     name === "class" ||
     name === "style" ||
-    name === "id" ||
     name.startsWith("data-") ||
     name === "aria-hidden"
   );
@@ -400,6 +399,24 @@ const ADMIN_ROOT_SELECTOR = ".nextly-admin";
  */
 const HOLDER_LOOKS = new Set(["visibility", "pointer-events"]);
 
+/** The live state of a drawing's controls, as one string. */
+function controlState(drawing: Element): string {
+  return [...drawing.querySelectorAll("input, select, textarea")]
+    .map(control => {
+      if (control instanceof HTMLSelectElement) {
+        return String(control.selectedIndex);
+      }
+      if (control instanceof HTMLInputElement) {
+        return `${String(control.checked)}:${control.value}`;
+      }
+      return control instanceof HTMLTextAreaElement ? control.value : "";
+    })
+    .join("\u0000");
+}
+
+/** Set on the page's root by a check that reads the copies' timings. */
+const TIMINGS_ATTRIBUTE = "data-nx-picture-timings";
+
 /** The name of the page timing each plain copy records. */
 const COPY_MEASURE = "nx-picture-copy";
 
@@ -409,7 +426,7 @@ const COPY_MEASURE = "nx-picture-copy";
  * span in the same place, with its look and, where it is one, its text.
  */
 function drawPseudo(
-  copied: HTMLElement,
+  copied: Element & ElementCSSInlineStyle,
   original: Element,
   side: "before" | "after",
   view: Window
@@ -447,6 +464,12 @@ function drawPseudo(
   }
 }
 
+/** The current frame's time, or `null` where the page keeps no timeline. */
+function frameTime(document: Document): CSSNumberish | null {
+  const timeline = (document as { timeline?: AnimationTimeline }).timeline;
+  return timeline?.currentTime ?? null;
+}
+
 /** Records a timing from `start` to `end`, or to now, where it can. */
 function measured(
   view: Window,
@@ -454,13 +477,17 @@ function measured(
   start: number | undefined,
   end: number | undefined
 ): void {
+  // Recorded only where the page asks, so an editing session's timeline
+  // does not grow with every picture copied.
   if (start === undefined) return;
+  if (!view.document.documentElement.hasAttribute(TIMINGS_ATTRIBUTE)) return;
   try {
     view.performance.measure(name, {
       start,
       ...(end === undefined ? {} : { end }),
-      // The frame it ran in, so copies made in one frame can be told apart.
-      detail: { frame: view.document.timeline.currentTime },
+      // The frame it ran in, so copies made in one frame can be told apart,
+      // where the page has an animation timeline to say so.
+      detail: { frame: frameTime(view.document) },
     });
   } catch {
     // A platform that records no such timing draws the copy the same.
@@ -484,7 +511,9 @@ function shownContents(
     control.ownerDocument.createTextNode(value),
   ];
   if (original instanceof HTMLSelectElement) {
-    return text(original.selectedOptions[0]?.textContent ?? "");
+    // By its index, which every engine keeps current as the choice changes.
+    const chosen = original.options[original.selectedIndex];
+    return text(chosen?.textContent ?? "");
   }
   if (original instanceof HTMLInputElement && isTick(original)) {
     return text(
@@ -558,29 +587,10 @@ function posterImage(src: string | null, owner: Document): string | null {
  * frame holding anything else is drawn as a box of its size.
  */
 function posterContents(owner: Document, poster: string): Node[] {
-  const parsed = new DOMParser().parseFromString(poster, "text/html");
-  const link = parsed.body.firstElementChild;
-  if (
-    link === null ||
-    link.tagName !== "A" ||
-    parsed.body.children.length !== 1
-  ) {
-    return [];
-  }
-  const words = link.querySelector(":scope > span.words");
-  if (words === null || link.querySelector(":scope > span.play") === null) {
-    return [];
-  }
-  const title = [...words.childNodes]
-    .filter(node => node.nodeType === node.TEXT_NODE)
-    .map(node => node.textContent ?? "")
-    .join("");
-  const provider =
-    words.querySelector(":scope > span.provider")?.textContent ?? "";
-  const image = posterImage(
-    link.querySelector(":scope > img")?.getAttribute("src") ?? null,
-    owner
-  );
+  const read = embedPoster(poster);
+  if (read === null) return [];
+  const { title, provider } = read;
+  const image = posterImage(read.image, owner);
   const made = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
     look: Partial<CSSStyleDeclaration>
@@ -653,6 +663,113 @@ function posterContents(owner: Document, poster: string): Node[] {
   said.append(from);
   box.append(play, said);
   return [box];
+}
+
+/** What a core/embed poster says, read from its exact markup. */
+interface EmbedPoster {
+  readonly title: string;
+  readonly provider: string;
+  readonly image: string | null;
+}
+
+/** The first rule of the embed's poster sheet, which the poster begins with. */
+const POSTER_SHEET_START =
+  "html,body{margin:0;height:100%;background:transparent}";
+
+/** The DOM's node kinds this reads by number, as a detached document has them. */
+const TEXT_NODE = 3;
+const ELEMENT_NODE = 1;
+
+/** Whether a node is an element, of any document. */
+function isElement(node: Node | undefined): node is Element {
+  return node?.nodeType === ELEMENT_NODE;
+}
+
+/** Whether `element` carries exactly these attributes, and no other. */
+function hasExactly(
+  element: Element,
+  attributes: Readonly<Record<string, string | true>>
+): boolean {
+  const names = Object.keys(attributes);
+  if (element.attributes.length !== names.length) return false;
+  return names.every(name => {
+    const wanted = attributes[name];
+    const value = element.getAttribute(name);
+    return wanted === true ? value !== null : value === wanted;
+  });
+}
+
+/**
+ * The title, provider and image a core/embed click-to-load poster shows,
+ * or `null` for any document that is not exactly that poster's markup: the
+ * poster's three metas and its sheet in the head, and one link (its address
+ * and a "Play: <title>" label, nothing else) holding an optional picture,
+ * the play mark (its one fixed shape) and the words (the title, then the
+ * provider). A plugin's frame with a similar look but any other markup is
+ * not recognised.
+ */
+function embedPoster(poster: string): EmbedPoster | null {
+  const parsed = new DOMParser().parseFromString(poster, "text/html");
+  const root = parsed.documentElement;
+  if (![...root.attributes].every(attribute => attribute.name === "lang")) {
+    return null;
+  }
+  const head = [...parsed.head.children];
+  const [charset, scheme, referrer, sheet] = head;
+  if (
+    head.length !== 4 ||
+    charset === undefined ||
+    !hasExactly(charset, { charset: "utf-8" }) ||
+    scheme === undefined ||
+    !hasExactly(scheme, { name: "color-scheme", content: "light dark" }) ||
+    referrer === undefined ||
+    !hasExactly(referrer, {
+      name: "referrer",
+      content: "strict-origin-when-cross-origin",
+    }) ||
+    sheet?.tagName !== "STYLE" ||
+    !(sheet.textContent ?? "").startsWith(POSTER_SHEET_START)
+  ) {
+    return null;
+  }
+  const [link, ...others] = [...parsed.body.children];
+  if (link?.tagName !== "A" || others.length > 0) return null;
+  if (!hasExactly(link, { href: true, "aria-label": true })) return null;
+  const parts = [...link.children];
+  const picture = parts[0]?.tagName === "IMG" ? parts.shift() : undefined;
+  if (picture !== undefined && !hasExactly(picture, { src: true, alt: "" })) {
+    return null;
+  }
+  const [play, words, ...rest] = parts;
+  if (
+    rest.length > 0 ||
+    play === undefined ||
+    !hasExactly(play, { class: "play", "aria-hidden": "true" }) ||
+    play.innerHTML !==
+      `<svg viewBox="0 0 24 24"><path d="${PLAY_PATH}"></path></svg>` ||
+    words === undefined ||
+    !hasExactly(words, { class: "words", "aria-hidden": "true" })
+  ) {
+    return null;
+  }
+  const [said, from, ...after] = [...words.childNodes];
+  if (
+    after.length > 0 ||
+    said === undefined ||
+    said.nodeType !== TEXT_NODE ||
+    !isElement(from) ||
+    !hasExactly(from, { class: "provider" }) ||
+    from.children.length > 0
+  ) {
+    return null;
+  }
+  const title = said.textContent ?? "";
+  if (link.getAttribute("aria-label") !== `Play: ${title}`) return null;
+  return {
+    title,
+    provider: from.textContent ?? "",
+    image: picture?.getAttribute("src") ?? null,
+  };
 }
 
 /** What the browser writes on a button-like field when it names none. */
@@ -742,6 +859,10 @@ function plainCopy(drawn: Element): PlainCopy {
       }
       group.replaceChildren(...control.childNodes);
       control.replaceWith(group);
+      // Matched like any stand-in: a look written for the link's own tag.
+      const drawnLink = sourceOf.get(control);
+      if (drawnLink !== undefined) sourceOf.set(group, drawnLink);
+      stands.push(group);
       continue;
     }
     const original = sourceOf.get(control);
@@ -773,6 +894,13 @@ function plainCopy(drawn: Element): PlainCopy {
     media.removeAttribute("autoplay");
     media.setAttribute("preload", "none");
   }
+  // The drawing keeps the only element with each id: a page reading one
+  // by its id finds the drawing's, never the copy's. An element that had
+  // one has its looks matched, so a rule written for the id still shows.
+  const named = [copy, ...copy.querySelectorAll("[id]")].filter(element =>
+    element.hasAttribute("id")
+  );
+  for (const element of named) element.removeAttribute("id");
   // A stand-in, and everything inside one, may have been styled by its tag
   // (a page's `a {}`, the browser's own button, a disclosure's icon chosen
   // by `details > summary`): those are the elements whose looks are matched.
@@ -783,7 +911,8 @@ function plainCopy(drawn: Element): PlainCopy {
     changed.add(plain);
     for (const inner of plain.querySelectorAll("*")) changed.add(inner);
   }
-  const drawnFrom = [...copy.querySelectorAll("*")]
+  for (const element of named) changed.add(element);
+  const drawnFrom = [copy, ...copy.querySelectorAll("*")]
     .filter(element => changed.has(element))
     .flatMap(element => {
       const original = sourceOf.get(element);
@@ -803,8 +932,10 @@ function matchLooks(
   drawnFrom: readonly (readonly [Element, Element])[],
   view: Window
 ): void {
-  for (const [copied, original] of drawnFrom) {
-    if (!(copied instanceof HTMLElement)) continue;
+  for (const [element, original] of drawnFrom) {
+    // HTML and SVG elements alike carry an inline style to write on.
+    if (!("style" in element)) continue;
+    const copied = element as Element & ElementCSSInlineStyle;
     const was = view.getComputedStyle(original);
     const is = view.getComputedStyle(copied);
     // Every value read before any is written: a write between two reads
@@ -909,7 +1040,14 @@ function usePlainCopy(
       // page's pending style and layout are settled first and timed apart:
       // the first copy in a frame pays for the frame's own work there.
       const started = view?.performance.now();
-      const drawing = source.querySelector(`.${PAGE_CLASS}`)?.innerHTML;
+      const drawn = source.querySelector(`.${PAGE_CLASS}`);
+      // The markup and the controls' live state, which a property sets
+      // without changing the markup: a list's choice, a box's tick, a
+      // field's text.
+      const drawing =
+        drawn === null
+          ? undefined
+          : `${drawn.innerHTML}\u0000${controlState(drawn)}`;
       if (drawing !== undefined && drawing === copiedFrom) return;
       copiedFrom = drawing;
       void into.offsetHeight;
@@ -979,10 +1117,15 @@ function usePlainCopy(
     };
     source.addEventListener("load", loaded, true);
     source.addEventListener("play", played, true);
+    // A control whose state changes without its markup says so by these.
+    source.addEventListener("input", later, true);
+    source.addEventListener("change", later, true);
     return () => {
       changes?.disconnect();
       source.removeEventListener("load", loaded, true);
       source.removeEventListener("play", played, true);
+      source.removeEventListener("input", later, true);
+      source.removeEventListener("change", later, true);
       if (pending !== 0) view?.cancelAnimationFrame(pending);
     };
     // The scheme is read when the copy is made: a new one (the device's,

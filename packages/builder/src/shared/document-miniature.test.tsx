@@ -185,6 +185,18 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
         srcDoc: props.text ?? "",
       }),
   } as never,
+  "acme/named": {
+    name: "acme/named",
+    version: 1,
+    description: "A block that gives itself an id.",
+    example: { props: {} },
+    render: ({ props }: { props: { text?: string } }) =>
+      createElement(
+        "p",
+        { "data-testid": "drawn", id: "acme-named" },
+        props.text ?? ""
+      ),
+  } as never,
   "acme/broken": {
     name: "acme/broken",
     version: 1,
@@ -972,6 +984,17 @@ describe("a picture drawn with its links as plain text", () => {
     expect(page?.firstElementChild).not.toBe(before);
   });
 
+  /** A core/embed click-to-load poster, exactly as the embed writes it. */
+  function embedPoster(body: string): string {
+    return (
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<meta name="color-scheme" content="light dark">' +
+      '<meta name="referrer" content="strict-origin-when-cross-origin">' +
+      "<style>html,body{margin:0;height:100%;background:transparent}a{color:#fff}</style>" +
+      `</head><body>${body}</body></html>`
+    );
+  }
+
   /** A picture of one frame holding `poster`, and what its copy shows. */
   function framed(poster: string) {
     const { container } = render(
@@ -993,12 +1016,13 @@ describe("a picture drawn with its links as plain text", () => {
 
   it("draws an embed's poster from its picture, title and provider, with no frame or link", () => {
     const copy = framed(
-      "<!doctype html><html><head><style>a{color:#fff}</style></head><body>" +
+      embedPoster(
         '<a href="https://www.youtube.com/embed/x?autoplay=1" aria-label="Play: Spring tour">' +
-        '<img src="https://cdn.example/poster.jpg" alt="">' +
-        '<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>' +
-        '<span class="words" aria-hidden="true">Spring tour<span class="provider">YouTube</span></span>' +
-        "</a></body></html>"
+          '<img src="https://cdn.example/poster.jpg" alt="">' +
+          '<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>' +
+          '<span class="words" aria-hidden="true">Spring tour<span class="provider">YouTube</span></span>' +
+          "</a>"
+      )
     );
     expect(copy.tagName).toBe("SPAN");
     expect(copy.querySelector("img")?.getAttribute("src")).toBe(
@@ -1032,12 +1056,98 @@ describe("a picture drawn with its links as plain text", () => {
         }
       }
     }
-    // The script address is dropped, and only the title's own text is read.
-    expect(shaped.querySelector("img")).toBeNull();
-    expect(shaped.textContent).toBe("TitleProvider");
+    // Not the embed's exact poster (handlers, no head), so not drawn at all.
+    expect(shaped.textContent).toBe("");
     // Anything but the poster's own shape is an empty box.
     expect(other.textContent).toBe("");
     expect(ran).not.toHaveBeenCalled();
+  });
+
+  it("drops a poster picture's script address, and refuses a look-alike that is not the embed's markup", () => {
+    const scripted = framed(
+      embedPoster(
+        '<a href="https://www.youtube.com/embed/x" aria-label="Play: Tour">' +
+          '<img src="javascript:nxHostileRan()" alt="">' +
+          '<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>' +
+          '<span class="words" aria-hidden="true">Tour<span class="provider">YouTube</span></span>' +
+          "</a>"
+      )
+    );
+    // The embed's poster, so drawn: with its words, without the address.
+    expect(scripted.textContent).toBe("TourYouTube");
+    expect(scripted.querySelector("img")).toBeNull();
+    // A plugin's frame with the same classes but none of the poster's head
+    // is not the embed's poster: a box of its size.
+    const lookalike = framed(
+      '<a href="/x" aria-label="Play: Tour"><span class="play"></span>' +
+        '<span class="words">Tour<span class="provider">Mine</span></span></a>'
+    );
+    expect(lookalike.textContent).toBe("");
+  });
+
+  it("leaves every id to the drawing, so a page reading one finds the drawing's", () => {
+    const { container } = render(
+      <DocumentMiniature
+        documents={[
+          doc("00000000-0000-4000-8000-0000000000b1", "Named", "acme/named"),
+        ]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const visible = container.querySelector('[data-slot="picture-surface"]');
+    expect(visible?.textContent).toContain("Named");
+    expect(visible?.querySelectorAll("[id]")).toHaveLength(0);
+    expect(
+      document
+        .getElementById("acme-named")
+        ?.closest('[data-slot="picture-source"]')
+    ).not.toBeNull();
+  });
+
+  it("is copied again when a control's state changes without its markup", async () => {
+    const { container } = render(
+      <DocumentMiniature
+        documents={[
+          doc("00000000-0000-4000-8000-0000000000b2", "", "acme/controls"),
+        ]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const visible = container.querySelector('[data-slot="picture-surface"]');
+    expect(visible?.querySelector(".acme-select")?.textContent).toBe("Bravo");
+    const source = document.body.querySelector('[data-slot="picture-source"]');
+    const select = source?.querySelector<HTMLSelectElement>(".acme-select");
+    if (select === null || select === undefined) throw new Error("no list");
+    select.selectedIndex = 0;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() =>
+      expect(visible?.querySelector(".acme-select")?.textContent).toBe("Alpha")
+    );
+  });
+
+  it("records its timings only where the page asks for them", () => {
+    const measure = vi.spyOn(performance, "measure");
+    const draw = () =>
+      render(
+        <DocumentMiniature
+          documents={[LINKS]}
+          render={RENDER}
+          session={createMiniatureSession()}
+          linksAsText
+        />
+      );
+    const first = draw();
+    expect(measure).not.toHaveBeenCalled();
+    first.unmount();
+    document.documentElement.setAttribute("data-nx-picture-timings", "");
+    draw();
+    expect(measure).toHaveBeenCalled();
+    document.documentElement.removeAttribute("data-nx-picture-timings");
+    measure.mockRestore();
   });
 
   it("is not copied again when nothing in its drawing changed", async () => {

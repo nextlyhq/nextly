@@ -339,8 +339,13 @@ test.describe("pictures drawn inside a link or an option", () => {
           for (const entry of list.getEntries()) frames.push(entry.duration);
         }).observe({ type: "long-animation-frame" });
       });
+      // The copies' timings are recorded only where the page asks, and from
+      // a clean timeline, before the tab draws any picture.
+      await page.evaluate(() => {
+        document.documentElement.setAttribute("data-nx-picture-timings", "");
+        performance.clearMeasures();
+      });
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      await page.evaluate(() => performance.clearMeasures());
       for (const title of titles) {
         const tile = page.getByRole("option", { name: title, exact: true });
         await tile.scrollIntoViewIfNeeded();
@@ -399,9 +404,18 @@ test.describe("pictures drawn inside a link or an option", () => {
         description: summary,
       });
       console.log(`picture copies — ${summary}`);
-      // A baseline run draws the pictures as the renderer does, with no
-      // copies to count: it only reports the panel's long frames.
-      if (process.env.NEXTLY_E2E_PICTURE_BASELINE === "1") return;
+      // A baseline is a build whose saved-section pictures do not ask for
+      // plain copies (made by editing that one call before the build): it
+      // reports the panel's long frames for comparison. The run proves it is
+      // one: no tile's picture is a plain copy.
+      if (process.env.NEXTLY_E2E_PICTURE_BASELINE === "1") {
+        const copied = await page
+          .getByRole("option")
+          .locator(".nx-picture[data-nx-picture]")
+          .count();
+        expect(copied, "a baseline build draws no plain copies").toBe(0);
+        return;
+      }
       expect(timings.length).toBeGreaterThanOrEqual(20);
       // A frame's budget: no copy's own work (settling aside) holds the
       // panel up for longer.
