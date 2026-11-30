@@ -257,7 +257,7 @@ Local boot is one command: `pnpm install && pnpm dev:app` from a fresh clone lan
 
 Nextly sends anonymous usage data under a random ID, so the team can see which features are used and where installs fail. Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
-Releases up to now: the installer (`create-nextly-app`) and the `nextly` CLI send it, and a running site sends nothing. They send nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal.
+Releases up to now: the installer (`create-nextly-app`) and the `nextly` CLI send it, and a running site sends nothing. They have one exception to the list above: when a `nextly` command fails, they send the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`. They send nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal.
 
 Still to come, from the release that adds the new usage data: runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal. CI runs and deploy builds are not counted. A running site sends three first-time milestones and one small daily summary from its server, unless its "Share anonymous usage data" switch is off.
 

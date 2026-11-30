@@ -9,6 +9,12 @@ Nextly sends anonymous usage data so the team can see which features are used, w
 
 Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
+{/* releases-up-to-now start (1 of 2). */}
+
+Releases up to now have one exception: when a `nextly` command fails, they send the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`.
+
+{/* releases-up-to-now end (1 of 2) */}
+
 A random ID is made on first run and kept on your machine. Neither it nor any other ID on this page is linked to an account or an email.
 
 ## How to turn it off
@@ -26,14 +32,15 @@ NEXTLY_TELEMETRY_DISABLED=1 nextly migrate
 DO_NOT_TRACK=1 nextly migrate
 ```
 
-`1` and `true` both work for either variable. `nextly telemetry enable` turns it back on, and `nextly telemetry reset` makes a new random ID. Each of the three takes `--dry-run`, which names the setting it would change and changes nothing.
+Set either variable to `1`. `nextly telemetry enable` turns usage data back on. `nextly telemetry reset` makes a new random ID, turns usage data back on, and shows the notice again. Each of the three commands takes `--dry-run`, which names the settings it would change and changes nothing.
 
 Still to come, with the release that adds the new usage data:
 
+- `true` works as well as `1` for either variable.
 - `create-nextly-app --no-telemetry` sends nothing for that install, and turns usage data off on the machine, as `nextly telemetry disable` does.
 - A running site has a "Share anonymous usage data" switch, on the first admin screen and in Settings. Setting `NEXTLY_TELEMETRY_DISABLED` or `DO_NOT_TRACK` on the site's server turns it off and locks the switch.
 
-{/* releases-up-to-now start. This section describes the installer and the CLI as released today. It goes when they move to the list under "Still to come". */}
+{/* releases-up-to-now start (2 of 2). This section and the sentence marked 1 of 2 describe the installer and the CLI as released today. Both go when they move to the list under "Still to come". */}
 
 ## What releases up to now send
 
@@ -44,9 +51,11 @@ Installer and CLI usage data:
 - When an install starts: whether `--yes`, `--skip-install` or `--use-yalc` was used.
 - The template chosen (`blank`, `blog` or `plugin`), the approach (`code-first`, `visual` or `both`) and the database (`sqlite`, `postgresql` or `mysql`).
 - How long the install and its dependency step took, and, when one failed, the stage it stopped at and a fixed error code.
-- For each `nextly` command: the command, recorded as `nextly` when it starts and finishes, and as the first word typed after `nextly` when it fails; how many flags it was given, never their names or values; how long it took; and a fixed error code when it failed.
-- On every event: the tool's name and version, the Node.js version, the operating system and processor type, the package manager, whether it ran in CI or Docker, a random ID for that one run, and the version of the list of events.
+- For each `nextly` command: the command, recorded as `nextly` when it starts and finishes, and as the first word typed after `nextly` when it fails. That word can be an option with its value, so a failing run started as `nextly --cwd=/path/to/project migrate` sends that folder path.
+- Also for each command: how many options it ran with, counting the CLI's own defaults, never their names or values; how long it took when it finished; and a fixed error code when it failed.
+- On every event: the tool's name and version, the Node.js version, the operating system and processor type, the package manager, whether it ran in CI or Docker, a random ID for that one run, the version of the list of events, and the time.
 - On `nextly` events only: a one-way hash of the project folder's path, salted with a random value that never leaves your machine.
+- PostHog, the service that receives them, is told not to work out a location from the request.
 
 The fixed error codes are `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict` and `unknown`.
 
@@ -68,7 +77,7 @@ The code for releases up to now: [`packages/telemetry/src/events.ts`](https://gi
 
 ## Still to come
 
-From the release that adds the new usage data, the installer, the CLI and a running site send only the events and properties below. Anything not on these lists is dropped before it is sent, and dropped again when it arrives. This release has not shipped yet.
+From the release that adds the new usage data, the installer, the CLI and a running site send only the events and properties below. Anything not on these lists is dropped before it is sent. Each event also carries the time it was made. This release has not shipped yet.
 
 ### Installer and CLI usage data
 
@@ -116,7 +125,7 @@ Deploy builds:
 
 {/* telemetry-catalog:tools-off-rules end */}
 
-A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own variable is. `AI_AGENT` wins over any other marker. The agent's name is sent only if it is one of these, and as `other` otherwise:
+A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own marker is found: a variable it sets, or Devin's marker file. `AI_AGENT` wins over any other marker. The agent's name is sent only if it is one of these, and as `other` otherwise:
 
 {/* telemetry-catalog:agents start */}
 
