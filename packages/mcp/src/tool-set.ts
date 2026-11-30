@@ -610,33 +610,64 @@ export function buildToolSet<Caller>(
     // twice.
     const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
     try {
-      const valid = await validResult(tool, outcome, binding.logger, requestId);
-      if (!valid) return refuse(NextlyError.internal(), afterRun);
-      const { data, format } = await answerData(
-        tool,
-        valid.result,
-        outcome.page,
-        prepared
-      );
-      const text = answerText(
-        data,
-        answerContext(tool, format, binding.adminOrigin, resolved)
-      );
-      if (text.length > MAX_ANSWER_CHARACTERS) {
-        return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
-      }
-      return server.projectCallToolResult(
-        {
-          content: [{ type: "text", text }],
-          // Every JSON value, not only objects: the protocol library wraps
-          // a list or a single value for the revisions that need an object.
-          structuredContent: data,
-        },
-        tool.outputSchema
+      return await answerFor(
+        server,
+        { binding, resolved, tool, prepared, outcome, requestId },
+        refuse,
+        afterRun
       );
     } catch (error) {
       return refuse(error, afterRun);
     }
+  }
+
+  /**
+   * The answer for an operation that has run: its result checked against its
+   * own schema, put in the asked format, measured against the cap, and sent.
+   * Every refusal here carries `afterRun`, so a tool that changed something is
+   * never told to try again.
+   */
+  async function answerFor(
+    server: Server,
+    run: {
+      readonly binding: ToolBinding<Caller>;
+      readonly resolved: ResolvedName;
+      readonly tool: ServedTool;
+      readonly prepared: PreparedCall;
+      readonly outcome: OperationOutcome;
+      readonly requestId: string;
+    },
+    refuse: (
+      error: unknown,
+      extra?: { readonly next?: string }
+    ) => CallToolResult,
+    afterRun: { readonly next?: string }
+  ): Promise<CallToolResult> {
+    const { binding, resolved, tool, prepared, outcome, requestId } = run;
+    const valid = await validResult(tool, outcome, binding.logger, requestId);
+    if (!valid) return refuse(NextlyError.internal(), afterRun);
+    const { data, format } = await answerData(
+      tool,
+      valid.result,
+      outcome.page,
+      prepared
+    );
+    const text = answerText(
+      data,
+      answerContext(tool, format, binding.adminOrigin, resolved)
+    );
+    if (text.length > MAX_ANSWER_CHARACTERS) {
+      return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
+    }
+    return server.projectCallToolResult(
+      {
+        content: [{ type: "text", text }],
+        // Every JSON value, not only objects: the protocol library wraps a
+        // list or a single value for the revisions that need an object.
+        structuredContent: data,
+      },
+      tool.outputSchema
+    );
   }
 
   return Object.freeze({
