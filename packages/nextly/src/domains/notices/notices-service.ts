@@ -252,7 +252,10 @@ export interface NoticePage {
  * @experimental
  */
 export interface InboxCounts {
-  /** Unread items in both tabs, each collapsed group once. */
+  /**
+   * Unread items in both tabs, each collapsed group once: For you's unread,
+   * and the alerts both unread and still open.
+   */
   total: number;
   /** Unread items in For you. */
   forYou: number;
@@ -650,6 +653,12 @@ export class NoticesService {
    * The Inbox's counts in one answer, each live group once: unread in both
    * tabs and in For you, the open alerts, and the open critical ones.
    *
+   * An alert counts as unread only while it is open: once fixed it no longer
+   * asks for anyone's attention, and it has left the popover, so a number on
+   * the button would point at nothing. It keeps its read state all the same.
+   * `total` is For you's unread plus the unread open alerts; a group never
+   * spans the two tabs, so each is counted once.
+   *
    * @experimental
    */
   async counts(userId: string): Promise<InboxCounts> {
@@ -659,13 +668,13 @@ export class NoticesService {
     const db = this.deps.db;
     const of = (filter: NoticeFilter) =>
       new NoticeQuery(db, userId, kinds, filter).count();
-    const [total, forYou, alerts, critical] = await Promise.all([
-      of({ unread: true }),
+    const [forYou, unreadAlerts, alerts, critical] = await Promise.all([
       of({ tab: "for-you", unread: true }),
+      of({ tab: "alerts", open: true, unread: true }),
       of({ tab: "alerts", open: true }),
       of({ tab: "alerts", open: true, critical: true }),
     ]);
-    return { total, forYou, alerts, critical };
+    return { total: forYou + unreadAlerts, forYou, alerts, critical };
   }
 
   /**

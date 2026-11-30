@@ -926,7 +926,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "group_key" TEXT,
       "resolved_at" INTEGER,
       "done_at" INTEGER,
-      "updated_at" INTEGER NOT NULL DEFAULT 0,
+      "updated_at" INTEGER,
       "critical" INTEGER NOT NULL DEFAULT 0
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notices_dedupe_uidx"

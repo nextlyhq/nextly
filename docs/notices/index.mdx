@@ -15,7 +15,7 @@ Every admin user has their own list, not only super-admins, and nobody sees anyo
 | About | One thing, such as a release, kept as a snapshot so the notice still reads correctly after that thing is deleted                                                   |
 | Once  | A notice is stored once per occurrence: a release that stops twice gives two notices, and the same stop seen twice gives one                                       |
 | Read  | Each notice records when its person read it (`readAt`), and is unread while that is empty. Marking it unread clears the time; reading it again records the new one |
-| Kind  | Each notice has a kind, which says what it is for: what a person did (For you) or a site problem (Alerts) |
+| Kind  | Each notice has a kind, which says what it is for: what a person did (For you) or a site problem (Alerts)                                                          |
 
 ## The Inbox
 
@@ -39,7 +39,8 @@ other tab. A read notice's menu has **Mark as unread**.
 An alert is not over when you read it: it stays in Alerts, marked "stays until fixed", until the
 part of the site it came from says the problem is over. Then it is fixed for everyone who received
 it, and it leaves the Inbox's Alerts tab. A release alert, for example, is fixed when the release is
-scheduled again, cancelled or published, and an alert whose subject was deleted is fixed too.
+scheduled again, cancelled or published, and an alert whose subject was deleted is fixed too. A
+fixed alert no longer counts toward the Inbox button's number, even if you never read it.
 
 While an alert of a critical kind is open, the Inbox button carries a red mark and says so to screen
 readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release and a release
@@ -78,14 +79,14 @@ default, set by `audit.retention`), and a person's notices are deleted with thei
 Over REST, for the signed-in person. The person is always the one signed in: no request can name
 someone else. API keys are refused, since a notice belongs to a person's own inbox.
 
-| Request                                                                                                   | Answer                                                                      |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Request                                                                                                   | Answer                                                                          |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100 |
-| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                   |
-| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                    |
-| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored         |
-| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open    |
-| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                          |
+| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                       |
+| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                        |
+| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored             |
+| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open        |
+| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                              |
 
 `tab` is `for-you` or `alerts`; leave it out for both. `unread=true` lists only unread notices,
 `open=true` only alerts still open, and `done=true` the Done notices instead of the tabs. The count's
@@ -117,8 +118,14 @@ const unread = await nextly.notices.count({ userId, unread: true });
 await nextly.notices.markRead({ userId, all: true });
 
 // Experimental: one tab at a time, the Inbox's counts, unread again, and Done.
-const openAlerts = await nextly.notices.find({ userId, tab: "alerts", open: true });
-const { total, forYou, alerts, critical } = await nextly.notices.counts({ userId });
+const openAlerts = await nextly.notices.find({
+  userId,
+  tab: "alerts",
+  open: true,
+});
+const { total, forYou, alerts, critical } = await nextly.notices.counts({
+  userId,
+});
 await nextly.notices.markRead({ userId, all: true, tab: "for-you" });
 await nextly.notices.markUnread({ userId, ids: [items[0].id] });
 await nextly.notices.markDone({ userId, ids: [items[0].id] });

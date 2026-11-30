@@ -19,10 +19,12 @@
  * notice moves it up, and the list pages in its order. `group_key` is what the
  * kind collapses its items by, or null for an item that stands alone.
  *
- * `updated_at`'s database default is the epoch rather than now: it is only
- * ever used for the rows that already exist when the column is added, and it
- * marks them as not yet carried over, so the upgrade sets them to their
- * `created_at` once and never touches a row written since.
+ * `updated_at` has no database default and may be empty: every write sets it,
+ * and it is empty only on the rows already there when the column is added,
+ * which the upgrade sets to their `created_at` once and never touches a row
+ * written since (`fill-existing-notices`). A date default would be spelled
+ * differently by each database than declared here, and the core comparison
+ * would then find it changed on every run.
  *
  * @module schemas/notices/postgres
  */
@@ -35,7 +37,7 @@ import { boolean, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { NOTICES_INDEXES, pgIndexes } from "../_internal/core-indexes-postgres";
 import { users } from "../users/postgres";
 
-import { NOTICE_UPDATED_AT_UNSET, NOTICES_TABLE } from "./table-name";
+import { NOTICES_TABLE } from "./table-name";
 
 export const nextlyNoticesPg = pgTable(
   NOTICES_TABLE,
@@ -60,9 +62,7 @@ export const nextlyNoticesPg = pgTable(
     groupKey: text("group_key"),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     doneAt: timestamp("done_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .default(NOTICE_UPDATED_AT_UNSET),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
     critical: boolean("critical").notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.

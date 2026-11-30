@@ -7,7 +7,8 @@
  * Needs attention and keeping the sorted ones open) or the wrong reason fails
  * here. A release stays an open, critical alert while it is overdue, however
  * often it is read, and is fixed on the first read after it leaves Needs
- * attention, for its alert alone.
+ * attention, for its alert alone. A fixed alert no longer counts as unread,
+ * though it keeps its read state.
  *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
@@ -37,6 +38,7 @@ import type { NoticesService } from "../notices-service";
 
 const SLUG = "posts";
 const PAST = new Date("2020-01-01T09:00:00.000Z");
+const FUTURE = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
 let current: TestNextly | undefined;
 
@@ -139,6 +141,48 @@ describe.each(getConfiguredTestDialects())(
         open: true,
       });
       expect(stillOpen.rows.map(row => row.subject.id)).toEqual([late]);
+    });
+
+    it("leaves nothing unread when a release stops and is resumed before its owner reads", async () => {
+      const t = await boot(dialect);
+      const owner = await seedLiveAuthor(t);
+      const id = await scheduledRelease(t, owner, "Launch", PAST);
+      const repo = new ReleasesRepository(t.adapter);
+      const [row] = await repo.findReleases({ ids: [id] });
+      // Stopped as the drain stops a due release, which tells its owner.
+      expect(
+        await repo.blockReleases([
+          {
+            id,
+            revision: row!.revision,
+            scheduledAt: row!.scheduledAt ?? PAST,
+          },
+        ])
+      ).toHaveLength(1);
+      const notices = t.getService("noticesService") as NoticesService;
+      expect(await notices.counts(owner)).toEqual({
+        total: 1,
+        forYou: 0,
+        alerts: 1,
+        critical: 1,
+      });
+
+      // Resumed: scheduled again, for later, before the owner looks.
+      expect(await scheduleAsItStands(repo, id, FUTURE, "Europe/Berlin")).toBe(
+        true
+      );
+
+      // Fixed and so not counted, though nobody read it: it keeps its state.
+      expect(await notices.counts(owner)).toEqual({
+        total: 0,
+        forYou: 0,
+        alerts: 0,
+        critical: 0,
+      });
+      const [kept] = (await notices.find({ userId: owner, tab: "alerts" }))
+        .rows;
+      expect(kept).toMatchObject({ readAt: null, kind: "releases.stopped" });
+      expect(kept?.resolvedAt).toBeInstanceOf(Date);
     });
   }
 );

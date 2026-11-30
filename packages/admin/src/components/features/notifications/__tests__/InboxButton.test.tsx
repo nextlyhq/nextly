@@ -95,8 +95,11 @@ vi.mock("@admin/lib/api/protectedApi", () => {
           server.items.alerts.filter(entry => entry.resolvedAt === null);
         if (url.pathname === "/notices/count") {
           // One answer for the button and both tabs, as the route gives it.
+          // An alert counts as unread only while it is open.
           return {
-            total: unread(null),
+            total:
+              unread("for-you") +
+              openAlerts().filter(entry => entry.readAt === null).length,
             forYou: unread("for-you"),
             alerts: openAlerts().length,
             critical: openAlerts().filter(entry => entry.critical).length,

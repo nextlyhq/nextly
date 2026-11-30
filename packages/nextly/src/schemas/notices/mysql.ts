@@ -21,7 +21,7 @@ import {
 import { NOTICES_INDEXES, mysqlIndexes } from "../_internal/core-indexes-mysql";
 import { users } from "../users/mysql";
 
-import { NOTICE_UPDATED_AT_UNSET, NOTICES_TABLE } from "./table-name";
+import { NOTICES_TABLE } from "./table-name";
 
 export const nextlyNoticesMysql = mysqlTable(
   NOTICES_TABLE,
@@ -51,9 +51,7 @@ export const nextlyNoticesMysql = mysqlTable(
     groupKey: varchar("group_key", { length: 191 }),
     resolvedAt: datetime("resolved_at", { fsp: 3 }),
     doneAt: datetime("done_at", { fsp: 3 }),
-    updatedAt: datetime("updated_at", { fsp: 3 })
-      .notNull()
-      .default(NOTICE_UPDATED_AT_UNSET),
+    updatedAt: datetime("updated_at", { fsp: 3 }),
     critical: boolean("critical").notNull().default(false),
   },
   // The indexes are declared once, in `core-indexes`, for every dialect.

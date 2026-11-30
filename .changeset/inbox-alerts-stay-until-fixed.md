@@ -39,7 +39,7 @@ The Inbox's Alerts tab now holds site problems, and an alert stays until it is f
   A release alert is fixed once the release is scheduled again, cancelled or published.
 - While a critical alert is open, the Inbox button carries a red mark and says "1 critical alert"
   to screen readers, even with nothing unread. The Alerts tab counts open alerts; the Inbox's own
-  number is still unread items.
+  number is unread items, where an alert counts only while it is open.
 - An open alert can't be marked Done. The same item recorded again with new content replaces the
   old one (new text, back on top, unread again); an identical repeat changes nothing. Items of a
   kind that groups (by address, form, job kind or plugin) show as one row with their count.
@@ -50,7 +50,8 @@ The Inbox's Alerts tab now holds site problems, and an alert stays until it is f
   `{ total, forYou, alerts, critical }`; new `POST /api/notices/done` and `/undone`; the Direct
   API gains `notices.counts`, `markDone` and `markUndone`. A notice kind now declares `intent`
   and `label`, and may declare `critical`, `audience`, `channels`, `group` and `resolve`.
-- Changed: `GET /api/notices/count` always counts unread items now. Its `unread` parameter is no
+- Changed: `GET /api/notices/count` always counts unread items now, an alert only while it is
+  open. Its `unread` parameter is no
   longer needed and is ignored; a caller that asked without it for every notice gets the unread
   total instead. Its `alerts` is the open alerts, read or not, rather than the unread ones. Read
   the list's `total` for how many notices a tab holds.

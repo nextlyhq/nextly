@@ -12,8 +12,8 @@
  *   For you, which is where workflow notices belong, with its read state as
  *   it was.
  * - `updated_at`, the order the Inbox pages in, starts as each notice's
- *   `created_at`. The column's database default (the epoch) marks the rows
- *   the column was added to, since no notice is ever written at the epoch.
+ *   `created_at`. It is empty only on the rows the column was added to, since
+ *   every write sets it.
  *
  * Idempotent: each statement touches only rows not yet carried over, so a
  * second run changes nothing, and no row a current write made is touched.
@@ -21,7 +21,7 @@
  * @module domains/notices/fill-existing-notices
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, inArray, lt, ne, or, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 
 import { noticesTables } from "../../schemas/notices";
 import { affectedRowCount } from "../../shared/lib/affected-row-count";
@@ -63,6 +63,6 @@ export async function fillExistingNotices(
   const ordered = await handle
     .update(t)
     .set({ updatedAt: t.createdAt })
-    .where(lt(t.updatedAt, t.createdAt));
+    .where(isNull(t.updatedAt));
   return affectedRowCount(alerts, dialect) + affectedRowCount(ordered, dialect);
 }
