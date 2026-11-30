@@ -71,6 +71,7 @@ afterEach(() => {
   cleanup();
   clearBlocks();
   vi.restoreAllMocks();
+  searchFailures = 0;
 });
 
 function nodeOf(
@@ -126,6 +127,9 @@ const PAGE: BlockDocument = {
   ],
 } as BlockDocument;
 
+/** How many of the host's next searches fail, as a host that is down does. */
+let searchFailures = 0;
+
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
@@ -137,9 +141,15 @@ function Host(): React.JSX.Element {
       editor={state}
       contentServices={{
         // The host's search, as the Link's own chip asks it.
-        findLinkTargets: async () => [
-          { id: "p-1", collection: "pages", group: "Pages", title: "Promo" },
-        ],
+        findLinkTargets: async () => {
+          if (searchFailures > 0) {
+            searchFailures -= 1;
+            throw new Error("search unavailable");
+          }
+          return [
+            { id: "p-1", collection: "pages", group: "Pages", title: "Promo" },
+          ];
+        },
       }}
     />
   );
@@ -213,6 +223,21 @@ describe("a container's Link", () => {
     );
   });
 
+  it("asks again for the linked entry's title when the field is come back to after a failed search", async () => {
+    // The Link's chip and the label each look the entry up: both fail.
+    searchFailures = 2;
+    const label = within(linkOf("promo")).getByRole("textbox", {
+      name: "Screen reader label",
+    });
+    // Nothing inside names it and the search failed: nothing to show yet.
+    await waitFor(() => expect(searchFailures).toBe(0));
+    expect(label.getAttribute("placeholder")).toBe("");
+    fireEvent.focus(label);
+    await waitFor(() =>
+      expect(label.getAttribute("placeholder")).toBe("Promo")
+    );
+  });
+
   it("stores what is typed as the link's label, beside the link as it was", () => {
     const label = within(linkOf("card")).getByRole("textbox", {
       name: "Screen reader label",
@@ -247,25 +272,42 @@ describe("a container's Link", () => {
 });
 
 describe("a Text's Content tab", () => {
-  it("says to press ⌘K on a Mac", () => {
-    onPlatform("MacIntel");
-    expect(
-      within(contentOf("words")).getByText(
-        "To link words, select them on the page and press Link (⌘K)."
+  /** The hint's paragraph: the words up to the Link key, and what follows. */
+  function hintOf(content: HTMLElement): HTMLElement {
+    const found = [...content.querySelectorAll("p")].find(each =>
+      (each.textContent ?? "").startsWith(
+        "To link words, select them on the page and press Link ("
       )
-    ).toBeTruthy();
+    );
+    if (found === undefined) throw new Error("no link-words hint");
+    return found;
+  }
+
+  it("says to press ⌘K on a Mac, and Command+K to a screen reader", () => {
+    onPlatform("MacIntel");
+    const hint = hintOf(contentOf("words"));
+    // On screen: the glyphs; read aloud: the words, the glyphs hidden.
+    const shown = hint.querySelector('[aria-hidden="true"]');
+    const spoken = hint.querySelector(".nx-sr-only");
+    expect(shown?.textContent).toBe("⌘K");
+    expect(spoken?.textContent).toBe("Command+K");
+    expect(hint.textContent).toBe(
+      "To link words, select them on the page and press Link (⌘KCommand+K)."
+    );
   });
 
-  it.each(["Win32", "Linux x86_64"])("says to press Ctrl+K on %s", platform => {
-    onPlatform(platform);
-    const content = contentOf("words");
-    expect(
-      within(content).getByText(
+  it.each(["Win32", "Linux x86_64"])(
+    "says to press Ctrl+K on %s, the same on screen and aloud",
+    platform => {
+      onPlatform(platform);
+      const hint = hintOf(contentOf("words"));
+      expect(hint.textContent).toBe(
         "To link words, select them on the page and press Link (Ctrl+K)."
-      )
-    ).toBeTruthy();
-    expect(within(content).queryByText(/⌘/)).toBe(null);
-  });
+      );
+      expect(hint.querySelector('[aria-hidden="true"]')).toBe(null);
+      expect(hint.textContent).not.toContain("⌘");
+    }
+  );
 
   it("is said on a Text only", () => {
     onPlatform("MacIntel");

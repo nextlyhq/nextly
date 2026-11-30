@@ -94,7 +94,10 @@ export interface ContainerProps {
   /**
    * What a screen reader calls a linkable preset's link, where the author
    * names it ("Screen reader label"). Left empty, the link is named as it is
-   * without one.
+   * without one. Stored, and not yet rendered: no preset names its link with
+   * it yet.
+   *
+   * @experimental
    */
   linkLabel?: string;
 }

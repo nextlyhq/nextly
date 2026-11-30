@@ -22,7 +22,7 @@ import { BindableField } from "../bindings/binding-controls";
 import type { EditorState } from "../editor-state";
 import { LINK_HINT_WORDS } from "../editor-words";
 import { useLiveDraft } from "../live-draft";
-import { keyHint } from "../shell/key-hint";
+import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
@@ -229,7 +229,9 @@ function LinkLabelField({
           group,
           Object.fromEntries(props.map(each => [each.name, each.value]))
         );
-  const { lookup } = useStoredTarget(services?.findLinkTargets, linked);
+  // A failed lookup is asked again when the author comes back to the field,
+  // as the Link's chip asks again when they come back to it.
+  const { lookup, retry } = useStoredTarget(services?.findLinkTargets, linked);
   const title = lookup.kind === "found" ? lookup.target.title : undefined;
   const stored = typeof prop.value === "string" ? prop.value : "";
   const live = useLiveDraft(stored);
@@ -254,6 +256,7 @@ function LinkLabelField({
         value={live.draft}
         placeholder={placeholder}
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
+        onFocus={retry}
         onBlur={send}
         onChange={event => live.type(event.target.value, write)}
         onKeyDown={event => {
@@ -279,9 +282,23 @@ export function LinkWordsHint(): React.JSX.Element | null {
     setApple(detectApplePlatform());
   }, []);
   const keys = apple === null ? null : keyHint("mod+k", apple);
-  if (keys === null) return null;
+  const spoken = apple === null ? null : spokenKeyHint("mod+k", apple);
+  if (keys === null || spoken === null) return null;
+  // The glyphs read well on screen and badly aloud ("⌘" is skipped or read
+  // as a symbol), so a screen reader is given the keys in words instead.
   return (
-    <p className="nx-inspector__note">{LINK_HINT_WORDS.linkWords(keys)}</p>
+    <p className="nx-inspector__note">
+      {LINK_HINT_WORDS.linkWords} (
+      {keys === spoken ? (
+        keys
+      ) : (
+        <>
+          <span aria-hidden="true">{keys}</span>
+          <span className="nx-sr-only">{spoken}</span>
+        </>
+      )}
+      ).
+    </p>
   );
 }
 
