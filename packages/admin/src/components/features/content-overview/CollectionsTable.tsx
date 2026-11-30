@@ -20,7 +20,6 @@ import { Link } from "@admin/components/ui/link";
 import { DataTableView } from "@admin/components/ui/table/data-table";
 import type { NextlyColumn } from "@admin/components/ui/table/data-table";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { groupCollections } from "@admin/lib/content-groups";
 import { plural } from "@admin/lib/count-words";
@@ -190,9 +189,8 @@ export function CollectionsTable({
   search: string;
 }): JSX.Element {
   const headingId = useId();
-  const { customGroups } = useBranding();
   const matched = searchSidebarCollections([...collections], search);
-  const groups = groupCollections(matched, customGroups);
+  const groups = groupCollections(matched);
   // Headings only where a group is named; a list of ungrouped collections
   // alone is one table with no heading of its own.
   const grouped = groups.some(group => group.slug !== null);

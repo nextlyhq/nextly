@@ -27,7 +27,8 @@ const POSTS = { name: "posts", label: "Posts" } as ApiCollection;
 const PRODUCTS = {
   name: "products",
   label: "Products",
-  admin: { sidebarGroup: "shop" },
+  // Its group as the server answers it: the `sidebarGroup` slug, named.
+  admin: { sidebarGroup: "shop", group: "Online shop" },
 } as ApiCollection;
 
 const lists = vi.hoisted(() => ({ collections: [] as unknown[] }));
@@ -39,12 +40,6 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   }),
   useSidebarSingleList: () => ({ hasArrived: false, items: [] }),
 }));
-vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({
-    customGroups: [{ slug: "shop", name: "Online shop" }],
-  }),
-}));
-
 const RAIL: MainMenuItem[] = [
   { id: "dashboard", label: "Dashboard", icon: () => null, href: "/admin" },
 ];
@@ -99,7 +94,7 @@ describe("the kept Content panel", () => {
       {
         slug: "products",
         label: "Products",
-        group: { slug: "shop", label: "Online shop" },
+        group: { slug: "Online shop", label: "Online shop" },
       },
       { slug: "posts", label: "Posts" },
     ]);
