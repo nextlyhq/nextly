@@ -121,6 +121,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { ReuseMark } from "../block-icon";
 import type { EditorState } from "../editor-state";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
@@ -301,6 +302,7 @@ function BlockMenuItems({
   // lock's reason where a lock refuses it.
   const { actions, depthMoves } = useSelectionVerbs(editor, true);
   const run = React.useMemo(() => blockActionRunners(verbs), [verbs]);
+  const familyId = React.useId();
 
   /*
    * Move in and Move out, after Move down: the menu's way to every move a
@@ -339,16 +341,40 @@ function BlockMenuItems({
             disabled={!action.enabled}
             // Stacked once there is a reason, so the explanation sits under
             // the verb rather than running on from it.
-            className={
+            className={[
               action.reason === undefined && action.note === undefined
                 ? undefined
-                : "flex-col items-start gap-0.5"
-            }
+                : "flex-col items-start gap-0.5",
+              // Room at the end for the mark of what the verb makes.
+              "family" in action && action.family !== undefined
+                ? "relative pr-20"
+                : undefined,
+            ]
+              .filter(part => part !== undefined)
+              .join(" ") || undefined}
             onSelect={() => {
               action.run();
             }}
+            // What the verb makes, said after its name.
+            aria-describedby={
+              "family" in action && action.family !== undefined
+                ? `${familyId}-${action.id}`
+                : undefined
+            }
           >
             <span>{action.label}</span>
+            {"family" in action && action.family !== undefined ? (
+              // What the verb makes, at the item's end, beside its first line.
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-2 flex"
+              >
+                <ReuseMark
+                  family={action.family}
+                  id={`${familyId}-${action.id}`}
+                />
+              </span>
+            ) : null}
             {action.reason === undefined ? null : (
               // Part of the item's own content, so it is both on screen and
               // in the name the item is announced by. Nothing here stays

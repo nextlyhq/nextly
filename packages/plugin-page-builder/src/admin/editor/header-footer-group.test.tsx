@@ -237,6 +237,25 @@ describe("the Header & footer group", () => {
     ]);
   });
 
+  it("marks every header & footer Linked, said after its name", () => {
+    render(<HeaderFooterGroup folds={folds} />);
+    const links = screen
+      .getAllByRole("link")
+      .filter(link => link.closest("li")?.querySelector(".nx-reuse-mark"));
+    expect(links).toHaveLength(5);
+    for (const link of links) {
+      expect(link.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+      expect(
+        document.getElementById(link.getAttribute("aria-describedby") ?? "")
+          ?.textContent
+      ).toBe("Linked");
+    }
+    // The name is still the header & footer's own, with no mark in it.
+    expect(
+      screen.getByRole("link", { name: /^Site default.*11 pages$/ })
+    ).toBeTruthy();
+  });
+
   it("draws each set's picture, from its regions", () => {
     render(<HeaderFooterGroup folds={folds} />);
     expect(

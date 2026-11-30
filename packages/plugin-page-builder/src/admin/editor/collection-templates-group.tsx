@@ -23,6 +23,7 @@
  *
  * @module admin/editor/collection-templates-group
  */
+import { ReuseMark } from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { navigateTo, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -241,11 +242,14 @@ function TemplateRow({
   onOpen: () => void;
 }): React.JSX.Element {
   const note = noteOf(template);
+  const familyId = React.useId();
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
+        // Linked: said after the row's name, as its mark shows it.
+        aria-describedby={familyId}
         className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-left text-sm hover:bg-[color:var(--nx-builder-hover)]"
       >
         <span
@@ -259,6 +263,9 @@ function TemplateRow({
             {template.collectionLabel}
           </span>
           <span className="truncate text-xs text-muted-foreground">{note}</span>
+        </span>
+        <span aria-hidden="true" className="ml-auto flex shrink-0">
+          <ReuseMark family="linked" id={familyId} />
         </span>
       </button>
     </li>

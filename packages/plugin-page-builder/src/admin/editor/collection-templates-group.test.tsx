@@ -158,6 +158,21 @@ describe("the Collection templates group", () => {
     expect(screen.getAllByTestId("template-picture")).toHaveLength(2);
   });
 
+  it("marks every template Linked, said after its collection", () => {
+    render(<CollectionTemplatesGroup folds={folds} />);
+    const blog = screen.getByRole("button", { name: /^Blog post/ });
+    expect(blog.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      document.getElementById(blog.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Linked");
+    expect(
+      screen
+        .getByRole("button", { name: /^Event/ })
+        .querySelector(".nx-reuse-mark")
+    ).not.toBeNull();
+  });
+
   it("marks a template whose collection has no address, from the panel's one read", () => {
     panel = {
       data: {

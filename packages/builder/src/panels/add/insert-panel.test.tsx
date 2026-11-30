@@ -145,6 +145,14 @@ function describedBy(element: HTMLElement): string {
     .join(" ");
 }
 
+/** A group heading's own words, without the family mark it may carry. */
+function headingName(heading: Element | null): string | undefined {
+  if (heading === null) return undefined;
+  const copy = heading.cloneNode(true) as Element;
+  copy.querySelector(".nx-reuse-mark")?.remove();
+  return copy.textContent ?? undefined;
+}
+
 /** The popover beside the panel, or null while none is open. */
 function popover(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".nx-insert-popover");
@@ -1880,6 +1888,35 @@ describe("InsertPanel and the pattern tier", () => {
     expect(screen.queryByRole("option", { name: "Text" })).toBeNull();
   });
 
+  it("marks a saved section Copy, and its hover card says it is added as a copy", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        patterns={[heroPattern(), { ...heroPattern(), id: "faq", title: "FAQ", category: "Help" }]}
+      />
+    );
+
+    openTab("Saved sections");
+    const hero = tile("Hero");
+    expect(hero.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
+    expect(describedBy(hero).endsWith("Copy")).toBe(true);
+    // Each group of saved sections says its family once.
+    const marks = [
+      ...document.querySelectorAll("[cmdk-group-heading] .nx-reuse-mark"),
+    ].map(mark => mark.textContent);
+    expect(marks).toEqual(["Copy", "Copy"]);
+
+    fireEvent.pointerMove(hero);
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")?.textContent
+    ).toBe("CopyAdded as a copy. Change it freely; nothing else changes.");
+    expect(popover()?.querySelector(".nx-insert-popover__reach")).toBeNull();
+  });
+
   it("places a chosen pattern as ONE edit, through the planner", () => {
     registerBlocks([{ ...base, name: "acme/text" }] as never, {
       source: "acme",
@@ -2133,17 +2170,21 @@ describe("the component tier", () => {
     );
 
     const groups = [...document.querySelectorAll("[cmdk-group]")].map(
-      group => ({
-        heading: group.querySelector("[cmdk-group-heading]")?.textContent,
-        options: [...group.querySelectorAll("[role=option]")].map(option =>
-          option.getAttribute("aria-label")
-        ),
-      })
+      group => {
+        const heading = group.querySelector("[cmdk-group-heading]");
+        return {
+          heading: headingName(heading),
+          mark: heading?.querySelector(".nx-reuse-mark")?.textContent,
+          options: [...group.querySelectorAll("[role=option]")].map(option =>
+            option.getAttribute("aria-label")
+          ),
+        };
+      }
     );
     expect(groups).toEqual([
-      { heading: "Layout", options: ["Box"] },
-      { heading: "Your components", options: ["Header"] },
-      { heading: "More blocks", options: ["Text"] },
+      { heading: "Layout", mark: undefined, options: ["Box"] },
+      { heading: "Your components", mark: "Linked", options: ["Header"] },
+      { heading: "More blocks", mark: undefined, options: ["Text"] },
     ]);
     const header = tile("Header");
     expect(header.querySelector(".nx-block-icon svg")).not.toBeNull();
@@ -2153,8 +2194,80 @@ describe("the component tier", () => {
     expect(header.getAttribute("data-kind")).toBe("component");
     expect(tile("Box").getAttribute("data-kind")).toBe("block");
     expect(describedBy(header)).toBe(
-      "Goes at the end of the page. The site header."
+      "Goes at the end of the page. The site header. Linked"
     );
+  });
+
+  it("marks a component Linked under its name, and its hover card says so with its reach", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    const card = {
+      ...headerComponent(),
+      usedOn: 6,
+      document: {
+        ...headerComponent().document,
+        exposed: [
+          {
+            id: "f1",
+            label: "Title",
+            nodeId: "d1",
+            type: "text",
+            propPath: "text",
+          },
+          {
+            id: "f2",
+            label: "Hidden",
+            nodeId: "d1",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        components={[card]}
+        componentDefinitions={lookupFor(card)}
+      />
+    );
+
+    const header = tile("Header");
+    const mark = header.querySelector(
+      ".nx-insert-panel__named > .nx-reuse-mark"
+    );
+    expect(mark?.textContent).toBe("Linked");
+    expect(mark?.getAttribute("data-family")).toBe("linked");
+    // Its name is still the tile's name alone.
+    expect(header.getAttribute("aria-label")).toBe("Header");
+    // A block carries no mark.
+    expect(tile("Text").querySelector(".nx-reuse-mark")).toBeNull();
+
+    fireEvent.pointerMove(header);
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")?.textContent
+    ).toBe("LinkedEdit it once and every page updates.");
+    expect(
+      popover()?.querySelector(".nx-insert-popover__reach")?.textContent
+    ).toBe("Used on 6 pages · 2 properties");
+  });
+
+  it("says no reach the library did not count", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        components={[headerComponent()]}
+        componentDefinitions={lookupFor(headerComponent())}
+      />
+    );
+    fireEvent.pointerMove(tile("Header"));
+    expect(popover()?.querySelector(".nx-insert-popover__family")).not.toBeNull();
+    expect(popover()?.querySelector(".nx-insert-popover__reach")).toBeNull();
   });
 
   it("finds a component by search, in the Blocks tab", () => {

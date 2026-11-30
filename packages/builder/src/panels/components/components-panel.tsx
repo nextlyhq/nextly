@@ -36,9 +36,10 @@ import { Input } from "@nextlyhq/ui";
 import { CornerDownRight, PencilLine } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../block-icon";
 import type { EditorState } from "../../editor-state";
 import { EDITOR_WORDS } from "../../editor-words";
+import { REUSE_FAMILY_WORDS } from "../../glossary/words";
 import {
   beginEntryDrag,
   InsertAnnouncement,
@@ -50,6 +51,7 @@ import {
   type InsertPanelProps,
   type LibraryTierState,
 } from "../add/insert-panel";
+import { componentReach } from "../add/insert-panel-tiles";
 import {
   filterEntries,
   unplaceableComponentEntries,
@@ -200,9 +202,18 @@ export function ComponentsPanel({
   const listRef = React.useRef<HTMLUListElement | null>(null);
 
   // The heading, the placement line and the notes are drawn with Add's own
-  // classes, so the two panels on one rail read as one design.
+  // classes, so the two panels on one rail read as one design. The heading
+  // says the family once, and the line under it what that means.
   const header = (
-    <h2 className="nx-insert-panel__title">{EDITOR_WORDS.components}</h2>
+    <>
+      <h2 className="nx-insert-panel__title nx-components-panel__title">
+        {EDITOR_WORDS.components}
+        <ReuseMark family="linked" />
+      </h2>
+      <p className="nx-components-panel__family">
+        {REUSE_FAMILY_WORDS.componentsLine}
+      </p>
+    </>
   );
   const firstPlace = rest;
   if (firstPlace === undefined) {
@@ -410,9 +421,12 @@ function ComponentRow({
   // with nothing to place.
   const placeable = offer !== undefined;
   const aside = placeable ? tileAside(offer, document) : NOTHING_TO_PLACE;
+  const reach = componentReach(entry);
   const described = [
     aside === undefined ? undefined : `${id}-where`,
     entry.description === "" ? undefined : `${id}-what`,
+    reach === undefined ? undefined : `${id}-reach`,
+    `${id}-family`,
   ]
     .filter(part => part !== undefined)
     .join(" ");
@@ -461,6 +475,19 @@ function ComponentRow({
               {entry.description}
             </span>
           )}
+          {reach === undefined ? null : (
+            <span
+              id={`${id}-reach`}
+              className="nx-components-panel__description"
+              aria-hidden="true"
+            >
+              {reach}
+            </span>
+          )}
+        </span>
+        {/* Described by, not part of, the row's name, as its other words. */}
+        <span aria-hidden="true" className="nx-components-panel__mark">
+          <ReuseMark family="linked" id={`${id}-family`} />
         </span>
       </button>
       {onEdit === undefined ? null : (
