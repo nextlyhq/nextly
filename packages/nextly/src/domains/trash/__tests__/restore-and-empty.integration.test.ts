@@ -82,6 +82,13 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "slug", unique: true }),
+          // A unique field no one but trusted code may write.
+          text({
+            name: "code",
+            unique: true,
+            localized: false,
+            access: { create: () => false, update: () => false },
+          }),
         ],
       }),
     ],
@@ -438,6 +445,42 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await purgeExpiredTrash(t.adapter, new Date(now + 31 * DAY_MS));
     await prune(now + 31 * DAY_MS);
     expect(await endedEvents(t, id)).toEqual([]);
+  });
+
+  it("refuses an Editor's new value for a field they may not write, writing nothing", async () => {
+    const t = await boot(dialect);
+    const editor = await withPreset(t, "editor");
+    const made = await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Coded", slug: "coded", code: "c-1" },
+    });
+    const id = String(made.item.id);
+    await t.nextly.delete({ collection: POSTS, id });
+    await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Took the code", slug: "took-code", code: "c-1" },
+    });
+
+    const refused = await restoreOf(t, {
+      id,
+      values: { code: "c-2" },
+      user: { id: editor },
+      overrideAccess: false,
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
+    expect(
+      JSON.stringify(NextlyError.is(refused) && refused.publicData)
+    ).toContain("values.code");
+    expect(await trashed(t, id)).toBe(1);
+    // Trusted server code may give it.
+    expect(await restoreOf(t, { id, values: { code: "c-2" } })).toMatchObject({
+      restored: true,
+      id,
+    });
   });
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {

@@ -11,6 +11,7 @@ import { loadedDialect } from "../../database/dialect-tables";
 export { TRASH_TABLE } from "./table-name";
 export type {
   IncomingSource,
+  IncomingSourceKind,
   KeptIncoming,
   KeptLinks,
   KeptRow,

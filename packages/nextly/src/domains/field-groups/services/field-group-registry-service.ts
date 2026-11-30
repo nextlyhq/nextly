@@ -460,6 +460,46 @@ export class FieldGroupRegistryService extends BaseRegistryService<
     return this.lookingUp(executor, () => this.storedTableNames(executor));
   }
 
+  /**
+   * Every stored field group's slug, table and fields, read on `executor` as
+   * {@link getAllTableNames} reads the tables, through the same lookup and the
+   * same deserializing: for work inside a write's transaction that needs each
+   * group's definition beside its table, such as finding the rows of other
+   * entries' field groups that point at an entry being deleted.
+   */
+  async getAllDefinitionsOn(
+    executor?: unknown
+  ): Promise<{ slug: string; tableName: string; fields: unknown[] }[]> {
+    return this.lookingUp(executor, () => this.storedDefinitions(executor));
+  }
+
+  private async storedDefinitions(
+    executor?: unknown
+  ): Promise<{ slug: string; tableName: string; fields: unknown[] }[]> {
+    try {
+      const rows = await this.adapter.select<Record<string, unknown>>(
+        await this.resolveRegistryTableName(),
+        { columns: ["slug", "table_name", "fields"] },
+        executor
+      );
+      return rows.flatMap(row => {
+        const record = this.deserializeRecord(row);
+        return typeof record.tableName === "string" && record.tableName !== ""
+          ? [
+              {
+                slug: record.slug,
+                tableName: record.tableName,
+                fields: Array.isArray(record.fields) ? [...record.fields] : [],
+              },
+            ]
+          : [];
+      });
+    } catch (error) {
+      if (NextlyError.is(error)) throw error;
+      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+    }
+  }
+
   private async storedTableNames(executor?: unknown): Promise<string[]> {
     try {
       const rows = await this.adapter.select<Record<string, unknown>>(

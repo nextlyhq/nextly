@@ -53,7 +53,7 @@ import {
 } from "../schema/services/field-column-descriptor";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
-import { captureIncoming } from "./capture-incoming";
+import { captureIncoming, type FieldGroupDefinition } from "./capture-incoming";
 import { keepRow } from "./kept-values";
 import { keepLanguageRevisions } from "./language-revisions";
 
@@ -81,6 +81,8 @@ export interface CaptureEntryInput {
   fields: readonly CapturedField[];
   /** Every field group's table, where a field-group row can be. */
   fieldGroupTables: readonly string[];
+  /** Every field group's definition, whose rows can point at the entry. */
+  fieldGroups: readonly FieldGroupDefinition[];
   /** Whether a core table is in the database, asked on the transaction. */
   tableExists: (table: string) => Promise<boolean>;
   /** The database's dialect, which the language counters are read in. */
@@ -360,6 +362,7 @@ export async function captureEntry(
       tableName: input.tableName,
       entryId: input.entryId,
       tableExists: input.tableExists,
+      fieldGroups: input.fieldGroups,
     }),
   };
 }

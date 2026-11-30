@@ -74,12 +74,19 @@ function row(id: string, trashedAt: Date): Row {
   };
 }
 
-async function runAt(db: ReturnType<typeof memoryDb>, now: Date) {
+async function runAt(
+  db: ReturnType<typeof memoryDb>,
+  now: Date,
+  deadline?: Date
+) {
   const job = createTrashPurgeJob({
     adapter: () => db as never,
     now: () => now,
   });
-  await job.handler({} as never, {} as never);
+  await job.handler(
+    {} as never,
+    (deadline === undefined ? {} : { deadline }) as never
+  );
 }
 
 describe("the trash's clean-up job", () => {
@@ -90,6 +97,20 @@ describe("the trash's clean-up job", () => {
     expect(db.rows.map(r => r.id)).toEqual(["a"]);
 
     await runAt(db, new Date(TRASHED.getTime() + 30 * DAY_MS));
+    expect(db.rows).toEqual([]);
+  });
+
+  it("stops at the pass's deadline after a batch, leaving the rest for the next sweep", async () => {
+    const due = Array.from({ length: 150 }, (_, i) =>
+      row(`r${String(i).padStart(3, "0")}`, TRASHED)
+    );
+    const db = memoryDb(due);
+    const later = new Date(TRASHED.getTime() + 31 * DAY_MS);
+
+    await runAt(db, later, new Date(Date.now() - 1));
+    expect(db.rows).toHaveLength(50);
+
+    await runAt(db, later);
     expect(db.rows).toEqual([]);
   });
 

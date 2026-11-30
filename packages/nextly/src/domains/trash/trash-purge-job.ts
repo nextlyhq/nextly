@@ -25,10 +25,14 @@ export function createTrashPurgeJob(deps: {
   return defineJob({
     slug: TRASH_PURGE_JOB,
     sweep: true,
-    handler: async () => {
+    // Bounded by the pass's deadline: a backlog larger than one pass is
+    // removed a batch at a time across sweeps, and never holds up the jobs
+    // queued behind it.
+    handler: async (_input, context) => {
       await purgeExpiredTrash(
         deps.adapter(),
-        (deps.now ?? (() => new Date()))()
+        (deps.now ?? (() => new Date()))(),
+        context?.deadline
       );
     },
   });

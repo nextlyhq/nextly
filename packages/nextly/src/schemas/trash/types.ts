@@ -81,9 +81,12 @@ export type KeptIncoming =
       source?: IncomingSource;
     };
 
+/** The kinds of entity whose rows can point at an entry. */
+export type IncomingSourceKind = "collection" | "single" | "fieldGroup";
+
 /** The entity and field a kept reference came from. */
 export interface IncomingSource {
-  kind: "collection" | "single";
+  kind: IncomingSourceKind;
   slug: string;
   field: string;
 }

@@ -28,6 +28,7 @@ import { MEDIA_USAGE_TABLE } from "../../schemas/media-usage/table-name";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
   TRASH_TABLE,
+  type KeptIncoming,
   type KeptRow,
   type TrashedEntry,
 } from "../../schemas/trash";
@@ -59,6 +60,7 @@ import {
   relationColumnsOf,
   targetSlugsOf,
   type EntityFieldsOf,
+  type RelationColumns,
 } from "./restore-relations";
 import { readTrashRecord, type TrashRecord } from "./trash-records";
 
@@ -397,6 +399,96 @@ function refusePublishedWithPendingEdits(
       "This entry was published and has unpublished edits. Restoring it is not available yet; it stays in the trash.",
     logContext: { trashId, reason: "published-with-pending-edits" },
   });
+}
+
+/**
+ * Every kept row of the entry put back, each as {@link rowToPutBack} gives
+ * it, with each relation to a target gone since emptied, and then each
+ * language's counter, changer and change time, which its rows were put back
+ * without. Answers the fields emptied: in any row, and in the entry's own
+ * row or its rows per language, which the restore's event shows.
+ */
+async function putBackEntryRows(
+  tx: TransactionContext,
+  deps: RestoreDeps,
+  record: TrashRecord,
+  collection: RestoreCollection,
+  asked: {
+    taken: readonly TrashConflict[];
+    values: Readonly<Record<string, unknown>>;
+    columns: RelationColumns;
+    gone: ReadonlySet<string>;
+  }
+): Promise<{ cleared: Set<string>; clearedOwn: Set<string> }> {
+  const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
+  const shown = new Set([collection.tableName, companion]);
+  const cleared = new Set<string>();
+  const clearedOwn = new Set<string>();
+  for (const kept of record.stored.tables) {
+    await putBackTable(
+      tx,
+      deps,
+      kept.table,
+      kept.rows.map(row => {
+        const back = rowToPutBack(
+          kept.table,
+          row,
+          { ...collection, slug: record.scopeSlug },
+          { conflicts: asked.taken, values: asked.values }
+        );
+        for (const field of clearGone(
+          kept.table,
+          back,
+          asked.columns,
+          asked.gone
+        )) {
+          cleared.add(field);
+          if (shown.has(kept.table)) clearedOwn.add(field);
+        }
+        return back;
+      })
+    );
+  }
+  await putBackLanguageRevisions(
+    tx,
+    deps.adapter.getCapabilities().dialect,
+    companion,
+    record.stored.languageRevisions ?? []
+  );
+  return { cleared, clearedOwn };
+}
+
+/**
+ * The entry's own many-to-many links, and what other entries held pointing
+ * at it where that still holds; answers how many could not be put back.
+ */
+async function putBackReferences(
+  tx: TransactionContext,
+  deps: RestoreDeps,
+  record: TrashRecord,
+  targetTables: ReadonlyMap<string, string | undefined>,
+  holds: (kept: KeptIncoming) => boolean
+): Promise<number> {
+  let leftOut = 0;
+  for (const links of record.stored.links) {
+    leftOut += await putBackLinks(
+      tx,
+      deps.adapter,
+      links,
+      record.itemId,
+      targetTables.get(links.targetSlug)
+    );
+  }
+  return (
+    leftOut +
+    (await putBackIncoming(
+      tx,
+      deps.adapter,
+      record.stored.incoming ?? [],
+      record.itemId,
+      holds
+    ))
+  );
 }
 
 /**
@@ -742,52 +834,18 @@ export async function restoreTrashedEntry(
     const taken = await conflictsOf(tx, record, collection, {});
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
-    const cleared = new Set<string>();
-    const clearedOwn = new Set<string>();
-
-    for (const kept of record.stored.tables) {
-      await putBackTable(
-        tx,
-        deps,
-        kept.table,
-        kept.rows.map(row => {
-          const back = rowToPutBack(
-            kept.table,
-            row,
-            { ...collection, slug: record.scopeSlug },
-            { conflicts: taken, values }
-          );
-          for (const field of clearGone(kept.table, back, columns, gone)) {
-            cleared.add(field);
-            if (kept.table === collection.tableName) clearedOwn.add(field);
-          }
-          return back;
-        })
-      );
-    }
-    // Each language's counter, changer and change time, which its rows were
-    // put back without.
-    await putBackLanguageRevisions(
+    const { cleared, clearedOwn } = await putBackEntryRows(
       tx,
-      deps.adapter.getCapabilities().dialect,
-      `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
-      record.stored.languageRevisions ?? []
+      deps,
+      record,
+      collection,
+      { taken, values, columns, gone }
     );
-    let linksLeftOut = 0;
-    for (const links of record.stored.links) {
-      linksLeftOut += await putBackLinks(
-        tx,
-        deps.adapter,
-        links,
-        record.itemId,
-        targetTables.get(links.targetSlug)
-      );
-    }
-    linksLeftOut += await putBackIncoming(
+    const linksLeftOut = await putBackReferences(
       tx,
-      deps.adapter,
-      record.stored.incoming ?? [],
-      record.itemId,
+      deps,
+      record,
+      targetTables,
       holds
     );
     await tx.delete(TRASH_TABLE, {

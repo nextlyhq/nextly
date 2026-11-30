@@ -189,7 +189,14 @@ const REMOVE_BATCH = 100;
  */
 export async function removeFromTrash(
   db: Pick<DrizzleAdapter, "select" | "transaction">,
-  selection: TrashSelection
+  selection: TrashSelection,
+  options: {
+    /**
+     * When to stop taking another batch: one batch is always removed, so a
+     * pass makes progress, and the rest is left to the next.
+     */
+    until?: Date;
+  } = {}
 ): Promise<TrashListItem[]> {
   if (selectsNothing(selection)) return [];
   const removed: TrashListItem[] = [];
@@ -214,6 +221,9 @@ export async function removeFromTrash(
       }
     });
     if (batch.length < REMOVE_BATCH) break;
+    if (options.until !== undefined && Date.now() >= options.until.getTime()) {
+      break;
+    }
   }
   return removed;
 }
@@ -224,9 +234,14 @@ export async function removeFromTrash(
  */
 export async function purgeExpiredTrash(
   db: Pick<DrizzleAdapter, "select" | "transaction" | "tableExists">,
-  now: Date = new Date()
+  now: Date = new Date(),
+  until?: Date
 ): Promise<TrashListItem[]> {
   // A database the trash has not reached yet has nothing to clean up.
   if (!(await db.tableExists(TRASH_TABLE))) return [];
-  return removeFromTrash(db, { purgeDueBy: now });
+  return removeFromTrash(
+    db,
+    { purgeDueBy: now },
+    until === undefined ? {} : { until }
+  );
 }

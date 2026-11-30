@@ -17,7 +17,11 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
-import type { KeptIncoming, TrashedEntry } from "../../schemas/trash";
+import type {
+  IncomingSourceKind,
+  KeptIncoming,
+  TrashedEntry,
+} from "../../schemas/trash";
 import { usesJunctionTable } from "../schema/field-rules";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
@@ -151,7 +155,7 @@ export function clearGone(
 
 /** The fields of an entity, as its definition is now; undefined where gone. */
 export type EntityFieldsOf = (
-  kind: "collection" | "single",
+  kind: IncomingSourceKind,
   slug: string
 ) => Promise<readonly CapturedField[] | undefined>;
 

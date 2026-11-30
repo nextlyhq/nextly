@@ -121,17 +121,18 @@ export async function moveEntryToTrash(
     }
     return { trashed: false };
   }
-  // Every field group's table, read on the delete's transaction as the
-  // delete's own walk reads it.
-  const fieldGroupTables = await getService(
+  // Every field group's table and definition, read on the delete's
+  // transaction as the delete's own walk reads the tables.
+  const fieldGroups = await getService(
     "fieldGroupRegistryService"
-  ).getAllTableNames(tx.getDrizzle());
+  ).getAllDefinitionsOn(tx.getDrizzle());
   const captured = await captureEntry(tx, {
     collection: input.collection,
     tableName: input.tableName,
     entryId: input.entryId,
     fields: input.fields,
-    fieldGroupTables,
+    fieldGroupTables: fieldGroups.map(group => group.tableName),
+    fieldGroups,
     tableExists: table => db.tableExistsThrough(tx, table),
     dialect: db.getCapabilities().dialect,
   });

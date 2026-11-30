@@ -22,7 +22,11 @@ import { sql } from "drizzle-orm";
 
 import { missingSchemaObject } from "../../database/missing-column";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
-import type { IncomingSource, KeptIncoming } from "../../schemas/trash";
+import type {
+  IncomingSource,
+  IncomingSourceKind,
+  KeptIncoming,
+} from "../../schemas/trash";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import {
   relationHoldsReferenceList,
@@ -38,17 +42,26 @@ import {
 import type { CapturedField } from "./capture-entry";
 
 /**
- * The registries of the entities whose fields can point at an entry: every
- * collection's, and every Single's.
+ * The registries read here of the entities whose fields can point at an
+ * entry: every collection's and every Single's. Field groups, whose rows hold
+ * the values of a group inside another entry, are handed in, read by their
+ * own registry service on the same transaction.
  */
 const REGISTRIES = [
   { kind: "collection", table: "dynamic_collections" },
   { kind: "single", table: "dynamic_singles" },
 ] as const;
 
+/** A field group's definition, as its registry service reads it. */
+export interface FieldGroupDefinition {
+  slug: string;
+  tableName: string;
+  fields: readonly unknown[];
+}
+
 /** One entity as its registry stores it. */
 interface RegistryRow {
-  kind: "collection" | "single";
+  kind: IncomingSourceKind;
   slug: string;
   tableName: string;
   fields: unknown;
@@ -101,14 +114,23 @@ export function singleRelationTarget(field: CapturedField): string | undefined {
   return typeof target === "string" && target !== "" ? target : undefined;
 }
 
-/** Every collection's and Single's slug, table and fields, read on the transaction. */
-async function entitiesOn(tx: TransactionContext): Promise<RegistryRow[]> {
+/**
+ * Every collection's and Single's slug, table and fields, read on the
+ * transaction, and every field group's as handed in.
+ */
+async function entitiesOn(
+  tx: TransactionContext,
+  fieldGroups: readonly FieldGroupDefinition[]
+): Promise<RegistryRow[]> {
   const entities: RegistryRow[] = [];
   for (const registry of REGISTRIES) {
     const rows = await tx.select<Omit<RegistryRow, "kind">>(registry.table, {
       columns: ["slug", "tableName", "fields"],
     });
     for (const row of rows) entities.push({ ...row, kind: registry.kind });
+  }
+  for (const group of fieldGroups) {
+    entities.push({ ...group, kind: "fieldGroup" });
   }
   return entities;
 }
@@ -236,6 +258,9 @@ function pointsBy(
   input: { collection: string; tableName: string }
 ): "links" | "column" | undefined {
   if (usesJunctionTable(field)) {
+    // A field group keeps a many-to-many as a list on its own row, which no
+    // foreign key reaches: the delete leaves it as it is.
+    if (source.kind === "fieldGroup") return undefined;
     if (optionOf(field, "target") !== input.collection) return undefined;
     // A collection's junction to itself holds the entry on both sides; its
     // own side is the entry's own record's. Only where the two link columns
@@ -259,6 +284,8 @@ interface IncomingInput {
   tableName: string;
   entryId: string;
   tableExists: (table: string) => Promise<boolean>;
+  /** Every field group's definition, read on the transaction. */
+  fieldGroups: readonly FieldGroupDefinition[];
 }
 
 /** One field of another entity that can point at the entry, and how. */
@@ -351,7 +378,7 @@ export async function captureIncoming(
   input: IncomingInput
 ): Promise<KeptIncoming[]> {
   const kept: KeptIncoming[] = [];
-  for (const source of await entitiesOn(tx)) {
+  for (const source of await entitiesOn(tx, input.fieldGroups)) {
     // Only the fields that can point at the entry are read, and only an
     // entity with one is asked whether its table is there: a delete costs a
     // query per relation to this collection, not one per collection.

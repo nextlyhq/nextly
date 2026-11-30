@@ -33,8 +33,9 @@ import {
 } from "../../revalidation/intent-builders";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
-import { TRASH_TABLE } from "../../schemas/trash";
+import { TRASH_TABLE, type IncomingSourceKind } from "../../schemas/trash";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
+import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
@@ -331,15 +332,19 @@ async function fieldGroups(): Promise<
   }));
 }
 
-/** A collection's or Single's fields, as its registry holds them now. */
+/** A collection's, Single's or field group's fields, as its registry holds them now. */
 async function entityFieldsOf(
-  kind: "collection" | "single",
+  kind: IncomingSourceKind,
   slug: string
 ): Promise<RestoreCollection["fields"] | undefined> {
   const record =
     kind === "collection"
       ? await getService("collectionRegistryService").getCollectionBySlug(slug)
-      : await getService("singleRegistryService").getSingleBySlug(slug);
+      : kind === "single"
+        ? await getService("singleRegistryService").getSingleBySlug(slug)
+        : await getService("fieldGroupRegistryService").getComponentBySlug(
+            slug
+          );
   return record === null ? undefined : (record.fields ?? []);
 }
 
@@ -452,6 +457,7 @@ export async function restoreFor(
       },
     });
   }
+  await refuseValuesNotWritable(caller, record, values);
   const result = await restoreTrashedEntry(
     { adapter: adapter(), collectionOf, fieldGroups, entityFieldsOf },
     {
@@ -466,6 +472,43 @@ export async function restoreFor(
     await announceRestored(result.collection, result.id, caller.user);
   }
   return result;
+}
+
+/**
+ * Refuses, before anything is written, a new value for a field the caller may
+ * not write: the same field write rules an update of the entry is judged by,
+ * asked of a copy so the values given are left as they are. The values a
+ * restore puts back unasked are the entry's own, as it was deleted; only a
+ * value the caller gives is a write of theirs. Trusted server work is not
+ * asked, as no write of it is.
+ */
+async function refuseValuesNotWritable(
+  caller: TrashCaller,
+  record: { scopeSlug: string; itemId: string },
+  values: Readonly<Record<string, unknown>> | undefined
+): Promise<void> {
+  if (caller.overrideAccess === true || values === undefined) return;
+  const probe: Record<string, unknown> = structuredClone({ ...values });
+  await applyFieldWriteAccess({
+    kind: "collection",
+    slug: record.scopeSlug,
+    data: probe,
+    operation: "update",
+    user: caller.user,
+    authenticatedScope: caller.authenticatedScope,
+    overrideAccess: false,
+    id: record.itemId,
+  });
+  const refused = Object.keys(values).filter(field => !(field in probe));
+  if (refused.length === 0) return;
+  throw NextlyError.validation({
+    errors: refused.map(field => ({
+      path: `values.${field}`,
+      code: "not_writable",
+      message:
+        "You may not write this field, so it cannot be given a new value.",
+    })),
+  });
 }
 
 /** What an emptying takes. */
