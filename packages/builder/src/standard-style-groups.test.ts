@@ -165,6 +165,29 @@ describe("the standard Style groups of the core blocks", () => {
     }
   });
 
+  it("offers Shadow on every block with a box: each with a Border but the line", () => {
+    const boxes = coreBlocks
+      .map(block => block.name)
+      .filter(name => CORE_BLOCK_FAMILIES[name] !== "divider")
+      .filter(name => rowsOf(onCanvas(name)).includes("border"));
+    // Every block but the Divider and the Spacer has a Border.
+    expect(boxes).toHaveLength(21);
+    const withoutShadow = boxes.filter(
+      name => !rowsOf(onCanvas(name)).includes("boxShadow")
+    );
+    expect(withoutShadow).toEqual([]);
+    // A line has a Border and casts no shadow.
+    expect(rowsOf(onCanvas("core/divider"))).toContain("border");
+    expect(rowsOf(onCanvas("core/divider"))).not.toContain("boxShadow");
+  });
+
+  it("offers Position on every core block but the Spacer", () => {
+    const withoutPosition = coreBlocks
+      .map(block => block.name)
+      .filter(name => !rowsOf(onCanvas(name)).includes("position"));
+    expect(withoutPosition).toEqual(["core/spacer"]);
+  });
+
   it("gives a Divider and a Spacer no Text and no Background", () => {
     for (const block of ["core/divider", "core/spacer"]) {
       const groups = onCanvas(block).map(each => each.group);

@@ -29,11 +29,11 @@ import {
 } from "../style-inspector/style-panel-reading";
 
 import {
-  ACCORDION_BLOCK,
   ACCORDION_ICON_WORDS,
   ACCORDION_ICONS,
   accordionIconHoldsValue,
   accordionIconOf,
+  offersFoldIcon,
   planAccordionIcon,
   planAccordionIconReset,
   type AccordionIcon,
@@ -138,7 +138,11 @@ export function accordionContentSections(
   labels: readonly string[]
 ): PanelSection[] {
   const node = findNode(context.editor.document.nodes, context.nodeId);
-  if (node?.type !== ACCORDION_BLOCK || !labels.includes(ICON_WORDS)) {
+  if (
+    node === undefined ||
+    !offersFoldIcon(node.type) ||
+    !labels.includes(ICON_WORDS)
+  ) {
     return [];
   }
   // The icon in force at the base values, where the row writes, when it
