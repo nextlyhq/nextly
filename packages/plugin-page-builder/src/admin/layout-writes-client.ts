@@ -82,18 +82,23 @@ export async function makeOwnHeader(pageTitle: string): Promise<MadeOwnHeader> {
   return { ...made, header };
 }
 
-/** How many steps the copied header's delete is carried on for, at most. */
-const DELETE_STEPS = 20;
+/**
+ * A runaway guard on the copied header's delete, not a size: each step
+ * walks a slice of the site's documents, so a large site takes hundreds.
+ */
+const DELETE_STEPS = 5000;
 
 /** How many slices of the site's documents the check reads, at most. */
 const CHECK_SLICES = 20;
 
 /**
  * What taking back a page's own header & footer did with its copied header:
- * deleted it; kept it, unused, where its delete was refused; or kept it
- * because something else places it now (or that could not be checked).
+ * deleted it; kept it, unused, where its delete was refused before it
+ * started; kept it because something else places it now (or that could not
+ * be checked); or started its delete and could not carry it to its end, so
+ * the author's own delete stays open, to finish from Components.
  */
-export type OwnHeaderUndone = "gone" | "kept" | "in-use";
+export type OwnHeaderUndone = "gone" | "kept" | "in-use" | "unfinished";
 
 /**
  * Whether anything places component `id`, by the delete's own dry run read
@@ -130,12 +135,16 @@ export async function undoOwnHeader(
     body: { action: "delete" },
   });
   if (await placedAnywhere(made.header.id)) return "in-use";
+  // Carried on to its end: a delete left under way holds the component's
+  // fence, so it is never reported as simply kept.
+  let started = false;
   for (let step = 0; step < DELETE_STEPS; step += 1) {
     const call = await stepComponentDelete(made.header.id);
-    if (call.kind !== "answer") return "kept";
+    if (call.kind !== "answer") return started ? "unfinished" : "kept";
     if (!underWay(call.result)) {
       return call.result.status === "done" ? "gone" : "kept";
     }
+    started = true;
   }
-  return "kept";
+  return "unfinished";
 }

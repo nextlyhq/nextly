@@ -283,6 +283,15 @@ export function ownHeaderKeptInUse(page: string): string {
 }
 
 /**
+ * "The Pricing header's delete stopped part-way. Delete it from Components
+ * to finish.": an Undo whose delete of the copied header started and could
+ * not be carried to its end; the author's own delete resumes from there.
+ */
+export function ownHeaderDeleteUnfinished(page: string): string {
+  return `The ${page} header's delete stopped part-way. Delete it from Components to finish.`;
+}
+
+/**
  * Whether a reusable thing is linked or a copy, the two families an author
  * meets it in.
  *

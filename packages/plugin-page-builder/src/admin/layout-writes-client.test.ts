@@ -91,6 +91,29 @@ describe("taking back a page's own header & footer", () => {
     expect(deletes.stepComponentDelete).not.toHaveBeenCalled();
   });
 
+  it("carries the delete on to its end however many steps it takes", async () => {
+    deletes.checkComponentDelete.mockResolvedValueOnce(
+      answer("none", { next: null })
+    );
+    // A site of a few hundred documents takes more steps than a fixed few.
+    for (let step = 0; step < 60; step += 1) {
+      deletes.stepComponentDelete.mockResolvedValueOnce(answer("preflight"));
+    }
+    deletes.stepComponentDelete.mockResolvedValueOnce(answer("done"));
+    await expect(undoOwnHeader(MADE)).resolves.toBe("gone");
+    expect(deletes.stepComponentDelete).toHaveBeenCalledTimes(61);
+  });
+
+  it("says the delete stopped part-way, not that the header was kept, when a step fails once it is under way", async () => {
+    deletes.checkComponentDelete.mockResolvedValueOnce(
+      answer("none", { next: null })
+    );
+    deletes.stepComponentDelete
+      .mockResolvedValueOnce(answer("running"))
+      .mockResolvedValueOnce({ kind: "failed", message: "offline" });
+    await expect(undoOwnHeader(MADE)).resolves.toBe("unfinished");
+  });
+
   it("says the header stayed, unused, where its delete is refused", async () => {
     deletes.checkComponentDelete.mockResolvedValueOnce(
       answer("none", { next: null })

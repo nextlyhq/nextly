@@ -20,6 +20,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   headerAndFooterLabel,
+  ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
   ownHeaderMade,
 } from "@nextlyhq/builder";
@@ -867,6 +868,8 @@ function offerUndo(
               );
             } else if (header === "in-use") {
               toast.message(ownHeaderKeptInUse(made.title));
+            } else if (header === "unfinished") {
+              toast.message(ownHeaderDeleteUnfinished(made.title));
             }
           },
           (error: unknown) => {

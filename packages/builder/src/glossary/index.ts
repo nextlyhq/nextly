@@ -52,6 +52,7 @@ export {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
   ownHeaderMade,
   propertiesCount,

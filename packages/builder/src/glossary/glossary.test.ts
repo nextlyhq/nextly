@@ -38,6 +38,7 @@ import {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
   ownHeaderMade,
   propertiesCount,
@@ -311,6 +312,9 @@ describe("the glossary", () => {
     );
     expect(ownHeaderKeptInUse("Pricing")).toBe(
       "The Pricing header stays in Components because another page uses it now."
+    );
+    expect(ownHeaderDeleteUnfinished("Pricing")).toBe(
+      "The Pricing header's delete stopped part-way. Delete it from Components to finish."
     );
   });
 
