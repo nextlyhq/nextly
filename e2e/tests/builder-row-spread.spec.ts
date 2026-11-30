@@ -174,7 +174,7 @@ test.describe("a Row's Wrap and Spread", () => {
       name: "Canvas and inspector",
     });
     await separator.focus();
-    const inspector = page.getByRole("region", { name: "Inspector" });
+    const inspector = page.getByTestId("inspector");
     let width = Number.POSITIVE_INFINITY;
     for (let step = 0; step < 80; step += 1) {
       await separator.press("ArrowRight");
