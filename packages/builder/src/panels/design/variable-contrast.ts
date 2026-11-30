@@ -7,7 +7,11 @@
  *
  * @module variable-contrast
  */
-import { checkContrast, type ContrastLevel } from "@nextlyhq/blocks-engine";
+import {
+  checkContrast,
+  type ContrastLevel,
+  type ContrastResult,
+} from "@nextlyhq/blocks-engine";
 
 /** What a ratio is good for, in words. */
 export type ContrastBand =
@@ -44,11 +48,7 @@ export function contrastLine(
   background: string
 ): ContrastLine | undefined {
   const result = checkContrast(foreground, background);
-  if (result === undefined) return undefined;
-  return {
-    ratio: `${shownRatio(result.ratio)}:1`,
-    band: BANDS[result.level],
-  };
+  return result === undefined ? undefined : contrastWords(result);
 }
 
 /**
@@ -60,4 +60,16 @@ function shownRatio(ratio: number): string {
   const rounded = Math.round(ratio * 100) / 100;
   const crosses = [4.5, 3].some(edge => ratio < edge && rounded >= edge);
   return (crosses ? Math.floor(ratio * 100) / 100 : rounded).toFixed(2);
+}
+
+/**
+ * A verdict the engine already made, in these words: what a block's colour
+ * field reads, holding the verdict rather than the two colours, so the block
+ * and the Design panel say one pair one way.
+ */
+export function contrastWords(result: ContrastResult): ContrastLine {
+  return {
+    ratio: `${shownRatio(result.ratio)}:1`,
+    band: BANDS[result.level],
+  };
 }

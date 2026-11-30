@@ -21,6 +21,7 @@ import * as React from "react";
 import { ChromeTooltip } from "../../chrome-tooltip";
 import type { EditorState } from "../../editor-state";
 import {
+  activeTokenMode,
   contrastObscuredAbove,
   contrastObscuredIn,
 } from "../../styles/style-colour";
@@ -35,6 +36,7 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
 import { FieldPathWrites } from "./field-path-writes";
 import { InheritedSource, InheritedValue } from "./inherited-value";
+import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
 import { useFrameFor } from "./position-controls";
 import {
@@ -62,6 +64,7 @@ import {
   describeProvenance,
   SharedValueLine,
   ProvenanceDot,
+  sourceWords,
 } from "./style-provenance-indicators";
 import { editableText } from "./style-text-field";
 import { labelFocusOnly } from "./style-value-fields";
@@ -91,6 +94,7 @@ function StyleFieldLabel({
   answer,
   editing,
   descendant,
+  variable,
 }: {
   id: string;
   htmlFor: string;
@@ -113,6 +117,8 @@ function StyleFieldLabel({
   answer: ProvenanceAnswer | undefined;
   editing: EditedAddress;
   descendant: string | undefined;
+  /** The site variable an inherited value reads, named on its tag. */
+  variable: string | undefined;
 }): React.JSX.Element {
   const namedAbove = React.useContext(NamedAbove);
   // Dragging the label to change a number field's value, while it can.
@@ -139,6 +145,7 @@ function StyleFieldLabel({
         answer={answer}
         editing={editing}
         descendant={descendant}
+        variable={variable}
       />
     </Label>
   );
@@ -193,15 +200,16 @@ function inheritedShown(
 }
 
 /**
- * Where an inherited value shown in a control comes from, in brief, as the
- * caption under its label says it; `undefined` while nothing is inherited.
+ * Where an inherited value shown in a control comes from, in full, as its
+ * source tag's tooltip says it; `undefined` while nothing is inherited.
  */
 function inheritedSourceOf(
   inherited: string | undefined,
   answer: ProvenanceAnswer | undefined,
   editing: EditedAddress,
   descendant: string | undefined,
-  tokenPrefix: string
+  tokenPrefix: string,
+  variable: string | undefined
 ): string | undefined {
   if (inherited === undefined) return undefined;
   const described = describeProvenance(
@@ -210,7 +218,9 @@ function inheritedSourceOf(
     descendant,
     tokenPrefix
   );
-  return described?.kind === "inherited" ? described.source : undefined;
+  return described?.kind === "inherited"
+    ? sourceWords(described, variable).full
+    : undefined;
 }
 
 export function StyleControlField({
@@ -319,15 +329,6 @@ export function StyleControlField({
   const rendered = React.useContext(RenderedLengths);
   const inherited = inheritedShown(stored, answer, control.leaf, rendered);
   const tokenPrefix = React.useContext(TokenPrefixContext);
-  // Where it comes from, in the caption's words, for a control that names
-  // the source inside itself as well.
-  const inheritedFrom = inheritedSourceOf(
-    inherited,
-    answer,
-    editing,
-    control.leaf.descendant,
-    tokenPrefix
-  );
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -336,6 +337,29 @@ export function StyleControlField({
     control,
     stored,
     clearOnly
+  );
+  // A site variable reaching the field, shown by its value, painted, and by
+  // its name on the tag, never as the code that reads it. A spacing-box side
+  // names the variable it shows itself.
+  const variable = asSide
+    ? undefined
+    : inheritedVariable(
+        inherited,
+        control.leaf,
+        tokens,
+        tokenPrefix,
+        activeTokenMode(prefersDark)
+      );
+  const inheritedValue = variable?.value ?? inherited;
+  // Where it comes from, in the tag's whole words, for a control that names
+  // the source inside itself as well.
+  const inheritedFrom = inheritedSourceOf(
+    inherited,
+    answer,
+    editing,
+    control.leaf.descendant,
+    tokenPrefix,
+    variable?.label
   );
   const sideKeys = sideKeysFor(side, inBox, stored, readOnly, id, commit);
   const labelId = `${id}-label`;
@@ -393,8 +417,9 @@ export function StyleControlField({
                 answer={answer}
                 editing={editing}
                 descendant={control.leaf.descendant}
+                variable={variable?.label}
               />
-              <InheritedValue.Provider value={inherited}>
+              <InheritedValue.Provider value={inheritedValue}>
                 <InheritedSource.Provider value={inheritedFrom}>
                   {/* Several paths in one edit, for a control that sets more than its own. */}
                   <FieldPathWrites.Provider value={writes.commitPaths}>
@@ -404,7 +429,7 @@ export function StyleControlField({
                       labelledBy={labelId}
                       control={control}
                       stored={stored}
-                      inherited={inherited}
+                      inherited={inheritedValue}
                       actionName={actionName}
                       clearOnly={clearOnly}
                       tokens={tokens}
