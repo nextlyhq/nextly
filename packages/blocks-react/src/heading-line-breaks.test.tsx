@@ -1,0 +1,103 @@
+/**
+ * A heading's line breaks, as the page publishes them: each newline in its
+ * text drawn as a real line break, while everything that reads the heading
+ * as one line (its anchor, the table of contents) reads the break as a
+ * space. A heading with no break is drawn exactly as before.
+ */
+import type {
+  AnyBlockDefinition,
+  BlockDocument,
+  BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { renderToReadableStream } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { coreBlocks } from "./blocks";
+import { createStandaloneContext } from "./context";
+import { PageRenderer } from "./page-renderer";
+import { createBlockResolver } from "./resolver";
+
+const blocks = createBlockResolver(coreBlocks as AnyBlockDefinition[]);
+const context = createStandaloneContext({});
+
+const block = (
+  id: string,
+  type: string,
+  props: Record<string, unknown>
+): BlockNode => ({ id, type, version: 1, props });
+
+function page(...nodes: BlockNode[]): BlockDocument {
+  return { formatVersion: 1, kind: "page", nodes } as BlockDocument;
+}
+
+async function markup(document: BlockDocument): Promise<string> {
+  const stream = await renderToReadableStream(
+    <PageRenderer document={document} blocks={blocks} context={context} />
+  );
+  return new Response(stream).text();
+}
+
+/** The first `h2` the page draws, as published. */
+function firstHeading(html: string): string {
+  return /<h2[^>]*>.*?<\/h2>/s.exec(html)?.[0] ?? "";
+}
+
+describe("a heading with a line break, published", () => {
+  it("draws each break as a line break", async () => {
+    const html = await markup(
+      page(
+        block("title", "core/heading", {
+          text: "YOUR WORKING\nPARTNER.",
+          level: "h2",
+        })
+      )
+    );
+    expect(firstHeading(html)).toMatch(/>YOUR WORKING<br\/>PARTNER\.<\/h2>$/);
+  });
+
+  it("draws the break inside the heading's link", async () => {
+    const html = await markup(
+      page(
+        block("title", "core/heading", {
+          text: "YOUR WORKING\nPARTNER.",
+          level: "h2",
+          href: "https://example.com",
+        })
+      )
+    );
+    expect(firstHeading(html)).toMatch(
+      /<a [^>]*href="https:\/\/example\.com"[^>]*>YOUR WORKING<br\/>PARTNER\.<\/a><\/h2>$/
+    );
+  });
+
+  it("reads the break as a space in its anchor and the table of contents", async () => {
+    const html = await markup(
+      page(
+        block("toc", "core/table-of-contents", {}),
+        block("title", "core/heading", {
+          text: "YOUR WORKING\nPARTNER.",
+          level: "h2",
+        })
+      )
+    );
+    expect(firstHeading(html)).toContain('id="your-working-partner"');
+    const toc = /<nav[^>]*>.*?<\/nav>/s.exec(html)?.[0] ?? "";
+    expect(toc).toContain('href="#your-working-partner"');
+    expect(toc).toContain(">YOUR WORKING PARTNER.<");
+  });
+});
+
+/** A stored heading with no break, as the page drew it before breaks. */
+const STORED_HEADING =
+  '<h2 class="nx-pb-1gso67mluts nx-bt-core--heading" id="a-section-title">A section title</h2>';
+
+describe("a heading with no break, published", () => {
+  it("is drawn exactly as before", async () => {
+    const html = await markup(
+      page(
+        block("title", "core/heading", { text: "A section title", level: "h2" })
+      )
+    );
+    expect(firstHeading(html)).toBe(STORED_HEADING);
+  });
+});

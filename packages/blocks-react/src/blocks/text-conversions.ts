@@ -10,7 +10,8 @@
  * these say only what the words become, and what is lost.
  *
  * - Text → Rich text keeps the words, bold, italic and links.
- * - Text or Rich text → Heading keeps the words; their formatting is removed,
+ * - Text or Rich text → Heading keeps the words and their line breaks (a
+ *   heading holds a break as a newline in its text); their formatting is removed,
  *   and said ("Bold and links are removed", or "Formatting is removed" when
  *   there is no bold or link to name).
  * - Rich text → Text or Heading only when it is one paragraph or one heading,
@@ -27,7 +28,7 @@ import {
   hasFormat,
   isRichTextNode,
   isRichTextValue,
-  richTextToPlainText,
+  oneParagraphLines,
   type RichTextNode,
   type RichTextValue,
   TEXT_FORMAT,
@@ -154,14 +155,18 @@ const textToRichText: BlockConverter<ParagraphProps> = {
   convert: props => ({ props: { content: toOneParagraph(props.text).value } }),
 };
 
-/** Text → Heading: the words, on one line, with the marks removed. */
+/**
+ * Text → Heading: the words, each line break kept as a newline in the
+ * heading's text (as the heading draws and stores a break), the marks
+ * removed.
+ */
 const textToHeading: BlockConverter<ParagraphProps> = {
   carries: { text: "text" },
   convert: props => {
     const value = toOneParagraph(props.text).value;
     return asHeading(
       paragraphChildren(value),
-      richTextToPlainText(value),
+      oneParagraphLines(value),
       DEFAULT_LEVEL
     );
   },
@@ -224,9 +229,10 @@ const richTextToHeading: BlockConverter<RichTextBlockProps> = {
       return { refused: TURN_INTO_WORDS.notWordsToHeading };
     }
     const tag = block.type === "heading" ? block.tag : undefined;
+    // Its lines as one paragraph's, so a line break is kept as the heading's.
     return asHeading(
       block.children ?? [],
-      richTextToPlainText(rooted([block])),
+      oneParagraphLines(rooted([{ ...block, type: "paragraph" }])),
       typeof tag === "string" && LEVEL.test(tag) ? tag : DEFAULT_LEVEL
     );
   },

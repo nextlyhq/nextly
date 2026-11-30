@@ -17,8 +17,8 @@
  * @module blocks/heading
  */
 import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
-import { createElement } from "react";
-import type { ReactElement } from "react";
+import { createElement, Fragment } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
 import { headingAnchors } from "../outline";
@@ -102,8 +102,8 @@ function drawHeading(
   // and the boundary draws it on the same element.
   const [anchor] = headingAnchors(ctx, node, text(props.text));
   // A bound date keeps its machine-readable value, inside the anchor or the
-  // heading itself.
-  const label = boundText(text(props.text), bound?.text);
+  // heading itself. Each line break the author typed is drawn as one.
+  const label = withBreaks(boundText(text(props.text), bound?.text));
 
   // The text moves between two elements, which is why the block marks it rather
   // than an editor inferring it: linked, the words live inside the anchor;
@@ -127,6 +127,24 @@ function drawHeading(
       ...(link === undefined ? mark : {}),
     },
     content
+  );
+}
+
+/**
+ * A heading's words with each newline drawn as a line break: a heading holds
+ * a break as a newline in its one string of text (Shift+Enter as it is
+ * typed). Words with no newline are drawn as they are, so a heading stored
+ * without breaks is published exactly as before.
+ */
+function withBreaks(label: ReactNode): ReactNode {
+  if (typeof label !== "string" || !label.includes("\n")) return label;
+  const lines = label.split("\n");
+  return createElement(
+    Fragment,
+    null,
+    ...lines.flatMap((line, at) =>
+      at === 0 ? [line] : [createElement("br", { key: at }), line]
+    )
   );
 }
 
