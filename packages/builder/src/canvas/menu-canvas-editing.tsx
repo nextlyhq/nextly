@@ -165,8 +165,8 @@ export function MenuCanvasEditing({
   const layer = React.useRef<HTMLDivElement | null>(null);
   const canvasFrame = useCanvasFrame();
   const holders = useMenuShownHolders();
-  const openLink = useHeld(holders.link);
-  const phoneOpen = useHeld(holders.phone) === true;
+  const shownLink = useHeld(holders.link);
+  const shownPhone = useHeld(holders.phone);
   // Read by listeners that outlive the render that made them.
   const latest = React.useRef(editor);
   latest.current = editor;
@@ -215,6 +215,9 @@ export function MenuCanvasEditing({
     findNode(editor.document.nodes, editor.selectedId)?.type === MENU_BLOCK
       ? editor.selectedId
       : null;
+  // Only what the selected Menu's own panel shows open.
+  const openLink = shownLink?.menu === selected ? shownLink.link : null;
+  const phoneOpen = selected !== null && shownPhone === selected;
 
   // The open row's dropdown, kept open while the canvas draws again; the one
   // it opened closed again once the link sits in another, or in none (moved
@@ -258,7 +261,7 @@ export function MenuCanvasEditing({
     const toggled = (event: Event): void => {
       const state = (event as Event & { newState?: string }).newState;
       if (state === "closed" && ours && event.target === current) {
-        holders.phone.set(null);
+        if (holders.phone.get() === selected) holders.phone.set(null);
       }
     };
     const apply = (): void => {

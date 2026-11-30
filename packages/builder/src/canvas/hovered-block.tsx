@@ -43,16 +43,17 @@ const LightTextWarningContext =
   React.createContext<LightTextWarning>(nowhereHolder());
 
 /**
- * What the selected Menu's panel shows open, for the canvas to show it too:
- * the link whose row is open (its dropdown drawn open), and whether the phone
- * menu's Preview is Open. Set by the panel, read by the canvas, and set back
- * to nothing by the canvas where the author closes the phone menu there. On
- * the canvas only: nothing is stored, and the page a visitor gets starts
- * closed.
+ * What a Menu's panel shows open, for the canvas to show it too: the link
+ * whose row is open (its dropdown drawn open), and the Menu whose phone
+ * menu's Preview is Open, each named with its Menu, so the canvas shows it
+ * only on that one. Set by the panel, read by the canvas, and set back to
+ * nothing by the canvas where the author closes the phone menu there. On the
+ * canvas only: nothing is stored, and the page a visitor gets starts closed.
  */
 export interface MenuShown {
-  readonly link: ValueHolder<string>;
-  readonly phone: ValueHolder<true>;
+  readonly link: ValueHolder<{ readonly menu: string; readonly link: string }>;
+  /** The Menu whose phone menu shows open. */
+  readonly phone: ValueHolder<string>;
 }
 
 const MenuShownContext = React.createContext<MenuShown>({
@@ -72,8 +73,10 @@ export function HoveredBlockProvider({
   const [hovered] = React.useState(() => createValueHolder<string>());
   const [warning] = React.useState(() => createValueHolder<string>());
   const [menu] = React.useState<MenuShown>(() => ({
-    link: createValueHolder<string>(),
-    phone: createValueHolder<true>(),
+    link: createValueHolder<{ readonly menu: string; readonly link: string }>(
+      (a, b) => a.menu === b.menu && a.link === b.link
+    ),
+    phone: createValueHolder<string>(),
   }));
   return (
     <HoveredBlockContext.Provider value={hovered}>

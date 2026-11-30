@@ -21,6 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { clickBlock, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -201,7 +202,7 @@ test.describe("a Menu edited on the canvas", () => {
   test("Show ☰ menu on offers the site's screen sizes; at Mobile, Preview opens the phone menu on the canvas only", async ({
     page,
   }) => {
-    const { id } = await menuPage(page.request);
+    const { id, slug } = await menuPage(page.request);
     await openBuilder(page, id);
     await clickBlock(page, "nav");
     await openPhoneMenu(page);
@@ -244,6 +245,17 @@ test.describe("a Menu edited on the canvas", () => {
     ).toBeVisible();
     await preview.getByRole("radio", { name: "Closed" }).click();
     await expect(phonePanel).toBeHidden();
+
+    // Left Open, nothing of it is stored: the page's Menu is as it was made,
+    // and its live page draws no panel open.
+    await preview.getByRole("radio", { name: "Open" }).click();
+    await expect(phonePanel).toBeVisible();
+    const nodes = await storedPageNodes(page.request, ENTRIES, id);
+    expect(Object.keys(nodes[0]?.props ?? {})).toEqual(["links"]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/${slug}`);
+    await expect(page.getByRole("navigation", { name: "Menu" })).toBeVisible();
+    await expect(page.locator("[data-nx-menu-panel]")).toBeHidden();
 
     // The live page, at a phone's width: ☰, and the panel closed.
     // The live page starts closed: ☰ drawn, its panel shut. A Menu showing

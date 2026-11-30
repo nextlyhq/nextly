@@ -25,6 +25,7 @@ import {
   type MenuShown,
 } from "../../canvas/hovered-block";
 import { OPEN_ITEM_EVENT } from "../asked-setting";
+import { MenuPanelContext } from "./menu-phone-control";
 import type { EditableProp } from "../inspector";
 
 import type {
@@ -896,28 +897,30 @@ describe("the row open in the panel, for the canvas", () => {
     const { unmount } = render(
       <HoveredBlockProvider>
         <Holders />
-        <Host
-          initial={[
-            named("home"),
-            page("services", {
-              label: "services",
-              children: [named("repairs")],
-            }),
-          ]}
-        />
+        <MenuPanelContext.Provider value={{ nodeId: "m", sizes: undefined }}>
+          <Host
+            initial={[
+              named("home"),
+              page("services", {
+                label: "services",
+                children: [named("repairs")],
+              }),
+            ]}
+          />
+        </MenuPanelContext.Provider>
       </HoveredBlockProvider>
     );
     expect(holders?.link.get()).toBeNull();
     const title = (name: string) =>
       within(row(name)).getAllByRole("button", { expanded: false })[0]!;
     fireEvent.click(title("services"));
-    expect(holders?.link.get()).toBe("services");
+    expect(holders?.link.get()).toEqual({ menu: "m", link: "services" });
     fireEvent.click(
       within(row("services")).getAllByRole("button", { expanded: true })[0]!
     );
     expect(holders?.link.get()).toBeNull();
     fireEvent.click(title("home"));
-    expect(holders?.link.get()).toBe("home");
+    expect(holders?.link.get()).toEqual({ menu: "m", link: "home" });
     // Nothing stays open once the panel goes.
     unmount();
     expect(holders?.link.get()).toBeNull();

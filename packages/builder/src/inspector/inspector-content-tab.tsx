@@ -41,7 +41,7 @@ import { formSectionBodies, formSourceSections } from "./content/form-sections";
 import { useFormSources } from "./content/form-source-control";
 import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
-import { MenuScreenSizesContext } from "./content/menu-phone-control";
+import { MenuPanelContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
 import {
   blockIsReadOnly,
@@ -102,9 +102,13 @@ function DrawnContentTab({
 }): React.JSX.Element {
   // Why a write was refused, for a field that says so (`prop-refusal.ts`).
   const refusal = usePropRefusal(editor);
+  // The block shown and the site's screen sizes, for a Menu's controls.
+  const menuPanel = React.useMemo(
+    () => ({ nodeId: block.nodeId, sizes: around?.breakpoints }),
+    [block.nodeId, around?.breakpoints]
+  );
   return (
-    // The site's screen sizes, for a Menu's "Show ☰ menu on".
-    <MenuScreenSizesContext.Provider value={around?.breakpoints}>
+    <MenuPanelContext.Provider value={menuPanel}>
       <PropRefusalContext.Provider value={refusal}>
         <ContentSurface
           // Keyed by node, so a custom inspector holding local state does not
@@ -120,7 +124,7 @@ function DrawnContentTab({
           around={around}
         />
       </PropRefusalContext.Provider>
-    </MenuScreenSizesContext.Provider>
+    </MenuPanelContext.Provider>
   );
 }
 

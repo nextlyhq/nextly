@@ -302,10 +302,10 @@ describe("a click on a menu link on the canvas", () => {
 describe("the row open in the panel", () => {
   it("shows its dropdown open on the canvas, and closes it with the row", async () => {
     const { root } = await mount();
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     expect(shown.has(dropdownOf(root, "services"))).toBe(true);
     // A sub-link's row: the dropdown it sits in.
-    act(() => holders?.link.set("parts"));
+    act(() => holders?.link.set({ menu: "m", link: "parts" }));
     expect(shown.has(dropdownOf(root, "services"))).toBe(false);
     expect(shown.has(dropdownOf(root, "parts"))).toBe(true);
     act(() => holders?.link.set(null));
@@ -314,12 +314,12 @@ describe("the row open in the panel", () => {
 
   it("opens nothing for a link with no sub-links, or while another block is selected", async () => {
     const { root } = await mount("t");
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     expect(shown.size).toBe(0);
     cleanup();
     document.body.innerHTML = "";
     const again = await mount();
-    act(() => holders?.link.set("home"));
+    act(() => holders?.link.set({ menu: "m", link: "home" }));
     expect(shown.size).toBe(0);
     void root;
     void again;
@@ -329,7 +329,7 @@ describe("the row open in the panel", () => {
     const { root, wide } = await mount();
     // As the phone menu draws them: the folds shown, the popovers not.
     wide.textContent = "[data-nx-menu-fold]{display:block !important}";
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     const fold = label(root, "services")
       .closest("[data-nx-menu-sub]")!
       .querySelector("[data-nx-menu-fold]")!;
@@ -346,11 +346,11 @@ describe("the phone menu's preview", () => {
     const panel = root.querySelector("[data-nx-menu-panel]");
     // The default site has its sizes: the Menu draws its panel.
     expect(panel).not.toBeNull();
-    act(() => holders?.phone.set(true));
+    act(() => holders?.phone.set("m"));
     expect(shown.has(panel!)).toBe(true);
     act(() => (panel as HTMLElement).hidePopover());
     expect(holders?.phone.get()).toBeNull();
-    act(() => holders?.phone.set(true));
+    act(() => holders?.phone.set("m"));
     act(() => holders?.phone.set(null));
     expect(shown.has(panel!)).toBe(false);
   });
@@ -359,7 +359,7 @@ describe("the phone menu's preview", () => {
 describe("what the canvas shows open, while the page is drawn again", () => {
   it("keeps the open dropdown open as the document changes, with no blink", async () => {
     const { root, redraw } = await mount();
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     const dropdown = dropdownOf(root, "services");
     const toggles: string[] = [];
     dropdown.addEventListener("toggle", event =>
@@ -374,7 +374,7 @@ describe("what the canvas shows open, while the page is drawn again", () => {
 
   it("opens the open row's dropdown again on the Menu drawn anew", async () => {
     const { root, redrawPage } = await mount();
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     const before = dropdownOf(root, "services");
     expect(shown.has(before)).toBe(true);
     await redrawPage();
@@ -385,13 +385,13 @@ describe("what the canvas shows open, while the page is drawn again", () => {
 
   it("opens the phone menu again on the Menu drawn anew, and hears its Close", async () => {
     const { root, redrawPage } = await mount();
-    act(() => holders?.phone.set(true));
+    act(() => holders?.phone.set("m"));
     const before = root.querySelector<HTMLElement>("[data-nx-menu-panel]")!;
     await redrawPage();
     const after = root.querySelector<HTMLElement>("[data-nx-menu-panel]")!;
     expect(after).not.toBe(before);
     expect(shown.has(after)).toBe(true);
-    expect(holders?.phone.get()).toBe(true);
+    expect(holders?.phone.get()).toBe("m");
     act(() => after.hidePopover());
     expect(holders?.phone.get()).toBeNull();
   });
@@ -401,14 +401,14 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     const chooser = document.createElement("button");
     document.body.append(chooser);
     chooser.focus();
-    act(() => holders?.phone.set(true));
+    act(() => holders?.phone.set("m"));
     expect(shown.has(root.querySelector("[data-nx-menu-panel]")!)).toBe(true);
     expect(document.activeElement).toBe(chooser);
   });
 
   it("closes the dropdown a link has moved out of, while its row stays open", async () => {
     const { root, redrawPage } = await mount();
-    act(() => holders?.link.set("parts"));
+    act(() => holders?.link.set({ menu: "m", link: "parts" }));
     const dropdown = dropdownOf(root, "parts");
     expect(shown.has(dropdown)).toBe(true);
     // "Move out of dropdown": the link is now a top link of its own.
@@ -420,7 +420,7 @@ describe("what the canvas shows open, while the page is drawn again", () => {
 
   it("moves the open row's dropdown from popover to fold when the Menu starts showing ☰ at this width", async () => {
     const { root, wide } = await mount();
-    act(() => holders?.link.set("services"));
+    act(() => holders?.link.set({ menu: "m", link: "services" }));
     const item = label(root, "services").closest("[data-nx-menu-sub]")!;
     const fold = item.querySelector("[data-nx-menu-fold]")!;
     expect(shown.has(dropdownOf(root, "services"))).toBe(true);
@@ -432,5 +432,14 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     });
     expect(shown.has(dropdownOf(root, "services"))).toBe(false);
     expect(fold.hasAttribute("open")).toBe(true);
+  });
+
+  it("shows nothing another Menu's panel holds open", async () => {
+    const { root } = await mount();
+    // A panel kept mounted for another Menu, its row and preview still open.
+    act(() => holders?.link.set({ menu: "other", link: "services" }));
+    act(() => holders?.phone.set("other"));
+    expect(shown.has(dropdownOf(root, "services"))).toBe(false);
+    expect(shown.has(root.querySelector("[data-nx-menu-panel]")!)).toBe(false);
   });
 });

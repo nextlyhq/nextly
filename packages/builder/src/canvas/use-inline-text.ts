@@ -311,6 +311,48 @@ export function editableElement(
 }
 
 /**
+ * The words a Menu link's label shows as its edit opens, which may be its
+ * page's title while it stores none; `undefined` for any other value.
+ */
+function shownMenuWords(
+  editing: InlineTextEditing,
+  element: HTMLElement
+): string | undefined {
+  return menuLinkOfLabelProp(editing.prop) === undefined
+    ? undefined
+    : elementWords(element);
+}
+
+/**
+ * The name of the first Menu label a Menu draws, for a keyboard edit that
+ * named a label it leaves out; `undefined` for any other value, or a Menu
+ * drawing none.
+ */
+function firstDrawnMenuLabel(
+  root: ParentNode | null,
+  editing: InlineTextEditing
+): string | undefined {
+  if (root === null || menuLinkOfLabelProp(editing.prop) === undefined) {
+    return undefined;
+  }
+  let first: string | undefined;
+  root.querySelectorAll<HTMLElement>("[data-nx-node]").forEach(owner => {
+    if (first !== undefined) return;
+    if (owner.getAttribute("data-nx-node") !== editing.nodeId) return;
+    owner.querySelectorAll<HTMLElement>("[data-nx-prop]").forEach(candidate => {
+      if (first !== undefined) return;
+      const prop = candidate.getAttribute("data-nx-prop") ?? "";
+      if (menuLinkOfLabelProp(prop) === undefined || prop === editing.prop) {
+        return;
+      }
+      if (candidate.closest("[data-nx-node]") !== owner) return;
+      first = prop;
+    });
+  });
+  return first;
+}
+
+/**
  * Where the caret goes as an edit opens: across the whole value, so typing
  * replaces it, as a double-click or a key opens one; or at its start or end,
  * as Enter and Backspace move it from one item of a list to the next.
@@ -802,6 +844,16 @@ export function useInlineText(
         ? null
         : editableElement(canvasDocument, editing));
     if (element === null) {
+      // A Menu's first link may be one its page leaves out (to a page gone or
+      // not published): the keyboard's edit goes to the first label it draws.
+      const drawn =
+        held === null
+          ? firstDrawnMenuLabel(canvasDocument, editing)
+          : undefined;
+      if (drawn !== undefined) {
+        setEditing({ nodeId: editing.nodeId, prop: drawn });
+        return;
+      }
       // Nothing on screen carries this value. The node may have been removed
       // between the request and this effect; dropping the edit is the honest
       // answer, and leaving `editing` set would show a caret nobody can see.
@@ -820,10 +872,7 @@ export function useInlineText(
     if (session.current.openedFor !== editing) {
       session.current.openedFor = editing;
       session.current.opened = liveValueOf(editorRef.current, editing) ?? null;
-      session.current.shown =
-        menuLinkOfLabelProp(editing.prop) === undefined
-          ? undefined
-          : elementWords(element);
+      session.current.shown = shownMenuWords(editing, element);
     }
 
     element.setAttribute("contenteditable", "plaintext-only");

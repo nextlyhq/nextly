@@ -251,7 +251,7 @@ describe('"Preview: Closed · Open"', () => {
     fireEvent.click(
       within(group).getByRole("radio", { name: "Open", hidden: true })
     );
-    expect(holders?.phone.get()).toBe(true);
+    expect(holders?.phone.get()).toBe("m");
     fireEvent.click(
       within(group).getByRole("radio", { name: "Closed", hidden: true })
     );

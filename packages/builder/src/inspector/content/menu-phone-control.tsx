@@ -44,9 +44,21 @@ import { propLabel } from "../inspector";
 
 import type { ContentControlProps } from "./content-services";
 
-/** The site's screen sizes, as the Content tab knows them. */
-export const MenuScreenSizesContext: React.Context<BreakpointSet | undefined> =
-  React.createContext<BreakpointSet | undefined>(undefined);
+/**
+ * What a Menu's controls read of the Content tab around them: the block it
+ * shows, which what they show open on the canvas is named with, and the
+ * site's screen sizes.
+ */
+export interface MenuPanelContextValue {
+  readonly nodeId: string | undefined;
+  readonly sizes: BreakpointSet | undefined;
+}
+
+export const MenuPanelContext: React.Context<MenuPanelContextValue> =
+  React.createContext<MenuPanelContextValue>({
+    nodeId: undefined,
+    sizes: undefined,
+  });
 
 /** The site's screen sizes with a width, smallest first. */
 function sizesWithWidth(sizes: BreakpointSet | undefined): BreakpointDef[] {
@@ -146,16 +158,23 @@ export type SegmentedComponent = (props: {
 /** "Preview: Closed · Open", the phone menu on the canvas only. */
 function PhonePreview({
   id,
+  nodeId,
   Segmented,
 }: {
   id: string;
+  nodeId: string;
   Segmented: SegmentedComponent;
 }): React.JSX.Element {
   const { phone } = useMenuShownHolders();
-  const open = useHeld(phone) === true;
+  const open = useHeld(phone) === nodeId;
   // Nothing stays open once the choice goes: another block, a screen size
   // with no "☰", or the panel closed.
-  React.useEffect(() => () => phone.set(null), [phone]);
+  React.useEffect(
+    () => () => {
+      if (phone.get() === nodeId) phone.set(null);
+    },
+    [phone, nodeId]
+  );
   return (
     <div className="nx-inspector__field" data-content-control="menu-preview">
       <p className="nx-inspector__field-name" id={`${id}-preview`}>
@@ -168,7 +187,7 @@ function PhonePreview({
         labels={[MENU_WORDS.closed, MENU_WORDS.open]}
         value={open ? "open" : "closed"}
         disabled={false}
-        onChoose={choice => phone.set(choice === "open" ? true : null)}
+        onChoose={choice => phone.set(choice === "open" ? nodeId : null)}
       />
     </div>
   );
@@ -188,7 +207,7 @@ export function MenuPhoneMenuOnControl({
 }: ContentControlProps & {
   readonly Segmented: SegmentedComponent;
 }): React.JSX.Element {
-  const sizes = React.useContext(MenuScreenSizesContext);
+  const { sizes, nodeId } = React.useContext(MenuPanelContext);
   const { options, labels } = phoneMenuChoices(prop.schema, sizes);
   const chosen = phoneMenuChoiceOf(prop.value, sizes);
   const drawn = phoneMenuDrawnAt(prop.value, sizes, useCanvasMediaWidth());
@@ -213,7 +232,9 @@ export function MenuPhoneMenuOnControl({
           </SelectContent>
         </Select>
       </div>
-      {drawn ? <PhonePreview id={id} Segmented={Segmented} /> : null}
+      {drawn && nodeId !== undefined ? (
+        <PhonePreview id={id} nodeId={nodeId} Segmented={Segmented} />
+      ) : null}
     </>
   );
 }

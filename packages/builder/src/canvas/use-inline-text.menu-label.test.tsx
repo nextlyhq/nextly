@@ -65,6 +65,8 @@ function Canvas({ initial }: { initial: BlockDocument }) {
       </details>
       {linksOf(node?.props.links)
         .flatMap(link => [link, ...link.children])
+        // A link to a page that is gone is left out, as the Menu leaves it out.
+        .filter(link => link.entryId !== "gone")
         .map(link => (
           <a key={link.id} href="#" data-nx-prop={menuLabelProp(link.id)}>
             {link.label === ""
@@ -76,7 +78,10 @@ function Canvas({ initial }: { initial: BlockDocument }) {
   );
 }
 
-function mount(extra: Partial<BlockNode> = {}): void {
+function mount(
+  extra: Partial<BlockNode> = {},
+  first: Record<string, unknown>[] = []
+): void {
   const initial = {
     formatVersion: 1,
     kind: "page",
@@ -87,6 +92,7 @@ function mount(extra: Partial<BlockNode> = {}): void {
         version: 1,
         props: {
           links: [
+            ...first,
             { id: "home", label: "Home", href: "/" },
             { id: "more", label: "More", children: [] },
             {
@@ -261,5 +267,18 @@ describe("a Menu link's label, edited on the canvas", () => {
     expect(stored()).toMatchObject({ about: "" });
     expect(editor?.undoDepth).toBe(before);
     expect(label("about").textContent).toBe("About");
+  });
+
+  it("opens the first label the Menu draws from the keyboard, past a link it leaves out", () => {
+    mount({}, [
+      { id: "lost", label: "", entryCollection: "pages", entryId: "gone" },
+    ]);
+    act(() => {
+      inline?.begin("m");
+    });
+    expect(inline?.editing?.prop).not.toBe(menuLabelProp("lost"));
+    const editing = document.querySelector("[contenteditable]");
+    expect(editing).not.toBeNull();
+    expect(editing?.getAttribute("data-nx-prop")).toBe(inline?.editing?.prop);
   });
 });
