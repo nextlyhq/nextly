@@ -214,6 +214,30 @@ describe("reusing a route's preparation", () => {
     expect(first?.resolved).toBe(again?.resolved);
   });
 
+  it("never shares a preparation between two renders under different site styles", () => {
+    const withYellow = prepareDocument(CHIPS, {
+      resolver,
+      definitions,
+      namedClasses: LIBRARY,
+    });
+    const withoutYellow = LIBRARY.filter(cls => cls.id !== "chip-yellow");
+    const other = readStagesFor(
+      CHIPS,
+      { resolver, definitions, namedClasses: withoutYellow },
+      withYellow ?? undefined
+    );
+    expect(other?.resolved.nodes[1]?.classes).toEqual(["chip-dark", "rounded"]);
+    const same = readStagesFor(
+      CHIPS,
+      { resolver, definitions, namedClasses: LIBRARY },
+      withYellow ?? undefined
+    );
+    expect(same?.resolved.nodes[1]?.classes).toEqual([
+      "chip-yellow",
+      "rounded",
+    ]);
+  });
+
   it("composes again for a copy that asked for one", () => {
     const prepared = prepareDocument(CHIPS, { resolver, definitions });
     const args = { resolver, definitions, namedClasses: LIBRARY };
