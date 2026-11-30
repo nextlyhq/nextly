@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/prettier-config",
-  "version": "0.0.2-alpha.82",
+  "version": "0.0.2-alpha.83",
   "description": "Shared Prettier configuration for Nextly",
   "type": "module",
   "private": true,
