@@ -26,6 +26,7 @@
  *
  * @module admin/editor/header-footer-group
  */
+import type { RegionArea } from "@nextlyhq/blocks-engine";
 import {
   headerAndFooterLabel,
   ONE_HEADER_WORDS,
@@ -42,7 +43,6 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "@nextlyhq/ui";
-import type { RegionArea } from "@nextlyhq/blocks-engine";
 import { MoreHorizontal, Plus } from "lucide-react";
 import * as React from "react";
 
@@ -230,8 +230,7 @@ export function HeaderFooterGroup({
   const items = choices.data?.items ?? [];
   const defaultLayout = choices.data?.meta.defaultLayout ?? null;
   const shownCounts = countsWithChoice(counts.data, unsaved, defaultLayout);
-  const oneHeader =
-    choices.data !== undefined && isOneHeaderSite(choices.data);
+  const oneHeader = choices.data !== undefined && isOneHeaderSite(choices.data);
   const open = !folds.folded.has(HEADER_FOOTER_GROUP);
   return (
     <section aria-label="Header & footer" className="grid gap-1.5">
@@ -318,9 +317,7 @@ function OneHeaderRows({
             className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
           >
             <SetPicture>
-              {picture(
-                site.regions.filter(region => region.area === area)
-              )}
+              {picture(site.regions.filter(region => region.area === area))}
             </SetPicture>
             <span className="grid min-w-0">
               <span className="truncate font-medium">

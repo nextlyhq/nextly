@@ -40,6 +40,7 @@ import {
 } from "react";
 import {
   useController,
+  useFormContext,
   useFormState,
   useWatch,
   type Control,
@@ -108,7 +109,10 @@ const pageChoice: {
   readonly droppers: Set<(setId: string) => void>;
   /** Who reads the header & footers again when the menu made or removed one. */
   readonly rereaders: Set<() => void>;
+  /** How many page menus share the choice now. */
+  sharers: number;
 } = {
+  sharers: 0,
   current: null,
   listeners: new Set(),
   droppers: new Set(),
@@ -632,9 +636,9 @@ function useUnsavedChoiceShared<T extends FieldValues>(
   share: boolean
 ): void {
   const { defaultValues } = useFormState({ control });
-  const savedLayout: unknown = (defaultValues as Record<string, unknown> | undefined)?.[
-    LAYOUT_FIELD
-  ];
+  const savedLayout: unknown = (
+    defaultValues as Record<string, unknown> | undefined
+  )?.[LAYOUT_FIELD];
   const savedSwitch = (defaultValues as Record<string, unknown> | undefined)?.[
     SWITCH_FIELD
   ];
@@ -649,16 +653,77 @@ function useUnsavedChoiceShared<T extends FieldValues>(
       sameChoice(saved, stored) ? null : { saved, chosen: stored }
     );
   }, [share, saved, stored]);
-  useEffect(
-    () => () => {
-      if (share) setUnsavedPageChoice(null);
-    },
-    [share]
-  );
+  // The menu shows in the right panel and in Page settings at once, over
+  // the one form: the choice is cleared only when the last of them goes.
+  useEffect(() => {
+    if (!share) return;
+    pageChoice.sharers += 1;
+    return () => {
+      pageChoice.sharers -= 1;
+      if (pageChoice.sharers === 0) setUnsavedPageChoice(null);
+    };
+  }, [share]);
 }
 
-/** How long the Undo of a header made for the page stays offered. */
-const OWN_HEADER_UNDO_MS = 30_000;
+/**
+ * The header each page menu made for its page, by the header & footer it is
+ * in: the in-place bar counts the open page among that header's pages until
+ * the page is saved choosing it.
+ */
+const madeHeaders = new Map<string, string>();
+
+/** The header made for the open page in header & footer `setId`, if any. */
+export function madeHeaderOf(setId: string): string | undefined {
+  return madeHeaders.get(setId);
+}
+
+/** Remember the header a page menu made, in header & footer `setId`. */
+export function rememberMadeHeader(setId: string, headerId: string): void {
+  madeHeaders.set(setId, headerId);
+}
+
+/** How the toast's Undo reads and writes the page's choice. */
+interface ChoiceHandle {
+  readonly read: () => StoredLayoutChoice;
+  readonly write: (next: StoredLayoutChoice) => void;
+}
+
+/**
+ * The page's choice, read and written through its form, so the Undo works
+ * once the menu that made the header is gone (the right panel shows the
+ * header while it is edited, then the region it leaves selected). Without
+ * the form's own context, through the menu's fields.
+ */
+function useChoiceHandle(
+  stored: StoredLayoutChoice,
+  write: (next: StoredLayoutChoice) => void
+): ChoiceHandle {
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
+  const latest = useRef({ stored, write });
+  useEffect(() => {
+    latest.current = { stored, write };
+  }, [stored, write]);
+  return useMemo(() => {
+    if (form === null) {
+      return {
+        read: () => latest.current.stored,
+        write: next => latest.current.write(next),
+      };
+    }
+    return {
+      read: () => ({
+        layout: form.getValues(LAYOUT_FIELD) as unknown,
+        noHeaderFooter: form.getValues(SWITCH_FIELD) === true,
+      }),
+      write: next => {
+        form.setValue(LAYOUT_FIELD, next.layout, { shouldDirty: true });
+        form.setValue(SWITCH_FIELD, next.noHeaderFooter, {
+          shouldDirty: true,
+        });
+      },
+    };
+  }, [form]);
+}
 
 /**
  * "Use a different header on this page": make the page its own header &
@@ -670,38 +735,30 @@ const OWN_HEADER_UNDO_MS = 30_000;
 function useOwnHeader<T extends FieldValues>(
   control: Control<T>,
   stored: StoredLayoutChoice,
-  write: (next: { layout: unknown; noHeaderFooter: boolean }) => void
+  write: (next: StoredLayoutChoice) => void
 ): () => void {
   const typedTitle: unknown = useWatch({
     control,
     name: TITLE_FIELD as Path<T>,
   });
-  const askChoicesAgain = announceSetsChanged;
   const [busy, setBusy] = useState(false);
-  const latest = useRef({ stored, saved: null as string | null });
-  const savedId = layoutRelationId(
-    (useFormState({ control }).defaultValues as Record<string, unknown> | undefined)?.[
-      LAYOUT_FIELD
-    ]
-  );
-  useEffect(() => {
-    latest.current = { stored, saved: savedId };
-  }, [stored, savedId]);
+  const handle = useChoiceHandle(stored, write);
   return useCallback(() => {
     if (busy) return;
     const title =
       typeof typedTitle === "string" && typedTitle.trim() !== ""
         ? typedTitle.trim()
         : "This page";
-    const before = latest.current.stored;
+    const before = handle.read();
     setBusy(true);
     makeOwnHeader(title).then(
       made => {
         setBusy(false);
-        write({ layout: made.id, noHeaderFooter: false });
-        askChoicesAgain();
+        rememberMadeHeader(made.id, made.header.id);
+        handle.write({ layout: made.id, noHeaderFooter: false });
+        announceSetsChanged();
         askToEditRegion(made.id, "header");
-        offerUndo(made, title, before, latest, write, askChoicesAgain);
+        offerUndo(made, title, before, handle);
       },
       (error: unknown) => {
         setBusy(false);
@@ -712,48 +769,43 @@ function useOwnHeader<T extends FieldValues>(
         );
       }
     );
-  }, [busy, typedTitle, write]);
+  }, [busy, typedTitle, handle]);
 }
 
-/** The toast saying the page has its own header, with its Undo. */
+/**
+ * The toast saying the page has its own header, with its Undo. Offered until
+ * it is used or closed: the header is edited first, and Undo waits for its
+ * Done. The server takes the header & footer back first, and refuses while a
+ * saved page names it; only then does the page's choice go back.
+ */
 function offerUndo(
   made: MadeOwnHeader,
   title: string,
   before: StoredLayoutChoice,
-  latest: {
-    readonly current: {
-      readonly stored: StoredLayoutChoice;
-      readonly saved: string | null;
-    };
-  },
-  write: (next: { layout: unknown; noHeaderFooter: boolean }) => void,
-  askChoicesAgain: () => void
+  handle: ChoiceHandle
 ): void {
   toast.success(ownHeaderMade(title), {
-    duration: OWN_HEADER_UNDO_MS,
+    duration: Number.POSITIVE_INFINITY,
+    closeButton: true,
     action: {
       label: "Undo",
-      onClick: () => {
+      onClick: event => {
         // The header being edited is the one to delete: its editing ends
-        // first, by Done, so no work in it is dropped unasked.
+        // first, by Done, so no work in it is dropped unasked. The toast
+        // stays, so Undo is still there after Done.
         if (isEditingRegionOf(made.id)) {
+          event.preventDefault();
           toast.error("Press Done on the header first, then Undo.");
           return;
         }
-        // Saved already: the page uses it now, and Undo is over.
-        if (latest.current.saved === made.id) {
-          toast.error(
-            "The page is saved with this header now. Choose another header & footer, or delete it from the Pages panel."
-          );
-          return;
-        }
         forgetRegionEditAsk(made.id);
-        if (layoutRelationId(latest.current.stored.layout) === made.id) {
-          write(before);
-        }
         undoOwnHeader(made).then(
           headerGone => {
-            askChoicesAgain();
+            madeHeaders.delete(made.id);
+            if (layoutRelationId(handle.read().layout) === made.id) {
+              handle.write(before);
+            }
+            announceSetsChanged();
             if (!headerGone) {
               toast.message(
                 `${made.header.title} stays in Components, used by nothing.`
@@ -761,7 +813,7 @@ function offerUndo(
             }
           },
           (error: unknown) => {
-            askChoicesAgain();
+            announceSetsChanged();
             toast.error(
               error instanceof Error && error.message !== ""
                 ? error.message

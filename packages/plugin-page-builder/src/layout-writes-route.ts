@@ -64,11 +64,10 @@ import { COMPONENTS_SLUG } from "./collections/components";
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import { deleteUnplacedComponent } from "./component-delete/system-delete";
 import { readBodyWith } from "./composition-route-kit";
-import { relationId } from "./default-layout/store";
 import { createStarterComponent } from "./default-layout/create-in-area-route";
 import { OWN_SET_COMPONENT_CONTEXT_KEY } from "./default-layout/first-fill-hook";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import { readLayoutSettings } from "./default-layout/store";
+import { readLayoutSettings, relationId } from "./default-layout/store";
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import {
   entryOf,

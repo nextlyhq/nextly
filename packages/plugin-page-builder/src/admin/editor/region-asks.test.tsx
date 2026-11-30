@@ -85,7 +85,10 @@ describe("in-place editing asked of from outside", () => {
   });
 
   it("leaves the editing of another header & footer alone", () => {
-    const { done } = harness({ cards: [card("site", "header")], area: "header" });
+    const { done } = harness({
+      cards: [card("site", "header")],
+      area: "header",
+    });
     act(() => askToEndRegionEditing("pricing"));
     expect(done).not.toHaveBeenCalled();
   });

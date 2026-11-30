@@ -141,6 +141,10 @@ describe.each(getConfiguredTestDialects())(
     let noComponentPublish = "";
     /** The maker's rights except making sets. */
     let noSetCreate = "";
+    /** The maker's rights except publishing sets. */
+    let noSetPublish = "";
+    /** The maker's rights except making components. */
+    let noComponentCreate = "";
     let siteDefault = "";
     const pages = { pricing: "", about: "" };
 
@@ -274,11 +278,24 @@ describe.each(getConfiguredTestDialects())(
         "publish-layouts",
         ...components,
       ]);
+      noSetPublish = await keyHolding([
+        ...reads,
+        "create-layouts",
+        ...components,
+      ]);
+      noComponentCreate = await keyHolding([
+        ...reads,
+        ...sets,
+        "publish-components",
+      ]);
 
       // The boot seeds the default without awaiting it; wait for it, and for
       // its starter header and footer to fill it.
       for (let tries = 0; tries < 120; tries += 1) {
-        const { defaultLayout } = await readLayoutSettings(settingsApi(), SLUGS);
+        const { defaultLayout } = await readLayoutSettings(
+          settingsApi(),
+          SLUGS
+        );
         if (defaultLayout !== null) {
           const areas = await areasOf(defaultLayout).catch(() => ({}));
           if ("header" in areas && "footer" in areas) {
@@ -306,10 +323,15 @@ describe.each(getConfiguredTestDialects())(
       await t?.destroy();
     });
 
-    it("refuses a caller who may not publish components, or not make sets, making nothing", async () => {
+    it("refuses a caller missing any one of the four rights, making nothing", async () => {
       const setsBefore = await setIds();
       const componentsBefore = await componentIds();
-      for (const key of [noComponentPublish, noSetCreate]) {
+      for (const key of [
+        noComponentPublish,
+        noComponentCreate,
+        noSetCreate,
+        noSetPublish,
+      ]) {
         const response = await post(LAYOUT_NEW_ROUTE_PATH, key, {
           title: "Pricing",
           start: "own-header",

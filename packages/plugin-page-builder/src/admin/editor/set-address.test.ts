@@ -40,10 +40,19 @@ describe("a set's address in the builder", () => {
 });
 
 describe("a set opened at its header or footer", () => {
-  const here = { pathname: "/admin/collections/pages/home/builder", search: "" };
+  const here = {
+    pathname: "/admin/collections/pages/home/builder",
+    search: "",
+  };
 
   it("names the part, beside the way back", () => {
-    const address = setBuilderAddress("layouts", "main", here, "Home", "footer");
+    const address = setBuilderAddress(
+      "layouts",
+      "main",
+      here,
+      "Home",
+      "footer"
+    );
     const search = address.slice(address.indexOf("?"));
     expect(partFromSearch(search)).toBe("footer");
     expect(returnLabelFromSearch(search)).toBe("Home");

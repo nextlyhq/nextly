@@ -587,7 +587,11 @@ describe("a site with one header & footer", () => {
   beforeEach(() => {
     answer([site()]);
     counts = { data: { main: { pages: 12, floor: false } } };
-    window.history.replaceState(null, "", "/admin/collections/pages/p1/builder");
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/pages/p1/builder"
+    );
   });
   afterEach(() => {
     act(() => setUnsavedPageChoice(null));
@@ -599,10 +603,13 @@ describe("a site with one header & footer", () => {
       screen.getByRole("list", { name: "Header & footer" })
     ).getAllByRole("listitem");
     expect(shown.map(row => row.textContent)).toEqual([
-      "h-mainSite headerUsed on 12 pages",
-      "f-mainSite footerUsed on 12 pages",
+      // Each with the Linked mark, as every header & footer row has.
+      "h-mainSite headerUsed on 12 pagesLinked",
+      "f-mainSite footerUsed on 12 pagesLinked",
     ]);
-    expect(screen.queryByRole("list", { name: "Headers & footers" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "Headers & footers" })
+    ).toBeNull();
     expect(screen.queryByText(/New header & footer/)).toBeNull();
     expect(screen.queryByText(/Make site default/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^More for/ })).toBeNull();
@@ -618,7 +625,10 @@ describe("a site with one header & footer", () => {
     expect(params.get("return")).toBe("/admin/collections/pages/p1/builder");
     expect(
       new URLSearchParams(
-        screen.getByRole("link", { name: /^Site header/ }).getAttribute("href")?.split("?")[1]
+        screen
+          .getByRole("link", { name: /^Site header/ })
+          .getAttribute("href")
+          ?.split("?")[1]
       ).get("part")
     ).toBe("header");
   });
@@ -626,7 +636,12 @@ describe("a site with one header & footer", () => {
   it("lists every set as today once there are two, and the one-header view again when back to one", () => {
     const { rerender } = render(<HeaderFooterGroup folds={folds} />);
     answer([site(), set("pricing", "Pricing")]);
-    counts = { data: { main: { pages: 11, floor: false }, pricing: { pages: 1, floor: false } } };
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        pricing: { pages: 1, floor: false },
+      },
+    };
     rerender(<HeaderFooterGroup folds={folds} />);
     expect(rows().map(row => row.textContent)).toEqual([
       expect.stringContaining("Site defaultSite default · 11 pages"),
@@ -636,16 +651,22 @@ describe("a site with one header & footer", () => {
     answer([site()]);
     rerender(<HeaderFooterGroup folds={folds} />);
     expect(screen.getByRole("link", { name: /^Site header/ })).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "Headers & footers" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "Headers & footers" })
+    ).toBeNull();
   });
 
   it("keeps the list while it is cut short or the one set is not the default", () => {
     (choices.data as { meta: { more: boolean } }).meta.more = true;
     const { rerender } = render(<HeaderFooterGroup folds={folds} />);
-    expect(screen.getByRole("list", { name: "Headers & footers" })).toBeTruthy();
+    expect(
+      screen.getByRole("list", { name: "Headers & footers" })
+    ).toBeTruthy();
     answer([site()], "other");
     rerender(<HeaderFooterGroup folds={folds} />);
-    expect(screen.getByRole("list", { name: "Headers & footers" })).toBeTruthy();
+    expect(
+      screen.getByRole("list", { name: "Headers & footers" })
+    ).toBeTruthy();
   });
 });
 
@@ -671,7 +692,9 @@ describe("a page's unsaved choice in the counts", () => {
     );
     expect(rows().map(row => row.textContent)).toEqual([
       expect.stringContaining("Site default · 10 pages"),
-      expect.stringContaining("Header & footer: Landing4 pages · Not saved yet"),
+      expect.stringContaining(
+        "Header & footer: Landing4 pages · Not saved yet"
+      ),
       expect.stringContaining("New header & footer"),
     ]);
   });

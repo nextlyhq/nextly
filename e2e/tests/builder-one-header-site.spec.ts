@@ -186,16 +186,20 @@ test.describe("a site with one header & footer", () => {
     await openBuilder(page, id);
     await openPagesPanel(page);
     const group = page.getByRole("list", { name: "Header & footer" });
-    await expect(group.getByRole("link", { name: /^Site header/ })).toContainText(
-      /Used on (at least )?\d+ pages?/
-    );
-    await expect(page.getByRole("list", { name: "Headers & footers" })).toHaveCount(0);
+    await expect(
+      group.getByRole("link", { name: /^Site header/ })
+    ).toContainText(/Used on (at least )?\d+ pages?/);
+    await expect(
+      page.getByRole("list", { name: "Headers & footers" })
+    ).toHaveCount(0);
     await expect(page.getByText("New header & footer")).toHaveCount(0);
 
     await group.getByRole("link", { name: /^Site footer/ }).click();
     await expect(page).toHaveURL(/\/in-builder\?.*part=footer/);
     await expect(
-      page.getByRole("complementary").getByRole("region", { name: "Site footer" })
+      page
+        .getByRole("complementary")
+        .getByRole("region", { name: "Site footer" })
     ).toBeVisible({ timeout: 60_000 });
   });
 
@@ -222,9 +226,12 @@ test.describe("a site with one header & footer", () => {
 
     // Made, chosen, and its header edited in place.
     await option(page, "Use a different header on this page").click();
-    await expect(bar(page)).toContainText(/^Editing the site header · changes show on/, {
-      timeout: 60_000,
-    });
+    // Named for the page, and reaching it alone, though no saved page names
+    // it yet.
+    await expect(bar(page)).toContainText(
+      `Editing the ${title} header · changes show on 1 page`,
+      { timeout: 60_000 }
+    );
     await expect(pageMenu(page).locator('[data-slot="hf-name"]')).toHaveText(
       `Header & footer: ${title}`
     );

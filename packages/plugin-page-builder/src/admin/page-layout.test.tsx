@@ -93,6 +93,7 @@ import {
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
+  useUnsavedPageChoice,
 } from "./page-layout";
 import { ManageSetsContext } from "./editor/manage-sets";
 
@@ -357,7 +358,9 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
         ?.getAttribute("data-regions")
     ).toBe("lh,lf");
     await openMenu();
-    expect(optionNamed("Header & footer: Landing").textContent).toContain("(current)");
+    expect(optionNamed("Header & footer: Landing").textContent).toContain(
+      "(current)"
+    );
     expect(optionNamed("None").textContent).not.toContain("(current)");
   });
 
@@ -511,7 +514,9 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
     await act(async () => {
       fireEvent.change(search, { target: { value: "Layout 230" } });
     });
-    const found = await screen.findByRole("option", { name: /^Header & footer: Layout 230/ });
+    const found = await screen.findByRole("option", {
+      name: /^Header & footer: Layout 230/,
+    });
     await act(async () => {
       fireEvent.click(found);
     });
@@ -957,13 +962,15 @@ describe("the regions the editor draws from the choice", () => {
       ["Site header", "Site default"],
     ]);
     // What the sidebar card is drawn from: the component the region places,
-    // the set it comes from, and nothing said of drafts.
+    // the set it comes from (the site default here), and nothing said of
+    // drafts.
     expect(cards).toEqual([
       {
         area: "header",
         componentId: "h",
         setId: "main",
         setTitle: "Main",
+        isDefault: true,
         starter: false,
       },
     ]);
@@ -1296,15 +1303,64 @@ describe("the menu on a site with one header & footer", () => {
     await choose("Use a different header on this page");
     await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
     const options = toasts.success.mock.calls[0]?.[1] as {
-      action: { onClick: () => void };
+      action: { onClick: (event: { preventDefault: () => void }) => void };
     };
     await act(async () => {
-      options.action.onClick();
+      options.action.onClick({ preventDefault: () => {} });
     });
-    expect(values()).toMatchObject({ layout: null, noHeaderFooter: false });
     expect(ownHeaderWrites.undoOwnHeader).toHaveBeenCalledWith(
       expect.objectContaining({ id: "own" })
     );
+    await vi.waitFor(() =>
+      expect(values()).toMatchObject({ layout: null, noHeaderFooter: false })
+    );
+  });
+
+  it("keeps Undo offered while the new header is edited, taking nothing back until Done", async () => {
+    answering(oneSet(true));
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    const asks = await import("./editor/region-edit-asks");
+    asks.setEditedRegionSet("own");
+    const preventDefault = vi.fn();
+    await act(async () => {
+      options.action.onClick({ preventDefault });
+    });
+    asks.setEditedRegionSet(undefined);
+    // The toast stays, so Undo is there after Done.
+    expect(preventDefault).toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledWith(
+      "Press Done on the header first, then Undo."
+    );
+    expect(ownHeaderWrites.undoOwnHeader).not.toHaveBeenCalled();
+    expect(values()).toMatchObject({ layout: "own" });
+    asks.forgetRegionEditAsk("own");
+  });
+
+  it("keeps the page's choice when the server refuses to take the header & footer back", async () => {
+    answering(oneSet(true));
+    ownHeaderWrites.undoOwnHeader.mockRejectedValueOnce(
+      new Error("These pages use this header & footer.")
+    );
+    renderInBuilder();
+    await choose("Use a different header on this page");
+    await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    const options = toasts.success.mock.calls[0]?.[1] as {
+      action: { onClick: (event: { preventDefault: () => void }) => void };
+    };
+    await act(async () => {
+      options.action.onClick({ preventDefault: () => {} });
+    });
+    await vi.waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "These pages use this header & footer."
+      )
+    );
+    expect(values()).toMatchObject({ layout: "own" });
   });
 
   it("says why when the header could not be made, choosing nothing", async () => {
@@ -1315,8 +1371,53 @@ describe("the menu on a site with one header & footer", () => {
     renderInBuilder();
     await choose("Use a different header on this page");
     await vi.waitFor(() =>
-      expect(toasts.error).toHaveBeenCalledWith("You may not publish components.")
+      expect(toasts.error).toHaveBeenCalledWith(
+        "You may not publish components."
+      )
     );
     expect(values()).toMatchObject({ layout: null });
+  });
+});
+
+describe("the open page's unsaved choice, shared with the Pages panel", () => {
+  function Shared({ second }: { second: boolean }) {
+    return (
+      <ManageSetsContext.Provider value={() => {}}>
+        <Form defaults={{ layout: null, noHeaderFooter: false }}>
+          {control => (
+            <>
+              <PageLayoutPicker control={control} />
+              {second ? <PageLayoutPicker control={control} /> : null}
+            </>
+          )}
+        </Form>
+      </ManageSetsContext.Provider>
+    );
+  }
+
+  it("says the choice once it differs from what is saved, and keeps it while one menu of two closes", async () => {
+    const { rerender } = render(<Shared second />);
+    const seen = renderHook(() => useUnsavedPageChoice());
+    expect(seen.result.current).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        screen.getAllByRole("combobox", {
+          name: "Header & footer",
+        })[0] as HTMLElement
+      );
+    });
+    await act(async () => {
+      fireEvent.click(optionNamed("Header & footer: Landing"));
+    });
+    seen.rerender();
+    expect(seen.result.current?.chosen.layout).toBe("landing");
+    expect(seen.result.current?.saved.layout).toBeNull();
+    // Page settings closes; the right panel's menu is still open on it.
+    rerender(<Shared second={false} />);
+    seen.rerender();
+    expect(seen.result.current?.chosen.layout).toBe("landing");
+    // The last menu goes: nothing unsaved is said any more.
+    cleanup();
+    expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
   });
 });

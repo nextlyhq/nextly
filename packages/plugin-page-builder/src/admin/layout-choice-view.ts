@@ -145,8 +145,6 @@ export function isOneHeaderSite(
   );
 }
 
-
-
 /** The note saying which areas a set fills. */
 function areasNote(areas: readonly RegionArea[]): string {
   const header = areas.includes("header");
@@ -234,11 +232,15 @@ function oneHeaderView(
     {
       value: siteValue,
       label: ONE_HEADER_WORDS.siteHeaderAndFooter,
-      note: usable ? ONE_HEADER_WORDS.sameOnEveryPage : "None yet: no header or footer shows",
+      note: usable
+        ? ONE_HEADER_WORDS.sameOnEveryPage
+        : "None yet: no header or footer shows",
       picture: usable ? site.regions : [],
     },
     { ...NONE_OPTION, note: ONE_HEADER_WORDS.noneOnThisPage },
-    ...(ask.offerOwnHeader === true && choices.meta.canCreateLayouts === true && usable
+    ...(ask.offerOwnHeader === true &&
+    choices.meta.canCreateLayouts === true &&
+    usable
       ? [
           {
             value: OWN_HEADER_VALUE,

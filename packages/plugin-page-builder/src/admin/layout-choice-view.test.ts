@@ -482,9 +482,13 @@ describe("the picker on a site with one header & footer", () => {
   });
 
   it("lists every set as today once a second exists, and again the one-header view when it is gone", () => {
-    const two = layoutPickerView(page(), ready({ canCreateLayouts: true }, [main, landing]), {
-      offerOwnHeader: true,
-    });
+    const two = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [main, landing]),
+      {
+        offerOwnHeader: true,
+      }
+    );
     expect(two.oneHeader).toBe(false);
     expect(two.options.map(option => option.label)).toEqual([
       "Site default",
@@ -499,9 +503,9 @@ describe("the picker on a site with one header & footer", () => {
     expect(
       layoutPickerView(page(), ready({ defaultLayout: null }, [main])).oneHeader
     ).toBe(false);
-    expect(layoutPickerView(page(), ready({ more: true }, [main])).oneHeader).toBe(
-      false
-    );
+    expect(
+      layoutPickerView(page(), ready({ more: true }, [main])).oneHeader
+    ).toBe(false);
   });
 
   it("writes nothing for the different header: the caller makes it first", () => {

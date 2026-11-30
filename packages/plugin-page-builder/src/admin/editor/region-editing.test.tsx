@@ -102,7 +102,11 @@ vi.mock("../removal-hold-client", () => ({
   useRemovalQuestion: () => ({ hold: hoisted.hold, dialog: null }),
 }));
 
-import { setUnsavedPageChoice, type RegionCardFacts } from "../page-layout";
+import {
+  rememberMadeHeader,
+  setUnsavedPageChoice,
+  type RegionCardFacts,
+} from "../page-layout";
 
 import { offeredSelfOf } from "./offered-library";
 import {
@@ -305,6 +309,7 @@ describe("editing a header made for the open page", () => {
         starter: false,
       },
     ];
+    rememberMadeHeader("own", "h1");
     act(() =>
       setUnsavedPageChoice({
         saved: { layout: null, noHeaderFooter: false },
@@ -316,6 +321,34 @@ describe("editing a header made for the open page", () => {
     const target = current().editing.target;
     expect(target.kind === "region" ? target.words.bar : "").toBe(
       "Editing the Pricing header · changes show on 1 page"
+    );
+  });
+
+  it("does not count the open page again for a part its saved header & footer shares", async () => {
+    // The made header & footer's footer is the site's own: its saved pages
+    // already hold the open page.
+    rememberMadeHeader("own", "h-made");
+    hoisted.cards = [
+      {
+        area: "header",
+        componentId: "h1",
+        setId: "own",
+        setTitle: "Pricing",
+        isDefault: false,
+        starter: false,
+      },
+    ];
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "own", noHeaderFooter: false },
+      })
+    );
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the Pricing header · changes show on 11 pages"
     );
   });
 

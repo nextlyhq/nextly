@@ -294,7 +294,9 @@ describe("making a page its own header", () => {
       header: { id: "site-header-own", title: "Pricing header" },
     });
     // The site default is not written.
-    expect(calls.some(call => call.op === "update" || call.op === "duplicate")).toBe(false);
+    expect(
+      calls.some(call => call.op === "update" || call.op === "duplicate")
+    ).toBe(false);
   });
 
   it("removes the copied header when the set is refused, and makes nothing else", async () => {
@@ -320,7 +322,9 @@ describe("making a page its own header", () => {
     await expect(
       createOwnHeaderLayout("layouts", "Pricing", footerOnly.fake)
     ).rejects.toThrow("The site header & footer has no header to copy.");
-    expect(footerOnly.calls.some(call => call.op === "copyComponent")).toBe(false);
+    expect(footerOnly.calls.some(call => call.op === "copyComponent")).toBe(
+      false
+    );
   });
 
   it("is refused while the site default holds changes not published, so the copy is what visitors see", async () => {

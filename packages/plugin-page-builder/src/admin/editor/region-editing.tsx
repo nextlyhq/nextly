@@ -68,6 +68,7 @@ import {
 import { FACTS_PENDING, useComponentFacts } from "../component-facts-client";
 import { sayFillNotices, type BuilderSets } from "../filled-default-notice";
 import {
+  madeHeaderOf,
   siteRegionName,
   unsavedChoiceJoins,
   useUnsavedPageChoice,
@@ -81,15 +82,15 @@ import {
 } from "../removal-hold-client";
 
 import {
-  clearRegionAsk,
-  setEditedRegionSet,
-  useRegionAsk,
-} from "./region-edit-asks";
-import {
   RegionDoneDialog,
   RegionPublishDialog,
   type DoneAnswer,
 } from "./region-done-dialog";
+import {
+  clearRegionAsk,
+  setEditedRegionSet,
+  useRegionAsk,
+} from "./region-edit-asks";
 import {
   BACK_TO_THE_PAGE,
   couldNotOpen,
@@ -1050,8 +1051,11 @@ function useOpenedComponent(opening: Opening | null): {
   const facts = useComponentFacts(opening?.componentId);
   const unsaved = useUnsavedPageChoice();
   const source = opening?.source;
+  // Only a header made for this page: a part the page's saved header &
+  // footer shares (the same footer) already counts it.
   const addsOpenPage =
     source !== undefined &&
+    madeHeaderOf(source.setId) === opening?.componentId &&
     unsavedChoiceJoins(
       unsaved,
       source.setId,
