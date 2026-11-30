@@ -863,6 +863,91 @@ describe("more plain JavaScript a check could stumble on", () => {
       `Operation "posts.list" from core: ${refusalText}`,
     ]);
   });
+
+  // The version `--json` names its result's shape by: a whole number from 1,
+  // so `nextly.<id>/<version>` is never `/0`, `/1.5` or `/undefined`.
+  it.each([
+    [
+      "missing",
+      undefined,
+      "its version is undefined, not a whole number from 1",
+    ],
+    ["zero", 0, "its version is 0, not a whole number from 1"],
+    ["a fraction", 1.5, "its version is 1.5, not a whole number from 1"],
+    ["text", "1", 'its version is "1", not a whole number from 1'],
+  ])("refuses a version that is %s", async (_what, version, refusalText) => {
+    const problems = await refusal({
+      core: [{ ...readOperation(), version } as unknown as OperationDefinition],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.list" from core: ${refusalText}`,
+    ]);
+  });
+});
+
+describe("old agent tool names", () => {
+  /** The list's refusal of `posts.list` declaring `toolNameAliases`. */
+  const refusedFor = (toolNameAliases: unknown) =>
+    refusal({
+      core: [
+        {
+          ...readOperation(),
+          toolNameAliases,
+        } as unknown as OperationDefinition,
+      ],
+    });
+
+  it("refuses a value that is not a list", async () => {
+    expect(await refusedFor("find_posts")).toEqual([
+      'Operation "posts.list" from core: its old agent tool names are "find_posts", not a list',
+    ]);
+  });
+
+  it("refuses an old name without its name or releases", async () => {
+    expect(await refusedFor([{ name: "find_posts" }])).toEqual([
+      'Operation "posts.list" from core: an old agent tool name does not say its name, the release that added it and the earliest that may remove it',
+    ]);
+  });
+
+  it("refuses a release that is not a version", async () => {
+    expect(
+      await refusedFor([
+        { name: "find_posts", addedIn: "soon", removableFrom: "0.2.0" },
+      ])
+    ).toEqual([
+      'Operation "posts.list" from core: its old agent tool name "find_posts" names "soon" as a release, which is not a version',
+    ]);
+  });
+
+  it.each([
+    ["the same release", "0.1.0", "0.1.0"],
+    ["a later patch of it", "0.1.0", "0.1.5"],
+    ["an earlier release", "0.2.0", "0.1.0"],
+  ])(
+    "refuses removing it sooner than one minor release on: %s",
+    async (_what, addedIn, removableFrom) => {
+      expect(
+        await refusedFor([{ name: "find_posts", addedIn, removableFrom }])
+      ).toEqual([
+        `Operation "posts.list" from core: its old agent tool name "find_posts" may be removed from ${removableFrom}, less than one minor release after ${addedIn}`,
+      ]);
+    }
+  );
+
+  it("accepts one kept for at least one minor release", async () => {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          toolNameAliases: [
+            { name: "find_posts", addedIn: "0.1.3", removableFrom: "0.2.0" },
+          ],
+        }),
+      ],
+    });
+    expect(list.byId("posts.list")?.toolNameAliases).toEqual([
+      { name: "find_posts", addedIn: "0.1.3", removableFrom: "0.2.0" },
+    ]);
+  });
 });
 
 describe("what the list copies", () => {

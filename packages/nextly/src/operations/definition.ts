@@ -107,6 +107,20 @@ export interface OperationAlias {
   readonly removableFrom: string;
 }
 
+/**
+ * An agent tool name an operation was called by before it was renamed, still
+ * answered for a while without being listed: the name, the release that added
+ * the alias and the earliest release that may remove it, at least one minor
+ * release later.
+ *
+ * @experimental
+ */
+export interface OperationToolNameAlias {
+  readonly name: string;
+  readonly addedIn: string;
+  readonly removableFrom: string;
+}
+
 /** One way to call an operation, which must parse against its input schema. */
 export interface OperationExample<Input> {
   readonly summary: string;
@@ -181,6 +195,12 @@ export interface OperationDefinition<
 > {
   /** Stable and never reused: dotted, `<noun>.<verb>` (`migrations.create`). */
   readonly id: string;
+  /**
+   * The version of its result's shape, from 1: `--json` names it as
+   * `nextly.<id>/<version>`. A new version, never a removed field or a changed
+   * meaning, marks a change agents and scripts must adapt to.
+   */
+  readonly version: number;
   /** The words after `nextly` that run it: `["migrations", "create"]`. */
   readonly command: readonly string[];
   /** Old command words it still answers to; empty when it has none. */
@@ -225,6 +245,13 @@ export interface OperationDefinition<
   readonly stability: "experimental" | "stable";
   /** An agent tool name that replaces the derived one, for names already in use. */
   readonly toolName?: string;
+  /**
+   * Agent tool names it was called by before a rename, still answered and not
+   * listed; absent when it has none.
+   *
+   * @experimental
+   */
+  readonly toolNameAliases?: readonly OperationToolNameAlias[];
   /** A link to its section of the reference. */
   readonly docs?: string;
 }

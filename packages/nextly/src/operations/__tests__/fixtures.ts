@@ -15,6 +15,7 @@ export function readOperation(
   return {
     ...defineOperation({
       id: "posts.list",
+      version: 1,
       command: ["posts", "list"],
       aliases: [],
       summary: "List posts",
@@ -74,6 +75,7 @@ export const BULK_THRESHOLD = 25;
 /** Shaped like the content update: a draft write that bulk raises to `change`. */
 export const contentUpdateLike = defineOperation({
   id: "content.update",
+  version: 1,
   command: ["content", "update"],
   aliases: [],
   summary: "Update entries",
@@ -126,6 +128,7 @@ const SECURITY_KEYS: ReadonlySet<string> = new Set([
  */
 export const settingsSetLike = defineOperation({
   id: "settings.set",
+  version: 1,
   command: ["settings", "set"],
   aliases: [],
   summary: "Change a setting",
@@ -169,6 +172,7 @@ export const settingsSetLike = defineOperation({
  */
 export const activityDeleteLike = defineOperation({
   id: "activity.delete",
+  version: 1,
   command: ["activity", "delete"],
   aliases: [],
   summary: "Delete the activity log",
