@@ -30,7 +30,7 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { isIFrame } from "./canvas/dom-kind";
+import { isElement, isIFrame } from "./canvas/dom-kind";
 
 /** How far a tooltip keeps from the edges of what holds it, in pixels. */
 const COLLISION_PADDING = 8;
@@ -166,7 +166,7 @@ function useTapToggle(
     const at = trigger.current?.ownerDocument ?? document;
     const away = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Node && trigger.current?.contains(target)) return;
+      if (isElement(target) && trigger.current?.contains(target)) return;
       onOpenChange(false);
     };
     at.addEventListener("pointerdown", away, true);
