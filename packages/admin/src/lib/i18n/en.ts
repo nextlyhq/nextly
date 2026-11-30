@@ -73,7 +73,7 @@ export const en = {
   // A tab's count past what is drawn in full.
   "nextly.places.tabBadgeOverflow": "{count}+",
   "nextly.places.account.profile": "Profile",
-  "nextly.account.title": "My Account",
+  "nextly.account.title": "Account settings",
   "nextly.account.description":
     "Your name and picture, as others see them in the admin.",
   "nextly.account.name": "Name",
@@ -86,4 +86,11 @@ export const en = {
   "nextly.account.saved": "Your profile was saved.",
   "nextly.account.saveFailed": "Your profile could not be saved.",
   "nextly.account.loadFailed": "Your account could not be loaded.",
+  // Account settings' sections, in the order the page draws them.
+  "nextly.account.profile": "Profile",
+  "nextly.account.password": "Password",
+  "nextly.account.language": "Language",
+  "nextly.account.languageHint":
+    "The language the admin is shown in for you. Follow the browser to use your browser's language when the admin has it.",
+  "nextly.account.notifications": "Notifications",
 } as const;

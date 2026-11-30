@@ -1,13 +1,17 @@
 /**
- * The signed-in person's own account page: their profile, saved through
- * `/me`, and the account place's blocks and tabs around it.
+ * The signed-in person's own Account settings: its sections in order, their
+ * profile and interface language, saved through `/me`, the held places drawn
+ * only with content, and the account place's blocks and tabs around Profile.
  */
 import userEvent from "@testing-library/user-event";
 import type { AdminContributionsMeta } from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { AdminI18nProvider } from "@admin/context/providers/AdminI18nProvider";
 import { registerComponent } from "@admin/lib/plugins/component-registry";
+
+import type { AccountHeldSections } from "./account-held-sections";
 
 /** The signed-in person as `/me` holds them, what was written, and the place. */
 const state = vi.hoisted(() => ({
@@ -16,28 +20,59 @@ const state = vi.hoisted(() => ({
     name: "Ada",
     email: "ada@example.com",
     image: null as string | null,
+    interfaceLanguage: null as string | null,
   },
   written: [] as Array<[string, unknown]>,
   contributions: undefined as AdminContributionsMeta | undefined,
   /** The permissions the signed-in person holds. */
   held: ["read-media"] as string[],
+  /** The installed plugins, whose catalogs add interface languages. */
+  plugins: [] as Array<{
+    name: string;
+    translations: Record<string, Record<string, string>>;
+  }>,
+  /** The next save fails with this, as a network or server error would. */
+  failNext: null as Error | null,
+  /** What the page's held places hold. */
+  sections: { password: null, notifications: null } as AccountHeldSections,
 }));
+
+/** A plugin with French strings, so French is an interface language too. */
+const FRENCH_PLUGIN = {
+  name: "@acme/shop",
+  translations: {
+    en: { "acme-shop.cart.title": "Cart" },
+    fr: { "acme-shop.cart.title": "Panier" },
+  },
+};
 
 vi.mock("@admin/hooks/useApi", () => ({
   useApi: () => ({
     api: {
       protected: {
-        get: async () => ({ ...state.me, interfaceLanguage: null }),
+        get: async () => ({ ...state.me }),
         // As `/me` writes: only the fields the body names.
         patch: async (
           path: string,
-          body: { name?: string; image?: string }
+          body: {
+            name?: string;
+            image?: string;
+            interfaceLanguage?: string | null;
+          }
         ) => {
+          if (state.failNext) {
+            const failure = state.failNext;
+            state.failNext = null;
+            throw failure;
+          }
           state.written.push([path, body]);
           state.me = {
             ...state.me,
             ...(body.name !== undefined ? { name: body.name } : {}),
             ...(body.image !== undefined ? { image: body.image } : {}),
+            ...(body.interfaceLanguage !== undefined
+              ? { interfaceLanguage: body.interfaceLanguage }
+              : {}),
           };
           return { message: "Profile updated.", item: {} };
         },
@@ -49,7 +84,24 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/context/providers/BrandingProvider")
   >()),
-  useBranding: () => ({ contributions: state.contributions }),
+  useBranding: () => ({
+    contributions: state.contributions,
+    plugins: state.plugins,
+  }),
+}));
+// Signed in, as the page only ever is.
+vi.mock("@admin/hooks/queries/useAuthSession", () => ({
+  useAuthSession: () => ({ data: { isSetup: true, isAuthenticated: true } }),
+}));
+vi.mock("./account-held-sections", () => ({
+  get ACCOUNT_HELD_SECTIONS() {
+    return state.sections;
+  },
+}));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@admin/components/ui/toaster", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/components/ui/toaster")>()),
+  toast,
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({
@@ -77,6 +129,16 @@ vi.mock("@admin/components/ui", async importOriginal => ({
 
 import AccountPage from ".";
 
+/** The page as the admin draws it: inside the interface-language provider. */
+function renderPage() {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en-US");
+  return render(
+    <AdminI18nProvider signedIn>
+      <AccountPage />
+    </AdminI18nProvider>
+  );
+}
+
 const BLOCK = "@acme/a/admin#AccountBlock";
 const TAB = "@acme/a/admin#AccountTab";
 registerComponent(BLOCK, ((props: { context?: unknown }) => (
@@ -85,10 +147,21 @@ registerComponent(BLOCK, ((props: { context?: unknown }) => (
 registerComponent(TAB, () => <p>plugin tab body</p>);
 
 afterEach(() => {
-  state.me = { id: "u1", name: "Ada", email: "ada@example.com", image: null };
+  state.me = {
+    id: "u1",
+    name: "Ada",
+    email: "ada@example.com",
+    image: null,
+    interfaceLanguage: null,
+  };
   state.written = [];
   state.contributions = undefined;
   state.held = ["read-media"];
+  state.plugins = [];
+  state.failNext = null;
+  state.sections = { password: null, notifications: null };
+  toast.error.mockReset();
+  vi.restoreAllMocks();
 });
 
 /** The page's own card: the form holding the person's profile. */
@@ -97,16 +170,237 @@ async function profileForm(): Promise<HTMLElement> {
   return name.closest("form")!;
 }
 
+/** The Profile section: the labelled card holding the profile's form. */
+async function profileSection(): Promise<HTMLElement> {
+  return (await profileForm()).closest("section")!;
+}
+
+/** The page's sections' names, top to bottom. */
+function sectionNames(): string[] {
+  return Array.from(
+    document.querySelectorAll("section[aria-labelledby]"),
+    section =>
+      document.getElementById(section.getAttribute("aria-labelledby") ?? "")
+        ?.textContent ?? ""
+  );
+}
+
+/** The Language section's choices, top to bottom. */
+function languageChoices(): string[] {
+  const group = screen.getByRole("radiogroup", { name: "Interface language" });
+  return within(group)
+    .getAllByRole("radio")
+    .map(
+      radio =>
+        document.querySelector(`label[for="${radio.id}"]`)?.textContent ?? ""
+    );
+}
+
+describe("Account settings", () => {
+  it("is titled Account settings, and its trail is that name alone", async () => {
+    renderPage();
+    await profileForm();
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Account settings" })
+    ).toBeTruthy();
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(
+      within(trail)
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual(["Account settings"]);
+  });
+
+  it("shows Profile, Password, Language and Notifications in that order, once each has content", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    state.sections = {
+      password: () => <p>password form</p>,
+      notifications: () => <p>notification settings</p>,
+    };
+    renderPage();
+    await profileForm();
+    await screen.findByRole("radiogroup", { name: "Interface language" });
+
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Password",
+      "Language",
+      "Notifications",
+    ]);
+    // Each held place draws what it was given, under its own heading.
+    expect(
+      within(screen.getByRole("region", { name: "Password" })).getByText(
+        "password form"
+      )
+    ).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Notifications" })).getByText(
+        "notification settings"
+      )
+    ).toBeTruthy();
+    // Profile holds the name, the avatar and the email.
+    const profile = screen.getByRole("region", { name: "Profile" });
+    expect(within(profile).getByLabelText("Name")).toBeTruthy();
+    expect(within(profile).getByLabelText("Email")).toBeTruthy();
+    expect(within(profile).getByText("ada@example.com")).toBeTruthy();
+  });
+
+  it("draws no Password or Notifications heading while neither has content", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    renderPage();
+    await profileForm();
+    await screen.findByRole("radiogroup", { name: "Interface language" });
+
+    expect(sectionNames()).toEqual(["Profile", "Language"]);
+    expect(screen.queryByText("Password")).toBeNull();
+    expect(screen.queryByText("Notifications")).toBeNull();
+  });
+
+  it("draws Notifications alone of the held places when only it has content", async () => {
+    state.sections = {
+      password: null,
+      notifications: () => <p>notification settings</p>,
+    };
+    renderPage();
+    await profileForm();
+
+    expect(sectionNames()).toEqual(["Profile", "Notifications"]);
+  });
+});
+
+describe("Account settings' Language", () => {
+  it("is hidden while the admin offers one interface language and none other is stored", async () => {
+    renderPage();
+    await profileForm();
+    // The page has settled: the stored language was read with the profile.
+    await waitFor(() => expect(sectionNames()).toEqual(["Profile"]));
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.queryByText("Language")).toBeNull();
+  });
+
+  it("is hidden too when the one stored is the admin's only language", async () => {
+    state.me = { ...state.me, interfaceLanguage: "en" };
+    renderPage();
+    await profileForm();
+    expect(sectionNames()).toEqual(["Profile"]);
+  });
+
+  it("is shown with one interface language when the person has stored another", async () => {
+    // Its plugin removed, say: the admin falls back, and the page still shows
+    // what is stored, chosen and marked, which returns if the catalog does.
+    state.me = { ...state.me, interfaceLanguage: "de" };
+    renderPage();
+
+    const stored = await screen.findByRole("radio", {
+      name: "Deutsch (not available)",
+    });
+    expect(stored.getAttribute("aria-checked")).toBe("true");
+    expect(languageChoices()).toEqual([
+      "Follow the browser",
+      "Deutsch (not available)",
+      "English",
+    ]);
+    expect(
+      screen
+        .getAllByRole("radio")
+        .filter(radio => radio.getAttribute("aria-checked") === "true")
+    ).toHaveLength(1);
+  });
+
+  it("offers Follow the browser first, then every catalog's language, each named in itself", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    renderPage();
+
+    await screen.findByRole("radiogroup", { name: "Interface language" });
+    expect(languageChoices()).toEqual([
+      "Follow the browser",
+      "English",
+      "Français",
+    ]);
+    expect(
+      screen
+        .getByRole("radio", { name: "Follow the browser" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      document
+        .querySelector(
+          `label[for="${screen.getByRole("radio", { name: "Français" }).id}"]`
+        )
+        ?.getAttribute("lang")
+    ).toBe("fr");
+  });
+
+  it("saves the choice through /me, and then shows it chosen", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("radio", { name: "Français" }));
+
+    await waitFor(() =>
+      expect(state.written).toEqual([["/me", { interfaceLanguage: "fr" }]])
+    );
+    // Read back from the server: the stored language is the one chosen.
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("radio", { name: "Français" })
+          .getAttribute("aria-checked")
+      ).toBe("true")
+    );
+  });
+
+  it("following the browser again clears the stored language", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    state.me = { ...state.me, interfaceLanguage: "fr" };
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("radio", { name: "Follow the browser" })
+    );
+
+    await waitFor(() =>
+      expect(state.written).toEqual([["/me", { interfaceLanguage: null }]])
+    );
+  });
+
+  it("tells the person when the choice could not be saved, and shows what is stored", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    state.failNext = new Error("The connection was lost.");
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("radio", { name: "Français" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Your interface language could not be saved.",
+        { description: "The connection was lost." }
+      )
+    );
+    expect(state.written).toEqual([]);
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("radio", { name: "Follow the browser" })
+          .getAttribute("aria-checked")
+      ).toBe("true")
+    );
+  });
+});
+
 describe("the account page", () => {
   it("with no contributions the page draws as before", async () => {
     render(<AccountPage />);
 
-    // No strip, and the card sits straight in the page container, after the
-    // page's heading: nothing wraps it.
-    const form = await profileForm();
+    // No strip, and the Profile section sits straight in the page container,
+    // after the page's heading: nothing wraps it.
+    const profile = await profileSection();
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(form.parentElement).toBe(screen.getByTestId("page-container"));
-    expect(screen.getByRole("heading", { name: "My Account" })).toBeTruthy();
+    expect(profile.parentElement).toBe(screen.getByTestId("page-container"));
   });
 
   it("draws the profile and the place's contributions", async () => {
@@ -134,10 +428,10 @@ describe("the account page", () => {
     };
     render(<AccountPage />);
 
-    const form = await profileForm();
+    const profile = await profileSection();
     const block = screen.getByTestId("account-block");
     // The block stands in the wrapper that keeps its own form's submit its own.
-    expect(form.nextElementSibling).toBe(block.parentElement);
+    expect(profile.nextElementSibling).toBe(block.parentElement);
     expect(JSON.parse(block.textContent ?? "")).toEqual({ userId: "u1" });
     const tabs = within(screen.getByRole("tablist"))
       .getAllByRole("tab")

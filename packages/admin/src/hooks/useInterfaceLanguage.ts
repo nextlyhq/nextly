@@ -43,12 +43,16 @@ export function useStoredInterfaceLanguage(
  * browser) and refresh the user it is read from. A save that fails says so,
  * with the server's reason, since the menu has closed by then and the person
  * would otherwise take the choice as made.
+ *
+ * Returns the whole save, so a page that keeps the choice on screen can show
+ * the language being saved while the save is under way, rather than the one
+ * stored before it.
  */
-export function useSetInterfaceLanguage(): (language: string | null) => void {
+export function useInterfaceLanguageSave() {
   const { api } = useApi();
   const queryClient = useQueryClient();
   const t = useT();
-  const { mutate } = useMutation({
+  return useMutation({
     mutationFn: (interfaceLanguage: string | null) =>
       api.protected.patch("/me", { interfaceLanguage }),
     onSuccess: () =>
@@ -58,5 +62,12 @@ export function useSetInterfaceLanguage(): (language: string | null) => void {
         description: getErrorMessage(error),
       }),
   });
-  return mutate;
+}
+
+/**
+ * Save the person's own interface language: the save above, for a caller
+ * that needs only to start it.
+ */
+export function useSetInterfaceLanguage(): (language: string | null) => void {
+  return useInterfaceLanguageSave().mutate;
 }

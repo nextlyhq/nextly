@@ -202,7 +202,9 @@ describe("resolveActiveSection", () => {
     it("the person's own account page resolves to no rail section, not Settings or Dashboard", () => {
       // It sits on its own: neither Settings, where it used to land, nor the
       // Dashboard a path no route serves would fall to.
-      const section = resolveActiveSection(context({ pathname: ROUTES.ACCOUNT }));
+      const section = resolveActiveSection(
+        context({ pathname: ROUTES.ACCOUNT })
+      );
       expect(section).toBe(NO_RAIL_SECTION);
       expect(railItemOf(section!)).not.toBe("settings");
       expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
