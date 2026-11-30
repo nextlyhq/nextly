@@ -110,6 +110,11 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
           placeholder: "Your name",
         }),
         createElement("input", { className: "acme-send", type: "submit" }),
+        createElement("input", {
+          className: "acme-secret",
+          type: "hidden",
+          defaultValue: "token",
+        }),
         createElement("textarea", {
           className: "acme-note",
           placeholder: "A note",
@@ -155,6 +160,19 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
         createElement("link", { rel: "stylesheet", href: "/late.css" }),
         createElement("a", { href: "/x" }, "Late")
       ),
+  } as never,
+  "acme/frame": {
+    name: "acme/frame",
+    version: 1,
+    description: "A frame holding the given document, as an embed's poster.",
+    example: { props: {} },
+    render: ({ props }: { props: { text?: string } }) =>
+      createElement("iframe", {
+        "data-testid": "drawn",
+        className: "acme-frame",
+        title: "Frame",
+        srcDoc: props.text ?? "",
+      }),
   } as never,
   "acme/broken": {
     name: "acme/broken",
@@ -749,6 +767,10 @@ describe("a picture drawn with its links as plain text", () => {
     expect(hinted?.textContent).toBe("Your name");
     expect(hinted?.hasAttribute("data-nx-picture-placeholder")).toBe(true);
     expect(visible?.querySelector(".acme-send")?.textContent).toBe("Submit");
+    // A hidden field stays hidden: no box, no text.
+    const secret = visible?.querySelector<HTMLElement>(".acme-secret");
+    expect(secret?.textContent).toBe("");
+    expect(secret?.style.display).not.toBe("inline-flex");
     // A text area shows its value, else its placeholder in its colour.
     const note = visible?.querySelector(".acme-note");
     expect(note?.textContent).toBe("A note");
@@ -910,6 +932,74 @@ describe("a picture drawn with its links as plain text", () => {
     );
     expect(before).not.toBeNull();
     expect(page?.firstElementChild).not.toBe(before);
+  });
+
+  /** A picture of one frame holding `poster`, and what its copy shows. */
+  function framed(poster: string) {
+    const { container } = render(
+      <DocumentMiniature
+        documents={[
+          doc("00000000-0000-4000-8000-0000000000a8", poster, "acme/frame"),
+        ]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const copy = container.querySelector<HTMLElement>(
+      '[data-slot="picture-surface"] .acme-frame'
+    );
+    if (copy === null) throw new Error("no copy of the frame");
+    return copy;
+  }
+
+  it("draws an embed's poster from its picture, title and provider, with no frame or link", () => {
+    const copy = framed(
+      "<!doctype html><html><head><style>a{color:#fff}</style></head><body>" +
+        '<a href="https://www.youtube.com/embed/x?autoplay=1" aria-label="Play: Spring tour">' +
+        '<img src="https://cdn.example/poster.jpg" alt="">' +
+        '<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>' +
+        '<span class="words" aria-hidden="true">Spring tour<span class="provider">YouTube</span></span>' +
+        "</a></body></html>"
+    );
+    expect(copy.tagName).toBe("SPAN");
+    expect(copy.querySelector("img")?.getAttribute("src")).toBe(
+      "https://cdn.example/poster.jpg"
+    );
+    expect(copy.textContent).toBe("Spring tourYouTube");
+    expect(copy.querySelectorAll("a, iframe, style")).toHaveLength(0);
+  });
+
+  it("inserts nothing from a hostile frame document: no script, no handler, no script address", () => {
+    const ran = vi.fn();
+    Object.assign(window, { nxHostileRan: ran });
+    // The poster's shape, carrying handlers, a script address and a script.
+    const shaped = framed(
+      '<a href="javascript:nxHostileRan()">' +
+        '<img src="javascript:nxHostileRan()" onerror="nxHostileRan()">' +
+        '<span class="play"><svg onload="nxHostileRan()"></svg></span>' +
+        '<span class="words">Title<img src="x" onerror="nxHostileRan()">' +
+        '<span class="provider">Provider</span></span></a>'
+    );
+    // Not the poster's shape: a script beside the link.
+    const other = framed(
+      '<a href="#"><span class="play"></span><span class="words">T</span></a>' +
+        "<script>nxHostileRan()</script>"
+    );
+    for (const copy of [shaped, other]) {
+      expect(copy.querySelectorAll("script, a, iframe")).toHaveLength(0);
+      for (const element of [copy, ...copy.querySelectorAll("*")]) {
+        for (const { name } of element.attributes) {
+          expect(name.startsWith("on")).toBe(false);
+        }
+      }
+    }
+    // The script address is dropped, and only the title's own text is read.
+    expect(shaped.querySelector("img")).toBeNull();
+    expect(shaped.textContent).toBe("TitleProvider");
+    // Anything but the poster's own shape is an empty box.
+    expect(other.textContent).toBe("");
+    expect(ran).not.toHaveBeenCalled();
   });
 
   it("is not copied again when nothing in its drawing changed", async () => {

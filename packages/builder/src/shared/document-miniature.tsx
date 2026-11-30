@@ -500,10 +500,147 @@ function shownContents(
   if (original instanceof HTMLDetailsElement && !original.open) {
     return [...control.children].filter(child => child.tagName === "SUMMARY");
   }
+  // An embed's click-to-load poster is drawn again from what it says; any
+  // other frame is a box of its size.
+  if (original instanceof HTMLIFrameElement) {
+    const poster = original.getAttribute("srcdoc");
+    return poster === null ? [] : posterContents(control.ownerDocument, poster);
+  }
   if (original !== undefined && SIZED_CONTROLS.has(original.tagName)) {
     return original.tagName === "TEXTAREA" ? [...control.childNodes] : [];
   }
   return [...control.childNodes];
+}
+
+/** The play mark an embed's poster draws: a fixed shape, never read. */
+const PLAY_PATH = "M8 5v14l11-7z";
+
+/**
+ * An image address a poster may show: one that resolves to http or https
+ * from this page, never a script or data address.
+ */
+function posterImage(src: string | null, owner: Document): string | null {
+  if (src === null || src === "") return null;
+  try {
+    const resolved = new URL(src, owner.baseURI);
+    return resolved.protocol === "http:" || resolved.protocol === "https:"
+      ? resolved.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An embed's click-to-load poster, drawn as plain elements of this page.
+ *
+ * The poster is a small document an embed writes into its frame, where it is
+ * isolated. Brought into the admin's own document, anything in it that runs
+ * (an inline handler, a script) would run here, and an embed may show what
+ * an author pasted. So nothing from it is ever inserted: it is parsed into a
+ * detached document, where nothing runs or loads, and only the embed's own
+ * poster is recognised (one link holding an optional image, the play mark and
+ * the words), from which three values are read: the image's address, kept
+ * only if it is http or https, the title and the provider, as text. The
+ * elements drawn are made here, with the poster's look written on them. A
+ * frame holding anything else is drawn as a box of its size.
+ */
+function posterContents(owner: Document, poster: string): Node[] {
+  const parsed = new DOMParser().parseFromString(poster, "text/html");
+  const link = parsed.body.firstElementChild;
+  if (
+    link === null ||
+    link.tagName !== "A" ||
+    parsed.body.children.length !== 1
+  ) {
+    return [];
+  }
+  const words = link.querySelector(":scope > span.words");
+  if (words === null || link.querySelector(":scope > span.play") === null) {
+    return [];
+  }
+  const title = [...words.childNodes]
+    .filter(node => node.nodeType === node.TEXT_NODE)
+    .map(node => node.textContent ?? "")
+    .join("");
+  const provider =
+    words.querySelector(":scope > span.provider")?.textContent ?? "";
+  const image = posterImage(
+    link.querySelector(":scope > img")?.getAttribute("src") ?? null,
+    owner
+  );
+  const made = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    look: Partial<CSSStyleDeclaration>
+  ): HTMLElementTagNameMap[K] => {
+    const element = owner.createElement(tag);
+    Object.assign(element.style, look);
+    return element;
+  };
+  const box = made("span", {
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "12px",
+    padding: "16px",
+    boxSizing: "border-box",
+    width: "100%",
+    height: "100%",
+    overflow: "hidden",
+    color: "#fff",
+    font: "500 16px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif",
+  });
+  if (image !== null) {
+    const picture = made("img", {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      objectFit: "cover",
+    });
+    picture.alt = "";
+    picture.src = image;
+    box.append(picture);
+  }
+  const play = made("span", {
+    position: "relative",
+    display: "grid",
+    placeItems: "center",
+    width: "68px",
+    height: "48px",
+    borderRadius: "12px",
+    background: "rgba(0, 0, 0, 0.8)",
+  });
+  const svg = owner.createElementNS(SVG_NAMESPACE, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "24");
+  svg.setAttribute("height", "24");
+  const path = owner.createElementNS(SVG_NAMESPACE, "path");
+  path.setAttribute("d", PLAY_PATH);
+  path.setAttribute("fill", "#fff");
+  svg.append(path);
+  play.append(svg);
+  const said = made("span", {
+    position: "relative",
+    maxWidth: "100%",
+    padding: "4px 12px",
+    borderRadius: "8px",
+    background: "rgba(0, 0, 0, 0.8)",
+    textAlign: "center",
+    overflowWrap: "anywhere",
+  });
+  said.textContent = title;
+  const from = made("span", {
+    display: "block",
+    fontSize: "14px",
+    fontWeight: "400",
+  });
+  from.textContent = provider;
+  said.append(from);
+  box.append(play, said);
+  return [box];
 }
 
 /** What the browser writes on a button-like field when it names none. */
@@ -672,7 +809,10 @@ function matchLooks(
       // A summary's marker is a list item's; the stand-in draws none.
       copied.style.setProperty("display", "block");
     }
-    if (original instanceof HTMLInputElement && !isTick(original)) {
+    // A field or box that is not drawn at all (a hidden field, or one the
+    // site hides) keeps the `display: none` it was matched with.
+    const shown = was.display !== "none";
+    if (shown && original instanceof HTMLInputElement && !isTick(original)) {
       // A field's text sits on one line, in the middle of its box.
       Object.assign(copied.style, {
         display: "inline-flex",
@@ -691,7 +831,7 @@ function matchLooks(
       drawPseudo(copied, original, side, view);
     }
     const tick = copied.getAttribute(TICK_ATTRIBUTE);
-    if (tick !== null) {
+    if (shown && tick !== null) {
       Object.assign(copied.style, {
         display: "inline-flex",
         alignItems: "center",

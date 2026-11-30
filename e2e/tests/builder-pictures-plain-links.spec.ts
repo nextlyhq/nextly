@@ -169,6 +169,8 @@ test.describe("pictures drawn inside a link or an option", () => {
     // Inside the cleanup's reach from here on: a page that fails to seed
     // still leaves the section deleted.
     let pageId: string | undefined;
+    let embedId: string | undefined;
+    const embedTitle = `Video section ${t}`;
     try {
       pageId = await created(page, PAGES, {
         title: `Plain links ${t}`,
@@ -221,9 +223,51 @@ test.describe("pictures drawn inside a link or an option", () => {
       ).toEqual([]);
       await expect(nestedControls(page)).toHaveCount(0);
 
+      // A section holding a video: its click-to-load poster is drawn as
+      // plain content (its title and provider), with no frame in the copy.
+      embedId = await created(page, PATTERNS, {
+        title: embedTitle,
+        slug: `embed-section-${t}`,
+        granularity: "section",
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "pattern",
+          nodes: [
+            {
+              id: "00000000-0000-4000-8000-0000000c4002",
+              type: "core/embed",
+              version: 1,
+              props: {
+                src: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                title: "Spring tour",
+                load: "click",
+              },
+            },
+          ],
+        },
+      });
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+        timeout: 60_000,
+      });
+      await openPanel(page, "Add");
+      await page.getByRole("tab", { name: "Saved sections" }).click();
+      const video = page.getByRole("option", { name: embedTitle, exact: true });
+      await video.scrollIntoViewIfNeeded();
+      const poster = video.locator(
+        '.nx-picture[data-drawn="true"] .nx-picture__page'
+      );
+      await expect(poster).toContainText("Spring tour", { timeout: 30_000 });
+      await expect(poster).toContainText("YouTube");
+      await expect(poster.locator("iframe, a, button")).toHaveCount(0);
+
       expect(errors.filter(text => NESTING.test(text))).toEqual([]);
     } finally {
       await page.request.delete(`${PATTERNS}/${sectionId}`);
+      if (embedId !== undefined) {
+        await page.request.delete(`${PATTERNS}/${embedId}`);
+      }
       if (pageId !== undefined) {
         await page.request.delete(`${PAGES}/${pageId}`);
       }
