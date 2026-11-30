@@ -17,8 +17,11 @@
  * @module plain-parent-controls
  */
 import { findNode } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
+import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
+import { ChromeTooltip } from "../../chrome-tooltip";
 import { blockLabel } from "../../panels/add/inserter";
 import {
   childAxisRows,
@@ -27,6 +30,7 @@ import {
   offersChildPlace,
   planChildPlace,
   planChildSize,
+  planChildWidthReset,
   readChildPlace,
   readChildSize,
   type ChildAxis,
@@ -182,7 +186,15 @@ export function InsideParentFields({
   return (
     <div className="nx-inside-parent" data-control="inside-parent">
       <SettingSlot tab="style" ids={[CHILD_SIZE_IDS.width]}>
-        <AxisRow axis={width} apply={apply} />
+        <AxisRow
+          axis={width}
+          apply={apply}
+          reset={widthReset(
+            planChildWidthReset(tiers, editing, parent),
+            surroundings.editing.labelOf(editing),
+            apply
+          )}
+        />
         {place === undefined ? null : (
           <PlaceRow
             place={place}
@@ -223,13 +235,37 @@ function axisOf(
   };
 }
 
+/** A reset of an axis at the edited device: what it is called, what it does. */
+interface AxisReset {
+  /** Its accessible name, which says the device it clears. */
+  readonly name: string;
+  readonly clear: () => void;
+}
+
+/**
+ * Width's reset at the edited device, where something beneath would show
+ * through once its values here are gone; none otherwise. It stands where a
+ * style field's reset does, so the author can make a device follow the
+ * wider one again, which no choice does.
+ */
+function widthReset(
+  writes: readonly LayoutWrite[],
+  deviceLabel: string,
+  apply: (writes: readonly LayoutWrite[]) => void
+): AxisReset | undefined {
+  if (writes.length === 0) return undefined;
+  return { name: `Reset Width at ${deviceLabel}`, clear: () => apply(writes) };
+}
+
 /** One axis: its three choices, the line under them, and Fixed's size. */
 function AxisRow({
   axis,
   apply,
+  reset,
 }: {
   axis: Axis;
   apply: (writes: readonly LayoutWrite[]) => void;
+  reset?: AxisReset | undefined;
 }): React.JSX.Element {
   const labelId = React.useId();
   const sizeId = React.useId();
@@ -261,6 +297,21 @@ function AxisRow({
             )
           }
         />
+        {reset === undefined ? null : (
+          <TooltipProvider delayDuration={300}>
+            <ChromeTooltip content="Reset">
+              <button
+                type="button"
+                className="nx-style-inspector__breakpoint-action"
+                data-action="reset"
+                onClick={reset.clear}
+                aria-label={reset.name}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+              </button>
+            </ChromeTooltip>
+          </TooltipProvider>
+        )}
       </div>
       <p className="nx-inspector__note">{axis.lines[size.choice]}</p>
       {fixed === undefined ? null : (

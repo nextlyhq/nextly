@@ -855,6 +855,38 @@ export interface ParentItems {
   readonly justifyItems?: string | undefined;
 }
 
+/**
+ * What resets Width at the edited device, so it follows what lies beneath
+ * again (a wider device's width, a shared style's): a clear of each
+ * property Width's choices write that the target stores here, and of an
+ * auto inline margin Align put here. Any other margin is the author's
+ * spacing, and stays. Empty where nothing beneath would show through, as at
+ * the widest device of a block wearing nothing: there a choice is the
+ * block's own, changed by choosing another.
+ */
+export function planChildWidthReset(
+  tiers: LayoutTiers,
+  editing: string,
+  parent: ParentArrangement
+): LayoutWrite[] {
+  if (roleOf(parent, "width", tiers.flow) === null) return [];
+  const own = tiers.own(editing);
+  const rows = new Set<LayoutProperty>([
+    "width",
+    ...childAxisRows(parent, "width", tiers.flow),
+    ...childPlaceRows(parent, tiers.flow),
+  ]);
+  const held = [...rows].filter(
+    property =>
+      own[property] !== undefined &&
+      (!(INLINE_MARGINS as readonly string[]).includes(property) ||
+        own[property] === "auto")
+  );
+  const beneath = surviving(tiers, editing);
+  if (!held.some(property => beneath[property] !== undefined)) return [];
+  return held.map(property => ({ device: editing, property, value: null }));
+}
+
 /** The writes a Width choice makes: {@link planChildSize} for the width. */
 export function planChildWidth(
   tiers: LayoutTiers,

@@ -29,10 +29,12 @@ export const RENDERED_TEXT_SIZES = {
  * from. The text sizes stay their own list, the ones a field shows for a
  * variable reaching it.
  */
-export const RENDERED_LENGTHS = {
+export const RENDERED_LENGTHS: typeof RENDERED_TEXT_SIZES & {
+  readonly width: "width";
+} = {
   ...RENDERED_TEXT_SIZES,
   width: "width",
-} as const;
+};
 
 /**
  * Computed values by CSS property, as the canvas resolved them, for the

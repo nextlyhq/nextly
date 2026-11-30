@@ -135,9 +135,11 @@ const editor = (): EditorState => editorRef!;
 function Host({
   page,
   canvasRoot,
+  breakpoint = BASE_BREAKPOINT,
 }: {
   page: BlockDocument;
   canvasRoot?: HTMLElement;
+  breakpoint?: string;
 }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
@@ -145,7 +147,7 @@ function Host({
     <InspectorPanel
       editor={state}
       breakpoints={BREAKPOINTS}
-      breakpoint={BASE_BREAKPOINT}
+      breakpoint={breakpoint as never}
       canvasRoot={canvasRoot}
     />
   );
@@ -162,8 +164,12 @@ function openSection(key: string): void {
 }
 
 /** The block of a page selected, Inside its parent and Size open. */
-function mountPage(page: BlockDocument, canvasRoot?: HTMLElement): void {
-  render(<Host page={page} canvasRoot={canvasRoot} />);
+function mountPage(
+  page: BlockDocument,
+  canvasRoot?: HTMLElement,
+  breakpoint?: string
+): void {
+  render(<Host page={page} canvasRoot={canvasRoot} breakpoint={breakpoint} />);
   act(() => editor().select("child"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   openSection("inside-parent");
@@ -307,6 +313,64 @@ describe("Fixed, starting at the width the block is drawn at", () => {
     } finally {
       canvasRoot.remove();
     }
+  });
+});
+
+describe("Width at a smaller device", () => {
+  /** A Text 600px wide on Desktop and 300px on Tablet, in a Stack. */
+  function narrowerOnTablet(): BlockDocument {
+    const page = pageOf(STACK, "core/text");
+    const box = page.nodes[0]!;
+    const text = box.slots!.children![0]!;
+    return {
+      ...page,
+      nodes: [
+        {
+          ...box,
+          slots: {
+            children: [
+              {
+                ...text,
+                styles: {
+                  base: { base: { width: "600px" }, md: { width: "300px" } },
+                },
+              } as BlockNode,
+            ],
+          },
+        } as BlockNode,
+      ],
+    };
+  }
+  const reset = () =>
+    within(fields()).queryByRole("button", { name: "Reset Width at Tablet" });
+  const tabletWidth = () => {
+    const node = findNode(editor().document.nodes, "child");
+    const styles = node?.styles as
+      | Record<string, Record<string, Record<string, unknown>>>
+      | undefined;
+    return styles?.base?.md?.width;
+  };
+
+  it("resets there, so the device follows the wider one again", () => {
+    mountPage(narrowerOnTablet(), undefined, "md");
+    expect(
+      (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
+    ).toBe("300px");
+    fireEvent.click(reset()!);
+    expect(tabletWidth()).toBeUndefined();
+    expect(stored().width).toBe("600px");
+    expect(
+      (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
+    ).toBe("600px");
+    // Nothing of its own left at Tablet: no reset to offer.
+    expect(reset()).toBeNull();
+  });
+
+  it("offers no reset where nothing beneath would show through", () => {
+    mountPage(narrowerOnTablet());
+    expect(
+      within(fields()).queryByRole("button", { name: /^Reset Width/ })
+    ).toBeNull();
   });
 });
 
