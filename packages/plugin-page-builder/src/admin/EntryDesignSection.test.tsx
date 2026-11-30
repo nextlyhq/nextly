@@ -87,6 +87,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   apiErrorMessage: (error: Error, fallback: string) =>
     error.message === "" ? fallback : error.message,
   useDocumentPreview: () => documentPreview,
+  useCurrentUserId: () => "u1",
+  devicePreferenceStore: () => ({ read: () => null, write: () => undefined }),
 }));
 
 vi.mock("@nextlyhq/ui", async importOriginal => {
@@ -396,7 +398,7 @@ describe("the entry's Design section", () => {
     );
   });
 
-  it("says the entry is not a page while its collection's template is not published", () => {
+  it("names a draft template, marked Draft, with what publishing it does", () => {
     read = {
       data: answer({
         template: { id: "t1", title: "Blog post", status: "draft" },
@@ -405,13 +407,13 @@ describe("the entry's Design section", () => {
     };
     section();
     expect(
-      screen.getByRole("heading", { name: "Design: none yet" })
+      screen.getByRole("heading", { name: "Design: Blog post" })
     ).toBeTruthy();
+    expect(screen.getByText("Draft")).toBeTruthy();
     expect(
-      screen.getByText(
-        "The Blog post template isn't published yet, so this post isn't shown as a page on the site."
-      )
+      screen.getByText("Posts follow it once it's published.")
     ).toBeTruthy();
+    expect(screen.queryByText("Design: none yet")).toBeNull();
     // Not a page on the site yet, so there is nothing of it to preview.
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     fireEvent.click(
@@ -422,6 +424,11 @@ describe("the entry's Design section", () => {
 
   it("explains collection templates where there is none, with the picture at the collection's address, and makes one", async () => {
     read = { data: answer({ template: null }), error: null };
+    dryRunAnswer = () =>
+      Promise.resolve({
+        message: "",
+        item: { dryRun: true, refusals: [], start: "article" },
+      });
     writeAnswer = () =>
       Promise.resolve({
         message: "",
@@ -450,11 +457,26 @@ describe("the entry's Design section", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Design how each post looks" })
     );
-    await waitFor(() =>
-      expect(navigated).toEqual(["/admin/collections/templates/t7/builder"])
-    );
+    // A dialog, not a template: nothing is made until it is confirmed.
+    const dialog = await screen.findByRole("dialog", {
+      name: "Design how each post looks",
+    });
+    expect(writes).toEqual([]);
+    const create = await within(dialog).findByRole("button", {
+      name: "Create and open builder",
+    });
+    await waitFor(() => expect(create.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(create);
+    await waitFor(() => expect(navigated).toHaveLength(1));
+    expect(navigated).toEqual(["/admin/collections/templates/t7/builder"]);
     expect(writes).toEqual([
-      { action: { kind: "create-template", collection: "posts" } },
+      {
+        action: {
+          kind: "create-template",
+          collection: "posts",
+          start: "article",
+        },
+      },
     ]);
   });
 
