@@ -446,7 +446,9 @@ describe("a question set to Row, on a published page", () => {
     );
     // The <details> itself is drawn as the browser draws it: its title
     // stays on a line of its own above the row.
-    expect(html).toMatch(new RegExp(`\\.${DISCLOSURE} \\{ display: revert \\}`));
+    expect(html).toMatch(
+      new RegExp(`\\.${DISCLOSURE} \\{ display: revert \\}`)
+    );
     // And the blocks in the row keep no flow margin, the first one under
     // the title included: the gap spaces them.
     expect(html).toMatch(

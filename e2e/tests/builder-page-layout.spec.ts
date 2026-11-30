@@ -247,7 +247,9 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   expect(names).not.toContain(MAIN);
   expect(names).not.toContain(named(MAIN));
   expect(names.indexOf(named(LANDING))).toBeGreaterThan(0);
-  expect(names.indexOf(named(UNFINISHED))).toBeGreaterThan(names.indexOf(named(LANDING)));
+  expect(names.indexOf(named(UNFINISHED))).toBeGreaterThan(
+    names.indexOf(named(LANDING))
+  );
   await expect(option(page, named(LANDING))).toContainText("Header only");
   await expect(option(page, named(UNFINISHED))).toContainText(
     "Not published: the site default shows until it is"
@@ -281,7 +283,9 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   await expect(await region(page, "header")).toHaveCount(0);
 
   await choose(page, named(LANDING));
-  await expect(picker.locator('[data-slot="hf-name"]')).toHaveText(named(LANDING));
+  await expect(picker.locator('[data-slot="hf-name"]')).toHaveText(
+    named(LANDING)
+  );
 });
 
 test("draws the set's regions on the canvas around the page, selected as a whole", async ({

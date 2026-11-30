@@ -180,7 +180,9 @@ describe("deleting a component a Layout still uses", () => {
     // One alone, the default: named as the site default.
     const one = api({ layouts: [layout("main", "Main", "cmp")] });
     await expect(
-      c.run(deleting("cmp", { ...one.nextly, findSingle: withSettings.findSingle }))
+      c.run(
+        deleting("cmp", { ...one.nextly, findSingle: withSettings.findSingle })
+      )
     ).rejects.toThrow(/because the site default uses it/);
   });
 
