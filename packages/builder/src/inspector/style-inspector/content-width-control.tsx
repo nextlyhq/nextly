@@ -300,6 +300,36 @@ function OwnWidthField({
 }
 
 /**
+ * Whether a container's own width field shows: while Boxed, once it holds a
+ * width of its own or the author asked to give it one.
+ */
+function ownFieldShown(
+  contained: boolean,
+  own: boolean,
+  changing: boolean
+): boolean {
+  return contained && (own || changing);
+}
+
+/**
+ * Full width's line: shown once the author chooses a width, until another
+ * block is selected, and the choice that shows it.
+ */
+function useFullWidthLine(onContained: (contained: boolean) => void): {
+  choose: (contained: boolean) => void;
+  fullWidthLine: string | null;
+} {
+  const line = useChoiceLine();
+  return {
+    choose: contained => {
+      line.chose();
+      onContained(contained);
+    },
+    fullWidthLine: line.shown ? EDGE_TO_EDGE : null,
+  };
+}
+
+/**
  * Content width: Boxed or Full width, what is in force, and a width of the
  * container's own.
  */
@@ -319,9 +349,7 @@ export function ContentWidthControl({
   const siteWords = siteWidthWords(variables);
   const own = width !== undefined;
   const isHeld = held !== undefined;
-  // Full width's line shows once the author chooses it, until another block
-  // is selected.
-  const line = useChoiceLine();
+  const { choose, fullWidthLine } = useFullWidthLine(onContained);
   return (
     // A fieldset, so a hold disables every control inside it at once: the
     // buttons, the field, and a held variable's chip and its list.
@@ -338,17 +366,12 @@ export function ContentWidthControl({
           contained={contained}
           labelId={labelId}
           held={isHeld}
-          onContained={next => {
-            line.chose();
-            onContained(next);
-          }}
+          onContained={choose}
         />
       </div>
       <p className="nx-content-width__line" aria-live="polite">
         {!contained ? (
-          line.shown ? (
-            EDGE_TO_EDGE
-          ) : null
+          fullWidthLine
         ) : (
           <>
             Boxed to <b>{own ? widthWords(width, variables) : siteWords}</b>
@@ -371,7 +394,7 @@ export function ContentWidthControl({
           </>
         )}
       </p>
-      {contained && (own || changing) ? (
+      {ownFieldShown(contained, own, changing) ? (
         <OwnWidthField
           width={width}
           siteWords={siteWords}
