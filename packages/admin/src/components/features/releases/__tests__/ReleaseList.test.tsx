@@ -74,21 +74,32 @@ vi.mock("../release-timezone", async importOriginal => ({
   readerZone: () => "America/New_York",
 }));
 
-import { useReleaseZoneChoice } from "../release-calendar-zones";
+import {
+  useReleaseZoneChoice,
+  type ReleaseZoneChoice,
+} from "../release-calendar-zones";
 import { ReleaseList } from "../ReleaseList";
 
 /**
  * The list as the Releases page holds it: the page keeps "Hide single
  * documents", so the switch outlives the list while another view is shown.
  */
-function ListOnPage(props: { onCreate?: () => void }) {
+function ListOnPage({
+  zoneChoice,
+  ...props
+}: {
+  onCreate?: () => void;
+  /** A fixed choice from the page, in place of one that follows the control. */
+  zoneChoice?: ReleaseZoneChoice;
+}) {
   const [hideSingles, setHideSingles] = useState(false);
+  const own = useReleaseZoneChoice();
   return (
     <ReleaseList
       {...props}
       hideSingles={hideSingles}
       onHideSinglesChange={setHideSingles}
-      zoneChoice={useReleaseZoneChoice()}
+      zoneChoice={zoneChoice ?? own}
     />
   );
 }
@@ -280,6 +291,27 @@ describe("a release's row", () => {
     expect(row.getByText(/Europe\/London/)).toBeTruthy();
     expect(row.getByText(/7:00\sAM Asia\/Karachi/)).toBeTruthy();
     expect(row.queryByText(/your time/)).toBeNull();
+  });
+
+  it("is read in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ListOnPage
+        zoneChoice={{
+          zone: "Asia/Karachi",
+          reader: "America/New_York",
+          onChange,
+        }}
+      />
+    );
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+    await chooseZone("London", /Europe\/London/);
+    expect(onChange).toHaveBeenCalledWith("Europe/London");
+    // The page decides: until it hands the new zone back, the list stays.
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Asia\/Karachi/);
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
   });
 
   it("says what it does, how many documents are ready, its state and its owner", () => {

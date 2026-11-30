@@ -82,27 +82,6 @@ export function releaseBoardWhen(
     : "Not scheduled";
 }
 
-/**
- * The zones the board's releases were scheduled in, each once, for the zone
- * control to offer first: only the columns whose time is a scheduled one,
- * by the same rule the tiles name a zone by.
- */
-export function releaseBoardScheduledZones(
-  columns: Partial<Record<ReleaseListTab, readonly Pick<Release, "timezone">[]>>
-): string[] {
-  const zones = new Set<string>();
-  for (const [tab, releases] of Object.entries(columns) as [
-    ReleaseListTab,
-    readonly Pick<Release, "timezone">[],
-  ][]) {
-    for (const release of releases) {
-      const zone = releaseWhenZone(release, tab);
-      if (zone) zones.add(zone);
-    }
-  }
-  return [...zones];
-}
-
 /** How many of a column's releases the board does not show. */
 export function releaseBoardMore(total: number, shown: number): number {
   return Math.max(0, total - shown);

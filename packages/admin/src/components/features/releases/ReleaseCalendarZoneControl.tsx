@@ -39,7 +39,7 @@ export function ReleaseCalendarZoneControl({
   at,
   onChange,
 }: {
-  /** The zone the calendar is drawn in. */
+  /** The zone the view's times are read in. */
   zone: string;
   /** The reader's own zone, offered first. */
   readerZone: string;
@@ -63,8 +63,9 @@ export function ReleaseCalendarZoneControl({
   const offset = zoneOffsetLabel(zone, at);
   const isReaderZone = zone === readerZone;
   // The trigger's name is its visible text, so a speech user can say what
-  // they see; whether it is their own zone is added only for a reader who
-  // cannot see the grid's note saying so.
+  // they see. Whether it is their own zone is added for a screen reader
+  // only: on the calendar a sighted reader has the grid's note saying so,
+  // and in every view the zone's name is on the trigger.
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -81,16 +82,17 @@ export function ReleaseCalendarZoneControl({
           {/* The spaces between the parts are text of their own: a name
             worked out from inline parts joins them as written, and "Times
             inAsia/Karachi" or "zoneGMT+5" is what a screen reader or a speech
-            user would otherwise get. In the flex row they draw nothing. */}
+            user would otherwise get. The "your time zone" note sits inside
+            the zone's own span, so no gap opens before its comma. */}
           <span className="truncate">
             <span className="text-muted-foreground">Times in</span>{" "}
             <span className="font-medium text-foreground">
               {zoneDisplayName(zone)}
             </span>
-          </span>
-          {isReaderZone ? (
-            <span className="sr-only">, your time zone</span>
-          ) : null}{" "}
+            {isReaderZone ? (
+              <span className="sr-only">, your time zone</span>
+            ) : null}
+          </span>{" "}
           {offset ? (
             <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
               {offset}

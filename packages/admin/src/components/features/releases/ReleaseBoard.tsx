@@ -29,7 +29,6 @@ import type {
 
 import {
   RELEASE_BOARD_COLUMNS,
-  releaseBoardScheduledZones,
   RELEASE_BOARD_LIMIT,
   releaseBoardMore,
   releaseBoardWhen,
@@ -39,6 +38,7 @@ import {
   documentCount,
   releaseOwnerView,
   releaseRowStatus,
+  releaseScheduledZones,
 } from "./release-list";
 import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
@@ -84,7 +84,7 @@ export function ReleaseBoard({
   const at = useMemo(() => new Date(now), [now]);
   const scheduledZones = useMemo(
     () =>
-      releaseBoardScheduledZones({
+      releaseScheduledZones({
         upcoming: upcoming.data?.items ?? [],
         attention: attention.data?.items ?? [],
       }),

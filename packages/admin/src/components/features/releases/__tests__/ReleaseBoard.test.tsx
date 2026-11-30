@@ -222,6 +222,71 @@ describe("the Releases Board", () => {
     ).toBeInTheDocument();
   });
 
+  it("is read in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ReleaseBoard
+        onShowTab={vi.fn()}
+        zoneChoice={{ zone: "Europe/Berlin", reader: "UTC", onChange }}
+      />
+    );
+    const trigger = screen.getByRole("button", { name: /^Times in/ });
+    expect(trigger).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+    // 09:00 UTC on 28 Nov is 10:00 in Berlin.
+    expect(
+      await screen.findByRole("link", { name: /Autumn launch/ })
+    ).toHaveTextContent(/Goes live .*10:00\sAM/);
+
+    await userEvent.click(trigger);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Search time zones"),
+      "Karachi"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Asia\/Karachi/ })
+    );
+    expect(onChange).toHaveBeenCalledWith("Asia/Karachi");
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+  });
+
+  it("names no zone beside a draft's or a finished release's time, and does not offer theirs", async () => {
+    // A zone a draft or a finished run carries was never the clock its
+    // shown time was set on: its creation, or when it went out.
+    answers.drafts.items[0] = {
+      ...answers.drafts.items[0]!,
+      timezone: "Asia/Tokyo",
+    };
+    answers.done.items[0] = {
+      ...answers.done.items[0]!,
+      timezone: "Asia/Tokyo",
+    };
+    answers.upcoming.items[0] = {
+      ...answers.upcoming.items[0]!,
+      timezone: "Europe/Berlin",
+    };
+    render(<Board onShowTab={vi.fn()} />);
+    expect(
+      await screen.findByRole("link", { name: /Pricing update/ })
+    ).not.toHaveTextContent(/as scheduled|Asia\/Tokyo/);
+    expect(
+      await screen.findByRole("link", { name: /Newsletter 0/ })
+    ).not.toHaveTextContent(/as scheduled|Asia\/Tokyo/);
+
+    await userEvent.click(screen.getByRole("button", { name: /^Times in/ }));
+    const scheduled = await screen.findByRole("group", {
+      name: "Scheduled in",
+    });
+    // The positive control: the Scheduled column's zone is offered here.
+    expect(
+      within(scheduled).getByRole("option", { name: /Europe\/Berlin/ })
+    ).toBeInTheDocument();
+    expect(
+      within(scheduled).queryByRole("option", { name: /Asia\/Tokyo/ })
+    ).toBeNull();
+  });
+
   it("says why a release needs attention, and how a finished one ended", async () => {
     render(<Board onShowTab={vi.fn()} />);
 

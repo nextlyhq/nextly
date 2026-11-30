@@ -8,6 +8,7 @@
  *
  * @module components/features/releases/__tests__/ReleaseCalendar.test
  */
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -125,6 +126,37 @@ describe("the calendar screen", () => {
       to: "2026-11-08",
       timezone: readerZone(),
     });
+  });
+
+  it("is drawn in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ReleaseCalendar
+        zoneChoice={{ zone: "Europe/Berlin", reader: "UTC", onChange }}
+      />
+    );
+    expect(calendarMock).toHaveBeenCalledWith(
+      expect.objectContaining({ timezone: "Europe/Berlin" })
+    );
+    const trigger = screen.getByRole("button", { name: /^Times in/ });
+    expect(trigger).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+    expect(
+      screen.getByText(/Days and times are in Europe\/Berlin\./)
+    ).toBeTruthy();
+
+    await userEvent.click(trigger);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Search time zones"),
+      "Karachi"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Asia\/Karachi/ })
+    );
+    expect(onChange).toHaveBeenCalledWith("Asia/Karachi");
+    // The page decides: until it hands the new zone back, the grid stays.
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Europe\/Berlin/);
   });
 
   it("marks today, says so out loud, and offers Today on the current month", () => {

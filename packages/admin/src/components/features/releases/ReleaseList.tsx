@@ -82,7 +82,7 @@ import {
   RELEASE_WHEN_HEADER,
   releaseRowStatus,
   releaseKindShown,
-  releaseWhenZone,
+  releaseScheduledZones,
 } from "./release-list";
 import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
@@ -713,9 +713,13 @@ function ReleaseListOutline({
  * nothing that was drawn is pushed down when the strip arrives above.
  */
 export function ReleaseBodyOutline(): JSX.Element {
-  const headers = releaseColumns("upcoming", "UTC", 0, () => ({
-    status: "pending",
-  })).map(column => column.header);
+  // Only the headers are read, so any zone will do; nothing is drawn in it.
+  const headers = releaseColumns(
+    "upcoming",
+    { zone: "UTC", reader: "UTC", onChange: () => undefined },
+    0,
+    () => ({ status: "pending" })
+  ).map(column => column.header);
   return (
     <ScreenOutline>
       <div className="space-y-6">
@@ -841,10 +845,9 @@ export function ReleaseList({
     () => releaseColumns(q.tab, zoneChoice, now, data.readiness),
     [q.tab, zoneChoice, now, data.readiness]
   );
-  // The zones this page's releases were scheduled in, offered first, by the
-  // same rule the rows name a zone by.
+  // The zones this page's releases were scheduled in, offered first.
   const scheduledZones = useMemo(
-    () => [...new Set(rows.flatMap(row => releaseWhenZone(row, q.tab) ?? []))],
+    () => releaseScheduledZones({ [q.tab]: rows }),
     [rows, q.tab]
   );
   const at = useMemo(() => new Date(now), [now]);

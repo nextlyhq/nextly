@@ -235,6 +235,121 @@ test.describe("the Releases list, read from New York", () => {
   });
 });
 
+/** What a clock in `timeZone` reads at `at`, as the admin writes a time: "1:30 PM". */
+function clockIn(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(at);
+}
+
+/** A time as the page may space it: ICU puts a narrow no-break space before AM/PM. */
+function timePattern(time: string): RegExp {
+  return new RegExp(time.replace(/\s/g, "\\s"));
+}
+
+/** The zone control above a view, by the zone it names. */
+const zoneControl = (page: Page) =>
+  page.getByRole("button", { name: /^Times in/ });
+
+/** Choose `zone` in the zone control above the open view. */
+async function chooseZone(page: Page, search: string, zone: RegExp) {
+  await zoneControl(page).click();
+  await page.getByPlaceholder("Search time zones").fill(search);
+  await page.getByRole("option", { name: zone }).click();
+}
+
+test.describe("the Releases views, read from Karachi", () => {
+  test.use({ timezoneId: "Asia/Karachi" });
+
+  test("name the zone their times are in, read every time there with the release's own zone beside it, and keep a chosen zone across List, Board and Calendar", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const stamp = `${Date.now()}`;
+    const postId = await post(page, stamp);
+    // Soon, so it leads the board's Scheduled column, and cancelled once
+    // read, long before it would run.
+    const at = new Date(Date.now() + 30 * 60_000);
+    at.setUTCSeconds(0, 0);
+    const title = `From Berlin ${stamp}`;
+    const id = await release(page, title, postId);
+    await schedule(page, id, at, "Europe/Berlin");
+    const karachi = timePattern(clockIn(at, "Asia/Karachi"));
+    const berlin = timePattern(clockIn(at, "Europe/Berlin"));
+
+    try {
+      await gotoAdmin(page, "/releases");
+      await searchFor(page, stamp);
+
+      // The List: in the reader's own zone, named, with Berlin beside it.
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Asia\/Karachi, your time zone/
+      );
+      const row = page
+        .getByRole("table")
+        .locator("tbody tr")
+        .filter({ hasText: title });
+      await expect(row).toContainText(karachi);
+      await expect(row).toContainText("your time");
+      await expect(row).toContainText(/Europe\/Berlin/);
+      await expect(row).toContainText("(as scheduled)");
+
+      // The control and its open list, under axe.
+      await zoneControl(page).click();
+      await expectNoAxeViolations(page, {
+        include: '[data-slot="popover-content"]',
+      });
+      await page.keyboard.press("Escape");
+      await expect(zoneControl(page)).toBeFocused();
+      await expectNoAxeViolations(page, {
+        include: '[data-slot="list-toolbar"]',
+      });
+
+      // Turned to Berlin by keyboard alone: the time reads as scheduled, and
+      // the extra zone goes.
+      await zoneControl(page).press("Enter");
+      await page.getByPlaceholder("Search time zones").fill("Berlin");
+      await page.keyboard.press("Enter");
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      await expect(zoneControl(page)).toBeFocused();
+      await expect(row).toContainText(berlin);
+      await expect(row).not.toContainText("as scheduled");
+      await expect(row).not.toContainText("your time");
+
+      // The Board keeps Berlin, and its tile reads the time there.
+      await page.getByRole("button", { name: /^board$/i }).click();
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      const tile = page.getByRole("link", { name: new RegExp(title) });
+      await expect(tile).toContainText(berlin);
+      await expect(tile).not.toContainText("as scheduled");
+
+      // Back in Karachi on the Board, the tile names Berlin beside the time.
+      await chooseZone(page, "Karachi", /Asia\/Karachi/);
+      await expect(tile).toContainText(karachi);
+      await expect(tile).toContainText(/Europe\/Berlin \(as scheduled\)/);
+      await chooseZone(page, "Berlin", /Europe\/Berlin/);
+
+      // The Calendar keeps it too.
+      await page.getByRole("button", { name: /^calendar$/i }).click();
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      await expect(
+        page.getByText(/Days and times are in Europe\/Berlin\./)
+      ).toBeVisible();
+    } finally {
+      await cancel(page, id);
+    }
+  });
+});
+
 /**
  * The state badges, which are what this check holds to AA.
  *

@@ -143,6 +143,28 @@ export function releaseWhenZone(
   return tab === "upcoming" || tab === "attention" ? release.timezone : null;
 }
 
+/**
+ * The zones the releases on screen were scheduled in, each once, for the
+ * zone control to offer first: by tab, since only a scheduled time has a
+ * zone, by the same rule a row or a tile names one by. The List hands in
+ * its open tab's page, the Board its columns.
+ */
+export function releaseScheduledZones(
+  byTab: Partial<Record<ReleaseListTab, readonly Pick<Release, "timezone">[]>>
+): string[] {
+  const zones = new Set<string>();
+  for (const [tab, releases] of Object.entries(byTab) as [
+    ReleaseListTab,
+    readonly Pick<Release, "timezone">[],
+  ][]) {
+    for (const release of releases) {
+      const zone = releaseWhenZone(release, tab);
+      if (zone) zones.add(zone);
+    }
+  }
+  return [...zones];
+}
+
 /** How many of a release's documents go live, and how many come down. */
 export type ReleaseActionCounts = Pick<
   ReleaseMemberCounts,
