@@ -137,6 +137,28 @@ describe("the canvas's page context", () => {
     expect(readPluginRoute.mock.calls.length).toBe(before);
   });
 
+  it("draws a published page of another page collection by its title, though the editor knows no address for it", async () => {
+    readPluginRoute.mockResolvedValueOnce({
+      items: [
+        {
+          id: "l1",
+          collection: "landing",
+          title: "Offer",
+          status: "published",
+        },
+      ],
+      meta: {},
+    });
+    const { result } = renderHook(() => useCanvasPageContext());
+    const [drawn] =
+      (await result.current.resolveEntryLinks?.([
+        { collection: "landing", id: "l1" },
+      ])) ?? [];
+    // The live page links it at its real address; the canvas follows no
+    // link, and draws it by its title rather than hiding it.
+    expect(drawn).toEqual({ path: "#", title: "Offer" });
+  });
+
   it("answers nothing for an item the library cannot read", async () => {
     readMedia.mockResolvedValue(null);
     const { result } = renderHook(() => useCanvasPageContext());

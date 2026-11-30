@@ -126,6 +126,25 @@ describe("core/menu with no links", () => {
     ).toBe(false);
   });
 
+  it("draws a picked page the editor knows no address for by its title, at the placeholder the canvas gives it", async () => {
+    window.document.body.innerHTML = await html(
+      <PageRenderer
+        document={menuDocument([
+          { id: "a", entryCollection: "landing", entryId: "l1" },
+        ])}
+        blocks={blocks}
+        context={createStandaloneContext({
+          diagnostics: true,
+          resolveEntryLinks: async refs =>
+            refs.map(() => ({ path: "#", title: "Offer" })),
+        })}
+      />
+    );
+    const link = window.document.body.querySelector("nav a");
+    expect(link?.textContent).toBe("Offer");
+    expect(link?.getAttribute("href")).toBe("#");
+  });
+
   it("offers a shadow, as every block with a box does", () => {
     expect(menu.supports?.shadow).toBe(true);
   });

@@ -153,6 +153,9 @@ function keyOf(ref: { readonly collection: string; readonly id: string }) {
   return `${ref.collection}\u0000${ref.id}`;
 }
 
+/** Where the canvas points a published page whose address it doesn't know. */
+const UNKNOWN_ADDRESS = "#";
+
 /** What the canvas draws a picked page's link with, or `null` for none. */
 type CanvasEntryLink = {
   readonly path: string;
@@ -162,8 +165,11 @@ type CanvasEntryLink = {
 /**
  * A canvas's `resolveEntryLinks`: a Menu's picked pages read as visitors
  * read them, through one {@link findSitePages} read by reference per 20
- * pages, as the person editing. A page that is gone, not published or served
- * at no address draws no link, as on the live page.
+ * pages, as the person editing. A page that is gone or not published draws
+ * no link, as on the live page. A published page whose address the editor
+ * doesn't know (another page collection's, which the site's own address
+ * rule serves) is drawn by its title at "#": the canvas follows no link, and
+ * the live page links it where the site serves it.
  *
  * Kept per canvas, keyed by the set of pages asked: a menu drawn again with
  * the same pages (typing elsewhere, each keystroke) reads nothing again. A
@@ -192,9 +198,8 @@ export function canvasEntryLinksIn(
     return refs.map(ref => {
       const page = pages.get(keyOf(ref));
       if (page === null || page === undefined || !page.published) return null;
-      if (page.path === undefined) return null;
       return {
-        path: page.path,
+        path: page.path ?? UNKNOWN_ADDRESS,
         ...(page.title === "" ? {} : { title: page.title }),
       };
     });
