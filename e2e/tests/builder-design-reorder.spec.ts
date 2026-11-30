@@ -76,8 +76,8 @@ const TOKENS = {
       kind: "shadow",
       values: { light: "0 8px 24px rgba(0, 0, 0, 0.2)" },
     },
-    dim("font-size.body", "Body", "16px"),
-    dim("font-size.h1", "Heading 1", "40px"),
+    dim("font-size.mine-a", "Mine A", "18px"),
+    dim("font-size.mine-b", "Mine B", "30px"),
   ],
 };
 
@@ -132,12 +132,16 @@ async function openTab(page: Page, tab: RegExp): Promise<Locator> {
   return panel;
 }
 
-/** The names one group lists, in order. */
-function names(panel: Locator, heading: string): Promise<string[]> {
+/** The names one group lists, in order, by what its fold is kept under. */
+function names(panel: Locator, fold: string): Promise<string[]> {
   return panel
-    .getByRole("region", { name: heading, exact: true })
-    .locator(".nx-vars__row .nx-vars__name")
+    .locator(`[data-fold="${fold}"] .nx-vars__row .nx-vars__name`)
     .allTextContents();
+}
+
+/** The site's own two type sizes, in the order the type scale lists them. */
+async function mine(panel: Locator): Promise<string[]> {
+  return (await names(panel, "type")).filter(name => name.startsWith("Mine "));
 }
 
 const row = (panel: Locator, name: string): Locator =>
@@ -158,24 +162,29 @@ async function altMove(
   target: Locator,
   key: "ArrowUp" | "ArrowDown"
 ): Promise<void> {
-  await target.focus();
+  // A row drawn anew (as after Undo and Redo) has its button replaced once
+  // as it mounts: focus it again until it holds the focus.
+  await expect(async () => {
+    await target.focus();
+    await expect(target).toBeFocused({ timeout: 500 });
+  }).toPass();
   await page.keyboard.press(`Alt+${key}`);
 }
 
 /** The orders this test leaves, as each list draws them. */
-const SPACING = ["Step M", "Step L", "Step S"];
+const SPACING = ["Step L", "Step M", "Step S"];
 const RADIUS = ["Large", "Small", "Medium"];
 const SHADOWS = ["Deep", "Soft"];
-const TYPE = ["Heading 1", "Body"];
+const TYPE = ["Mine B", "Mine A"];
 const TEXT_STYLES = ["Quote", "Lead"];
 
 async function expectOrders(page: Page): Promise<void> {
   let panel = await openTab(page, /^Spacing/);
-  await expect.poll(() => names(panel, "Spacing steps")).toEqual(SPACING);
-  await expect.poll(() => names(panel, "Radius")).toEqual(RADIUS);
-  await expect.poll(() => names(panel, "Shadows")).toEqual(SHADOWS);
+  await expect.poll(() => names(panel, "spacing-steps")).toEqual(SPACING);
+  await expect.poll(() => names(panel, "radius")).toEqual(RADIUS);
+  await expect.poll(() => names(panel, "shadows")).toEqual(SHADOWS);
   panel = await openTab(page, /^(Type|Text)/);
-  await expect.poll(() => names(panel, "Type scale")).toEqual(TYPE);
+  await expect.poll(() => mine(panel)).toEqual(TYPE);
   await expect
     .poll(() =>
       panel.locator("[data-text-style] .nx-vars__name").allTextContents()
@@ -199,7 +208,7 @@ function canvasValues(page: Page): Promise<string[]> {
         "--site-radius-small",
         "--site-radius-large",
         "--site-shadow-deep",
-        "--site-font-size-h1",
+        "--site-font-size-mine-b",
       ]
     );
 }
@@ -208,52 +217,68 @@ test("values and text styles move by drag, menu and keys, kept for every author 
   page,
   baseURL,
 }) => {
-  test.setTimeout(360_000);
+  test.setTimeout(600_000);
   const before = await stored(page);
   try {
     await seed(page, { tokens: TOKENS, classes: CLASSES });
+    // Stored as seeded, the steps' display group included.
+    expect((await stored(page)).tokens?.tokens).toEqual(TOKENS.tokens);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openEditorWith(page, NODES, BOX);
     const values = await canvasValues(page);
     expect(values.every(value => value !== "")).toBe(true);
+    expect((await stored(page)).tokens?.tokens).toEqual(TOKENS.tokens);
 
     // Spacing steps: a drag, the menu, then the keys.
     let panel = await openTab(page, /^Spacing/);
+    // Opening Design writes nothing.
+    expect((await stored(page)).tokens?.tokens).toEqual(TOKENS.tokens);
     await expect
-      .poll(() => names(panel, "Spacing steps"))
+      .poll(() => names(panel, "spacing-steps"))
       .toEqual(["Step S", "Step M", "Step L"]);
     await row(panel, "Step L").dragTo(row(panel, "Step S"));
     await expect
-      .poll(() => names(panel, "Spacing steps"))
+      .poll(() => names(panel, "spacing-steps"))
       .toEqual(["Step L", "Step S", "Step M"]);
     await menuMove(page, panel, "Step L", "Move down");
     await expect
-      .poll(() => names(panel, "Spacing steps"))
+      .poll(() => names(panel, "spacing-steps"))
       .toEqual(["Step S", "Step L", "Step M"]);
     await altMove(page, row(panel, "Step S"), "ArrowDown");
     await altMove(page, row(panel, "Step S"), "ArrowDown");
-    await expect.poll(() => names(panel, "Spacing steps")).toEqual(SPACING);
+    await expect.poll(() => names(panel, "spacing-steps")).toEqual(SPACING);
     await expect(row(panel, "Step S")).toBeFocused();
 
-    // Undo takes the last move back; Redo puts it again.
+    // Once the moves are stored, Undo takes the last one back and Redo puts
+    // it again.
+    await expect
+      .poll(async () =>
+        ((await stored(page)).tokens?.order ?? []).filter(id =>
+          id.startsWith("space.step-")
+        )
+      )
+      .toEqual(["space.step-l", "space.step-m", "space.step-s"]);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
-      .poll(() => names(panel, "Spacing steps"))
-      .toEqual(["Step M", "Step S", "Step L"]);
+      .poll(() => names(panel, "spacing-steps"))
+      .toEqual(["Step L", "Step S", "Step M"]);
     await page.getByRole("button", { name: "Redo", exact: true }).click();
-    await expect.poll(() => names(panel, "Spacing steps")).toEqual(SPACING);
+    await expect.poll(() => names(panel, "spacing-steps")).toEqual(SPACING);
 
     // A radius by its keys and its menu; a shadow by a drag.
     await altMove(page, row(panel, "Large"), "ArrowUp");
+    await expect
+      .poll(() => names(panel, "radius"))
+      .toEqual(["Small", "Large", "Medium"]);
     await menuMove(page, panel, "Large", "Move up");
-    await expect.poll(() => names(panel, "Radius")).toEqual(RADIUS);
+    await expect.poll(() => names(panel, "radius")).toEqual(RADIUS);
     await row(panel, "Deep").dragTo(row(panel, "Soft"));
-    await expect.poll(() => names(panel, "Shadows")).toEqual(SHADOWS);
+    await expect.poll(() => names(panel, "shadows")).toEqual(SHADOWS);
 
     // A type size by its menu; a text style by its keys.
     panel = await openTab(page, /^(Type|Text)/);
-    await menuMove(page, panel, "Heading 1", "Move up");
-    await expect.poll(() => names(panel, "Type scale")).toEqual(TYPE);
+    await menuMove(page, panel, "Mine B", "Move up");
+    await expect.poll(() => mine(panel)).toEqual(TYPE);
     const lead = panel.getByRole("button", { name: /^Text styles: Lead/ });
     await altMove(page, lead, "ArrowDown");
     // Moved down, the row keeps the focus, so the next press moves it again.
