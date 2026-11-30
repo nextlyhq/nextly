@@ -24,6 +24,7 @@ import {
   canvasRoot,
   layerRow,
   openLayers,
+  pressSave,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
@@ -33,7 +34,10 @@ test.describe.configure({ mode: "serial", lock: [LOCK.siteStyle] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
 const COMPONENTS = "/admin/api/collections/components/entries";
-const PAGES = "/admin/api/collections/block-pages/entries";
+/** Pages the builder edits, drawn on its canvas. */
+const PAGES = "/admin/api/collections/pages/entries";
+/** Pages the playground serves at `/blocks/<slug>`. */
+const BLOCK_PAGES = "/admin/api/collections/block-pages/entries";
 
 /** A Button style, painted a colour nothing else paints a button. */
 function buttonStyle(
@@ -137,10 +141,15 @@ const STYLED = {
   },
 };
 
-/** A published page of eight chips, the fourth Active; answers id and slug. */
+/**
+ * A published page of eight chips, the fourth Active, in the collection
+ * given: the builder's pages, or the served block pages. Answers its id and
+ * slug.
+ */
 async function createChipsPage(
   api: APIRequestContext,
-  componentId: string
+  componentId: string,
+  collection: string = PAGES
 ): Promise<{ id: string; slug: string }> {
   const slug = `chips-${tag()}`;
   const nodes = Array.from({ length: 8 }, (_, at) => ({
@@ -149,7 +158,7 @@ async function createChipsPage(
     version: 1,
     props: { componentId, ...(at === 3 ? { variant: "active" } : {}) },
   }));
-  const created = await api.post(PAGES, {
+  const created = await api.post(collection, {
     data: {
       title: "Chips",
       slug,
@@ -173,6 +182,18 @@ async function backgrounds(chips: Locator): Promise<string[]> {
 
 async function canvasChips(page: Page): Promise<Locator> {
   return (await canvasRoot(page)).getByRole("link", { name: "News" });
+}
+
+/** Save the component open in the builder, waiting for the write to land. */
+async function saveComponent(page: Page, id: string): Promise<void> {
+  const saved = page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
+      ["PATCH", "PUT"].includes(response.request().method()) &&
+      response.ok()
+  );
+  await pressSave(page);
+  await saved;
 }
 
 test.afterAll(async ({ playwright }, testInfo) => {
@@ -215,8 +236,13 @@ test("a designer lets each page change a chip's Style, and gives Active the Yell
     "Each use chooses"
   );
 
-  // The component's Properties and Variants, with nothing selected.
-  await page.keyboard.press("Escape");
+  // Saved, and opened again with nothing selected: the inspector describes
+  // the component itself, its Properties and its Variants.
+  await saveComponent(page, id);
+  await page.reload();
+  await expect(await block(page, "chip-button")).toBeVisible({
+    timeout: 30_000,
+  });
   const variants = page.getByRole("region", { name: "Variants" });
   await variants.getByRole("button", { name: "Add variant" }).click();
   await page.keyboard.type("Active");
@@ -230,18 +256,12 @@ test("a designer lets each page change a chip's Style, and gives Active the Yell
     .poll(async () => backgrounds(await canvasChips(page)))
     .toEqual([YELLOW_RGB]);
 
-  const saved = page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-  await page.getByRole("button", { name: /^Save( draft)?$/ }).click();
-  await saved;
+  await saveComponent(page, id);
   const read = await request.get(`${COMPONENTS}/${id}?draft=true`);
   await expectOk(read, "reading the chip");
-  const body = (await read.json()) as { item?: { content: unknown } };
-  const raw = body.item?.content;
+  const body = (await read.json()) as Record<string, unknown>;
+  const item = (body.item ?? body) as { content?: unknown };
+  const raw = item.content;
   const content = (typeof raw === "string" ? JSON.parse(raw) : raw) as {
     exposed: { id: string; type: string; nodeId: string }[];
     variants: Record<string, { label: string; overrides: unknown }>;
@@ -262,11 +282,9 @@ test("seven chips stay Dark and one is Active, on the canvas and the published p
   await storeClasses(request, [DARK, YELLOW]);
   const componentId = await createChip(request, STYLED);
   const chips = await createChipsPage(request, componentId);
+  const served = await createChipsPage(request, componentId, BLOCK_PAGES);
 
-  await gotoAdmin(
-    page,
-    `/collections/block-pages/${chips.id}/builder?field=content`
-  );
+  await gotoAdmin(page, `/collections/pages/${chips.id}/builder?field=content`);
   await expect
     .poll(async () => backgrounds(await canvasChips(page)), {
       timeout: 30_000,
@@ -282,7 +300,7 @@ test("seven chips stay Dark and one is Active, on the canvas and the published p
       DARK_RGB,
     ]);
 
-  await page.goto(`/blocks/${chips.slug}`);
+  await page.goto(`/blocks/${served.slug}`);
   const published = page.getByRole("link", { name: "News" });
   await expect(published).toHaveCount(8);
   expect(await backgrounds(published)).toEqual([
@@ -305,23 +323,21 @@ test("a deleted style draws the component's own, and the copy's panel says so", 
   await storeClasses(request, [DARK, YELLOW]);
   const componentId = await createChip(request, STYLED);
   const chips = await createChipsPage(request, componentId);
+  const served = await createChipsPage(request, componentId, BLOCK_PAGES);
   // Yellow is deleted in Design.
   await storeClasses(request, [DARK]);
 
   await expect
     .poll(
       async () => {
-        await page.goto(`/blocks/${chips.slug}`);
+        await page.goto(`/blocks/${served.slug}`);
         return backgrounds(page.getByRole("link", { name: "News" }));
       },
       { timeout: 30_000 }
     )
     .toEqual(Array.from({ length: 8 }, () => DARK_RGB));
 
-  await gotoAdmin(
-    page,
-    `/collections/block-pages/${chips.id}/builder?field=content`
-  );
+  await gotoAdmin(page, `/collections/pages/${chips.id}/builder?field=content`);
   const fourth = (await canvasChips(page)).nth(3);
   await expect(fourth).toBeVisible({ timeout: 30_000 });
   await fourth.click();

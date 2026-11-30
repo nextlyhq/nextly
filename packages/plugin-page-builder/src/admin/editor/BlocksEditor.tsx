@@ -522,7 +522,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     // Said by the banner's Back in the view a placement here opens.
     here: page.title,
     inline,
-    library: canvas.canvasRender.styleContext.namedClasses,
+    // The site's styles as the inspector reads them, which the canvas's
+    // compile context does not carry: it draws them through the site sheet.
+    library: style.classes.library,
   });
   // The canvas's render inputs with the sources its bindings read, asked of
   // the tree the canvas draws (in a component's view, the open variant's)
