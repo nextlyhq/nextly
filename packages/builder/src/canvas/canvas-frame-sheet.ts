@@ -289,6 +289,7 @@ ${EMPTY_CONTAINER_SELECTOR} {
   outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: -1px;
 }
+/* Id weight, so it outweighs the page's own class rules without an important declaration. */
 ${EMPTY_CONTAINER_SELECTOR}${OUTWEIGHS_PAGE} {
   min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
 }
