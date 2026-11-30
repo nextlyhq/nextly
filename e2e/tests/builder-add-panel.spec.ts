@@ -187,7 +187,7 @@ test.describe("the Add panel", () => {
       .click();
     await page
       .getByRole("dialog", { name: "Add a block" })
-      .getByRole("button", { name: "Browse all blocks and sections →" })
+      .getByRole("button", { name: "Browse all blocks and saved sections →" })
       .click();
     await expect(placementLine(page)).toHaveText(
       "Adding inside Section, at the end"

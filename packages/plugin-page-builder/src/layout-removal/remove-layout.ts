@@ -62,7 +62,7 @@ import type { RemovalAction } from "./store";
 import {
   ALREADY_BEING_REMOVED,
   CHANGED_WHILE_REMOVING,
-  DEFAULT_LAYOUT_REFUSAL,
+  defaultLayoutRefusal,
   KEPT_AS_DEFAULT,
   NOT_PUBLISHED,
   pagesUseItRefusal,
@@ -308,8 +308,8 @@ async function dryRun(
     !check.complete;
   return {
     message: blocked
-      ? "This header & footer set can't be removed yet."
-      : "This header & footer set can be removed.",
+      ? "This header & footer can't be removed yet."
+      : "This header & footer can be removed.",
     item: { ...request, check },
   };
 }
@@ -344,10 +344,15 @@ export async function mark(
 /** Steps 3 and 5's default check: refuse while the Layout is the default. */
 export async function refuseIfDefault(
   deps: RemoveLayoutDeps,
-  layoutId: string
+  layoutId: string,
+  action: RemovalAction
 ): Promise<void> {
   if (await isDefault(deps, layoutId)) {
-    throw conflict(DEFAULT_LAYOUT_REFUSAL, "layout-removal-default", layoutId);
+    throw conflict(
+      defaultLayoutRefusal(action),
+      "layout-removal-default",
+      layoutId
+    );
   }
 }
 
@@ -488,7 +493,7 @@ async function copyThenRemove(
 ): Promise<void> {
   const { layoutId } = request;
   for (let attempt = 0; attempt < COPY_ATTEMPTS; attempt += 1) {
-    await refuseIfDefault(deps, layoutId);
+    await refuseIfDefault(deps, layoutId, request.action);
     const taken = await readLayoutCopy(
       deps.nextly,
       deps.slugs.layouts,
@@ -635,8 +640,8 @@ async function settle(
   const still = await stillUsedAfterTheDelete(deps, layoutId, settled.live);
   const done =
     request.action === "delete"
-      ? "The header & footer set was deleted."
-      : "The header & footer set was unpublished.";
+      ? "The header & footer was deleted."
+      : "The header & footer was unpublished.";
   if (still !== null) {
     return {
       message: movedPages ? done : still.message,
@@ -694,7 +699,7 @@ export async function removeLayout(
   const token = deps.newToken();
   await mark(deps, request, token);
   await stopOnRefusal(deps, request.layoutId, token, async () => {
-    await refuseIfDefault(deps, request.layoutId);
+    await refuseIfDefault(deps, request.layoutId, request.action);
     await advanceOrRefuse(deps, {
       layoutId: request.layoutId,
       token,

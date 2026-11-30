@@ -86,6 +86,7 @@ import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
 import { EDITOR_WORDS } from "../../editor-words";
+import { VERB_WORDS } from "../../glossary/words";
 
 import {
   LibraryNotices,
@@ -319,7 +320,8 @@ export function InsertPanel({
     <Command
       className="nx-insert-panel__palette"
       shouldFilter={false}
-      label="Insert a block"
+      // The saved sections' list is reached by the words that summon it.
+      label={tab === "sections" ? VERB_WORDS.addSavedSection : "Insert a block"}
       onKeyDown={event => {
         if (movesTheHighlight(event)) setMoved("keyboard");
       }}

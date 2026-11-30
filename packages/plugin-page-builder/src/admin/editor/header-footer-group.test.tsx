@@ -209,7 +209,7 @@ afterEach(cleanup);
 /** The group's set rows, in order, by what each says. */
 function rows(): HTMLElement[] {
   return within(
-    screen.getByRole("list", { name: "Header & footer sets" })
+    screen.getByRole("list", { name: "Headers & footers" })
   ).getAllByRole("listitem");
 }
 
@@ -225,11 +225,14 @@ describe("the Header & footer group", () => {
     render(<HeaderFooterGroup folds={folds} />);
     const notes = rows().map(row => row.textContent);
     expect(notes).toEqual([
-      expect.stringContaining("MainSite default · 11 pages"),
-      expect.stringContaining("Landing1 page"),
-      expect.stringContaining("Promo4 pages · Changes not published"),
-      expect.stringContaining("CampaignNot used · Draft"),
-      expect.stringContaining("BigAt least 200 pages"),
+      // The default by that name alone, never its stored one.
+      expect.stringContaining("Site defaultSite default · 11 pages"),
+      expect.stringContaining("Header & footer: Landing1 page"),
+      expect.stringContaining(
+        "Header & footer: Promo4 pages · Changes not published"
+      ),
+      expect.stringContaining("Header & footer: CampaignNot used · Draft"),
+      expect.stringContaining("Header & footer: BigAt least 200 pages"),
       expect.stringContaining("New header & footer"),
     ]);
   });
@@ -248,7 +251,7 @@ describe("the Header & footer group", () => {
       "/admin/collections/pages/home/builder?section=s1"
     );
     render(<HeaderFooterGroup folds={folds} here="Home" />);
-    const landing = screen.getByRole("link", { name: /^Landing/ });
+    const landing = screen.getByRole("link", { name: /^Header & footer: Landing/ });
     const href = landing.getAttribute("href") ?? "";
     expect(href.split("?")[0]).toBe(
       "/admin/collections/layouts/landing/in-builder"
@@ -265,11 +268,11 @@ describe("the Header & footer group", () => {
     render(<HeaderFooterGroup folds={folds} currentSetId="landing" />);
     expect(
       screen
-        .getByRole("link", { name: /^Landing/ })
+        .getByRole("link", { name: /^Header & footer: Landing/ })
         .getAttribute("aria-current")
     ).toBe("page");
     expect(
-      screen.getByRole("link", { name: /^Main/ }).getAttribute("aria-current")
+      screen.getByRole("link", { name: /^Site default/ }).getAttribute("aria-current")
     ).toBeNull();
   });
 
@@ -285,7 +288,7 @@ describe("the Header & footer group", () => {
         .getAllByRole("radio")
         .map(radio => radio.closest("div")?.textContent)
     ).toEqual([
-      expect.stringContaining("A copy of Main"),
+      expect.stringContaining("A copy of the site default"),
       expect.stringContaining("The starter header and footer"),
       expect.stringContaining("Empty"),
     ]);
@@ -316,7 +319,7 @@ describe("the Header & footer group", () => {
     (choices.data as { meta: { more: boolean } }).meta.more = true;
     render(<HeaderFooterGroup folds={folds} />);
     const all = screen.getByRole("link", {
-      name: /See every header & footer set/,
+      name: /See every header & footer/,
     });
     expect(all.getAttribute("href")).toBe("/admin/collections/layouts");
     expect(all.textContent).toContain("Showing the first 1.");
@@ -332,7 +335,7 @@ describe("the Header & footer group", () => {
     choices = { error: Object.assign(new Error("Boom"), { status: 500 }) };
     render(<HeaderFooterGroup folds={folds} />);
     expect(
-      screen.getByText(/Couldn.t load the header & footer sets\./)
+      screen.getByText(/Couldn.t load the headers & footers\./)
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
@@ -353,15 +356,20 @@ describe("the Header & footer group", () => {
         .getAttribute("aria-expanded")
     ).toBe("false");
     expect(
-      screen.queryByRole("list", { name: "Header & footer sets" })
+      screen.queryByRole("list", { name: "Headers & footers" })
     ).toBeNull();
   });
 });
 
+/** What a row calls a set: the default (Main) by that, the others by name. */
+function shownAs(title: string): string {
+  return title === "Main" ? "Site default" : `Header & footer: ${title}`;
+}
+
 /** A set row's menu, opened. */
 async function openMenu(title: string) {
   await userEvent.click(
-    screen.getByRole("button", { name: `More for ${title}` })
+    screen.getByRole("button", { name: `More for ${shownAs(title)}` })
   );
 }
 
@@ -392,15 +400,15 @@ describe("a set's menu", () => {
     await openMenu("Landing");
     await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     const field = await screen.findByRole("textbox", {
-      name: "Header & footer set name",
+      name: "Header & footer name",
     });
     await userEvent.clear(field);
     await userEvent.type(field, "Launch{Enter}");
     expect(setWrites.renameLayout).toHaveBeenCalledWith("landing", "Launch");
     await vi.waitFor(() => expect(refetch).toHaveBeenCalled());
     // The list still reads the live name; the row shows the saved one.
-    expect(screen.getByRole("link", { name: /^Launch/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /^Landing/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /^Header & footer: Launch/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Header & footer: Landing/ })).toBeNull();
   });
 
   it("offers Rename to an author whose rule lets them update some sets", async () => {
@@ -423,7 +431,7 @@ describe("a set's menu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     expect(setWrites.duplicateLayout).toHaveBeenCalledWith("landing");
     await vi.waitFor(() =>
-      expect(toasts.success).toHaveBeenCalledWith("Copy of Landing was made.")
+      expect(toasts.success).toHaveBeenCalledWith("Header & footer: Copy of Landing was made.")
     );
     expect(refetch).toHaveBeenCalled();
   });
@@ -473,7 +481,7 @@ describe("a set's menu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
     expect(flows.remove).not.toHaveBeenCalledWith("main");
     expect(toasts.error).toHaveBeenCalledWith(
-      "Main is the site default. Make another set the default before deleting it."
+      "This is the site default. Make another header & footer the default before deleting it."
     );
   });
 

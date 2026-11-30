@@ -12,6 +12,7 @@
  *
  * @module admin/editor/new-set-dialog
  */
+import { headerAndFooterNamed } from "@nextlyhq/builder";
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
   Button,
@@ -49,12 +50,9 @@ export interface NewSetFacts {
   readonly here: string | undefined;
 }
 
-/** Each start, as the dialog words it. */
-function startLabel(
-  start: NewLayoutStart,
-  defaultTitle: string | null
-): string {
-  if (start === "copy-default") return `A copy of ${defaultTitle ?? ""}`;
+/** Each start, as the dialog words it: the default is never named by its title. */
+function startLabel(start: NewLayoutStart): string {
+  if (start === "copy-default") return "A copy of the site default";
   if (start === "starter") return "The starter header and footer";
   return "Empty";
 }
@@ -70,7 +68,7 @@ const START_NOTES: Readonly<Record<NewLayoutStart, string>> = {
 function refusalOf(error: unknown): string {
   return error instanceof Error && error.message !== ""
     ? error.message
-    : "The header & footer set could not be made. Try again.";
+    : "The header & footer could not be made. Try again.";
 }
 
 /** Make the set, answering it as written. */
@@ -82,7 +80,9 @@ async function makeSet(body: NewLayoutBody): Promise<WrittenLayout> {
     body,
   });
   if (answer?.item === undefined) {
-    throw new Error("The set route answered without the set it made.");
+    throw new Error(
+      "The header & footer could not be made: the answer held no header & footer."
+    );
   }
   return answer.item;
 }
@@ -110,7 +110,7 @@ export function NewSetDialog({
       <DialogContent className="sm:max-w-[480px]" data-slot="new-set-dialog">
         <DialogTitle>New header & footer</DialogTitle>
         <DialogDescription>
-          A set of a header and a footer that pages can use.
+          A header and a footer that pages can use.
         </DialogDescription>
         {/* Mounted only while open, so each opening starts afresh. */}
         {open ? (
@@ -165,7 +165,7 @@ function NewSetForm({
     }
     const named = title.trim();
     if (named === "") {
-      setProblem("Give the header & footer set a name.");
+      setProblem("Give the header & footer a name.");
       return;
     }
     setBusy(true);
@@ -212,11 +212,7 @@ function NewSetForm({
           className="grid gap-2"
         >
           {starts.map(each => (
-            <StartChoice
-              key={each}
-              start={each}
-              label={startLabel(each, facts.defaultTitle)}
-            />
+            <StartChoice key={each} start={each} label={startLabel(each)} />
           ))}
         </RadioGroup>
       </fieldset>
@@ -235,7 +231,9 @@ function NewSetForm({
           Cancel
         </Button>
         <Button type="submit" disabled={busy}>
-          {made === null ? "Create" : `Open ${made.title}`}
+          {made === null
+            ? "Create"
+            : `Open ${headerAndFooterNamed(made.title)}`}
         </Button>
       </DialogFooter>
     </form>

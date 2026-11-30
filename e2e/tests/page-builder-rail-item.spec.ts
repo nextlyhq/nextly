@@ -30,7 +30,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   [
     "layouts",
     "Header & footer",
-    'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
+    "The header and footer around your pages. Pages use the site default, or another one made for them.",
   ],
   [
     "patterns",

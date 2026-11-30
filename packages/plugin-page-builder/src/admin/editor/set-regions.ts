@@ -12,6 +12,7 @@ import {
   type BlockDocument,
   type RegionArea,
 } from "@nextlyhq/blocks-engine";
+import { headerAndFooterLabel } from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -141,7 +142,7 @@ export function useSetRegions<T extends FieldValues>(
     });
     const naming = (area: RegionArea, componentId: string) =>
       regionNaming(
-        form.title,
+        { title: form.title, isDefault: standing.isDefault },
         area,
         facts[componentId]?.untouchedStarter === area
       );
@@ -157,7 +158,7 @@ export function useSetRegions<T extends FieldValues>(
       ({ area, componentId }): LayersRegionRow => ({
         area,
         name: naming(area, componentId).name,
-        origin: `${form.title} header & footer`,
+        origin: headerAndFooterLabel(form.title, standing.isDefault),
         onActivate: () => {
           // Shown and focused on the canvas, where it is selected.
           const element = canvasRoot?.querySelector<HTMLElement>(
@@ -189,6 +190,7 @@ export function useSetRegions<T extends FieldValues>(
     footer.data,
     footer.error,
     standing.choices,
+    standing.isDefault,
     canvasRoot,
   ]);
   // The last regions drawn, kept while the answer for a new choice is on
