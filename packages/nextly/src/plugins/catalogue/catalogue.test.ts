@@ -3,10 +3,22 @@
  * name that resolves to it, a tier that is Official or Labs, and a
  * declaration that reads.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { PLUGIN_CATALOGUE } from "./catalogue";
 import { readPluginName, resolvePluginName } from "./resolve";
+
+/** The `nextly` package's folder, three above this file's (`src/plugins/catalogue`). */
+const PACKAGE_ROOT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  ".."
+);
 
 describe("the plugin catalogue", () => {
   it("holds Nextly's four plugins, each by its short name", () => {
@@ -47,6 +59,23 @@ describe("the plugin catalogue", () => {
         entry.declaration.kind
       );
     }
+  });
+
+  it("ships in the published package as `nextly/plugin-catalogue.json`", () => {
+    // Only `dist` is published otherwise, and nothing built imports the
+    // catalogue yet, so the data file is listed and exported by name.
+    const manifest = JSON.parse(
+      readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")
+    ) as { files: string[]; exports: Record<string, unknown> };
+    const shipped = "src/plugins/catalogue/catalogue.json";
+    expect(manifest.files).toContain(shipped);
+    expect(manifest.exports["./plugin-catalogue.json"]).toBe(`./${shipped}`);
+    // The file it names is the one this module reads.
+    expect(
+      JSON.parse(readFileSync(join(PACKAGE_ROOT, shipped), "utf8")).plugins.map(
+        (record: { package: string }) => record.package
+      )
+    ).toEqual(PLUGIN_CATALOGUE.map(entry => entry.package));
   });
 
   it("gives each plugin its one line", () => {
