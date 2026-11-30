@@ -487,9 +487,16 @@ describe("the Design panel's search and folds", () => {
     const view = { current: "colours", choose: vi.fn() };
     const { rerender } = render(<DesignPanel view={view} tabs={tabs} />);
     expect(screen.getByText("brand rows")).toBeTruthy();
-    // The author becomes known: their store holds the groups they opened.
+    // The author becomes known: their store holds the groups they opened,
+    // and the first one, which they folded.
     const store = memoryStore();
-    store.write(JSON.stringify({ colours: ["surfaces"], type: ["fonts"] }));
+    store.write(
+      JSON.stringify({
+        colours: ["surfaces"],
+        type: ["fonts"],
+        "~folded": { colours: ["brand"] },
+      })
+    );
     rerender(<DesignPanel view={view} tabs={tabs} foldStore={store} />);
     expect(screen.queryByText("brand rows")).toBeNull();
     expect(screen.getByText("surface rows")).toBeTruthy();

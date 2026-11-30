@@ -16,7 +16,9 @@ import { describe, expect, it } from "vitest";
 import { useDesignFolds, type FirstGroup } from "./group-folds";
 
 /** A store holding `text`, as the author's preferences would. */
-function storeOf(text: string | null): PreferenceStore & { text: () => string | null } {
+function storeOf(
+  text: string | null
+): PreferenceStore & { text: () => string | null } {
   let held = text;
   return {
     read: () => held,
@@ -53,13 +55,16 @@ describe("a tab's folds", () => {
     const { result } = renderHook(() => useDesignFolds(store, "type", FIRST));
     act(() => result.current.onFold("font-roles", true));
     expect(result.current.folded.has("font-roles")).toBe(true);
-    const reloaded = renderHook(() =>
-      useDesignFolds(storeOf(store.text()), "type", FIRST)
-    );
+    const again = storeOf(store.text());
+    const reloaded = renderHook(() => useDesignFolds(again, "type", FIRST));
     expect(reloaded.result.current.folded.has("font-roles")).toBe(true);
     expect(reloaded.result.current.folded.has("type")).toBe(false);
     // Opened again, it is open, and no longer kept folded.
     act(() => reloaded.result.current.onFold("font-roles", false));
     expect(reloaded.result.current.folded.has("font-roles")).toBe(false);
+    // A record with nothing folded is the record of open groups alone.
+    expect(JSON.parse(again.text() ?? "null")).toEqual({
+      type: ["type", "font-roles"],
+    });
   });
 });

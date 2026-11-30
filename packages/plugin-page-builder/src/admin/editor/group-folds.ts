@@ -149,9 +149,7 @@ export function useDesignFolds(
             [tab]: fold ? [...shutBefore, group] : shutBefore,
           },
         };
-        store?.write(
-          JSON.stringify({ ...next.open, [FOLDED_KEY]: next.folded })
-        );
+        store?.write(recordText(next));
         return { store, ...next };
       });
     },
@@ -180,6 +178,22 @@ function keptRead(store: PreferenceStore | undefined): KeptFolds {
   } catch {
     return none;
   }
+}
+
+/**
+ * The record as stored: the open groups by tab, and the folded ones under
+ * their own key only where a tab has some, so a record of open groups alone
+ * reads as it always has.
+ */
+function recordText(kept: KeptFolds): string {
+  const folded = Object.fromEntries(
+    Object.entries(kept.folded).filter(([, names]) => names.length > 0)
+  );
+  return JSON.stringify(
+    Object.keys(folded).length === 0
+      ? kept.open
+      : { ...kept.open, [FOLDED_KEY]: folded }
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
