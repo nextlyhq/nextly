@@ -72,7 +72,13 @@ import {
   useReplaceMediaFile,
   useUndoMediaDelete,
 } from "./media-library-queries";
-import { setMediaLibraryView, useMediaLibraryView } from "./media-library-view";
+import {
+  isMediaViewMode,
+  MEDIA_VIEW_MODE_KEY,
+  type MediaViewMode,
+  setMediaLibraryView,
+  useMediaLibraryView,
+} from "./media-library-view";
 import { MediaBulkActionBar } from "./MediaBulkActionBar";
 import { MediaDeleteDialog } from "./MediaDeleteDialog";
 import type { MediaSave } from "./MediaDetails";
@@ -129,9 +135,6 @@ const VIEW_NOTES: Record<MediaLibraryView, string> = {
   "missing-alt": "missing alt text",
   unused: "nothing uses",
 };
-
-const isViewMode = (value: string): value is "grid" | "list" =>
-  value === "grid" || value === "list";
 
 /**
  * Focuses the entry that stands for an item, in whichever view is showing:
@@ -244,12 +247,15 @@ export function MediaLibrary({
     defaultSortOrder
   );
 
-  // State: UI. List view is the default (admins scan tables faster than
-  // grids); the choice persists per browser.
-  const [viewMode, setViewMode] = usePersistedState<"grid" | "list">(
-    "nextly:admin:media:view-mode",
-    "list",
-    isViewMode
+  // State: UI. The grid is the default, as the agreed Media design opens;
+  // the choice persists per browser. It is read for the first render, since
+  // Media is drawn only in the browser, so a person who chose the list never
+  // sees the grid first (or the reverse).
+  const [viewMode, setViewMode] = usePersistedState<MediaViewMode>(
+    MEDIA_VIEW_MODE_KEY,
+    "grid",
+    isMediaViewMode,
+    { readOnFirstRender: true }
   );
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());

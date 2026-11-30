@@ -7,6 +7,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { recallPreference } from "@admin/lib/device-memory/device-memory";
 import type { MediaLibraryView } from "@admin/types/media";
 
 let current: MediaLibraryView | null = null;
@@ -38,3 +39,23 @@ export const MEDIA_LIBRARY_VIEW_LABELS: Record<MediaLibraryView, string> = {
   "missing-alt": "Missing alt text",
   unused: "Unused",
 };
+
+/**
+ * Where the person's choice of grid or list is kept on this device, read by
+ * Media itself and by the outline drawn while its screen loads, so both
+ * draw the same view.
+ */
+export const MEDIA_VIEW_MODE_KEY = "nextly:admin:media:view-mode";
+
+/** The views Media draws its items in; the grid is the default. */
+export type MediaViewMode = "grid" | "list";
+
+/** Whether a kept value is one of the views. */
+export const isMediaViewMode = (value: string): value is MediaViewMode =>
+  value === "grid" || value === "list";
+
+/** The view kept on this device, or the grid where none (or no valid one) is. */
+export function keptMediaViewMode(): MediaViewMode {
+  const kept = recallPreference(MEDIA_VIEW_MODE_KEY);
+  return kept !== null && isMediaViewMode(kept) ? kept : "grid";
+}

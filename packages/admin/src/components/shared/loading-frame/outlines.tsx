@@ -51,6 +51,7 @@ import {
   DOCKED_PANEL_ROW,
 } from "@admin/components/features/entries/EntryForm/document-panel-mode";
 import { useRailCollapsed } from "@admin/components/features/entries/EntryForm/useRailCollapsed";
+import { keptMediaViewMode } from "@admin/components/features/media-library/media-library-view";
 import {
   HISTORY_COLUMN,
   HISTORY_FRAME,
@@ -667,22 +668,31 @@ export function FormOutline({
   );
 }
 
-/** The media library: its head, then a grid of square tiles. */
+/**
+ * The media library: its head, then the view the person keeps on this device
+ * (a grid of square tiles, or the list's rows), so someone who chose the list
+ * never sees a grid while Media loads. Read once, as the outline mounts.
+ */
 export function MediaOutline(): JSX.Element {
+  const [view] = useState(keptMediaViewMode);
   return (
     <ScreenOutline>
       <PageContainer>
         <div className="flex flex-col gap-8">
           <PageHeadOutline title="Media" actions={[112]} />
-          {/* The media grid's own classes, so each tile stands where a real one lands. */}
-          <div className={MEDIA_GRID_CLASSES}>
-            {Array.from({ length: 12 }, (_, tile) => (
-              <OutlineBar
-                key={tile}
-                className="aspect-square w-full rounded-lg"
-              />
-            ))}
-          </div>
+          {view === "list" ? (
+            <TableOutline rows={12} selection />
+          ) : (
+            /* The media grid's own classes, so each tile stands where a real one lands. */
+            <div className={MEDIA_GRID_CLASSES} data-media-outline="grid">
+              {Array.from({ length: 12 }, (_, tile) => (
+                <OutlineBar
+                  key={tile}
+                  className="aspect-square w-full rounded-lg"
+                />
+              ))}
+            </div>
+          )}
         </div>
       </PageContainer>
     </ScreenOutline>

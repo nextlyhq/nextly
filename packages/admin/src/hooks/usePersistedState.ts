@@ -10,17 +10,25 @@ import {
 /**
  * React state persisted to localStorage under a `nextly:admin:*` key.
  *
- * SSR-safe by design: the first render always uses `defaultValue` (so server
- * and client markup agree), and the stored value is applied in an effect
- * after mount. `validate` guards against stale or corrupt stored values -
- * anything it rejects falls back to the default instead of poisoning state.
+ * SSR-safe by design: the first render uses `defaultValue` (so server and
+ * client markup agree), and the stored value is applied in an effect after
+ * mount. A caller that is never drawn on the server, such as a screen behind
+ * sign-in, passes `readOnFirstRender` instead: its first render already holds
+ * the stored value, so it never draws the default first and then swaps.
+ * `validate` guards against stale or corrupt stored values - anything it
+ * rejects falls back to the default instead of poisoning state.
  */
 export function usePersistedState<T extends string>(
   key: string,
   defaultValue: T,
-  validate: (value: string) => value is T
+  validate: (value: string) => value is T,
+  options: { readOnFirstRender?: boolean } = {}
 ): [T, (next: T) => void] {
-  const [value, setValueState] = useState<T>(defaultValue);
+  const [value, setValueState] = useState<T>(() =>
+    options.readOnFirstRender
+      ? (readStored(key, validate) ?? defaultValue)
+      : defaultValue
+  );
 
   // The guard lives in a ref so the mount-time read does not re-run (and
   // clobber user changes) when a caller passes a new function identity.
@@ -28,15 +36,8 @@ export function usePersistedState<T extends string>(
   validateRef.current = validate;
 
   useEffect(() => {
-    try {
-      // Through the device memory, which reads storage that throws as nothing.
-      const stored = recallPreference(key);
-      if (stored !== null && validateRef.current(stored)) {
-        setValueState(stored);
-      }
-    } catch {
-      // localStorage can throw under privacy modes / quota; keep the default.
-    }
+    const stored = readStored(key, validateRef.current);
+    if (stored !== null) setValueState(stored);
   }, [key]);
 
   const setValue = useCallback(
@@ -54,6 +55,24 @@ export function usePersistedState<T extends string>(
   );
 
   return [value, setValue];
+}
+
+/**
+ * The value kept under `key`, when `validate` accepts it; otherwise `null`.
+ * The one read both the first render and the after-mount effect use.
+ */
+function readStored<T extends string>(
+  key: string,
+  validate: (value: string) => value is T
+): T | null {
+  try {
+    // Through the device memory, which reads storage that throws as nothing.
+    const stored = recallPreference(key);
+    return stored !== null && validate(stored) ? stored : null;
+  } catch {
+    // localStorage can throw under privacy modes / quota; keep the default.
+    return null;
+  }
 }
 
 /**
