@@ -407,11 +407,14 @@ describe("the account page", () => {
   it("with no contributions the page draws as before", async () => {
     render(<AccountPage />);
 
-    // No strip, and the Profile section sits straight in the page container,
-    // after the page's heading: nothing wraps it.
+    // No strip: the page's sections form one column straight in the page
+    // container, after the page's heading, Profile first.
     const profile = await profileSection();
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(profile.parentElement).toBe(screen.getByTestId("page-container"));
+    expect(profile.parentElement?.parentElement).toBe(
+      screen.getByTestId("page-container")
+    );
+    expect(profile.parentElement?.firstElementChild).toBe(profile);
   });
 
   it("draws the profile and the place's contributions", async () => {

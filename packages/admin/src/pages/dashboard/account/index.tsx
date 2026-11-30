@@ -105,109 +105,115 @@ export default function AccountPage(): ReactElement {
         context={placeContext}
         contentLabel={t("nextly.places.account.content")}
       >
-        <TargetSlot
-          place="account"
-          context={placeContext}
-          builtIns={{
-            profile: (
-              <FormSection label={t("nextly.account.profile")}>
-                <form
-                  id="account-profile-form"
-                  className="space-y-6"
-                  onSubmit={event => {
-                    event.preventDefault();
-                    profile.save();
-                  }}
-                >
-                  <div className="flex items-center gap-4">
-                    <AvatarUploader
-                      value={profile.image}
-                      onChange={profile.setImage}
-                      fullName={profile.name || user.name}
-                      disabled={profile.saving}
-                      pickerDisabled={!mayPickAvatar}
-                      pickerAllowsUpload={mayUploadAvatar}
-                      className="border border-border"
-                      // As the user edit page draws it: text-primary on the
-                      // primary tint reads in both modes.
-                      fallbackClassName="bg-primary/5 text-primary dark:bg-primary/20"
-                    />
-                    <p className="text-sm text-muted-foreground">
-                      {user.email}
-                    </p>
-                  </div>
-
-                  <FieldShell
-                    label={t("nextly.account.name")}
-                    error={
-                      profile.nameMissing
-                        ? t("nextly.account.nameRequired")
-                        : profile.nameTooLong
-                          ? t("nextly.account.nameTooLong", {
-                              max: ACCOUNT_NAME_MAX,
-                            })
-                          : undefined
-                    }
+        {/* One column with one gap between its sections and any plugin
+            block among them, as the other form pages space theirs. */}
+        <div className="flex flex-col gap-8">
+          <TargetSlot
+            place="account"
+            context={placeContext}
+            builtIns={{
+              profile: (
+                <FormSection label={t("nextly.account.profile")}>
+                  <form
+                    id="account-profile-form"
+                    className="space-y-6"
+                    onSubmit={event => {
+                      event.preventDefault();
+                      profile.save();
+                    }}
                   >
-                    {({ id, describedBy, invalid }) => (
-                      <Input
-                        id={id}
-                        aria-describedby={describedBy}
-                        aria-invalid={invalid}
-                        value={profile.name}
-                        onChange={event => profile.setName(event.target.value)}
+                    <div className="flex items-center gap-4">
+                      <AvatarUploader
+                        value={profile.image}
+                        onChange={profile.setImage}
+                        fullName={profile.name || user.name}
                         disabled={profile.saving}
-                        autoComplete="name"
-                        maxLength={ACCOUNT_NAME_MAX}
+                        pickerDisabled={!mayPickAvatar}
+                        pickerAllowsUpload={mayUploadAvatar}
+                        className="border border-border"
+                        // As the user edit page draws it: text-primary on the
+                        // primary tint reads in both modes.
+                        fallbackClassName="bg-primary/5 text-primary dark:bg-primary/20"
                       />
-                    )}
-                  </FieldShell>
+                      <p className="text-sm text-muted-foreground">
+                        {user.email}
+                      </p>
+                    </div>
 
-                  <FieldShell
-                    label={t("nextly.account.email")}
-                    description={t("nextly.account.emailHint")}
-                  >
-                    {({ id, describedBy }) => (
-                      <Input
-                        id={id}
-                        aria-describedby={describedBy}
-                        value={user.email}
-                        readOnly
-                      />
-                    )}
-                  </FieldShell>
-
-                  <div className="flex justify-end">
-                    <Button
-                      type="submit"
-                      disabled={
-                        profile.saving ||
-                        profile.nameMissing ||
-                        profile.nameTooLong ||
-                        !profile.changed
+                    <FieldShell
+                      label={t("nextly.account.name")}
+                      error={
+                        profile.nameMissing
+                          ? t("nextly.account.nameRequired")
+                          : profile.nameTooLong
+                            ? t("nextly.account.nameTooLong", {
+                                max: ACCOUNT_NAME_MAX,
+                              })
+                            : undefined
                       }
                     >
-                      {profile.saving
-                        ? t("nextly.account.saving")
-                        : t("nextly.account.save")}
-                    </Button>
-                  </div>
-                </form>
-              </FormSection>
-            ),
-          }}
-        />
-        {/* The page's other sections are part of its own tab: a plugin's tab
+                      {({ id, describedBy, invalid }) => (
+                        <Input
+                          id={id}
+                          aria-describedby={describedBy}
+                          aria-invalid={invalid}
+                          value={profile.name}
+                          onChange={event =>
+                            profile.setName(event.target.value)
+                          }
+                          disabled={profile.saving}
+                          autoComplete="name"
+                          maxLength={ACCOUNT_NAME_MAX}
+                        />
+                      )}
+                    </FieldShell>
+
+                    <FieldShell
+                      label={t("nextly.account.email")}
+                      description={t("nextly.account.emailHint")}
+                    >
+                      {({ id, describedBy }) => (
+                        <Input
+                          id={id}
+                          aria-describedby={describedBy}
+                          value={user.email}
+                          readOnly
+                        />
+                      )}
+                    </FieldShell>
+
+                    <div className="flex justify-end">
+                      <Button
+                        type="submit"
+                        disabled={
+                          profile.saving ||
+                          profile.nameMissing ||
+                          profile.nameTooLong ||
+                          !profile.changed
+                        }
+                      >
+                        {profile.saving
+                          ? t("nextly.account.saving")
+                          : t("nextly.account.save")}
+                      </Button>
+                    </div>
+                  </form>
+                </FormSection>
+              ),
+            }}
+          />
+          {/* The page's other sections are part of its own tab: a plugin's tab
             shows in their place, not above them. */}
-        <HeldSection
-          label={t("nextly.account.password")}
-          content={ACCOUNT_HELD_SECTIONS.password}
-        />
-        <AccountLanguageSection />
-        <HeldSection
-          label={t("nextly.account.notifications")}
-          content={ACCOUNT_HELD_SECTIONS.notifications}
-        />
+          <HeldSection
+            label={t("nextly.account.password")}
+            content={ACCOUNT_HELD_SECTIONS.password}
+          />
+          <AccountLanguageSection />
+          <HeldSection
+            label={t("nextly.account.notifications")}
+            content={ACCOUNT_HELD_SECTIONS.notifications}
+          />
+        </div>
       </PlaceTabs>
     </PageContainer>
   );
