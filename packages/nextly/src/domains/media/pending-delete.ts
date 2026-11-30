@@ -30,8 +30,9 @@
  * delete marked, in bounded runs; a job queued with the marks, in their
  * transaction, to run at the window's end (`finalize-deletes-job`), which the
  * jobs queue runs whatever became of the server that took the delete; and a
- * sweep that the library's reads run, the last backstop, for a mark the job
- * gave up on. The sweep asks one bounded question: marks older than the
+ * sweep the library's reads start in the background, the last backstop, for
+ * a mark the job gave up on ({@link createBackgroundSweep}): after the read
+ * has answered, at most once a minute per server, never awaited by it. The sweep asks one bounded question: marks older than the
  * window, at most {@link SWEEP_LIMIT} of them, on `nextly_meta`'s
  * `updated_at` index.
  *
@@ -817,4 +818,96 @@ export class PendingMediaDeletes {
     }
     return deleted;
   }
+}
+
+/** How often, at most, one server starts the background sweep. */
+export const BACKGROUND_SWEEP_INTERVAL_MS = 60_000;
+
+/** Runs a callback after the response, as Next's `after()` does. */
+type RunAfterResponse = (callback: () => void | Promise<void>) => void;
+
+/** What the background sweep runs on. */
+export interface BackgroundSweepDeps {
+  /** One bounded sweep, which logs its own failure and never throws. */
+  sweep: () => Promise<void>;
+  /** Next's `after()`, or null where there is none (outside Next.js). */
+  loadAfter: () => RunAfterResponse | null;
+  /** Told when a sweep never finished, and a new one starts in its place. */
+  warnStale?: (message: string) => void;
+  now?: () => number;
+  intervalMs?: number;
+}
+
+/**
+ * How many intervals a sweep may run before it is taken as stuck (a storage
+ * call that never returned, or an `after()` callback a platform dropped), and
+ * the next offer starts another rather than none ever again.
+ */
+const STALE_AFTER_INTERVALS = 5;
+
+/**
+ * The library reads' backstop sweep, off every request's path: `offer()`
+ * starts one sweep after the response has gone (through `after()`, which
+ * also keeps a serverless function alive for it), or at once in this process
+ * where there is no `after()` or it cannot be used here, and returns without
+ * waiting for it. At most one is started per `intervalMs` (a minute) on this
+ * server, and never while one is still running (unless it has run so long it
+ * is taken as stuck, when another starts and that is logged), however many
+ * reads offer, so
+ * a busy library adds no work to its reads and at most one sweep a minute to
+ * its database. A sweep that fails is logged by the sweep itself and tried
+ * again on a later offer, once the interval has passed.
+ */
+export function createBackgroundSweep(deps: BackgroundSweepDeps): {
+  offer(): void;
+} {
+  const now = deps.now ?? Date.now;
+  const intervalMs = deps.intervalMs ?? BACKGROUND_SWEEP_INTERVAL_MS;
+  let lastStarted: number | null = null;
+  // The run in progress, by the time it started, or null; a run that is
+  // replaced as stale does not clear the flag of the one after it.
+  let runningSince: number | null = null;
+
+  const run = async (startedAt: number): Promise<void> => {
+    try {
+      await deps.sweep();
+    } catch {
+      // The sweep logs its own failure; nothing here may reach a read.
+    } finally {
+      if (runningSince === startedAt) runningSince = null;
+    }
+  };
+
+  return {
+    offer(): void {
+      const at = now();
+      if (runningSince !== null) {
+        if (at - runningSince < STALE_AFTER_INTERVALS * intervalMs) return;
+        deps.warnStale?.(
+          "A background sweep of deleted media never finished; another is starting."
+        );
+      }
+      if (
+        runningSince === null &&
+        lastStarted !== null &&
+        at - lastStarted < intervalMs
+      ) {
+        return;
+      }
+      lastStarted = at;
+      runningSince = at;
+      const work = () => run(at);
+      try {
+        const after = deps.loadAfter();
+        if (after) {
+          after(work);
+          return;
+        }
+      } catch {
+        // `after()` throws outside a request's scope, and the loader where
+        // the installed Next.js has none: the sweep runs here instead.
+      }
+      void work();
+    },
+  };
 }

@@ -49,7 +49,7 @@ export function afterDeleteWindow(
 /**
  * Clear every armed timer, when the services they finish through are
  * released. What they would have finished stays marked, for the queued job
- * and the next library read.
+ * and the library reads' background sweep.
  */
 export function stopDeleteWindowTimers(): void {
   const timers = globalForDeleteTimers.__nextly_media_delete_timers;
