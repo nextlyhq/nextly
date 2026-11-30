@@ -86,6 +86,34 @@ function dateProblems(parent: Element, name: string, where: string): string[] {
     : [`InvalidRFC2822Date: ${where} ${name} "${value}"`];
 }
 
+/**
+ * Every rule an item's enclosures break: each needs a whole `url`, a `length`
+ * in bytes (`InvalidIntegerAttribute`; 0 where the size is not known, as the
+ * RSS Best Practices Profile says) and a media `type` (`MissingAttribute`),
+ * and an item holds one at most (`DuplicateEnclosure`).
+ */
+function enclosureProblems(item: Element, where: string): string[] {
+  const enclosures = own(item).filter(child => child.localName === "enclosure");
+  const problems: string[] = [];
+  if (enclosures.length > 1) problems.push(`DuplicateEnclosure: ${where}`);
+  for (const enclosure of enclosures) {
+    const url = enclosure.getAttribute("url");
+    if (!wholeAddress(url)) {
+      problems.push(`InvalidURLAttribute: ${where} enclosure url "${url}"`);
+    }
+    const length = enclosure.getAttribute("length");
+    if (length === null || !/^\d+$/.test(length)) {
+      problems.push(
+        `InvalidIntegerAttribute: ${where} enclosure length "${length}"`
+      );
+    }
+    if (!/^[a-z]+\/[a-z0-9.+-]+$/i.test(enclosure.getAttribute("type") ?? "")) {
+      problems.push(`MissingAttribute: ${where} enclosure type`);
+    }
+  }
+  return problems;
+}
+
 /** Every rule one item breaks. */
 function itemProblems(item: Element, at: number, guids: Set<string>): string[] {
   const where = `item ${at}`;
@@ -132,6 +160,7 @@ function itemProblems(item: Element, at: number, guids: Set<string>): string[] {
       problems.push(`NotBlank: ${where} dc:creator`);
     }
   }
+  problems.push(...enclosureProblems(item, where));
   return problems;
 }
 
