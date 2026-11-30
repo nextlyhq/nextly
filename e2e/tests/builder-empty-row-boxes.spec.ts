@@ -12,6 +12,9 @@
  * - Two empty Boxes that are Fit in a Row still get room in the editor, and
  *   each "+" can be pressed; the published page adds them no width. A width
  *   written on the block itself would reach visitors.
+ * - An empty Fill Box beside text wider than the row keeps its room in the
+ *   editor. A minimum that yields to the Box's own (Fill stores 0) leaves it
+ *   none.
  * - An empty page's start area keeps "＋ Add a block", "Add a saved section"
  *   and "or drag a block here", with the starter pages folded behind one
  *   line that says how many there are: the picker opened from "＋ Add a
@@ -253,6 +256,43 @@ test.describe("empty Boxes in a Row", () => {
         await each.evaluate(element => element.getBoundingClientRect().width)
       ).toBe(0);
     }
+  });
+
+  test("an empty Fill Box beside text wider than the row keeps its room in the editor", async ({
+    page,
+  }) => {
+    const words =
+      "A heading long enough to be wider than the row it sits in ".repeat(4);
+    const { id } = await createPage(page.request, [
+      rowBox({ display: "flex" }, [
+        {
+          id: LEFT,
+          type: "core/heading",
+          version: 1,
+          props: { text: words, level: "h2" },
+        },
+        {
+          ...emptyBox(RIGHT),
+          styles: {
+            base: {
+              base: {
+                flexGrow: 1,
+                flexShrink: 1,
+                flexBasis: "0",
+                minWidth: "0",
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+    await openBuilder(page, id);
+    await expect.poll(async () => (await structure(page)).length).toBe(3);
+    const width = await canvasBlock(page, RIGHT)
+      .first()
+      .evaluate(element => (element as HTMLElement).offsetWidth);
+    expect(width).toBeGreaterThanOrEqual(100);
+    await pressEachAdd(page, 1);
   });
 });
 

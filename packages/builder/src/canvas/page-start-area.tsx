@@ -193,7 +193,9 @@ function StarterRow({
         type="button"
         className="nx-page-start__more"
         aria-expanded={open}
-        aria-controls={`${id}-tiles`}
+        // Names the tiles only while they are drawn: folded, they are not in
+        // the page for it to name.
+        aria-controls={open ? `${id}-tiles` : undefined}
         onClick={() => setOpen(was => !was)}
       >
         {open ? hide : show}

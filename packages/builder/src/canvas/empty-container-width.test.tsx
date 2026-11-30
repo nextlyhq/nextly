@@ -36,6 +36,15 @@ function ruleFor(selector: string): string | undefined {
   );
 }
 
+/**
+ * A selector's class-level weight: its classes, attributes and
+ * pseudo-classes. The selectors compared here hold no ids, and no element
+ * names that would decide between them.
+ */
+function specificity(selector: string): number {
+  return selector.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g)?.length ?? 0;
+}
+
 /** A Row Box holding two empty Boxes, as an author leaves it. */
 const ROW_OF_EMPTY_BOXES: BlockDocument = {
   formatVersion: 1,
@@ -71,23 +80,54 @@ const ROW_OF_EMPTY_BOXES: BlockDocument = {
 
 describe("an empty container's width", () => {
   it("is at least room for its outline and + in the editor, never wider than its parent", () => {
-    const rule = ruleFor(`:where(${EMPTY_CONTAINER_SELECTOR})`);
+    const rule = ruleFor(EMPTY_CONTAINER_SELECTOR);
     expect(rule).toBeDefined();
     expect(rule).toContain(
       `min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});`
     );
-    // Its height stays as it was.
-    expect(rule).toContain("min-height: 2.75rem;");
+    // The height stays where it was, at no specificity, apart from it.
+    expect(rule).not.toContain("min-height");
+    expect(CANVAS_FRAME_SHEET).toContain(
+      `:where(${EMPTY_CONTAINER_SELECTOR}) { min-height: 2.75rem; }`
+    );
   });
 
-  it("is a minimum at no specificity, so one the block sets wins", () => {
-    // Written only inside :where(), never as a bare rule of its own.
-    const bare = CANVAS_FRAME_SHEET.split(`${EMPTY_CONTAINER_SELECTOR} {`)
-      .slice(1)
-      .map(rest => rest.slice(0, rest.indexOf("}")));
-    for (const declarations of bare) {
-      expect(declarations).not.toContain("min-width");
-    }
+  it("outranks the minimum a Box that Fills a Row stores, which is 0", () => {
+    // What the published page writes for a Fill Box's own values: its
+    // minimum of 0 under the block's selector. Beside text wider than the
+    // row, that leaves an empty Box no width at all unless the editor's
+    // minimum outranks it.
+    const { css } = compilePageCss(
+      {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          {
+            id: "fill",
+            type: "core/box",
+            version: 1,
+            props: {},
+            styles: {
+              base: {
+                base: {
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: "0",
+                  minWidth: "0",
+                },
+              },
+            },
+          },
+        ],
+      } as BlockDocument,
+      { breakpoints: { viewport: [], container: [] } }
+    );
+    const block = /([^{}]+)\{[^}]*min-width: 0/.exec(css)?.[1]?.trim();
+    // CONTROL: the compiled sheet holds the block's own minimum.
+    expect(block).toBeDefined();
+    expect(specificity(EMPTY_CONTAINER_SELECTOR)).toBeGreaterThan(
+      specificity(block ?? "")
+    );
   });
 
   it("adds nothing to the published page's HTML or CSS", async () => {

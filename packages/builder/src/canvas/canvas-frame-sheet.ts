@@ -256,12 +256,12 @@ ${EMPTY_TEXT_SELECTOR} { min-height: 1lh; }
    wide with nothing in it, its outline and "+" squeezed to a sliver. The
    width is enough for the outline and "+ Add a block", never wider than what
    holds it; a box already wider (a block filling its line) is unchanged.
-   Same terms as the height: no specificity, so a minimum the block sets
-   wins, and editor only, so the published page draws no width here. */
-:where(${EMPTY_CONTAINER_SELECTOR}) {
-  min-height: 2.75rem;
-  min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
-}
+   Unlike the height, it outranks the block's own minimum (in the rule
+   below): a Box that Fills a Row stores a minimum of 0, and beside text
+   wider than the row it would get no width at all. An empty block's own
+   minimum width is the one value the editor draws differently, and only
+   while it is empty; the published page draws no width here. */
+:where(${EMPTY_CONTAINER_SELECTOR}) { min-height: 2.75rem; }
 /* An empty Gallery is the room its "Add images" plate is drawn in, its two
    buttons and its drop hint with it (\`image-states.tsx\`): a third of its
    width tall, as a row of pictures would be, so the plate keeps its words
@@ -273,6 +273,7 @@ ${EMPTY_TEXT_SELECTOR} { min-height: 1lh; }
 }
 ${EMPTY_CONTAINER_SELECTOR} {
   display: block;
+  min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
   outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: -1px;
 }
