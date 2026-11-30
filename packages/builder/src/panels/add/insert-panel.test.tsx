@@ -1896,7 +1896,10 @@ describe("InsertPanel and the pattern tier", () => {
     render(
       <InsertPanel
         editor={editorSpy(documentOf())}
-        patterns={[heroPattern(), { ...heroPattern(), id: "faq", title: "FAQ", category: "Help" }]}
+        patterns={[
+          heroPattern(),
+          { ...heroPattern(), id: "faq", title: "FAQ", category: "Help" },
+        ]}
       />
     );
 
@@ -2169,18 +2172,16 @@ describe("the component tier", () => {
       />
     );
 
-    const groups = [...document.querySelectorAll("[cmdk-group]")].map(
-      group => {
-        const heading = group.querySelector("[cmdk-group-heading]");
-        return {
-          heading: headingName(heading),
-          mark: heading?.querySelector(".nx-reuse-mark")?.textContent,
-          options: [...group.querySelectorAll("[role=option]")].map(option =>
-            option.getAttribute("aria-label")
-          ),
-        };
-      }
-    );
+    const groups = [...document.querySelectorAll("[cmdk-group]")].map(group => {
+      const heading = group.querySelector("[cmdk-group-heading]");
+      return {
+        heading: headingName(heading),
+        mark: heading?.querySelector(".nx-reuse-mark")?.textContent,
+        options: [...group.querySelectorAll("[role=option]")].map(option =>
+          option.getAttribute("aria-label")
+        ),
+      };
+    });
     expect(groups).toEqual([
       { heading: "Layout", mark: undefined, options: ["Box"] },
       { heading: "Your components", mark: "Linked", options: ["Header"] },
@@ -2266,7 +2267,9 @@ describe("the component tier", () => {
       />
     );
     fireEvent.pointerMove(tile("Header"));
-    expect(popover()?.querySelector(".nx-insert-popover__family")).not.toBeNull();
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")
+    ).not.toBeNull();
     expect(popover()?.querySelector(".nx-insert-popover__reach")).toBeNull();
   });
 

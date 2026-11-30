@@ -241,9 +241,7 @@ describe("the overview's libraries", () => {
     expect(cardsIn(copies)).toEqual(["overview-library-patterns"]);
     // Each group's heading is its mark, and one line says what it means.
     const heading = within(linked).getByRole("heading", { level: 2 });
-    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe(
-      "Linked"
-    );
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
     expect(
       within(copies)
         .getByRole("heading", { level: 2 })

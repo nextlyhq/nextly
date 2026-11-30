@@ -27,11 +27,7 @@ const LIBRARIES = [
 
 /** Each library's card on the overview: its name and its one line. */
 const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
-  [
-    "layouts",
-    "Header & footer",
-    "The header and footer around your pages.",
-  ],
+  ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
     "Saved sections",

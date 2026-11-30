@@ -423,16 +423,13 @@ function ComponentRow({
   // Every entry the catalogue holds has an offer; one without is a component
   // with nothing to place.
   const placeable = offer !== undefined;
-  const aside = placeable ? tileAside(offer, document) : NOTHING_TO_PLACE;
-  const reach = componentReach(entry);
-  const described = [
-    aside === undefined ? undefined : `${id}-where`,
-    entry.description === "" ? undefined : `${id}-what`,
-    reach === undefined ? undefined : `${id}-reach`,
-    `${id}-family`,
-  ]
-    .filter(part => part !== undefined)
-    .join(" ");
+  const words = rowWords(
+    id,
+    placeable ? tileAside(offer, document) : NOTHING_TO_PLACE,
+    entry
+  );
+  // Each line it draws under its name, then its family, in that order.
+  const described = [...words.map(word => word.id), `${id}-family`].join(" ");
   return (
     <li
       className="nx-components-panel__row"
@@ -445,7 +442,7 @@ function ComponentRow({
         type="button"
         className="nx-components-panel__place"
         data-component-row-place=""
-        aria-describedby={described === "" ? undefined : described}
+        aria-describedby={described}
         onClick={onPlace}
         onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -460,33 +457,16 @@ function ComponentRow({
           {/* Named by the name it draws, not a label over the row, which
               would have to hold these words too; they describe it instead,
               so they are hidden from its name. */}
-          {aside === undefined ? null : (
+          {words.map(word => (
             <span
-              id={`${id}-where`}
-              className="nx-components-panel__aside"
+              key={word.id}
+              id={word.id}
+              className={word.className}
               aria-hidden="true"
             >
-              {aside}
+              {word.text}
             </span>
-          )}
-          {entry.description === "" ? null : (
-            <span
-              id={`${id}-what`}
-              className="nx-components-panel__description"
-              aria-hidden="true"
-            >
-              {entry.description}
-            </span>
-          )}
-          {reach === undefined ? null : (
-            <span
-              id={`${id}-reach`}
-              className="nx-components-panel__description"
-              aria-hidden="true"
-            >
-              {reach}
-            </span>
-          )}
+          ))}
         </span>
         {/* Described by, not part of, the row's name, as its other words. */}
         <span aria-hidden="true" className="nx-components-panel__mark">
@@ -505,6 +485,36 @@ function ComponentRow({
         </button>
       )}
     </li>
+  );
+}
+
+/**
+ * The lines a component row draws under its name, each with the id its
+ * place button is described by: where it goes (or why it cannot), what it
+ * is, and its reach. A line with nothing to say is left out.
+ */
+function rowWords(
+  id: string,
+  aside: string | undefined,
+  entry: ComponentInsertEntry
+): { id: string; className: string; text: string }[] {
+  const lines = [
+    { id: `${id}-where`, className: "nx-components-panel__aside", text: aside },
+    {
+      id: `${id}-what`,
+      className: "nx-components-panel__description",
+      text: entry.description,
+    },
+    {
+      id: `${id}-reach`,
+      className: "nx-components-panel__description",
+      text: componentReach(entry),
+    },
+  ];
+  return lines.flatMap(line =>
+    line.text === undefined || line.text === ""
+      ? []
+      : [{ ...line, text: line.text }]
   );
 }
 

@@ -144,9 +144,7 @@ const COPY: Record<
  * and says it stays linked.
  */
 function doneWords(action: ComponentFromSelectionAction, name: string): string {
-  return action === "convert"
-    ? turnedIntoComponent(name)
-    : "Component saved";
+  return action === "convert" ? turnedIntoComponent(name) : "Component saved";
 }
 
 /** The form, or nothing while no one has asked. */

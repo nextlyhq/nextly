@@ -123,6 +123,7 @@ import * as React from "react";
 
 import { ReuseMark } from "../block-icon";
 import type { EditorState } from "../editor-state";
+import type { ReuseFamily } from "../glossary/words";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
   useBlockActionsContext,
@@ -145,6 +146,45 @@ const TRANSPARENT_WRAPPER: React.CSSProperties = { display: "contents" };
 
 /** Where the menu's own verbs end and the editor-wide ones would begin. */
 const DESTRUCTIVE: ReadonlySet<string> = new Set(["delete"]);
+
+/** A menu entry, which may say the family of what its verb makes. */
+interface MenuEntry {
+  readonly id: string;
+  readonly reason?: string | undefined;
+  readonly note?: string | undefined;
+  readonly family?: ReuseFamily | undefined;
+}
+
+/** The item's layout: stacked under a reason or note, with room for a mark. */
+function itemClass(action: MenuEntry): string | undefined {
+  const stacked =
+    action.reason !== undefined || action.note !== undefined
+      ? "flex-col items-start gap-0.5"
+      : "";
+  const marked = action.family === undefined ? "" : "relative pr-20";
+  return `${stacked} ${marked}`.trim() || undefined;
+}
+
+/** The id of the mark describing an item, where its verb makes one. */
+function familyMarkId(base: string, action: MenuEntry): string | undefined {
+  return action.family === undefined ? undefined : `${base}-${action.id}`;
+}
+
+/** What the verb makes, at the item's end, beside its first line. */
+function ItemFamilyMark({
+  id,
+  action,
+}: {
+  id: string | undefined;
+  action: MenuEntry;
+}): React.JSX.Element | null {
+  if (action.family === undefined || id === undefined) return null;
+  return (
+    <span aria-hidden="true" className="absolute top-1.5 right-2 flex">
+      <ReuseMark family={action.family} id={id} />
+    </span>
+  );
+}
 
 /**
  * Which group a verb is drawn in: "Turn into" Text, Rich text or Heading on
@@ -340,41 +380,20 @@ function BlockMenuItems({
           <ContextMenuItem
             disabled={!action.enabled}
             // Stacked once there is a reason, so the explanation sits under
-            // the verb rather than running on from it.
-            className={[
-              action.reason === undefined && action.note === undefined
-                ? undefined
-                : "flex-col items-start gap-0.5",
-              // Room at the end for the mark of what the verb makes.
-              "family" in action && action.family !== undefined
-                ? "relative pr-20"
-                : undefined,
-            ]
-              .filter(part => part !== undefined)
-              .join(" ") || undefined}
+            // the verb rather than running on from it; with room at the end
+            // for the mark of what the verb makes.
+            className={itemClass(action)}
             onSelect={() => {
               action.run();
             }}
             // What the verb makes, said after its name.
-            aria-describedby={
-              "family" in action && action.family !== undefined
-                ? `${familyId}-${action.id}`
-                : undefined
-            }
+            aria-describedby={familyMarkId(familyId, action)}
           >
             <span>{action.label}</span>
-            {"family" in action && action.family !== undefined ? (
-              // What the verb makes, at the item's end, beside its first line.
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 right-2 flex"
-              >
-                <ReuseMark
-                  family={action.family}
-                  id={`${familyId}-${action.id}`}
-                />
-              </span>
-            ) : null}
+            <ItemFamilyMark
+              id={familyMarkId(familyId, action)}
+              action={action}
+            />
             {action.reason === undefined ? null : (
               // Part of the item's own content, so it is both on screen and
               // in the name the item is announced by. Nothing here stays

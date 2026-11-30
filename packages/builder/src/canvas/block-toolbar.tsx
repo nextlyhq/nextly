@@ -1241,7 +1241,10 @@ function MoreMenuItems({
                 )}
               </span>
               {action.family === undefined ? null : (
-                <span aria-hidden="true" className="nx-block-toolbar__menu-mark">
+                <span
+                  aria-hidden="true"
+                  className="nx-block-toolbar__menu-mark"
+                >
                   <ReuseMark
                     family={action.family}
                     id={`${familyId}-${action.id}`}

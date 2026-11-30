@@ -231,9 +231,7 @@ describe("the Components panel's list", () => {
     });
 
     const heading = screen.getByRole("heading", { name: "Components" });
-    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe(
-      "Linked"
-    );
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
     expect(
       screen.getByText(
         "Linked: change one, and every page that uses it changes."

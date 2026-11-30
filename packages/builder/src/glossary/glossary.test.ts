@@ -145,7 +145,8 @@ describe("the glossary", () => {
         "Copy: added to a page as a copy. Changing it changes only that page.",
       linkedLine: "Edit it once and every page updates.",
       copyLine: "Added as a copy. Change it freely; nothing else changes.",
-      componentsLine: "Linked: change one, and every page that uses it changes.",
+      componentsLine:
+        "Linked: change one, and every page that uses it changes.",
       linkedGroup: "Change it once, and every page that uses it changes.",
       copiesGroup:
         "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",

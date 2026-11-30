@@ -46,10 +46,11 @@ describe("where the admin draws the mark", () => {
       join(dirname(fileURLToPath(import.meta.url)), "index.ts"),
       "utf8"
     );
-    for (const part of ["./reuse-mark-cell", "./overview/PageBuilderOverview"]) {
-      expect(entry, part).toContain(
-        `withEditorStylesheet(import("${part}"))`
-      );
+    for (const part of [
+      "./reuse-mark-cell",
+      "./overview/PageBuilderOverview",
+    ]) {
+      expect(entry, part).toContain(`withEditorStylesheet(import("${part}"))`);
     }
   });
 });

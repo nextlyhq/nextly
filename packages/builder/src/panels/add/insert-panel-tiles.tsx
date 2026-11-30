@@ -133,11 +133,7 @@ export function componentReach(entry: InsertEntry): string | undefined {
 }
 
 /** The family a hover card names, in one line beside its mark. */
-function FamilyLine({
-  family,
-}: {
-  family: ReuseFamily;
-}): React.JSX.Element {
+function FamilyLine({ family }: { family: ReuseFamily }): React.JSX.Element {
   return (
     <span className="nx-insert-popover__family">
       <ReuseMark family={family} />
