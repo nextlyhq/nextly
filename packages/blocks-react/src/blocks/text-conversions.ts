@@ -223,11 +223,23 @@ const richTextToText: BlockConverter<RichTextBlockProps> = {
  * dropped with the formatting, joining them.
  */
 function tabsAsSpaces(node: RichTextNode): RichTextNode {
-  if (node.type === "tab") return { type: "text", text: " ", format: 0 };
-  const children = node.children;
-  return Array.isArray(children)
-    ? { ...node, children: children.map(tabsAsSpaces) }
-    : node;
+  // A copy made with a stack rather than by recursing: stored text may nest
+  // deeper than a call stack runs.
+  const copyOf = (each: RichTextNode): RichTextNode =>
+    each.type === "tab" ? { type: "text", text: " ", format: 0 } : { ...each };
+  const top = copyOf(node);
+  const pending: RichTextNode[] = [top];
+  while (pending.length > 0) {
+    const each = pending.pop();
+    if (each === undefined || !Array.isArray(each.children)) continue;
+    const children = each.children.map(child => {
+      const copy = copyOf(child);
+      pending.push(copy);
+      return copy;
+    });
+    (each as { children: RichTextNode[] }).children = children;
+  }
+  return top;
 }
 
 /** Rich text → Heading: its one block's words, a heading's level kept. */

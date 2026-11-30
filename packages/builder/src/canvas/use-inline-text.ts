@@ -225,15 +225,15 @@ export function elementWords(element: Node): string {
  * break would be lost.
  */
 function showWords(element: HTMLElement, words: string): void {
-  const lines = textLines(words);
   const owner = element.ownerDocument;
-  element.replaceChildren(
-    ...lines.flatMap((line, at) =>
-      at === 0
-        ? [owner.createTextNode(line)]
-        : [owner.createElement("br"), owner.createTextNode(line)]
-    )
-  );
+  // Gathered in a fragment rather than spread into one call: a value may
+  // hold more lines than a call takes arguments.
+  const drawn = owner.createDocumentFragment();
+  textLines(words).forEach((line, at) => {
+    if (at > 0) drawn.append(owner.createElement("br"));
+    drawn.append(owner.createTextNode(line));
+  });
+  element.replaceChildren(drawn);
 }
 
 export function editableFrom(target: EventTarget | null): {

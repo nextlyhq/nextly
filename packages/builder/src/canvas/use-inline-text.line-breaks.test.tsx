@@ -164,6 +164,20 @@ describe("a break typed on the canvas", () => {
     }
   });
 
+  it("redraws its lines in one call however many there are, not one argument each", () => {
+    // A call takes only so many arguments, and stored text may hold more
+    // lines than that: the lines go in as one fragment.
+    const element = open("text", "One\nTwo\nThree");
+    element.replaceChildren("Typed, then cancelled");
+    const replaced = vi.spyOn(element, "replaceChildren");
+    act(() => {
+      inline?.cancel();
+    });
+    expect(replaced).toHaveBeenCalledTimes(1);
+    expect(replaced.mock.calls[0]).toHaveLength(1);
+    expect(element.innerHTML).toBe("One<br>Two<br>Three");
+  });
+
   it("is drawn again as a break when the edit is cancelled", () => {
     const element = open("text", "YOUR WORKING\nPARTNER.");
     element.replaceChildren("Typed, then cancelled");

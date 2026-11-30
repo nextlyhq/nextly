@@ -459,6 +459,18 @@ describe("a heading's line breaks, turned", () => {
     expect(plan.op.node.props).toMatchObject({ text: BROKEN });
   });
 
+  it("Rich text → Heading turns words nested deeper than a call stack runs", () => {
+    // A chain of links as deep as a stored document's size allows: read
+    // without recursing, so turning it never overflows the stack.
+    let node: RichTextNode = words("deep");
+    for (let depth = 0; depth < 100_000; depth += 1) {
+      node = { type: "link", url: "https://example.com", children: [node] };
+    }
+    expect(() =>
+      turn(block(RICH_TEXT_BLOCK, { content: root(para(node)) }), HEADING_BLOCK)
+    ).not.toThrow();
+  });
+
   it("Rich text → Heading keeps a tab between words as a space", () => {
     const plan = turn(
       block(RICH_TEXT_BLOCK, {
