@@ -12,6 +12,7 @@
  */
 
 import {
+  namedCustomGroups,
   resolveContentMenuGroup,
   type NamedCustomGroup,
 } from "../../collections/config/content-menu-group";
@@ -40,7 +41,9 @@ async function siteCustomGroups(): Promise<NamedCustomGroup[]> {
     const settings = container.get<GeneralSettingsService>(
       "generalSettingsService"
     );
-    return settings.getCustomSidebarGroups(await settings.getSettings());
+    return namedCustomGroups(
+      settings.getCustomSidebarGroups(await settings.getSettings())
+    );
   } catch {
     return [];
   }

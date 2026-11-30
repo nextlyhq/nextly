@@ -24,7 +24,8 @@ export function collectionSidebarGroup(
   collection: ApiCollection
 ): string | null {
   const group = collection.admin?.group;
-  return typeof group === "string" && group.trim() !== "" ? group : null;
+  const name = typeof group === "string" ? group.trim() : "";
+  return name === "" ? null : name;
 }
 
 /** One run of collections under a sub-heading, or under none. */

@@ -34,9 +34,32 @@ const BUILT_IN_SECTIONS: ReadonlySet<string> = new Set([
   "singles",
 ]);
 
-/** A setting's text when it says something; a blank or non-string says nothing. */
+/**
+ * A setting's text without surrounding spaces, when it says something; a
+ * blank or non-string says nothing. Trimmed, so "Blog " and "Blog" are one
+ * group rather than two headings that look the same.
+ */
 function said(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text === "" ? undefined : text;
+}
+
+/**
+ * The custom groups a stored value holds, keeping only well-formed entries
+ * (a slug and a name, both text). The stored value is JSON read back from
+ * the site's settings, so an entry another writer left malformed is skipped
+ * rather than failing every list that names a group.
+ */
+export function namedCustomGroups(stored: unknown): NamedCustomGroup[] {
+  if (!Array.isArray(stored)) return [];
+  return stored.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { slug, name } = entry as { slug?: unknown; name?: unknown };
+    return typeof slug === "string" && typeof name === "string"
+      ? [{ slug, name }]
+      : [];
+  });
 }
 
 /**

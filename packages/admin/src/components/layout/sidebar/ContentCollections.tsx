@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * What the Content panel lists under Collections: each `admin.sidebarGroup`
- * under a sub-heading of its own, its collections indented under it, in the
+ * What the Content panel lists under Collections: each Content menu group
+ * (the `admin.group` the server answers) under a sub-heading of its own, its collections indented under it, in the
  * order its first collection appears; then the collections that name no
  * group, with the plugin menu items placed in Collections.
  *

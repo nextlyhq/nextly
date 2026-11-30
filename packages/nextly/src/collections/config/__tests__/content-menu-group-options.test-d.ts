@@ -2,8 +2,10 @@
  * The Content menu group setting, as a developer types it: `admin.group`, the
  * group's name as shown, on both a collection's and a Single's admin options,
  * and the deprecated `sidebarGroup` still accepted beside it. Compiled by
- * `pnpm check-types`; the `@deprecated` tag itself is read in
- * `content-menu-group-options.test.ts`, since no type assertion can see it.
+ * `pnpm check-types`. These types held before `group` became the Content
+ * menu group, so this file pins that the setting stays a plain string on
+ * both; what changed (the `@deprecated` tag and the docs of `group`) is read
+ * in `content-menu-group-options.test.ts`, since no type assertion can see it.
  */
 import type { SingleAdminOptions } from "../../../singles/config/types";
 import type { CollectionAdminOptions } from "../define-collection";

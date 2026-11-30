@@ -375,7 +375,7 @@ Configure how the collection appears in the admin panel via the `admin` property
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `group` | `string` | None | The Content menu group: the heading the collection is listed under in the admin's Content panel, written as shown (`group: "Blog"`). Collections and Singles naming the same group are listed together. See [Content menu groups](#content-menu-groups). |
+| `group` | `string` | None | The Content menu group: the heading the collection is listed under in the admin's Content panel, written as shown (`group: "Blog"`). Collections naming the same group are listed together. See [Content menu groups](#content-menu-groups). |
 | `icon` | `string` | None | Lucide icon name (e.g. `"FileText"`, `"Users"`). |
 | `hidden` | `boolean` | `false` | Hide from sidebar navigation (still reachable via direct URL and API). |
 | `order` | `number` | `100` | Sort order within sidebar group (lower = higher). |
@@ -399,7 +399,7 @@ admin: {
 },
 ```
 
-Collections and Singles that name the same group are listed together under it. A collection with no group is listed under Collections. A plugin's collection uses `group` for the headings inside the plugin's own panel.
+Collections that name the same group are listed together under it, inside Collections. A collection with no group is listed under Collections directly. A plugin's collection uses `group` for the headings inside the plugin's own panel. A Single takes the same setting; the panel still lists Singles together under Singles.
 
 `admin.sidebarGroup` is deprecated. It still works: when `group` is not set, the slug is read as the group and shown by the name your site's custom groups give it. A development start notes, once, each collection and Single that still sets it. Where both are set and name different groups, `group` wins, and the start names the item. Replace `sidebarGroup: "blog"` with `group: "Blog"` (the name you want shown) to clear the note.
 

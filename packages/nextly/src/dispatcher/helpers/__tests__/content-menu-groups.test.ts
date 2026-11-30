@@ -57,6 +57,20 @@ describe("withContentMenuGroups", () => {
     expect(posts.admin).toEqual({ sidebarGroup: "shop", group: "Shop" });
   });
 
+  it("lists a malformed stored custom group as if absent, rather than failing", async () => {
+    container.register("generalSettingsService", () => ({
+      getSettings: async () => ({}),
+      getCustomSidebarGroups: () => [
+        null,
+        { slug: "blog", name: "Blog & News" },
+      ],
+    }));
+    const [posts] = await withContentMenuGroups([
+      { slug: "posts", admin: { sidebarGroup: "blog" } },
+    ]);
+    expect(posts.admin).toEqual({ sidebarGroup: "blog", group: "Blog & News" });
+  });
+
   it("copies a row it changes and hands back the others untouched", async () => {
     const stored = { slug: "posts", admin: { sidebarGroup: "shop" } };
     const plain = { slug: "pages", admin: { icon: "File" } };

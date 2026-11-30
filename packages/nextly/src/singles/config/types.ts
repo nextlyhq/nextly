@@ -134,9 +134,10 @@ export interface SinglePreviewConfig {
 
 export interface SingleAdminOptions {
   /**
-   * The Content menu group: the heading the Single is listed under in the
-   * admin's Content panel, written as it is shown ("Site"). Collections and
-   * Singles that name the same group are listed together.
+   * The Content menu group, written as it is shown ("Site"): the same setting
+   * collections use to place themselves in the admin's Content panel. The
+   * admin's lists answer a Single's group too; the panel still lists Singles
+   * together under Singles.
    *
    * This is the one group setting; it replaces `sidebarGroup`.
    *

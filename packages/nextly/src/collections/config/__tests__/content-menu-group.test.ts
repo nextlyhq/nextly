@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   contentMenuGroupNotes,
+  namedCustomGroups,
   resolveContentMenuGroup,
   warnAboutContentMenuGroups,
 } from "../content-menu-group";
@@ -48,6 +49,18 @@ describe("resolveContentMenuGroup", () => {
     expect(
       resolveContentMenuGroup({ sidebarGroup: "singles" }, customGroups)
     ).toBeUndefined();
+  });
+
+  it("answers a group without surrounding spaces, so two spellings are one group", () => {
+    expect(resolveContentMenuGroup({ group: " Blog " }, customGroups)).toBe(
+      "Blog"
+    );
+    expect(
+      resolveContentMenuGroup(
+        { group: "Blog & News ", sidebarGroup: "blog" },
+        customGroups
+      )
+    ).toBe("Blog & News");
   });
 
   it("answers no group for nothing set, a blank group, or no admin options", () => {
@@ -184,5 +197,21 @@ describe("warnAboutContentMenuGroups", () => {
     );
     expect(warn).not.toHaveBeenCalled();
     expect(readCustomGroups).not.toHaveBeenCalled();
+  });
+});
+
+describe("namedCustomGroups", () => {
+  it("keeps the well-formed custom groups a stored value holds, and skips the rest", () => {
+    expect(
+      namedCustomGroups([
+        { slug: "blog", name: "Blog & News" },
+        null,
+        "shop",
+        { slug: "shop" },
+        { slug: 3, name: "Three" },
+      ])
+    ).toEqual([{ slug: "blog", name: "Blog & News" }]);
+    expect(namedCustomGroups(null)).toEqual([]);
+    expect(namedCustomGroups({ slug: "blog", name: "Blog" })).toEqual([]);
   });
 });

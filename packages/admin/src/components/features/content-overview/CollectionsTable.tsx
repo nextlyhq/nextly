@@ -4,7 +4,8 @@
  * The Content overview's collections: one row each, with its entries, its
  * drafts, its last edit and a New action for a reader who may create.
  *
- * Collections that name an `admin.sidebarGroup` are listed under their group,
+ * Collections that name a Content menu group (the `admin.group` the server
+ * answers) are listed under it,
  * the groups first in the order their first collection appears and then the
  * rest under "Other", as the Content panel lists them. Each group is a table
  * of its own under its heading, drawn by the admin's list table, which turns

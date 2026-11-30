@@ -326,8 +326,8 @@ export interface CollectionAdminComponents {
 export interface CollectionAdminOptions {
   /**
    * The Content menu group: the heading the collection is listed under in the
-   * admin's Content panel, written as it is shown ("Blog"). Collections and
-   * Singles that name the same group are listed together. A plugin's
+   * admin's Content panel, written as it is shown ("Blog"). Collections that
+   * name the same group are listed together under it. A plugin's
    * collection uses it for the headings inside the plugin's own panel.
    *
    * This is the one group setting; it replaces `sidebarGroup`.

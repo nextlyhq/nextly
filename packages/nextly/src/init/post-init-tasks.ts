@@ -10,7 +10,10 @@
 
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
-import { warnAboutContentMenuGroups } from "../collections/config/content-menu-group";
+import {
+  namedCustomGroups,
+  warnAboutContentMenuGroups,
+} from "../collections/config/content-menu-group";
 import { repairSqliteRegistryTimestamps } from "../database/repair-sqlite-registry-timestamps";
 import {
   repairSqliteTimestamps,
@@ -191,7 +194,10 @@ export async function runPostInitTasks(): Promise<void> {
     const logger = getService("logger");
     await warnAboutContentMenuGroups(
       getService("config"),
-      async () => settings.getCustomSidebarGroups(await settings.getSettings()),
+      async () =>
+        namedCustomGroups(
+          settings.getCustomSidebarGroups(await settings.getSettings())
+        ),
       message => logger.warn(message)
     );
   } catch {
