@@ -523,12 +523,13 @@ async function afterRestore(collection: string, id: string): Promise<void> {
 
 /** Every field group's table and fields, as the registry holds them now. */
 async function fieldGroups(): Promise<
-  { tableName: string; fields: RestoreCollection["fields"] }[]
+  { slug: string; tableName: string; fields: RestoreCollection["fields"] }[]
 > {
   const groups = await getService(
     "fieldGroupRegistryService"
   ).getAllComponents();
   return groups.map(group => ({
+    slug: group.slug,
     tableName: group.tableName,
     fields: (group.fields ?? []) as RestoreCollection["fields"],
   }));

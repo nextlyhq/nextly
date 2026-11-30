@@ -48,6 +48,7 @@ import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { usesJunctionTable } from "../schema/field-rules";
 import {
+  fieldsStoredOnRow,
   junctionLinkColumnsOf,
   junctionTableTo,
 } from "../schema/services/field-column-descriptor";
@@ -217,7 +218,9 @@ async function linksOf(
   input: CaptureEntryInput
 ): Promise<KeptLinks[]> {
   const links: KeptLinks[] = [];
-  for (const field of input.fields) {
+  // Every field the entry's row holds, those inside unnamed groups too, as
+  // the schema and the writes see them.
+  for (const field of fieldsStoredOnRow(input.fields)) {
     if (!usesJunctionTable(field)) continue;
     const options = (field.options ?? {}) as { target?: unknown };
     if (typeof options.target !== "string" || options.target === "") continue;

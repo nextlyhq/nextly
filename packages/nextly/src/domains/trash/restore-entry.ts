@@ -42,6 +42,7 @@ import {
   fieldProducesColumn,
 } from "../schema/field-rules";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
+import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { recordMutationEvent } from "../webhooks/record-mutation-event";
 import type { SensitiveFieldSource } from "../webhooks/sensitive-fields";
 
@@ -106,7 +107,11 @@ export interface RestoreDeps {
   collectionOf(slug: string): Promise<RestoreCollection | undefined>;
   /** Every field group's table and fields, as they are now. */
   fieldGroups(): Promise<
-    readonly { tableName: string; fields: readonly RestoreField[] }[]
+    readonly {
+      slug: string;
+      tableName: string;
+      fields: readonly RestoreField[];
+    }[]
   >;
   /** The fields of a collection or Single, as they are now. */
   entityFieldsOf: EntityFieldsOf;
@@ -652,6 +657,37 @@ function rowToPutBack(
   return row;
 }
 
+/**
+ * Refuses, before anything is written, one new value given for a field taken
+ * in more than one row of a repeatable group: each row's value is unique, so
+ * one value cannot go into all of them, and a value is named by its field
+ * alone, not by its row.
+ */
+function refuseOneValueForManyRows(
+  taken: readonly PlacedConflict[],
+  values: Readonly<Record<string, unknown>>
+): void {
+  const rows = new Map<string, number>();
+  for (const conflict of taken) {
+    if (conflict.place === undefined) continue;
+    if (!Object.prototype.hasOwnProperty.call(values, conflict.field)) continue;
+    const key = `${conflict.field}\u0000${conflict.locale ?? ""}`;
+    rows.set(key, (rows.get(key) ?? 0) + 1);
+  }
+  const many = [...rows]
+    .filter(([, count]) => count > 1)
+    .map(([key]) => key.split("\u0000")[0]);
+  if (many.length === 0) return;
+  throw NextlyError.validation({
+    errors: [...new Set(many)].map(field => ({
+      path: `values.${field}`,
+      code: "one_value_many_rows",
+      message:
+        "This field's value is taken in more than one row of a repeatable group, so one new value cannot go into all of them.",
+    })),
+  });
+}
+
 /** Every field name in `fields`, inside unnamed containers too. */
 function fieldNamesIn(fields: readonly RestoreField[]): Set<string> {
   const names = new Set<string>();
@@ -1146,6 +1182,12 @@ export async function restoreTrashedEntry(
   refusePublishedWithPendingEdits(first, collection, input.trashId);
   const groups = await deps.fieldGroups();
   refuseGroupRowsPlacedElsewhere(first, collection, groups, input.trashId);
+  // The fields the restore's event is stripped by, with every field group's
+  // own as it is now, as any write's event is: a value in a group made hidden
+  // since the delete never reaches a delivery.
+  const eventFields = await expandComponentFields(collection.fields, slug =>
+    Promise.resolve(groups.find(group => group.slug === slug)?.fields ?? null)
+  );
   const columns = relationColumnsOf(collection, groups);
   const jsonColumns = jsonRelationColumnsOf(
     collection,
@@ -1201,6 +1243,7 @@ export async function restoreTrashedEntry(
         ),
       };
     }
+    refuseOneValueForManyRows(taken, values);
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
     const { cleared, clearedOwn } = await putBackEntryRows(
@@ -1262,7 +1305,7 @@ export async function restoreTrashedEntry(
           values,
         }),
         previous: null,
-        fields: collection.fields,
+        fields: eventFields,
         actor: input.actor,
         restoredFrom: "trash",
       })

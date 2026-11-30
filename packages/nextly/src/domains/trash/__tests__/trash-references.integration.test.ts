@@ -1233,6 +1233,76 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
+  it("refuses one new value for a field taken in two rows of a repeatable group", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, NESTED, {
+      title: "Two rows",
+      lines: [{ code: "two-1" }, { code: "two-2" }],
+    });
+    await t.nextly.delete({ collection: NESTED, id });
+    await make(t, NESTED, {
+      title: "Took both",
+      lines: [{ code: "two-1" }, { code: "two-2" }],
+    });
+
+    const refused = await restoreOf(t, {
+      id,
+      values: { "lines.code": "two-3" },
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
+    expect(
+      JSON.stringify(NextlyError.is(refused) && refused.publicData)
+    ).toContain("values.lines.code");
+    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
+  });
+
+  it("strips from the restore's event a group value made hidden since the delete", async () => {
+    const t = await boot(dialect);
+    await endpoint(t);
+    const id = await make(t, PAGES, {
+      title: "Hidden since",
+      slug: "hidden-since",
+      meta: { note: "now-hidden" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    // The group's `note` is made hidden while the entry is in the trash.
+    const registry = t.getService("fieldGroupRegistryService" as never) as {
+      getAllComponents(): Promise<
+        { slug: string; fields?: Record<string, unknown>[] }[]
+      >;
+    };
+    const all = await registry.getAllComponents();
+    const meta = all.find(group => group.slug === META);
+    vi.spyOn(registry, "getAllComponents").mockResolvedValue(
+      all.map(group =>
+        group === meta
+          ? {
+              ...group,
+              fields: (group.fields ?? []).map(field =>
+                field.name === "note"
+                  ? {
+                      ...field,
+                      admin: { ...(field.admin as object), hidden: true },
+                    }
+                  : field
+              ),
+            }
+          : group
+      )
+    );
+
+    await restoreOf(t, { id });
+
+    const [event] = (await recorded(t, "entry.created", id)).filter(
+      e => e.restoredFrom === "trash"
+    );
+    expect(JSON.stringify(event)).not.toContain("now-hidden");
+  });
+
   it("never shows a title or a taken value behind a field read rule", async () => {
     const t = await boot(dialect);
     const id = await make(t, PRIVATE, { title: "Secret title", slug: "hid" });
