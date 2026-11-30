@@ -349,7 +349,8 @@ describe("every global option reaches every command", () => {
       const required = [
         ...command.registeredArguments
           .filter(argument => argument.required)
-          .map(() => "x"),
+          // One it accepts, where it names the values it takes.
+          .map(argument => argument.argChoices?.[0] ?? "x"),
         ...command.options.flatMap(option =>
           option.mandatory && option.long !== undefined
             ? [option.long, "x"]
