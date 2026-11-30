@@ -1003,3 +1003,76 @@
   color: var(--nx-builder-text-muted);
   overflow-wrap: anywhere;
 }
+
+/*
+ * A value set on four sides as one (a border's width, a radius): its field,
+ * or the row that says the sides differ, with the link toggle at its end.
+ * The toggle is a square the height of the controls beside it, outlined like
+ * them, and filled while pressed the way every pressed choice in the panel
+ * is, so "one value for all four" reads at a glance in light and dark.
+ */
+.nx-linked-sides[data-linked=""] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+}
+
+.nx-linked-sides[data-linked=""] > .nx-inspector__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-linked-sides__head {
+  align-items: center;
+}
+
+/* The split row's control column: "Sides differ", then the toggle. */
+.nx-linked-sides__state {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-linked-sides__differ {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--nx-builder-font-size);
+}
+
+.nx-link-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--nx-control-height);
+  block-size: var(--nx-control-height);
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
+  color: var(--nx-muted-foreground);
+  cursor: pointer;
+}
+
+.nx-link-toggle:hover {
+  color: var(--nx-foreground);
+}
+
+.nx-link-toggle:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-link-toggle[aria-pressed="true"] {
+  background: var(--nx-foreground);
+  border-color: var(--nx-foreground);
+  color: var(--nx-background);
+}
+
+.nx-link-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

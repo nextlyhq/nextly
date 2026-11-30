@@ -72,7 +72,6 @@
   "packages/builder/src/bindings/image-binding-fallback.tsx": [
     "Shown when the bound field has no image."
   ],
-  "packages/builder/src/canvas/page-start-words.ts": ["Insert a saved section"],
   "packages/builder/src/canvas/spacing-drag.ts": [
     "This side is set to a token. Change it in the Style panel."
   ],
