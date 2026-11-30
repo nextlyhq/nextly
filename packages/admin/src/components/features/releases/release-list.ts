@@ -128,6 +128,21 @@ export function releaseWhenInstant(
   }
 }
 
+/**
+ * The zone a row's "when" was scheduled in, or `null` where its instant was
+ * never scheduled anywhere.
+ *
+ * Only the scheduled instant has one: a draft's creation time or a run's
+ * finish was not chosen on any clock, so naming one beside it would be
+ * untrue. The List's cell and the Board's tile both read this.
+ */
+export function releaseWhenZone(
+  release: Pick<Release, "timezone">,
+  tab: ReleaseListTab
+): string | null {
+  return tab === "upcoming" || tab === "attention" ? release.timezone : null;
+}
+
 /** How many of a release's documents go live, and how many come down. */
 export type ReleaseActionCounts = Pick<
   ReleaseMemberCounts,

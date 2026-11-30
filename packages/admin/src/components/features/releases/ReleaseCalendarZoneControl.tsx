@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * The calendar's time-zone control: which zone decides the day a release is
- * on, which day is today, and the "+N more" counts.
+ * The Releases time-zone control: the zone the List, the Calendar and the
+ * Board read their times in. On the calendar it also decides the day a
+ * release is on, which day is today, and the "+N more" counts.
  *
  * Compact, and named on screen rather than only applied: two colleagues
  * comparing the page need to see they are reading the same grid. A searchable
@@ -77,15 +78,19 @@ export function ReleaseCalendarZoneControl({
             className="size-4 shrink-0 text-muted-foreground"
             aria-hidden
           />
+          {/* The spaces between the parts are text of their own: a name
+            worked out from inline parts joins them as written, and "Times
+            inAsia/Karachi" or "zoneGMT+5" is what a screen reader or a speech
+            user would otherwise get. In the flex row they draw nothing. */}
           <span className="truncate">
-            <span className="text-muted-foreground">Times in </span>
+            <span className="text-muted-foreground">Times in</span>{" "}
             <span className="font-medium text-foreground">
               {zoneDisplayName(zone)}
             </span>
           </span>
           {isReaderZone ? (
             <span className="sr-only">, your time zone</span>
-          ) : null}
+          ) : null}{" "}
           {offset ? (
             <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
               {offset}

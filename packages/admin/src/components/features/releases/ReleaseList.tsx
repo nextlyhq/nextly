@@ -76,13 +76,15 @@ import {
   type ReleaseListTab,
 } from "@admin/types/releases";
 
+import type { ReleaseZoneChoice } from "./release-calendar-zones";
 import {
   RELEASE_TAB_LABEL,
   RELEASE_WHEN_HEADER,
   releaseRowStatus,
   releaseKindShown,
+  releaseWhenZone,
 } from "./release-list";
-import { readerZone } from "./release-timezone";
+import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
   ReleaseDocumentsCell,
   type ReleaseRowReadiness,
@@ -126,7 +128,7 @@ function isAttentionReason(
 
 function releaseColumns(
   tab: ReleaseListTab,
-  zone: string,
+  zone: ReleaseZoneChoice,
   now: number,
   readinessOf: (releaseId: string) => ReleaseRowReadiness
 ): NextlyColumn<Release>[] {
@@ -141,7 +143,7 @@ function releaseColumns(
       name: "when",
       header: RELEASE_WHEN_HEADER[tab],
       cell: ({ row }) => (
-        <ReleaseWhenCell release={row} tab={tab} readerZone={zone} now={now} />
+        <ReleaseWhenCell release={row} tab={tab} zone={zone} now={now} />
       ),
     },
     {
@@ -568,6 +570,11 @@ export interface ReleaseListProps {
   hideSingles: boolean;
   /** Turns "Hide single documents" on or off, for every view. */
   onHideSinglesChange: (hideSingles: boolean) => void;
+  /**
+   * The zone the list's times are read in: the page's one choice, shared
+   * with the Calendar and the Board.
+   */
+  zoneChoice: ReleaseZoneChoice;
 }
 
 /** The list read one tab's question makes. */
@@ -751,7 +758,8 @@ function toolbarFor(
   q: ReturnType<typeof useReleaseListQuestion>,
   anyRelease: boolean,
   searching: boolean,
-  held: boolean
+  held: boolean,
+  zoneControl: ReactNode
 ) {
   if (held) return {};
   if (!anyRelease) return { search: undefined, inlineFilters: undefined };
@@ -763,7 +771,14 @@ function toolbarFor(
       isLoading: searching,
     },
     inlineFilters: (
-      <HideSinglesSwitch checked={q.hideSingles} onChange={q.setHideSingles} />
+      <>
+        <HideSinglesSwitch
+          checked={q.hideSingles}
+          onChange={q.setHideSingles}
+        />
+        {/* Beside the search, as drawn: the zone every time below is in. */}
+        {zoneControl}
+      </>
     ),
   };
 }
@@ -816,15 +831,31 @@ export function ReleaseList({
   onCreate,
   hideSingles,
   onHideSinglesChange,
+  zoneChoice,
 }: ReleaseListProps): JSX.Element {
   const q = useReleaseListQuestion({ hideSingles, onHideSinglesChange });
   const data = useReleaseListData(q);
   const { counts, list, rows, total, anyRelease, failure } = data;
-  const zone = useMemo(() => readerZone(), []);
   const now = useMinuteClock();
   const columns = useMemo(
-    () => releaseColumns(q.tab, zone, now, data.readiness),
-    [q.tab, zone, now, data.readiness]
+    () => releaseColumns(q.tab, zoneChoice, now, data.readiness),
+    [q.tab, zoneChoice, now, data.readiness]
+  );
+  // The zones this page's releases were scheduled in, offered first, by the
+  // same rule the rows name a zone by.
+  const scheduledZones = useMemo(
+    () => [...new Set(rows.flatMap(row => releaseWhenZone(row, q.tab) ?? []))],
+    [rows, q.tab]
+  );
+  const at = useMemo(() => new Date(now), [now]);
+  const zoneControl = (
+    <ReleaseCalendarZoneControl
+      zone={zoneChoice.zone}
+      readerZone={zoneChoice.reader}
+      scheduledZones={scheduledZones}
+      at={at}
+      onChange={zoneChoice.onChange}
+    />
   );
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -846,7 +877,8 @@ export function ReleaseList({
         q,
         anyRelease,
         list.isFetching && Boolean(q.search),
-        firstAnswer
+        firstAnswer,
+        zoneControl
       )}
       skeleton={
         <ReleaseListOutline
