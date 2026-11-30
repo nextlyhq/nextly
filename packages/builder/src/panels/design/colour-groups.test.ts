@@ -111,6 +111,23 @@ describe("the colours' groups and order", () => {
 });
 
 describe("moving a colour", () => {
+  it("moves nothing rather than write an order past what the site can store", () => {
+    const radii = Array.from({ length: 999 }, (_, at) => `radius.r${at}`);
+    const full: SiteTokenSet = {
+      tokens: [
+        ...SET.tokens,
+        ...radii.map(name => ({
+          name,
+          kind: "dimension" as const,
+          values: { light: "4px" },
+        })),
+      ],
+      order: radii,
+    };
+    // The colours' own order plus the radii's would be over a thousand.
+    expect(moveColour(full, "color.border", -1)).toBe(full);
+  });
+
   it("keeps the order of every other kind that the order holds", () => {
     const mixed: SiteTokenSet = {
       ...SET,
