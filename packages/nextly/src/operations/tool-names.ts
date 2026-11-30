@@ -16,10 +16,10 @@ import { describeSource, type OperationContribution } from "./start-up-checks";
  * The verbs a command may end with, one verb for one kind of action across
  * every group: reading, records, content, project parts, people, files, jobs,
  * verdicts, derived files, and the named one-off actions. The command-name
- * checks hold every command to this list, and the derived tool name puts one of
- * these first.
+ * grammar (`cli/render/names`) holds every command to this list, and the
+ * derived tool name puts one of these first, so both read this one list.
  */
-const COMMAND_VERBS: readonly string[] = Object.freeze([
+export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "list",
   "get",
   "create",
