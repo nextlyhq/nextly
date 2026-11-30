@@ -732,15 +732,17 @@ async function pendingFindings(
   } catch (error) {
     return [findingOrExit(error, logger)];
   }
-  // Settings an earlier snapshot never recorded: a notice, as `migrate:create` gives it.
+  const drift = checkDriftError(changes);
+  if (drift !== undefined) return [{ error: drift }];
+  // What an earlier snapshot never recorded: a notice, as `migrate:create` gives it, where nothing
+  // else is pending. Beside a drift list it would read as one more pending change.
   if (changes.settingsNotRecorded === true) {
     logger.warn(SETTINGS_NOT_RECORDED_NOTICE);
   }
   if (changes.besideNotRecorded !== undefined) {
     logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
   }
-  const drift = checkDriftError(changes);
-  return drift === undefined ? [] : [{ error: drift }];
+  return [];
 }
 
 /**
