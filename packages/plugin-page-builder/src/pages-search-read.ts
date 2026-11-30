@@ -331,6 +331,11 @@ async function searchCollection(
   try {
     return await readCollection(source, request, reads, start);
   } catch (error) {
+    // Asked by reference, a page left out is read as gone, so a read that
+    // failed fails the answer rather than calling its pages missing. A
+    // collection the caller may not read is still left out: its pages are
+    // ones they can't open, which read alike.
+    if (request.refs !== undefined && !isRefusal(error)) throw error;
     reads.warn("[page-builder] A collection was left out of a pages search.", {
       collection: source.slug,
       code: NextlyError.is(error) ? error.code : undefined,
@@ -338,6 +343,11 @@ async function searchCollection(
     });
     return noHits(start);
   }
+}
+
+/** Whether a read failed because core refused it to this caller. */
+function isRefusal(error: unknown): boolean {
+  return NextlyError.is(error) && error.code === "FORBIDDEN";
 }
 
 /** One collection's part of the search, any failure left to the caller. */

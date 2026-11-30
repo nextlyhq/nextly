@@ -54,6 +54,11 @@ async function openBuilder(page: Page, id: string): Promise<void> {
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
+  // The canvas's frame draws the page once its own route has compiled,
+  // which in a dev server under load is well after the editor shows.
+  await expect(canvasFrame(page).locator(".nx-canvas").first()).toBeVisible({
+    timeout: 60_000,
+  });
 }
 
 /** The Add panel's search, open. */

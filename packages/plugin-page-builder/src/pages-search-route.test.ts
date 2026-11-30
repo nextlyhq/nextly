@@ -856,6 +856,29 @@ describe("what core refuses", () => {
   });
 });
 
+describe("a read by reference when a collection's read fails", () => {
+  const failing = (error: Error) =>
+    readsOver([record("pages"), record("landing")], async args => {
+      if (args.collection === "landing") throw error;
+      return rows([{ id: "p1", title: "Healthy" }]);
+    });
+  const refs = [
+    { collection: "pages", id: "p1" },
+    { collection: "landing", id: "l1" },
+  ];
+
+  it("fails the whole answer, so no page it names is read as gone", async () => {
+    const { reads } = failing(new Error("no such column: landing.content"));
+    await expect(readPagesSearch(request({ refs }), reads)).rejects.toThrow();
+  });
+
+  it("still leaves out a collection the caller may not read, as a page they can't open", async () => {
+    const { reads } = failing(NextlyError.forbidden());
+    const answer = await readPagesSearch(request({ refs }), reads);
+    expect(answer.items.map(item => item.id)).toEqual(["p1"]);
+  });
+});
+
 describe("the Page Builder field the caller may not read", () => {
   it("leaves out a page whose builder field core withheld, and does not count it", async () => {
     const { reads } = readsOver([record("pages")], async () =>
