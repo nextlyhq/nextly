@@ -46,11 +46,11 @@ describe("the region's Save", () => {
   });
 
   it("is failed after a refused save, with its reason, and not after a refused publish", () => {
-    const failed = { intent: "save" as const, message: "Not saved: offline." };
+    const failed = { intent: "save" as const, reason: "offline." };
     expect(
       regionStanding(true, { ...QUIET, failure: failed }, opened(true, false))
         .saveState
-    ).toEqual({ kind: "failed", message: "Not saved: offline." });
+    ).toEqual({ kind: "failed", message: "offline." });
     expect(
       regionStanding(
         true,

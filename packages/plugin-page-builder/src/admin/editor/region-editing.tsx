@@ -105,6 +105,7 @@ import {
   saveLabel,
   savedElsewhere,
   storedWords,
+  storeRefused,
   TRY_AGAIN,
   type RegionReach,
 } from "./region-editing-words";
@@ -470,6 +471,17 @@ export function inspectedVariantsOf(
   };
 }
 
+/** Why a store was refused, alone: what the button says after "Not saved:". */
+function refusalReason(
+  area: RegionArea,
+  outcome: Extract<DocumentSessionOutcome, { ok: false }>
+): string {
+  if (outcome.reason === "stale") {
+    return savedElsewhere(area, outcome.changedBy);
+  }
+  return outcome.message ?? storeRefused(area);
+}
+
 /** A refusal of a save or publish, in the author's words. */
 function refusalWords(
   area: RegionArea,
@@ -602,10 +614,13 @@ export interface RegionStore {
   readonly busy: boolean;
   /** Which store is under way, for the buttons to say: a save or a publish. */
   readonly storing: "save" | "publish" | null;
-  /** The last store's refusal, in the words its toast says, until the next. */
+  /**
+   * The last store's refusal until another store has an outcome: its reason
+   * alone, which the button says after its own "Not saved:".
+   */
   readonly failure: {
     readonly intent: "save" | "publish";
-    readonly message: string;
+    readonly reason: string;
   } | null;
   /** The last store that went through this time, and when. */
   readonly lastStored: {
@@ -690,15 +705,16 @@ function useRegionStore({
       // refusal is said where it happened, with the binding taken off, and
       // the header stays unsaved. Busy from here, so the bar's Save and
       // Publish and Done's Discard wait for the write as for the store.
+      // The last refusal stays said until this store has an outcome of its
+      // own: a publish whose question is dismissed changes nothing.
       setBusy(true, intent);
-      setFailure(null);
       if (!(await writeHeldSettings())) {
         setBusy(false);
         // Its reason is said where the setting is; the button says the save
         // didn't happen, as for any refusal.
         setFailure({
           opening: removal.opening,
-          value: { intent, message: heldSettingRefused(area) },
+          value: { intent, reason: heldSettingRefused(area) },
         });
         return false;
       }
@@ -710,8 +726,12 @@ function useRegionStore({
         setBusy(false);
         const origin = removal.opening;
         const message = refusalWords(area, intent, outcome);
-        // Said on the button too, until the next store: "Retry save".
-        setFailure({ opening: origin, value: { intent, message } });
+        // Said on the button too, until the next store: "Retry save", with
+        // the reason alone after its own "Not saved:".
+        setFailure({
+          opening: origin,
+          value: { intent, reason: refusalReason(area, outcome) },
+        });
         toast.error(message, {
           action: {
             label: TRY_AGAIN,
@@ -745,6 +765,8 @@ function useRegionStore({
         : session.saveDraft(changes));
       if (!outcome.ok) return refuse(outcome);
       setBusy(false);
+      // An outcome of its own: the last refusal is no longer the news.
+      setFailure(null);
       setLastStored({
         opening: removal.opening,
         value: { intent, at: new Date() },
@@ -968,7 +990,7 @@ export function regionStanding(
     store.storing === "save"
       ? { kind: "saving" }
       : store.failure?.intent === "save"
-        ? { kind: "failed", message: store.failure.message }
+        ? { kind: "failed", message: store.failure.reason }
         : dirty
           ? { kind: "unsaved" }
           : { kind: "saved", at };

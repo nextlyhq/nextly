@@ -168,10 +168,16 @@ export function storedWords(
 
 /**
  * Why a store of the region didn't happen when a setting made on a part in
- * it couldn't be written first; the setting says its own reason.
+ * it couldn't be written first, said after "Not saved:"; the setting says
+ * its own reason.
  */
 export function heldSettingRefused(area: RegionArea): string {
-  return `Not saved: a setting in the ${areaWord(area)} couldn't be saved first.`;
+  return `a setting in the ${areaWord(area)} couldn't be saved first.`;
+}
+
+/** Why a store of the region was refused, where the server gave no reason. */
+export function storeRefused(area: RegionArea): string {
+  return `the ${areaWord(area)} couldn't be stored.`;
 }
 
 /** What Publish says while a publish of the region is under way. */

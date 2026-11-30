@@ -262,10 +262,12 @@ function WithTooltip({
 }): JSX.Element {
   // The same elements around the button in every state, with or without
   // words to show: a button moved in the tree is a new one, and the focus a
-  // keyboard press left on it would be lost as its state changes.
+  // keyboard press left on it would be lost as its state changes. Uncontrolled
+  // throughout, with only the words left out, so opening follows the pointer
+  // and focus as they move.
   return (
     <TooltipProvider delayDuration={300}>
-      <Tooltip {...(tooltip === null ? { open: false } : {})}>
+      <Tooltip>
         <TooltipTrigger asChild>{children}</TooltipTrigger>
         {tooltip === null ? null : (
           <TooltipContent side="bottom" align="end">

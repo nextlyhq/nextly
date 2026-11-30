@@ -515,10 +515,49 @@ describe("saving the header", () => {
     expect(options.action.label).toBe("Try again");
     expect(current().host.area).toBe("header");
     expect(current().host.dirty).toBe(true);
+    // The bar's Save says the reason alone; it adds its own "Not saved:".
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "The server is down.",
+    });
 
     act(() => options.action.onClick());
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(current().host.dirty).toBe(false));
+    expect(current().host.topBar?.saveState.kind).toBe("saved");
+  });
+
+  it("keeps a failed save said when a publish after it is called off", async () => {
+    const saveDraft = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      reason: "refused",
+      message: "The server is down.",
+    });
+    const publish = vi.fn(() => Promise.resolve(STORED));
+    hoisted.session = sessionWith({ saveDraft, publish });
+    hoisted.offer.mockRejectedValue(
+      new DOMException("Publishing was cancelled.", "AbortError")
+    );
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.save());
+    await waitFor(() =>
+      expect(current().host.topBar?.saveState.kind).toBe("failed")
+    );
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+    await waitFor(() => expect(hoisted.offer).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(current().host.topBar?.busy).toBe(false));
+    expect(publish).not.toHaveBeenCalled();
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "The server is down.",
+    });
   });
 
   it("writes the held component settings before saving the header, and saves nothing when one is refused", async () => {
@@ -540,6 +579,10 @@ describe("saving the header", () => {
     await act(async () => undefined);
     expect(saveDraft).not.toHaveBeenCalled();
     expect(current().host.dirty).toBe(true);
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "a setting in the header couldn't be saved first.",
+    });
 
     act(() => current().host.topBar?.save());
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
