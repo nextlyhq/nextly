@@ -589,6 +589,24 @@ describe("Pin to", () => {
     expect(insetOf()).toBeUndefined();
   });
 
+  it("is off for a block that no longer offers Position", () => {
+    // A Spacer keeps a stored scheme only to clear it: Pin to would author
+    // more of a capability the block has withdrawn.
+    const page = pageOf();
+    const children = page.nodes[0]!.slots!.children as BlockNode[];
+    children[0] = block("badge", "core/spacer", {
+      styles: {
+        base: { [BASE_BREAKPOINT]: { position: { type: "absolute" } } },
+      },
+    });
+    mount(page);
+    expect(group().querySelector("[data-not-offered]")).not.toBeNull();
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    expect(pin.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    expect(insetOf()).toBeUndefined();
+  });
+
   it("reads Custom for offsets set another way", () => {
     mount(
       pageOf({

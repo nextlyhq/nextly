@@ -122,8 +122,8 @@ describe("making a block Absolute", () => {
     // the parent says so, and the cascade's answer is the one read.
     const applied = (scheme: string | undefined) => ({
       writable: () => true,
-      appliedSchemes: (id: string) =>
-        id === "section" ? ["static", scheme] : [],
+      applied: (id: string, css: string) =>
+        id === "section" && css === "position" ? ["static", scheme] : [],
     });
     for (const type of ["relative", "absolute", "fixed", "sticky"]) {
       expect(
@@ -134,6 +134,40 @@ describe("making a block Absolute", () => {
       frameWriteFor(page(), "badge", SCHEME, "absolute", applied(undefined))
         ?.parent.id
     ).toBe("section");
+  });
+
+  it("passes over a parent the cascade draws no box for, on any device", () => {
+    // A wrapper made `display: contents` by a shared style, or on one device
+    // only: a `relative` on it would frame nothing.
+    const document = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        node("card", "core/section", {
+          slots: {
+            children: [
+              node("wrap", "core/section", {
+                slots: { children: [node("badge", "core/text")] },
+              }),
+            ],
+          },
+        }),
+      ],
+    } as BlockDocument;
+    const reading = {
+      writable: () => true,
+      applied: (id: string, css: string) =>
+        id === "wrap" && css === "display" ? ["flex", "contents"] : [],
+    };
+    expect(
+      frameWriteFor(document, "badge", SCHEME, "absolute", reading)?.parent.id
+    ).toBe("card");
+    // Stored on one device only, where no cascade is compiled.
+    const wrap = (document.nodes[0]!.slots!.children as BlockNode[])[0]!;
+    wrap.styles = { base: { mobile: { display: "contents" } } };
+    expect(
+      frameWriteFor(document, "badge", SCHEME, "absolute", anyone)?.parent.id
+    ).toBe("card");
   });
 
   it("makes a parent set to Default Relative", () => {

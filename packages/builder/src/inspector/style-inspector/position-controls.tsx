@@ -102,12 +102,10 @@ export function useFrameFor(
   return value => {
     const framed = frameWriteFor(editor.document, nodeId, address, value, {
       writable: id => designIsWritable(editor.document, id, lockViewOf(editor)),
-      // What positions the parent, read through the cascade where there is
-      // one: a shared style or one device's value positions it as surely as
-      // its own Normal value.
-      ...(appliedTo === undefined
-        ? {}
-        : { appliedSchemes: id => appliedTo(id, "position") }),
+      // Whether the parent is positioned, and whether it draws a box at
+      // all, read through the cascade where there is one: a shared style or
+      // one device's value counts as surely as its own Normal value.
+      ...(appliedTo === undefined ? {} : { applied: appliedTo }),
     });
     if (framed === undefined) return undefined;
     return {
@@ -306,6 +304,7 @@ export function PositionExtras({
   editor,
   policy,
   orientation,
+  offered,
   framed,
 }: {
   nodeId: string;
@@ -315,6 +314,11 @@ export function PositionExtras({
   editor: EditorState;
   policy: StylePolicy | undefined;
   orientation: SideOrientation | undefined;
+  /**
+   * Whether the block offers Position. One that has withdrawn it keeps a
+   * stored value only to clear, so Pin to, which would author more, is off.
+   */
+  offered: boolean;
   /** The parent an edit just made this block's frame, by name. */
   framed: string | undefined;
 }): React.JSX.Element {
@@ -387,7 +391,7 @@ export function PositionExtras({
             height: inForce.height,
           }}
           orientation={axes}
-          unavailable={readOnly !== undefined || !pinnable}
+          unavailable={readOnly !== undefined || !pinnable || !offered}
           note={
             !pinnable
               ? POSITION_WORDS.pinUnavailable
@@ -398,7 +402,9 @@ export function PositionExtras({
           issue={field.issue}
           onPin={point => {
             const writes = pinWrites(point, axes, sized);
-            if (writes === undefined || readOnly !== undefined) return;
+            if (writes === undefined || readOnly !== undefined || !offered) {
+              return;
+            }
             // Every value at the edited state and device, as one step,
             // through the field's own write path: a lock, a refusal and a
             // shared style's later refusal are each said beside the picker.

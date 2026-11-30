@@ -48,33 +48,68 @@ function isScheme(address: StyleAddress): boolean {
   );
 }
 
+/** What a frame is decided from: a box's scheme and whether it draws a box. */
+const READ = {
+  position: { property: "position", path: ["type"] },
+  display: { property: "display", path: [] },
+} as const;
+
+type FrameProperty = keyof typeof READ;
+
+/** What deciding on a frame reads about the page beyond the document. */
+export interface FrameReading {
+  /** Whether the author may change a block's design. */
+  readonly writable: (id: string) => boolean;
+  /**
+   * What the cascade applies to a block in its Normal state, at each device,
+   * by CSS property (`position`, `display`): its own values over a shared
+   * style it wears and its block's defaults. Absent where no cascade is
+   * compiled, and the block's own stored values are read instead.
+   */
+  readonly applied?:
+    | ((id: string, cssProperty: FrameProperty) => readonly unknown[])
+    | undefined;
+}
+
 /**
- * A box's own schemes in its Normal state, one for each device it stores
- * values at: what is read where no cascade is compiled to say what applies.
+ * A box's own values for a property in its Normal state, one for each device
+ * it stores values at: what is read where no cascade is compiled.
  */
-function storedSchemes(node: BlockNode): readonly unknown[] {
+function storedOnDevices(
+  node: BlockNode,
+  read: FrameProperty
+): readonly unknown[] {
   const normal = node.styles?.base;
   // Read as untrusted, as every stored envelope is: a malformed state record
-  // holds no scheme rather than throwing.
+  // holds no value rather than throwing.
   if (normal === null || typeof normal !== "object") return [];
   return Object.keys(normal).map(device =>
     readStyleValue(node.styles, {
       state: "base",
       breakpoint: device,
-      property: "position",
-      path: ["type"],
+      ...READ[read],
     })
   );
 }
 
-/** Whether a box draws no box of its own, so it can be no frame. */
-function drawsNoBox(node: BlockNode): boolean {
-  return (
-    readStyleValue(node.styles, {
-      ...schemeAt(),
-      property: "display",
-      path: [],
-    }) === "contents"
+/** A box's values for a property on every device, as the reading has them. */
+function onDevices(
+  node: BlockNode,
+  read: FrameProperty,
+  reading: FrameReading
+): readonly unknown[] {
+  return reading.applied?.(node.id, read) ?? storedOnDevices(node, read);
+}
+
+/**
+ * Whether a box draws no box of its own on some device, so it can be no
+ * frame there: a `relative` written on it would frame nothing, and the
+ * block would be placed against a box further up. Passed over on every
+ * device, so the frame is the same box on each.
+ */
+function drawsNoBox(node: BlockNode, reading: FrameReading): boolean {
+  return onDevices(node, "display", reading).some(
+    display => display === "contents"
   );
 }
 
@@ -85,10 +120,11 @@ function drawsNoBox(node: BlockNode): boolean {
  */
 function frameCandidate(
   document: BlockDocument,
-  nodeId: string
+  nodeId: string,
+  reading: FrameReading
 ): BlockNode | undefined {
   let parent = locateNode(document.nodes, nodeId)?.parent;
-  while (parent !== undefined && drawsNoBox(parent)) {
+  while (parent !== undefined && drawsNoBox(parent, reading)) {
     parent = locateNode(document.nodes, parent.id)?.parent;
   }
   return parent;
@@ -100,27 +136,15 @@ export interface FrameWrite {
   readonly op: BuilderOp;
 }
 
-/** What deciding on a frame reads about the page beyond the document. */
-export interface FrameReading {
-  /** Whether the author may change a block's design. */
-  readonly writable: (id: string) => boolean;
-  /**
-   * The scheme the cascade applies to a block in its Normal state, at each
-   * device: its own values over a shared style it wears and its block's
-   * defaults. Absent where no cascade is compiled, and the block's own
-   * stored values are read instead.
-   */
-  readonly appliedSchemes?: ((id: string) => readonly unknown[]) | undefined;
-}
-
 /**
  * Whether a box is positioned on any device, by anything that styles it: a
  * scheme from a shared style or set for one device is the author's own
  * frame, which a `relative` written over it would replace.
  */
 function positionedAnywhere(parent: BlockNode, reading: FrameReading): boolean {
-  const schemes = reading.appliedSchemes?.(parent.id) ?? storedSchemes(parent);
-  return schemes.some(scheme => POSITIONED.has(scheme));
+  return onDevices(parent, "position", reading).some(scheme =>
+    POSITIONED.has(scheme)
+  );
 }
 
 /**
@@ -138,7 +162,7 @@ export function frameWriteFor(
   reading: FrameReading
 ): FrameWrite | undefined {
   if (value !== "absolute" || !isScheme(address)) return undefined;
-  const parent = frameCandidate(document, nodeId);
+  const parent = frameCandidate(document, nodeId, reading);
   if (parent === undefined) return undefined;
   if (positionedAnywhere(parent, reading) || !reading.writable(parent.id)) {
     return undefined;

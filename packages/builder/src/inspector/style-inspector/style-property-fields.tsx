@@ -251,6 +251,7 @@ export function StylePropertyFields({
                     editor={editor}
                     policy={policy}
                     orientation={orientation}
+                    offered={property.offered}
                     framed={framed}
                   />
                 ) : null}

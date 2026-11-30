@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   PIN_POINTS,
   pinPointOf,
+  pinSizesOf,
   pinWrites,
   type PinnedValues,
   type PinPoint,
@@ -265,6 +266,33 @@ describe("the point a block's values read back as", () => {
     expect(pinPointOf({ ...across, margin: margins, width: "8rem" }, LTR)).toBe(
       "top-center"
     );
+  });
+
+  it("counts a size that computes to auto as none, and gives it Fit", () => {
+    for (const autoish of [
+      "initial",
+      "unset",
+      "revert",
+      "revert-layer",
+      " AUTO ",
+    ]) {
+      expect(pinSizesOf({ width: autoish, height: autoish })).toEqual({
+        inline: false,
+        block: false,
+      });
+      // Stretched from offset to offset: not Center.
+      const centered = heldAfter(pinWrites("middle-center", LTR, UNSIZED));
+      expect(
+        pinPointOf({ ...centered, width: autoish, height: autoish }, LTR)
+      ).toBe("custom");
+    }
+    // A definite size, and `inherit`, which takes the parent's, are sizes.
+    for (const size of ["120px", "50%", "fit-content", "inherit"]) {
+      expect(pinSizesOf({ width: size, height: size })).toEqual({
+        inline: true,
+        block: true,
+      });
+    }
   });
 
   it("is Custom for anything a pin doesn't write", () => {

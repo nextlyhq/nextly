@@ -65,9 +65,9 @@ const AXES = {
 
 /** Which of a block's sizes are its own, set by anything other than a pin. */
 export interface PinSizes {
-  /** Whether a width (inline size) is in force other than `auto`. */
+  /** Whether a width (inline size) is in force that isn't `auto`. */
   readonly inline: boolean;
-  /** Whether a height (block size) is in force other than `auto`. */
+  /** Whether a height (block size) is in force that isn't `auto`. */
   readonly block: boolean;
 }
 
@@ -160,9 +160,28 @@ export interface PinnedValues {
   readonly height: unknown;
 }
 
-/** Whether a size is one: anything in force other than `auto`. */
+/**
+ * The values a width or height computes to `auto` from: `auto` itself, and
+ * the CSS-wide keywords that roll back to its initial value or to the
+ * browser's, which is `auto` too. `inherit` is not among them: it takes the
+ * parent's size, which can be a definite one.
+ */
+const COMPUTES_TO_AUTO: ReadonlySet<string> = new Set([
+  "auto",
+  "initial",
+  "unset",
+  "revert",
+  "revert-layer",
+]);
+
+/**
+ * Whether a size is one: anything in force that does not compute to `auto`,
+ * read as CSS reads a keyword, whatever its case or surrounding space.
+ */
 function isSize(value: unknown): boolean {
-  return value !== undefined && value !== "auto";
+  if (value === undefined) return false;
+  if (typeof value !== "string") return true;
+  return !COMPUTES_TO_AUTO.has(value.trim().toLowerCase());
 }
 
 /** The sizes a block has, from its width and height in force. */
