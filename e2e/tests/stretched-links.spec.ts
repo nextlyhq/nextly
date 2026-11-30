@@ -29,7 +29,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { clickBlock, pressSave } from "./canvas/editor-driver";
-import { gotoAdmin } from "./support/admin";
+import { ADMIN } from "./support/admin";
+import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -94,6 +95,15 @@ const node = (
   ...(children.length === 0 ? {} : { slots: { children } }),
 });
 
+/**
+ * Open an admin page with no theme stored, so the admin follows the user's
+ * theme, System, and with it the color scheme the browser context is in.
+ */
+async function openAdmin(page: Page, path: string): Promise<void> {
+  await page.goto(`${ADMIN}${path}`);
+  await expect(page.locator("main")).toBeVisible({ timeout: 30_000 });
+}
+
 /** Store a page through the API; its id and address. */
 async function seedPage(
   page: Page,
@@ -101,7 +111,7 @@ async function seedPage(
   nodes: unknown[],
   status: "draft" | "published" = "published"
 ): Promise<{ id: string; slug: string }> {
-  await gotoAdmin(page, "/");
+  await openAdmin(page, "/");
   const slug = `${name}-${STAMP}`;
   const created = await page.request.post(PAGES, {
     data: {
@@ -141,6 +151,8 @@ function pricingCardOn(page: Page): Locator {
 
 /** Press the middle of an element with the mouse, as a visitor does. */
 async function pressOn(page: Page, target: Locator): Promise<void> {
+  // On screen first: a press is at a point in the window.
+  await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   if (box === null) throw new Error("[e2e] nothing to press on");
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -298,7 +310,7 @@ test.describe("a linked card on a published page", () => {
     );
     await pressLeadsTo(
       page,
-      page.getByText("Simple monthly plans."),
+      pricingCardOn(page).getByText("Simple monthly plans."),
       "/pricing"
     );
   });
@@ -379,7 +391,11 @@ test.describe("a linked card on a published page", () => {
       page.getByRole("link", { name: /Simple monthly plans/ })
     ).toHaveCount(0);
     const axe = await new AxeBuilder({ page })
-      .include("[data-nx-linked]")
+      // The pricing card and the nested cards. The card whose Button sits in
+      // a box at 90% opacity is left out: the opacity is the fixture's own,
+      // there to test what an effect does to clicks.
+      .include("article[data-nx-linked]")
+      .include('[data-nx-linked]:has(> a[href="/outer"])')
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
     expect(axe.violations).toEqual([]);
@@ -399,18 +415,31 @@ test.describe("a linked card on a published page", () => {
       await visitor.goto(`/${slug}`);
       await pressLeadsTo(
         visitor,
-        visitor.getByText("Simple monthly plans."),
+        pricingCardOn(visitor).getByText("Simple monthly plans."),
         "/pricing"
       );
     } finally {
       await context.close();
     }
   });
+});
 
-  test("is captured light and dark at 320 and 1440", async ({ page }) => {
-    for (const scheme of ["light", "dark"] as const) {
+/**
+ * The published card captured in a fresh context per color scheme, as a
+ * visitor's browser set to that scheme first opens it.
+ */
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`the published linked cards, ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+    test.describe.configure({ timeout: 180_000 });
+
+    test(`are captured at 320 and 1440 (${scheme})`, async ({ page }) => {
+      const mediaId = await uploadPicture(page);
+      const { slug } = await seedPage(page, `captured-${scheme}`, [
+        pricingCard(mediaId),
+        NESTED,
+      ]);
       for (const width of [320, 1440]) {
-        await page.emulateMedia({ colorScheme: scheme });
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/${slug}`);
         await page.screenshot({
@@ -418,138 +447,127 @@ test.describe("a linked card on a published page", () => {
           fullPage: true,
         });
       }
-    }
-  });
-});
-
-test.describe("a linked container in the builder", () => {
-  test.describe.configure({ timeout: 180_000 });
-
-  /** The builder open on a page, its canvas drawn. */
-  async function openBuilder(page: Page, id: string): Promise<void> {
-    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
-    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
-      timeout: 30_000,
     });
-  }
+  });
+}
 
-  test("asks for link text where nothing names the link, and Page checks list it", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const { id } = await seedPage(
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`a linked container in the builder, ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+    test.describe.configure({ timeout: 180_000 });
+
+    /** The builder open on a page, its canvas drawn. */
+    async function openBuilder(page: Page, id: string): Promise<void> {
+      await openAdmin(page, `/collections/pages/${id}/builder?field=content`);
+      await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+        timeout: 30_000,
+      });
+    }
+
+    test("asks for link text where nothing names the link, and Page checks list it", async ({
       page,
-      "unnamed",
-      [
-        node("plain", "core/box", { link: "/pricing" }, [
-          node("plain-words", "core/text", { text: "Words, no heading" }),
-        ]),
-      ],
-      "draft"
-    );
-    await openBuilder(page, id);
-    await page
-      .locator('[data-topbar="end"]')
-      .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
-      .click();
-    const checks = page.getByRole("dialog", { name: "Page checks" });
-    await expect(checks.getByText("Linked box has no link text")).toBeVisible();
-    await checks.getByText("Linked box has no link text").click();
-    await expect(
-      page.getByText("Add link text so screen readers can name this link.")
-    ).toBeVisible();
-    for (const scheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: scheme });
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { id } = await seedPage(
+        page,
+        `unnamed-${scheme}`,
+        [
+          node("plain", "core/box", { link: "/pricing" }, [
+            node("plain-words", "core/text", { text: "Words, no heading" }),
+          ]),
+        ],
+        "draft"
+      );
+      await openBuilder(page, id);
+      await page
+        .locator('[data-topbar="end"]')
+        .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+        .click();
+      const checks = page.getByRole("dialog", { name: "Page checks" });
+      await expect(
+        checks.getByText("Linked box has no link text")
+      ).toBeVisible();
+      await checks.getByText("Linked box has no link text").click();
+      await expect(
+        page.getByText("Add link text so screen readers can name this link.")
+      ).toBeVisible();
       await page.screenshot({
         path: test.info().outputPath(`builder-link-text-${scheme}-1440.png`),
       });
-    }
-  });
+    });
 
-  test("refuses a link on a heading inside a linked card, and offers the card the heading's link", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const { id } = await seedPage(
+    test("refuses a link on a heading inside a linked card, and offers the card the heading's link", async ({
       page,
-      "refused",
-      [
-        node("card", "core/card", { as: "article", link: "/pricing" }, [
-          node("heading", "core/heading", { text: "Our plans", level: "h2" }),
-        ]),
-      ],
-      "draft"
-    );
-    await openBuilder(page, id);
-    // The heading's own Link, given an address, as an author types one.
-    await clickBlock(page, "heading");
-    const content = page.getByRole("tabpanel", { name: "Content" });
-    const trigger = content.getByRole("button", { name: /^Link:/ });
-    if (!(await trigger.isVisible())) {
-      await content
-        .getByRole("button", { name: /^Link\b/ })
-        .first()
-        .click();
-    }
-    await trigger.click();
-    const search = page.getByRole("combobox", {
-      name: "Search pages or paste a link for link",
-    });
-    await search.fill("/plans");
-    await search.press("Enter");
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { id } = await seedPage(
+        page,
+        `refused-${scheme}`,
+        [
+          node("card", "core/card", { as: "article", link: "/pricing" }, [
+            node("heading", "core/heading", { text: "Our plans", level: "h2" }),
+          ]),
+        ],
+        "draft"
+      );
+      await openBuilder(page, id);
+      // The heading's own Link, given an address, as an author types one.
+      await clickBlock(page, "heading");
+      const content = page.getByRole("tabpanel", { name: "Content" });
+      const trigger = content.getByRole("button", { name: /^Link:/ });
+      if (!(await trigger.isVisible())) {
+        await content
+          .getByRole("button", { name: /^Link\b/ })
+          .first()
+          .click();
+      }
+      await trigger.click();
+      const search = page.getByRole("combobox", {
+        name: "Search pages or paste a link for link",
+      });
+      await search.fill("/plans");
+      await search.press("Enter");
 
-    const offer = page.getByRole("button", {
-      name: "Use this heading's link for the card",
-    });
-    await expect(
-      page.getByText("A linked heading can't sit in a linked card.")
-    ).toBeVisible();
-    await expect(offer).toBeVisible();
-    for (const scheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: scheme });
+      const offer = page.getByRole("button", {
+        name: "Use this heading's link for the card",
+      });
+      await expect(
+        page.getByText("A linked heading can't sit in a linked card.")
+      ).toBeVisible();
+      await expect(offer).toBeVisible();
       await page.screenshot({
         path: test.info().outputPath(`builder-refusal-${scheme}-1440.png`),
       });
-    }
-    await offer.focus();
-    await page.keyboard.press("Enter");
+      await offer.focus();
+      await page.keyboard.press("Enter");
 
-    // The card links where the heading would have; the heading has none.
-    await pressSave(page);
-    await expect
-      .poll(() => storedLinks(page, id))
-      .toEqual({ card: "/plans", heading: null });
-    // One Undo puts both back.
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await pressSave(page);
-    await expect
-      .poll(() => storedLinks(page, id))
-      .toEqual({ card: "/pricing", heading: null });
+      // The card links where the heading would have; the heading has none.
+      await pressSave(page);
+      await expect
+        .poll(() => storedLinks(page, id))
+        .toEqual({ card: "/plans", heading: null });
+      // One Undo puts both back.
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await pressSave(page);
+      await expect
+        .poll(() => storedLinks(page, id))
+        .toEqual({ card: "/pricing", heading: null });
+    });
   });
-});
+}
 
 /** The card's and the heading's addresses as the page stores them. */
 async function storedLinks(
   page: Page,
   id: string
 ): Promise<{ card: unknown; heading: unknown }> {
-  const read = await page.request.get(`${PAGES}/${id}?draft=true`);
-  expect(read.ok(), `reading the page: ${read.status()}`).toBe(true);
-  const item = (
-    (await read.json()) as {
-      item: {
-        content: {
-          nodes: {
-            props: Record<string, unknown>;
-            slots?: { children?: { props: Record<string, unknown> }[] };
-          }[];
-        };
-      };
-    }
-  ).item;
-  const card = item.content.nodes[0];
+  const [card] = await storedPageNodes(page.request, PAGES, id);
+  const props = card?.props as Record<string, unknown> | undefined;
+  const slots = card?.slots as
+    | { children?: { props?: Record<string, unknown> }[] }
+    | undefined;
   return {
-    card: card?.props.link ?? null,
-    heading: card?.slots?.children?.[0]?.props.href ?? null,
+    card: props?.link ?? null,
+    heading: slots?.children?.[0]?.props?.href ?? null,
   };
 }
