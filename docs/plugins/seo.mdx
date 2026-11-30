@@ -370,7 +370,7 @@ in `optionalDependsOn`.
 | `exclude`         | `string[]`                                                                  | none               | Experimental. Types left without SEO, where no list is named                                                                         |
 | `include`         | `string[]`                                                                  | none               | Experimental. Plugin collections given SEO as well, where no list is named                                                           |
 | `fields`          | `FieldConfig[]`                                                             | the nine above     | The fields placed inside the group                                                                                                   |
-| `baseUrl`         | `string`                                                                    | the request origin | The site's production origin, for every address the sitemap and robots.txt name                                                      |
+| `baseUrl`         | `string`                                                                    | the request origin | The site's production origin, for every address the sitemap, robots.txt, llms.txt and copies name                                    |
 | `sitemap`         | `boolean`, or `{ collections, maxUrlsPerFile, maxBytesPerFile }`            | `true`             | Controls the sitemap at `/sitemap.xml`                                                                                               |
 | `robots`          | `boolean`                                                                   | `true`             | Controls `/robots.txt`                                                                                                               |
 | `aiCrawlers`      | `"all"`, `"search"` or `"block"`                                            | `"all"`            | What robots.txt asks AI crawlers, until the SEO settings choose                                                                      |
@@ -651,7 +651,8 @@ Both files name the site by one of its production addresses, read as the page's 
 them: `NEXTLY_PRODUCTION_ADDRESSES` first, the one a request reached where it is among them.
 Without one, `baseUrl` is used: an absolute `http(s)` origin with no path, query, fragment
 or credentials. An invalid value throws when the plugin is constructed, so a typo fails at
-boot. A page whose canonical is on another of the site's addresses is listed in that
+boot; with the sitemap off, an invalid value is left out instead, while a valid one still
+names the site in llms.txt and the plain-text copies. A page whose canonical is on another of the site's addresses is listed in that
 address's sitemap.
 
 Without either, each request's own origin is used. That is right for a single-origin deployment,
