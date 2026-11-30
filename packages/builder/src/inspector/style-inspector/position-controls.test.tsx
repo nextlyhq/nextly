@@ -564,6 +564,25 @@ describe("Pin to", () => {
     ).toBe("true");
   });
 
+  it("leaves Size's Width reading Fit content once centered", () => {
+    // An absolutely placed block is out of its parent's flow, so its width is
+    // Size's own row rather than Inside its parent's Width: the Fit a
+    // centered pin gives a block with no width reads there as Fit content.
+    mount(pageOf(absolute));
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    fireEvent.click(within(pin).getByRole("radio", { name: "Center" }));
+    const header = document.querySelector<HTMLElement>(
+      '[data-section="size"] [data-slot="accordion-trigger"]'
+    );
+    if (header !== null && header.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(header);
+    }
+    const width = document.querySelector<HTMLElement>(
+      '[data-section="size"] [data-property="width"]'
+    );
+    expect(width?.textContent).toContain("Fit content");
+  });
+
   it("keeps a width the block has of its own", () => {
     mount(
       pageOf({
