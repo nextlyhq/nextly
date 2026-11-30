@@ -510,9 +510,7 @@ describe("the Fallback's library picker", () => {
       expect(searchMedia.mock.calls.map(call => call[0])).toContain("spring")
     );
     await screen.findByRole("option", { name: "spring-banner.jpg" });
-    expect(
-      screen.queryByRole("option", { name: /^Use this link/ })
-    ).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Use this link/ })).toBeNull();
   });
 
   it("opens the host's dialog straight from the button where the host has no search", async () => {

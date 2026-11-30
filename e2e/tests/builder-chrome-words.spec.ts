@@ -265,7 +265,9 @@ test.describe("the chrome's words", () => {
       });
 
       // Nothing selected: Page settings, and the end of the page.
-      const inspector = page.getByRole("complementary", { name: "Right panel" });
+      const inspector = page.getByRole("complementary", {
+        name: "Right panel",
+      });
       await expect(
         inspector.getByRole("heading", { name: "Page settings" })
       ).toBeVisible();

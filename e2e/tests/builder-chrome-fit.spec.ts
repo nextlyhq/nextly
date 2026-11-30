@@ -208,7 +208,9 @@ test.describe("the top bar on a laptop", () => {
     const { count, limit } = await openWithMeter(page, id, { width: 1440 });
     // The meter, the side panels and the bar's ends are all there before
     // anything is measured, so a missing one cannot pass as fitting.
-    await expect(meter(page)).toContainText(`Content this page loads: ${count} of ${limit}`);
+    await expect(meter(page)).toContainText(
+      `Content this page loads: ${count} of ${limit}`
+    );
     await openLeftPanel(page);
     await expect(
       page.getByRole("complementary", { name: "Right panel" })

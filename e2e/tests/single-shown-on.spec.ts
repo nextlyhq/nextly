@@ -98,7 +98,9 @@ test.describe("where the builder shows a Single's values", () => {
       .getByRole("option", { name: new RegExp(`^Title Welcome ${mark}`) })
       .click();
     await expect(
-      page.getByRole("button", { name: /^Text: connected to Title of Homepage/ })
+      page.getByRole("button", {
+        name: /^Text: connected to Title of Homepage/,
+      })
     ).toBeVisible();
     await pressSave(page);
     await expect(page.getByText(/^Saved/).first()).toBeVisible({

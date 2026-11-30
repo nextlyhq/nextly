@@ -466,7 +466,9 @@ describe("the link group", () => {
       { findLinkTargets: targetsService() }
     );
     // Opened on its own: a token is stored.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Don't follow (nofollow)" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Don't follow (nofollow)" })
+    );
     expect(written(editor)).toEqual({ href: "/x", rel: "me nofollow" });
     editor.apply.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Remove me" }));

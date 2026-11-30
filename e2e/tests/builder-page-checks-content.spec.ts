@@ -223,6 +223,10 @@ test("names each block that shows empty over the limit of content the page loads
     timeout: 60_000,
   });
   await expect(
-    content.getByRole("button", { name: /^Over the limit of content this page loads/ }).first()
+    content
+      .getByRole("button", {
+        name: /^Over the limit of content this page loads/,
+      })
+      .first()
   ).toBeVisible();
 });

@@ -103,7 +103,9 @@ describe("the top bar's meter", () => {
   it("shows from 80%, in the warning colour, with what's this?", () => {
     bar({ report: counted(160) });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Content this page loads: 160 of 200 · what's this?");
+    expect(meter.textContent).toBe(
+      "Content this page loads: 160 of 200 · what's this?"
+    );
     expect(meter.getAttribute("data-standing")).toBe("near");
     expect(meter.getAttribute("aria-label")).toBe(
       "Content this page loads: 160 of 200, near the limit. What's this?"
@@ -118,7 +120,9 @@ describe("the top bar's meter", () => {
   it("is in the danger colour at 100%, with over the limit", () => {
     bar({ report: counted(200) });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Content this page loads: 200 of 200 · over the limit");
+    expect(meter.textContent).toBe(
+      "Content this page loads: 200 of 200 · over the limit"
+    );
     expect(meter.getAttribute("data-standing")).toBe("over");
     expect(meter.getAttribute("aria-label")).toBe(
       "Content this page loads: 200 of 200, over the limit. What's this?"
@@ -128,10 +132,14 @@ describe("the top bar's meter", () => {
   it("is in the danger colour over the limit, and its explanation names the blocks that come up empty", () => {
     bar({ report: over });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Content this page loads: 200 of 200 · over the limit");
+    expect(meter.textContent).toBe(
+      "Content this page loads: 200 of 200 · over the limit"
+    );
     expect(meter.getAttribute("data-standing")).toBe("over");
     fireEvent.click(meter);
-    const panel = screen.getByRole("dialog", { name: "Content this page loads" });
+    const panel = screen.getByRole("dialog", {
+      name: "Content this page loads",
+    });
     expect(panel.textContent).toContain("1 block comes up empty");
     expect(panel.textContent).toContain("Latest posts");
     expect(panel.textContent).toContain("Its entries don't load");
@@ -145,7 +153,9 @@ describe("the top bar's meter", () => {
     const retry = vi.fn();
     bar({ failed: { retry } });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Content this page loads: couldn’t count · Retry");
+    expect(meter.textContent).toBe(
+      "Content this page loads: couldn’t count · Retry"
+    );
     expect(meter.getAttribute("aria-label")).toBe(
       "Content this page loads: couldn’t count. Retry"
     );
@@ -185,7 +195,9 @@ describe("the Page settings line", () => {
     expect(line.textContent).toBe("Content this page loads: 12 of 500");
     expect(line.getAttribute("data-standing")).toBe("within");
     fireEvent.click(line);
-    const panel = screen.getByRole("dialog", { name: "Content this page loads" });
+    const panel = screen.getByRole("dialog", {
+      name: "Content this page loads",
+    });
     expect(panel.textContent).toContain("Within the limit");
     expect(panel.textContent).toContain("Limit 500 (the default)");
   });

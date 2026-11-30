@@ -411,7 +411,13 @@ describe("Page settings", () => {
       placeTab("acme-reviews.tab", "Reviews"),
     ];
     show();
-    expect(tabNames()).toEqual(["General", "More details", "SEO", "Reviews", "Code"]);
+    expect(tabNames()).toEqual([
+      "General",
+      "More details",
+      "SEO",
+      "Reviews",
+      "Code",
+    ]);
     // Handed the place, its context and the page's props, with a way back
     // to General.
     expect(placeAsked.at(-1)).toMatchObject({

@@ -245,9 +245,9 @@ test.describe("keys follow focus", () => {
     await link.click({ clickCount: 3 });
     await page.keyboard.type("/pal");
 
-    await expect(page.getByRole("combobox", { name: /^Search pages/ })).toHaveValue(
-      "/pal"
-    );
+    await expect(
+      page.getByRole("combobox", { name: /^Search pages/ })
+    ).toHaveValue("/pal");
     expect(await openPanel(page)).toBe("Add");
     await expect(page.locator(".nx-insert-panel__search input")).toHaveValue(
       ""

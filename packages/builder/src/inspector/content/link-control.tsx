@@ -807,9 +807,7 @@ function listStatus(
     return "Pages couldn't be searched. Try again in a moment.";
   }
   if (targets.kind !== "found" || targets.targets.length > 0) return undefined;
-  return typed.trim() === ""
-    ? LINK_WORDS.noPagesPasteLink
-    : "No pages match.";
+  return typed.trim() === "" ? LINK_WORDS.noPagesPasteLink : "No pages match.";
 }
 
 /** Where an arrow key moves the active row, or `undefined` for any other key. */
@@ -976,7 +974,9 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? LINK_WORDS.pasteLink : LINK_WORDS.linkPlaceholder
+            find === undefined
+              ? LINK_WORDS.pasteLink
+              : LINK_WORDS.linkPlaceholder
           }
           autoComplete="off"
           spellCheck={false}

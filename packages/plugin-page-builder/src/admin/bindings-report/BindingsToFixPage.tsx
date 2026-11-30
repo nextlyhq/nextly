@@ -132,15 +132,17 @@ function BindingsTable({
         <caption className="sr-only">Connected fields to fix</caption>
         <thead>
           <tr className="border-b border-border text-left">
-            {["Document", "Block", "Connected to", "What changed"].map(heading => (
-              <th
-                key={heading}
-                scope="col"
-                className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-foreground"
-              >
-                {heading}
-              </th>
-            ))}
+            {["Document", "Block", "Connected to", "What changed"].map(
+              heading => (
+                <th
+                  key={heading}
+                  scope="col"
+                  className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-foreground"
+                >
+                  {heading}
+                </th>
+              )
+            )}
             <th scope="col" className="px-4 py-3">
               <span className="sr-only">Open</span>
             </th>

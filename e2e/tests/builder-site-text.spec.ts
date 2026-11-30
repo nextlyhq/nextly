@@ -108,7 +108,7 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   return panel.getByRole("region", { name: "Default text" });
 }
 
@@ -261,7 +261,9 @@ test("the rows are reached and changed with the keyboard alone, and Escape keeps
     await (await block(page, "st-text")).click();
     await expect.poll(() => selection(page)).toEqual(["st-text"]);
     const section = await openType(page);
-    const row = section.getByRole("button", { name: /^Default text: Heading 3,/ });
+    const row = section.getByRole("button", {
+      name: /^Default text: Heading 3,/,
+    });
     await row.focus();
     await page.keyboard.press("Enter");
     const popup = page.getByRole("dialog", { name: "Edit Heading 3" });
@@ -356,7 +358,9 @@ test.fixme(
     await seed(page, { tokens: DISPLAY });
     await openEditorWith(page, NODES, "st-h2");
     const section = await openType(page);
-    await section.getByRole("button", { name: /^Default text: Links,/ }).click();
+    await section
+      .getByRole("button", { name: /^Default text: Links,/ })
+      .click();
     await expectNoAxeViolations(page, { include: ".nx-vars-editor" });
   }
 );

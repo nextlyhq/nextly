@@ -881,7 +881,9 @@ function PickerOption({
       className={
         isAddress ? "nx-library-pick__address" : "nx-library-pick__tile"
       }
-      title={isAddress ? `${LINK_WORDS.useThisLink}: ${option.value}` : option.label}
+      title={
+        isAddress ? `${LINK_WORDS.useThisLink}: ${option.value}` : option.label
+      }
       // Focus stays in the search, where typing goes.
       onMouseDown={event => event.preventDefault()}
       onMouseMove={onActive}

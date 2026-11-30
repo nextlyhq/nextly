@@ -143,7 +143,9 @@ test.describe("binding to an outer list's entry", () => {
       .click();
 
     await expect(
-      page.getByRole("button", { name: /^Text: connected to Title of each story/ })
+      page.getByRole("button", {
+        name: /^Text: connected to Title of each story/,
+      })
     ).toBeVisible();
     // Each story's row shows the story's own title.
     await expect

@@ -325,9 +325,7 @@ describe("What wasn't exported", () => {
       />
     );
     await choose(EXPORT_TOKENS);
-    const toast = await toastSaying(
-      "Variables exported: variables (1 file)"
-    );
+    const toast = await toastSaying("Variables exported: variables (1 file)");
     fireEvent.click(
       within(toast).getByRole("button", { name: "What wasn't exported" })
     );

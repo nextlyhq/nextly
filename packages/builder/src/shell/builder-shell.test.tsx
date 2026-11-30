@@ -1655,7 +1655,9 @@ describe("F6 and the top bar", () => {
     // zoom, the side toggles): a keyboard author must be able to land there
     // without tabbing through the whole canvas.
     renderShell({ inspector: <p>inspector body</p> });
-    const inspector = screen.getByRole("complementary", { name: "Right panel" });
+    const inspector = screen.getByRole("complementary", {
+      name: "Right panel",
+    });
     inspector.focus();
 
     fireEvent.keyDown(document, { key: "F6" });

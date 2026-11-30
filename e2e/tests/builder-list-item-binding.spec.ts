@@ -144,7 +144,9 @@ test.describe("binding inside a collection list", () => {
 
     // Reopened, the picker marks the item's Title as the field bound now.
     await page
-      .getByRole("button", { name: /^Text: connected to Title of each blog post/ })
+      .getByRole("button", {
+        name: /^Text: connected to Title of each blog post/,
+      })
       .click();
     await page.getByRole("menuitem", { name: "Change field…" }).click();
     const again = page.getByRole("listbox", { name: "Fields for Text" });

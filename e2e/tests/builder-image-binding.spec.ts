@@ -126,7 +126,9 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openUndrawnAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: "Connect Image to a field" }).click();
+    await page
+      .getByRole("button", { name: "Connect Image to a field" })
+      .click();
     const picker = page.getByRole("listbox", { name: "Fields for Image" });
     await picker
       .getByRole("group", { name: "Contact details" })
@@ -165,7 +167,9 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openUndrawnAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: "Connect Image to a field" }).click();
+    await page
+      .getByRole("button", { name: "Connect Image to a field" })
+      .click();
     await page
       .getByRole("listbox", { name: "Fields for Image" })
       .getByRole("group", { name: "Contact details" })
@@ -219,7 +223,9 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: /^Image: connected to Logo/ }).click();
+    await page
+      .getByRole("button", { name: /^Image: connected to Logo/ })
+      .click();
     await page
       .getByRole("menuitem", { name: "Disconnect, keep the image" })
       .click();

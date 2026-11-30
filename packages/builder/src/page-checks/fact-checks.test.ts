@@ -86,7 +86,11 @@ describe("page data", () => {
     );
     expect(run.findings).toEqual([]);
     expect(run.notes).toEqual([
-      { check: "page-data", group: "content", text: "Content this page loads: 12 of 500" },
+      {
+        check: "page-data",
+        group: "content",
+        text: "Content this page loads: 12 of 500",
+      },
     ]);
     expect(
       pageCheckGroups(run.findings, [PAGE_DATA_CHECK], run.notes).find(
@@ -221,7 +225,12 @@ describe("page data", () => {
       checked({ pageData: { state: "counted", report: over } }, [
         PAGE_DATA_CHECK,
       ]).findings.map(({ nodeId, what }) => ({ nodeId, what }))
-    ).toEqual([{ nodeId: undefined, what: "This page loads more content than the site allows" }]);
+    ).toEqual([
+      {
+        nodeId: undefined,
+        what: "This page loads more content than the site allows",
+      },
+    ]);
   });
 });
 

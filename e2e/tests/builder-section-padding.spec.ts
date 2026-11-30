@@ -244,7 +244,9 @@ test("Padding sits above the spacing box at Normal, is chosen from the keyboard,
   ).not.toBe("none");
 
   // At the panel's narrowest, and narrower still, the row fits its panel.
-  const divider = page.getByRole("separator", { name: "Canvas and right panel" });
+  const divider = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   await divider.focus();
   await page.keyboard.press("End");
   const fits = () =>

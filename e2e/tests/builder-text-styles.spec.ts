@@ -136,7 +136,7 @@ async function openTextStyles(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   const section = panel.getByRole("region", { name: "Text styles" });
   await section.waitFor();
   return section;

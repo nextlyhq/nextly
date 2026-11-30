@@ -104,9 +104,13 @@ test.describe("binding a prop from the inspector", () => {
     const id = await seed(page.request, title, true);
     await openHeading(page, id);
 
-    const chip = page.getByRole("button", { name: /^Text: connected to Title/ });
+    const chip = page.getByRole("button", {
+      name: /^Text: connected to Title/,
+    });
     await chip.click();
-    await page.getByRole("menuitem", { name: "Disconnect, keep the text" }).click();
+    await page
+      .getByRole("menuitem", { name: "Disconnect, keep the text" })
+      .click();
     await expect(
       page.getByRole("status").filter({ hasText: "Disconnected." })
     ).toBeVisible({

@@ -481,7 +481,7 @@ test("Design's text previews draw the site's fonts from the site only, and leave
     const requests = record(page);
     const panel = page.getByRole("region", { name: "Design panel" });
     if (!(await panel.isVisible())) await chrome.click();
-    await panel.getByRole("tab", { name: /^Type/ }).click();
+    await panel.getByRole("tab", { name: /^Text/ }).click();
     const section = panel.getByRole("region", { name: "Default text" });
     const preview = (name: RegExp) =>
       section.getByRole("button", { name }).locator(".nx-site-text__preview");
@@ -590,7 +590,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
     if (!(await panel.isVisible())) {
       await rail.getByRole("button", { name: "Design", exact: true }).click();
     }
-    await panel.getByRole("tab", { name: /^Type/ }).click();
+    await panel.getByRole("tab", { name: /^Text/ }).click();
     const section = panel.getByRole("region", { name: "Default text" });
     await page.getByRole("separator", { name: "Panel and canvas" }).focus();
     await page.keyboard.press("Home");

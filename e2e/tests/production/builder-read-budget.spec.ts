@@ -248,12 +248,16 @@ test.describe("the page data meter", () => {
       "Content this page loads: 0 of 500, within the limit. What's this?",
       { timeout: 30_000 }
     );
-    await expect(settingsLine(page)).toHaveText("Content this page loads: 0 of 500");
+    await expect(settingsLine(page)).toHaveText(
+      "Content this page loads: 0 of 500"
+    );
     // Well under the limit, the top bar shows no meter.
     await expect(meter(page)).toHaveCount(0);
     // CONTROL: neither still counting nor a count that could not be made.
     await expect(
-      page.getByRole("button", { name: /^Content this page loads: (counting|couldn’t)/ })
+      page.getByRole("button", {
+        name: /^Content this page loads: (counting|couldn’t)/,
+      })
     ).toHaveCount(0);
     await settingsLine(page).click();
     const panel = page.getByRole("dialog", { name: "Content this page loads" });

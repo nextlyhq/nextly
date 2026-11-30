@@ -391,7 +391,9 @@ describe("a bound image", () => {
     });
     const note = await screen.findByText(/comes from a connected field\./);
     expect(note.textContent).toMatch(/an image address has none/);
-    expect(screen.queryByText(/comes from a connected library file/)).toBeNull();
+    expect(
+      screen.queryByText(/comes from a connected library file/)
+    ).toBeNull();
     expect(screen.queryByText(/comes from an address/)).toBeNull();
   });
 
@@ -405,11 +407,15 @@ describe("a bound image", () => {
       {},
       [{ prop: "mediaId", path: "cover", fallback: { value: "m-9" } }]
     );
-    const note = await screen.findByText(/Visitors can't read the connected field/);
+    const note = await screen.findByText(
+      /Visitors can't read the connected field/
+    );
     expect(note.textContent).toMatch(/they see its fallback/);
     // The control is the upload test above: the same field, readable, gets
     // the library-file note.
-    expect(screen.queryByText(/comes from a connected library file/)).toBeNull();
+    expect(
+      screen.queryByText(/comes from a connected library file/)
+    ).toBeNull();
   });
 
   it("says an empty upload field shows the binding's fallback, where it keeps one", async () => {
@@ -427,7 +433,9 @@ describe("a bound image", () => {
     mount({ mediaId: { $bind: "cover" } }, undefined, SOURCES, {}, [
       { prop: "mediaId", path: "cover" },
     ]);
-    const note = await screen.findByText(/Visitors can't read the connected field/);
+    const note = await screen.findByText(
+      /Visitors can't read the connected field/
+    );
     expect(note.textContent).toMatch(/they see the block's own image\./);
     expect(note.textContent).not.toMatch(/fallback/);
   });

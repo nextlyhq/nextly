@@ -202,7 +202,9 @@ describe("a prop's bind button", () => {
 
   it("is a row action: in its row and the keyboard order, open with its picker", async () => {
     mount(undefined);
-    const bind = screen.getByRole("button", { name: "Connect Text to a field" });
+    const bind = screen.getByRole("button", {
+      name: "Connect Text to a field",
+    });
     // The class and the row the row-action rule fades at rest
     // (field-rows.css): faded, never taken out of the order or the tree.
     expect(bind.classList.contains("nx-binding-row__bind")).toBe(true);
@@ -589,7 +591,9 @@ describe("a bound prop", () => {
     };
     const planUnbind = vi.fn(async () => plan);
     const editor = mount({ label: { $bind: "title" } }, { planUnbind });
-    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
+    const chip = await screen.findByRole("button", {
+      name: /^Text: connected to/,
+    });
     fireEvent.keyDown(chip, { key: "Enter" });
     const unbind = await screen.findByRole("menuitem", {
       name: "Disconnect, keep the text",
@@ -998,7 +1002,9 @@ describe("a link's entry bound to the entry a relation names", () => {
     // does the panel.
     mountButton({ label: "Read more", href: "/about" }, both);
     expect(
-      await screen.findByRole("button", { name: /^Link: connected to Site URL/ })
+      await screen.findByRole("button", {
+        name: /^Link: connected to Site URL/,
+      })
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: /^Entry: connected to/ })
@@ -1534,7 +1540,9 @@ describe("an alt text bound in a contentOnly area", () => {
     ).toBe(false);
     fireEvent.keyDown(chip, { key: "Enter" });
     expect(
-      await screen.findByRole("menuitem", { name: "Disconnect, keep the alt text" })
+      await screen.findByRole("menuitem", {
+        name: "Disconnect, keep the alt text",
+      })
     ).toBeTruthy();
     // A change of field would lift the decorative mark, which the area holds.
     expect(
@@ -1569,7 +1577,9 @@ describe("an alt text bound in a contentOnly area", () => {
 describe("a bound prop's Open source", () => {
   /** The chip's menu, opened from the keyboard as a reader opens it. */
   async function openMenu(): Promise<void> {
-    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
+    const chip = await screen.findByRole("button", {
+      name: /^Text: connected to/,
+    });
     fireEvent.keyDown(chip, { key: "Enter" });
     await screen.findByRole("menuitem", { name: "Change field…" });
   }
@@ -1608,10 +1618,14 @@ describe("a bound prop's Open source", () => {
 
 describe("an unbind that can't be applied as planned", () => {
   const openUnbind = async () => {
-    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
+    const chip = await screen.findByRole("button", {
+      name: /^Text: connected to/,
+    });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.pointerUp(
-      await screen.findByRole("menuitem", { name: "Disconnect, keep the text" }),
+      await screen.findByRole("menuitem", {
+        name: "Disconnect, keep the text",
+      }),
       { pointerType: "mouse", button: 0 }
     );
   };
@@ -1706,7 +1720,9 @@ describe("an unbind that can't be applied as planned", () => {
         planUnbind: vi.fn(async () => ({ refusal: "Not now." })),
       }
     );
-    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
+    const chip = await screen.findByRole("button", {
+      name: /^Text: connected to/,
+    });
     fireEvent.keyDown(chip, { key: "Enter" });
     await screen.findByRole("menuitem", { name: "Disconnect, keep the text" });
     expect(
@@ -1770,7 +1786,9 @@ describe("an unbind of a field visitors can't read", () => {
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.pointerUp(
-      await screen.findByRole("menuitem", { name: "Disconnect, keep the text" }),
+      await screen.findByRole("menuitem", {
+        name: "Disconnect, keep the text",
+      }),
       { pointerType: "mouse", button: 0 }
     );
     const note = await screen.findByRole("status");

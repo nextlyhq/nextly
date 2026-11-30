@@ -201,7 +201,9 @@ function mount(
 
 /** Open the picker from the bind button, once the fields are read. */
 async function openPicker(): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole("button", { name: "Connect Text to a field" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Connect Text to a field" })
+  );
   return screen.findByRole("listbox", { name: "Fields for Text" });
 }
 
