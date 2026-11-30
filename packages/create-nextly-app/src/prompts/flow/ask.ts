@@ -47,15 +47,25 @@ function eraseUp(output: Writable, lines: number): void {
 /**
  * An asker that draws each question in the terminal. After Back it clears
  * the question it leaves and the answered line of the one it returns to, so
- * the screen keeps one line per answered question.
+ * the screen keeps one line per answered question. It only clears answered
+ * lines it drew itself, so make one for each run of the flow.
  */
 export function terminalAsker(terminal: FlowTerminal = {}): Asker {
   const output = terminal.output ?? process.stdout;
+  // The answered lines this asker has drawn and not cleared, newest last.
+  let drawn = 0;
   return async (question, context) => {
-    const outcome = await askQuestion(question, context, terminal);
-    if (outcome.action === "back") {
-      // The blank line this question left, and the previous answered line.
-      eraseUp(output, context.first ? 1 : 2);
+    // One column short of the width, so a full line never wraps.
+    const columns = (output as { columns?: number }).columns;
+    const width = columns ? columns - 1 : undefined;
+    const outcome = await askQuestion(question, context, terminal, width);
+    if (outcome.action === "continue") {
+      drawn += 1;
+    } else if (outcome.action === "back") {
+      // The blank line this question left, and the answered line of the
+      // question it goes back to, when this asker drew it.
+      eraseUp(output, drawn > 0 ? 2 : 1);
+      drawn = Math.max(0, drawn - 1);
     } else if (outcome.action === "skip") {
       eraseUp(output, 1);
     }
@@ -66,13 +76,16 @@ export function terminalAsker(terminal: FlowTerminal = {}): Asker {
 function askQuestion(
   question: FlowQuestion,
   context: AskContext,
-  terminal: FlowTerminal
+  terminal: FlowTerminal,
+  width: number | undefined
 ): Promise<QuestionOutcome> {
   let action: "back" | "skip" | undefined;
 
   const frame = (view: PromptView, value: FlowValue, state: FrameState) => {
     if (view.state === "submit") {
-      return action ? "" : answeredLine(question, value, context.answers);
+      return action
+        ? ""
+        : answeredLine(question, value, context.answers, width);
     }
     if (view.state === "cancel") {
       return `${pc.dim(SYMBOL_CANCELLED)} ${pc.dim(titleOf(question, context.answers))}`;
@@ -158,10 +171,15 @@ function askQuestion(
         validate: validate ? value => validate(value ?? "") : undefined,
         render() {
           const value = this.userInput;
+          // The reason the flow brought the person back here, until they
+          // change the answer.
+          const returnedFor =
+            value === context.value ? context.error : undefined;
           return frame(this, value, {
             value,
             userInput: value,
-            error: this.state === "error" ? this.error : undefined,
+            cursorAt: this.cursor,
+            error: this.state === "error" ? this.error : returnedFor,
           });
         },
       });

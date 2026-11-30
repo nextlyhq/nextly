@@ -94,7 +94,7 @@ export interface FakeTerminal {
   screen(): string;
 }
 
-export function terminal(): FakeTerminal {
+export function terminal(options: { columns?: number } = {}): FakeTerminal {
   const input = new PassThrough();
   const lines: string[] = [""];
   let row = 0;
@@ -142,6 +142,8 @@ export function terminal(): FakeTerminal {
       done();
     },
   });
+  // A terminal's width, as `process.stdout.columns` gives it.
+  if (options.columns) Object.assign(output, { columns: options.columns });
   return {
     input,
     output,

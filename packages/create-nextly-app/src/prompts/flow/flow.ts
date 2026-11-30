@@ -5,7 +5,12 @@
  * sends nothing. What happens when a section is answered or the run is
  * cancelled is the caller's, through the hooks.
  */
-import { progressLine, resolveFlow } from "./progress";
+import {
+  firstUnusable,
+  progressLine,
+  resolveFlow,
+  sameAnswer,
+} from "./progress";
 import type {
   FlowAnswers,
   FlowQuestion,
@@ -27,6 +32,8 @@ export interface AskContext {
   answers: FlowAnswers;
   /** The answer it starts on: the one given before, or its default. */
   value: FlowValue;
+  /** Why its answer can't be used, when the flow brought the person back to it. */
+  error?: string;
 }
 
 /** Asks one question and says what the person did. */
@@ -109,8 +116,11 @@ export function createPromptFlow(
       )
     );
 
+    // Set when Skip to review found an answer that can't be used.
+    let error: string | undefined;
+
     for (;;) {
-      const { shown, answers } = resolveFlow(questions, given);
+      const { shown, answers, defaults } = resolveFlow(questions, given);
       const question = shown[index];
       if (!question) {
         return { status: "review", answers, shown, skipped: false };
@@ -121,7 +131,9 @@ export function createPromptFlow(
         first: index === 0,
         answers,
         value: answers[question.id],
+        ...(error ? { error } : {}),
       });
+      error = undefined;
 
       if (outcome.action === "cancel") {
         return cancel({
@@ -131,12 +143,32 @@ export function createPromptFlow(
         });
       }
 
-      // Whatever the person moved away with, the answer is kept.
-      given[question.id] = outcome.value;
+      // Whatever the person moved away with, the answer is kept. An answer
+      // left on its default isn't, so that default keeps following the
+      // answers before it if one of them changes after Back.
+      if (sameAnswer(outcome.value, defaults[question.id])) {
+        delete given[question.id];
+      } else {
+        given[question.id] = outcome.value;
+      }
 
       if (outcome.action === "skip") {
-        const filled = resolveFlow(questions, given);
-        return { status: "review", ...filled, skipped: true };
+        const { shown: filledShown, answers: filled } = resolveFlow(
+          questions,
+          given
+        );
+        const unusable = firstUnusable(filledShown, filled);
+        if (unusable) {
+          index = unusable.index;
+          error = unusable.error;
+          continue;
+        }
+        return {
+          status: "review",
+          answers: filled,
+          shown: filledShown,
+          skipped: true,
+        };
       }
 
       if (outcome.action === "back") {

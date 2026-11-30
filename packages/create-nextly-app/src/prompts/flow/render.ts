@@ -29,6 +29,8 @@ export interface FrameState {
   cursor?: number;
   /** For text, what has been typed so far. */
   userInput?: string;
+  /** For text, where the cursor is in it; the end by default. */
+  cursorAt?: number;
   /** A message when the answer can't be used yet. */
   error?: string;
 }
@@ -66,13 +68,34 @@ export function answerText(
   }
 }
 
-/** The kept line for an answered question: "◇ Database · SQLite". */
+/** Cuts text to a width, ending it with "…" when it was cut. */
+function fit(text: string, width: number): string {
+  if (text.length <= width) return text;
+  return width <= 1 ? "…" : `${text.slice(0, width - 1)}…`;
+}
+
+/**
+ * The kept line for an answered question: "◇ Database · SQLite". Given a
+ * width, the line is cut to it (the answer first, then the question), so it
+ * always takes one row and Back can clear it whole.
+ */
 export function answeredLine(
   question: FlowQuestion,
   value: FlowValue,
-  answers: FlowAnswers
+  answers: FlowAnswers,
+  width?: number
 ): string {
-  return `${pc.green(SYMBOL_ANSWERED)} ${pc.dim(titleOf(question, answers))} · ${answerText(question, value, answers)}`;
+  let title = titleOf(question, answers);
+  let answer = answerText(question, value, answers);
+  if (width !== undefined) {
+    // "◇ " before the question and " · " between it and the answer.
+    const room = width - 5;
+    if (title.length + answer.length > room) {
+      answer = fit(answer, Math.max(1, room - title.length));
+      title = fit(title, Math.max(1, room - answer.length));
+    }
+  }
+  return `${pc.green(SYMBOL_ANSWERED)} ${pc.dim(title)} · ${answer}`;
 }
 
 /** The actions named under each question; Back is left off the first. */
@@ -127,11 +150,14 @@ export function questionFrame(
       });
       break;
     }
-    case "text":
+    case "text": {
+      const text = state.userInput ?? (state.value as string);
+      const at = Math.min(state.cursorAt ?? text.length, text.length);
       lines.push(
-        `  ${state.userInput ?? (state.value as string)}${pc.inverse(" ")}`
+        `  ${text.slice(0, at)}${pc.inverse(text[at] ?? " ")}${text.slice(at + 1)}`
       );
       break;
+    }
   }
   if (state.error) lines.push(`  ${pc.yellow(`▲ ${state.error}`)}`);
   lines.push(actionsLine(first));

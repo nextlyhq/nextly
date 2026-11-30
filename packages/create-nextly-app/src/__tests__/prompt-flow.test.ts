@@ -97,8 +97,11 @@ const WEBSITE_DEFAULTS = {
 };
 
 /** A flow on a fake terminal, recording what each question started on. */
-function setup(steps: Parameters<typeof scripted>[2]) {
-  const term = terminal();
+function setup(
+  steps: Parameters<typeof scripted>[2],
+  options: { columns?: number } = {}
+) {
+  const term = terminal(options);
   const contexts: AskContext[] = [];
   const base = terminalAsker({ input: term.input, output: term.output });
   const recording = (question: FlowQuestion, context: AskContext) => {
@@ -341,6 +344,104 @@ describe("the answered lines", () => {
         "enter Continue · shift+tab Back · tab Skip to review",
       ].join("\n")
     );
+  });
+});
+
+describe("after Back and Skip", () => {
+  it("doesn't open the review with a typed answer that can't be used", async () => {
+    const { flow, ids } = setup([
+      enter,
+      // Erase the name, then go back: Back takes the answer as it stands.
+      [...Array(7).fill(KEYS.backspace), KEYS.shiftTab],
+      [KEYS.tab], // Skip from Start from, with the name still empty
+      ["x", KEYS.tab], // brought to the name, fixed, then Skip again
+    ]);
+    const result = await flow.run();
+    expect(ids()).toEqual(["start", "name", "start", "name"]);
+    expect(result).toMatchObject({ status: "review", answers: { name: "x" } });
+  });
+
+  it("keeps a taken default following the answers before it", async () => {
+    const { flow, contexts } = setup([
+      enter, // Start from: Website
+      enter, // Project name: the default, my-site
+      [KEYS.shiftTab], // Database → back to Project name
+      [KEYS.shiftTab], // → back to Start from
+      [KEYS.down, KEYS.down, KEYS.enter], // Start from: Plugin
+      enter, // Project name: now the plugin's default
+      enter,
+    ]);
+    const result = await flow.run();
+    expect(contexts[5]?.value).toBe("my-plugin");
+    expect(result).toMatchObject({
+      status: "review",
+      answers: { name: "my-plugin" },
+    });
+  });
+
+  it("keeps a changed answer even when the answers before it change", async () => {
+    const { flow } = setup([
+      enter,
+      ["2", KEYS.enter], // Project name: my-site2
+      [KEYS.shiftTab],
+      [KEYS.shiftTab],
+      [KEYS.down, KEYS.down, KEYS.enter], // Start from: Plugin
+      enter,
+      enter,
+    ]);
+    const result = await flow.run();
+    expect(result).toMatchObject({
+      status: "review",
+      answers: { name: "my-site2" },
+    });
+  });
+
+  it("fits each answered line in the terminal's width, so Back clears it whole", async () => {
+    let afterBack = "";
+    let atTools = "";
+    const { term, flow } = setup(
+      [
+        enter,
+        enter,
+        enter,
+        [KEYS.down, KEYS.space, KEYS.down, KEYS.space, KEYS.enter], // all three features
+        () => {
+          atTools = term.screen();
+          return [KEYS.shiftTab]; // Coding tools → back to Features
+        },
+        () => {
+          afterBack = term.screen();
+          return [KEYS.ctrlC];
+        },
+      ],
+      { columns: 30 }
+    );
+    await flow.run();
+    const answered = afterBack.split("\n").filter(line => line.startsWith("◇"));
+    expect(answered).toHaveLength(3);
+    const lines = atTools.split("\n").filter(line => line.startsWith("◇"));
+    expect(lines).toHaveLength(4);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(29);
+    // The long one is cut, not dropped.
+    expect(lines[3]).toMatch(/^◇ Features · Blog, .*…$/);
+    expect(afterBack).not.toContain("Languages\n◆");
+  });
+
+  it("clears only what it drew when it starts part-way", async () => {
+    let afterBack = "";
+    const { term, flow } = setup([
+      [KEYS.shiftTab], // Database, the first question this run asks → Project name
+      () => {
+        afterBack = term.screen();
+        return [KEYS.ctrlC];
+      },
+    ]);
+    term.output.write("Review\n");
+    await flow.run({
+      given: { start: "website", name: "my-site" },
+      startAt: "database",
+    });
+    expect(afterBack.split("\n")[0]).toBe("Review");
   });
 });
 
