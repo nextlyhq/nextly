@@ -139,14 +139,20 @@ function drawHeading(
 }
 
 /**
+ * A line break in stored text, however it was written: `\n`, or `\r\n` or
+ * `\r` from text written through the API, as a paragraph's lines are split.
+ */
+const LINE_BREAK = /\r\n|\r|\n/;
+
+/**
  * A heading's words with each newline drawn as a line break: a heading holds
  * a break as a newline in its one string of text (Shift+Enter as it is
  * typed). Words with no newline are drawn as they are, so a heading stored
  * without breaks is published exactly as before.
  */
 function withBreaks(label: string): ReactNode {
-  if (!label.includes("\n")) return label;
-  const lines = label.split("\n");
+  if (!LINE_BREAK.test(label)) return label;
+  const lines = label.split(LINE_BREAK);
   return createElement(
     Fragment,
     null,

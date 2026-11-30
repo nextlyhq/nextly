@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 import { coreBlocks } from "./blocks";
 import { heading } from "./blocks/heading";
+import { headingAnchors } from "./outline";
 import { createStandaloneContext } from "./context";
 import { PageRenderer } from "./page-renderer";
 import { createBlockResolver } from "./resolver";
@@ -55,6 +56,15 @@ describe("a heading with a line break, published", () => {
       )
     );
     expect(firstHeading(html)).toMatch(/>YOUR WORKING<br\/>PARTNER\.<\/h2>$/);
+  });
+
+  it("draws a break written as \\r\\n or \\r as one line break", async () => {
+    for (const text of ["YOUR WORKING\r\nPARTNER.", "YOUR WORKING\rPARTNER."]) {
+      const html = await markup(
+        page(block("title", "core/heading", { text, level: "h2" }))
+      );
+      expect(firstHeading(html)).toMatch(/>YOUR WORKING<br\/>PARTNER\.<\/h2>$/);
+    }
   });
 
   it("draws the break inside the heading's link", async () => {
@@ -112,6 +122,17 @@ describe("a heading bound to a field, published", () => {
 /** A stored heading with no break, as the page drew it before breaks. */
 const STORED_HEADING =
   '<h2 class="nx-pb-1gso67mluts nx-bt-core--heading" id="a-section-title">A section title</h2>';
+
+describe("a heading's anchor, made on its own", () => {
+  it("reads a break as a space, as the outline does", () => {
+    const node = block("title", "core/heading", {
+      text: "YOUR WORKING\nPARTNER.",
+    });
+    expect(headingAnchors({}, node, "YOUR WORKING\nPARTNER.")).toEqual([
+      "your-working-partner",
+    ]);
+  });
+});
 
 describe("a heading with no break, published", () => {
   it("is drawn exactly as before", async () => {

@@ -536,7 +536,8 @@ export function headingAnchors(
   words: string
 ): readonly string[] {
   const place = ctx.itemPosition;
-  const drawn = words.replace(/\s+/g, " ").trim();
+  // One line, as every reader of a heading reads it.
+  const drawn = asOneLine(words);
   // Inside a list's entry the words may be the entry's own, bound to an
   // item field and filled after the outline.
   if (ctx.outline !== undefined && place !== undefined) {
