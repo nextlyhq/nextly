@@ -53,7 +53,7 @@ export interface InsertPickerProps
   /** Told when the picker closes, whether or not it added a block. */
   readonly onClose: () => void;
   /**
-   * "Browse all blocks and sections →": the host opens the Add panel with the
+   * "Browse all blocks and saved sections →": the host opens the Add panel with the
    * picker's target, so a block clicked there lands where it would have here.
    */
   readonly onBrowseAll: (target: InsertPickerTarget) => void;

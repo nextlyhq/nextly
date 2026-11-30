@@ -133,3 +133,44 @@ describe("Inside its parent's entries with lines running down", () => {
     expect(byId.get("child:width")?.css).not.toContain("flex-grow");
   });
 });
+
+describe("Inside its parent's Align, found where it is drawn", () => {
+  const widthUnder = async (parent: "flow" | "column" | "grid" | "row") => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({ type: "core/image", props: {} } as never);
+    return styleEntries(
+      inspectStyle(document, "a")?.sections ?? [],
+      inspectSelection(document, "a"),
+      undefined,
+      parent
+    ).find(entry => entry.id === "child:width");
+  };
+
+  it("indexes Align's name and choices with Width, whose slot draws it", async () => {
+    for (const parent of ["flow", "column", "grid"] as const) {
+      const width = await widthUnder(parent);
+      expect(width?.options).toEqual(
+        expect.arrayContaining([
+          "Fill",
+          "Fit",
+          "Fixed",
+          "Align",
+          "Left",
+          "Center",
+          "Right",
+        ])
+      );
+    }
+    // Found by the CSS each place writes too: a Stack's flow places by margins.
+    expect((await widthUnder("flow"))?.css).toEqual(
+      expect.arrayContaining(["margin-inline-start", "margin-inline-end"])
+    );
+    expect((await widthUnder("grid"))?.css).toContain("justify-self");
+  });
+
+  it("offers no Align words under a Row, which places its blocks by Spread", async () => {
+    const width = await widthUnder("row");
+    expect(width?.options).toEqual(["Fill", "Fit", "Fixed"]);
+  });
+});

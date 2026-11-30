@@ -1,37 +1,46 @@
 /**
  * One variable's row in the Design panel: a swatch, a type specimen or a
- * kind icon, its name, a value chip for what is not a colour, and a ⋯ menu.
+ * kind icon, its name, its value (a colour's hex), and a ⋯ menu. Nothing on
+ * the row is cut: a long name wraps onto a second line, and where the row is
+ * too narrow for both, the value sits under the name. Only a name longer
+ * than two lines is cut, and the row's tooltip says it whole.
  * The row opens the variable's editor beside it; F2 or the menu's Rename
  * edits the name in place in the row, and Shift+F10 or the menu key opens
  * the menu, as they do in a file list.
  *
  * A colour shows one swatch, split corner to corner, light at the top left
- * and dark at the bottom right, where its dark value differs. How widely a
- * variable is used is said in the row's tooltip and in its name to a screen
- * reader, not drawn on the row.
+ * and dark at the bottom right, where its dark value differs. The row's
+ * tooltip says its whole name and how widely it is used, which its name
+ * says to a screen reader too.
  *
  * @module variable-row
  */
-import {
-  tokenIdentity,
-  type SiteToken,
-  type SiteTokenSet,
-  type TokenKind,
-  type TokenMode,
+import type {
+  SiteToken,
+  SiteTokenSet,
+  TokenKind,
+  TokenMode,
 } from "@nextlyhq/blocks-engine";
-import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
+import { Input, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { Braces, Bold, Hash, Ruler, Timer, Type } from "lucide-react";
 import * as React from "react";
 
+import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
-import { fluidRange, pxAtWidth } from "../../styles/fluid-size";
+import {
+  fluidRange,
+  previewTextPx,
+  pxAtWidth,
+  SPECIMEN_CURVE,
+} from "../../styles/fluid-size";
 import { colourHexOf } from "../../styles/style-colour";
-import { lengthInPx, variableValueText } from "../../styles/style-variables";
+import { variableValueText } from "../../styles/style-variables";
 
 import { useColourRowDrag, useColourRowMove } from "./colour-group-ui";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
+import { usePanelFont } from "./panel-fonts";
+import { typeSizeFontStack } from "./site-text-rows";
 import {
   lengthFamilyOf,
   relabelToken,
@@ -40,8 +49,15 @@ import {
   type VariableEntry,
 } from "./tokens-studio";
 import { VariableEditor, type VariableEditorProps } from "./variable-editor";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import { RowMenu, type RowMenuActions } from "./variable-row-menu";
-import { swatchStyle } from "./variable-swatch";
+import {
+  ContentWidthBar,
+  RadiusCorner,
+  ShadowCard,
+  SpacingBar,
+  swatchStyle,
+} from "./variable-swatch";
 import { variableCountWords, type VariableReach } from "./variable-usage";
 import { CountTip, type VariableUsageHere } from "./variable-usage-view";
 import { CloseVariableEditor } from "./variable-value-controls";
@@ -102,6 +118,7 @@ export function VariableRow({
   const [renaming, setRenaming] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const button = React.useRef<HTMLButtonElement>(null);
+  const line = React.useRef<HTMLDivElement>(null);
   const opened = closingEndsRemove(setRemoving, onOpenChange);
   const handOff = useHandOff(opened);
   const shown = shownName(entry);
@@ -118,45 +135,46 @@ export function VariableRow({
   return (
     <li className="nx-vars__item" data-open={markOf(open)} {...drag}>
       <Popover open={open} onOpenChange={opened} modal>
-        {/* The editor opens beside the whole row, the ⋯ with it. */}
-        <PopoverAnchor asChild>
-          <div className="nx-vars__line">
-            <RowNameOrField
-              renaming={renaming}
-              onRenamed={() => setRenaming(false)}
-              entry={entry}
-              token={token}
-              tokens={tokens}
-              mode={mode}
-              reach={reach}
-              marked={fresh?.marked === true}
-              builtIn={builtIn}
-              open={open}
-              quiet={open || menuOpen}
-              button={button}
-              onChange={onChange}
-              onKeyDown={onKeyDown}
-            />
-            <RowActions
-              changing={changing}
-              entry={entry}
-              token={token}
-              tokens={tokens}
-              suppliedOf={suppliedOf}
-              usage={usage}
-              label={shown}
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onChange={onChange}
-              actions={menuActionsOf({
-                setRenaming,
-                setRemoving,
-                onDuplicate,
-                onOpenChange,
-              })}
-            />
-          </div>
-        </PopoverAnchor>
+        {/* The editor opens beside the whole row, the ⋯ with it, just
+            outside the panel. */}
+        <BesidePanelAnchor row={line} />
+        <div className="nx-vars__line" ref={line}>
+          <RowNameOrField
+            renaming={renaming}
+            onRenamed={() => setRenaming(false)}
+            entry={entry}
+            token={token}
+            tokens={tokens}
+            mode={mode}
+            reach={reach}
+            counted={usage !== undefined}
+            marked={fresh?.marked === true}
+            builtIn={builtIn}
+            open={open}
+            quiet={open || menuOpen}
+            button={button}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+          />
+          <RowActions
+            changing={changing}
+            entry={entry}
+            token={token}
+            tokens={tokens}
+            suppliedOf={suppliedOf}
+            usage={usage}
+            label={shown}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            onChange={onChange}
+            actions={menuActionsOf({
+              setRenaming,
+              setRemoving,
+              onDuplicate,
+              onOpenChange,
+            })}
+          />
+        </div>
         <RowEditor
           entry={entry}
           tokens={tokens}
@@ -218,6 +236,7 @@ function RowTrigger({
   tokens,
   mode,
   reach,
+  counted,
   marked,
   builtIn,
   open,
@@ -230,6 +249,8 @@ function RowTrigger({
   tokens: SiteTokenSet;
   mode: TokenMode;
   reach: VariableReach | undefined;
+  /** Whether the host counts usage, so an unread count says so. */
+  counted: boolean;
   marked: boolean;
   /** Marked "Built-in"; see {@link VariableRowProps.builtIn}. */
   builtIn: boolean;
@@ -240,7 +261,12 @@ function RowTrigger({
   onKeyDown: ((event: React.KeyboardEvent) => void) | undefined;
 }): React.JSX.Element {
   return (
-    <CountTip reach={reach} quiet={quiet}>
+    <CountTip
+      name={shownName(entry)}
+      reach={reach}
+      counted={counted}
+      quiet={quiet}
+    >
       <PopoverTrigger asChild>
         <button
           ref={button}
@@ -293,12 +319,7 @@ function RowEditor({
   handOff: ReturnType<typeof useHandOff>;
 }): React.JSX.Element {
   return (
-    <BuilderPopoverContent
-      side="right"
-      align="start"
-      sideOffset={12}
-      // Kept inside the window, clear of its edges.
-      collisionPadding={8}
+    <BesidePanelContent
       className="nx-vars-editor"
       aria-label={`${editor.readOnly ? "" : "Edit "}${editor.entry.label}`}
       onCloseAutoFocus={handOff.onCloseAutoFocus}
@@ -309,7 +330,7 @@ function RowEditor({
           {...(usage === undefined ? {} : { usage })}
         />
       </CloseVariableEditor.Provider>
-    </BuilderPopoverContent>
+    </BesidePanelContent>
   );
 }
 
@@ -401,19 +422,23 @@ function RowFace({
   return (
     <>
       <RowLead entry={entry} token={token} tokens={tokens} mode={mode} />
-      <RowName entry={entry} />
-      {builtIn ? (
-        <span className="nx-vars__built-in" aria-hidden="true">
-          Built-in
-        </span>
-      ) : null}
-      {marked ? (
-        <span className="nx-vars__new" aria-hidden="true">
-          New
-        </span>
-      ) : (
-        <RowTail entry={entry} token={token} tokens={tokens} mode={mode} />
-      )}
+      {/* The name and its value wrap as one: the value goes under the name
+          where the row has no room for both. */}
+      <span className="nx-vars__words">
+        <RowName entry={entry} />
+        {builtIn ? (
+          <span className="nx-vars__built-in" aria-hidden="true">
+            Built-in
+          </span>
+        ) : null}
+        {marked ? (
+          <span className="nx-vars__new" aria-hidden="true">
+            New
+          </span>
+        ) : (
+          <RowTail entry={entry} token={token} tokens={tokens} mode={mode} />
+        )}
+      </span>
     </>
   );
 }
@@ -656,37 +681,23 @@ function RowLead({
   tokens: SiteTokenSet;
   mode: TokenMode;
 }): React.JSX.Element {
+  const width = useCanvasWidth();
   const kind = entry.row.kind;
   if (kind === "color") return <ColourSwatch entry={entry} token={token} />;
   if (entry.row.name.startsWith("font-size.")) {
     return (
-      <span
-        className="nx-vars__specimen"
-        aria-hidden="true"
-        style={{
-          fontSize: `${String(specimenSize(valueFor(token, mode)))}px`,
-          fontFamily: siteFamily(tokens, mode),
-        }}
-      >
-        Aa
-      </span>
+      <TypeSpecimen
+        value={valueFor(token, mode)}
+        stack={typeSizeFontStack(tokens, entry.row.identity, mode)}
+        width={width}
+      />
     );
   }
-  // A radius draws a square with that radius on its corners.
+  // A radius draws one corner wearing it; a shadow, a small card in it.
   if (lengthFamilyOf(entry.row) === "radius") {
-    return (
-      <span
-        className="nx-vars__kind"
-        aria-hidden="true"
-        data-variable-icon="radius"
-      >
-        <span
-          className="nx-vars__radius"
-          style={{ borderRadius: valueFor(token, mode) }}
-        />
-      </span>
-    );
+    return <RadiusCorner value={valueFor(token, mode)} width={width} />;
   }
+  if (kind === "shadow") return <ShadowCard value={valueFor(token, mode)} />;
   const Icon = KIND_ICONS[kind];
   return (
     <span
@@ -694,14 +705,40 @@ function RowLead({
       aria-hidden="true"
       data-variable-icon={lengthFamilyOf(entry.row) ?? kind}
     >
-      {kind === "shadow" ? (
-        <span
-          className="nx-vars__shadow"
-          style={{ boxShadow: valueFor(token, mode) }}
-        />
-      ) : (
-        <Icon size={14} />
-      )}
+      <Icon size={14} />
+    </span>
+  );
+}
+
+/**
+ * A type size's "Aa", in the font text of that size is drawn in and at a
+ * size in the same order as the type sizes: a fluid size is measured at the
+ * canvas's width, so a fluid H1 previews larger than a smaller fixed H3.
+ */
+function TypeSpecimen({
+  value,
+  stack,
+  width,
+}: {
+  value: string;
+  stack: string | undefined;
+  width: number;
+}): React.JSX.Element {
+  const family = usePanelFont(stack);
+  // A value that cannot be measured draws at body size, as before.
+  const px =
+    previewTextPx(value, width, SPECIMEN_CURVE) ??
+    previewTextPx("16px", width, SPECIMEN_CURVE);
+  return (
+    <span
+      className="nx-vars__specimen"
+      aria-hidden="true"
+      style={{
+        fontSize: `${String(px)}px`,
+        ...(family === undefined ? {} : { fontFamily: family }),
+      }}
+    >
+      Aa
     </span>
   );
 }
@@ -719,33 +756,11 @@ const KIND_ICONS: Readonly<
   custom: Braces,
 };
 
-/**
- * The specimen's drawn size: the type size scaled into the row, so a heading
- * still reads larger than body text without growing the row.
- */
-function specimenSize(value: string): number {
-  // Read through the inspector's own reading of a length, so a type size is
-  // measured the same way in both places; a value it cannot measure is drawn
-  // at body size, as before.
-  const px = lengthInPx(value) ?? 16;
-  return Math.min(18, Math.max(11, Math.round(10 + px * 0.2)));
-}
-
-/** The site's body font, when it names a family this panel can draw. */
-function siteFamily(tokens: SiteTokenSet, mode: TokenMode): string | undefined {
-  // By identity, the one a rename leaves alone: the body font keeps drawing
-  // after an author renames it.
-  const body = tokens.tokens.find(
-    token => tokenIdentity(token) === "font.body"
-  );
-  const family = valueFor(body, mode);
-  return family === "" || /var\s*\(/i.test(family) ? undefined : family;
-}
-
-/** The row's trailing value chip; none on a colour row. */
+/** The row's value: a colour's hex, or a chip for any other kind. */
 function RowTail({
   entry,
   token,
+  tokens,
   mode,
 }: {
   entry: VariableEntry;
@@ -753,9 +768,16 @@ function RowTail({
   tokens: SiteTokenSet;
   mode: TokenMode;
 }): React.JSX.Element | null {
-  // A colour's one swatch says its values; nothing follows its name.
-  if (token === undefined || entry.row.kind === "color") return null;
+  const width = useCanvasWidth();
+  if (token === undefined) return null;
   const own = valueFor(token, mode);
+  if (entry.row.kind === "color") {
+    return (
+      <span className="nx-vars__hex" aria-hidden="true">
+        {colourText(own, tokens, mode)}
+      </span>
+    );
+  }
   const words = tailWords(entry, own);
   const chip = (
     <span
@@ -768,25 +790,38 @@ function RowTail({
       {words}
     </span>
   );
-  if (
-    variableGroupOf(entry.row) !== "spacing" ||
-    entry.row.kind !== "dimension"
-  ) {
-    return chip;
+  const group = variableGroupOf(entry.row);
+  // The content width draws a bar inside the screen's, at the canvas's width.
+  if (group === "content") {
+    const px = pxAtWidth(own, width);
+    return (
+      <span className="nx-vars__tail" aria-hidden="true">
+        {px === undefined ? null : <ContentWidthBar px={px} screen={width} />}
+        {chip}
+      </span>
+    );
   }
-  // A spacing draws a bar as long as it is at the desktop width.
-  const px = pxAtWidth(own, DESKTOP_PREVIEW_WIDTH);
+  if (group !== "spacing" || entry.row.kind !== "dimension") return chip;
+  // A spacing draws a bar as long as its value, a fluid one to its largest.
   return (
     <span className="nx-vars__tail" aria-hidden="true">
-      {px === undefined ? null : (
-        <span
-          className="nx-vars__bar"
-          style={{ width: `${String(Math.round(px))}px` }}
-        />
-      )}
+      <SpacingBar value={own} width={width} />
       {chip}
     </span>
   );
+}
+
+/**
+ * A colour's value as its row shows it: its hex for the mode shown, in
+ * capitals as designers write it, or the value as written where it names
+ * something no hex can say.
+ */
+function colourText(
+  own: string,
+  tokens: SiteTokenSet,
+  mode: TokenMode
+): string {
+  return colourHexOf(own, tokens, mode)?.toUpperCase() ?? own;
 }
 
 /**

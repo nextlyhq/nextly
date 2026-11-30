@@ -30,6 +30,7 @@ import {
 import {
   childAxisRows,
   LAYOUT_CSS_NAMES,
+  childPlaceRows,
   offersChildAxis,
   type ChildAxis,
   type ParentArrangement,
@@ -39,10 +40,10 @@ import { readStyleValue } from "../styles/style-values";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import {
-  ACCORDION_BLOCK,
   ACCORDION_ICON_WORDS,
   ACCORDION_ICONS,
   accordionIconHoldsValue,
+  offersFoldIcon,
 } from "./content/accordion-icon";
 import {
   galleryColumnsHoldValue,
@@ -85,7 +86,10 @@ import {
   writtenCss,
   type CssPropertyRow,
 } from "./style-inspector/css-properties";
-import { CHILD_SIZE_IDS } from "./style-inspector/plain-parent-controls";
+import {
+  ALIGN_WORDS,
+  CHILD_SIZE_IDS,
+} from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 import { keywordLabel } from "./style-inspector/style-keyword-labels";
 
@@ -178,8 +182,9 @@ function builderRows(
   if (node?.type === GALLERY_BLOCK) {
     return galleryRows(node, section, breakpoints);
   }
-  // An Accordion's Icon: the questions' icon, a style value.
-  if (node?.type === ACCORDION_BLOCK) {
+  // A fold icon (an Accordion's, a Table of contents'): the icon its
+  // folding titles show, a style value.
+  if (node !== undefined && offersFoldIcon(node.type)) {
     return [
       {
         id: "disclosureIcon",
@@ -252,7 +257,7 @@ export function contentEntries(
     )
   );
   // An Accordion's Icon is drawn after its Behaviour, so it is read there.
-  return inspection.blockName === ACCORDION_BLOCK
+  return offersFoldIcon(inspection.blockName)
     ? [...own, ...builder]
     : [...builder, ...own];
 }
@@ -432,7 +437,9 @@ function shortcutRows(
 /**
  * "Inside its parent"'s Width, and its Height under a Row or a Grid, by the
  * words they're drawn with, set where the block holds a share of its own.
- * None where the parent isn't known: nothing draws them.
+ * Width's entry carries Align's words and what it writes too, as Align is
+ * drawn in Width's slot, under it. None where the parent isn't known:
+ * nothing draws them.
  */
 function childSizeRows(
   parent: ParentArrangement | undefined,
@@ -451,12 +458,17 @@ function childSizeRows(
   );
   const holds = (properties: readonly string[]) =>
     properties.some(property => stored.has(property));
+  const place = childPlaceRows(parent, flow);
+  const align =
+    place.length === 0
+      ? []
+      : [ALIGN_WORDS.name, ...Object.values(ALIGN_WORDS.choices)];
   return [
     {
       id: CHILD_SIZE_IDS.width,
       label: "Width",
-      options: choices,
-      css: cssNamesOf(written("width")),
+      options: [...choices, ...align],
+      css: cssNamesOf([...new Set([...written("width"), ...place])]),
       set: holds(written("width")),
     },
     ...(offersChildAxis(parent, "height", flow)
@@ -537,7 +549,11 @@ export function styleEntries(
   shortcuts?: { node: BlockNode | undefined; at: ShortcutAt },
   parent?: ParentArrangement,
   flow?: PlainFlow,
-  arranges?: boolean
+  arranges?: boolean,
+  held?: {
+    readonly added?: ReadonlySet<string> | undefined;
+    readonly kept?: ReadonlySet<string> | undefined;
+  }
 ): SettingEntry[] {
   const props = inspection?.sections.styleProps ?? [];
   // Arranged as the tab draws them, so a search finds a row where it is
@@ -546,6 +562,8 @@ export function styleEntries(
   const arranged = arrangeCssProperties(sections, {
     blockType: shortcuts?.node?.type,
     arranges,
+    added: held?.added,
+    kept: held?.kept,
   });
   return [
     ...arranged.sections.flatMap(section => {

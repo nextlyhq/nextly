@@ -189,7 +189,7 @@ describe("making a new set", () => {
     const { fake } = writes({});
     await expect(
       createLayout("layouts", { title: "Landing", start: "copy-default" }, fake)
-    ).rejects.toThrow("This site has no default header & footer set to copy.");
+    ).rejects.toThrow("This site has no default header & footer to copy.");
   });
 
   it("makes an empty one with no areas", async () => {

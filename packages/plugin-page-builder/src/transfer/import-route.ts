@@ -457,12 +457,7 @@ async function grantProblems(
   const needs: [boolean, string, string, string][] = [
     [creates(plan, "component"), "create", slugs.component, "add components"],
     [creates(plan, "pattern"), "create", slugs.pattern, "add saved sections"],
-    [
-      creates(plan, "layout"),
-      "create",
-      slugs.layout,
-      "add header & footer sets",
-    ],
+    [creates(plan, "layout"), "create", slugs.layout, "add headers & footers"],
     // An item the file holds published arrives published, which is a publish.
     [
       publishes(file, plan, "component"),
@@ -480,7 +475,7 @@ async function grantProblems(
       publishes(file, plan, "layout"),
       "publish",
       slugs.layout,
-      "publish header & footer sets",
+      "publish headers & footers",
     ],
     [
       plan.classes.create.length > 0 || plan.tokens.create.length > 0,

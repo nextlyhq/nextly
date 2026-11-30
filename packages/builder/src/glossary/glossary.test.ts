@@ -25,6 +25,7 @@ import {
   POSITION_WORDS,
   PROPERTY_WORDS,
   RETIRED_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -33,9 +34,13 @@ import {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  propertiesCount,
   propertyCount,
+  savedACopy,
+  turnedIntoComponent,
 } from "./index";
 
 /** The groups of words the glossary sets, by name. */
@@ -51,6 +56,7 @@ const GROUPS = {
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -67,8 +73,12 @@ function glossaryTexts(): string[] {
     connectedTo("Title"),
     contentThisPageLoads(430, 500),
     headerAndFooterNamed("Landing"),
+    headerAndFooterLabel("Main", true),
     letEachPageChange("Title"),
     propertyCount("Feature card", 2),
+    propertiesCount(1),
+    savedACopy("Pricing cards"),
+    turnedIntoComponent("Pricing table"),
   ];
 }
 
@@ -116,6 +126,7 @@ describe("the glossary", () => {
     expect(PROPERTY_WORDS).toEqual({
       properties: "Properties",
       moreDetails: "More details",
+      makeProperty: "Make this a property of the component",
     });
     expect(propertyCount("Feature card", 2)).toBe(
       "Feature card · 2 properties"
@@ -124,11 +135,42 @@ describe("the glossary", () => {
     expect(letEachPageChange("Title")).toBe("Let each page change Title");
   });
 
+  it("says whether a reusable thing is linked or a copy, in one word and one line", () => {
+    expect(REUSE_FAMILY_WORDS).toEqual({
+      linked: "Linked",
+      copy: "Copy",
+      copies: "Copies",
+      linkedTip: "Linked: change it once, and every page that uses it changes.",
+      copyTip:
+        "Copy: added to a page as a copy. Changing it changes only that page.",
+      linkedLine: "Edit it once and every page updates.",
+      copyLine: "Added as a copy. Change it freely; nothing else changes.",
+      componentsLine:
+        "Linked: change one, and every page that uses it changes.",
+      linkedGroup: "Change it once, and every page that uses it changes.",
+      copiesGroup:
+        "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",
+      turnIntoComponentLine:
+        "Linked: this page and every page you add it to show the same component.",
+      reuse: "Reuse",
+    });
+    expect(savedACopy("Pricing cards")).toBe(
+      "Saved a copy as “Pricing cards”. Adding it to a page adds a copy."
+    );
+    expect(turnedIntoComponent("Pricing table")).toBe(
+      "Turned “Pricing table” into a component. It stays linked: edit it once and every page updates."
+    );
+    expect(propertiesCount(2)).toBe("2 properties");
+    expect(propertiesCount(1)).toBe("1 property");
+  });
+
   it("says the rename package's words", () => {
     expect(SAVED_SECTION_SIZE_WORDS).toEqual({
       oneBlock: "One block",
       aFewBlocks: "A few blocks",
       fullWidthBand: "A full-width band",
+      fullWidthBandHint: "A band across the page, like a hero.",
+      wholePage: "A whole page",
     });
     expect(SIZE_WORDS).toEqual({
       width: "Width",
@@ -138,9 +180,16 @@ describe("the glossary", () => {
     expect(changeForThis("Box")).toBe("Change for this box");
     expect(HEADER_FOOTER_WORDS).toEqual({
       headerAndFooter: "Header & footer",
+      headersAndFooters: "Headers & footers",
       siteDefault: "Site default",
+      header: "Header",
+      footer: "Footer",
     });
     expect(headerAndFooterNamed("Landing")).toBe("Header & footer: Landing");
+    expect(headerAndFooterLabel("Main", true)).toBe("Site default");
+    expect(headerAndFooterLabel("Landing", false)).toBe(
+      "Header & footer: Landing"
+    );
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",

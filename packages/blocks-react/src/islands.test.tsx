@@ -20,6 +20,7 @@ import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
 import { coreBlocks } from "./blocks";
+import { menu } from "./blocks/menu";
 import { createBlockResolver } from "./resolver";
 import { islandsFor } from "./styles";
 
@@ -372,6 +373,34 @@ describe("the core block library", () => {
       .map(block => block.name);
 
     expect(declared).toEqual([]);
+  });
+
+  it("has a Menu that declares no island, so a page with a Menu loads no script for it", () => {
+    // Asked of the Menu by name, as well as of the library: it is defined
+    // before it joins `coreBlocks`, and its dropdowns and phone menu are the
+    // browser's own popover and disclosure behaviour, with no script.
+    expect((menu as AnyBlockDefinition).island).toBeUndefined();
+    const menuPage: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "m",
+          type: "core/menu",
+          version: 1,
+          props: { links: [{ id: "a", label: "About", href: "/about" }] },
+        },
+      ],
+    } as never;
+    expect(
+      islandsFor(
+        menuPage,
+        createBlockResolver([
+          ...(coreBlocks as AnyBlockDefinition[]),
+          menu as AnyBlockDefinition,
+        ])
+      )
+    ).toEqual({});
   });
 
   it("was actually reading the library, not an empty list", () => {

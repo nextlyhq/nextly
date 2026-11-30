@@ -27,6 +27,7 @@ import {
 } from "@playwright/test";
 
 import {
+  canvasRoot,
   clearSelection,
   clickBlock,
   openEditorWith,
@@ -34,6 +35,7 @@ import {
   structure,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -346,6 +348,64 @@ async function createPage(request: APIRequestContext): Promise<string> {
   return ((await created.json()) as { item: { id: string } }).item.id;
 }
 
+/**
+ * Waits for the site's header on the canvas to be drawn whole. It arrives in
+ * parts: a short first draw, then its links to the site's pages, which grow it
+ * by a line or more and move every block below it down.
+ */
+async function headerDrawn(page: Page): Promise<void> {
+  const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
+  // Its name and its contact button, and its links to the site's pages: each
+  // is a Button block, and the page links are the ones that come late.
+  await expect
+    .poll(() => header.locator(".nx-bt-core--button").count(), {
+      timeout: 30_000,
+    })
+    .toBeGreaterThan(2);
+  // And no longer growing: the same height over half a second.
+  const heights: number[] = [];
+  await expect
+    .poll(
+      async () => {
+        heights.push((await boxOf(header)).height);
+        const last = heights.slice(-3);
+        return last.length === 3 && last.every(height => height === last[0]);
+      },
+      { intervals: [250], timeout: 30_000 }
+    )
+    .toBe(true);
+}
+
+/**
+ * Opens the builder on a fresh page of three sections, and points at the "+"
+ * between Pricing and Contact until it shows. Pointed at only once the header
+ * above the blocks is drawn whole: sent to where the "+" was before, the
+ * pointer lands on Pricing's middle, where no "+" shows.
+ */
+async function pointAtAdd(page: Page): Promise<Locator> {
+  const id = await createPage(page.request);
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect.poll(async () => (await structure(page)).length).toBe(6);
+  await headerDrawn(page);
+  await clearSelection(page);
+  const add = page.getByRole("button", {
+    name: "Add a block between Pricing and Contact",
+    exact: true,
+  });
+  await add.scrollIntoViewIfNeeded();
+  const spot = await boxOf(add);
+  await page.mouse.move(spot.x - 160, spot.y + spot.height / 2 - 3, {
+    steps: 4,
+  });
+  await expect
+    .poll(() => add.evaluate(element => getComputedStyle(element).opacity))
+    .toBe("1");
+  return add;
+}
+
 test.beforeEach(async ({ page }) => {
   // The first open of the builder compiles it, on a development server.
   test.setTimeout(120_000);
@@ -414,6 +474,9 @@ test.describe("a builder popup holds still while its content changes", () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Colou?rs/ }).click();
+      // Every group open, so the last colour sits low in the window: a first
+      // visit opens only the first group.
+      await openDesignGroups(panel);
       const row = panel.locator(".nx-vars__row").last();
       await lowered(panel.locator(".nx-vars__body").first(), row);
 
@@ -481,7 +544,7 @@ test.describe("a builder popup holds still while its content changes", () => {
       inspector.getByRole("button", { name: /^Text(\s?has changes)?$/ })
     );
     const opener = inspector.getByRole("button", {
-      name: /^Colour for Colou?r/,
+      name: /^Color for Color/,
     });
     await lowered(page.locator(".nx-inspector"), opener);
 
@@ -491,19 +554,25 @@ test.describe("a builder popup holds still while its content changes", () => {
         '[data-slot="popover-content"].nx-style-inspector__picker'
       ),
       using: async popup => {
-        const custom = popup.getByRole("button", { name: "Custom colour" });
+        const custom = popup.getByRole("button", { name: "Custom color…" });
         return {
-          // The list of colour variables above it. The picker makes room for
-          // the custom section by shortening that list, so the button below
-          // it rises within the popup by design; the list itself stays.
-          pointer: popup.getByRole("listbox", { name: "Colour variables" }),
+          // The list of the site's colours above it, which keeps its rows
+          // as the custom section opens: the picker scrolls as a whole.
+          pointer: popup.getByRole("listbox", { name: "Site colors" }),
           change: async () => {
             await custom.click();
-            await expect(popup.getByLabel("Hex colour")).toBeInViewport();
+            await expect(custom).toHaveAttribute("aria-expanded", "true");
+            await expect(popup.getByLabel("Hex colour")).toBeAttached();
           },
         };
       },
     });
+    // Below the list, which kept its rows: reached by scrolling the picker.
+    const hex = page
+      .locator('[data-slot="popover-content"].nx-style-inspector__picker')
+      .getByLabel("Hex colour");
+    await hex.scrollIntoViewIfNeeded();
+    await expect(hex).toBeInViewport();
   });
 
   test("one side of a block's spacing, as a refusal is said in it", async ({
@@ -534,25 +603,7 @@ test.describe("a builder popup holds still while its content changes", () => {
   });
 
   test("the add picker, as its search narrows the blocks", async ({ page }) => {
-    const id = await createPage(page.request);
-    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
-    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
-      timeout: 60_000,
-    });
-    await expect.poll(async () => (await structure(page)).length).toBe(6);
-    await clearSelection(page);
-    const add = page.getByRole("button", {
-      name: "Add a block between Pricing and Contact",
-      exact: true,
-    });
-    await add.scrollIntoViewIfNeeded();
-    const spot = await boxOf(add);
-    await page.mouse.move(spot.x - 160, spot.y + spot.height / 2 - 3, {
-      steps: 4,
-    });
-    await expect
-      .poll(() => add.evaluate(element => getComputedStyle(element).opacity))
-      .toBe("1");
+    const add = await pointAtAdd(page);
 
     await holdsThrough(page, {
       opener: add,
@@ -634,25 +685,7 @@ test.describe("what may move a builder popup", () => {
   test("the add picker opened low stays inside and scrolls its list", async ({
     page,
   }) => {
-    const id = await createPage(page.request);
-    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
-    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
-      timeout: 60_000,
-    });
-    await expect.poll(async () => (await structure(page)).length).toBe(6);
-    await clearSelection(page);
-    const add = page.getByRole("button", {
-      name: "Add a block between Pricing and Contact",
-      exact: true,
-    });
-    await add.scrollIntoViewIfNeeded();
-    const spot = await boxOf(add);
-    await page.mouse.move(spot.x - 160, spot.y + spot.height / 2 - 3, {
-      steps: 4,
-    });
-    await expect
-      .poll(() => add.evaluate(element => getComputedStyle(element).opacity))
-      .toBe("1");
+    const add = await pointAtAdd(page);
     const from = await boxOf(add);
     expect(from.y, "opened from the lower half").toBeGreaterThan(
       WINDOW.height / 2

@@ -6,7 +6,7 @@
  * The page's header & footer set draws a header around it, and the page has
  * a header block of its own too (a Section whose HTML tag is header, or a
  * placed component marked "Use as: Header"), so a visitor sees two. The
- * notice says so, naming the set, with the ways on: select the page's own
+ * notice says so, with the ways on: select the page's own
  * header, change the page's choice in Page settings, or dismiss it. The same
  * for footers. It never changes the page or its choice.
  *
@@ -36,7 +36,7 @@ export interface DrawnRegionFacts {
   readonly area: LayoutArea;
   /** The header & footer set the region comes from, by id. */
   readonly setId: string;
-  /** That set's title, which the notice names. */
+  /** That set's title. */
   readonly setTitle: string;
 }
 
@@ -147,7 +147,7 @@ function useTwoRegionsNotices({
     return regionsShownTwice(nodes, cards, componentArea).flatMap(
       ({ region, set }) => {
         const key = doubledRegionsKey(pageId, set.setId, region);
-        return dismissed.includes(key) ? [] : [{ region, set, key }];
+        return dismissed.includes(key) ? [] : [{ region, key }];
       }
     );
   }, [nodes, cards, componentArea, pageId, dismissed]);
@@ -163,11 +163,10 @@ function useTwoRegionsNotices({
   };
   return (
     <>
-      {shown.map(({ region, set, key }) => (
+      {shown.map(({ region, key }) => (
         <TwoRegionsNotice
           key={region.area}
           region={region}
-          setTitle={set.setTitle}
           onSelect={() => {
             const first = region.nodeIds[0];
             if (first !== undefined) onSelect(first);
@@ -200,8 +199,8 @@ export function regionsShownTwice(
 }
 
 /** What the notice says for an area shown twice, and Page checks with it. */
-export function twoRegionsWords(area: LayoutArea, setTitle: string): string {
-  return `This page shows two ${area}s: the site ${area} (${setTitle}) and a ${area} block on the page.`;
+export function twoRegionsWords(area: LayoutArea): string {
+  return `This page shows two ${area}s: the site ${area} and a ${area} block on the page.`;
 }
 
 /**
@@ -210,18 +209,16 @@ export function twoRegionsWords(area: LayoutArea, setTitle: string): string {
  */
 function TwoRegionsNotice({
   region,
-  setTitle,
   onSelect,
   onOpenSettings,
   onDismiss,
 }: {
   readonly region: DoubledRegion;
-  readonly setTitle: string;
   readonly onSelect: () => void;
   readonly onOpenSettings: () => void;
   readonly onDismiss: () => void;
 }): React.JSX.Element {
-  const said = twoRegionsWords(region.area, setTitle);
+  const said = twoRegionsWords(region.area);
   const [announced, setAnnounced] = useState("");
   useEffect(() => setAnnounced(said), [said]);
   return (
