@@ -250,6 +250,16 @@ export const DARK_MODE_NOTE_WORDS = {
 } as const;
 
 /**
+ * The link toggle of a value set on four sides as one, a border's width:
+ * pressed, one value sets all four; not pressed, each side is set on its
+ * own, and the row says when they differ.
+ */
+export const SIDE_LINK_WORDS = {
+  sameOnAllSides: "Same on all sides",
+  sidesDiffer: "Sides differ",
+} as const;
+
+/**
  * The import preview's words for a file's colors: the groups it adds, the
  * question where its colors without a group go, and the panel's message
  * about what an import skipped, which stays until dismissed.
