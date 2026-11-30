@@ -149,7 +149,7 @@ describe("a control's tooltip says what it writes", () => {
     mount();
     openTab("Style");
     openSection("size");
-    const screenChoice = screen.getAllByRole("radio", {
+    const screenChoice = screen.getAllByRole("button", {
       name: "Full screen",
     })[0];
     if (screenChoice === undefined) throw new Error("no Full screen choice");

@@ -2,17 +2,21 @@
 
 /**
  * "Inside its parent": how a block takes its place in its parent, in plain
- * words. Width: Fill, Fit or Fixed, and Height the same under a Row or a
- * Grid, each with the line that says what it does and the CSS it writes on
- * hover. A Fit or Fixed block also gets Align: where the parent puts its
- * blocks, or this block's own Left, Center or Right.
+ * words. Width: Fill, Fit or Fixed, with the line that says what it does and
+ * the CSS it writes on hover. A Fit or Fixed block also gets Align: where the
+ * parent puts its blocks, or this block's own Left, Center or Right.
  *
  * A block's width is set here alone: Fixed draws its number under Width,
  * starting at the width the block is drawn at, and Size draws no Width
  * while this one reads a choice. A Button's Full width is Width's Fill.
  *
+ * A block's height is set in Size alone, in every parent: under a Row or a
+ * Grid, Size's Height offers the same Fill, Fit and Fixed
+ * ({@link SizeHeightFields}), its own field drawn under them for Fixed.
+ *
  * Read and written through `plain-layout` by the parent's arrangement at the
- * device being edited: a Row stacked here is a column, and offers no Height.
+ * device being edited: a Row stacked here is a column, and offers no Height
+ * choice.
  *
  * @module plain-parent-controls
  */
@@ -30,7 +34,7 @@ import {
   offersChildPlace,
   planChildPlace,
   planChildSize,
-  planChildWidthReset,
+  planChildSizeReset,
   readChildPlace,
   readChildSize,
   type ChildAxis,
@@ -52,7 +56,7 @@ import {
   StyleTargetContext,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
-import type { ParentLayout } from "./style-inspector";
+import type { ParentLayout, StyleSection } from "./style-inspector";
 
 /** How the selected block's parent lays it out, lent by the Style panel. */
 export const ParentArrangementContext: React.Context<ParentLayout | undefined> =
@@ -101,7 +105,7 @@ function useParentSizing(
   };
 }
 
-/** The ids the settings search knows Width and Height by. */
+/** The ids the settings search knows Width's and Height's choices by. */
 export const CHILD_SIZE_IDS = {
   width: "child:width",
   height: "child:height",
@@ -118,12 +122,16 @@ const WIDTH_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   custom: "Custom: set another way, in the rows below.",
 };
 
-/** What each Height choice does. */
+/**
+ * What each Height choice does. Its choices are drawn in Size, and what
+ * makes it Custom beside its own height (an alignment, or a share of a Row
+ * whose lines run down) is under "Inside its parent".
+ */
 const HEIGHT_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   fill: "Takes the height it's given.",
   fit: "As tall as its content.",
   fixed: "A height you set.",
-  custom: "Custom: set another way, in Size.",
+  custom: "Custom: set another way, under Inside its parent.",
 };
 
 /**
@@ -156,9 +164,10 @@ interface Axis {
 }
 
 /**
- * Width, and Height under a Row or a Grid, at the top of "Inside its
- * parent". Nothing where the parent isn't known (a shared style is worn
- * wherever its blocks sit): the section's rows say what is set.
+ * Width at the top of "Inside its parent", and Align under it. Nothing where
+ * the parent isn't known (a shared style is worn wherever its blocks sit):
+ * the section's rows say what is set. Height is Size's
+ * ({@link SizeHeightFields}).
  */
 export function InsideParentFields({
   surroundings,
@@ -185,11 +194,6 @@ export function InsideParentFields({
   const place = offersChildPlace(parent, tiers.flow)
     ? readChildPlace(tiers, editing, parent, items)
     : undefined;
-  // A Row or a Grid sizes its blocks across too; a column's height is its
-  // blocks' own, set in Size.
-  const height = offersChildAxis(parent, "height", tiers.flow)
-    ? axisOf(tiers, editing, parent, "height", items)
-    : undefined;
   return (
     <div className="nx-inside-parent" data-control="inside-parent">
       <SettingSlot tab="style" ids={WIDTH_SLOT_IDS}>
@@ -197,9 +201,9 @@ export function InsideParentFields({
           axis={width}
           apply={apply}
           field={widthField}
-          reset={widthReset(
-            planChildWidthReset(tiers, editing, parent),
-            surroundings.editing.labelOf(editing),
+          reset={axisReset(
+            planChildSizeReset(tiers, editing, parent, "width"),
+            `Reset Width at ${surroundings.editing.labelOf(editing)}`,
             apply
           )}
         />
@@ -214,11 +218,82 @@ export function InsideParentFields({
           />
         )}
       </SettingSlot>
-      {height === undefined ? null : (
-        <SettingSlot tab="style" ids={[CHILD_SIZE_IDS.height]}>
-          <AxisRow axis={height} apply={apply} />
-        </SettingSlot>
-      )}
+    </div>
+  );
+}
+
+/**
+ * Whether the block's sections can draw Height's Fill / Fit / Fixed: Size
+ * has its Height row to draw them in, and "Inside its parent" the rows they
+ * write, where a value no choice writes is shown and changed. A block
+ * offering only one of the two draws its plain Height, and its rows stay
+ * in view. The one answer the Style tab draws by
+ * ({@link HeightChoicesOffered}) and the settings search files Height's
+ * choices by.
+ */
+export function offersHeightChoices(
+  sections: readonly StyleSection[]
+): boolean {
+  return (
+    sections.some(section => section.key === "inside-parent") &&
+    sections.some(
+      section =>
+        section.key === "size" &&
+        section.properties.some(property => property.property === "height")
+    )
+  );
+}
+
+/**
+ * {@link offersHeightChoices} for the selected block's sections, lent by the
+ * Style tab to Size's Height and to the rows its choices draw.
+ */
+export const HeightChoicesOffered: React.Context<boolean> =
+  React.createContext<boolean>(true);
+
+/**
+ * Size's Height: under a Row or a Grid (a Row not stacked at the edited
+ * device), Fill, Fit and Fixed, writing round one's mapping for that parent,
+ * with Size's own Height field (`field`) drawn under them while Height reads
+ * Fixed or Custom; elsewhere the field alone, as a plain value. One row in
+ * the settings search ({@link HEIGHT_SLOT_IDS}), drawn by the Style tab's
+ * Size section in place of the field.
+ */
+export function SizeHeightFields({
+  surroundings,
+  field,
+}: {
+  surroundings: StyleFieldSurroundings;
+  /** Size's own Height field: units, variables, saved values, its reset. */
+  field: React.ReactNode;
+}): React.JSX.Element {
+  const sizing = useParentSizing(surroundings);
+  const target = React.useContext(StyleTargetContext);
+  const apply = useApply(surroundings, target);
+  const offered = React.useContext(HeightChoicesOffered);
+  if (
+    sizing === undefined ||
+    axisFieldPlace(
+      undefined,
+      offered && offersChildAxis(sizing.parent, "height", sizing.tiers.flow)
+    ) === "alone"
+  ) {
+    return <>{field}</>;
+  }
+  const { parent, tiers, items } = sizing;
+  const editing = surroundings.breakpoint;
+  return (
+    <div className="nx-inside-parent" data-control="size-height">
+      <AxisRow
+        axis={axisOf(tiers, editing, parent, "height", items)}
+        apply={apply}
+        field={field}
+        reset={axisReset(
+          planChildSizeReset(tiers, editing, parent, "height"),
+          `Reset Height at ${surroundings.editing.labelOf(editing)}`,
+          apply
+        )}
+      />
     </div>
   );
 }
@@ -251,18 +326,18 @@ interface AxisReset {
 }
 
 /**
- * Width's reset at the edited device, where something beneath would show
+ * An axis's reset at the edited device, where something beneath would show
  * through once its values here are gone; none otherwise. It stands where a
  * style field's reset does, so the author can make a device follow the
  * wider one again, which no choice does.
  */
-function widthReset(
+function axisReset(
   writes: readonly LayoutWrite[],
-  deviceLabel: string,
+  name: string,
   apply: (writes: readonly LayoutWrite[]) => void
 ): AxisReset | undefined {
   if (writes.length === 0) return undefined;
-  return { name: `Reset Width at ${deviceLabel}`, clear: () => apply(writes) };
+  return { name, clear: () => apply(writes) };
 }
 
 /**
@@ -273,9 +348,19 @@ function widthReset(
 const WIDTH_SLOT_IDS: readonly string[] = [CHILD_SIZE_IDS.width, "width"];
 
 /**
+ * Size's Height row in the settings search: its choices by their id and its
+ * field by the height's own, filed in Size by the index, so a search or
+ * "Only changed" that keeps either keeps the row, choices or field.
+ */
+export const HEIGHT_SLOT_IDS: readonly string[] = [
+  CHILD_SIZE_IDS.height,
+  "height",
+];
+
+/**
  * One axis: its three choices, the line under them, and Fixed's size: the
- * axis's own field where one is given (Width's, from Size), drawn while it
- * reads Fixed or Custom, else a plain size box while it reads Fixed.
+ * axis's own field where one is given (Size's Width or Height), drawn while
+ * it reads Fixed or Custom, else a plain size box while it reads Fixed.
  */
 function AxisRow({
   axis,
@@ -297,7 +382,7 @@ function AxisRow({
   const [typing, setTyping] = React.useState(false);
   const fieldShown =
     field !== undefined &&
-    (typing || widthFieldPlace(size.choice, true) === "inside-parent");
+    (typing || axisFieldPlace(size.choice, true) === "under-choices");
   const writes = {
     fill: layoutWritesText(axis.plan("fill")),
     fit: layoutWritesText(axis.plan("fit")),
@@ -456,10 +541,11 @@ function PlaceRow({
 }
 
 /**
- * The rows a block's share of a flex line is set by. Width's choices write
- * them in a Row, and they stay in view under "Inside its parent" all the
- * same: Grow, Shrink and Starting size say how the share is made, and a
- * value typed there that no choice writes reads Width as Custom.
+ * The rows a block's share of a flex line is set by. The choices of the
+ * size along the line write them in a Row (Width's, or Height's where lines
+ * run down the screen), and they stay in view under "Inside its parent" all
+ * the same: Grow, Shrink and Starting size say how the share is made, and a
+ * value typed there that no choice writes reads that size as Custom.
  */
 const SHARE_ROWS: ReadonlySet<string> = new Set([
   "flexGrow",
@@ -470,42 +556,74 @@ const SHARE_ROWS: ReadonlySet<string> = new Set([
 /**
  * The rows Width and Height draw in plain words while each reads as a
  * choice: they leave the raw rows, as Arrange's do, and come back while that
- * axis reads Custom. A block's share of a Row stays in view
- * ({@link SHARE_ROWS}). None where neither is drawn, as in a style edited
- * on its own. Where the width itself is drawn is {@link widthFieldPlace}'s.
+ * axis reads Custom. A block's share of a Row stays in view whichever size
+ * runs along it ({@link SHARE_ROWS}). None where neither is drawn, as in a
+ * style edited on its own. Where the width itself is drawn is
+ * {@link widthFieldPlace}'s.
  */
 export function useDrawnChildRows(
   surroundings: StyleFieldSurroundings
 ): ReadonlySet<string> {
   const sizing = useParentSizing(surroundings);
+  // Height's choices are drawn only where the block can draw them; else its
+  // rows stay raw rows.
+  const heightOffered = React.useContext(HeightChoicesOffered);
   if (sizing === undefined) return NONE;
   const { parent, tiers, items } = sizing;
   const editing = surroundings.breakpoint;
   const drawn = new Set<string>();
-  for (const axis of ["width", "height"] as const) {
+  const axes = heightOffered
+    ? (["width", "height"] as const)
+    : (["width"] as const);
+  for (const axis of axes) {
     if (!offersChildAxis(parent, axis, tiers.flow)) continue;
     if (
       readChildSize(tiers, editing, parent, axis, items).choice === "custom"
     ) {
       continue;
     }
-    const width = axis === "width";
     for (const row of childAxisRows(parent, axis, tiers.flow)) {
-      if (!width || !SHARE_ROWS.has(row)) drawn.add(row);
+      if (!SHARE_ROWS.has(row)) drawn.add(row);
     }
   }
   return drawn;
 }
 
 /**
- * Where a block's Width field (Size's `width` row) is drawn:
+ * Where an axis's own field (Size's Width or Height) is drawn beside its
+ * Fill / Fit / Fixed choices:
+ *
+ * - `alone`, as a plain value field, where no choices are drawn for the
+ *   axis: no parent is known, or the parent offers none (a Height under a
+ *   Stack);
+ * - `under-choices` while the axis reads Fixed or Custom, or before it has
+ *   been read: the one place its size is typed;
+ * - `none` while it reads Fill or Fit, whose choice is the size.
+ *
+ * The one answer both axes draw by, and Width's place in the settings
+ * search ({@link widthFieldPlace}) is derived from.
+ */
+export function axisFieldPlace(
+  choice: ChildSize["choice"] | undefined,
+  drawsChoices: boolean
+): FieldPlace {
+  if (!drawsChoices) return "alone";
+  return choice === "fill" || choice === "fit" ? "none" : "under-choices";
+}
+
+/** Where an axis's own field is drawn: see {@link axisFieldPlace}. */
+export type FieldPlace = "alone" | "under-choices" | "none";
+
+/**
+ * Where a block's Width field (Size's `width` row) is drawn, in sections:
+ * {@link axisFieldPlace} for the width, whose choices are drawn under
+ * "Inside its parent":
  *
  * - `size`, in Size, where "Inside its parent" draws no Width: no parent is
  *   known (a style edited on its own, a component's top block) or the block
  *   has no "Inside its parent" section;
- * - `inside-parent`, under Width there, while Width reads Fixed or Custom,
- *   or before it has been read: the one place a block's width is typed;
- * - `none` while Width reads Fill or Fit, whose choice is the width.
+ * - `inside-parent`, under Width there;
+ * - `none` while Width reads Fill or Fit.
  *
  * The one answer the Style tab draws by and the settings search keeps by,
  * so a search finds the field where it is drawn.
@@ -514,9 +632,14 @@ export function widthFieldPlace(
   choice: ChildSize["choice"] | undefined,
   drawsWidth: boolean
 ): WidthPlace {
-  if (!drawsWidth) return "size";
-  return choice === "fill" || choice === "fit" ? "none" : "inside-parent";
+  return WIDTH_PLACES[axisFieldPlace(choice, drawsWidth)];
 }
+
+const WIDTH_PLACES: Readonly<Record<FieldPlace, WidthPlace>> = {
+  alone: "size",
+  "under-choices": "inside-parent",
+  none: "none",
+};
 
 /** Where a block's Width field is drawn: see {@link widthFieldPlace}. */
 export type WidthPlace = "size" | "inside-parent" | "none";

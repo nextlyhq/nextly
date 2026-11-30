@@ -1214,12 +1214,16 @@ reads **Arrange: Custom** with the CSS rows that hold it; **Use plain controls**
 it to the nearest plain choice.
 
 Every block with a size says how it takes its place in its parent, under **Style → Inside
-its parent**: **Width: Fill**, **Fit** or **Fixed**, and **Height** the same when the
-parent arranges as a Row or a Grid. Fill takes the space it's given, Fit is as wide as its
-content, and Fixed is a width you set. Each choice writes what it means for the parent's
-arrangement at the device you're editing: in a Row, Fill takes the rest of the row. In a
-Row stacked on that device, a block is sized as in a Stack and Height isn't offered there.
-Values that match no choice read as **Custom**, with the CSS rows that hold them.
+its parent**: **Width: Fill**, **Fit** or **Fixed**. Fill takes the space it's given, Fit is
+as wide as its content, and Fixed is a width you set. A block's height is set in **Style →
+Size**, in every parent: when the parent arranges as a Row or a Grid, **Height** offers the
+same Fill, Fit and Fixed there, with Fixed's number under them; otherwise it is a plain
+value. Each choice writes what it means for the parent's arrangement at the device you're
+editing: in a Row, Fill takes the rest of the row. In a Row stacked on that device, a block
+is sized as in a Stack and Height is a plain value there. Values that match no choice read
+as **Custom**, with the CSS rows that hold them. **Min height** and **Max height** sit in
+Size beside **Min width** and **Max width**; a Section's Min height has a **Full screen**
+button, which sets it to the screen's height and, pressed again, takes that away.
 
 A Fit or Fixed block sits where its parent puts its blocks: centered in a centered
 Section, at the end under one aligned to the end, at the start otherwise. Under a Stack, a

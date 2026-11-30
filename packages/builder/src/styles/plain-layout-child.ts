@@ -856,26 +856,28 @@ export interface ParentItems {
 }
 
 /**
- * What resets Width at the edited device, so it follows what lies beneath
- * again (a wider device's width, a shared style's): a clear of each
- * property Width's choices write that the target stores here, and of an
- * inline margin Align or a choice put here: an auto one, or a 0 undoing an
- * auto beneath (as `ownPlace` reads it). Any other margin is the author's
- * spacing, and stays. Empty where nothing beneath would show through, as at
- * the widest device of a block wearing nothing: there a choice is the
- * block's own, changed by choosing another.
+ * What resets a size at the edited device, so it follows what lies beneath
+ * again (a wider device's size, a shared style's): a clear of each property
+ * the size's choices write that the target stores here, and, for the
+ * width, of an inline margin Align or a choice put here: an auto one, or a
+ * 0 undoing an auto beneath (as `ownPlace` reads it). Any other margin is
+ * the author's spacing, and stays. Empty where nothing beneath would show
+ * through, as at the widest device of a block wearing nothing: there a
+ * choice is the block's own, changed by choosing another.
  */
-export function planChildWidthReset(
+export function planChildSizeReset(
   tiers: LayoutTiers,
   editing: string,
-  parent: ParentArrangement
+  parent: ParentArrangement,
+  axis: ChildAxis
 ): LayoutWrite[] {
-  if (roleOf(parent, "width", tiers.flow) === null) return [];
+  if (roleOf(parent, axis, tiers.flow) === null) return [];
   const own = tiers.own(editing);
   const rows = new Set<LayoutProperty>([
-    "width",
-    ...childAxisRows(parent, "width", tiers.flow),
-    ...childPlaceRows(parent, tiers.flow),
+    SIZE_OF[axis].size,
+    ...childAxisRows(parent, axis, tiers.flow),
+    // Align is drawn under Width, so its place is the width's to reset.
+    ...(axis === "width" ? childPlaceRows(parent, tiers.flow) : []),
   ]);
   const beneath = surviving(tiers, editing);
   const held = [...rows].filter(
@@ -887,6 +889,15 @@ export function planChildWidthReset(
   );
   if (!held.some(property => beneath[property] !== undefined)) return [];
   return held.map(property => ({ device: editing, property, value: null }));
+}
+
+/** What resets Width at the edited device: {@link planChildSizeReset}. */
+export function planChildWidthReset(
+  tiers: LayoutTiers,
+  editing: string,
+  parent: ParentArrangement
+): LayoutWrite[] {
+  return planChildSizeReset(tiers, editing, parent, "width");
 }
 
 /** The writes a Width choice makes: {@link planChildSize} for the width. */
