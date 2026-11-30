@@ -234,13 +234,14 @@ describe("core/menu on the published page", () => {
       host(site()).ctx
     );
     expect(body.textContent).not.toContain("Archive");
-    const lists = within(body).getAllByRole("list");
+    // Hidden too: a dropdown's list is shut until its toggle opens it.
+    const lists = within(body).getAllByRole("list", { hidden: true });
     // The menu's list, and one dropdown under "More".
     expect(lists).toHaveLength(2);
     expect(body.textContent).toContain("More");
     expect(
       within(body)
-        .getAllByRole("link")
+        .getAllByRole("link", { hidden: true })
         .map(link => link.textContent)
     ).toEqual(["Repairs"]);
   });
@@ -287,22 +288,29 @@ describe("core/menu on the published page", () => {
   });
 });
 
-/** The `aria-current` and part marks of each link, by its words. */
+/**
+ * The `aria-current` and part marks of each link, and of a label-only top's
+ * toggle and fold, by its words. An arrow toggle draws no words, and its
+ * top's link carries the mark.
+ */
 function marks(body: HTMLElement): Record<string, string> {
   return Object.fromEntries(
-    [...body.querySelectorAll("nav a, nav span")].map(element => {
-      const classes = element.getAttribute("class") ?? "";
-      const look = classes.includes("current-link")
-        ? "current"
-        : classes.includes("current-area")
-          ? "area"
-          : "none";
-      const current = element.getAttribute("aria-current");
-      return [
-        element.textContent ?? "",
-        current === null ? look : `${look}+${current}`,
-      ];
-    })
+    [...body.querySelectorAll("nav a, nav button, nav summary")]
+      .filter(element => (element.textContent ?? "") !== "")
+      .filter(element => !(element.textContent ?? "").startsWith("More in "))
+      .map(element => {
+        const classes = element.getAttribute("class") ?? "";
+        const look = classes.includes("current-link")
+          ? "current"
+          : classes.includes("current-area")
+            ? "area"
+            : "none";
+        const current = element.getAttribute("aria-current");
+        return [
+          element.textContent ?? "",
+          current === null ? look : `${look}+${current}`,
+        ];
+      })
   );
 }
 
