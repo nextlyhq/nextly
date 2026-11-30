@@ -638,8 +638,10 @@ describe("a Menu on the content route", () => {
       ["About us", "/about-us"],
       ["Ada", "/authors/ada"],
     ]);
-    // Each link asked the site's own resolver, not the store's batch.
-    expect(storeReads.every(read => read.length === 1)).toBe(true);
+    // Each link asked the site's own resolver, which asked the store for
+    // the page links one by one (the menu's page among them), never its
+    // batch.
+    expect([...storeReads].sort()).toEqual([["pages:p1"], ["pages:p2"]]);
   });
 
   it("makes no read of the store for a batch the cache already holds", async () => {
