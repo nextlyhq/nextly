@@ -54,9 +54,17 @@ export function editingWords(
   area: RegionArea,
   reach: RegionReach,
   /** When the latest version's unpublished changes were made, if it has any. */
-  unpublishedFrom: string | undefined
+  unpublishedFrom: string | undefined,
+  /**
+   * The header & footer the region comes from. The site default's is the
+   * site header; any other's is named for it: "the Pricing header".
+   */
+  source?: { readonly title: string; readonly isDefault: boolean }
 ): { bar: string; entered: string } {
-  const word = areaWord(area);
+  const word =
+    source === undefined || source.isDefault
+      ? `site ${areaWord(area)}`
+      : `${source.title} ${areaWord(area)}`;
   const pages = pagesPhrase(reach);
   const shows =
     pages === undefined
@@ -67,8 +75,8 @@ export function editingWords(
       ? ""
       : ` · Unpublished changes from ${changedWhen(unpublishedFrom)}`;
   return {
-    bar: `Editing the site ${word} · ${shows}${draft}`,
-    entered: `Editing the site ${word}. ${capitalized(shows)}.`,
+    bar: `Editing the ${word} · ${shows}${draft}`,
+    entered: `Editing the ${word}. ${capitalized(shows)}.`,
   };
 }
 

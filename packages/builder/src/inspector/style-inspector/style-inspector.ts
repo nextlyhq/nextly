@@ -59,6 +59,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { GAP_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -249,6 +250,36 @@ export interface StyleInspection {
 }
 
 /**
+ * The style catalog entries a block of a type supports, asked of the engine:
+ * `supports` is a capability declaration whose meaning is the registry's.
+ * Empty where the registry has no definition.
+ */
+function supportedStyleEntries(
+  type: string
+): ReturnType<typeof stylePropertiesForSupports> {
+  const definition = getBlock(type);
+  return definition === undefined
+    ? []
+    : stylePropertiesForSupports(definition.supports);
+}
+
+/** The catalog properties among supported entries. */
+function offeredOf(
+  supported: ReturnType<typeof stylePropertiesForSupports>
+): ReadonlySet<string> {
+  return new Set(supported.map(entry => entry.property));
+}
+
+/**
+ * The style properties a block of a type offers: what the Style tab draws
+ * controls for, so a control that writes others with its own (a centered
+ * pin's margins and size) can ask whether the block offers them too.
+ */
+export function offeredStyleProperties(type: string): ReadonlySet<string> {
+  return offeredOf(supportedStyleEntries(type));
+}
+
+/**
  * Describe the selected block's style surface, or `null` when there is none.
  *
  * `null` for no selection and for an id the document no longer holds — but NOT
@@ -267,7 +298,6 @@ export function inspectStyle(
 ): StyleInspection | null {
   const node = selectedNode(document, selectedId);
   if (node === null) return null;
-  const definition = getBlock(node.type);
   // The envelope every control below reads: the target's, which is the
   // node's own unless a shared style is being edited.
   const styles = options?.styles ?? node.styles;
@@ -283,11 +313,8 @@ export function inspectStyle(
   // block that supports nothing: the retaining pass below still finds every
   // stored property, so the panel offers exactly the properties that ARE on the
   // page and offers each of them clear-only.
-  const supported =
-    definition === undefined
-      ? []
-      : stylePropertiesForSupports(definition.supports);
-  const offered = new Set(supported.map(entry => entry.property));
+  const supported = supportedStyleEntries(node.type);
+  const offered = offeredOf(supported);
   // Plus anything this node ALREADY stores here, whether the block still
   // supports it or not. Measured: neither `validation.ts` nor `compile-page.ts`
   // consults `supports`, so a value written before a block update removed the
@@ -837,11 +864,11 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   flexGrow: "Grow",
   flexShrink: "Shrink",
   flexBasis: "Starting size",
-  // The room between a container's blocks, as an author asks for it; rows
-  // and columns apart where a Grid sets them separately.
-  gap: "Space between",
-  rowGap: "Between rows",
-  columnGap: "Between columns",
+  // The room between a container's blocks, from the glossary; rows and
+  // columns apart where a Grid sets them separately.
+  gap: GAP_WORDS.gap,
+  rowGap: GAP_WORDS.rowGap,
+  columnGap: GAP_WORDS.columnGap,
   // What it is in an author's words: an entrance animation.
   appear: "Animation when it appears",
 };
@@ -852,6 +879,10 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
  */
 const SUMMARIES: Readonly<Record<string, string>> = {
   opacity: "How solid the element is, from 0 (clear) to 100 percent.",
+  // What a gap is, in the panel's words, set apart or not.
+  gap: GAP_WORDS.hint,
+  rowGap: GAP_WORDS.hint,
+  columnGap: GAP_WORDS.hint,
 };
 
 /**

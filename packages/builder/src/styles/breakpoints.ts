@@ -532,3 +532,16 @@ export function breakpointQueries(
   }
   return queries;
 }
+
+/**
+ * Every viewport tier the page's styles are written for, in their order, the
+ * base (widest) first, as the engine answers it: the order a target's own
+ * values cascade in, though the switcher offers one tier of each width.
+ */
+export function compiledViewportOrder(
+  breakpoints: BreakpointSet | undefined
+): string[] {
+  return breakpointContexts(breakpoints)
+    .filter(context => context.axis === "viewport")
+    .map(context => context.id);
+}

@@ -28,6 +28,18 @@ export const GAP_WORDS = {
   hint: "Space between the blocks inside",
   // The Spread choice that pushes the blocks apart to fill the row.
   spreadOut: "Spread out",
+  // Under Align while Spread is on, which then places the blocks along the
+  // line it spreads them on: across a row, or from top to bottom.
+  spreadHoldsAcross:
+    "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+  spreadHoldsDown:
+    "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
+  // After an Align press that changes only the place Spread holds: CSS has
+  // one slot there, which Spread fills, so nothing moves and nothing is kept.
+  nothingMovesAcross:
+    "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+  nothingMovesDown:
+    "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom.",
   // The built-in gap variables. "Space between paragraphs" is not a gap and
   // keeps its name.
   defaultGap: "Default gap",
@@ -121,10 +133,58 @@ export const POSITION_WORDS = {
   absolute: "Absolute",
   fixed: "Fixed",
   sticky: "Sticky",
+  // The line under each choice, saying what it does.
+  defaultHint: "Sits in the page's flow, where it falls.",
+  relativeHint:
+    "Stays in the flow; its offsets nudge it, and blocks inside can be pinned to it.",
   absoluteHint: "Placed on top of its parent, out of the flow.",
+  fixedHint: "Stays in the same spot on the screen as the page scrolls.",
+  stickyHint: "Scrolls with the page, then holds at its offset.",
   overlapOrder: "Overlap order",
   overlapOrderHint: "Higher numbers sit in front.",
+  // "Pin to": the nine points of a block's frame, and offsets set another way.
+  pinTo: "Pin to",
+  topLeft: "Top left",
+  topCenter: "Top center",
+  topRight: "Top right",
+  middleLeft: "Middle left",
+  center: "Center",
+  middleRight: "Middle right",
+  bottomLeft: "Bottom left",
+  bottomCenter: "Bottom center",
+  bottomRight: "Bottom right",
+  custom: "Custom",
+  // Where the block's lines run down the page, so it has no plain top and
+  // left to pin to.
+  pinUnavailable:
+    "Pin to works where lines run across the block. Set the offsets below instead.",
+  // Before the canvas has measured the block, which way its lines run.
+  pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
+  // A middle point writes margins and a size, which some blocks don't offer.
+  middleNeedsSpacing:
+    "This block doesn't offer spacing and size, so it can't be pinned to a middle point.",
+  // A shared style is worn by blocks of either text direction.
+  sharedPinFollowsText:
+    "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
+  // In a block or shared style, which has no parent of its own.
+  framedOnlyIfPositioned:
+    "The block's parent becomes its frame only if it is positioned.",
 } as const;
+
+/** What the panel says when choosing Absolute made a block's parent its frame. */
+export function parentIsNowItsFrame(name: string): string {
+  return `Its parent ${name} is now its frame. Undo puts it back.`;
+}
+
+/** What the panel says when a parent offering no Position can't be the frame. */
+export function parentOffersNoPosition(name: string): string {
+  return `Its parent ${name} doesn't offer Position, so it can't be its frame: the block is placed against a box further up.`;
+}
+
+/** What the panel says when a locked parent could not be made the frame. */
+export function parentLockedNotFrame(name: string): string {
+  return `Its parent ${name} is locked, so it can't be its frame: the block is placed against a box further up.`;
+}
 
 /** How a picture fills its box. */
 export const IMAGE_FIT_WORDS = {
@@ -191,6 +251,44 @@ export function headerAndFooterLabel(name: string, isDefault: boolean): string {
   return isDefault
     ? HEADER_FOOTER_WORDS.siteDefault
     : headerAndFooterNamed(name);
+}
+
+/**
+ * A site with one header & footer, its default, shown as the site's own
+ * rather than one of a list: a page's menu offers it, None, and a different
+ * header for this page alone; the Pages panel says when a page's choice of
+ * one is not saved yet.
+ */
+export const ONE_HEADER_WORDS = {
+  siteHeaderAndFooter: "Site header & footer",
+  sameOnEveryPage: "The same on every page",
+  noneOnThisPage: "No header or footer on this page",
+  differentHeader: "Use a different header on this page",
+  startsAsCopy: "Starts as a copy of the site header",
+  notSavedYet: "Not saved yet",
+} as const;
+
+/** "Pricing now has its own header, a copy of the site header." */
+export function ownHeaderMade(page: string): string {
+  return `${page} now has its own header, a copy of the site header.`;
+}
+
+/**
+ * "The Pricing header stays in Components because another page uses it
+ * now.": an Undo that took the page's own header & footer back but kept its
+ * header, which something else places by then.
+ */
+export function ownHeaderKeptInUse(page: string): string {
+  return `The ${page} header stays in Components because another page uses it now.`;
+}
+
+/**
+ * "The Pricing header's delete stopped part-way. Delete it from Components
+ * to finish.": an Undo whose delete of the copied header started and could
+ * not be carried to its end; the author's own delete resumes from there.
+ */
+export function ownHeaderDeleteUnfinished(page: string): string {
+  return `The ${page} header's delete stopped part-way. Delete it from Components to finish.`;
 }
 
 /**

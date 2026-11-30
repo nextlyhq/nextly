@@ -42,7 +42,21 @@ vi.mock("./entry-block-resolver", async () => {
     render: ({ className, props }) =>
       createElement("p", { className, "data-testid": "drawn" }, props.text),
   });
-  const resolver = createBlockResolver([text] as never);
+  // A header's button: a link, as the published Button block draws one.
+  const button = defineBlock<{ text: string }>({
+    name: "acme/button",
+    version: 1,
+    description: "A link styled as a button.",
+    example: { props: { text: "" } },
+    defaultProps: { text: "" },
+    render: ({ className, props }) =>
+      createElement(
+        "a",
+        { className, href: "/contact", "data-testid": "drawn" },
+        props.text
+      ),
+  });
+  const resolver = createBlockResolver([text, button] as never);
   return { entryBlockResolver: () => resolver };
 });
 
@@ -158,6 +172,42 @@ afterEach(() => {
 });
 
 describe("a header & footer set's picture", () => {
+  it("draws the header's links as plain text, so a row that is a link holds no link", () => {
+    const header = {
+      ...textComponent("a3", ""),
+      nodes: [
+        {
+          id: "00000000-0000-4000-8000-0000000000a4",
+          type: "acme/button",
+          version: 1,
+          props: { text: "Contact us" },
+        },
+      ],
+    } as unknown as BlockDocument;
+    const show = showOnScreen();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { getByTestId } = render(
+      // The Pages panel's row: a link around the set's picture.
+      <a href="/header-footer" data-testid="row">
+        <Picture
+          picture={[{ area: "header", componentId: "linked" }]}
+          definitions={{ linked: header }}
+          complete
+        />
+      </a>
+    );
+    act(() => show());
+    const row = getByTestId("row");
+    expect(drawnText(row)).toEqual(["Contact us"]);
+    expect(row.querySelectorAll("a, button")).toHaveLength(0);
+    expect(
+      errors.mock.calls.filter(call =>
+        /cannot be a descendant of/.test(call.map(String).join(" "))
+      )
+    ).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("draws its published header above its footer", () => {
     const container = draw(BOTH);
     expect(
