@@ -210,9 +210,13 @@ test.describe("a Button's icon", () => {
     if ((await iconHeading.getAttribute("aria-expanded")) !== "true") {
       await iconHeading.click();
     }
-    const panel = page.locator('[role="tabpanel"]:not([hidden])');
-    await expect(panel.getByText("Size", { exact: true })).toBeVisible();
-    await expect(panel.getByText("Gap", { exact: true })).toBeVisible();
+    // Read from inside the Icon group, so the Size group's own heading
+    // isn't mistaken for the row.
+    const group = page
+      .locator('[role="tabpanel"]:not([hidden])')
+      .getByRole("region", { name: /^Icon/ });
+    await expect(group.getByRole("textbox", { name: /^Size/ })).toBeVisible();
+    await expect(group.getByRole("textbox", { name: /^Gap/ })).toBeVisible();
 
     // The control: a Button with no icon shows no Icon group at all.
     await expect(await styleOf(page, "plain")).toHaveCount(0);
