@@ -36,6 +36,7 @@ import {
 } from "../templates/entry-designs-contract";
 import {
   TEMPLATE_ACTIONS_ROUTE_PATH,
+  type ArticlePart,
   type TemplateAction,
   type TemplateActionResult,
 } from "../templates/template-actions-contract";
@@ -238,6 +239,33 @@ export const TEMPLATE_INTRO_WORDS = {
   otherCollections: "Other collections",
 } as const;
 
+/** What the Article line calls each part it names. */
+const ARTICLE_PART_WORDS: Readonly<Record<ArticlePart, string>> = {
+  title: "title",
+  image: "image",
+  date: "date",
+  body: "body",
+};
+
+/** Every part, named while the site has not yet said which it connects. */
+const EVERY_ARTICLE_PART: readonly ArticlePart[] = [
+  "title",
+  "image",
+  "date",
+  "body",
+];
+
+/** Blank's line, also Article's where it would connect nothing. */
+const BLANK_SAYS = "An empty canvas. Connect fields as you go.";
+
+/** `words` as one list: "a", "a and b", "a, b and c". */
+function listed(words: readonly string[]): string {
+  const last = words.at(-1) ?? "";
+  return words.length < 2
+    ? last
+    : `${words.slice(0, -1).join(", ")} and ${last}`;
+}
+
 /**
  * What the "Design how each post looks" dialog says: the collection's first
  * template, its address and what it starts from. "post" stands for the
@@ -268,13 +296,19 @@ export const TEMPLATE_CREATE_WORDS = {
   retry: "Retry",
   startFrom: "Start from",
   article: "Article",
-  /** Article's line: the parts the start connects, the title where there is one. */
-  articleSays: (title: boolean): string =>
-    title
-      ? "Title, image, date and body, already connected"
-      : "Image, date and body, already connected",
+  /**
+   * Article's line: the parts the start connects, as the site's dry run
+   * answers them, or every part until it has (`null`). Where it would
+   * connect nothing it starts empty, and says so in Blank's words.
+   */
+  articleSays: (connects: readonly ArticlePart[] | null): string => {
+    const parts = connects ?? EVERY_ARTICLE_PART;
+    if (parts.length === 0) return BLANK_SAYS;
+    const names = parts.map(part => ARTICLE_PART_WORDS[part]);
+    return `${capitalized(listed(names))}, already connected`;
+  },
   blank: "Blank",
-  blankSays: "An empty canvas. Connect fields as you go.",
+  blankSays: BLANK_SAYS,
   savedDraft: "Saved as a draft.",
   cancel: "Cancel",
   create: "Create and open builder",
