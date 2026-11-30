@@ -212,6 +212,22 @@ const VARIANTS: readonly Variant[] = [
     without: [],
   },
   { name: "List", type: "core/list", props: { items: ["a"] }, ...FLOW },
+  // A navigation landmark of links, so never offered inside a link.
+  {
+    name: "Menu",
+    type: "core/menu",
+    props: { links: [{ id: "home", label: "Home", href: "/" }] },
+    is: ["flow", "interactive"],
+    without: [],
+  },
+  // With no links it draws nothing on the page, so it nests nothing anywhere.
+  {
+    name: "Menu with no links",
+    type: "core/menu",
+    props: { links: [] },
+    is: [],
+    without: [],
+  },
   {
     name: "Image",
     type: "core/image",
