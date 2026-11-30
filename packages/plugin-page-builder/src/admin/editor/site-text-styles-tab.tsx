@@ -65,6 +65,9 @@ export function TextStylesTab({
       access={access}
       pageBlocks={pageBlocks}
       onTokens={studio.onChange}
+      // Each move of a text style ends the author's change, so it is its
+      // own step to undo, as every other Design move is.
+      onSettle={studio.onSettle}
     />
   );
 }
