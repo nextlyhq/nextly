@@ -1,9 +1,13 @@
 "use client";
 
 /**
- * A colour row's moves in its ⋯ menu: Move up, Move down, and Move to
- * group…, which lists the site's other named groups. Each one writes only the
- * colour's display group and the colour order, never its code name or value.
+ * A Design row's moves. A colour's ⋯ menu has Move up, Move down, and Move
+ * to group…, which lists the site's other named groups. A type size's, a
+ * spacing's, a radius's or a shadow's has Move up and Move down within its
+ * own list. Its row moves with Alt+Up and Alt+Down too, and can be dragged.
+ *
+ * Each move writes only display fields: a colour's group and the site's
+ * stored order, never a code name, a value or the site's CSS.
  *
  * @module colour-move-items
  */
@@ -15,10 +19,19 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "@nextlyhq/ui";
+import { ArrowDown, ArrowUp, FolderInput } from "lucide-react";
 import * as React from "react";
+
+import { DESIGN_ORDER_WORDS } from "../../editor-words";
 
 import { ColourGroupHostContext, useColourGroupNames } from "./colour-group-ui";
 import { colourGroups, moveColour, moveColourToGroup } from "./colour-groups";
+import { DesignMenuItem } from "./design-menu-item";
+import {
+  moveVariable,
+  variableList,
+  variablePlace,
+} from "./tokens-studio-order";
 
 /** Where a colour sits: whether anything is above it, or below it. */
 function edgesOf(
@@ -34,6 +47,40 @@ function edgesOf(
     last: at === -1 || at === flat.length - 1,
     group: flat[at]?.group,
   };
+}
+
+/**
+ * Move up and Move down after a line, each grayed at its end of the list
+ * with the reason: the one drawing of them, for colours and values alike.
+ */
+function UpAndDown({
+  first,
+  last,
+  onMove,
+}: {
+  first: boolean;
+  last: boolean;
+  onMove: (by: -1 | 1) => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DesignMenuItem
+        icon={ArrowUp}
+        reason={first ? DESIGN_ORDER_WORDS.atTop : undefined}
+        onSelect={() => onMove(-1)}
+      >
+        {DESIGN_ORDER_WORDS.moveUp}
+      </DesignMenuItem>
+      <DesignMenuItem
+        icon={ArrowDown}
+        reason={last ? DESIGN_ORDER_WORDS.atBottom : undefined}
+        onSelect={() => onMove(1)}
+      >
+        {DESIGN_ORDER_WORDS.moveDown}
+      </DesignMenuItem>
+    </>
+  );
 }
 
 export function ColourMoveItems({
@@ -63,22 +110,23 @@ export function ColourMoveItems({
   ).filter(name => name !== group);
   return (
     <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        disabled={first}
-        onSelect={() => moved(moveColour(tokens, identity, -1))}
-      >
-        Move up
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        disabled={last}
-        onSelect={() => moved(moveColour(tokens, identity, 1))}
-      >
-        Move down
-      </DropdownMenuItem>
+      <UpAndDown
+        first={first}
+        last={last}
+        onMove={by => moved(moveColour(tokens, identity, by))}
+      />
       {others.length === 0 ? null : (
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Move to group…</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger className="nx-vars__menu-item">
+            <FolderInput
+              aria-hidden="true"
+              size={14}
+              className="nx-vars__menu-icon"
+            />
+            <span className="nx-vars__menu-words">
+              {DESIGN_ORDER_WORDS.moveToGroup}
+            </span>
+          </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="nx-vars__menu">
             {others.map(name => (
               <DropdownMenuItem
@@ -95,4 +143,156 @@ export function ColourMoveItems({
       )}
     </>
   );
+}
+
+/* ------------------------------------------------- values other than colours */
+
+/**
+ * What the rows of one Design view share for moving values: which value is
+ * being dragged, and what the panel does after a move, which keeps the
+ * moved row focused where it is drawn now.
+ */
+export interface ValueOrderHost {
+  /** The set the view shows, and its write for a drop on a list's heading. */
+  readonly tokens: SiteTokenSet;
+  readonly commit: (next: SiteTokenSet) => void;
+  readonly dragging: string | null;
+  readonly setDragging: (identity: string | null) => void;
+  readonly onMoved: (key: string) => void;
+}
+
+export const ValueOrderContext: React.Context<ValueOrderHost | undefined> =
+  React.createContext<ValueOrderHost | undefined>(undefined);
+
+/** Whether a row is a colour, which moves by its own rules. */
+function isColourRow(row: { readonly kind: string }): boolean {
+  return row.kind === "color";
+}
+
+/**
+ * A value's moves in its ⋯ menu: Move up and Move down within its own list,
+ * grayed at either end. Nothing for a colour, which has its own.
+ */
+export function ValueMoveItems({
+  row,
+  tokens,
+  onChange,
+}: {
+  row: {
+    readonly key: string;
+    readonly identity: string;
+    readonly kind: string;
+  };
+  tokens: SiteTokenSet;
+  onChange: (tokens: SiteTokenSet) => void;
+}): React.JSX.Element | null {
+  const move = useValueRowMove(row, tokens, onChange);
+  if (move === undefined) return null;
+  const { first, last } = variablePlace(tokens, row.identity);
+  return <UpAndDown first={first} last={last} onMove={move} />;
+}
+
+/**
+ * A value's move one place up or down its list, by its menu or by Alt+Up
+ * and Alt+Down; `undefined` for a colour. A move past either end changes
+ * nothing. The panel is told after, so the row keeps the focus.
+ */
+export function useValueRowMove(
+  row: {
+    readonly key: string;
+    readonly identity: string;
+    readonly kind: string;
+  },
+  tokens: SiteTokenSet,
+  onChange: (tokens: SiteTokenSet) => void
+): ((by: -1 | 1) => void) | undefined {
+  const host = React.useContext(ValueOrderContext);
+  if (isColourRow(row)) return undefined;
+  return by => {
+    const next = moveVariable(tokens, row.identity, { by });
+    if (next === undefined) return;
+    onChange(next);
+    host?.onMoved(row.key);
+  };
+}
+
+/** A dragged value dropped: before a row of its list, or at its end. */
+function dropValue(
+  host: ValueOrderHost,
+  tokens: SiteTokenSet,
+  onChange: (tokens: SiteTokenSet) => void,
+  before: string | undefined,
+  /** The list dropped on, by identity: a drop on another list does nothing. */
+  list: readonly string[]
+): void {
+  const dragged = host.dragging;
+  host.setDragging(null);
+  if (dragged === null || !list.includes(dragged)) return;
+  const next = moveVariable(tokens, dragged, { before });
+  if (next !== undefined) onChange(next);
+}
+
+/** What a drop target that takes a dragged value accepts. */
+function acceptsDrag(host: ValueOrderHost): React.DragEventHandler {
+  return event => {
+    if (host.dragging === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  };
+}
+
+/**
+ * A value row's drag: it can be picked up, and a value of its own list
+ * dropped on it lands before it. Nothing for a colour, which has its own,
+ * or where the row cannot change.
+ */
+export function useValueRowDrag(
+  row: { readonly identity: string; readonly kind: string },
+  tokens: SiteTokenSet,
+  onChange: (tokens: SiteTokenSet) => void,
+  changing: boolean
+): React.LiHTMLAttributes<HTMLLIElement> {
+  const host = React.useContext(ValueOrderContext);
+  if (host === undefined || !changing || isColourRow(row)) return {};
+  const { identity } = row;
+  return {
+    draggable: true,
+    onDragStart: event => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", identity);
+      host.setDragging(identity);
+    },
+    onDragEnd: () => host.setDragging(null),
+    onDragOver: acceptsDrag(host),
+    onDrop: event => {
+      event.preventDefault();
+      event.stopPropagation();
+      dropValue(
+        host,
+        tokens,
+        onChange,
+        identity,
+        variableList(tokens, identity)
+      );
+    },
+  };
+}
+
+/**
+ * A list heading's drop: a value of that list dropped on it goes to its
+ * end. `list` is what the list shows, by identity.
+ */
+export function useValueListDrop(
+  list: readonly string[],
+  changing: boolean
+): React.HTMLAttributes<HTMLDivElement> {
+  const host = React.useContext(ValueOrderContext);
+  if (host === undefined || !changing || list.length === 0) return {};
+  return {
+    onDragOver: acceptsDrag(host),
+    onDrop: event => {
+      event.preventDefault();
+      dropValue(host, host.tokens, host.commit, undefined, list);
+    },
+  };
 }

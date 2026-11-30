@@ -155,17 +155,23 @@ describe("the Spacing tab's groups", () => {
     const names = namesIn("Spacing");
     for (const name of names.filter(n => n.startsWith("Section padding"))) {
       // The whole name, never cut to a shared start such as "Section…".
-      expect(name).toMatch(/^Section padding(, (compact|roomy))? \((top and bottom|sides)\)$/);
+      expect(name).toMatch(
+        /^Section padding(, (compact|roomy))? \((top and bottom|sides)\)$/
+      );
     }
     expect(names.filter(n => n.startsWith("Section padding"))).toHaveLength(6);
     // One flat list: every row a value, no row or heading that folds others.
     expect(region.querySelectorAll("ul")).toHaveLength(1);
     expect(
-      region.querySelectorAll(".nx-vars__list .nx-vars__group, .nx-vars__list [data-fold]")
+      region.querySelectorAll(
+        ".nx-vars__list .nx-vars__group, .nx-vars__list [data-fold]"
+      )
     ).toHaveLength(0);
     const items = [...region.querySelectorAll(".nx-vars__list > li")];
     expect(items).toHaveLength(names.length);
-    expect(items.every(li => li.querySelector(".nx-vars__row") !== null)).toBe(true);
+    expect(items.every(li => li.querySelector(".nx-vars__row") !== null)).toBe(
+      true
+    );
   });
 
   it("puts every built-in spacing and the button paddings under Spacing, in plain words", () => {

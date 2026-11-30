@@ -39,7 +39,7 @@ export function listedOrder(
 }
 
 /** The list a value (not a colour) moves within, by identity, in order. */
-function listOf(tokens: SiteTokenSet, identity: string): string[] {
+export function variableList(tokens: SiteTokenSet, identity: string): string[] {
   for (const group of variableGroups(tokens)) {
     const entry = group.entries.find(e => e.row.identity === identity);
     if (group.group === "colours" || entry === undefined) continue;
@@ -65,7 +65,7 @@ export function moveVariable(
 ): SiteTokenSet | undefined {
   const order = orderWithMove(
     tokens.order,
-    listOf(tokens, identity),
+    variableList(tokens, identity),
     identity,
     move
   );
@@ -77,7 +77,7 @@ export function variablePlace(
   tokens: SiteTokenSet,
   identity: string
 ): { first: boolean; last: boolean } {
-  const list = listOf(tokens, identity);
+  const list = variableList(tokens, identity);
   const at = list.indexOf(identity);
   return { first: at <= 0, last: at === -1 || at === list.length - 1 };
 }
