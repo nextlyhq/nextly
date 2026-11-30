@@ -91,13 +91,15 @@ export async function findWorkspaceRoot(
  * A project made inside one belongs in it: pnpm reads the build allowlist and
  * the members from that root's file, and a second `pnpm-workspace.yaml` in the
  * project would be a workspace of its own inside it. An empty `packages` (the
- * allowlist file a scaffold writes) declares nothing. The walk stops at the
- * repository's root, as `findWorkspaceRoot` does.
+ * allowlist file a scaffold writes) declares nothing, and a workspace whose
+ * `!` globs exclude the project leaves it standing alone. The walk stops at
+ * the repository's root, as `findWorkspaceRoot` does.
  */
 export async function enclosingPnpmWorkspace(
   dir: string
 ): Promise<string | undefined> {
-  let current = path.resolve(dir);
+  const project = path.resolve(dir);
+  let current = project;
   while (!(await fs.pathExists(path.join(current, ".git")))) {
     const parent = path.dirname(current);
     if (parent === current) return undefined;
@@ -108,7 +110,9 @@ export async function enclosingPnpmWorkspace(
       readYaml(await fs.readFile(file, "utf-8")),
       "packages"
     );
-    if (globs && globs.length > 0) return current;
+    if (!globs || globs.length === 0) continue;
+    const relative = path.relative(current, project).split(path.sep).join("/");
+    return excludesMember(globs, relative) ? undefined : current;
   }
   return undefined;
 }
@@ -185,6 +189,17 @@ function stringsAt(value: unknown, key: string): string[] | undefined {
  * so braces, character classes and extglobs list an app as the package
  * manager reads them; a hand-written subset took those for literals.
  */
+/** Whether one of a workspace's `!` globs leaves `relative` out of it. */
+function excludesMember(globs: readonly string[], relative: string): boolean {
+  return globs.some(
+    glob =>
+      glob.startsWith("!") &&
+      picomatch(glob.slice(1).replace(/^\.\//, "").replace(/\/+$/, ""))(
+        relative
+      )
+  );
+}
+
 function listsMember(globs: readonly string[], relative: string): boolean {
   const matches = (glob: string) =>
     picomatch(glob.replace(/^\.\//, "").replace(/\/+$/, ""))(relative);

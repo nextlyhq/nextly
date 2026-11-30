@@ -274,6 +274,17 @@ describe("a new project's pnpm-workspace.yaml", () => {
     }
   });
 
+  it("leaves a project the workspace excludes standing alone, with its own file", async () => {
+    await file(
+      "pnpm-workspace.yaml",
+      "packages:\n  - packages/*\n  - '!packages/legacy/**'\n"
+    );
+    const dir = await app("packages/legacy/my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBeUndefined();
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
+  });
+
   it("takes a workspace file that declares no packages for no workspace", async () => {
     // The allowlist file a scaffold writes has an empty packages list.
     await file("pnpm-workspace.yaml", "packages: []\nallowBuilds: {}\n");

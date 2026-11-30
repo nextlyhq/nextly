@@ -56,6 +56,19 @@ describe("a new project's public folder", () => {
     }
   });
 
+  it("finds none of the pictures anywhere a start could copy them from", async () => {
+    // Every template, whole: a scaffold that copied an asset from another
+    // place in them would still find nothing to copy.
+    const everything = await filesUnder(TEMPLATES);
+    expect(everything.length).toBeGreaterThan(50);
+    for (const picture of CREATE_NEXT_APP_PICTURES) {
+      expect(
+        everything.filter(file => path.basename(file) === picture),
+        picture
+      ).toEqual([]);
+    }
+  });
+
   it("is not what any source file a project keeps refers to", async () => {
     // The base template's own home page included: a start without a home
     // page of its own keeps it.
