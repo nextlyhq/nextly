@@ -167,8 +167,8 @@ describe("the contrast check", () => {
       ]).map(finding => finding.todo);
 
     it("tells dark text on a near-black section to go lighter", () => {
-      // The page a reader found the old advice wrong on: darker text there
-      // can't read, and the old words said to use it.
+      // No text darker than this reads on near-black: only lighter text, or
+      // a background light enough for dark text, reaches the ratio.
       expect(advice("rgb(23, 23, 23)", "#111827")).toEqual([
         "Use a lighter text color, or a lighter background, for at least 4.5:1.",
       ]);

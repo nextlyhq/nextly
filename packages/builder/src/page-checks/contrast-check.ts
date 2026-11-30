@@ -17,8 +17,6 @@
  * @module page-checks/contrast-check
  */
 import {
-  compositeOver,
-  contrastRatio,
   parseColor,
   type BlockNode,
   type ContrastResult,
@@ -350,8 +348,9 @@ const UNREAD_WAYS: Ways = {
   background: "lighter",
 };
 
-const WHITE: Rgb = { r: 255, g: 255, b: 255, a: 1 };
-const BLACK: Rgb = { r: 0, g: 0, b: 0, a: 1 };
+/** The two ends a color can move toward. */
+const WHITE: StyleValue = "#ffffff";
+const BLACK: StyleValue = "#000000";
 
 /** A stored color as channels, in one mode, where this package can read it. */
 function channelsOf(
@@ -374,6 +373,9 @@ function channelsOf(
  * mid-gray text, which reads better on black than on white (a white
  * background can't go lighter, so it is never told to).
  *
+ * Every ratio here comes from `contrastOf`, the reading the failing verdict
+ * came from, so the advice can't drift from the figure it explains.
+ *
  * A see-through text color is measured as drawn over each end, and is asked
  * to be solid: half-black text on white can't go darker as it is. Under such
  * text even the better end may fall short (no background lifts half-black
@@ -387,16 +389,25 @@ function waysToRead(
   mode: TokenMode,
   needs: number
 ): Ways {
-  const ground = channelsOf(background, tokens, mode);
+  const ratio = (fore: StyleValue, back: StyleValue): number | undefined =>
+    contrastOf(fore, back, tokens, mode)?.ratio;
+  const lightText = ratio(WHITE, background);
+  const darkText = ratio(BLACK, background);
+  const onWhite = ratio(color, WHITE);
+  const onBlack = ratio(color, BLACK);
   const ink = channelsOf(color, tokens, mode);
-  // Both were read to measure the ratio, so this never answers here.
-  if (ground === undefined || ink === undefined) return UNREAD_WAYS;
-  const text: Way =
-    contrastRatio(WHITE, ground) > contrastRatio(BLACK, ground)
-      ? "lighter"
-      : "darker";
-  const onWhite = contrastRatio(compositeOver(ink, WHITE), WHITE);
-  const onBlack = contrastRatio(compositeOver(ink, BLACK), BLACK);
+  // Both colors were read to measure the failing ratio, so this never
+  // answers here.
+  if (
+    lightText === undefined ||
+    darkText === undefined ||
+    onWhite === undefined ||
+    onBlack === undefined ||
+    ink === undefined
+  ) {
+    return UNREAD_WAYS;
+  }
+  const text: Way = lightText > darkText ? "lighter" : "darker";
   const reachable = Math.max(onWhite, onBlack) >= needs;
   return {
     text,
