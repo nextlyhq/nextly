@@ -211,3 +211,13 @@ export const LIGHT_TEXT_WORDS = {
 export const LINK_HINT_WORDS = {
   linkWords: "To link words, select them on the page and press Link",
 } as const;
+
+/**
+ * The link toggle of a value set on four sides as one, a border's width:
+ * pressed, one value sets all four; not pressed, each side is set on its
+ * own, and the row says when they differ.
+ */
+export const SIDE_LINK_WORDS = {
+  sameOnAllSides: "Same on all sides",
+  sidesDiffer: "Sides differ",
+} as const;
