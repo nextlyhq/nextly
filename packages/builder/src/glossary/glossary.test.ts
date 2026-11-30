@@ -40,6 +40,7 @@ import {
   letEachPageChange,
   ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
   ownHeaderMade,
   propertiesCount,
   propertyCount,
@@ -312,6 +313,9 @@ describe("the glossary", () => {
     );
     expect(ownHeaderKeptInUse("Pricing")).toBe(
       "The Pricing header stays in Components because another page uses it now."
+    );
+    expect(ownHeaderKeptUnchecked("Pricing")).toBe(
+      "The Pricing header stays in Components because its other uses couldn't be checked."
     );
     expect(ownHeaderDeleteUnfinished("Pricing")).toBe(
       "The Pricing header's delete stopped part-way. Delete it from Components to finish."

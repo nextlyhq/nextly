@@ -74,7 +74,7 @@ import {
   type SettingEntry,
 } from "./settings-index";
 import {
-  HEIGHT_LABELS,
+  FULL_SCREEN_LABEL,
   SHORTCUT_IDS,
   SIZE_LABELS,
 } from "./style-inspector/block-shortcuts-field";
@@ -89,6 +89,7 @@ import {
 import {
   ALIGN_WORDS,
   CHILD_SIZE_IDS,
+  offersHeightChoices,
   widthFieldPlace,
   type WidthPlace,
 } from "./style-inspector/plain-parent-controls";
@@ -376,9 +377,10 @@ function withDrawnChoices(row: IndexedRow): IndexedRow {
 const CONTAINED_PROP = "contained";
 
 /**
- * The shortcuts the Size section draws above its fields: a Section's Height,
- * a Button's Size and Full width, by the words they're drawn with, each set
- * where the block stores what it writes at the edited address.
+ * The shortcuts the Size section draws: a Section's Full screen (over its
+ * Min height), a Button's Size and Full width, by the words they're drawn
+ * with, each set where the block stores what it writes at the edited
+ * address.
  */
 function shortcutRows(
   node: BlockNode | undefined,
@@ -395,9 +397,9 @@ function shortcutRows(
   if (node.type === SECTION_BLOCK) {
     return [
       {
-        id: SHORTCUT_IDS.height,
-        label: "Height",
-        options: Object.values(HEIGHT_LABELS),
+        id: SHORTCUT_IDS.fullScreen,
+        label: FULL_SCREEN_LABEL,
+        options: [],
         css: ["min-height"],
         set: stores("minHeight"),
       },
@@ -437,16 +439,19 @@ function shortcutRows(
 }
 
 /**
- * "Inside its parent"'s Width, and its Height under a Row or a Grid, by the
- * words they're drawn with, set where the block holds a share of its own.
- * Width's entry carries Align's words and what it writes too, as Align is
- * drawn in Width's slot, under it. None where the parent isn't known:
- * nothing draws them.
+ * The Fill / Fit / Fixed rows by the words they're drawn with, set where the
+ * block holds a share of its own: "Inside its parent"'s Width, and Size's
+ * Height under a Row or a Grid, filed by `styleEntries` in the section each
+ * is drawn in. Width's entry carries Align's words and what it writes too,
+ * as Align is drawn in Width's slot, under it. None where the parent isn't
+ * known: nothing draws them.
  */
 function childSizeRows(
   parent: ParentArrangement | undefined,
   sections: readonly StyleSection[],
-  flow: PlainFlow | undefined
+  flow: PlainFlow | undefined,
+  /** Whether the tab's sections draw Height's choices (`offersHeightChoices`). */
+  heightOffered: boolean
 ): IndexedRow[] {
   if (parent === undefined) return [];
   const choices = ["Fill", "Fit", "Fixed"];
@@ -473,7 +478,7 @@ function childSizeRows(
       css: cssNamesOf([...new Set([...written("width"), ...place])]),
       set: holds(written("width")),
     },
-    ...(offersChildAxis(parent, "height", flow)
+    ...(heightOffered && offersChildAxis(parent, "height", flow)
       ? [
           {
             id: CHILD_SIZE_IDS.height,
@@ -491,6 +496,15 @@ function childSizeRows(
     return [axis, ...childAxisRows(parent as ParentArrangement, axis, flow)];
   }
 }
+
+/**
+ * The section each Fill / Fit / Fixed row is drawn in: Width's under "Inside
+ * its parent", Height's in Size, in every parent.
+ */
+const CHILD_ROW_SECTIONS: Readonly<Record<string, string>> = {
+  [CHILD_SIZE_IDS.width]: "inside-parent",
+  [CHILD_SIZE_IDS.height]: "size",
+};
 
 /**
  * A Button's Full width as the value it is: Width's Fill under "Inside its
@@ -559,7 +573,7 @@ function cssPropertyEntries(extras: readonly CssPropertyRow[]): SettingEntry[] {
 
 /**
  * The Style tab's settings: each section's properties it draws, and the
- * block's own settings it draws there (Content width, a Section's Height),
+ * block's own settings it draws there (Content width, a Section's Full screen),
  * under the section that draws them; then "CSS properties".
  */
 export function styleEntries(
@@ -594,6 +608,8 @@ export function styleEntries(
       parent !== undefined &&
         arranged.sections.some(section => section.key === "inside-parent")
     );
+  // Whether Size draws Height's choices, by the sections the tab draws.
+  const heightOffered = offersHeightChoices(arranged.sections);
   const widthField = arranged.sections
     .find(section => section.key === "size")
     ?.properties.find(property => property.property === "width");
@@ -601,13 +617,13 @@ export function styleEntries(
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
       return sectionEntries("style", section, [
-        ...(section.key === "inside-parent"
-          ? childSizeRows(parent, sections, flow)
-          : []),
+        ...childSizeRows(parent, sections, flow, heightOffered).filter(
+          row => CHILD_ROW_SECTIONS[row.id] === section.key
+        ),
         ...(section.key === "size" && shortcuts !== undefined
           ? withFullWidthAsFill(
               shortcutRows(shortcuts.node, shortcuts.at),
-              childSizeRows(parent, sections, flow)
+              childSizeRows(parent, sections, flow, heightOffered)
             )
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),

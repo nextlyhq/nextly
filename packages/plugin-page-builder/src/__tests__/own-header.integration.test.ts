@@ -68,6 +68,7 @@ interface Direct {
     collection: string;
     id: string;
     data: Record<string, unknown>;
+    draft?: boolean;
     overrideAccess: true;
   }): Promise<unknown>;
   find(args: {
@@ -121,6 +122,11 @@ async function post(path: string, key: string, body: unknown) {
   return handlers.POST(request, {
     params: Promise.resolve({ params: segments }),
   });
+}
+
+/** A stored blocks document, whatever form the dialect hands it back in. */
+function blocksOf(value: unknown): unknown {
+  return typeof value === "string" ? JSON.parse(value) : value;
 }
 
 let rolesMade = 0;
@@ -345,6 +351,42 @@ describe.each(getConfiguredTestDialects())(
     it("makes a published header & footer named after the page, its header a copy, the footer the site's, and leaves the site default and every page as they were", async () => {
       const defaultPublished = await areasOf(siteDefault);
       const defaultSaved = await setRow(siteDefault, "saved");
+      // The site header's published blocks, then a saved draft of it that
+      // differs, so a copy made from the draft would not match.
+      const HEADER_BLOCKS = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          { id: "t1", type: "core/text", version: 1, props: { text: "Live" } },
+        ],
+      };
+      await direct.update({
+        collection: "components",
+        id: defaultPublished.header ?? "",
+        data: { content: HEADER_BLOCKS, status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+      await direct.update({
+        collection: "components",
+        id: defaultPublished.header ?? "",
+        data: {
+          content: { ...HEADER_BLOCKS, nodes: [] },
+
+          _overwrite: true,
+        },
+        draft: true,
+        overrideAccess: true,
+      });
+      const sourceDraft = await direct.findByID({
+        collection: "components",
+        id: defaultPublished.header ?? "",
+        status: "all",
+        draft: true,
+        depth: 0,
+        overrideAccess: true,
+      });
+      // CONTROL: the draft and the published blocks differ.
+      expect(blocksOf(sourceDraft?.content)).not.toEqual(HEADER_BLOCKS);
       const response = await post(LAYOUT_NEW_ROUTE_PATH, maker, {
         title: "Pricing",
         start: "own-header",
@@ -371,6 +413,8 @@ describe.each(getConfiguredTestDialects())(
         })
       ).items[0];
       expect(copy?.title).toBe("Pricing header");
+      // A copy of what visitors see: the site header's published blocks.
+      expect(blocksOf(copy?.content)).toEqual(HEADER_BLOCKS);
 
       // The site default, published and saved, is as it was.
       expect(await areasOf(siteDefault)).toEqual(defaultPublished);

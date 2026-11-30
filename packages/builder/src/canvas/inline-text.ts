@@ -24,6 +24,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type PropSchema,
+  takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
 
 import { propPatch } from "../inspector/inspector";
@@ -44,6 +45,13 @@ export interface InlineTextTarget {
    * this with it.
    */
   readonly multiline: boolean;
+  /**
+   * Whether Shift+Enter breaks the line where Enter ends the edit: a value
+   * whose field takes line breaks (a heading's text), read from the schema's
+   * option (`takesLineBreaks`), so the field says it and no list of blocks
+   * here does.
+   */
+  readonly lineBreaks: boolean;
   /** The value as the document holds it, normalised to a string. */
   readonly value: string;
 }
@@ -69,6 +77,7 @@ function targetFor(
     nodeId: node.id,
     prop,
     multiline: schema?.type === "textarea",
+    lineBreaks: takesLineBreaks(schema),
     value: asText(valueAt(node, prop)),
   };
 }

@@ -457,6 +457,23 @@ describe("the picker on a site with one header & footer", () => {
     expect(view.oneHeader).toBe(true);
   });
 
+  it("draws the site's header & footer while its removal is under way, and offers no copy of it", () => {
+    // Still published until the removal's unpublish lands: pages still draw it.
+    const removing = { ...main, removal: "removing" as const };
+    const view = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [removing]),
+      { offerOwnHeader: true }
+    );
+    expect(view.effective).not.toBeNull();
+    expect(view.options[0]?.note).toBe("Being removed");
+    expect(view.options[0]?.picture).toEqual(main.regions);
+    expect(view.options.map(option => option.value)).toEqual([
+      SITE_DEFAULT_VALUE,
+      NO_HEADER_FOOTER_VALUE,
+    ]);
+  });
+
   it("offers no different header to an author who may not make headers & footers", () => {
     const view = layoutPickerView(page(), one({ canCreateLayouts: false }), {
       offerOwnHeader: true,

@@ -12,17 +12,23 @@ import {
   authoredText,
   findNode,
   type BlockDocument,
+  type BlockNode,
   type BuilderOp,
 } from "@nextlyhq/blocks-engine";
+import { detectApplePlatform, Input, Label } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
 import type { EditorState } from "../editor-state";
+import { LINK_HINT_WORDS } from "../editor-words";
+import { useLiveDraft } from "../live-draft";
+import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
 } from "../shell/visitor-unreadable-context";
 
+import { commitOnEnter } from "./commit-on-enter";
 import {
   PropExposeControl,
   type ComponentFieldsBinding,
@@ -32,6 +38,8 @@ import {
   UnsupportedField,
   type ContentServices,
 } from "./content/content-controls";
+import { useStoredTarget } from "./content/link-control";
+import { linkGroupOf, linkValueOf } from "./content/link-group";
 import { ListMarkerNote } from "./content/list-marker-note";
 import {
   propGroupsOf,
@@ -118,6 +126,191 @@ function listGroupView(listView: ListView | undefined): {
     sortFieldAsked: listView?.sortFieldAsked,
     onStillShowing: listView?.onStillShowing,
   };
+}
+
+/** The Text block, whose words are linked on the page with the format bar. */
+const TEXT_BLOCK = "core/text";
+
+/** The block whose words name a linked container's link first. */
+const HEADING_BLOCK = "core/heading";
+
+/** The prop a linkable container keeps its "Screen reader label" in. */
+const LINK_LABEL_PROP = "linkLabel";
+
+/**
+ * Whether `prop` is a linkable container's "Screen reader label": the text
+ * its Link section holds beside the address, as Box, Card and Column declare.
+ */
+function isLinkLabel(
+  prop: EditableProp,
+  props: readonly EditableProp[]
+): boolean {
+  // A section named, as the containers' Link is: two props placed nowhere
+  // in particular are not one setting's parts.
+  const section = prop.schema.section;
+  return (
+    prop.name === LINK_LABEL_PROP &&
+    prop.schema.type === "text" &&
+    section !== undefined &&
+    props.some(
+      each =>
+        each.name === "link" &&
+        each.schema.type === "url" &&
+        each.schema.section === section
+    )
+  );
+}
+
+/**
+ * The words of the first heading inside `node`, in page order, or
+ * `undefined` where no heading inside holds words.
+ */
+export function firstHeadingWords(node: BlockNode): string | undefined {
+  for (const children of Object.values(node.slots ?? {})) {
+    for (const child of children) {
+      if (child.type === HEADING_BLOCK) {
+        const words = authoredText(child.props.text).trim();
+        if (words !== "") return words;
+      }
+      const inner = firstHeadingWords(child);
+      if (inner !== undefined) return inner;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * What a linkable container's link is called while its "Screen reader label"
+ * is empty, which the empty field shows: the first heading inside it, else
+ * the linked page's or entry's title (`linkedTitle`, where it is known),
+ * else the address. Empty where none of them is set.
+ *
+ * @param address - the link's address as the link is read (`linkValueOf`):
+ *   an address the renderer would refuse, so draws no link with, names none.
+ */
+export function unlabelledLinkName(
+  node: BlockNode,
+  linkedTitle: string | undefined,
+  address: string | undefined
+): string {
+  const heading = firstHeadingWords(node);
+  if (heading !== undefined) return heading;
+  const title = linkedTitle?.trim() ?? "";
+  if (title !== "") return title;
+  return address ?? "";
+}
+
+/**
+ * A linkable container's "Screen reader label": typed as any text setting,
+ * one undo step to a stretch, and, while empty, showing the name its link is
+ * read aloud by without one.
+ */
+function LinkLabelField({
+  prop,
+  props,
+  node,
+  services,
+  disabled,
+  onCommit,
+}: {
+  prop: EditableProp;
+  /** The block's props, for the link the label names. */
+  props: readonly EditableProp[];
+  /** The container, for the name its link has without a label. */
+  node: BlockNode | undefined;
+  services: ContentServices | undefined;
+  disabled: boolean;
+  onCommit: (name: string, value: unknown) => BlockDocument | null | void;
+}): React.JSX.Element {
+  const id = React.useId();
+  // The linked page's or entry's title, looked up as the Link's own chip
+  // looks it up, where the host lends a search to look it up with.
+  const group = linkGroupOf(props);
+  const linked =
+    group === undefined
+      ? ({ kind: "none" } as const)
+      : linkValueOf(
+          group,
+          Object.fromEntries(props.map(each => [each.name, each.value]))
+        );
+  // A failed lookup is asked again when the author comes back to the field,
+  // as the Link's chip asks again when they come back to it.
+  const { lookup, retry } = useStoredTarget(services?.findLinkTargets, linked);
+  const title = lookup.kind === "found" ? lookup.target.title : undefined;
+  const stored = typeof prop.value === "string" ? prop.value : "";
+  const live = useLiveDraft(stored);
+  const write = (text: string): boolean =>
+    text !== stored && onCommit(prop.name, text) !== null;
+  const send = (): void => {
+    live.end();
+  };
+  const placeholder =
+    node === undefined
+      ? ""
+      : unlabelledLinkName(
+          node,
+          title,
+          linked.kind === "address" ? linked.href : undefined
+        );
+  // The words a block gives the setting to explain it, as any field's.
+  const hint =
+    typeof prop.schema.hint === "string" && prop.schema.hint !== ""
+      ? prop.schema.hint
+      : undefined;
+  return (
+    <div className="nx-inspector__field" data-content-control="text">
+      <Label htmlFor={id}>{propLabel(prop.name, prop.schema)}</Label>
+      <Input
+        id={id}
+        type="text"
+        disabled={disabled}
+        value={live.draft}
+        placeholder={placeholder}
+        {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
+        onFocus={retry}
+        onBlur={send}
+        onChange={event => live.type(event.target.value, write)}
+        onKeyDown={event => {
+          commitOnEnter(event, send);
+        }}
+      />
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Under a Text's words: how to link some of them, with the Link key as this
+ * keyboard spells it. Read once mounted, as the platform is the browser's.
+ */
+export function LinkWordsHint(): React.JSX.Element | null {
+  const [apple, setApple] = React.useState<boolean | null>(null);
+  React.useEffect(() => {
+    setApple(detectApplePlatform());
+  }, []);
+  const keys = apple === null ? null : keyHint("mod+k", apple);
+  const spoken = apple === null ? null : spokenKeyHint("mod+k", apple);
+  if (keys === null || spoken === null) return null;
+  // The glyphs read well on screen and badly aloud ("⌘" is skipped or read
+  // as a symbol), so a screen reader is given the keys in words instead.
+  return (
+    <p className="nx-inspector__note">
+      {LINK_HINT_WORDS.linkWords} (
+      {keys === spoken ? (
+        keys
+      ) : (
+        <>
+          <span aria-hidden="true">{keys}</span>
+          <span className="nx-sr-only">{spoken}</span>
+        </>
+      )}
+      ).
+    </p>
+  );
 }
 
 /** One field per setting in `rows`, or the note that there are none. */
@@ -320,13 +513,24 @@ export function ContentFields({
             disabled={!writable(prop.name)}
             onApply={onApply}
           >
-            <PropField
-              prop={prop}
-              disabled={!writable(prop.name)}
-              onCommit={onCommit}
-              services={services}
-              values={values}
-            />
+            {isLinkLabel(prop, inspection.props) ? (
+              <LinkLabelField
+                prop={prop}
+                props={inspection.props}
+                node={findNode(document.nodes, inspection.nodeId)}
+                services={services}
+                disabled={!writable(prop.name)}
+                onCommit={onCommit}
+              />
+            ) : (
+              <PropField
+                prop={prop}
+                disabled={!writable(prop.name)}
+                onCommit={onCommit}
+                services={services}
+                values={values}
+              />
+            )}
           </BindableField>
         </HeldByLock>
       ))
@@ -336,6 +540,7 @@ export function ContentFields({
     // block's styles may change, so the same lock check (Layers, a block it
     // sits inside, a content-only area) holds the Clear that writes them.
     // Under a Table of contents' "Headings": where a heading is left out.
+    // Under a Text's words: how to link some of them.
     const marker =
       prop.name === "kind" ? (
         <ListMarkerNote
@@ -345,6 +550,8 @@ export function ContentFields({
         />
       ) : prop.name === TOC_NOTE_PROP ? (
         <TocLeftOutNote node={findNode(document.nodes, inspection.nodeId)} />
+      ) : inspection.blockName === TEXT_BLOCK && prop.name === "text" ? (
+        <LinkWordsHint />
       ) : null;
     if (fields === undefined) {
       // Always a fragment under one key, so a note appearing or going
