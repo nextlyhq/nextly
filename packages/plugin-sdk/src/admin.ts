@@ -404,6 +404,19 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * What a status-carrying Save reads, by the rule `<DocumentSaveAndPublish />`
+ * uses (@experimental): "Save", "Saving…", "Retry save" with the reason, or a
+ * quiet "Saved" with when in its tooltip, first match wins. For a Save that
+ * stores something other than the document, so its states can't drift from
+ * the document's.
+ */
+export {
+  saveButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * How a document view restores its own field from a recovery point
  * (@experimental).
  *

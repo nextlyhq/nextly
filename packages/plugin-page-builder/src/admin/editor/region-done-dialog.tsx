@@ -17,6 +17,11 @@
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
 import {
+  saveButtonView,
+  type DocumentSaveState,
+  type SaveButtonView,
+} from "@nextlyhq/plugin-sdk/admin";
+import {
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
@@ -25,7 +30,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "@nextlyhq/ui";
+import { Check, Loader2, TriangleAlert } from "lucide-react";
 import type { JSX } from "react";
 
 import {
@@ -168,27 +178,147 @@ export function RegionPublishDialog({
   );
 }
 
+/** What the top bar's Save and Publish act on and say for the region. */
+export interface RegionBar {
+  readonly area: RegionArea;
+  /** Save's words while there is work to save: "Save header". */
+  readonly saveLabel: string;
+  /** Publish's words while the live region is behind: "Publish header". */
+  readonly publishLabel: string;
+  readonly mayPublish: boolean;
+  readonly draftable: boolean;
+  readonly dirty: boolean;
+  readonly busy: boolean;
+  /**
+   * Where saving the region stands, as a document's save state says it:
+   * saving, failed with its reason, or saved with when. Absent, it is read
+   * from `dirty` and `busy` alone: nothing failed and the time unknown.
+   */
+  readonly saveState?: DocumentSaveState | undefined;
+  /** Whether a publish of the region is under way. */
+  readonly publishing?: boolean | undefined;
+  /** Whether the live region matches what is stored. */
+  readonly liveMatches?: boolean | undefined;
+  readonly save: () => void;
+  readonly publish: () => void;
+}
+
+/** What Publish says while a publish of the region is under way. */
+export const PUBLISHING = "Publishing…";
+
+/** What Publish says once the live region matches what is stored. */
+export const PUBLISHED = "Published";
+
+/**
+ * Save's state, by the rule a document's own Save follows (first match
+ * wins: saving, a failed save, unsaved work, saved), so the region's Save
+ * and the page's can't say different things of the same situation. The
+ * region has no last-visit recovery and no writes it depends on.
+ */
+function regionSaveView(bar: RegionBar): SaveButtonView {
+  const saveState: DocumentSaveState =
+    bar.saveState ??
+    (bar.busy && bar.publishing !== true
+      ? { kind: "saving" }
+      : bar.dirty
+        ? { kind: "unsaved" }
+        : { kind: "saved", at: null });
+  return saveButtonView({
+    saveState,
+    storingAction: saveState.kind === "saving" ? "save" : null,
+    failedAction: saveState.kind === "failed" ? "save" : null,
+    dirty: bar.dirty,
+    writesPending: false,
+    writeFailure: null,
+    pendingRecovery: false,
+    savedAt: saveState.kind === "saved" ? saveState.at : null,
+  });
+}
+
+/**
+ * Publish's state, in the order a document's Publish follows: a publish
+ * under way; the live region matching what is stored, with nothing unsaved;
+ * otherwise behind. A region is never scheduled.
+ */
+type RegionPublishView =
+  | { readonly kind: "publishing" }
+  | { readonly kind: "published" }
+  | { readonly kind: "publish" };
+
+function regionPublishView(bar: RegionBar): RegionPublishView {
+  if (bar.publishing === true) return { kind: "publishing" };
+  if (bar.liveMatches === true && !bar.dirty) return { kind: "published" };
+  return { kind: "publish" };
+}
+
+/**
+ * An inert state keeps its place in the Tab order (`aria-disabled`, not
+ * `disabled`), so its tooltip can be read by keyboard, and doesn't brighten
+ * on hover. The same look as a document's Save and Publish.
+ */
+const INERT = "aria-disabled:cursor-default aria-disabled:hover:opacity-100";
+
+/** A quiet state, drawn without its fill: nothing waits to be done. */
+const QUIET = "text-muted-foreground hover:bg-transparent";
+
+/** A button's tooltip, opened by pointer and by keyboard focus alike. */
+function WithTooltip({
+  tooltip,
+  children,
+}: {
+  tooltip: string | null;
+  children: JSX.Element;
+}): JSX.Element {
+  if (tooltip === null) return children;
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipContent side="bottom" align="end">
+          <p>{tooltip}</p>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+/** The mark before Save's words: a spinner, a warning or a tick. */
+function SaveMark({ view }: { view: SaveButtonView }): JSX.Element | null {
+  switch (view.kind) {
+    case "saving":
+      return <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />;
+    case "retry":
+      return (
+        <TriangleAlert
+          className="size-3.5 text-danger-text"
+          aria-hidden="true"
+        />
+      );
+    case "saved":
+      return <Check className="size-3.5" aria-hidden="true" />;
+    default:
+      return null;
+  }
+}
+
 /**
  * The top bar's Save and Publish while a header or footer is edited in
- * place: "Save header" and "Publish header", acting on it and never on the
- * page, whose own Save waits until Done. Publish is offered only to someone
- * who may publish components, and asks how far it reaches first.
+ * place, acting on it and never on the page, whose own Save waits until
+ * Done. Each says the region's state on its own button, as a page's do:
+ * Save reads "Save header", "Saving…", "Retry save" or a quiet "✓ Saved"
+ * (when, in its tooltip); Publish reads "Publish header", "Publishing…" or
+ * a quiet "Published" once the live region matches. Inert states stay
+ * focusable. Publish is offered only to someone who may publish components,
+ * and asks how far it reaches first.
  */
-export function RegionSaveAndPublish({
-  bar,
-}: {
-  bar: {
-    readonly area: RegionArea;
-    readonly saveLabel: string;
-    readonly publishLabel: string;
-    readonly mayPublish: boolean;
-    readonly draftable: boolean;
-    readonly dirty: boolean;
-    readonly busy: boolean;
-    readonly save: () => void;
-    readonly publish: () => void;
-  };
-}): JSX.Element {
+export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
+  const save = regionSaveView(bar);
+  const saveActs = (save.kind === "save" || save.kind === "retry") && !bar.busy;
+  const saveQuiet = save.kind === "saved" || save.kind === "saving";
+  const publish = regionPublishView(bar);
+  const publishActs = publish.kind === "publish" && !bar.busy;
+  const publishQuiet = publish.kind === "published";
+  const word = bar.area === "header" ? "header" : "footer";
   return (
     <div
       className="flex items-center gap-1.5"
@@ -197,31 +327,66 @@ export function RegionSaveAndPublish({
       data-region-save={bar.area}
     >
       {bar.draftable ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          // Focusable while there is nothing to save, so the bar reads the
-          // same to a keyboard; pressing it then does nothing.
-          aria-disabled={!bar.dirty || bar.busy}
-          onClick={() => {
-            if (bar.dirty && !bar.busy) bar.save();
-          }}
-        >
-          {bar.saveLabel}
-        </Button>
+        <WithTooltip tooltip={"tooltip" in save ? save.tooltip : null}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-action="save"
+            data-state-kind={save.kind}
+            aria-disabled={saveActs ? undefined : true}
+            aria-busy={save.kind === "saving" ? true : undefined}
+            className={["gap-1.5", INERT, saveQuiet ? QUIET : ""]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={event => {
+              if (!saveActs) {
+                event.preventDefault();
+                return;
+              }
+              bar.save();
+            }}
+          >
+            <SaveMark view={save} />
+            {save.kind === "save" ? bar.saveLabel : save.label}
+          </Button>
+        </WithTooltip>
       ) : null}
       {bar.mayPublish ? (
-        <Button
-          type="button"
-          size="sm"
-          aria-disabled={bar.busy}
-          onClick={() => {
-            if (!bar.busy) bar.publish();
-          }}
+        <WithTooltip
+          tooltip={
+            publishQuiet ? `The live ${word} matches this version` : null
+          }
         >
-          {bar.publishLabel}
-        </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={publishQuiet ? "outline" : "default"}
+            data-action="publish"
+            data-state-kind={publish.kind}
+            aria-disabled={publishActs ? undefined : true}
+            aria-busy={publish.kind === "publishing" ? true : undefined}
+            className={["gap-1.5", INERT, publishQuiet ? QUIET : ""]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={event => {
+              if (!publishActs) {
+                event.preventDefault();
+                return;
+              }
+              bar.publish();
+            }}
+          >
+            {publish.kind === "publishing" ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : null}
+            {publish.kind === "publishing"
+              ? PUBLISHING
+              : publish.kind === "published"
+                ? PUBLISHED
+                : bar.publishLabel}
+          </Button>
+        </WithTooltip>
       ) : null}
     </div>
   );

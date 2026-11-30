@@ -166,6 +166,19 @@ export {
 } from "../components/features/entries/EntryForm/DocumentSavePublish";
 
 /**
+ * What a status-carrying Save button reads ("Save", "Saving…", "Retry save"
+ * or a quiet "✓ Saved" with when in its tooltip), decided apart from drawing
+ * it. Exported for the plugin surface, so a Save that stores something other
+ * than the document (a header edited in place) reads its states by the same
+ * rule as the document's own Save, rather than by a copy.
+ */
+export {
+  saveButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "../components/features/entries/EntryForm/save-publish-state";
+
+/**
  * How a document view restores its own field from a recovery point, as an edit
  * it can undo. Exported for the plugin surface.
  */
