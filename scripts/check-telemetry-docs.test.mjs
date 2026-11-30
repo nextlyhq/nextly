@@ -41,11 +41,15 @@ describe("the real page and the real catalog", () => {
     expect(checkPage(page, real)).toEqual([]);
   });
 
-  it("has every generated region exactly once", () => {
-    for (const name of REGION_NAMES) {
-      const starts = page.split(`{/* telemetry-catalog:${name} start */}`);
-      expect(starts.length, name).toBe(2);
-    }
+  // That each region is present once is part of "agree": checkPage reports a
+  // missing or repeated marker (the marker cases below). This holds the order
+  // REGION_NAMES documents, which nothing else reads.
+  it("holds the regions in the order REGION_NAMES lists them", () => {
+    const at = REGION_NAMES.map(name =>
+      page.indexOf(`{/* telemetry-catalog:${name} start */}`)
+    );
+    expect(at.every(i => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 });
 
@@ -149,6 +153,75 @@ describe("a catalog that changed and a page that did not", () => {
       expect.stringMatching(/tools-off-rules.*out of date/),
     ]);
   });
+
+  it("fails when a deploy host is added to the guard", () => {
+    const changed = copy(real);
+    changed.lists.deploy["Some Host"] = ["SOME_HOST"];
+    expect(checkPage(page, changed)).toEqual([
+      expect.stringMatching(/tools-off-rules.*out of date/),
+    ]);
+  });
+
+  it("fails when a test runner is added to the site's guard", () => {
+    const changed = copy(real);
+    changed.lists.testRunners.push("SOME_RUNNER");
+    expect(checkPage(page, changed)).toEqual([
+      expect.stringMatching(/site-off-rules.*out of date/),
+    ]);
+  });
+
+  it("fails when an agent is added to the catalog", () => {
+    // The agent list is printed in two places: its own region and the base
+    // properties' table, both rendered from the one enum.
+    const changed = copy(real);
+    changed.catalog.base_properties.tools.optional.agent.values.push(
+      "newagent"
+    );
+    const findings = checkPage(page, changed);
+    expect(findings).toContainEqual(
+      expect.stringMatching(/"agents".*out of date/)
+    );
+    expect(findings).toContainEqual(
+      expect.stringMatching(/tools-events.*out of date/)
+    );
+  });
+
+  it("fails when a site event gains a property", () => {
+    const changed = copy(real);
+    changed.catalog.events.daily_summary.required.locales = {
+      type: "integer",
+      min: 0,
+      max: 10,
+    };
+    changed.words = { properties: { locales: "How many languages." } };
+    expect(checkPage(page, changed)).toEqual([
+      expect.stringMatching(/site-events.*out of date/),
+    ]);
+  });
+
+  it("fails when the ID events are sent under changes", () => {
+    const changed = copy(real);
+    changed.catalog.distinct_id.tools.pattern = "^[0-9a-f]{32}$";
+    expect(checkPage(page, changed)).toContainEqual(
+      expect.stringMatching(/the ID tools events are sent under has changed/)
+    );
+  });
+
+  it("fails when the sender's instructions to PostHog change", () => {
+    const changed = copy(real);
+    changed.catalog.transport_properties.$geoip_disable = false;
+    expect(checkPage(page, changed)).toContainEqual(
+      expect.stringMatching(/`\$geoip_disable: false` has no matching words/)
+    );
+  });
+
+  it("fails when the sender adds an instruction to PostHog", () => {
+    const changed = copy(real);
+    changed.catalog.transport_properties.$ip = false;
+    expect(checkPage(page, changed)).toContainEqual(
+      expect.stringMatching(/`\$ip: false` has no matching words/)
+    );
+  });
 });
 
 describe("a page that changed and a catalog that did not", () => {
@@ -165,8 +238,11 @@ describe("a page that changed and a catalog that did not", () => {
 
   it("fails when a region's end marker is missing", () => {
     const broken = page.replace("{/* telemetry-catalog:agents end */}", "");
-    const findings = checkPage(broken, real);
-    expect(findings.some(f => f.includes("agents"))).toBe(true);
+    expect(checkPage(broken, real)).toEqual([
+      expect.stringMatching(
+        /"agents" region needs one start marker followed by one end marker; found 1 start and 0 end/
+      ),
+    ]);
   });
 
   it("fails when a region appears twice", () => {
@@ -175,8 +251,11 @@ describe("a page that changed and a catalog that did not", () => {
       page.indexOf("{/* telemetry-catalog:versions end */}") +
       "{/* telemetry-catalog:versions end */}".length;
     const broken = `${page}\n${page.slice(start, end)}\n`;
-    const findings = checkPage(broken, real);
-    expect(findings.some(f => f.includes("versions"))).toBe(true);
+    expect(checkPage(broken, real)).toEqual([
+      expect.stringMatching(
+        /"versions" region needs one start marker followed by one end marker; found 2 start and 2 end/
+      ),
+    ]);
   });
 });
 

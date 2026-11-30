@@ -19,6 +19,12 @@
  * The catalog is read from its TypeScript source through tsx, as `check-cli-startup.mjs` reads
  * the CLI, so the check needs no build and runs beside the other docs checks.
  *
+ * What it does not cover: the rules around those lists stay hand-written on the page, because
+ * the code holds them as logic, not data. Those are: which variables a person sets to say no,
+ * which values count as set, the site's `CI` and `NODE_ENV=test` rules, each agent's own
+ * markers, and the order the guards decide in. A change to `resolveToolsUsage`,
+ * `resolveSiteUsage`, `env-flags.ts` or `agent.ts` needs the page read again by hand.
+ *
  * Usage:
  *   node scripts/check-telemetry-docs.mjs           check; exit 1 on a finding
  *   node scripts/check-telemetry-docs.mjs --write   rewrite the regions from the catalog
@@ -44,8 +50,8 @@ export const REGION_NAMES = [
   "tools-events",
   "site-off-rules",
   "site-events",
-  "versions",
   "transport",
+  "versions",
 ];
 
 // ---------------------------------------------------------------------------
