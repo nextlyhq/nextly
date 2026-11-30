@@ -11,6 +11,7 @@ import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import type { EditorState } from "../../editor-state";
+import { blockLabel } from "../../panels/add/inserter-catalog";
 import {
   inspectSelection,
   lockViewOf,
@@ -114,6 +115,10 @@ export function ContentWidthFields({
       tokens={tokens}
       variables={widthVariables(tokens, mode)}
       held={held}
+      // Named by its kind, so the line says "this box" on a Box.
+      blockName={blockLabel(
+        findNode(editor.document.nodes, nodeId)?.type ?? ""
+      )}
       onContained={next => write(CONTAINED_PROP, next)}
       onWidth={next => write(OWN_WIDTH_PROP, next)}
     />

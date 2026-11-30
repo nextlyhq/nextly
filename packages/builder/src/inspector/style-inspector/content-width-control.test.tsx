@@ -232,6 +232,31 @@ describe("the line under the buttons", () => {
       ],
       "inner"
     );
+    expect(line()).toBe("Boxed to 1152px · site default · Change for this box");
+  });
+});
+
+describe("the block the line names", () => {
+  it.each([
+    ["core/box", "box"],
+    ["core/column", "column"],
+  ])("offers %s a width of its own, named for it", (type, name) => {
+    mount([node("c", type, { contained: true })], "c");
+    expect(line()).toBe(
+      `Boxed to 1152px · site default · Change for this ${name}`
+    );
+  });
+
+  it.each([
+    ["core/box", "box"],
+    ["core/column", "column"],
+  ])("says %s's own width as this one's", (type, name) => {
+    mount([node("c", type, { contained: true, contentWidth: "1400px" })], "c");
+    expect(line()).toBe(`Boxed to 1400px · this ${name} · Use site default`);
+  });
+
+  it("still says section on a Section", () => {
+    mount([node("s", "core/section", { contained: true })], "s");
     expect(line()).toBe(
       "Boxed to 1152px · site default · Change for this section"
     );
@@ -388,6 +413,7 @@ describe("focus after Unlink", () => {
       tokens: siteTokens("1152px"),
       variables: [],
       held: undefined,
+      blockName: "Section",
       onContained: vi.fn(),
       onWidth: vi.fn(),
     };

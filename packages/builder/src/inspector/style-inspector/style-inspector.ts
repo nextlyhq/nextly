@@ -59,7 +59,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
-import { GAP_WORDS } from "../../glossary/words";
+import { GAP_WORDS, IMAGE_FIT_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -841,7 +841,7 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   justifyContent: "Justify",
   alignItems: "Align",
   textTransform: "Letter case",
-  objectFit: "Fit",
+  objectFit: IMAGE_FIT_WORDS.imageFit,
   // Which part of the picture stays in view: what an author is choosing.
   objectPosition: "Focal point",
   // In an Accordion's own Icon section, where "Disclosure" says nothing an

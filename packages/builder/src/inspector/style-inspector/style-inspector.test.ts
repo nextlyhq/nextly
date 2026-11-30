@@ -772,6 +772,11 @@ describe("every label fits the Style tab's label column", () => {
     ]);
   });
 
+  it("labels a picture's fit Image fit", () => {
+    const fit = everyRow().find(row => row.property === "objectFit");
+    expect(fit?.label).toBe("Image fit");
+  });
+
   it("labels the background gradient Gradient, with its full name on hover", () => {
     const gradient = everyRow().find(
       row => row.property === "backgroundGradient"
