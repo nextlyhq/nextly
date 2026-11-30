@@ -38,6 +38,7 @@ import {
   planPlain,
   planReverse,
   planRows,
+  mainStartPoint,
   planSpread,
   planStackOn,
   planWrap,
@@ -738,27 +739,24 @@ const SPREAD_LABELS = {
 
 /**
  * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
- * there, else at the row's own start, which a right-to-left line or Reverse
- * order puts at the right (or, stacked, Reverse order at the bottom).
- * `start` is the left or top.
+ * there, else at the row's own start (`mainStartPoint`), which the line's
+ * direction, the writing mode and Reverse order decide. `start` is the left
+ * or top.
  */
 function packedSide(
   arrange: {
     readonly align: AlignPoint | undefined;
+    readonly stacked: boolean;
     readonly reverse: boolean;
   },
   axis: "x" | "y",
   flow: PlainFlow | undefined
 ): "start" | "center" | "end" {
-  const point = arrange.align;
-  if (point !== undefined) {
-    const at = axis === "x" ? point.x : point.y;
-    if (at === "center" || at === "middle") return "center";
-    return at === "left" || at === "top" ? "start" : "end";
-  }
-  const far =
-    axis === "x" ? (flow?.rtl ?? false) !== arrange.reverse : arrange.reverse;
-  return far ? "end" : "start";
+  const point =
+    arrange.align ?? mainStartPoint(arrange.stacked, arrange.reverse, flow);
+  const at = axis === "x" ? point.x : point.y;
+  if (at === "center" || at === "middle") return "center";
+  return at === "left" || at === "top" ? "start" : "end";
 }
 
 /**
