@@ -4,6 +4,9 @@
  * The "Reuse" column's cells: a linked library's row says Linked, a saved
  * section's row says Copy, each with the builder's mark and its tip.
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -31,5 +34,21 @@ describe("the Reuse column's cell", () => {
         .closest(".nx-reuse-mark")
         ?.getAttribute("data-family")
     ).toBe("copy");
+  });
+});
+
+describe("where the admin draws the mark", () => {
+  it("loads the builder's stylesheet with the cells and the overview", () => {
+    // The mark's look is the builder sheet's: a part that drew it without
+    // the sheet would show a bare word with no colour.
+    const entry = readFileSync(
+      fileURLToPath(new URL("./index.ts", import.meta.url)),
+      "utf8"
+    );
+    for (const part of ["./reuse-mark-cell", "./overview/PageBuilderOverview"]) {
+      expect(entry, part).toContain(
+        `withEditorStylesheet(import("${part}"))`
+      );
+    }
   });
 });

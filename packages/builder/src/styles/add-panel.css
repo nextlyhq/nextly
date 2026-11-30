@@ -682,8 +682,11 @@
   padding: 0 0.1875rem;
 }
 
+/* Its own size, over a menu item's size for the icons it holds. */
 .nx-reuse-mark svg {
   flex: none;
+  width: 0.6875rem;
+  height: 0.6875rem;
 }
 
 /* A component tile's name, with its mark under it, so the name keeps the width. */
@@ -706,11 +709,27 @@
   right: 0.6875rem;
 }
 
-/* A heading that says its group's family once, beside its name. */
+/*
+ * A heading that says its group's family once, beside its name. The name
+ * still ends in an ellipsis on one line, and the mark keeps the heading's
+ * own line height, inside the clearance a reached tile keeps from it.
+ */
 .nx-insert-panel__heading {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.375rem;
+  max-width: 100%;
+}
+
+.nx-insert-panel__heading-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nx-insert-panel__heading .nx-reuse-mark {
+  height: 1rem;
+  line-height: 1rem;
 }
 
 /* The hover card's family, its mark beside one line. */
@@ -849,11 +868,6 @@
   line-clamp: 2;
 }
 
-/*
- * A row the place refuses: its mark greyed and its border dashed on hover, as
- * Add greys a refused tile, with the reason as its second line. Still
- * reachable, and its name is text that has to meet AA, so it is not faded.
- */
 /* The heading's family beside its name, and its one line under it. */
 .nx-components-panel__title {
   display: flex;
@@ -876,6 +890,11 @@
   margin-left: auto;
 }
 
+/*
+ * A row the place refuses: its mark greyed and its border dashed on hover, as
+ * Add greys a refused tile, with the reason as its second line. Still
+ * reachable, and its name is text that has to meet AA, so it is not faded.
+ */
 .nx-components-panel__row[data-refused="true"] .nx-components-panel__place {
   cursor: not-allowed;
 }

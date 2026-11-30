@@ -715,7 +715,7 @@ function groupHeading(category: string, tab: PanelTab): React.ReactNode {
   if (family === undefined) return text;
   return (
     <span className="nx-insert-panel__heading">
-      {text}
+      <span className="nx-insert-panel__heading-text">{text}</span>
       <ReuseMark family={family} />
     </span>
   );

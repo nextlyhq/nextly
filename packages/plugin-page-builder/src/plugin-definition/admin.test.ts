@@ -74,7 +74,9 @@ describe("the libraries' Reuse column", () => {
     // Core serves a contribution's collections under the renames of the
     // plugin that contributes them; the column names only slugs this plugin
     // contributes, so each one is followed.
-    const renamed = pageBuilder().rename({
+    const plugin = pageBuilder();
+    if (plugin.rename === undefined) throw new Error("expected rename");
+    const renamed = plugin.rename({
       components: "site-parts",
       patterns: "ready-sections",
     });

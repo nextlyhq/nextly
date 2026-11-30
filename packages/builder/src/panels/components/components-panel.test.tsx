@@ -230,7 +230,7 @@ describe("the Components panel's list", () => {
       componentDefinitions: lookupFor(used, BAND),
     });
 
-    const heading = screen.getByRole("heading", { name: /Components/ });
+    const heading = screen.getByRole("heading", { name: "Components" });
     expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe(
       "Linked"
     );
@@ -451,7 +451,7 @@ describe("a component with nothing in it to place", () => {
 
     const row = placeButton("Empty card");
     expect(row.closest("li")?.getAttribute("data-refused")).toBe("true");
-    expect(described(row)).toBe("Nothing in it can be placed yet.");
+    expect(described(row)).toBe("Nothing in it can be placed yet. | Linked");
     expect(screen.queryByText("This site has no components yet.")).toBeNull();
     fireEvent.click(row);
     expect(editor.apply).not.toHaveBeenCalled();

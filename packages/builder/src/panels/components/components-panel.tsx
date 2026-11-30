@@ -208,7 +208,10 @@ export function ComponentsPanel({
     <>
       <h2 className="nx-insert-panel__title nx-components-panel__title">
         {EDITOR_WORDS.components}
-        <ReuseMark family="linked" />
+        {/* The line under it says the family, so the heading's name stays. */}
+        <span aria-hidden="true" className="flex">
+          <ReuseMark family="linked" />
+        </span>
       </h2>
       <p className="nx-components-panel__family">
         {REUSE_FAMILY_WORDS.componentsLine}

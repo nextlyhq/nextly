@@ -139,6 +139,18 @@ describe("the Add panel's tiles", () => {
       '[data-insert-tile="picture"] > .nx-insert-panel__named .nx-reuse-mark'
     );
     expect(onPicture).toMatch(/position:\s*absolute/);
+    // Its icon at its own size, over a menu item's icon size.
+    const icon = rule(".nx-reuse-mark svg");
+    expect(icon).toMatch(/width:\s*0\.6875rem/);
+    expect(icon).toMatch(/height:\s*0\.6875rem/);
+    // In a heading, the name keeps its ellipsis beside the mark, and the
+    // mark the heading's own line.
+    const name = rule(".nx-insert-panel__heading-text");
+    expect(name).toMatch(/text-overflow:\s*ellipsis/);
+    expect(name).toMatch(/min-width:\s*0/);
+    expect(rule(".nx-insert-panel__heading .nx-reuse-mark")).toMatch(
+      /height:\s*1rem/
+    );
   });
 
   it("keep a pinned heading to one line, inside the clearance a reached tile keeps from it", () => {
