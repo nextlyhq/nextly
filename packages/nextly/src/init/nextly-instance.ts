@@ -600,17 +600,19 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Find users
+   * // Find users, as trusted server code
    * const users = await nextly.users.find({
+   *   overrideAccess: true,
    *   where: { role: { equals: 'admin' } },
    *   limit: 10,
    * });
    *
-   * // Get user by ID
-   * const user = await nextly.users.findByID({ id: 'user-123' });
+   * // Get user by ID, as the person asking
+   * const user = await nextly.users.findByID({ id: 'user-123', user: session.user });
    *
    * // Create user
    * const newUser = await nextly.users.create({
+   *   overrideAccess: true,
    *   email: 'user@example.com',
    *   password: 'secure123',
    *   data: { name: 'John Doe' },
@@ -618,12 +620,13 @@ export interface Nextly {
    *
    * // Update user
    * await nextly.users.update({
+   *   overrideAccess: true,
    *   id: 'user-123',
    *   data: { name: 'Jane Doe' },
    * });
    *
    * // Delete user
-   * await nextly.users.delete({ id: 'user-123' });
+   * await nextly.users.delete({ id: 'user-123', overrideAccess: true });
    * ```
    */
   users: {

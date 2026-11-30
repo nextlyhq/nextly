@@ -220,7 +220,7 @@ init(ctx) {
       );
       for (const row of data) {
         await ctx.services.collections.deleteEntryInTransaction(
-          transaction, designs, String(row.id), {}
+          transaction, designs, String(row.id), { as: "system" }
         );
       }
     },

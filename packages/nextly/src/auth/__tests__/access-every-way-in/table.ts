@@ -522,6 +522,11 @@ const REACH: Record<Door, Reach> = {
 const REACH_WITHOUT_SERVICE: Partial<Record<Door, Reach>> = {
   rest: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   direct: { callers: PRESENTED, targets: { collection: READ, single: READ } },
+  // A call naming nobody is a visitor's, with or without the service.
+  "direct-default": {
+    callers: ["visitor"],
+    targets: { collection: READ, single: READ },
+  },
   can: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   entity: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   population: {
@@ -575,6 +580,8 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     lock: REACH.lock,
     bulk: REACH.bulk,
     sample: REACH.sample,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
   },
 };
 

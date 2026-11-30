@@ -489,8 +489,8 @@ export const Posts = defineCollection({
   else's name or hand their own away. The hook makes a new post its creator's; without it, a
   post an author creates has no author, and they could never edit it again.
 - **Super-admins and trusted server code are not filtered.** A super-admin is admitted
-  before any collection rule runs, and the Direct API applies rules only with
-  `overrideAccess: false` (see [below](#the-direct-api-bypasses-these-rules-by-default)).
+  before any collection rule runs, and the Direct API skips the rules only for a call that
+  asks with `overrideAccess: true` (see [below](#the-direct-api-applies-these-rules-by-default)).
 
 **Index the fields your filters use.** Every filtered list, count and change runs the
 filter's condition. A relationship to one collection, such as `author`, gets an index

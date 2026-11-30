@@ -18,8 +18,9 @@ What the upgrade moves depends on the release your site runs now.
 
 This applies whatever release your site runs now. Your own server code's calls to the Direct API
 (`nextly.find`, `getNextly()`, a hook's `req.nextly`) and a plugin's calls to `ctx.services` are
-now checked against your access rules unless they ask for trust. Before, they skipped every rule
-unless they said `overrideAccess: false`.
+now checked against your access rules unless they ask for trust. Before, a Direct API call skipped
+every rule unless it said `overrideAccess: false`, and a plugin service call naming no `user` ran
+as the system.
 
 - A Direct API call that passes no `overrideAccess` is judged as the `user` it names, and one that
   names nobody as a signed-out visitor: it reads what visitors may read, and a create, update or
@@ -39,15 +40,25 @@ npx nextly codemods run checked-server-calls
 ```
 
 The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
-lists the calls it found but could not rewrite safely: a method chosen at run time, arguments
-spread into the call, plugin service options held in a variable or naming a `user` with no `as`,
-and `ctx.services.versions` calls. Change those by hand. It finds calls made on `nextly`,
-`getNextly()`, `getCachedNextly()`, `requireNextly()` and `getNextlyInstance()`, on a name your code
-gives one of those or declares as `Nextly`, and on `ctx.services`. A call made through any other
-name, or a method taken off the instance (`const { find } = nextly`), is neither rewritten nor
-listed: search for those by hand. It reads your project's source files only, never the database,
-and skips `node_modules`, `.next` and build output. Give it files or folders after the codemod's
-name to limit it to those. The command is experimental: its name may change in a later release.
+lists the calls it found but could not rewrite safely. Change those by hand:
+
+- a method chosen at run time, or arguments spread into the call;
+- plugin service options held in a variable, or naming a `user` with no `as`, and
+  `ctx.services.versions` calls;
+- a call on `requireNextly(config)`'s instance, or on `new Nextly(options)` whose options are a
+  variable, whose default the codemod cannot see;
+- a call on a name declared as `Nextly`, or a Direct API method called on what a function of your
+  own returns (`(await instance()).findSingle(...)`).
+
+It finds calls made on `nextly`, `getNextly()`, `getCachedNextly()`, `requireNextly()` and
+`getNextlyInstance()`, on a name your code gives one of those (`const cms = nextly`,
+`import { nextly as cms }`), and on `ctx.services`. It does not follow an instance handed into a
+function of your own (`loadSettings({ nextly })`), nor a method taken off the instance
+(`const { find } = nextly`): search for those by hand. It reads your project's source files only,
+never the database, and skips `node_modules`, `.next`, `dist` and a package's own `build`, `out`
+and `coverage`. Give it files or folders after the codemod's name to limit it to those. Each run
+exits 0; `--json` lists what is left for a script to act on. The command is experimental: its name
+may change in a later release.
 
 A call the codemod puts `overrideAccess: true` on behaves exactly as it did before. Where a call
 serves a page anyone may see, you may prefer to leave trust off, so visitors see only what your

@@ -191,6 +191,7 @@ Create a new document. Returns the canonical mutation envelope `{ message, item 
 
 ```typescript
 const created = await nextly.create({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   data: {
     title: "Hello world",
@@ -222,10 +223,15 @@ Update by ID, or update the one entry a `where` clause matches. Either `id` or `
 
 ```typescript
 // By ID, with the version your read returned
-const post = await nextly.findByID({ collection: "posts", id: "abc-123" });
+const post = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id: "abc-123",
+});
 if (!post) throw new Error("No such post");
 
 const updated = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   data: { status: "published", publishedAt: new Date(), _rev: post._rev },
@@ -237,6 +243,7 @@ updated.message; // "Posts updated."
 // By where (single match path — use bulk endpoints for true bulk semantics).
 // A query carries no version, so it says it overwrites.
 const archived = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   where: { status: { equals: "draft" } },
   data: { status: "archived", _overwrite: true },
@@ -320,6 +327,7 @@ Delete by ID or by `where`. The two paths return different shapes because a mult
 ```typescript
 // By ID — returns MutationResult<{ id }>
 const deleted = await nextly.delete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
 });
@@ -331,6 +339,7 @@ if ("item" in deleted) {
 
 // By where — returns DeleteResult ({ deleted: boolean, ids: string[] })
 const archived = await nextly.delete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   where: { status: { equals: "archived" } },
 });
@@ -458,6 +467,7 @@ Delete many documents by IDs with first-class partial-success semantics. Use thi
 
 ```typescript
 const result = await nextly.bulkDelete({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   ids: ["post-1", "post-2", "post-3"],
 });
@@ -477,6 +487,7 @@ Duplicate a document. Optionally pass field overrides — overridden fields repl
 
 ```typescript
 const copy = await nextly.duplicate({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   overrides: { title: "Copy of Original Post" },
@@ -557,9 +568,13 @@ the collection mutations return, so every mutation reports its outcome the same
 way.
 
 ```typescript
-const current = await nextly.findSingle({ slug: "site-settings" });
+const current = await nextly.findSingle({
+  overrideAccess: true,
+  slug: "site-settings",
+});
 
 const { item, warnings } = await nextly.updateSingle({
+  overrideAccess: true, // trusted server code
   slug: "site-settings",
   data: {
     siteName: "My Awesome Site",
@@ -984,10 +999,16 @@ const post = await nextly.findByID({
 
 // Every language's value for each translated field, in one answer: each such field
 // holds an object keyed by language code, e.g. all.title.es.
-const all = await nextly.findByID({ collection: "posts", id, locale: "all" });
+const all = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id,
+  locale: "all",
+});
 
 // A write stores into the language it names.
 await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id,
   locale: "es",
@@ -1117,10 +1138,15 @@ Every entry and Single carries a version, `_rev`, on every result that returns i
 `data`, and the update is applied only if nobody has saved the document since you read it:
 
 ```typescript
-const post = await nextly.findByID({ collection: "posts", id: "abc-123" });
+const post = await nextly.findByID({
+  overrideAccess: true,
+  collection: "posts",
+  id: "abc-123",
+});
 if (!post) throw new Error("No such post");
 
 const { item } = await nextly.update({
+  overrideAccess: true, // trusted server code
   collection: "posts",
   id: "abc-123",
   data: { title: "Hello again", _rev: post._rev },
@@ -1143,6 +1169,7 @@ import { NextlyError } from "nextly";
 
 try {
   await nextly.update({
+    overrideAccess: true, // trusted server code
     collection: "posts",
     id: "abc-123",
     data: { title: "Hello again", _rev: post._rev },

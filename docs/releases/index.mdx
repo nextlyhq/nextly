@@ -92,6 +92,7 @@ A release has a kind, set when it is made and never changed:
 
 ```ts
 const release = await nextly.releases.create({
+  overrideAccess: true, // trusted server code
   title: "Launch post",
   kind: "single",
 });
@@ -141,6 +142,7 @@ down, as a single add does:
 
 ```ts
 const { release, members } = await nextly.releases.addMembers({
+  overrideAccess: true, // trusted server code
   releaseId,
   members: [
     {
@@ -198,6 +200,7 @@ A document goes out in one of three ways, chosen by `into`:
 
 ```ts
 await nextly.releases.scheduleDocument({
+  overrideAccess: true, // trusted server code
   into: "own",
   document: {
     scopeKind: "collection",
@@ -457,6 +460,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const { items, meta } = await nextly.releases.find({
+  overrideAccess: true, // trusted server code
   tab: "upcoming",
   search: "spring",
   page: 1,
@@ -491,6 +495,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const { items, meta } = await nextly.releases.find({
+  overrideAccess: true, // trusted server code
   day: { date: "2026-03-29", timezone: "Europe/Berlin" },
 });
 ```
