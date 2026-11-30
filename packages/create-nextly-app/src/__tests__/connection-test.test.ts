@@ -15,6 +15,7 @@ import {
   serverUrl,
 } from "../connection-test/create-database";
 import {
+  TESTED_BEFORE_CREATING,
   connectInteractively,
   type AfterFailure,
   type ConnectionPromptIO,
@@ -461,6 +462,12 @@ function scriptedIO(answers: (AfterFailure | string | undefined)[]) {
 }
 
 describe("the connection test in a terminal", () => {
+  it("gives the question the words the agreed prototype puts under it", () => {
+    expect(TESTED_BEFORE_CREATING).toBe(
+      "Continue tests the connection before anything is created."
+    );
+  });
+
   it("offers create, try again, change and back for a missing database here, and creates it", async () => {
     const server: FakeServer = { refuse: failure("3D000") };
     const { io, shown, offered } = scriptedIO(["create"]);

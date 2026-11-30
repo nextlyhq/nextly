@@ -6,10 +6,12 @@
  */
 import { classify, failureMessage, versionMessage } from "./causes";
 import { connectWithDriver } from "./drivers";
-import { printable, readTarget } from "./target";
+import { printable, readTarget, type Target } from "./target";
 import type {
   Connect,
+  Connected,
   ConnectionResult,
+  NotConnected,
   OpenConnection,
   ServerDialect,
 } from "./types";
@@ -19,7 +21,7 @@ import { judgeVersion } from "./version";
  * Tables only Nextly makes. A database holding any of them holds a Nextly
  * site: its migration records, and its collections' and Singles' registry.
  */
-export const NEXTLY_TABLES = [
+const NEXTLY_TABLES = [
   "nextly_schema_events",
   "nextly_migrations",
   "dynamic_collections",
@@ -55,6 +57,80 @@ function first(rows: Record<string, unknown>[], column: string): string {
   return typeof value === "number" ? String(value) : "";
 }
 
+/** The result for a connection the server or the network refused. */
+function refused(
+  error: unknown,
+  dialect: ServerDialect,
+  target: Target
+): NotConnected {
+  const cause = classify(error);
+  const missing = cause === "database-missing";
+  return {
+    ok: false,
+    cause,
+    message: failureMessage(cause, dialect, target, error),
+    ...(missing && target.database ? { database: target.database } : {}),
+    // The server answered "no such database", so it accepted the login.
+    canCreate: missing && target.onThisMachine && target.database !== undefined,
+  };
+}
+
+/** What tables already in the database say about it. */
+function existingTablesOf(
+  names: string[]
+): Connected["existingTables"] | undefined {
+  if (names.length === 0) return undefined;
+  return names.some(name => (NEXTLY_TABLES as readonly string[]).includes(name))
+    ? "nextly"
+    : "other";
+}
+
+/** Reads the server's version, the database and its tables over `connection`. */
+async function inspect(
+  connection: OpenConnection,
+  dialect: ServerDialect,
+  target: Target
+): Promise<ConnectionResult> {
+  const queries = QUERIES[dialect];
+  const verdict = judgeVersion(
+    dialect,
+    first(await connection.rows(queries.version), "version")
+  );
+  if (!verdict.supported) {
+    return {
+      ok: false,
+      cause: "version-unsupported",
+      message: versionMessage(verdict.server, verdict.required),
+      canCreate: false,
+    };
+  }
+  const database = first(await connection.rows(queries.database), "name");
+  // MySQL connects without a database when the string names none.
+  if (!database) {
+    return {
+      ok: false,
+      cause: "database-missing",
+      message: failureMessage("database-missing", dialect, {
+        ...target,
+        database: undefined,
+      }),
+      canCreate: false,
+    };
+  }
+  const existingTables = existingTablesOf(
+    (await connection.rows(queries.tables)).map(row => first([row], "name"))
+  );
+  return {
+    ok: true,
+    server: verdict.server,
+    database,
+    ...(existingTables ? { existingTables } : {}),
+    ...(verdict.variantWarning
+      ? { variantWarning: verdict.variantWarning }
+      : {}),
+  };
+}
+
 /** Tests `url` for `dialect`. Never throws: a failure is a result. */
 export async function testConnection(
   dialect: ServerDialect,
@@ -66,83 +142,18 @@ export async function testConnection(
   try {
     connection = await connect(dialect, url);
   } catch (error) {
-    const cause = classify(error);
-    return {
-      ok: false,
-      cause,
-      message: failureMessage(cause, dialect, target, error),
-      ...(cause === "database-missing" && target.database
-        ? { database: target.database }
-        : {}),
-      // The server answered "no such database", so it accepted the login.
-      canCreate:
-        cause === "database-missing" &&
-        target.onThisMachine &&
-        target.database !== undefined,
-    };
+    return refused(error, dialect, target);
   }
-
   try {
-    const queries = QUERIES[dialect];
-    const verdict = judgeVersion(
-      dialect,
-      first(await connection.rows(queries.version), "version")
-    );
-    if (!verdict.supported) {
-      return {
-        ok: false,
-        cause: "version-unsupported",
-        message: versionMessage(verdict.server, verdict.required),
-        canCreate: false,
-      };
-    }
-
-    const database = first(await connection.rows(queries.database), "name");
-    // MySQL connects without a database when the string names none.
-    if (!database) {
-      return {
-        ok: false,
-        cause: "database-missing",
-        message: failureMessage("database-missing", dialect, {
-          ...target,
-          database: undefined,
-        }),
-        canCreate: false,
-      };
-    }
-
-    const tables = (await connection.rows(queries.tables)).map(row =>
-      first([row], "name")
-    );
-    const existingTables =
-      tables.length === 0
-        ? undefined
-        : tables.some(name =>
-              (NEXTLY_TABLES as readonly string[]).includes(name)
-            )
-          ? ("nextly" as const)
-          : ("other" as const);
-
-    return {
-      ok: true,
-      server: verdict.server,
-      database,
-      ...(existingTables ? { existingTables } : {}),
-      ...(verdict.supported && verdict.variantWarning
-        ? { variantWarning: verdict.variantWarning }
-        : {}),
-    };
+    return await inspect(connection, dialect, target);
   } catch (error) {
+    // Connected, so a failure now is no missing database whatever its code.
     const cause = classify(error);
+    const shown = cause === "database-missing" ? "other" : cause;
     return {
       ok: false,
-      cause: cause === "database-missing" ? "other" : cause,
-      message: failureMessage(
-        cause === "database-missing" ? "other" : cause,
-        dialect,
-        target,
-        error
-      ),
+      cause: shown,
+      message: failureMessage(shown, dialect, target, error),
       canCreate: false,
     };
   } finally {

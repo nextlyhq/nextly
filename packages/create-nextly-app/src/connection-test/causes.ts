@@ -36,7 +36,7 @@ const DATABASE_MISSING = new Set([
 ]);
 
 /** The error's code, or undefined when it carries none. */
-export function errorCode(error: unknown): string | undefined {
+function errorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" && code !== "" ? code : undefined;

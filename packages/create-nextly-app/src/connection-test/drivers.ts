@@ -6,7 +6,7 @@
 import type { Connect, OpenConnection } from "./types";
 
 /** How long a connection may take before the server counts as unreachable. */
-export const CONNECT_TIMEOUT_MS = 10_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 export const connectWithDriver: Connect = async (dialect, url) => {
   if (dialect === "postgresql") {

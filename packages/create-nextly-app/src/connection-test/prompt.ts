@@ -12,7 +12,7 @@ import { redactConnection } from "../lib/connection-string";
 import { createDatabase } from "./create-database";
 import { printable } from "./target";
 import { connectedLine, testConnection } from "./test-connection";
-import type { Connect, Connected, ServerDialect } from "./types";
+import type { Connect, Connected, NotConnected, ServerDialect } from "./types";
 
 /** The words under the connection-string question. */
 export const TESTED_BEFORE_CREATING =
@@ -38,7 +38,7 @@ const LABELS: Record<ServerDialect, string> = {
   mysql: "MySQL",
 };
 
-export const clackIO: ConnectionPromptIO = {
+const clackIO: ConnectionPromptIO = {
   async choose(message, options) {
     const answer = await p.select({ message, options });
     return p.isCancel(answer) ? undefined : answer;
@@ -57,6 +57,51 @@ export type ConnectionOutcome =
   | { outcome: "back" }
   | { outcome: "cancel" };
 
+/** The choices after a failed test: create first when it may be made here. */
+function choicesAfter(
+  result: NotConnected
+): { value: AfterFailure; label: string }[] {
+  const create =
+    result.canCreate && result.database
+      ? [
+          {
+            value: "create" as const,
+            label: `Create "${printable(result.database)}" on this machine`,
+          },
+        ]
+      : [];
+  return [
+    ...create,
+    { value: "retry", label: "Try again" },
+    { value: "change", label: "Change the connection string" },
+    { value: "back", label: "Back to the database question" },
+  ];
+}
+
+/** Carries out the person's choice: the string to test next, or where the flow ends. */
+async function act(
+  choice: AfterFailure | undefined,
+  dialect: ServerDialect,
+  url: string,
+  { io, connect }: { io: ConnectionPromptIO; connect?: Connect }
+): Promise<{ url: string } | { end: ConnectionOutcome }> {
+  if (choice === undefined) return { end: { outcome: "cancel" } };
+  if (choice === "back") return { end: { outcome: "back" } };
+  if (choice === "create") {
+    const problem = await createDatabase(dialect, url, connect);
+    if (problem) io.failed(redactConnection(problem, url));
+    return { url };
+  }
+  if (choice === "change") {
+    const next = await io.askString(
+      `${LABELS[dialect]} connection string (hidden)`
+    );
+    if (next === undefined) return { end: { outcome: "cancel" } };
+    return { url: next.trim() || url };
+  }
+  return { url };
+}
+
 /**
  * Tests `url` until it connects, the person goes back to the database
  * question, or cancels. The string is never shown: a changed one is asked
@@ -72,40 +117,19 @@ export async function connectInteractively(
     const result = await testConnection(dialect, current, connect);
     // Every line about the string is masked, should a part of it read as
     // the host or the database name.
-    const masked = (line: string) => redactConnection(line, current);
     if (result.ok) {
-      io.connected(masked(connectedLine(result)));
+      io.connected(redactConnection(connectedLine(result), current));
       if (result.variantWarning) io.warn(result.variantWarning);
       return { outcome: "connected", url: current, result };
     }
-    io.failed(masked(result.message));
-
-    const options: { value: AfterFailure; label: string }[] = [];
-    if (result.canCreate && result.database) {
-      options.push({
-        value: "create",
-        label: `Create "${printable(result.database)}" on this machine`,
-      });
-    }
-    options.push(
-      { value: "retry", label: "Try again" },
-      { value: "change", label: "Change the connection string" },
-      { value: "back", label: "Back to the database question" }
+    io.failed(redactConnection(result.message, current));
+    const step = await act(
+      await io.choose("What now?", choicesAfter(result)),
+      dialect,
+      current,
+      { io, connect }
     );
-    const choice = await io.choose("What now?", options);
-    if (choice === undefined) return { outcome: "cancel" };
-    if (choice === "back") return { outcome: "back" };
-    if (choice === "create") {
-      const problem = await createDatabase(dialect, current, connect);
-      if (problem) io.failed(masked(problem));
-      continue;
-    }
-    if (choice === "change") {
-      const next = await io.askString(
-        `${LABELS[dialect]} connection string (hidden)`
-      );
-      if (next === undefined) return { outcome: "cancel" };
-      if (next.trim()) current = next.trim();
-    }
+    if ("end" in step) return step.end;
+    current = step.url;
   }
 }
