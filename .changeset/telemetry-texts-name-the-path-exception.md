@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The first-run usage-data notice and the create-nextly-app README now say what is never sent in the same words as the docs, and name the one exception: when a `nextly` command fails, the first word typed after `nextly` is sent, and it can be an option with its value, such as a folder path given as `--cwd=…`. They no longer say that no path is ever collected. The README also says what releases up to now send and when they stay off, what the coming release changes, and every way to turn usage data off.
+The first-run usage-data notice and the create-nextly-app README now say what is never sent in the same words as the docs, and name the one exception: when a `nextly` command fails, the first word typed after `nextly` is sent, and it can be an option with its value, such as a folder path given as `--cwd=…`. They no longer say that no path is ever collected. The README also says which tools send usage data today and when they stay off, what the coming release changes, and every way to turn usage data off.

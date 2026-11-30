@@ -17,7 +17,7 @@ export function maybeShowBanner(opts: MaybeShowBannerOptions): void {
 
   // The never-sent list and its one exception are the docs page's own
   // sentences (docs/telemetry.mdx), wrapped for a terminal; banner.test.ts
-  // reads them from the page, so the two cannot say different things.
+  // checks that this notice contains both sentences as the page has them.
   const lines = [
     "",
     pc.bold("Anonymous telemetry"),

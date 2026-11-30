@@ -99,7 +99,7 @@ describe("maybeShowBanner", () => {
     );
   });
 
-  it("no longer promises that no path is ever collected", () => {
+  it("does not promise that no path is ever collected", () => {
     // A failed `nextly` command can send a `--cwd=` or `--config=` path.
     expect(plainBanner()).not.toMatch(/No project names, paths/);
     expect(plainBanner()).not.toMatch(/ever collected/);
