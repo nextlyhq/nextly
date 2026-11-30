@@ -807,7 +807,8 @@ describe("what the checker runs with a fork's head checked out", () => {
     expect(setupNode.with.cache).toBeUndefined();
     // Every action is a pinned checkout or setup-node, or the checker's own title action at the root.
     expect(steps.every(step => step.run !== undefined || /^actions\/(checkout|setup-node)@[0-9a-f]{40}$/.test(String(step.uses)) || step.uses === "./.github/actions/pr-title")).toBe(true);
-    // Inside the change, only the checker and the scan run, and neither runs the change's files.
+    // Inside the change, only the checkers and the scan run, and none runs the change's files:
+    // the tool-list snapshot check, like the credit check, is the root's script reading git.
     // A working directory is read as a path, however it is spelled.
     const workspace = /^(?:\$GITHUB_WORKSPACE|\$\{\{\s*github\.workspace\s*\}\})(?:\/|$)/;
     const underChange = value => {
@@ -816,7 +817,12 @@ describe("what the checker runs with a fork's head checked out", () => {
     };
     const inChange = steps.filter(step => underChange(step["working-directory"])).map(step => step.name);
     // The core-library check reads the change's lockfile as text with the root's checker.
-    expect(inChange).toEqual(["No AI credit", "No AI or MCP library in core", "Run gitleaks on the commits this run adds"]);
+    expect(inChange).toEqual([
+      "No AI credit",
+      "No AI or MCP library in core",
+      "Tool-list snapshot comes with a changeset",
+      "Run gitleaks on the commits this run adds",
+    ]);
     // Run from the root's checkout: a path relative to the change would run the change's checker.
     const coreLibraries = steps.find(step => step.name === "No AI or MCP library in core");
     expect(coreLibraries.run).toBe('node "$GITHUB_WORKSPACE/scripts/check-core-ai-libraries.mjs"');

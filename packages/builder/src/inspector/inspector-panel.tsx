@@ -979,7 +979,9 @@ function blockEntries(
       // Whether Arrange owns the space rows, as the open Style tab reads it.
       at.reported?.arranges,
       // What the author added there, and what stays where it was drawn.
-      { added: at.reported?.added, kept: at.reported?.kept }
+      { added: at.reported?.added, kept: at.reported?.kept },
+      // Where the open Style tab draws the Width field.
+      at.reported?.widthPlace
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
