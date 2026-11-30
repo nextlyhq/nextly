@@ -16,6 +16,8 @@
  * @module collections/config/content-menu-group
  */
 
+import { noticeDeprecation } from "../../shared/lib/deprecation-notice";
+
 /** A custom group as the site's settings store it: its slug and its shown name. */
 export interface NamedCustomGroup {
   slug: string;
@@ -150,9 +152,12 @@ export interface DeclaredEntities {
 /**
  * Says the notes for the declared groups (`contentMenuGroupNotes`), each
  * through `warn`, at a development start only: a production start and a test
- * run say nothing. The start runs this once, so each note is said once per
- * start. The site's custom groups are read only when something still sets
- * `sidebarGroup`, the one case whose notes need their names.
+ * run say nothing. Each note is a deprecation notice of its own
+ * (`noticeDeprecation`), so it is said once per process even where `next dev`
+ * starts once per module graph, and a note whose words change, such as a
+ * longer list of items, is said again. The site's custom groups are read only
+ * when something still sets `sidebarGroup`, the one case whose notes need
+ * their names.
  */
 export async function warnAboutContentMenuGroups(
   declared: DeclaredEntities,
@@ -177,6 +182,10 @@ export async function warnAboutContentMenuGroups(
     return;
   }
   for (const note of contentMenuGroupNotes(owners, await readCustomGroups())) {
-    warn(note);
+    // The note's own words are what it is said once for.
+    noticeDeprecation(
+      { surface: note, replacement: "admin.group", message: note },
+      warn
+    );
   }
 }

@@ -3,7 +3,7 @@
  * deprecated alias named through the site's custom groups, `group` winning
  * where both are set, and the notes a development start gives.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   contentMenuGroupNotes,
@@ -142,6 +142,13 @@ describe("contentMenuGroupNotes", () => {
 });
 
 describe("warnAboutContentMenuGroups", () => {
+  // Each test starts in a process that has said nothing yet.
+  beforeEach(() => {
+    delete (globalThis as unknown as Record<symbol, unknown>)[
+      Symbol.for("nextly/deprecation-noticed")
+    ];
+  });
+
   const declared = {
     collections: [
       { slug: "posts", admin: { group: "Marketing", sidebarGroup: "blog" } },
@@ -164,11 +171,38 @@ describe("warnAboutContentMenuGroups", () => {
           { kind: "single", ...declared.singles[0] },
         ],
         customGroups
-      )
+      ).map(note => `[nextly] ${note}`)
     );
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls[0][0]).toContain(
       'collection "posts", Single "header"'
+    );
+  });
+
+  it("says a note once per process however often the start runs, and again once its words change", async () => {
+    const warn = vi.fn();
+    const readGroups = async () => customGroups;
+    // `next dev` starts once per module graph, in one process.
+    await warnAboutContentMenuGroups(declared, readGroups, warn, "development");
+    await warnAboutContentMenuGroups(declared, readGroups, warn, "development");
+    expect(warn).toHaveBeenCalledTimes(2);
+
+    // A third item still setting sidebarGroup changes the deprecation note.
+    await warnAboutContentMenuGroups(
+      {
+        ...declared,
+        singles: [
+          ...declared.singles,
+          { slug: "footer", admin: { sidebarGroup: "blog" } },
+        ],
+      },
+      readGroups,
+      warn,
+      "development"
+    );
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls[2][0]).toContain(
+      'collection "posts", Single "header", Single "footer"'
     );
   });
 
