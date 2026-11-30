@@ -1,0 +1,211 @@
+/**
+ * Pictures of a header and of a saved section, in the real editor, hold no
+ * link inside a link.
+ *
+ * The Pages panel's header & footer rows are links, and the Add panel's saved
+ * section tiles are options an author picks; each holds a small picture drawn
+ * by the canvas's renderer, whose buttons are links. Drawn as they are, those
+ * links nest inside the row: invalid HTML, and React's nesting error. So the
+ * pictures draw them as plain text.
+ *
+ * What each step asserts, and the broken version it rules out:
+ *
+ * - The Pages panel's sets are drawn, and the admin's document holds no link
+ *   or control inside a link. A picture drawing the header's real links
+ *   fails here.
+ * - A saved section holding a linked button is drawn in its tile with the
+ *   button's words, and the tile holds no link or button. A picture that
+ *   dropped the button instead of drawing it as text fails on the words.
+ * - The console reports no nesting or hydration error on either.
+ *
+ * The run seeds its own page and section, named uniquely, and deletes the
+ * section after, so no later spec's Saved sections tab lists it.
+ *
+ * @module tests/builder-pictures-plain-links
+ */
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { gotoAdmin } from "./support/admin";
+import { test } from "./support/test";
+
+const PAGES = "/admin/api/collections/pages/entries";
+const PATTERNS = "/admin/api/collections/patterns/entries";
+
+/** What React or the browser says when one element is nested in a wrong one. */
+const NESTING = /cannot be a descendant of|cannot contain a nested|hydrat/i;
+
+function stamp(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function created(
+  page: Page,
+  url: string,
+  data: Record<string, unknown>
+): Promise<string> {
+  const answer = await page.request.post(url, { data });
+  expect(answer.ok(), `seeding ${url}: ${answer.status()}`).toBe(true);
+  return ((await answer.json()) as { item: { id: string } }).item.id;
+}
+
+function railButton(page: Page, name: string): Locator {
+  return page
+    .getByRole("navigation", { name: "Editor panels" })
+    .getByRole("button", { name, exact: true });
+}
+
+async function openPanel(page: Page, name: string): Promise<void> {
+  const button = railButton(page, name);
+  if ((await button.getAttribute("aria-pressed")) !== "true") {
+    await button.click();
+  }
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+}
+
+/** Every link or control inside a link, in the admin's own document. */
+function nestedControls(page: Page): Locator {
+  return page.locator(
+    "a a, a button, a input, a select, a textarea, [role='option'] a, [role='option'] button"
+  );
+}
+
+/**
+ * Where a picture's plain copy differs from the drawing it was made from,
+ * element by element: their layout boxes (offsets, which a picture's scale
+ * does not change) and the look a link's or a button's tag gives it. Both are
+ * laid out at the same width, so a copy that looks the same differs nowhere.
+ */
+async function differencesFromDrawing(picture: Locator): Promise<string[]> {
+  return picture.evaluate(frame => {
+    const id = frame.getAttribute("data-nx-picture");
+    const source = frame.ownerDocument.querySelector(
+      `[data-nx-picture-source="${id}"]`
+    );
+    const copy = frame.querySelector(".nx-picture__page");
+    const drawn = source?.querySelector(".nx-picture__page");
+    if (copy === null || drawn === null || drawn === undefined) {
+      return ["no copy or no drawing to compare"];
+    }
+    const copies = [...copy.querySelectorAll<HTMLElement>("*")];
+    const originals = [...drawn.querySelectorAll<HTMLElement>("*")];
+    if (copies.length !== originals.length) {
+      return [`${copies.length} elements copied of ${originals.length}`];
+    }
+    const view = frame.ownerDocument.defaultView;
+    const looks = [
+      "color",
+      "background-color",
+      "font-size",
+      "font-weight",
+      "text-decoration-line",
+      "display",
+    ];
+    const found: string[] = [];
+    originals.forEach((original, index) => {
+      const copied = copies[index];
+      if (copied === undefined || view === null) return;
+      const box = (element: HTMLElement) =>
+        [
+          element.offsetLeft,
+          element.offsetTop,
+          element.offsetWidth,
+          element.offsetHeight,
+        ].join(",");
+      if (box(original) !== box(copied)) {
+        found.push(`${original.tagName} ${box(original)} → ${box(copied)}`);
+      }
+      const was = view.getComputedStyle(original);
+      const is = view.getComputedStyle(copied);
+      for (const look of looks) {
+        const before = was.getPropertyValue(look);
+        const after = is.getPropertyValue(look);
+        if (before !== after) {
+          found.push(`${original.tagName} ${look}: ${before} → ${after}`);
+        }
+      }
+    });
+    return found;
+  });
+}
+
+test.describe("pictures drawn inside a link or an option", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("hold no link or control, keep the words, and log no nesting error", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("console", message => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    page.on("pageerror", error => errors.push(error.message));
+
+    const t = stamp();
+    const title = `Linked section ${t}`;
+    const sectionId = await created(page, PATTERNS, {
+      title,
+      slug: `linked-section-${t}`,
+      granularity: "section",
+      status: "published",
+      content: {
+        formatVersion: 1,
+        kind: "pattern",
+        nodes: [
+          {
+            id: "00000000-0000-4000-8000-0000000c4001",
+            type: "core/button",
+            version: 1,
+            props: { label: "Book a visit", href: "/book" },
+          },
+        ],
+      },
+    });
+    const pageId = await created(page, PAGES, {
+      title: `Plain links ${t}`,
+      slug: `plain-links-${t}`,
+      status: "draft",
+      content: { formatVersion: 1, kind: "page", nodes: [] },
+    });
+
+    try {
+      await gotoAdmin(
+        page,
+        `/collections/pages/${pageId}/builder?field=content`
+      );
+      await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+        timeout: 60_000,
+      });
+
+      // The Pages panel: its header & footer rows are links around pictures.
+      await openPanel(page, "Pages");
+      const sets = page.getByRole("list", { name: "Headers & footers" });
+      await expect(
+        sets.locator('.nx-picture[data-drawn="true"]').first()
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(nestedControls(page)).toHaveCount(0);
+      // The header drawn as plain text looks as its drawing does.
+      const picture = sets.locator('.nx-picture[data-drawn="true"]').first();
+      expect(await differencesFromDrawing(picture)).toEqual([]);
+
+      // The Add panel's saved sections: options around pictures.
+      await openPanel(page, "Add");
+      await page.getByRole("tab", { name: "Saved sections" }).click();
+      const tile = page.getByRole("option", { name: title, exact: true });
+      await tile.scrollIntoViewIfNeeded();
+      const drawn = tile.locator(
+        '.nx-picture[data-drawn="true"] .nx-picture__page'
+      );
+      await expect(drawn).toBeVisible({ timeout: 30_000 });
+      await expect(drawn).toContainText("Book a visit");
+      await expect(tile.locator("a, button")).toHaveCount(0);
+      expect(
+        await differencesFromDrawing(tile.locator(".nx-picture").first())
+      ).toEqual([]);
+      await expect(nestedControls(page)).toHaveCount(0);
+
+      expect(errors.filter(text => NESTING.test(text))).toEqual([]);
+    } finally {
+      await page.request.delete(`${PATTERNS}/${sectionId}`);
+    }
+  });
+});

@@ -30,7 +30,7 @@ import {
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 import type { BlockResolver } from "@nextlyhq/blocks-react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import * as React from "react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,27 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
     example: { props: {} },
     render: ({ props }: { props: { text?: string } }) =>
       createElement("p", { "data-testid": "drawn" }, props.text ?? ""),
+  } as never,
+  "acme/links": {
+    name: "acme/links",
+    version: 1,
+    description: "A link and a button, as a header's buttons draw.",
+    example: { props: {} },
+    render: ({ props }: { props: { text?: string } }) =>
+      createElement(
+        "nav",
+        { "data-testid": "drawn" },
+        createElement(
+          "a",
+          { href: "/contact", className: "acme-button", tabIndex: 0 },
+          props.text ?? ""
+        ),
+        createElement(
+          "button",
+          { type: "button", className: "acme-menu" },
+          "Menu"
+        )
+      ),
   } as never,
   "acme/broken": {
     name: "acme/broken",
@@ -506,5 +527,118 @@ describe("a picture of documents", () => {
       container.querySelector(".nx-picture")?.getAttribute("data-state")
     ).toBe("drawn");
     expect(texts(container)).toEqual(["Header"]);
+  });
+});
+
+describe("a picture drawn with its links as plain text", () => {
+  const LINKS = doc(
+    "00000000-0000-4000-8000-0000000000a3",
+    "Contact us",
+    "acme/links"
+  );
+
+  /** The picture inside a row that is itself a link, as a Pages-panel row is. */
+  function inRow(linksAsText: boolean) {
+    return render(
+      <a href="/row" data-testid="row">
+        <DocumentMiniature
+          documents={[LINKS]}
+          render={RENDER}
+          session={createMiniatureSession()}
+          linksAsText={linksAsText}
+        />
+      </a>
+    );
+  }
+
+  /** React's own report of an element nested where HTML forbids it. */
+  function nestingErrors(spy: { mock: { calls: unknown[][] } }): string[] {
+    return spy.mock.calls
+      .map((call: unknown[]) => call.map(String).join(" "))
+      .filter((text: string) =>
+        /cannot be a descendant of|cannot contain a nested/.test(text)
+      );
+  }
+
+  it("puts no link or control inside the row's link, and React reports no nesting", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { getByTestId } = inRow(true);
+    const row = getByTestId("row");
+    expect(
+      row.querySelectorAll(
+        "a, button, input, select, textarea, label, summary, details, iframe"
+      )
+    ).toHaveLength(0);
+    expect(row.querySelectorAll("[tabindex]")).toHaveLength(0);
+    expect(nestingErrors(errors)).toEqual([]);
+    errors.mockRestore();
+  });
+
+  it("draws the same words with the same classes, as plain text", () => {
+    const { getByTestId } = inRow(true);
+    const drawn = getByTestId("row").querySelector('[data-testid="drawn"]');
+    expect(drawn?.textContent).toBe("Contact usMenu");
+    const link = drawn?.querySelector(".acme-button");
+    expect(link?.tagName).toBe("SPAN");
+    expect(link?.getAttribute("href")).toBeNull();
+    expect(drawn?.querySelector(".acme-menu")?.tagName).toBe("SPAN");
+  });
+
+  it("keeps the real drawing off screen, outside the row, and removes it with the picture", () => {
+    const shown = inRow(true);
+    const source = document.body.querySelector('[data-slot="picture-source"]');
+    expect(source).not.toBeNull();
+    expect(source?.closest("a")).toBeNull();
+    expect(source?.hasAttribute("inert")).toBe(true);
+    expect(source?.querySelector('a[href="/contact"]')).not.toBeNull();
+    shown.unmount();
+    expect(
+      document.body.querySelector('[data-slot="picture-source"]')
+    ).toBeNull();
+  });
+
+  it("follows the drawing when it changes", async () => {
+    const session = createMiniatureSession();
+    const shown = render(
+      <DocumentMiniature
+        documents={[LINKS]}
+        render={RENDER}
+        session={session}
+        linksAsText
+      />
+    );
+    const next = doc(
+      "00000000-0000-4000-8000-0000000000a4",
+      "Book a visit",
+      "acme/links"
+    );
+    shown.rerender(
+      <DocumentMiniature
+        documents={[next]}
+        render={RENDER}
+        session={session}
+        linksAsText
+      />
+    );
+    // The copy is rewritten when the off-screen drawing changes, which an
+    // observer reports after the render.
+    await waitFor(() =>
+      expect(
+        shown.container.querySelector('[data-slot="picture-surface"]')
+          ?.textContent
+      ).toBe("Book a visitMenu")
+    );
+  });
+
+  it("draws real links where it is not asked to, and React then reports the nesting", () => {
+    // The control: the same picture without the input is the renderer's own
+    // drawing, links and all, which is what a picture drawn elsewhere keeps.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { getByTestId } = inRow(false);
+    expect(
+      getByTestId("row").querySelector('a[href="/contact"]')
+    ).not.toBeNull();
+    expect(nestingErrors(errors).length).toBeGreaterThan(0);
+    errors.mockRestore();
   });
 });

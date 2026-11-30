@@ -41,6 +41,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { PageRenderer, type PageRendererProps } from "@nextlyhq/blocks-react";
 import * as React from "react";
+import { createPortal } from "react-dom";
 
 import { BlockIconMark } from "../block-icon";
 import { siteSurface } from "../canvas/canvas-site-surface";
@@ -84,6 +85,15 @@ export interface DocumentMiniatureProps {
   session: MiniatureSession;
   /** The width to compose at before scaling. The desktop preview's by default. */
   renderWidth?: number;
+  /**
+   * Draw the picture's links and controls as plain text. For a picture
+   * placed inside a link or another control (a row that is itself a link),
+   * where a real link in the drawing would nest one interactive element
+   * inside another: invalid HTML, and a nesting error in React. The picture
+   * looks the same. Off by default: a picture drawn anywhere else keeps the
+   * renderer's own elements.
+   */
+  linksAsText?: boolean;
 }
 
 /** The gap between two documents drawn one above the other, in composed px. */
@@ -337,6 +347,163 @@ class PictureBoundary extends React.Component<
   }
 }
 
+/** Pairs a picture drawn as a plain copy with its off-screen drawing. */
+const PICTURE_ATTRIBUTE = "data-nx-picture";
+const PICTURE_SOURCE_ATTRIBUTE = "data-nx-picture-source";
+
+/** The element a drawing's documents sit in, on the site's surface. */
+const PAGE_CLASS = "nx-picture__page";
+
+/**
+ * The elements that make a drawing interactive, as HTML names interactive
+ * content: drawn as plain elements in a copy that sits inside a link.
+ */
+const CONTROL_SELECTOR =
+  "a, button, input, select, textarea, label, summary, details, iframe, embed, object";
+
+/**
+ * What a control's own tag is given by the browser and a span is not, read
+ * from the drawn original and written on its plain stand-in, so the copy
+ * looks the same: a link's colour and underline, a button's box and font.
+ * Whatever a page's own sheet says about the tag is in these values too.
+ */
+const CONTROL_LOOK = [
+  "display",
+  "color",
+  "text-decoration",
+  "font",
+  "padding",
+  "border",
+  "background",
+  "text-align",
+  "vertical-align",
+  "box-sizing",
+  "white-space",
+] as const;
+
+/** The attributes a plain stand-in keeps: how it looks, never what it does. */
+function keepsAttribute(name: string): boolean {
+  return (
+    name === "class" ||
+    name === "style" ||
+    name === "id" ||
+    name.startsWith("data-") ||
+    name === "aria-hidden"
+  );
+}
+
+/**
+ * A copy of `drawn` with every link and control a plain `span`: its class,
+ * style and data attributes kept, its look as drawn written on it, and
+ * nothing it does (its address, type, focus or handlers). A video's or an
+ * image map's controls are dropped, and nothing in the copy takes focus.
+ */
+function plainCopy(drawn: Element): Node {
+  const copy = drawn.cloneNode(true) as Element;
+  const originals = [...drawn.querySelectorAll(CONTROL_SELECTOR)];
+  const copies = [...copy.querySelectorAll(CONTROL_SELECTOR)];
+  const view = drawn.ownerDocument.defaultView;
+  copies.forEach((control, index) => {
+    const original = originals[index];
+    const plain = control.ownerDocument.createElement("span");
+    for (const { name, value } of [...control.attributes]) {
+      if (keepsAttribute(name)) plain.setAttribute(name, value);
+    }
+    if (original !== undefined && view !== null) {
+      const look = view.getComputedStyle(original);
+      for (const property of CONTROL_LOOK) {
+        const value = look.getPropertyValue(property);
+        if (value !== "") plain.style.setProperty(property, value);
+      }
+    }
+    plain.replaceChildren(...control.childNodes);
+    control.replaceWith(plain);
+  });
+  for (const element of copy.querySelectorAll(
+    "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
+  )) {
+    for (const name of ["tabindex", "contenteditable", "usemap", "controls"]) {
+      element.removeAttribute(name);
+    }
+  }
+  return copy;
+}
+
+/**
+ * The drawing made off screen and shown as a plain copy: `source` holds the
+ * real drawing, outside any link and inert, and `host` is given its copy
+ * whenever it changes (an image arriving, an async block settling).
+ */
+function usePlainCopy(
+  source: HTMLDivElement | null,
+  host: React.RefObject<HTMLDivElement | null>,
+  frame: React.RefObject<HTMLSpanElement | null>
+): void {
+  React.useLayoutEffect(() => {
+    const into = host.current;
+    if (source === null || into === null) return;
+    const body = (frame.current?.ownerDocument ?? source.ownerDocument).body;
+    body.append(source);
+    // The page inside the off-screen surface, whose children are the
+    // drawing; `host` is the page inside the visible one.
+    const copy = (): void => {
+      const page = source.querySelector(`.${PAGE_CLASS}`);
+      into.replaceChildren(...[...(page?.children ?? [])].map(plainCopy));
+    };
+    copy();
+    const view = source.ownerDocument.defaultView;
+    const changes =
+      view?.MutationObserver === undefined
+        ? null
+        : new view.MutationObserver(copy);
+    changes?.observe(source, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
+    // An image the drawing loads changes no markup, only its size.
+    const loaded = (): void => copy();
+    source.addEventListener("load", loaded, true);
+    return () => {
+      changes?.disconnect();
+      source.removeEventListener("load", loaded, true);
+      source.remove();
+    };
+  }, [source, host, frame]);
+}
+
+/**
+ * The off-screen holder of a drawing shown as a plain copy: laid out at the
+ * picture's width, so what the drawing measures is what it would measure in
+ * place, but never seen, never focused and outside every link.
+ */
+function useOffscreenSource(
+  on: boolean,
+  pictureId: string
+): HTMLDivElement | null {
+  const [source] = React.useState(() => {
+    if (!on || typeof document === "undefined") return null;
+    const holder = document.createElement("div");
+    // The picture it is drawn for, which carries the same id: what a check
+    // comparing the copy with its drawing pairs them by.
+    holder.setAttribute(PICTURE_SOURCE_ATTRIBUTE, pictureId);
+    holder.setAttribute("aria-hidden", "true");
+    // As an attribute, which every engine reads, the property not always.
+    holder.setAttribute("inert", "");
+    holder.dataset.slot = "picture-source";
+    Object.assign(holder.style, {
+      position: "fixed",
+      left: "-100000px",
+      top: "0",
+      visibility: "hidden",
+      pointerEvents: "none",
+    });
+    return holder;
+  });
+  return source;
+}
+
 /**
  * The drawing itself, mounted only once the picture has come on screen and
  * has documents to draw: measured, scaled and composed here, so a tile not
@@ -349,6 +516,8 @@ function DrawnPicture({
   mode,
   session,
   renderWidth,
+  linksAsText,
+  pictureId,
   onBroken,
 }: {
   frame: React.RefObject<HTMLSpanElement | null>;
@@ -357,10 +526,17 @@ function DrawnPicture({
   mode: DocumentMiniatureProps["mode"];
   session: MiniatureSession;
   renderWidth: number;
+  linksAsText: boolean;
+  pictureId: string;
   onBroken: () => void;
 }): React.JSX.Element {
   const scaled = React.useRef<HTMLDivElement>(null);
+  const page = React.useRef<HTMLDivElement>(null);
   const scale = useWidthScale(frame, renderWidth, true);
+  const source = useOffscreenSource(linksAsText, pictureId);
+  // Before the layout is read: the copy is what is measured and searched
+  // for a block that could not be drawn, so it must be in place first.
+  usePlainCopy(source, page, frame);
   const composed = useDrawnLayout(scaled, true, onBroken);
   const pages = useDrawnDocuments(documents, render, session);
   // The site's body font and ink, named as the canvas root names them.
@@ -372,23 +548,42 @@ function DrawnPicture({
   // A document shorter than the box sits in its middle; a taller one is
   // shown from its top.
   const offsetTop = Math.max(0, (boxHeight - composed * scale) / 2);
+  const pageProps = {
+    className: PAGE_CLASS,
+    style: surface,
+    ...(mode === undefined ? {} : { [DARK_MODE_ATTRIBUTE]: mode }),
+  };
+  const drawing = <PictureBoundary onError={onBroken}>{pages}</PictureBoundary>;
   return (
-    <MiniatureSurface
-      scaledRef={scaled}
-      renderWidth={renderWidth}
-      scale={scale}
-      previewContainer={render.styleContext?.previewContainer}
-      offsetTop={offsetTop}
-      slot="picture"
-    >
-      <div
-        className="nx-picture__page"
-        style={surface}
-        {...(mode === undefined ? {} : { [DARK_MODE_ATTRIBUTE]: mode })}
+    <>
+      <MiniatureSurface
+        scaledRef={scaled}
+        renderWidth={renderWidth}
+        scale={scale}
+        previewContainer={render.styleContext?.previewContainer}
+        offsetTop={offsetTop}
+        slot="picture"
       >
-        <PictureBoundary onError={onBroken}>{pages}</PictureBoundary>
-      </div>
-    </MiniatureSurface>
+        {/* With links as text, the page here holds the plain copy, which
+            `usePlainCopy` writes; the real drawing is made off screen. */}
+        <div ref={page} {...pageProps}>
+          {source === null ? drawing : null}
+        </div>
+      </MiniatureSurface>
+      {source === null
+        ? null
+        : createPortal(
+            <MiniatureSurface
+              renderWidth={renderWidth}
+              scale={1}
+              previewContainer={render.styleContext?.previewContainer}
+              slot="picture-source"
+            >
+              <div {...pageProps}>{drawing}</div>
+            </MiniatureSurface>,
+            source
+          )}
+    </>
   );
 }
 
@@ -400,6 +595,7 @@ export function DocumentMiniature({
   failed = false,
   session,
   renderWidth = MINIATURE_RENDER_WIDTH,
+  linksAsText = false,
 }: DocumentMiniatureProps): React.JSX.Element {
   const frame = React.useRef<HTMLSpanElement>(null);
   /*
@@ -421,6 +617,7 @@ export function DocumentMiniature({
   const drawn = seen && state === "drawn";
   const device = useDeviceScheme(mode === undefined);
   const scheme = mode ?? device;
+  const pictureId = React.useId();
 
   return (
     <span
@@ -432,6 +629,7 @@ export function DocumentMiniature({
       // ground around a short document is the page's own and not the admin's.
       style={scheme === undefined ? undefined : { colorScheme: scheme }}
       aria-hidden="true"
+      {...(linksAsText ? { [PICTURE_ATTRIBUTE]: pictureId } : {})}
     >
       {state === "empty" ? <EmptyFrameIcon /> : null}
       {state === "failed" ? <BlockIconMark icon={icon} size={20} /> : null}
@@ -443,6 +641,8 @@ export function DocumentMiniature({
           mode={mode}
           session={session}
           renderWidth={renderWidth}
+          linksAsText={linksAsText}
+          pictureId={pictureId}
           onBroken={broke}
         />
       ) : null}
