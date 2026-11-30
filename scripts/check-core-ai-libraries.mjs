@@ -79,8 +79,11 @@ export const AI_LIBRARIES = [
   "@aws-sdk/client-bedrock",
   "@aws-sdk/client-bedrock-",
   "@azure/openai",
+  "@azure/ai-inference",
+  "@azure-rest/ai-inference",
   "@openai/",
   "@huggingface/inference",
+  "@huggingface/transformers",
   "@mastra/",
   "@google-cloud/vertexai",
   // MCP servers and adapters outside the protocol's own scope.
@@ -154,6 +157,15 @@ function readImporterLine(state, indent, { key, value }) {
     state.dependency = null;
   } else if (indent === 6 && state.group) {
     state.dependency = key;
+    // A dependency written on one line (`name: {specifier: x, version: y}`)
+    // carries its version there. One whose version cannot be read is kept
+    // with none, so the walk reports it unresolved rather than passing it.
+    if (value !== "") {
+      const version = /\bversion:\s*('(?:[^']|'')*'|"[^"]*"|[^,}\s]+)/.exec(
+        value
+      );
+      state.group.set(key, version ? unquote(version[1]) : "");
+    }
   } else if (indent === 8 && state.dependency && key === "version") {
     state.group?.set(state.dependency, unquote(value));
   }
@@ -250,7 +262,11 @@ function resolve(fromImporter, name, version) {
  * that cannot be read is one the check cannot vouch for, so the check fails
  * on it rather than passing over it.
  */
-export function walkCoreTree(lock, roots = WALKED_IMPORTERS, { peersOf } = {}) {
+export function walkCoreTree(
+  lock,
+  roots = WALKED_IMPORTERS,
+  { peersOf, nameOf } = {}
+) {
   const found = [];
   const unresolved = [];
   const seen = new Set();
@@ -276,7 +292,7 @@ export function walkCoreTree(lock, roots = WALKED_IMPORTERS, { peersOf } = {}) {
     found.push(...peerLibraries(node, peers));
     unresolved.push(...unresolvedPeers(node, peers, dependencies));
     for (const [name, version] of dependencies) {
-      const step = stepTo(node, name, version);
+      const step = stepTo(node, name, version, nameOf);
       if (step.library) found.push({ library: step.library, path: step.path });
       else queue.push(step.next);
     }
@@ -335,13 +351,19 @@ function dependenciesOf(lock, node) {
  * next. Each step of the path is named as the lockfile names it: a
  * workspace package by its directory, anything else by its resolved key.
  */
-function stepTo(node, name, version) {
+function stepTo(node, name, version, nameOf) {
   const next = resolve(node.importer, name, version);
+  // A workspace link may be an alias too (`"llm": "workspace:openai@*"`), so
+  // a linked package is named by its own manifest where it can be read.
   const realName =
-    next.snapshot !== undefined ? nameOfSnapshot(next.snapshot) : name;
+    next.snapshot !== undefined
+      ? nameOfSnapshot(next.snapshot)
+      : (nameOf?.(next.importer) ?? name);
   const path = [...node.path, next.importer ?? next.snapshot];
-  if (isAILibrary(realName) || isAILibrary(name))
-    return { library: realName, path };
+  // The name that matched is the one reported: the real package's, or the
+  // alias's when only the alias is a library's name.
+  if (isAILibrary(realName)) return { library: realName, path };
+  if (isAILibrary(name)) return { library: name, path };
   return { next: { ...next, path, isRoot: false } };
 }
 
@@ -424,17 +446,26 @@ export function describeFinding({ library, path }) {
  * peers would ship one. The root has no manifest peers to read here.
  */
 function peersInManifest(dir) {
+  const manifest = manifestIn(dir);
+  const meta = manifest?.peerDependenciesMeta ?? {};
+  return Object.keys(manifest?.peerDependencies ?? {}).map(name => ({
+    name,
+    optional: meta[name]?.optional === true,
+  }));
+}
+
+/** A workspace package's `name`, from its manifest, when it can be read. */
+function nameInManifest(dir) {
+  const name = manifestIn(dir)?.name;
+  return typeof name === "string" ? name : undefined;
+}
+
+/** The manifest in `dir`, or undefined when there is none to read. */
+function manifestIn(dir) {
   try {
-    const manifest = JSON.parse(
-      readFileSync(join(dir, "package.json"), "utf8")
-    );
-    const meta = manifest.peerDependenciesMeta ?? {};
-    return Object.keys(manifest.peerDependencies ?? {}).map(name => ({
-      name,
-      optional: meta[name]?.optional === true,
-    }));
+    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   } catch {
-    return [];
+    return undefined;
   }
 }
 
@@ -463,12 +494,18 @@ export function checkLockfile(lockfile) {
     );
     return 1;
   }
+  const root = dirname(lockfile);
   const tree = walkCoreTree(
     readLockfile(readFileSync(lockfile, "utf8")),
     WALKED_IMPORTERS,
-    { peersOf: importer => peersInManifest(join(dirname(lockfile), importer)) }
+    {
+      peersOf: importer => peersInManifest(join(root, importer)),
+      nameOf: importer => nameInManifest(join(root, importer)),
+    }
   );
   if (tree.unresolved.length > 0) {
+    // The libraries already found are named too, so one run shows both.
+    if (tree.libraries.length > 0) report(tree.libraries, "");
     console.error(
       "core AI libraries: the lockfile does not hold what these point at, so their trees were not read:"
     );

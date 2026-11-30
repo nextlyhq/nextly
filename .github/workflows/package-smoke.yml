@@ -120,13 +120,26 @@ jobs:
           npm install /tmp/tarballs/*.tgz
           npm ls --depth=0
 
+      - name: Import smoke
+        run: |
+          cd /tmp/consumer
+          node --input-type=module -e "
+            const nextly = await import('nextly');
+            if (!nextly || typeof nextly !== 'object') throw new Error('nextly import produced no module');
+            const sdk = await import('@nextlyhq/plugin-sdk');
+            if (!sdk || typeof sdk !== 'object') throw new Error('plugin-sdk import produced no module');
+            console.log('imports resolved:', Object.keys(nextly).length, 'nextly exports,', Object.keys(sdk).length, 'plugin-sdk exports');
+          "
+
       # A project made without the opt-in packages that may hold AI or MCP
       # libraries (@nextlyhq/ai, @nextlyhq/mcp, @nextlyhq/plugin-mcp) installs
       # none of those libraries: nothing else brings one in.
       # Skipped where the checked-out branch lacks the checker: the nightly
-      # smokes `main`, which receives it only at its next promotion.
+      # smokes `main`, which receives it only at its next promotion. After the
+      # import smoke and independent of it, so neither step's failure leaves
+      # the other unrun.
       - name: No AI or MCP library without the opt-in packages
-        if: ${{ hashFiles('scripts/check-core-ai-libraries.mjs') != '' }}
+        if: ${{ !cancelled() && hashFiles('scripts/check-core-ai-libraries.mjs') != '' }}
         run: |
           mkdir -p /tmp/without-opt-in
           cd /tmp/without-opt-in
@@ -139,19 +152,14 @@ jobs:
             esac
             tarballs+=("$tarball")
           done
+          # No tarball to install would leave nothing to scan, and a scan of
+          # nothing passes.
+          if [ "${#tarballs[@]}" -eq 0 ]; then
+            echo "No packed tarballs in /tmp/tarballs to install." >&2
+            exit 1
+          fi
           npm install "${tarballs[@]}"
           node "$GITHUB_WORKSPACE/scripts/check-core-ai-libraries.mjs" --installed /tmp/without-opt-in/node_modules
-
-      - name: Import smoke
-        run: |
-          cd /tmp/consumer
-          node --input-type=module -e "
-            const nextly = await import('nextly');
-            if (!nextly || typeof nextly !== 'object') throw new Error('nextly import produced no module');
-            const sdk = await import('@nextlyhq/plugin-sdk');
-            if (!sdk || typeof sdk !== 'object') throw new Error('plugin-sdk import produced no module');
-            console.log('imports resolved:', Object.keys(nextly).length, 'nextly exports,', Object.keys(sdk).length, 'plugin-sdk exports');
-          "
 
   scaffold-and-build:
     name: Scaffold and build (Node ${{ matrix.node }})

@@ -172,6 +172,9 @@ describe("the AI library list", () => {
       "@aws-sdk/client-bedrock-runtime",
       "@aws-sdk/client-bedrock-agent",
       "@aws-sdk/client-bedrock-agent-runtime",
+      "@azure/ai-inference",
+      "@azure-rest/ai-inference",
+      "@huggingface/transformers",
     ]) {
       expect(isAILibrary(name), name).toBe(true);
     }
@@ -180,6 +183,7 @@ describe("the AI library list", () => {
       "zod",
       "@aws-sdk/client-s3",
       "@aws-sdk/client-bedrockish",
+      "@huggingface/hub",
       "openapi-types",
       "air",
     ]) {
@@ -265,6 +269,58 @@ describe("the lockfile's resolved tree", () => {
     ]);
   });
 
+  it("names the alias when only the alias is a library's name", () => {
+    const planted = FIXTURE.replace(
+      "      renamed: real-name@4.0.0",
+      "      ai: real-name@4.0.0"
+    );
+    expect(
+      walkCoreTree(readLockfile(planted), nextly).libraries.map(describeFinding)
+    ).toEqual([
+      "ai: packages/nextly > packages/adapter > helper@3.0.0 > real-name@4.0.0",
+    ]);
+  });
+
+  it("names a linked workspace package by its own manifest, so a workspace alias is found", () => {
+    // `"llm": "workspace:openai@*"`: the link's key is the alias.
+    const planted = FIXTURE.replace(
+      "      wrapper:\n        specifier: ^1.0.0",
+      "      llm:\n        specifier: workspace:openai@*\n        version: link:../openai\n      wrapper:\n        specifier: ^1.0.0"
+    ).replace(
+      "  packages/admin: {}",
+      "  packages/openai: {}\n\n  packages/admin: {}"
+    );
+    const nameOf = importer =>
+      importer === "packages/openai" ? "openai" : undefined;
+    expect(
+      walkCoreTree(readLockfile(planted), nextly, { nameOf }).libraries.map(
+        describeFinding
+      )
+    ).toEqual(["openai: packages/nextly > packages/openai"]);
+  });
+
+  it("reads a dependency written on one line, and fails closed on one whose version it cannot read", () => {
+    const inline = FIXTURE.replace(
+      "    devDependencies:\n      vitest:",
+      "    devDependencies:\n      openai: {specifier: ^4.0.0, version: 4.0.0}\n      vitest:"
+    ).replace(
+      "  bundler@1.0.0: {}",
+      "  bundler@1.0.0: {}\n\n  openai@4.0.0: {}"
+    );
+    expect(
+      walkCoreTree(readLockfile(inline), nextly).libraries.map(describeFinding)
+    ).toEqual(["openai: packages/nextly > openai@4.0.0"]);
+    const unreadable = FIXTURE.replace(
+      "    devDependencies:\n      vitest:",
+      "    devDependencies:\n      mystery: {specifier: ^1.0.0}\n      vitest:"
+    );
+    expect(
+      walkCoreTree(readLockfile(unreadable), nextly).unresolved.map(
+        f => f.entry
+      )
+    ).toEqual(["mystery@"]);
+  });
+
   it("finds a library a workspace package requires as a peer", () => {
     const peersOf = importer =>
       importer === "packages/adapter"
@@ -280,7 +336,7 @@ describe("the lockfile's resolved tree", () => {
     ).toEqual(["ai: packages/nextly > packages/adapter > ai (peer)"]);
   });
 
-  it("walks the tree of a required peer through the version the package resolves, and finds a library under it", () => {
+  it("walks a required peer through the version the package resolves, and fails closed once it resolves none", () => {
     // The adapter requires `helper` as a peer and resolves it itself, as a
     // workspace package does to build; what `helper` depends on ships to
     // anyone whose installer adds the peer.
@@ -295,12 +351,24 @@ describe("the lockfile's resolved tree", () => {
       "  bundler@1.0.0: {}",
       "  bundler@1.0.0: {}\n\n  openai@4.0.0: {}"
     );
-    expect(
-      walkCoreTree(readLockfile(planted), nextly, {
-        peersOf,
-      }).libraries.map(describeFinding)
-    ).toEqual([
+    const resolved = walkCoreTree(readLockfile(planted), nextly, { peersOf });
+    expect(resolved.libraries.map(describeFinding)).toEqual([
       "openai: packages/nextly > packages/adapter > helper@3.0.0 > openai@4.0.0",
+    ]);
+    expect(resolved.unresolved).toEqual([]);
+    // The same peer, resolved nowhere in the adapter: its tree cannot be read.
+    const unresolvedPeer = planted.replace(
+      "    dependencies:\n      'helper':\n        specifier: ^3.0.0\n        version: 3.0.0\n",
+      ""
+    );
+    expect(unresolvedPeer).not.toBe(planted);
+    expect(
+      walkCoreTree(readLockfile(unresolvedPeer), nextly, { peersOf }).unresolved
+    ).toEqual([
+      {
+        entry: "helper (required peer)",
+        path: ["packages/nextly", "packages/adapter", "helper (peer)"],
+      },
     ]);
   });
 
@@ -411,11 +479,21 @@ describe("this repository's lockfile", () => {
   });
 
   it("names a library planted in the workspace root's development dependencies", () => {
-    const planted = plant(
-      realLockfile,
-      "\n  .:\n    dependencies:",
-      "      openai:\n        specifier: ^4.0.0\n        version: 4.0.0"
-    ).replace("\nsnapshots:\n", "\nsnapshots:\n\n  openai@4.0.0: {}\n");
+    const rootAt = realLockfile.indexOf("\n  .:\n    dependencies:");
+    const devAt = realLockfile.indexOf("\n    devDependencies:\n", rootAt);
+    const at = devAt + "\n    devDependencies:\n".length;
+    const planted =
+      `${realLockfile.slice(0, at)}      openai:\n        specifier: ^4.0.0\n        version: 4.0.0\n${realLockfile.slice(at)}`.replace(
+        "\nsnapshots:\n",
+        "\nsnapshots:\n\n  openai@4.0.0: {}\n"
+      );
+    // Planted where the test says: the root's development dependencies.
+    expect(
+      readLockfile(planted)
+        .importers.get(".")
+        ?.groups.get("devDependencies")
+        ?.get("openai")
+    ).toBe("4.0.0");
     expect(
       walkCoreTree(readLockfile(planted)).libraries.map(describeFinding)
     ).toEqual(["openai: the workspace root > openai@4.0.0"]);
@@ -581,6 +659,18 @@ describe("the two checks, as the command runs them", () => {
     }
     expect(status).toBe(1);
     expect(stderr).toContain("no lockfile at");
+  });
+
+  it("names the libraries it found as well as what it could not read", () => {
+    const errors = quiet();
+    const both = FIXTURE.replace(
+      "  real-name@4.0.0: {}",
+      "  real-name@4.0.0:\n    dependencies:\n      openai: 4.0.0\n\n  openai@4.0.0: {}"
+    ).replace("  tiny@0.1.0: {}\n", "");
+    expect(checkLockfile(lockfileWith(both))).toBe(1);
+    const said = errors.join("\n");
+    expect(said).toContain("openai: packages/nextly > packages/adapter");
+    expect(said).toContain("tiny@0.1.0");
   });
 
   it("fails when there is nothing to read", () => {
