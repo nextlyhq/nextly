@@ -1,7 +1,7 @@
 /**
- * What the Styles tab's block style actions write: a new block style made
- * from the ★ style's values, a copy of one, the ★ moved, and a built-in style
- * hidden or shown again. Each is the site's whole class list after the
+ * What the Styles tab's block style actions write: a new block style started
+ * from the style the author picked or Blank, a copy of one, the ★ moved, and
+ * a built-in style hidden or shown again. Each is the site's whole class list after the
  * action, so the host stores it through the one writer every class write
  * joins, or why it can't be.
  *
@@ -19,12 +19,10 @@ import {
   MAX_NAMED_CLASS_NAME_LENGTH,
   MAX_TOKEN_LABEL_LENGTH,
   newId,
-  starredLooksOf,
   tokenLabelIssue,
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 
-import { usableSiteClasses } from "./class-library";
 import { sharedStyleName, sharedStyleSlug } from "./shared-style-library";
 
 /** A block style action's answer: the classes to store and the style it made, or why not. */
@@ -39,14 +37,6 @@ export type BlockStylePlan =
 
 /** What a block style no longer on the site is told. */
 const BLOCK_STYLE_GONE = "This block style is no longer on the site.";
-
-/** A block type's ★ style as the page draws it, or `undefined` while its own style is. */
-function starredStyleOf(
-  library: readonly NamedClass[],
-  blockType: string
-): NamedClass | undefined {
-  return starredLooksOf(usableSiteClasses(library)).get(blockType);
-}
 
 /** The part of a block style's class name its type gives: `button`, `acme-hero`. */
 function typeSlug(blockType: string): string {
@@ -199,30 +189,53 @@ function siteStyle(
 }
 
 /**
- * A new block style for a block type, named by the author, made from the ★
- * style's values: the ★ style's own when one is chosen, else the site's
- * edits to the block's own style, so it starts out looking as a block of
- * that type does until a style is picked.
+ * Where a new block style starts: the block's own style (the site's edits to
+ * the type's base), another style of the type by its id, or Blank, with no
+ * values of its own so the block's base look shows through.
+ */
+export type BlockStyleStart =
+  | { readonly from: "own" }
+  | { readonly from: "style"; readonly id: string }
+  | { readonly from: "blank" };
+
+/**
+ * The values a new style of a type starts with, or `undefined` once its start
+ * is gone from the site. A style is found among that type's worn styles only:
+ * an own style is started from as "own", since two types' own styles may
+ * share an id.
+ */
+function startValues(
+  library: readonly NamedClass[],
+  blockType: string,
+  start: BlockStyleStart
+): NamedClass["styles"] | undefined {
+  if (start.from === "blank") return {};
+  const source =
+    start.from === "own"
+      ? ownStyleOf(library, blockType)
+      : wornStyleOf(library, start.id);
+  return source?.blockType === blockType ? source.styles : undefined;
+}
+
+/**
+ * A new block style for a block type, named by the author, started from the
+ * style the author picked, or Blank. It copies that style's values only:
+ * none of its marks (★, hidden, locked), so the ★ stays where it was.
  */
 export function newBlockStylePlan(
   library: readonly NamedClass[],
   blockType: string,
   name: string,
   blockTitle: string,
+  start: BlockStyleStart,
   mintId: () => string = newId
 ): BlockStylePlan {
   const label = name.trim();
   const refusal = nameRefusal(library, blockType, label, blockTitle);
   if (refusal !== undefined) return { ok: false, reason: refusal };
-  const from =
-    starredStyleOf(library, blockType) ?? ownStyleOf(library, blockType);
-  const entry = siteStyle(
-    library,
-    blockType,
-    label,
-    from?.styles ?? {},
-    mintId
-  );
+  const styles = startValues(library, blockType, start);
+  if (styles === undefined) return { ok: false, reason: BLOCK_STYLE_GONE };
+  const entry = siteStyle(library, blockType, label, styles, mintId);
   return { ok: true, classes: [...library, entry], id: entry.id };
 }
 
