@@ -413,7 +413,7 @@ describe("a Menu on the pages route", () => {
 function contentRoute(
   nextly: Instance,
   held: Record<string, string>,
-  options: { readonly maxQueries?: number; readonly batched?: boolean } = {}
+  options: ContentRouteOptions = {}
 ): {
   route: ReturnType<typeof createPublicContentPage>;
   storeReads: string[][];
@@ -422,7 +422,38 @@ function contentRoute(
   const holders: Record<string, ContentAddressHolder> = {
     "/journal": { collection: "pages", id: "p1", kind: "address" },
   };
+  const entryPath: EntryPath = async (collection, id) => {
+    storeReads.push([`${collection}:${id}`]);
+    return held[`${collection}:${id}`] ?? null;
+  };
+  const entryPaths = async (collection: string, ids: readonly string[]) => {
+    storeReads.push(ids.map(id => `${collection}:${id}`));
+    return new Map(
+      ids.map(id => [id, held[`${collection}:${id}`] ?? null] as const)
+    );
+  };
+  // The store's pair, as `pageBuilderContent()` gives it: the batch names
+  // the `entryPath` it answers as.
+  const content = {
+    resolveAddress: async (_locale: string | undefined, path: string) =>
+      holders[path] ?? null,
+    entryPath,
+    ...(options.batched === false
+      ? {}
+      : {
+          entryPaths:
+            options.paired === true
+              ? Object.assign(entryPaths, { batchOf: entryPath })
+              : entryPaths,
+        }),
+    templates: { collection: "templates", read: async () => null },
+  };
   const route = createPublicContentPage({
+    ...content,
+    // A site's own resolver over the store's, spread in as a site does.
+    ...(options.ownEntryPath === undefined
+      ? {}
+      : { entryPath: options.ownEntryPath(entryPath) }),
     pages: {
       collections: ["pages"],
       field: "content",
@@ -432,24 +463,26 @@ function contentRoute(
         ? {}
         : { maxQueries: options.maxQueries }),
     },
-    resolveAddress: async (_locale, path) => holders[path] ?? null,
-    entryPath: async (collection, id) => {
-      storeReads.push([`${collection}:${id}`]);
-      return held[`${collection}:${id}`] ?? null;
-    },
-    ...(options.batched === false
-      ? {}
-      : {
-          entryPaths: async (collection: string, ids: readonly string[]) => {
-            storeReads.push(ids.map(id => `${collection}:${id}`));
-            return new Map(
-              ids.map(id => [id, held[`${collection}:${id}`] ?? null] as const)
-            );
-          },
-        }),
-    templates: { collection: "templates", read: async () => null },
   });
   return { route, storeReads };
+}
+
+/** Where one entry is served, as a content route's `entryPath` answers. */
+type EntryPath = (
+  collection: string,
+  id: string,
+  locale?: string
+) => Promise<string | null>;
+
+/** How {@link contentRoute}'s store is given to the route. */
+interface ContentRouteOptions {
+  readonly maxQueries?: number;
+  /** False for a store with no batch, which answers each link on its own. */
+  readonly batched?: boolean;
+  /** Whether the batch names the store's `entryPath` as the one it batches. */
+  readonly paired?: boolean;
+  /** The site's own `entryPath`, made over the store's. */
+  readonly ownEntryPath?: (store: EntryPath) => EntryPath;
 }
 
 /** Twelve more pages, each held at its own address. */
@@ -469,7 +502,7 @@ const TWELVE_HELD = Object.fromEntries(
  */
 async function servedByContent(
   document: BlockDocument,
-  options: { readonly cached?: boolean } = {}
+  options: { readonly cached?: boolean; readonly paired?: boolean } = {}
 ): Promise<{
   html: string;
   reads: number;
@@ -477,11 +510,11 @@ async function servedByContent(
   store: string[][];
 }> {
   const nextly = instance(site(document, TWELVE));
-  const { route, storeReads } = contentRoute(nextly, {
-    "pages:p1": "/journal",
-    "pages:p2": "/about-us",
-    ...TWELVE_HELD,
-  });
+  const { route, storeReads } = contentRoute(
+    nextly,
+    { "pages:p1": "/journal", "pages:p2": "/about-us", ...TWELVE_HELD },
+    { paired: options.paired === true }
+  );
   if (options.cached === true) cache.kept = new Map();
   const draw = async () => {
     const element = await throughBoundary<PageRendererProps>(
@@ -547,25 +580,66 @@ describe("a Menu on the content route", () => {
     expect(storeReads.flat()).not.toContain("pages:p4");
   });
 
-  it("costs what one link does for twelve: one visitor read and one read of the store, each claimed", async () => {
-    const one = await servedByContent(menuOf([pick("pages", "p10")]));
-    const twelve = await servedByContent(
-      menuOf(TWELVE.map(row => pick("pages", String(row.id))))
+  it.each([
+    ["a site's own batch", false],
+    ["the store's batch, named as its entryPath's", true],
+  ])(
+    "costs what one link does for twelve, through %s: one visitor read and one read of the store, each claimed",
+    async (_batch, paired) => {
+      const one = await servedByContent(menuOf([pick("pages", "p10")]), {
+        paired,
+      });
+      const twelve = await servedByContent(
+        menuOf(TWELVE.map(row => pick("pages", String(row.id)))),
+        { paired }
+      );
+      expect(linksIn(one.html)).toHaveLength(1);
+      expect(linksIn(twelve.html).map(([words]) => words)).toEqual(
+        TWELVE.map(row => row.title)
+      );
+      // The page's own address joins the batch, so it is asked once too.
+      expect(twelve.store).toHaveLength(1);
+      expect([...(twelve.store[0] ?? [])].sort()).toEqual(
+        ["pages:p1", ...TWELVE.map(row => `pages:${String(row.id)}`)].sort()
+      );
+      expect(twelve.reads).toBe(one.reads);
+      expect(twelve.claimed).toBe(one.claimed);
+      // Every read made is one claimed: nothing the allowance does not see.
+      expect(twelve.reads).toBe(twelve.claimed);
+      expect(twelve.reads).toBe(2);
+    }
+  );
+
+  it("sends a menu's links where a site's own entryPath does, over the store's batch it was spread with", async () => {
+    // As the playground's blog fixture does: the page builder's content
+    // spread in, and only `entryPath` replaced, by one that answers authors
+    // with the site's hand-written route and asks the store for the rest.
+    const document = menuOf([pick("pages", "p2"), pick("authors", "a1")]);
+    const nextly = instance({
+      ...site(document),
+      authors: [{ id: "a1", slug: "ada", title: "Ada" }],
+    });
+    const { route, storeReads } = contentRoute(
+      nextly,
+      { "pages:p1": "/journal", "pages:p2": "/about-us" },
+      {
+        paired: true,
+        ownEntryPath: store => async (collection, id, locale) =>
+          collection === "authors"
+            ? `/authors/${id === "a1" ? "ada" : id}`
+            : await store(collection, id, locale),
+      }
     );
-    expect(linksIn(one.html)).toHaveLength(1);
-    expect(linksIn(twelve.html).map(([words]) => words)).toEqual(
-      TWELVE.map(row => row.title)
+    const element = await throughBoundary<PageRendererProps>(
+      route.ContentPage({ params: { slug: ["journal"] } })
     );
-    // The page's own address joins the batch, so it is asked once too.
-    expect(twelve.store).toHaveLength(1);
-    expect([...(twelve.store[0] ?? [])].sort()).toEqual(
-      ["pages:p1", ...TWELVE.map(row => `pages:${String(row.id)}`)].sort()
-    );
-    expect(twelve.reads).toBe(one.reads);
-    expect(twelve.claimed).toBe(one.claimed);
-    // Every read made is one claimed: nothing the allowance does not see.
-    expect(twelve.reads).toBe(twelve.claimed);
-    expect(twelve.reads).toBe(2);
+    const html = await renderToHtml(createElement(PageRenderer, element.props));
+    expect(linksIn(html)).toEqual([
+      ["About us", "/about-us"],
+      ["Ada", "/authors/ada"],
+    ]);
+    // Each link asked the site's own resolver, not the store's batch.
+    expect(storeReads.every(read => read.length === 1)).toBe(true);
   });
 
   it("makes no read of the store for a batch the cache already holds", async () => {
