@@ -37,7 +37,8 @@ vi.mock("../release-timezone", async importOriginal => ({
   readerZone: () => "UTC",
 }));
 
-import { ReleaseBoard } from "../ReleaseBoard";
+import { useReleaseZoneChoice } from "../release-calendar-zones";
+import { ReleaseBoard, type ReleaseBoardProps } from "../ReleaseBoard";
 import { ReleaseTitleCell, SINGLES_HIDDEN_EMPTY } from "../ReleaseListCells";
 
 function release(over: Partial<Release> & { id: string }): Release {
@@ -132,11 +133,16 @@ beforeEach(() => {
   });
 });
 
+/** The board as the page holds it: with the page's one zone choice. */
+function Board(props: Omit<ReleaseBoardProps, "zoneChoice">) {
+  return <ReleaseBoard {...props} zoneChoice={useReleaseZoneChoice()} />;
+}
+
 const column = (name: RegExp) => screen.getByRole("region", { name });
 
 describe("the Releases Board", () => {
   it("shows the list's four tabs as columns, in the order a release moves through them", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     await screen.findByText("Autumn launch");
     expect(
@@ -160,7 +166,7 @@ describe("the Releases Board", () => {
   });
 
   it("names each release with when it moves, its documents and its owner, and opens it", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     const tile = await screen.findByRole("link", { name: /Autumn launch/ });
     expect(tile).toHaveAttribute("href", "/admin/releases/r-autumn");
@@ -172,8 +178,117 @@ describe("the Releases Board", () => {
     ).toHaveTextContent("3 documents · You");
   });
 
+  it("names the zone its times are in above the board, and reads each tile there with the release's own zone beside it", async () => {
+    answers.upcoming.items[0] = {
+      ...answers.upcoming.items[0]!,
+      timezone: "Europe/Berlin",
+    };
+    render(<Board onShowTab={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^Times in/ });
+    expect(trigger).toHaveAccessibleName(/^Times in UTC \(your time zone\)/);
+
+    // 09:00 UTC on 28 Nov is 10:00 in Berlin.
+    let tile = await screen.findByRole("link", { name: /Autumn launch/ });
+    expect(tile).toHaveTextContent(
+      /Goes live .*9:00\sAM your time · 10:00\sAM Europe\/Berlin \(as scheduled\)/
+    );
+
+    await userEvent.click(trigger);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Search time zones"),
+      "Berlin"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Europe\/Berlin/ })
+    );
+    tile = screen.getByRole("link", { name: /Autumn launch/ });
+    expect(tile).toHaveTextContent(/Goes live .*10:00\sAM/);
+    expect(tile).not.toHaveTextContent(/as scheduled|your time/);
+  });
+
+  it("offers the zones the releases on the board were scheduled in", async () => {
+    answers.attention.items[0] = {
+      ...answers.attention.items[0]!,
+      timezone: "Asia/Karachi",
+    };
+    render(<Board onShowTab={vi.fn()} />);
+    await screen.findByRole("link", { name: /Black Friday banner/ });
+    await userEvent.click(screen.getByRole("button", { name: /^Times in/ }));
+    const scheduled = await screen.findByRole("group", {
+      name: "Scheduled in",
+    });
+    expect(
+      within(scheduled).getByRole("option", { name: /Asia\/Karachi/ })
+    ).toBeInTheDocument();
+  });
+
+  it("is read in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ReleaseBoard
+        onShowTab={vi.fn()}
+        zoneChoice={{ zone: "Europe/Berlin", reader: "UTC", onChange }}
+      />
+    );
+    const trigger = screen.getByRole("button", { name: /^Times in/ });
+    expect(trigger).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+    // 09:00 UTC on 28 Nov is 10:00 in Berlin.
+    expect(
+      await screen.findByRole("link", { name: /Autumn launch/ })
+    ).toHaveTextContent(/Goes live .*10:00\sAM/);
+
+    await userEvent.click(trigger);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Search time zones"),
+      "Karachi"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Asia\/Karachi/ })
+    );
+    expect(onChange).toHaveBeenCalledWith("Asia/Karachi");
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+  });
+
+  it("names no zone beside a draft's or a finished release's time, and does not offer theirs", async () => {
+    // A zone a draft or a finished run carries was never the clock its
+    // shown time was set on: its creation, or when it went out.
+    answers.drafts.items[0] = {
+      ...answers.drafts.items[0]!,
+      timezone: "Asia/Tokyo",
+    };
+    answers.done.items[0] = {
+      ...answers.done.items[0]!,
+      timezone: "Asia/Tokyo",
+    };
+    answers.upcoming.items[0] = {
+      ...answers.upcoming.items[0]!,
+      timezone: "Europe/Berlin",
+    };
+    render(<Board onShowTab={vi.fn()} />);
+    expect(
+      await screen.findByRole("link", { name: /Pricing update/ })
+    ).not.toHaveTextContent(/as scheduled|Asia\/Tokyo/);
+    expect(
+      await screen.findByRole("link", { name: /Newsletter 0/ })
+    ).not.toHaveTextContent(/as scheduled|Asia\/Tokyo/);
+
+    await userEvent.click(screen.getByRole("button", { name: /^Times in/ }));
+    const scheduled = await screen.findByRole("group", {
+      name: "Scheduled in",
+    });
+    // The positive control: the Scheduled column's zone is offered here.
+    expect(
+      within(scheduled).getByRole("option", { name: /Europe\/Berlin/ })
+    ).toBeInTheDocument();
+    expect(
+      within(scheduled).queryByRole("option", { name: /Asia\/Tokyo/ })
+    ).toBeNull();
+  });
+
   it("says why a release needs attention, and how a finished one ended", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     expect(
       await screen.findByRole("link", { name: /Black Friday banner/ })
@@ -185,7 +300,7 @@ describe("the Releases Board", () => {
 
   it("leads from a full column to the rest of its tab in the list", async () => {
     const onShowTab = vi.fn();
-    render(<ReleaseBoard onShowTab={onShowTab} />);
+    render(<Board onShowTab={onShowTab} />);
 
     await screen.findByText("Newsletter 0");
     expect(within(column(/^Done$/)).getAllByRole("link")).toHaveLength(8);
@@ -201,7 +316,7 @@ describe("the Releases Board", () => {
 
   it("says a column is empty rather than leaving a blank", async () => {
     answers.attention = { items: [], total: 0 };
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     expect(
       await within(column(/^Needs attention$/)).findByText("Nothing here")
@@ -209,7 +324,7 @@ describe("the Releases Board", () => {
   });
 
   it("offers no dragging: a release changes column by itself", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     const tile = await screen.findByRole("link", { name: /Autumn launch/ });
     expect(tile).not.toHaveAttribute("draggable", "true");
@@ -234,7 +349,7 @@ describe("the Releases Board", () => {
   });
 
   it("opens a release from its tile by click or by Enter", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     const tile = await screen.findByRole("link", { name: /Autumn launch/ });
     tile.focus();
@@ -246,7 +361,7 @@ describe("the Releases Board", () => {
   });
 
   it("marks a single-document release as the list does, and no other", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     // The mark's words are part of the tile's name, so a screen reader hears
     // it as the list's row is heard.
@@ -282,7 +397,7 @@ describe("the Releases Board", () => {
         meta: { total: answer.total, hasNext: false },
       };
     });
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     const scheduled = column(/^Scheduled$/);
     await within(scheduled).findByText("These releases could not be loaded.");
@@ -304,7 +419,7 @@ describe("the Releases Board, kept current", () => {
     answers.attention = { items: [], total: 0 };
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      render(<ReleaseBoard onShowTab={vi.fn()} />);
+      render(<Board onShowTab={vi.fn()} />);
       await screen.findByText("Autumn launch");
       const asked = (tab: string) =>
         fetchReleases.mock.calls.filter(
@@ -323,7 +438,7 @@ describe("the Releases Board, kept current", () => {
 
 describe("the Releases Board with single documents hidden", () => {
   it("leaves them out of every column, and out of the column's count", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} kind="release" />);
+    render(<Board onShowTab={vi.fn()} kind="release" />);
 
     await screen.findByText("Autumn launch");
     // Every column asks the server for ordinary releases only, so its count
@@ -341,7 +456,7 @@ describe("the Releases Board with single documents hidden", () => {
   });
 
   it("shows them, marked, when nothing is hidden", async () => {
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     await screen.findByText("Opening hours");
     expect(
@@ -368,7 +483,7 @@ describe("the Releases Board with single documents hidden", () => {
       ],
       total: 1,
     };
-    render(<ReleaseBoard onShowTab={vi.fn()} kind="release" />);
+    render(<Board onShowTab={vi.fn()} kind="release" />);
 
     // The list's own sentence, word for word.
     expect(SINGLES_HIDDEN_EMPTY).toBe(
@@ -383,7 +498,7 @@ describe("the Releases Board with single documents hidden", () => {
 
   it("says a column holds nothing when nothing is hidden", async () => {
     answers.attention = { items: [], total: 0 };
-    render(<ReleaseBoard onShowTab={vi.fn()} />);
+    render(<Board onShowTab={vi.fn()} />);
 
     const attention = column(/^Needs attention$/);
     expect(

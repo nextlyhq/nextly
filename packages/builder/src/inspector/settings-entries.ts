@@ -89,6 +89,8 @@ import {
 import {
   ALIGN_WORDS,
   CHILD_SIZE_IDS,
+  widthFieldPlace,
+  type WidthPlace,
 } from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 import { keywordLabel } from "./style-inspector/style-keyword-labels";
@@ -490,6 +492,23 @@ function childSizeRows(
   }
 }
 
+/**
+ * A Button's Full width as the value it is: Width's Fill under "Inside its
+ * parent", so it is changed, and found by the CSS it writes, as Width is.
+ * Where no parent is known it sets a width of 100% itself, as listed.
+ */
+function withFullWidthAsFill(
+  shortcuts: readonly IndexedRow[],
+  childRows: readonly IndexedRow[]
+): IndexedRow[] {
+  const width = childRows.find(row => row.id === CHILD_SIZE_IDS.width);
+  return shortcuts.map(row =>
+    row.id === SHORTCUT_IDS.fullWidth && width !== undefined
+      ? { ...row, css: width.css, set: width.set }
+      : row
+  );
+}
+
 /** Layout properties by their CSS names, as a search spells them. */
 function cssNamesOf(properties: readonly string[]): string[] {
   return properties.map(property => LAYOUT_CSS_NAMES[property] ?? property);
@@ -553,7 +572,8 @@ export function styleEntries(
   held?: {
     readonly added?: ReadonlySet<string> | undefined;
     readonly kept?: ReadonlySet<string> | undefined;
-  }
+  },
+  widthPlace?: WidthPlace
 ): SettingEntry[] {
   const props = inspection?.sections.styleProps ?? [];
   // Arranged as the tab draws them, so a search finds a row where it is
@@ -565,6 +585,18 @@ export function styleEntries(
     added: held?.added,
     kept: held?.kept,
   });
+  // Where the Width field is drawn, as the Style tab reports it; before the
+  // tab has read Width, where "Inside its parent" draws it unread.
+  const place =
+    widthPlace ??
+    widthFieldPlace(
+      undefined,
+      parent !== undefined &&
+        arranged.sections.some(section => section.key === "inside-parent")
+    );
+  const widthField = arranged.sections
+    .find(section => section.key === "size")
+    ?.properties.find(property => property.property === "width");
   return [
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
@@ -573,10 +605,22 @@ export function styleEntries(
           ? childSizeRows(parent, sections, flow)
           : []),
         ...(section.key === "size" && shortcuts !== undefined
-          ? shortcutRows(shortcuts.node, shortcuts.at)
+          ? withFullWidthAsFill(
+              shortcutRows(shortcuts.node, shortcuts.at),
+              childSizeRows(parent, sections, flow)
+            )
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),
-        ...section.properties
+        ...[
+          ...section.properties.filter(
+            property => property !== widthField || place === "size"
+          ),
+          ...(section.key === "inside-parent" &&
+          place === "inside-parent" &&
+          widthField !== undefined
+            ? [widthField]
+            : []),
+        ]
           .filter(property => property.common)
           .map(property => ({
             id: property.property,

@@ -10,6 +10,7 @@ import {
   EMAIL_TEMPLATE_READ_PERMISSIONS,
   EMAIL_TEMPLATE_UPDATE_PERMISSIONS,
 } from "../constants/email-hub";
+import { NO_RAIL_SECTION } from "../constants/nav-sections";
 import {
   API_KEYS_LIST_PERMISSIONS,
   RELEASE_SECTION_PERMISSIONS,
@@ -340,12 +341,13 @@ export const routeConfig: Record<string, RouteConfig> = {
   },
   // The signed-in person's own account. No permission of its own: it reads
   // and writes only their own row, through `/me`, which every signed-in
-  // person may. Shown under settings, where "My Account" used to land.
+  // person may. It sits on its own, not under Settings, so it lights no rail
+  // item.
   [ROUTES.ACCOUNT]: {
     component: AccountPage,
-    screenName: "My Account",
+    screenName: "Account settings",
     type: "private",
-    section: "settings",
+    section: NO_RAIL_SECTION,
   },
 
   // Users routes

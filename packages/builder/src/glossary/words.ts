@@ -121,10 +121,58 @@ export const POSITION_WORDS = {
   absolute: "Absolute",
   fixed: "Fixed",
   sticky: "Sticky",
+  // The line under each choice, saying what it does.
+  defaultHint: "Sits in the page's flow, where it falls.",
+  relativeHint:
+    "Stays in the flow; its offsets nudge it, and blocks inside can be pinned to it.",
   absoluteHint: "Placed on top of its parent, out of the flow.",
+  fixedHint: "Stays in the same spot on the screen as the page scrolls.",
+  stickyHint: "Scrolls with the page, then holds at its offset.",
   overlapOrder: "Overlap order",
   overlapOrderHint: "Higher numbers sit in front.",
+  // "Pin to": the nine points of a block's frame, and offsets set another way.
+  pinTo: "Pin to",
+  topLeft: "Top left",
+  topCenter: "Top center",
+  topRight: "Top right",
+  middleLeft: "Middle left",
+  center: "Center",
+  middleRight: "Middle right",
+  bottomLeft: "Bottom left",
+  bottomCenter: "Bottom center",
+  bottomRight: "Bottom right",
+  custom: "Custom",
+  // Where the block's lines run down the page, so it has no plain top and
+  // left to pin to.
+  pinUnavailable:
+    "Pin to works where lines run across the block. Set the offsets below instead.",
+  // Before the canvas has measured the block, which way its lines run.
+  pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
+  // A middle point writes margins and a size, which some blocks don't offer.
+  middleNeedsSpacing:
+    "This block doesn't offer spacing and size, so it can't be pinned to a middle point.",
+  // A shared style is worn by blocks of either text direction.
+  sharedPinFollowsText:
+    "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
+  // In a block or shared style, which has no parent of its own.
+  framedOnlyIfPositioned:
+    "The block's parent becomes its frame only if it is positioned.",
 } as const;
+
+/** What the panel says when choosing Absolute made a block's parent its frame. */
+export function parentIsNowItsFrame(name: string): string {
+  return `Its parent ${name} is now its frame. Undo puts it back.`;
+}
+
+/** What the panel says when a parent offering no Position can't be the frame. */
+export function parentOffersNoPosition(name: string): string {
+  return `Its parent ${name} doesn't offer Position, so it can't be its frame: the block is placed against a box further up.`;
+}
+
+/** What the panel says when a locked parent could not be made the frame. */
+export function parentLockedNotFrame(name: string): string {
+  return `Its parent ${name} is locked, so it can't be its frame: the block is placed against a box further up.`;
+}
 
 /** How a picture fills its box. */
 export const IMAGE_FIT_WORDS = {

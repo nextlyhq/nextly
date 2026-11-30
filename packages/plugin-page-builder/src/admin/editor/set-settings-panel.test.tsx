@@ -501,7 +501,8 @@ describe("a set's settings", () => {
     choices = { ...cut, meta: { ...cut.meta, more: true } };
     render();
     expect(
-      screen.getAllByText("Other headers & footers may use this header too.").length
+      screen.getAllByText("Other headers & footers may use this header too.")
+        .length
     ).toBeGreaterThan(0);
     expect(
       screen.getAllByRole("button", { name: "Make a separate copy" }).length

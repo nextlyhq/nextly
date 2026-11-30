@@ -12,7 +12,6 @@
  */
 import {
   BASE_BREAKPOINT,
-  breakpointContexts,
   findNode,
   type BreakpointSet,
   type NodeStyles,
@@ -25,6 +24,8 @@ import * as React from "react";
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
 import type { EditorState } from "../../editor-state";
+import { GAP_WORDS } from "../../glossary/words";
+import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
   LAYOUT_CSS_NAMES,
   LAYOUT_PROPERTIES,
@@ -37,6 +38,7 @@ import {
   planPlain,
   planReverse,
   planRows,
+  mainStartPoint,
   planSpread,
   planStackOn,
   planWrap,
@@ -66,6 +68,8 @@ import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
 import { SegmentChoices } from "../segment-choices";
 
+import { IconChoices } from "./icon-choice-field";
+import { spreadIcon } from "./style-alignment-icons";
 import {
   AppliedAtTier,
   BeneathAtTier,
@@ -84,17 +88,6 @@ import type { StyleTarget } from "./style-target";
  */
 function deviceOrder(breakpoints: BreakpointSet | undefined): string[] {
   return [BASE_BREAKPOINT, ...offeredTiers(breakpoints).map(tier => tier.id)];
-}
-
-/**
- * Every viewport tier the page's styles are written for, in their order, as
- * the engine answers it: a target's own values are read through all of them,
- * though the switcher offers one tier of each width.
- */
-function compiledOrder(breakpoints: BreakpointSet | undefined): string[] {
-  return breakpointContexts(breakpoints)
-    .filter(context => context.axis === "viewport")
-    .map(context => context.id);
 }
 
 /** The edited target's styles: the block's, or the shared style's. */
@@ -160,16 +153,20 @@ function layoutTiers(
   const inForce =
     block && cascade.applied !== undefined
       ? appliedInForce(cascade.applied)
-      : ownCascade(compiledOrder(surroundings.breakpoints), own, normal);
+      : ownCascade(
+          compiledViewportOrder(surroundings.breakpoints),
+          own,
+          normal
+        );
   const beneath = beneathOf({
-    order: compiledOrder(surroundings.breakpoints),
+    order: compiledViewportOrder(surroundings.breakpoints),
     normal,
     atState: surroundings.state !== "base",
     cascade: block ? cascade.beneath : undefined,
   });
   return {
     order,
-    cascadeOrder: compiledOrder(surroundings.breakpoints),
+    cascadeOrder: compiledViewportOrder(surroundings.breakpoints),
     own,
     inForce,
     ...(beneath === undefined ? {} : { beneath }),
@@ -586,6 +583,12 @@ function ModeRows({
       {align}
       <SpreadRow
         spread={arrange.spread}
+        axis={spreadAxis(arrange.stacked, tiers.flow)}
+        packedAt={packedSide(
+          arrange,
+          spreadAxis(arrange.stacked, tiers.flow),
+          tiers.flow
+        )}
         writes={
           Object.fromEntries(
             SPREADS.map(each => [
@@ -719,20 +722,53 @@ function spreadWritesText(writes: readonly LayoutWrite[]): string {
     ? layoutWritesText(writes)
     : "justify-content (from Align)";
 }
+/** Spread's choices in words, said on hover and to assistive technology. */
 const SPREAD_LABELS = {
   packed: "Packed",
-  between: "Space between",
+  between: GAP_WORDS.spreadOut,
   around: "Space around",
   even: "Even",
 } as const;
 
-/** A Row's Spread along its main axis, each choice hinted by what it writes. */
+/**
+ * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
+ * there, else at the row's own start (`mainStartPoint`), which the line's
+ * direction, the writing mode and Reverse order decide. `start` is the left
+ * or top.
+ */
+function packedSide(
+  arrange: {
+    readonly align: AlignPoint | undefined;
+    readonly stacked: boolean;
+    readonly reverse: boolean;
+  },
+  axis: "x" | "y",
+  flow: PlainFlow | undefined
+): "start" | "center" | "end" {
+  const point =
+    arrange.align ?? mainStartPoint(arrange.stacked, arrange.reverse, flow);
+  const at = axis === "x" ? point.x : point.y;
+  if (at === "center" || at === "middle") return "center";
+  return at === "left" || at === "top" ? "start" : "end";
+}
+
+/**
+ * A Row's Spread along its main axis: four icons, each named and hinted by
+ * what it writes, so the row's label reads in full at the panel's narrowest,
+ * where four choices in words squeezed it to a letter.
+ */
 function SpreadRow({
   spread,
+  axis,
+  packedAt,
   writes,
   onChoose,
 }: {
   spread: Spread;
+  /** The axis Spread takes on screen, which way its icons point. */
+  axis: "x" | "y";
+  /** Where Packed puts the blocks on screen, which its icon shows. */
+  packedAt: "start" | "center" | "end";
   writes: Readonly<Record<Spread, string>>;
   onChoose: (spread: Spread) => void;
 }): React.JSX.Element {
@@ -742,11 +778,14 @@ function SpreadRow({
       <span className="nx-inspector__field-name" id={labelId}>
         Spread
       </span>
-      <SegmentChoices
-        options={SPREADS}
+      <IconChoices
+        options={SPREADS.map(each => ({
+          value: each,
+          label: SPREAD_LABELS[each],
+          icon: spreadIcon(each, axis, packedAt),
+        }))}
         on={spread}
-        labels={SPREAD_LABELS}
-        labelId={labelId}
+        labelledBy={labelId}
         writes={writes}
         onChoose={onChoose}
       />
