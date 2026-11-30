@@ -45,7 +45,7 @@ const NODES = [
       children: [
         {
           id: "badge",
-          type: "core/paragraph",
+          type: "core/text",
           version: 1,
           props: { text: "New" },
         },
@@ -138,9 +138,105 @@ test("a badge is pinned to a Section's bottom right in two clicks", async ({
   await page.goto(`/${published.slug}`);
   const live = page.getByText("New", { exact: true });
   await expect(live).toBeVisible();
-  // The Section draws as a <section>, the nearest one around the badge.
-  const frame = live.locator("xpath=ancestor::section[1]");
-  const gap = await cornerGap(live, frame);
+  // Its frame is the box it is placed against, which is what an absolutely
+  // placed element's offsetParent is: it must be the Section, holding it in
+  // the Section's bottom right corner.
+  const gap = await live.evaluate(badge => {
+    const frame = (badge as HTMLElement).offsetParent;
+    const a = badge.getBoundingClientRect();
+    const b = frame?.getBoundingClientRect();
+    return b === undefined
+      ? { right: Infinity, bottom: Infinity, height: 0 }
+      : {
+          right: Math.abs(a.right - b.right),
+          bottom: Math.abs(a.bottom - b.bottom),
+          height: b.height,
+        };
+  });
   expect(gap.right).toBeLessThanOrEqual(1);
   expect(gap.bottom).toBeLessThanOrEqual(1);
+  // The Section (320px tall), not the page, is the frame.
+  expect(gap.height).toBeGreaterThanOrEqual(319);
+  expect(gap.height).toBeLessThan(600);
+});
+
+test("Center and Top center place a badge with no width of its own truly centered", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Already Absolute in a Relative Section, so the picker is there at once.
+  const nodes = [
+    {
+      ...NODES[0],
+      styles: {
+        base: { base: { minHeight: "320px", position: { type: "relative" } } },
+      },
+      slots: {
+        children: [
+          {
+            id: "badge",
+            type: "core/text",
+            version: 1,
+            props: { text: "New" },
+            styles: { base: { base: { position: { type: "absolute" } } } },
+          },
+        ],
+      },
+    },
+  ];
+  const { id } = await createPage(page, "draft", nodes);
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  const badge = await block(page, "badge");
+  const section = await block(page, "section");
+  await badge.click();
+  await page.getByRole("tab", { name: "Style" }).click();
+  const heading = page
+    .locator('[role="tabpanel"]:not([hidden]) button[aria-expanded]', {
+      hasText: /^Position/,
+    })
+    .first();
+  if ((await heading.getAttribute("aria-expanded")) !== "true") {
+    await heading.click();
+  }
+  const pin = page
+    .locator('[data-property="position"]')
+    .getByRole("radiogroup", { name: "Pin to" });
+
+  /** Where the badge sits in the Section: its size, and its offsets from the middle. */
+  async function placed(): Promise<{
+    narrow: boolean;
+    dx: number;
+    dy: number;
+    top: number;
+  }> {
+    const a = await badge.boundingBox();
+    const b = await section.boundingBox();
+    expect(a !== null && b !== null, "both are drawn").toBe(true);
+    return {
+      // Its own size, not stretched across the Section.
+      narrow: a!.width < b!.width / 2,
+      dx: Math.round(a!.x + a!.width / 2 - (b!.x + b!.width / 2)),
+      dy: Math.round(a!.y + a!.height / 2 - (b!.y + b!.height / 2)),
+      top: Math.round(a!.y - b!.y),
+    };
+  }
+
+  await pin.getByRole("radio", { name: "Center", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const at = await placed();
+      return at.narrow && Math.abs(at.dx) <= 1 && Math.abs(at.dy) <= 1;
+    })
+    .toBe(true);
+
+  await pin.getByRole("radio", { name: "Top center", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const at = await placed();
+      return at.narrow && Math.abs(at.dx) <= 1 && at.top <= 1;
+    })
+    .toBe(true);
 });
