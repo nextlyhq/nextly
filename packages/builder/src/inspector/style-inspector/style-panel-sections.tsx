@@ -663,22 +663,6 @@ function arrangedSection(
 }
 
 /**
- * "Nothing set here yet" for a section showing no row: not under Arrange,
- * whose rows are what a container's Layout shows. Its other properties are
- * added in "CSS properties".
- */
-function NothingSetNote({
-  shown,
-  arrange,
-}: {
-  shown: number;
-  arrange: ArrangedSection["arrange"];
-}): React.JSX.Element | null {
-  if (shown > 0 || arrange !== undefined) return null;
-  return <p className="nx-inspector__note">Nothing set here yet.</p>;
-}
-
-/**
  * What a section draws above its rows: Layout's Content width and Arrange,
  * Inside its parent's Width, a Section's Padding above the spacing box,
  * Size's shortcuts.
@@ -863,7 +847,8 @@ function SectionFields({
             )}
           </SettingSlot>
         ))}
-        <NothingSetNote shown={shown.length} arrange={arrange} />
+        {/* A section showing no row says nothing more: its header names it,
+            and "Add CSS property" offers what it can hold. */}
       </SectionHeld.Provider>
     </fieldset>
   );
