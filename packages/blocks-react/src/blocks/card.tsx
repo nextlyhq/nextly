@@ -144,7 +144,7 @@ export const card: BlockDefinition<ContainerProps, PageContext> = defineBlock({
     as: htmlTagProp(["div", "article", "section", "aside"]),
     ...CONTENT_WIDTH_PROPS,
     // A whole-card link, as on `core/box`.
-    ...containerLinkProps("The whole card becomes the link"),
+    ...containerLinkProps("card"),
   },
   defaultProps: { as: "div", contained: false },
   example: { props: { as: "div" } },
