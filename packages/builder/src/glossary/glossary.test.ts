@@ -45,6 +45,11 @@ import {
   savedACopy,
   turnedIntoComponent,
 } from "./index";
+import {
+  parentIsNowItsFrame,
+  parentLockedNotFrame,
+  parentOffersNoPosition,
+} from "./words";
 
 /** The groups of words the glossary sets, by name. */
 const GROUPS = {
@@ -83,6 +88,9 @@ function glossaryTexts(): string[] {
     propertiesCount(1),
     savedACopy("Pricing cards"),
     turnedIntoComponent("Pricing table"),
+    parentIsNowItsFrame("Section"),
+    parentLockedNotFrame("Section"),
+    parentOffersNoPosition("Section"),
   ];
 }
 
@@ -94,6 +102,14 @@ describe("the glossary", () => {
       columnGap: "Column gap",
       hint: "Space between the blocks inside",
       spreadOut: "Spread out",
+      spreadHoldsAcross:
+        "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+      spreadHoldsDown:
+        "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
+      nothingMovesAcross:
+        "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+      nothingMovesDown:
+        "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom.",
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });
@@ -120,10 +136,44 @@ describe("the glossary", () => {
       absolute: "Absolute",
       fixed: "Fixed",
       sticky: "Sticky",
+      defaultHint: "Sits in the page's flow, where it falls.",
+      relativeHint:
+        "Stays in the flow; its offsets nudge it, and blocks inside can be pinned to it.",
       absoluteHint: "Placed on top of its parent, out of the flow.",
+      fixedHint: "Stays in the same spot on the screen as the page scrolls.",
+      stickyHint: "Scrolls with the page, then holds at its offset.",
       overlapOrder: "Overlap order",
       overlapOrderHint: "Higher numbers sit in front.",
+      pinTo: "Pin to",
+      topLeft: "Top left",
+      topCenter: "Top center",
+      topRight: "Top right",
+      middleLeft: "Middle left",
+      center: "Center",
+      middleRight: "Middle right",
+      bottomLeft: "Bottom left",
+      bottomCenter: "Bottom center",
+      bottomRight: "Bottom right",
+      custom: "Custom",
+      pinUnavailable:
+        "Pin to works where lines run across the block. Set the offsets below instead.",
+      pinWaitsForCanvas: "Pin to is ready once the canvas has drawn the block.",
+      middleNeedsSpacing:
+        "This block doesn't offer spacing and size, so it can't be pinned to a middle point.",
+      sharedPinFollowsText:
+        "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
+      framedOnlyIfPositioned:
+        "The block's parent becomes its frame only if it is positioned.",
     });
+    expect(parentIsNowItsFrame("Section")).toBe(
+      "Its parent Section is now its frame. Undo puts it back."
+    );
+    expect(parentOffersNoPosition("Section")).toBe(
+      "Its parent Section doesn't offer Position, so it can't be its frame: the block is placed against a box further up."
+    );
+    expect(parentLockedNotFrame("Section")).toBe(
+      "Its parent Section is locked, so it can't be its frame: the block is placed against a box further up."
+    );
   });
 
   it("says properties for a component's per-copy settings, and More details in Page settings", () => {

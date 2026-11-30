@@ -875,6 +875,25 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Whether the icon sits before or after each section's title.",
   },
   {
+    property: "iconSize",
+    // Its own group, offered only by a block that draws an icon beside its
+    // text (a Button). Each writes a custom property the block's icon reads,
+    // so a state or a look that sets it reaches the icon, which is not the
+    // element these styles land on.
+    group: "icon",
+    appliesWhen: ["always"],
+    shape: dimension("--nx-pb-button-icon-size"),
+    summary: "How large the icon beside the text is.",
+  },
+  {
+    property: "iconGap",
+    group: "icon",
+    appliesWhen: ["always"],
+    // Named for a gap, so an editor offers the site's spacing values.
+    shape: dimension("--nx-pb-button-icon-gap"),
+    summary: "The space between the icon and the text.",
+  },
+  {
     property: "textDecoration",
     group: "typography",
     appliesWhen: ["always"],

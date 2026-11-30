@@ -142,7 +142,7 @@ function entryOf(
  * lists' judgement refuses that write once. Any other document's is its own
  * ({@link entryOf}).
  */
-async function bindingEntryOf(
+export async function bindingEntryOf(
   write: WriteTarget,
   document: unknown,
   data: Readonly<Record<string, unknown>>,

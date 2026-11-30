@@ -155,6 +155,9 @@ interface MenuEntry {
   readonly family?: ReuseFamily | undefined;
 }
 
+/** The block menu's widest: 288px, so its reasons wrap under their items. */
+const BLOCK_MENU_MAX_WIDTH = "288px";
+
 /** The item's layout: stacked under a reason or note, with room for a mark. */
 function itemClass(action: MenuEntry): string | undefined {
   const stacked =
@@ -318,7 +321,13 @@ export function BlockContextMenu({
         cleared while the menu's own markup still existed.
       */}
       {selectedId === null ? null : (
-        <ContextMenuContent aria-label="Block actions">
+        <ContextMenuContent
+          aria-label="Block actions"
+          // Never wider than 288px: a long reason wraps under the verb it
+          // explains rather than widening the menu to a sentence. Set on this
+          // menu alone, so the shared menu keeps its own width elsewhere.
+          style={{ maxWidth: BLOCK_MENU_MAX_WIDTH }}
+        >
           <BlockMenuItems editor={editor} verbs={verbs} />
         </ContextMenuContent>
       )}
@@ -353,20 +362,27 @@ function BlockMenuItems({
    * definitions included, so an item is offered exactly when pressing it
    * would move.
    */
+  // A verb that can never apply where the block is (Move up on the first
+  // block, Select parent at the top level) is left out, so the menu stays
+  // short; one that applies but is refused stays, dimmed with its reason.
   const entries = React.useMemo(
     () =>
-      actions.flatMap(action => {
-        const own = { ...action, run: run[action.id] };
-        return action.id !== "move-down"
-          ? [own]
-          : [
-              own,
-              ...depthMoves.map(move => ({
-                ...move,
-                run: () => verbs.move(move.direction),
-              })),
-            ];
-      }),
+      actions
+        // The depth moves keep their place after Move down even where Move
+        // down itself is left out.
+        .flatMap(action => {
+          const own = { ...action, run: run[action.id] };
+          return action.id !== "move-down"
+            ? [own]
+            : [
+                own,
+                ...depthMoves.map(move => ({
+                  ...move,
+                  run: () => verbs.move(move.direction),
+                })),
+              ];
+        })
+        .filter(action => action.atEdge !== true),
     [actions, run, verbs, depthMoves]
   );
 
