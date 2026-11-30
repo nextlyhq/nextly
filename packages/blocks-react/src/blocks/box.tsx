@@ -58,7 +58,7 @@ export const box: BlockDefinition<ContainerProps, PageContext> = defineBlock({
     // opens. Content, because where a box leads is what an editor changes;
     // the block reads it as Button does, so an unusable value renders no link
     // and makes nothing interactive.
-    ...containerLinkProps(),
+    ...containerLinkProps("box"),
   },
   defaultProps: { as: "div", contained: false },
   example: { props: { as: "div" } },

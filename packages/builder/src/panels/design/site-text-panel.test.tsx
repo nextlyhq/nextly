@@ -10,6 +10,7 @@
  */
 import { resolveSiteTokens, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -48,6 +49,30 @@ function Hosted(props: HostedProps): React.JSX.Element {
 }
 
 afterEach(cleanup);
+
+/**
+ * The canvas measured: the panel reads it two frames after the panel draws
+ * (the canvas writes an edit's rules in the frame after it), and the frame
+ * after those lets what it read be drawn. Waited on as frames, in the order
+ * they were asked for, rather than within a time limit, so a loaded machine
+ * that runs its frames late still reads the measured value and never the row's
+ * own one.
+ */
+async function canvasMeasured(): Promise<void> {
+  const frame = (): Promise<void> =>
+    new Promise(resolve => {
+      if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+  await act(async () => {
+    await frame();
+    await frame();
+    await frame();
+  });
+}
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -409,8 +434,9 @@ describe("a row following a text style", () => {
           siteRow(/^Body/).querySelector<HTMLElement>(".nx-site-text__preview")
             ?.style.fontSize ?? ""
         );
+      await canvasMeasured();
       // 24px on the samples' curve: 40 × 24 / (24 + 24).
-      await waitFor(() => expect(sample()).toBe(20));
+      expect(sample()).toBe(20);
     } finally {
       page.remove();
     }
@@ -584,9 +610,8 @@ describe("the previews in real fonts and true sizes", () => {
           groups={["type", "fonts"]}
         />
       );
-      await waitFor(() =>
-        expect(preview(/^Body/).style.fontFamily).toBe("Arial")
-      );
+      await canvasMeasured();
+      expect(preview(/^Body/).style.fontFamily).toBe("Arial");
     } finally {
       page.remove();
     }
@@ -600,9 +625,8 @@ describe("the previews in real fonts and true sizes", () => {
     document.body.append(page);
     try {
       render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
-      await waitFor(() =>
-        expect(siteRow(/^Body/).textContent).toContain("16 / 1.5 · site's own")
-      );
+      await canvasMeasured();
+      expect(siteRow(/^Body/).textContent).toContain("16 / 1.5 · site's own");
       const chip = siteRow(/^Body/).querySelector(".nx-vars__chip");
       expect(chip?.getAttribute("title")).toBe(
         "Not set here. Measured on the page; your site's own CSS sets it."
