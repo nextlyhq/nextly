@@ -94,6 +94,11 @@ describe("Find a setting", () => {
     expect(entryMatches(setting("Image fit"), "object-fit")).toBe(true);
     expect(entryMatches(setting("Padding"), "z-index")).toBe(false);
   });
+
+  it("finds a plain word only as a whole word: insert finds no Padding", () => {
+    expect(entryMatches(setting("Padding"), "insert")).toBe(false);
+    expect(entryMatches(setting("Address"), "insert")).toBe(false);
+  });
 });
 
 describe("the Add panel search", () => {
@@ -103,16 +108,15 @@ describe("the Add panel search", () => {
     ).toEqual([word]);
   });
 
-  it("shows for insert what it shows for add", () => {
+  it("shows for insert what says Add, never a word that only holds it", () => {
     const entries = [
       block("Add images"),
       block("Heading"),
       block("Address"),
-      block("Image"),
+      block("Padding"),
     ];
-    expect(filterEntries(entries, "insert")).toEqual(
-      filterEntries(entries, "add")
-    );
-    expect(filterEntries(entries, "insert").length).toBeGreaterThan(0);
+    expect(filterEntries(entries, "insert").map(each => each.label)).toEqual([
+      "Add images",
+    ]);
   });
 });

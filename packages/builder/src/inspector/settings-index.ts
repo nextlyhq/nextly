@@ -18,7 +18,7 @@
  *
  * @module settings-index
  */
-import { industryWordsFor } from "../glossary/industry-words";
+import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
 export type SettingTab = "content" | "style" | "advanced";
@@ -99,17 +99,10 @@ function compact(text: string): string {
   return normalise(text).replace(/ /g, "");
 }
 
-/**
- * The query, and each other word for it, as the matcher looks for them: its
- * synonyms, and the plain word an industry word names ("z-index" asks for
- * "Overlap order").
- */
+/** The query, and each other word for it, as the matcher looks for them. */
 function searchedFor(query: string): readonly string[] {
   const asked = compact(query);
-  const words = new Set([
-    asked,
-    ...industryWordsFor(query).map(word => compact(word)),
-  ]);
+  const words = new Set([asked]);
   for (const group of SYNONYMS) {
     if (group.some(word => compact(word) === asked)) {
       for (const word of group) words.add(compact(word));
@@ -129,8 +122,15 @@ function findableBy(entry: SettingEntry): readonly string[] {
 export function entryMatches(entry: SettingEntry, query: string): boolean {
   if (compact(query) === "") return true;
   const wanted = searchedFor(query);
-  return findableBy(entry).some(text =>
-    wanted.some(word => text.includes(word))
+  return (
+    findableBy(entry).some(text => wanted.some(word => text.includes(word))) ||
+    // An industry word finds the plain word it names, said as whole words:
+    // "z-index" finds Overlap order, and "insert" no Padding.
+    industryWordsFor(query).some(word =>
+      [entry.label, entry.sectionLabel, ...entry.options].some(text =>
+        saysWord(text, word)
+      )
+    )
   );
 }
 

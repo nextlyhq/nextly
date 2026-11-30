@@ -37,7 +37,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 
 import { deepActiveElement } from "../canvas/dom-kind";
-import { industryWordsFor } from "../glossary/industry-words";
+import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 import { useModalKeyboardHold } from "./modal-keyboard-hold";
 import { useShellIsActive } from "./shell-active";
@@ -287,9 +287,9 @@ function searchGroups(
   query: string,
   declared: readonly CommandGroupOptions[]
 ): ShownGroup[] {
-  // An industry word is also searched as the plain word it names: "token"
-  // finds what "Variables" would, scored as the better of the two.
-  const queries = [query, ...industryWordsFor(query)];
+  // An industry word also finds the plain word it names, said as whole words
+  // ("token" finds Variables, "insert" no Padding), scored as that word.
+  const named = industryWordsFor(query);
   return available.flatMap(({ group, commands }) => {
     const options = declared.find(entry => entry.name === group);
     const ranked =
@@ -300,8 +300,11 @@ function searchGroups(
               command,
               index,
               score: Math.max(
-                ...queries.map(each =>
-                  commandDefaultFilter(searchText(command), each)
+                commandDefaultFilter(searchText(command), query),
+                ...named.map(word =>
+                  saysWord(searchText(command), word)
+                    ? commandDefaultFilter(searchText(command), word)
+                    : 0
                 )
               ),
             }))

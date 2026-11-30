@@ -30,3 +30,21 @@ export function industryWordsFor(query: string): readonly string[] {
     )
     .map(([word]) => word);
 }
+
+/** Text as words: lower case, one space between runs of letters and digits. */
+function wordsOf(text: string): string {
+  return ` ${text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()} `;
+}
+
+/**
+ * Whether a text says a plain word as whole words: "Add images" says "Add",
+ * and "Padding" and "Address" don't. A plain word an industry word asks for
+ * is matched this way, so "insert" never finds whatever holds the letters
+ * "add".
+ */
+export function saysWord(text: string, word: string): boolean {
+  return wordsOf(text).includes(wordsOf(word));
+}

@@ -1175,4 +1175,23 @@ describe("the palette's search by an industry word", () => {
     expect(screen.getByRole("option", { name: word })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Zoom" })).toBeNull();
   });
+
+  it("finds the plain word only as a whole word: insert finds no Padding", () => {
+    mount(
+      <CommandPalette
+        commands={[
+          { id: "add", label: "Add", run: noop },
+          { id: "padding", label: "Padding", run: noop },
+          { id: "address", label: "Address", run: noop },
+        ]}
+      />
+    );
+    pressPaletteKey();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "insert" },
+    });
+    expect(screen.getByRole("option", { name: "Add" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Padding" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Address" })).toBeNull();
+  });
 });
