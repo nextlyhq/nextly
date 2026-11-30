@@ -238,14 +238,16 @@
 
 /*
  * The end never shrinks beside the start: a shared shrink would cut both, and
- * the end is what tells copies apart. It is capped at most of the row
- * instead, under its own ellipsis, so a long end never pushes the start out
- * of sight entirely. `pre`, so the space after the start is kept.
+ * the end is what tells copies apart, so the start gives way first, to
+ * nothing if it must. Only an end wider than the whole name's room is cut,
+ * at its own far side, so it always shows its start. Capped at the label's
+ * full width rather than a share of it: the label is as wide as its content
+ * where there is room, so a share would cut a short name's end beside space
+ * it could use. `pre`, so the space after the start is kept.
  */
 .nx-layer-row__label-end {
   flex: none;
-  min-width: 0;
-  max-width: 60%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;

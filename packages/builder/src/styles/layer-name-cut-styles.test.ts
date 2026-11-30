@@ -12,9 +12,10 @@ import { chromeStylesheetSource } from "./chrome-stylesheet";
  *
  * jsdom lays nothing out, so a test of the row's markup passes whatever the
  * sheet says. The plausible broken sheet lets the end shrink beside the start
- * (a shared shrink cuts both, and the end can vanish) or leaves it uncapped
- * (a long end pushes the start out). Each is held to the declarations that
- * prevent it.
+ * (a shared shrink cuts both, and the end can vanish) or caps it at a share
+ * of the label (which cuts a short name's end beside room it could use).
+ * Each is held to the declarations that prevent it. The browser test in
+ * builder-layer-copy-names.spec.ts measures the drawn row.
  *
  * @module layer-name-cut-styles.test
  */
@@ -39,11 +40,14 @@ describe("a long Layers name, cut in the middle", () => {
     expect(label).toContain("min-width: 0;");
   });
 
-  it("keeps the end's width, cut only past its cap", () => {
+  it("keeps the end's width, cut only where the whole room is narrower", () => {
     const end = ruleBody(".nx-layer-row__label-end");
     expect(end).toContain("flex: none;");
     expect(end).not.toMatch(/flex-shrink:\s*[1-9]/);
-    expect(end).toContain("max-width: 60%;");
+    // The label's full width, never a share: the label is as wide as its
+    // content where there is room, so a share cuts a short name's end.
+    expect(end).toContain("max-width: 100%;");
+    expect(end).not.toMatch(/max-width:\s*[1-9][0-9]?%/);
     expect(end).toContain("overflow: hidden;");
     expect(end).toContain("text-overflow: ellipsis;");
   });
