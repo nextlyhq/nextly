@@ -915,8 +915,9 @@ Settings > Search engines and AI**. Few tools read them today, so neither is on 
   `/llms.txt` links each page's copy, and each listed page's head links its copy with
   `<link rel="alternate" type="text/markdown">`. Each server's Proxy learns whether copies
   are on in the background, reading the setting at most once a minute, so switching copies
-  on or off reaches the `.md` addresses within about a minute. With copies off, the Proxy
-  leaves every `.md` address to the site, its own Proxy step or route answering it as
+  on or off reaches the `.md` addresses within about a minute. A copy a CDN already keeps is
+  served until it expires, so switching copies off can take up to ten minutes to show there
+  (see the caching below). With copies off, the Proxy leaves every `.md` address to the site, its own Proxy step or route answering it as
   without the plugin.
 
 A copy is read as a visitor with no session reads the page: the Public role's grants, the
