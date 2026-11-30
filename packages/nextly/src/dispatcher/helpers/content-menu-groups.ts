@@ -13,6 +13,7 @@
 
 import {
   namedCustomGroups,
+  needsCustomGroupNames,
   resolveContentMenuGroup,
   type NamedCustomGroup,
 } from "../../collections/config/content-menu-group";
@@ -51,14 +52,13 @@ async function siteCustomGroups(): Promise<NamedCustomGroup[]> {
  * The rows with each one's `admin.group` answered as its resolved Content
  * menu group. Rows are copied where they change, never changed in place, since
  * a registry may hand out the rows it keeps. The settings are read only when
- * some row still sets `sidebarGroup`, the one case that needs their names.
+ * some row's group comes from its `sidebarGroup` alias alone, the one case
+ * that needs their names (`needsCustomGroupNames`).
  */
 export async function withContentMenuGroups<T extends object>(
   rows: readonly T[]
 ): Promise<T[]> {
-  const needsNames = rows.some(
-    row => typeof adminOf(row)?.sidebarGroup === "string"
-  );
+  const needsNames = rows.some(row => needsCustomGroupNames(adminOf(row)));
   const customGroups = needsNames ? await siteCustomGroups() : [];
   return rows.map(row => {
     const admin = adminOf(row);

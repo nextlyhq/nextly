@@ -92,6 +92,19 @@ export function resolveContentMenuGroup(
   );
 }
 
+/**
+ * Whether naming an item's group needs the site's custom groups: only when
+ * `group` says nothing and its `sidebarGroup` alias names a custom group.
+ * Where `group` is set it wins, so reading the names would be wasted work.
+ */
+export function needsCustomGroupNames(
+  admin: ContentMenuGroupSettings | undefined
+): boolean {
+  if (said(admin?.group) !== undefined) return false;
+  const slug = said(admin?.sidebarGroup);
+  return slug !== undefined && !BUILT_IN_SECTIONS.has(slug);
+}
+
 /** A collection or Single declared in code, as the start-up note names it. */
 export interface DeclaredGroupOwner {
   kind: "collection" | "single";

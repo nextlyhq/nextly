@@ -96,4 +96,17 @@ describe("withContentMenuGroups", () => {
     ]);
     expect(getSettings).toHaveBeenCalledTimes(1);
   });
+
+  it("reads no settings when every sidebarGroup is outranked by group or names a built-in section", async () => {
+    const getSettings = registerCustomGroups([]);
+    const answered = await withContentMenuGroups([
+      { slug: "posts", admin: { group: "Blog", sidebarGroup: "blog" } },
+      { slug: "pages", admin: { sidebarGroup: "collections" } },
+    ]);
+    expect(getSettings).not.toHaveBeenCalled();
+    expect(answered.map(row => row.admin)).toEqual([
+      { group: "Blog", sidebarGroup: "blog" },
+      { sidebarGroup: "collections" },
+    ]);
+  });
 });
