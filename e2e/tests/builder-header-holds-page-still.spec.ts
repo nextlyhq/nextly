@@ -8,7 +8,8 @@
  * keeps a header it has drawn whole before at that height while its links are
  * on their way.
  *
- * Here the editor is opened once, so the header is drawn whole in this
+ * Here a fresh copy of the starter's header is made the site default's, and
+ * the editor is opened once, so the header is drawn whole in this
  * browser, then opened again with the list's read held back, and the page's
  * first block is watched on every frame from the moment the editor opens:
  * from the first frame it is painted to after the header's links have come,
@@ -23,11 +24,70 @@ import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-// Reads the site's default header, which other specs change and put back.
+// Changes the site's default header & footer set, and puts it back after.
 test.describe.configure({ lock: [LOCK.siteDefaultLayout] });
 
-const PAGES = "/admin/api/collections/pages/entries";
+const API = "/admin/api";
+const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
+const PAGES = `${API}/collections/pages/entries`;
 const HERO = "00000000-0000-4000-8000-0000000cb601";
+const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
+
+/** The default before this file changed it, put back at the end. */
+let previousDefault: string | null | undefined;
+
+/** A write to a plugin route, with the admin's CSRF token. */
+async function pluginPost(page: Page, path: string) {
+  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
+    token: string;
+  };
+  const written = await page.request.post(`${PLUGIN}${path}`, {
+    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
+    data: {},
+  });
+  expect(
+    written.ok(),
+    `${path}: ${written.status()} ${await written.text()}`
+  ).toBe(true);
+}
+
+/**
+ * The site's default made a set whose header is a fresh copy of the
+ * starter's, which links to the site's pages through a Collection list.
+ * Other specs edit the seeded starter header in place, so the one the fresh
+ * site boots with may no longer hold that list by the time this runs.
+ */
+async function starterHeaderDefault(page: Page): Promise<void> {
+  await gotoAdmin(page, "/");
+  const choices = (await (
+    await page.request.get(`${PLUGIN}/layouts/choices`)
+  ).json()) as { meta: { defaultLayout: string | null } };
+  previousDefault = choices.meta.defaultLayout;
+  const set = await page.request.post(`${API}/collections/layouts/entries`, {
+    data: {
+      title: `Header still ${STAMP}`,
+      slug: `header-still-${STAMP}`,
+      areas: [],
+      status: "published",
+    },
+  });
+  expect(set.ok(), `creating the set: ${set.status()}`).toBe(true);
+  const id = ((await set.json()) as { item: { id: string } }).item.id;
+  await pluginPost(page, `/layouts/${id}/make-default`);
+  // The starter's design for the header, put in the default's header.
+  await pluginPost(page, "/default-layout/areas/header");
+}
+
+test.afterAll(async ({ browser }) => {
+  if (previousDefault === undefined || previousDefault === null) return;
+  const page = await browser.newPage();
+  try {
+    await gotoAdmin(page, "/");
+    await pluginPost(page, `/layouts/${previousDefault}/make-default`);
+  } finally {
+    await page.close();
+  }
+});
 
 /** How long the header's list read is held back, in milliseconds. */
 const READ_DELAY_MS = 1_200;
@@ -162,6 +222,7 @@ test("a block below the site's header stays where it is first painted while the 
   // The first open of the builder compiles it, on a development server.
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
+  await starterHeaderDefault(page);
   const id = await createPage(page.request);
   // The header's list of pages answers late, as on a slow connection.
   await page.route("**/list-entries", async route => {
