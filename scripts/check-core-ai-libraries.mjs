@@ -157,18 +157,20 @@ function readImporterLine(state, indent, { key, value }) {
     state.dependency = null;
   } else if (indent === 6 && state.group) {
     state.dependency = key;
-    // A dependency written on one line (`name: {specifier: x, version: y}`)
-    // carries its version there. One whose version cannot be read is kept
-    // with none, so the walk reports it unresolved rather than passing it.
-    if (value !== "") {
-      const version = /\bversion:\s*('(?:[^']|'')*'|"[^"]*"|[^,}\s]+)/.exec(
-        value
-      );
-      state.group.set(key, version ? unquote(version[1]) : "");
-    }
+    if (value !== "") state.group.set(key, inlineVersion(value));
   } else if (indent === 8 && state.dependency && key === "version") {
     state.group?.set(state.dependency, unquote(value));
   }
+}
+
+/**
+ * The version of a dependency written on one line (`name: {specifier: x,
+ * version: y}`), or none when it cannot be read: kept with none, the walk
+ * reports it unresolved rather than passing it.
+ */
+function inlineVersion(value) {
+  const version = /\bversion:\s*('(?:[^']|'')*'|"[^"]*"|[^,}\s]+)/.exec(value);
+  return version ? unquote(version[1]) : "";
 }
 
 /** One line of `snapshots`: a resolved package, a group, or a dependency. */
