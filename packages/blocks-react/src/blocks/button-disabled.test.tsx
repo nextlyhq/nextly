@@ -132,16 +132,31 @@ describe("a disabled Button", () => {
   });
 });
 
-describe("a disabled Button where an author is looking", () => {
+describe("a disabled Button on the editor's canvas", () => {
   it("is marked aria-disabled, not disabled, so a click still selects it, and wears its Disabled values", async () => {
     // A disabled control gets no clicks, and the canvas selects by click.
+    const page = await drawn(
+      [buttonNode("b1", { disabled: true })],
+      createStandaloneContext({ diagnostics: true, canvas: true })
+    );
+    const drawnButton = page.querySelector("button");
+    expect(drawnButton?.hasAttribute("disabled")).toBe(false);
+    expect(drawnButton?.getAttribute("aria-disabled")).toBe("true");
+    expect(wearsGray(page, drawnButton as Element)).toBe(true);
+  });
+});
+
+describe("a disabled Button in a working-draft preview", () => {
+  it("is really disabled, as on the published page", async () => {
+    // An author is looking, but nothing selects by click here: the button
+    // must not be focused or pressed.
     const page = await drawn(
       [buttonNode("b1", { disabled: true })],
       createStandaloneContext({ diagnostics: true })
     );
     const drawnButton = page.querySelector("button");
-    expect(drawnButton?.hasAttribute("disabled")).toBe(false);
-    expect(drawnButton?.getAttribute("aria-disabled")).toBe("true");
+    expect(drawnButton?.hasAttribute("disabled")).toBe(true);
+    expect(drawnButton?.hasAttribute("aria-disabled")).toBe(false);
     expect(wearsGray(page, drawnButton as Element)).toBe(true);
   });
 });

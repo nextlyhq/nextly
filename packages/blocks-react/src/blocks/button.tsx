@@ -133,19 +133,18 @@ function storesLink(props: ButtonProps): boolean {
  * - Only while no link is stored. The switch is offered only then, so one
  *   left on from before a link was added, whose entry later can't be found,
  *   must not draw a button nobody can switch back on.
- * - Where an author is looking (the canvas), `aria-disabled` instead of
- *   `disabled`: a disabled control receives no clicks, and the canvas
- *   selects a block by its click. It wears the same Disabled look, since
- *   the state's rule matches either.
+ * - On the editor's canvas, `aria-disabled` instead of `disabled`: a
+ *   disabled control receives no clicks, and the canvas selects a block by
+ *   its click. It wears the same Disabled look, since the state's rule
+ *   matches either. A preview of a working draft draws `disabled`, as the
+ *   published page does.
  */
 function disabledAttributes(
   props: ButtonProps,
   ctx: PageContext
 ): { disabled?: true; "aria-disabled"?: "true" } {
   if (props.disabled !== true || storesLink(props)) return {};
-  return ctx.diagnostics === true
-    ? { "aria-disabled": "true" }
-    : { disabled: true };
+  return ctx.canvas === true ? { "aria-disabled": "true" } : { disabled: true };
 }
 
 export async function renderButton({
