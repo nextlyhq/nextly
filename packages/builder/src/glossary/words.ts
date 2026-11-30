@@ -121,10 +121,36 @@ export const POSITION_WORDS = {
   absolute: "Absolute",
   fixed: "Fixed",
   sticky: "Sticky",
+  // The line under each choice, saying what it does.
+  defaultHint: "Sits in the page's flow, where it falls.",
+  relativeHint:
+    "Stays in the flow; its offsets nudge it, and blocks inside can be pinned to it.",
   absoluteHint: "Placed on top of its parent, out of the flow.",
+  fixedHint: "Stays in the same spot on the screen as the page scrolls.",
+  stickyHint: "Scrolls with the page, then holds at its offset.",
   overlapOrder: "Overlap order",
   overlapOrderHint: "Higher numbers sit in front.",
+  // "Pin to": the nine points of a block's frame, and offsets set another way.
+  pinTo: "Pin to",
+  topLeft: "Top left",
+  topCenter: "Top center",
+  topRight: "Top right",
+  middleLeft: "Middle left",
+  center: "Center",
+  middleRight: "Middle right",
+  bottomLeft: "Bottom left",
+  bottomCenter: "Bottom center",
+  bottomRight: "Bottom right",
+  custom: "Custom",
+  // In a block or shared style, which has no parent of its own.
+  framedOnlyIfPositioned:
+    "The block's parent becomes its frame only if it is positioned.",
 } as const;
+
+/** What the panel says when choosing Absolute made a block's parent its frame. */
+export function parentIsNowItsFrame(name: string): string {
+  return `Its parent ${name} is now its frame. Undo puts it back.`;
+}
 
 /** How a picture fills its box. */
 export const IMAGE_FIT_WORDS = {

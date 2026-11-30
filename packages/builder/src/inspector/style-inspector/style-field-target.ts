@@ -16,6 +16,7 @@ import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
 import type { EditorState } from "../../editor-state";
+import type { BuilderOp } from "../../op-vocabulary";
 import { useSurvivingReport } from "../../shell/builder-notices";
 import {
   batchStyleClearOps,
@@ -68,6 +69,7 @@ function writeStyleValue({
   setIssue,
   also = [],
   pairFor,
+  frameFor,
 }: {
   editor: EditorState;
   nodeId: string;
@@ -83,6 +85,8 @@ function writeStyleValue({
   also?: readonly StyleWriteRequest[];
   /** A second value the same edit writes with this one, read from the block. */
   pairFor?: PairFor | undefined;
+  /** A write to another block the same edit makes with this one. */
+  frameFor?: FrameFor | undefined;
 }): CommitOutcome {
   const current = findNode(editor.document.nodes, nodeId);
   if (current === undefined) return "refused";
@@ -128,17 +132,31 @@ function writeStyleValue({
   // would ask the op store for a history entry that undoes to no visible
   // effect, which it refuses.
   if (write.ops.length === 0) return "unchanged";
+  // A block made Absolute takes its parent as its frame in the same step, so
+  // one Undo takes both back. Asked of the live document, as the write is.
+  const framed = frameFor?.(value);
+  const ops = framed === undefined ? write.ops : [...write.ops, framed.op];
   // The store's own refusal, which the validator cannot anticipate: it judges
   // the edited leaf, while `applyOp` judges the whole document — a page at its
   // byte limit rejects an edit whose value is perfectly valid. Unreported, the
   // field goes on showing the draft and reads as saved while neither the
   // document nor the undo history moved.
-  if (editor.applyAll(write.ops) === null) {
+  if (editor.applyAll(ops) === null) {
     setIssue("This edit could not be applied to the document.");
     return "refused";
   }
+  framed?.applied();
   return "applied";
 }
+
+/**
+ * A write to another block that an edit makes with its own, given the value
+ * being written, or `undefined` for none: the parent a block made Absolute
+ * takes as its frame. `applied` is called once both are in the document.
+ */
+export type FrameFor = (
+  value: StyleValue | null
+) => { op: BuilderOp; applied: () => void } | undefined;
 
 /**
  * A second value an edit writes with its own, given the value and the
@@ -258,6 +276,7 @@ export function useFieldTarget({
   address,
   policy,
   pairFor,
+  frameFor,
 }: {
   editor: EditorState;
   nodeId: string;
@@ -265,6 +284,8 @@ export function useFieldTarget({
   policy: StylePolicy | undefined;
   /** A second value a write to the block makes with this field's. */
   pairFor?: PairFor | undefined;
+  /** A write to another block a write to the block makes with this field's. */
+  frameFor?: FrameFor | undefined;
 }): {
   target: StyleTarget;
   nodeStyles: NodeStyles | undefined;
@@ -396,6 +417,7 @@ export function useFieldTarget({
       setIssue,
       ...(also === undefined ? {} : { also }),
       pairFor,
+      frameFor,
     });
   const commitPaths = (writes: readonly PathWrite[]): CommitOutcome => {
     quieten();

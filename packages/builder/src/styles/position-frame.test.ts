@@ -1,0 +1,146 @@
+/**
+ * Choosing Absolute makes the block's parent its frame: the write that sets
+ * the parent Relative, when it isn't positioned, and when no write is made.
+ */
+import {
+  applyOp,
+  findNode,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { describe, expect, it } from "vitest";
+
+import { frameWriteFor } from "./position-frame";
+import type { StyleAddress } from "./style-values";
+
+function node(
+  id: string,
+  type: string,
+  extra: Partial<BlockNode> = {}
+): BlockNode {
+  return { id, type, version: 1, props: {}, ...extra };
+}
+
+/** A Section holding a Text, the Section styled as given. */
+function page(sectionStyles?: BlockNode["styles"]): BlockDocument {
+  return {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      node("section", "core/section", {
+        ...(sectionStyles === undefined ? {} : { styles: sectionStyles }),
+        slots: { children: [node("badge", "core/paragraph")] },
+      }),
+    ],
+  } as BlockDocument;
+}
+
+const SCHEME: StyleAddress = {
+  state: "base",
+  breakpoint: "base",
+  property: "position",
+  path: ["type"],
+};
+
+const anyone = (): boolean => true;
+
+/** The Section's scheme after the write is applied. */
+function frameAfter(document: BlockDocument): unknown {
+  const write = frameWriteFor(document, "badge", SCHEME, "absolute", anyone);
+  expect(write).toBeDefined();
+  const after = applyOp(document, write!.op).document;
+  const section = findNode(after.nodes, "section");
+  const styles = section?.styles as
+    | { base?: { base?: { position?: { type?: unknown } } } }
+    | undefined;
+  return styles?.base?.base?.position?.type;
+}
+
+describe("making a block Absolute", () => {
+  it("makes a parent that isn't positioned Relative, on every device", () => {
+    const write = frameWriteFor(page(), "badge", SCHEME, "absolute", anyone);
+    expect(write?.parent.id).toBe("section");
+    expect(frameAfter(page())).toBe("relative");
+  });
+
+  it("does it when the block is made Absolute on one device only", () => {
+    // The frame is the parent's on every device, so the block is framed
+    // wherever it is Absolute.
+    const write = frameWriteFor(
+      page(),
+      "badge",
+      { ...SCHEME, breakpoint: "mobile" },
+      "absolute",
+      anyone
+    );
+    expect(write?.parent.id).toBe("section");
+  });
+
+  it("frames a block by the box past a parent that draws no box", () => {
+    const document: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        node("card", "core/box", {
+          slots: {
+            children: [
+              node("wrap", "core/box", {
+                styles: { base: { base: { display: "contents" } } },
+                slots: { children: [node("badge", "core/paragraph")] },
+              }),
+            ],
+          },
+        }),
+      ],
+    } as BlockDocument;
+    expect(
+      frameWriteFor(document, "badge", SCHEME, "absolute", anyone)?.parent.id
+    ).toBe("card");
+  });
+
+  it("leaves a parent that is positioned already as it is", () => {
+    for (const type of ["relative", "absolute", "fixed", "sticky"]) {
+      const document = page({ base: { base: { position: { type } } } });
+      expect(
+        frameWriteFor(document, "badge", SCHEME, "absolute", anyone)
+      ).toBeUndefined();
+    }
+  });
+
+  it("makes a parent set to Default Relative", () => {
+    const document = page({ base: { base: { position: { type: "static" } } } });
+    expect(frameAfter(document)).toBe("relative");
+  });
+
+  it("leaves a parent the author may not change as it is", () => {
+    expect(
+      frameWriteFor(page(), "badge", SCHEME, "absolute", id => id !== "section")
+    ).toBeUndefined();
+  });
+
+  it("writes nothing for a block at the top of the page, framed by the page", () => {
+    expect(
+      frameWriteFor(page(), "section", SCHEME, "absolute", anyone)
+    ).toBeUndefined();
+  });
+});
+
+describe("any other edit", () => {
+  it("writes no frame", () => {
+    for (const value of ["relative", "fixed", "sticky", "static", null]) {
+      expect(
+        frameWriteFor(page(), "badge", SCHEME, value, anyone)
+      ).toBeUndefined();
+    }
+    // An offset is not the scheme.
+    expect(
+      frameWriteFor(
+        page(),
+        "badge",
+        { ...SCHEME, path: ["inset", "blockStart"] },
+        "absolute",
+        anyone
+      )
+    ).toBeUndefined();
+  });
+});

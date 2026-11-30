@@ -42,6 +42,7 @@ import {
   savedACopy,
   turnedIntoComponent,
 } from "./index";
+import { parentIsNowItsFrame } from "./words";
 
 /** The groups of words the glossary sets, by name. */
 const GROUPS = {
@@ -79,6 +80,7 @@ function glossaryTexts(): string[] {
     propertiesCount(1),
     savedACopy("Pricing cards"),
     turnedIntoComponent("Pricing table"),
+    parentIsNowItsFrame("Section"),
   ];
 }
 
@@ -116,10 +118,31 @@ describe("the glossary", () => {
       absolute: "Absolute",
       fixed: "Fixed",
       sticky: "Sticky",
+      defaultHint: "Sits in the page's flow, where it falls.",
+      relativeHint:
+        "Stays in the flow; its offsets nudge it, and blocks inside can be pinned to it.",
       absoluteHint: "Placed on top of its parent, out of the flow.",
+      fixedHint: "Stays in the same spot on the screen as the page scrolls.",
+      stickyHint: "Scrolls with the page, then holds at its offset.",
       overlapOrder: "Overlap order",
       overlapOrderHint: "Higher numbers sit in front.",
+      pinTo: "Pin to",
+      topLeft: "Top left",
+      topCenter: "Top center",
+      topRight: "Top right",
+      middleLeft: "Middle left",
+      center: "Center",
+      middleRight: "Middle right",
+      bottomLeft: "Bottom left",
+      bottomCenter: "Bottom center",
+      bottomRight: "Bottom right",
+      custom: "Custom",
+      framedOnlyIfPositioned:
+        "The block's parent becomes its frame only if it is positioned.",
     });
+    expect(parentIsNowItsFrame("Section")).toBe(
+      "Its parent Section is now its frame. Undo puts it back."
+    );
   });
 
   it("says properties for a component's per-copy settings, and More details in Page settings", () => {
