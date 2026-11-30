@@ -678,17 +678,26 @@ function sitemapConfig(
 }
 
 /**
- * The configured origin, `{ origin }`, where the sitemap is served and a
- * baseUrl is set; nothing otherwise, so a baseUrl is checked only where the
- * sitemap, which robots.txt names by it, is served.
+ * The configured origin, `{ origin }`, wherever a baseUrl is set: the
+ * plain-text copies, llms.txt and IndexNow name the site by it whether or not
+ * the sitemap is served. An invalid baseUrl throws only where the sitemap,
+ * which robots.txt names by it, is served; with the sitemap off it is left
+ * out, as no baseUrl would be, so an environment's stray value never blocks
+ * boot.
  */
 function configuredOrigin(
   options: SeoPluginOptions,
   sitemap: RootFilesConfig["sitemap"]
 ): { origin?: string } {
-  return sitemap !== undefined && options.baseUrl !== undefined
-    ? { origin: resolveBaseOrigin(options.baseUrl) }
-    : {};
+  if (options.baseUrl === undefined) return {};
+  if (sitemap !== undefined) {
+    return { origin: resolveBaseOrigin(options.baseUrl) };
+  }
+  try {
+    return { origin: resolveBaseOrigin(options.baseUrl) };
+  } catch {
+    return {};
+  }
 }
 
 /**

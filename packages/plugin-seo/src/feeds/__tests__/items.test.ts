@@ -71,4 +71,40 @@ describe("a feed's code sources", () => {
     expect(item?.published?.toISOString()).toBe("2026-11-21T12:00:00.000Z");
     expect(item).not.toHaveProperty("updated");
   });
+  it("gives an item's picture as a whole address with its type, and none it cannot name the type of", async () => {
+    const { ctx } = contextOf();
+    const items = await itemsOf(ctx, [
+      {
+        id: "release:1.2.0",
+        title: "Version 1.2",
+        url: "/changelog#1.2.0",
+        published: "2026-11-22T12:00:00Z",
+        image: "/uploads/release.WEBP?download=1",
+      },
+      {
+        id: "release:1.3.0",
+        title: "Version 1.3",
+        url: "/changelog#1.3.0",
+        published: "2026-11-23T12:00:00Z",
+        // No file type to read, so no enclosure claims one.
+        image: "https://cdn.example/picture",
+      },
+      {
+        id: "release:1.4.0",
+        title: "Version 1.4",
+        url: "/changelog#1.4.0",
+        published: "2026-11-24T12:00:00Z",
+        // An ending that names a property every object inherits, never a type.
+        image: "/uploads/odd.constructor",
+      },
+    ]);
+    expect(items.map(item => item.image)).toEqual([
+      undefined,
+      undefined,
+      {
+        url: `${SITE}/uploads/release.WEBP?download=1`,
+        type: "image/webp",
+      },
+    ]);
+  });
 });

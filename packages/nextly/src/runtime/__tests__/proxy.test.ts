@@ -14,6 +14,7 @@ import type {
   PluginProxyHandler,
   ProxyAnswer,
 } from "../../plugins/proxy/proxy-types";
+import { REWRITE_HEADER } from "../../plugins/proxy/rewritten-request";
 import { createNextlyProxy, type NextlyProxyDeps } from "../proxy";
 
 const config = {} as SanitizedNextlyConfig;
@@ -291,12 +292,43 @@ describe("a handler's rewrite", () => {
     // The request's own headers go on beside the added ones.
     expect(rewrites[0]?.request?.headers.get("x-asked-for")).toBe("/old");
     expect(rewrites[0]?.request?.headers.get("cookie")).toBe("a=1");
+    // The address it names, for the route Next.js hands the visitor's own.
+    expect(rewrites[0]?.request?.headers.get(REWRITE_HEADER)).toBe(
+      "/admin/api/copies?path=/old"
+    );
     expect(response?.headers.get("x-middleware-rewrite")).toBe(
       "https://example.com/admin/api/copies?path=/old"
     );
     expect(response?.headers.get("x-robots-tag")).toBe("noindex");
     // Never the page as well.
     expect(calls).toEqual([]);
+  });
+
+  it("names its address on the request over any the visitor sent", async () => {
+    answering({ rewrite: "/admin/api/copies?path=/old" });
+    const { deps, rewrites } = fakeNext();
+
+    await createNextlyProxy(
+      config,
+      deps
+    )(
+      new Request("https://example.com/old", {
+        headers: { [REWRITE_HEADER]: "/admin/api/copies?path=/secret" },
+      })
+    );
+
+    expect(rewrites[0]?.request?.headers.get(REWRITE_HEADER)).toBe(
+      "/admin/api/copies?path=/old"
+    );
+  });
+
+  it("names nothing on a request it serves as the page", async () => {
+    answering({ requestHeaders: { "x-asked-for": "/old" } });
+    const { deps, calls } = fakeNext();
+
+    await createNextlyProxy(config, deps)(request());
+
+    expect(calls[0]?.request?.headers.has(REWRITE_HEADER)).toBe(false);
   });
 
   it("passes over a rewrite to another origin, serving the page", async () => {

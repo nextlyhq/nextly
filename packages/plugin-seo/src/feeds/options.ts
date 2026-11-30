@@ -30,6 +30,13 @@ export interface FeedItem {
   author?: string;
   /** The categories or tags it is filed under, by name. */
   categories?: readonly string[];
+  /**
+   * Its picture, which feed readers show beside it: from the site's root
+   * (`/uploads/cover.jpg`), or whole. Its file's ending names its type
+   * (`.jpg`, `.png`, `.webp`, `.gif`, `.avif` or `.svg`); one with none of
+   * them is left out, since a feed must say what it is.
+   */
+  image?: string;
 }
 
 /** What a code source is told: the site's origin, which every address is made whole against. */
