@@ -713,15 +713,13 @@ describe("the retired words", () => {
  * The glossary's words that are drawn today, each in the file that draws
  * it. A rename that changes the glossary and not its place, or the place and
  * not the glossary, fails here; a place switched to read the glossary still
- * passes, since it then draws the same word.
+ * passes, since it then draws the same word: it names the glossary entry
+ * (`via`) where it once wrote the word.
  */
 const DRAWN_TODAY = [
-  ...[
-    POSITION_WORDS.relative,
-    POSITION_WORDS.absolute,
-    POSITION_WORDS.sticky,
-  ].map(word => ({
-    word,
+  ...["relative", "absolute", "sticky"].map(key => ({
+    word: POSITION_WORDS[key],
+    via: `POSITION_WORDS.${key}`,
     file: "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts",
   })),
   {
@@ -749,9 +747,17 @@ const DRAWN_TODAY = [
 describe("the glossary's words", () => {
   it.each(DRAWN_TODAY.map(drawn => [drawn.word, drawn]))(
     "says %s where it is drawn",
-    (_word, { word, file }) => {
-      const shown = shownTexts(readFileSync(join(ROOT, file), "utf8"), file);
-      expect(shown, `${file} says ${word}`).toContain(word);
+    (_word, { word, via, file }) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      const shown = shownTexts(source, file);
+      // Drawn as written, or read from the one glossary entry that spells it.
+      const readsEntry =
+        via !== undefined &&
+        new RegExp(`\\b${via.replace(".", "\\.")}\\b`).test(source);
+      expect(
+        shown.includes(word) || readsEntry,
+        `${file} says ${word}${via === undefined ? "" : ` or reads ${via}`}`
+      ).toBe(true);
     }
   );
 });
