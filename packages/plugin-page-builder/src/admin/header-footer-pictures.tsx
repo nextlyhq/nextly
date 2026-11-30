@@ -73,6 +73,9 @@ export function useDocumentPictures(
           render={render}
           icon={SET_ICON}
           session={session}
+          // Drawn inside a row or a menu item that is itself a link or a
+          // control, so the header's own links are drawn as plain text.
+          linksAsText
         />
       );
     },

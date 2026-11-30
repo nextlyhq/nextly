@@ -11,14 +11,16 @@ import { z } from "zod";
 
 import type {
   AgentOperation,
+  DescribedSchema,
   OperationEffects,
   OperationOutcome,
   OperationSource,
   RiskLevel,
+  SchemaResult,
 } from "../operation";
 import type { UnknownNameData } from "../errors";
 import type { ToolTableRow } from "../names";
-import { buildToolSet, type ToolBinding, type ToolSet } from "../tool-set";
+import { toolSetWithTable, type ToolBinding, type ToolSet } from "../tool-set";
 
 /** The caller a fixture run acts for. */
 export interface FixtureCaller {
@@ -424,10 +426,26 @@ export function fixtureSource(
 export function fixtureToolSet(
   runOptions: FixtureRunOptions = {}
 ): ToolSet<FixtureCaller> {
-  return buildToolSet(fixtureSource(FIXTURE_OPERATIONS, runOptions), {
-    door: "chat",
-    table: FIXTURE_TABLE,
-  });
+  return toolSetWithTable(
+    fixtureSource(FIXTURE_OPERATIONS, runOptions),
+    { door: "chat" },
+    FIXTURE_TABLE
+  );
+}
+
+/** A Standard Schema with a hand-written JSON Schema, as a non-Zod library makes one. */
+export function described(
+  json: Record<string, unknown>,
+  validate: (value: unknown) => SchemaResult
+): DescribedSchema {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "fixture",
+      validate,
+      jsonSchema: { input: () => json, output: () => json },
+    },
+  };
 }
 
 /** What a test logger saw. */

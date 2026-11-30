@@ -254,6 +254,44 @@ export function headerAndFooterLabel(name: string, isDefault: boolean): string {
 }
 
 /**
+ * A site with one header & footer, its default, shown as the site's own
+ * rather than one of a list: a page's menu offers it, None, and a different
+ * header for this page alone; the Pages panel says when a page's choice of
+ * one is not saved yet.
+ */
+export const ONE_HEADER_WORDS = {
+  siteHeaderAndFooter: "Site header & footer",
+  sameOnEveryPage: "The same on every page",
+  noneOnThisPage: "No header or footer on this page",
+  differentHeader: "Use a different header on this page",
+  startsAsCopy: "Starts as a copy of the site header",
+  notSavedYet: "Not saved yet",
+} as const;
+
+/** "Pricing now has its own header, a copy of the site header." */
+export function ownHeaderMade(page: string): string {
+  return `${page} now has its own header, a copy of the site header.`;
+}
+
+/**
+ * "The Pricing header stays in Components because another page uses it
+ * now.": an Undo that took the page's own header & footer back but kept its
+ * header, which something else places by then.
+ */
+export function ownHeaderKeptInUse(page: string): string {
+  return `The ${page} header stays in Components because another page uses it now.`;
+}
+
+/**
+ * "The Pricing header's delete stopped part-way. Delete it from Components
+ * to finish.": an Undo whose delete of the copied header started and could
+ * not be carried to its end; the author's own delete resumes from there.
+ */
+export function ownHeaderDeleteUnfinished(page: string): string {
+  return `The ${page} header's delete stopped part-way. Delete it from Components to finish.`;
+}
+
+/**
  * Whether a reusable thing is linked or a copy, the two families an author
  * meets it in.
  *
