@@ -85,13 +85,18 @@ function pushed<T>(list: T[], item: T): T {
 /**
  * The set laid out as the groups say: each colour carries the group it is
  * listed in, written only where it differs, and the order is every colour in
- * turn. Nothing but those display fields changes.
+ * turn, then what the order holds of every other kind, in its places: one
+ * order serves every list, and each reads only its own. Nothing but those
+ * display fields changes.
  */
 function laidOut(
   tokens: SiteTokenSet,
   groups: readonly ColourGroup[]
 ): SiteTokenSet {
   const groupOf = new Map<string, string>();
+  const colours = new Set(
+    tokens.tokens.filter(isColour).map(token => tokenIdentity(token))
+  );
   for (const group of groups) {
     for (const identity of group.identities) groupOf.set(identity, group.name);
   }
@@ -105,7 +110,10 @@ function laidOut(
         ? token
         : { ...token, group };
     }),
-    order: groups.flatMap(group => group.identities),
+    order: [
+      ...groups.flatMap(group => group.identities),
+      ...(tokens.order ?? []).filter(identity => !colours.has(identity)),
+    ],
   };
 }
 
