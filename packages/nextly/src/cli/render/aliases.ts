@@ -18,13 +18,15 @@
  * @module cli/render/aliases
  * @experimental
  */
-import type { Command } from "commander";
+import { Argument, type Command } from "commander";
 import compareVersions from "semver/functions/compare.js";
 
 import type {
   OperationAlias,
   OperationDefinition,
 } from "../../operations/definition";
+
+import { nearestNames } from "./nearest-names";
 
 /** How a leaf is declared beyond its operation: its help line, and a step before it runs. */
 export interface LeafOptions {
@@ -121,6 +123,36 @@ function placeOldName<Op extends AliasedOperation>(
 }
 
 /**
+ * Makes `group`, which runs an operation when typed alone, refuse a word that names none of its
+ * subcommands as Commander refuses an unknown command: the same message and nearest suggestion,
+ * exit 1. Without this, an action on a group takes the word as an argument it does not have and
+ * ends "too many arguments". Done in an argument's parser, which Commander runs while it reads the
+ * arguments, before any hook: an unknown command reads and loads nothing. A subcommand's name is
+ * matched before arguments are read, so it never reaches the parser.
+ */
+function refuseUnknownWords(group: Command): void {
+  group.addArgument(
+    new Argument("[command]", "one of the commands below").argParser(
+      (word: string) => {
+        const names = group
+          .createHelp()
+          .visibleCommands(group)
+          .flatMap(command => [command.name(), ...command.aliases()]);
+        const near = nearestNames(word, names);
+        const suggestion =
+          near.length === 0
+            ? ""
+            : `\n(Did you mean ${near.length === 1 ? near[0] : `one of ${near.join(", ")}`}?)`;
+        return group.error(`error: unknown command '${word}'${suggestion}`, {
+          code: "commander.unknownCommand",
+          exitCode: 1,
+        });
+      }
+    )
+  );
+}
+
+/**
  * Makes one lasting form, where the operation it stands for is on the list, or says whose word it
  * would take. A form that is its operation's own group (`nextly types`) runs the operation when
  * the group is typed alone.
@@ -142,6 +174,7 @@ function placeLastingForm<Op extends AliasedOperation>(
   }
   if (sameWords(form.words, form.target.slice(0, -1))) {
     tree.declare(holder, operation, { description });
+    refuseUnknownWords(holder);
     return undefined;
   }
   return `The lasting form ${typed(form.words)} of ${typed(form.target)} is already answered by "${tree.pathOf(holder)}"`;
