@@ -137,15 +137,20 @@ function countsWithChoice(
   if (counts === undefined || unsaved === null || choices === undefined) {
     return counts;
   }
+  const listed = new Set(choices.items.map(set => set.id));
+  const named = [unsaved.saved, unsaved.chosen]
+    .map(choice => layoutRelationId(choice.layout))
+    .filter((id): id is string => id !== null);
   const site: SetCountSite = {
     defaultLayout: choices.meta.defaultLayout,
-    // A list cut short cannot say a set past it is unpublished, so the
-    // rule leaves such a page out of the default rather than guess.
+    // The author's list says which of ITS sets are published; a set it does
+    // not hold (cut off, or one the author cannot read) may be published, so
+    // the rule then leaves the default out of the move rather than guess.
     published: {
       ids: new Set(
         choices.items.filter(set => set.published).map(set => set.id)
       ),
-      complete: !choices.meta.more,
+      complete: !choices.meta.more && named.every(id => listed.has(id)),
     },
   };
   const asPage = (choice: StoredLayoutChoice) => ({
