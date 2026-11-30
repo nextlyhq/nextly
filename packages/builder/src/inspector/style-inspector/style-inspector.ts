@@ -643,7 +643,9 @@ const REPLACED_CONTENT: ReadonlySet<string> = new Set<BlockReplacedContent>([
  * Whether any of the contexts draws a replaced element: true where one does,
  * `undefined` where one isn't known, false where none does.
  */
-function anyReplaced(contexts: readonly AppliesContext[]): boolean | undefined {
+function anyReplaced(
+  contexts: readonly AppliesContext[]
+): boolean | undefined {
   if (contexts.some(context => context.replaced === true)) return true;
   return contexts.some(context => context.replaced === undefined)
     ? undefined

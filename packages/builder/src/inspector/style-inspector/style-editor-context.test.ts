@@ -95,9 +95,7 @@ function appliesTo(
 }
 
 /** A style edited on its own, holding these values. */
-const style = (
-  values: Record<string, unknown> = {}
-): StyleInspectionOptions => ({
+const style = (values: Record<string, unknown> = {}): StyleInspectionOptions => ({
   styles: { base: { [BASE_BREAKPOINT]: values } } as NodeStyles,
 });
 
@@ -119,11 +117,7 @@ describe("a block style, judged by its block type", () => {
   });
 
   it("still shows a picture's fit the style holds, where it has no effect", () => {
-    const row = inspectStyle(
-      standIn("acme/box"),
-      "s",
-      style({ objectFit: "cover" })
-    )
+    const row = inspectStyle(standIn("acme/box"), "s", style({ objectFit: "cover" }))
       ?.sections.flatMap(section => section.properties)
       .find(each => each.property === "objectFit");
     expect(row?.applies).toBe(false);
