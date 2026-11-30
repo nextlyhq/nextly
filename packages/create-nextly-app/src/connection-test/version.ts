@@ -8,15 +8,12 @@
  */
 import type { ServerDialect } from "./types";
 
-export const MIN_VERSIONS: Record<
-  ServerDialect,
-  { major: number; minor: number }
-> = {
+const MIN_VERSIONS: Record<ServerDialect, { major: number; minor: number }> = {
   postgresql: { major: 15, minor: 0 },
   mysql: { major: 8, minor: 0 },
 };
 
-export const MYSQL_VARIANTS = [
+const MYSQL_VARIANTS = [
   "mariadb",
   "tidb",
   "aurora",
