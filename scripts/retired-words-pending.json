@@ -63,8 +63,6 @@
     "Bind {…} to a field",
     "Bind {…} to a field",
     "Shown when the bound field has no image.",
-    "The binding changed while the unbind was planned. Unbind it again.",
-    "The unbind could not be planned. Try again.",
     "Unbind, keep the {…}",
     "{…}: bound to {…}"
   ],
@@ -72,18 +70,12 @@
   "packages/builder/src/bindings/image-binding-fallback.tsx": [
     "Shown when the bound field has no image."
   ],
-  "packages/builder/src/canvas/spacing-drag.ts": [
-    "This side is set to a token. Change it in the Style panel."
-  ],
   "packages/builder/src/canvas/turn-into-verb.ts": [
     "Its bound field is removed"
   ],
   "packages/builder/src/editor-words.ts": [
     "Import design tokens…",
     "Export design tokens (.json)"
-  ],
-  "packages/builder/src/inspector/advanced-panel.tsx": [
-    "Another block on this page already uses that id. Two elements with one id give a link, a label and a style rule two possible targets."
   ],
   "packages/builder/src/inspector/component-variants-panel.tsx": [
     "Add a field first. A variant is a named set of values for the fields each use of the component can change.",
@@ -110,18 +102,13 @@
   ],
   "packages/builder/src/inspector/make-component-setting-section.tsx": [
     "{…}. A new setting keeps showing what each one shows now, until a page binds it or sets it.",
-    "“{…}” is a setting of {…} now, bound to that field here. The change to {…} is saved with the page.",
-    "Make {…} a setting, bound to a field",
-    "Make {…} a setting, bound to a field"
+    "“{…}” is a setting of {…} now, bound to that field here. The change to {…} is saved with the page."
   ],
   "packages/builder/src/inspector/style-inspector/editing-bar.tsx": [
     "You are editing the {…} look. Normal stays as it is."
   ],
   "packages/builder/src/inspector/style-inspector/editing-chips.tsx": [
     "Keep the look on this block only"
-  ],
-  "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
-    "How solid the element is, from 0 (clear) to 100 percent."
   ],
   "packages/builder/src/page-checks/fact-checks.ts": [
     "Binding no longer fits: {…}",

@@ -85,7 +85,9 @@ describe("the question before a template's publish", () => {
       screen.getByText("Posts won't get pages until an address is set.")
     ).toBeTruthy();
     expect(
-      screen.getByText("An admin who can manage template routing can set it.")
+      screen.getByText(
+        "Someone with the “Manage template routing” permission can set it."
+      )
     ).toBeTruthy();
     expect(screen.queryByText(/get pages at/)).toBeNull();
     expect(publishButton().hasAttribute("disabled")).toBe(false);

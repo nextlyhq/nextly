@@ -19,7 +19,7 @@
  * may change the site's settings: they apply to the live site at once, so
  * they open in their own dialog that says so (`settings-site`). Everything
  * here is saved with the page, as the line at the bottom of every tab says,
- * beside "Open as form".
+ * beside "Open in the content editor".
  *
  * A document that is not a page (a component, a template) keeps its own
  * settings on General, with the place's tabs in the same row.
@@ -31,6 +31,7 @@
  * @module admin/editor/settings-dialog
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
+import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import type { BuilderShellProps } from "@nextlyhq/builder/shell";
 import {
   useDocumentField,
@@ -625,7 +626,8 @@ function SavedWithThePage({
           className="ml-auto h-auto px-0"
           onClick={openAsForm}
         >
-          Open as form
+          {/* The ⋯ menu's words for the same move. */}
+          {MESSAGE_WORDS.openInContentEditor}
         </Button>
       )}
     </div>
