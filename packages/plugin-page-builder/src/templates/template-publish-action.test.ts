@@ -171,6 +171,7 @@ describe("publish-template's dry run", () => {
       // p3 holds an address, but the caller may not read it.
       entries: 2,
       address: "/blog",
+      storedAddress: null,
       mayManageRouting: false,
       singular: "Post",
       plural: "Posts",
@@ -232,6 +233,19 @@ describe("publish-template's dry run", () => {
     const item = (await publish(ctx, setup)).item as TemplateActionResult;
 
     expect(item.publishing).toMatchObject({ address: "/journal" });
+  });
+
+  it("spells the example's address as the address store does, each segment encoded", async () => {
+    site.posts.p1 = { id: "p1", title: "Hello", slug: "hello#world" };
+    const { ctx } = contextFor(RIGHTS);
+    const { setup } = setupWith();
+
+    const item = (await publish(ctx, setup)).item as TemplateActionResult;
+
+    expect(item.publishing?.example).toEqual({
+      title: "Hello",
+      path: "/blog/hello%23world",
+    });
   });
 
   it("answers nothing of a reach for an entry's own design", async () => {

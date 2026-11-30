@@ -30,6 +30,7 @@ import {
   type PluginCollectionTransaction,
 } from "@nextlyhq/plugin-sdk";
 
+import { pathOf } from "../address-claims/claim-key";
 import { ENTRY_SLUG_FIELD } from "../address-claims/entry-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { readOrNull } from "../composition-route-kit";
@@ -38,6 +39,7 @@ import { readingAsUser } from "../library-route";
 
 import type { TemplatePublishReach } from "./template-actions-contract";
 import type { TemplateActionsContext } from "./template-actions-route";
+import { addressSegments } from "./template-addresses";
 import { readTemplateRoutingAccess } from "./template-questions-routes";
 
 /** What a publish reaches, read on its own transaction. */
@@ -88,6 +90,7 @@ export async function publishReachOf(
     readonly first: boolean;
     readonly reached: readonly string[];
     readonly address: string | null;
+    readonly storedAddress: string | null;
   }
 ): Promise<TemplatePublishReach> {
   const record = recordOf(
@@ -117,6 +120,7 @@ export async function publishReachOf(
     first: input.first,
     entries: readable.length,
     address: input.address,
+    storedAddress: input.storedAddress,
     mayManageRouting: (await readTemplateRoutingAccess(ctx)).mayManageRouting,
     singular:
       typeof labels?.singular === "string" && labels.singular !== ""
@@ -200,7 +204,12 @@ async function exampleOf(
     (titleField === undefined
       ? undefined
       : readableTitleText(entry[titleField])) ?? slug;
-  return { title, path: `${address.replace(/\/+$/, "")}/${slug}` };
+  // Spelled as the address store spells the address the publish claims:
+  // each segment percent-encoded.
+  return {
+    title,
+    path: pathOf({ locale: "", segments: [...addressSegments(address), slug] }),
+  };
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {

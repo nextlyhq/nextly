@@ -21,6 +21,7 @@ const REACH: TemplatePublishReach = {
   first: true,
   entries: 37,
   address: "/blog",
+  storedAddress: null,
   mayManageRouting: false,
   singular: "Post",
   plural: "Posts",
@@ -99,6 +100,17 @@ describe("the question before a template's publish", () => {
     expect(
       screen.getByText("You can set it in the template's settings.")
     ).toBeTruthy();
+  });
+
+  it("with an unsaved address change, asks to save first, shows no count, and still offers Publish", () => {
+    show({ kind: "unsaved", title: "Post template" });
+    expect(
+      screen.getByText(
+        "You changed the address. Save first to see what publishing will do."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/get pages at|Changes show on/)).toBeNull();
+    expect(publishButton().hasAttribute("disabled")).toBe(false);
   });
 
   it("holds Publish while the dry run is out", () => {

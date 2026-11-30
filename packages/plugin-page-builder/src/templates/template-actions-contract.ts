@@ -136,6 +136,11 @@ export interface TemplatePublishReach {
   readonly entries: number;
   /** Where the collection's entries are served, or null for nowhere yet. */
   readonly address: string | null;
+  /**
+   * The address the template itself stores, as the publish leaves it, or
+   * null for none: what a form holding an unsaved address is compared with.
+   */
+  readonly storedAddress: string | null;
   /** Whether the caller may set that address. */
   readonly mayManageRouting: boolean;
   /** What one entry is called, and many: "Post", "Posts". */

@@ -363,6 +363,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // Which document the field sits in. Mutable so one case can put the
   // field inside a component's own row.
   useDocumentIdentity: () => documentIdentity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.

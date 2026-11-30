@@ -942,6 +942,9 @@ async function publishTemplate(
         drawn,
         recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
       ),
+      storedAddress: storedAddressOf(
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
     });
     return { ...answer, item: { ...answer.item, publishing } };
   }

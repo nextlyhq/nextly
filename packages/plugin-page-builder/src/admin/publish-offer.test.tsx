@@ -36,6 +36,8 @@ const routes = vi.fn();
 const warnings = vi.fn();
 /** What the store's tracked writes come to, as the runner reports it. */
 let writesLand = true;
+/** The live values of the document's fields, by name, as the form holds them. */
+let liveValues: Record<string, unknown> | null = null;
 /** The document the form edits, as the admin names it. */
 let identity: {
   kind: "collection";
@@ -76,6 +78,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
     writePluginRoute: (args: { path: string; body: unknown }) =>
       routes(args.path, args.body),
     useDocumentIdentity: () => identity,
+    useDocumentValues: () => liveValues,
   };
 });
 
@@ -95,6 +98,7 @@ afterEach(() => {
   befores.clear();
   writesLand = true;
   identity = null;
+  liveValues = null;
   routes.mockReset();
   warnings.mockReset();
 });
@@ -688,7 +692,8 @@ describe("a collection template's publish", () => {
   const REACH = {
     first: true,
     entries: 37,
-    address: "/blog",
+    address: "/journal",
+    storedAddress: "/journal",
     mayManageRouting: false,
     singular: "Post",
     plural: "Posts",
@@ -704,7 +709,7 @@ describe("a collection template's publish", () => {
       settled = true;
     });
     expect(
-      await screen.findByText("37 published posts get pages at /blog/…")
+      await screen.findByText("37 published posts get pages at /journal/…")
     ).toBeTruthy();
     expect(screen.getByText("Publish the Post template?")).toBeTruthy();
     expect(routes).toHaveBeenCalledWith("/templates/actions", {
@@ -716,6 +721,37 @@ describe("a collection template's publish", () => {
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     await publishing;
     expect(settled).toBe(true);
+  });
+
+  it("asks to save first, with no count, where the form holds an unsaved address", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    liveValues = { address: "/stories" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText(
+        "You changed the address. Save first to see what publishing will do."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/get pages at/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
+  });
+
+  it("shows the dry run's count where the form's address is the one saved", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    liveValues = { address: "/journal" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText("37 published posts get pages at /journal/…")
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
   });
 
   it("calls the publish off when the author cancels, asking nothing else", async () => {

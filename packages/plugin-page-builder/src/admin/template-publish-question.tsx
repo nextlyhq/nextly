@@ -21,6 +21,7 @@
  *
  * @module admin/template-publish-question
  */
+import { useDocumentValues } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -32,12 +33,13 @@ import {
   Button,
   Spinner,
 } from "@nextlyhq/ui";
-import { useCallback, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 
 import type {
   TemplateActionResult,
   TemplatePublishReach,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ADDRESS_FIELD } from "../templates/template-preview-contract";
 
 import {
   inSentence,
@@ -66,6 +68,9 @@ const TEMPLATE_PUBLISH_WORDS = {
   readyWhenSet: "The design is published, ready for when it is.",
   refused: "This template can't be published as it is:",
   failed: "What publishing changes couldn't be checked.",
+  /** Said in place of a count while the form holds an unsaved address. */
+  unsavedAddress:
+    "You changed the address. Save first to see what publishing will do.",
   cancel: "Cancel",
   publish: "Publish",
 } as const;
@@ -74,6 +79,22 @@ const TEMPLATE_PUBLISH_WORDS = {
 function templateNamed(title: string): string {
   if (title === "") return "this template";
   return /\btemplate$/i.test(title) ? `the ${title}` : `the ${title} template`;
+}
+
+/**
+ * Whether the form holds an address other than the one the template stores,
+ * as the publish leaves it. Nothing is unsaved where the form has no
+ * address field, or none is read (outside a document editor).
+ */
+function addressUnsaved(
+  values: Readonly<Record<string, unknown>> | null,
+  reach: TemplatePublishReach
+): boolean {
+  if (values === null || !(TEMPLATE_ADDRESS_FIELD in values)) return false;
+  // An emptied field is no address, as the template stores it.
+  const held = values[TEMPLATE_ADDRESS_FIELD];
+  const typed = typeof held === "string" && held !== "" ? held : null;
+  return typed !== reach.storedAddress;
 }
 
 /** "/blog/…": where each entry's page is, under the collection's address. */
@@ -98,7 +119,8 @@ export type TemplatePublishState =
       readonly kind: "failed";
       readonly title: string;
       readonly message: string;
-    };
+    }
+  | { readonly kind: "unsaved"; readonly title: string };
 
 /**
  * The question, while `state` is set. `onAnswer(true)` publishes;
@@ -113,7 +135,10 @@ export function TemplatePublishDialog({
 }): JSX.Element {
   const words = TEMPLATE_PUBLISH_WORDS;
   const mayPublish =
-    state !== null && (state.kind === "reach" || state.kind === "failed");
+    state !== null &&
+    (state.kind === "reach" ||
+      state.kind === "failed" ||
+      state.kind === "unsaved");
   return (
     <AlertDialog
       open={state !== null}
@@ -181,6 +206,8 @@ function TemplatePublishBody({
           ))}
         </div>
       );
+    case "unsaved":
+      return <p className="text-foreground">{words.unsavedAddress}</p>;
     case "reach":
       return <ReachWords reach={state.reach} />;
   }
@@ -236,6 +263,13 @@ export function useTemplatePublishQuestion(): {
   dialog: JSX.Element;
 } {
   const [state, setState] = useState<TemplatePublishState | null>(null);
+  // The template's address as the form holds it now, saved or not; null
+  // outside a document editor.
+  const values = useDocumentValues([TEMPLATE_ADDRESS_FIELD]);
+  const typed = useRef(values);
+  useEffect(() => {
+    typed.current = values;
+  });
   const [answer, setAnswer] = useState<((publish: boolean) => void) | null>(
     null
   );
@@ -275,7 +309,13 @@ export function useTemplatePublishQuestion(): {
         setAnswer(null);
         return;
       } else if (result.publishing !== undefined) {
-        setState({ kind: "reach", title: named, reach: result.publishing });
+        // An address typed but not saved: the dry run judged the saved
+        // one, so its count is not what this publish would do.
+        setState(
+          addressUnsaved(typed.current, result.publishing)
+            ? { kind: "unsaved", title: named }
+            : { kind: "reach", title: named, reach: result.publishing }
+        );
       }
     }
     const publish = await answered;
