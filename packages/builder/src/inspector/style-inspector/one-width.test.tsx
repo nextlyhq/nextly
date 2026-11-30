@@ -16,6 +16,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -48,6 +49,7 @@ import {
 } from "../../styles/plain-layout";
 import { InspectorPanel } from "../inspector-panel";
 
+import { widthFieldPlace } from "./plain-parent-controls";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
@@ -133,6 +135,13 @@ function pageOf(
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
+/** A site with one size variable, which a width field offers. */
+const TOKENS: SiteTokenSet = {
+  tokens: [
+    { name: "size.card", kind: "dimension", values: { light: "580px" } },
+  ],
+};
+
 function Host({
   page,
   canvasRoot,
@@ -150,6 +159,7 @@ function Host({
       breakpoints={BREAKPOINTS}
       breakpoint={breakpoint as never}
       canvasRoot={canvasRoot}
+      tokens={TOKENS}
     />
   );
 }
@@ -198,6 +208,19 @@ function rowsOf(key: string): string[] {
   );
 }
 
+/**
+ * The Width field under Inside its parent's Width: Size's own field, units,
+ * variables and reset and all, drawn there while Width reads Fixed or Custom.
+ */
+function widthField(): HTMLElement | null {
+  return fields().querySelector<HTMLElement>('[data-property="width"]');
+}
+
+/** The number the Width field shows, its unit beside it. */
+function widthNumber(): string | undefined {
+  return widthField()?.querySelector<HTMLInputElement>("input")?.value;
+}
+
 function choose(axis: string, choice: string): void {
   fireEvent.click(
     within(within(fields()).getByRole("radiogroup", { name: axis })).getByRole(
@@ -244,7 +267,7 @@ describe("one Width, under Inside its parent", () => {
           expect.arrayContaining(["minWidth", "maxWidth"])
         );
         choose("Width", "Fixed");
-        expect(within(fields()).getByLabelText("Width set")).toBeDefined();
+        expect(widthField()).not.toBeNull();
         // A width of its own now, still not drawn a second time in Size.
         expect(stored().width).toBeDefined();
         expect(rowsOf("size")).not.toContain("width");
@@ -255,11 +278,120 @@ describe("one Width, under Inside its parent", () => {
     }
   }
 
-  it("gives Size its Width back while the width reads Custom, so the value set is never hidden", () => {
+  it("draws the width field under Width while it reads Custom, so the value set is never hidden", () => {
     // A grow of 3 is no choice of Width's: it reads Custom.
     mountPage(pageOf(ROW, "core/text", { flexGrow: "3", width: "40%" }));
     expect(chosen("Width")).toBeUndefined();
-    expect(rowsOf("size")).toContain("width");
+    expect(widthNumber()).toBe("40");
+    expect(rowsOf("size")).not.toContain("width");
+  });
+
+  it("draws no width field while Width reads Fill or Fit, whose choice is the width", () => {
+    mountPage(pageOf(ROW, "core/text"));
+    choose("Width", "Fill");
+    expect(widthField()).toBeNull();
+    choose("Width", "Fit");
+    expect(widthField()).toBeNull();
+    expect(rowsOf("size")).not.toContain("width");
+  });
+});
+
+describe("the width field, found by Find a setting where it is drawn", () => {
+  const search = () =>
+    screen.getByRole("searchbox", { name: "Find a setting" });
+  /** Every width field drawn, and whether the filter shows it. */
+  const drawnWidths = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-property="width"]')].map(
+      row => ({
+        section: row.closest("[data-section]")?.getAttribute("data-section"),
+        shown: row.closest("[hidden]") === null,
+      })
+    );
+
+  /** A component's top block: no parent is known, so Size keeps Width. */
+  function inComponent(): BlockDocument {
+    return {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "component",
+      nodes: [
+        {
+          id: "child",
+          type: "core/text",
+          version: versionOf("core/text"),
+          props: CHILD_PROPS["core/text"],
+          styles: { base: { base: { width: "40%" } } },
+        } as BlockNode,
+      ],
+    } as BlockDocument;
+  }
+
+  const cases: readonly (readonly [
+    string,
+    () => BlockDocument,
+    readonly { section: string; shown: boolean }[],
+  ])[] = [
+    [
+      "a Custom width",
+      () => pageOf(ROW, "core/text", { flexGrow: "3", width: "40%" }),
+      [{ section: "inside-parent", shown: true }],
+    ],
+    [
+      "a Fixed width",
+      () => pageOf(STACK, "core/text", { width: "40%" }),
+      [{ section: "inside-parent", shown: true }],
+    ],
+    // Fill's choice is the width: no field to find, nothing hidden.
+    ["a Fill width", () => pageOf(STACK, "core/text", { width: "100%" }), []],
+    [
+      "a width where no parent is known",
+      inComponent,
+      [{ section: "size", shown: true }],
+    ],
+  ];
+
+  for (const [name, page, expected] of cases) {
+    it(`keeps ${name} in view through a search for it and through Only changed`, () => {
+      mountPage(page());
+      fireEvent.change(search(), { target: { value: "width" } });
+      expect(drawnWidths()).toEqual(expected);
+      fireEvent.change(search(), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      expect(drawnWidths()).toEqual(expected);
+    });
+  }
+});
+
+describe("where the Width field is drawn", () => {
+  it("is one answer: Size with no parent, none for Fill or Fit, else under Width", () => {
+    expect(widthFieldPlace("fixed", false)).toBe("size");
+    expect(widthFieldPlace(undefined, false)).toBe("size");
+    expect(widthFieldPlace("fill", true)).toBe("none");
+    expect(widthFieldPlace("fit", true)).toBe("none");
+    expect(widthFieldPlace("fixed", true)).toBe("inside-parent");
+    expect(widthFieldPlace("custom", true)).toBe("inside-parent");
+    // Not read yet (the Style tab closed): where Width would draw it.
+    expect(widthFieldPlace(undefined, true)).toBe("inside-parent");
+  });
+});
+
+describe("a Fixed width and the site's size variables", () => {
+  it("binds the width to a variable picked in its field", () => {
+    mountPage(pageOf(STACK, "core/text"));
+    choose("Width", "Fixed");
+    fireEvent.click(
+      within(widthField()!).getByRole("combobox", { name: "Unit for Width" })
+    );
+    const sizes = screen.getByRole("group", { name: "Your sizes" });
+    fireEvent.click(within(sizes).getByRole("option", { name: /^Card/ }));
+    expect(stored().width).toEqual({ $token: "size.card" });
+  });
+
+  it("shows a bound width as its variable, under Width", () => {
+    mountPage(pageOf(STACK, "core/text", { width: { $token: "size.card" } }));
+    expect(chosen("Width")).toBe("Fixed");
+    const chip = within(widthField()!).getByRole("group", { name: "Width" });
+    expect(chip.classList.contains("nx-variable-chip")).toBe(true);
+    expect(rowsOf("size")).not.toContain("width");
   });
 });
 
@@ -296,9 +428,7 @@ describe("Fixed, starting at the width the block is drawn at", () => {
       mountPage(pageOf(STACK, "core/image"), canvasRoot);
       choose("Width", "Fixed");
       expect(stored().width).toBe("580px");
-      expect(
-        (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
-      ).toBe("580px");
+      expect(widthNumber()).toBe("580");
     } finally {
       canvasRoot.remove();
     }
@@ -343,7 +473,7 @@ describe("Width at a smaller device", () => {
     };
   }
   const reset = () =>
-    within(fields()).queryByRole("button", { name: "Reset Width at Tablet" });
+    within(fields()).queryByRole("button", { name: /^Reset Width at Tablet/ });
   const tabletWidth = () => {
     const node = findNode(editor().document.nodes, "child");
     const styles = node?.styles as
@@ -354,21 +484,32 @@ describe("Width at a smaller device", () => {
 
   it("resets there, so the device follows the wider one again", () => {
     mountPage(narrowerOnTablet(), undefined, "md");
-    expect(
-      (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
-    ).toBe("300px");
+    expect(widthNumber()).toBe("300");
     fireEvent.click(reset()!);
     expect(tabletWidth()).toBeUndefined();
     expect(stored().width).toBe("600px");
-    expect(
-      (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
-    ).toBe("600px");
+    // Desktop's width is what Width reads now (the field shows it as
+    // inherited where the canvas's cascade answers, which this host has not).
+    expect(chosen("Width")).toBe("Fixed");
     // Nothing of its own left at Tablet: no reset to offer.
     expect(reset()).toBeNull();
   });
 
-  it("offers no reset where nothing beneath would show through", () => {
-    mountPage(narrowerOnTablet());
+  it("resets a Fill chosen there, which draws no field, back to the wider width", () => {
+    mountPage(narrowerOnTablet(), undefined, "md");
+    choose("Width", "Fill");
+    expect(widthField()).toBeNull();
+    fireEvent.click(reset()!);
+    expect(tabletWidth()).toBeUndefined();
+    expect(chosen("Width")).toBe("Fixed");
+    expect(widthField()).not.toBeNull();
+  });
+
+  it("offers no reset of a choice where nothing beneath would show through", () => {
+    // Fill at the widest device, over nothing: its own choice, changed by
+    // choosing another.
+    mountPage(pageOf(STACK, "core/text"));
+    choose("Width", "Fill");
     expect(
       within(fields()).queryByRole("button", { name: /^Reset Width/ })
     ).toBeNull();

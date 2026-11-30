@@ -47,7 +47,12 @@ import {
   useArrangeReading,
   type ArrangeReading,
 } from "./plain-layout-controls";
-import { InsideParentFields, useDrawnChildRows } from "./plain-parent-controls";
+import {
+  InsideParentFields,
+  useDrawnChildRows,
+  useWidthPlace,
+  type WidthPlace,
+} from "./plain-parent-controls";
 import { SectionHeld } from "./section-held";
 import { SectionPaddingFields } from "./section-padding-fields";
 import { spacingRings } from "./spacing-box";
@@ -118,9 +123,15 @@ export function StyleSections({
     added: added.added,
     kept,
   });
+  // Where the block's Width field is drawn: under "Inside its parent"'s
+  // Width, or in Size where that section draws no Width.
+  const { widthPlace, placed } = usePlacedWidth(
+    arranged.sections,
+    surroundings
+  );
   // Kept from what the sections draw, not from what is set: a row held in
   // CSS properties was never drawn in its section.
-  useKeepDrawn(keeping, arranged.sections);
+  useKeepDrawn(keeping, placed);
   // What the panel's filter keeps in Style: what these controls draw.
   useReportStyle(
     surroundings.nodeId,
@@ -130,33 +141,21 @@ export function StyleSections({
     report.parent,
     arranges,
     added.added,
-    kept
+    kept,
+    widthPlace
   );
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
   const css = sections.length === 0 ? undefined : arranged.extras;
-  const { open, onOpenChange } = useTabFolds("style", [
-    ...arranged.sections.map(section => ({
-      key: section.key,
-      label: section.label,
-      holdsValue: holdsValues(section),
-    })),
-    ...(css === undefined
-      ? []
-      : [
-          {
-            ...CSS_PROPERTIES_SECTION,
-            // Kept open once the author works in it, so removing its last
-            // value doesn't close the section they are using.
-            holdsValue: added.used || css.some(each => each.row.set),
-          },
-        ]),
-  ]);
+  const { open, onOpenChange } = useTabFolds(
+    "style",
+    styleFolds(placed, css, added.used)
+  );
   return (
     <RevealedRows.Provider value={revealed}>
       <FocalFrame.Provider value={{ picture, position, fit }}>
         <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-          {arranged.sections.map(section => (
+          {placed.map(section => (
             <StyleSectionItem
               // Keyed by group alone, so a closed section whose heading reads
               // the same is kept as it is for the next block. What a field
@@ -396,12 +395,13 @@ function SectionBody({
     onChooseForm,
     breakpoints,
   };
-  const { shown, arrange } = useSectionRows(section, surroundings);
+  const { shown, arrange, widthRow } = useSectionRows(section, surroundings);
   const { revealed, reveal } = React.useContext(RevealedRows);
   return (
     <SectionFields
       sectionKey={section.key}
       shown={shown}
+      widthRow={widthRow}
       readOnly={readOnly}
       surroundings={surroundings}
       arrange={arrange}
@@ -505,32 +505,112 @@ function useSectionRows(
 ): {
   shown: readonly InspectedStyleProperty[];
   arrange: ArrangedSection["arrange"];
+  widthRow: InspectedStyleProperty | undefined;
 } {
   const reading = useArrangeReading(surroundings, offersArrange(section));
   const drawn = useDrawnChildRows(surroundings);
   const arranged = arrangedSection(section.properties, reading);
   const listed = withoutDrawn(section.key, arranged.listed, drawn);
-  return { shown: shownProperties(listed), arrange: arranged.arrange };
+  return {
+    shown: shownProperties(listed),
+    arrange: arranged.arrange,
+    // Placed here by `withWidthPlaced`, drawn under Width by the lead.
+    widthRow:
+      section.key === "inside-parent"
+        ? section.properties.find(
+            property => property.property === WIDTH_PROPERTY
+          )
+        : undefined,
+  };
 }
 
 /**
  * "Inside its parent"'s rows, less those its Fill / Fit / Fixed draw, and
- * Size's, less the Width that Inside its parent's Width draws: a block's
- * width is set in one place. Size keeps its other rows (Min width among
- * them, which a Row's Fill also writes).
+ * less the Width field, which is drawn under Width (`SectionLead`).
  */
 function withoutDrawn(
   key: InspectorSectionKey,
   listed: readonly InspectedStyleProperty[],
   drawn: ReadonlySet<string>
 ): readonly InspectedStyleProperty[] {
-  if (key === "size") {
-    return listed.filter(
-      property => property.property !== "width" || !drawn.has("width")
-    );
-  }
   if (key !== "inside-parent") return listed;
-  return listed.filter(property => !drawn.has(property.property));
+  return listed.filter(
+    property =>
+      !drawn.has(property.property) && property.property !== WIDTH_PROPERTY
+  );
+}
+
+/** The property a block's width is stored as, Size's Width field. */
+const WIDTH_PROPERTY = "width";
+
+/**
+ * The Style tab's sections as its folds know them: each drawn section, and
+ * CSS properties where the block has any section.
+ */
+function styleFolds(
+  placed: readonly StyleSection[],
+  css: ReturnType<typeof arrangeCssProperties>["extras"] | undefined,
+  used: boolean
+): { key: string; label: string; holdsValue: boolean }[] {
+  return [
+    ...placed.map(section => ({
+      key: section.key,
+      label: section.label,
+      holdsValue: holdsValues(section),
+    })),
+    ...(css === undefined
+      ? []
+      : [
+          {
+            ...CSS_PROPERTIES_SECTION,
+            // Kept open once the author works in it, so removing its last
+            // value doesn't close the section they are using.
+            holdsValue: used || css.some(each => each.row.set),
+          },
+        ]),
+  ];
+}
+
+/** Where the Width field is drawn, and the sections with it placed there. */
+function usePlacedWidth(
+  sections: readonly StyleSection[],
+  surroundings: StyleFieldSurroundings
+): { widthPlace: WidthPlace; placed: readonly StyleSection[] } {
+  const widthPlace = useWidthPlace(
+    surroundings,
+    sections.some(section => section.key === "inside-parent")
+  );
+  return { widthPlace, placed: withWidthPlaced(sections, widthPlace) };
+}
+
+/**
+ * The sections with the Width field where {@link useWidthPlace} says it is
+ * drawn: moved from Size into "Inside its parent", whose Width draws it, or
+ * taken out of Size while Width's Fill or Fit is the width. Size keeps the
+ * rest of its rows (Min width and Max width among them).
+ */
+function withWidthPlaced(
+  sections: readonly StyleSection[],
+  place: WidthPlace
+): readonly StyleSection[] {
+  if (place === "size") return sections;
+  const field = sections
+    .find(section => section.key === "size")
+    ?.properties.find(property => property.property === WIDTH_PROPERTY);
+  if (field === undefined) return sections;
+  return sections.flatMap(section => {
+    if (section.key === "size") {
+      const properties = section.properties.filter(
+        property => property !== field
+      );
+      // A section with nothing left in it is not drawn.
+      return properties.length === 0 ? [] : [{ ...section, properties }];
+    }
+    if (section.key === "inside-parent" && place === "inside-parent") {
+      return [{ ...section, properties: [...section.properties, field] }];
+    }
+    return [section];
+  });
 }
 
 /** A Layout section's raw rows, and the Arrange drawn above them. */
@@ -595,17 +675,33 @@ function SectionLead({
   surroundings,
   arrange,
   minHeightDrawn,
+  widthRow,
 }: {
   sectionKey: InspectorSectionKey;
   surroundings: StyleFieldSurroundings;
   arrange: ArrangedSection["arrange"];
   minHeightDrawn: boolean;
+  /** Size's Width field, where "Inside its parent" draws it under Width. */
+  widthRow?: InspectedStyleProperty | undefined;
 }): React.JSX.Element | null {
   if (sectionKey === "layout") {
     return <LayoutLead surroundings={surroundings} arrange={arrange} />;
   }
   if (sectionKey === "inside-parent") {
-    return <InsideParentFields surroundings={surroundings} />;
+    return (
+      <InsideParentFields
+        surroundings={surroundings}
+        widthField={
+          widthRow === undefined ? undefined : (
+            <StylePropertyFields
+              property={widthRow}
+              namesSection={false}
+              {...surroundings}
+            />
+          )
+        }
+      />
+    );
   }
   // The block's text style first: the whole look its other fields adjust.
   if (sectionKey === "typography") {
@@ -660,6 +756,7 @@ function LayoutLead({
 function SectionFields({
   sectionKey,
   shown,
+  widthRow,
   readOnly,
   surroundings,
   arrange,
@@ -668,6 +765,8 @@ function SectionFields({
 }: {
   sectionKey: InspectorSectionKey;
   shown: readonly InspectedStyleProperty[];
+  /** Size's Width field, drawn under Inside its parent's Width. */
+  widthRow?: InspectedStyleProperty | undefined;
   readOnly: boolean;
   surroundings: StyleFieldSurroundings;
   /** A container's Arrange, with the space fields it draws. */
@@ -709,6 +808,7 @@ function SectionFields({
     sectionKey === "spacing"
       ? spacingRings(shown, surroundings.orientation)
       : undefined;
+
   return (
     <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
       <SectionHeld.Provider value={readOnly}>
@@ -716,6 +816,7 @@ function SectionFields({
           sectionKey={sectionKey}
           surroundings={surroundings}
           arrange={arrange}
+          widthRow={widthRow}
           minHeightDrawn={(rings?.rest ?? shown).some(
             property => property.property === "minHeight"
           )}

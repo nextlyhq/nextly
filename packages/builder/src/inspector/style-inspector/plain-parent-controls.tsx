@@ -49,6 +49,7 @@ import { SettingSlot } from "../settings-filter";
 import { DraftInput, useApply, useLayoutTiers } from "./plain-layout-controls";
 import { RenderedLengths } from "./rendered-lengths";
 import {
+  NamedAbove,
   StyleTargetContext,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
@@ -162,8 +163,15 @@ interface Axis {
  */
 export function InsideParentFields({
   surroundings,
+  widthField,
 }: {
   surroundings: StyleFieldSurroundings;
+  /**
+   * Size's own Width field (units, variables, saved values, its reset),
+   * drawn under Width while Width reads Fixed or Custom: the one place a
+   * block's width is typed. See {@link widthFieldPlace}.
+   */
+  widthField?: React.ReactNode;
 }): React.JSX.Element | null {
   const sizing = useParentSizing(surroundings);
   const target = React.useContext(StyleTargetContext);
@@ -185,10 +193,11 @@ export function InsideParentFields({
     : undefined;
   return (
     <div className="nx-inside-parent" data-control="inside-parent">
-      <SettingSlot tab="style" ids={[CHILD_SIZE_IDS.width]}>
+      <SettingSlot tab="style" ids={WIDTH_SLOT_IDS}>
         <AxisRow
           axis={width}
           apply={apply}
+          field={widthField}
           reset={widthReset(
             planChildWidthReset(tiers, editing, parent),
             surroundings.editing.labelOf(editing),
@@ -257,20 +266,35 @@ function widthReset(
   return { name: `Reset Width at ${deviceLabel}`, clear: () => apply(writes) };
 }
 
-/** One axis: its three choices, the line under them, and Fixed's size. */
+/**
+ * Width's slot in the settings search: its choices by their id, and the
+ * Width field drawn under them by the width's own, so a search or "Only
+ * changed" that keeps either keeps the row.
+ */
+const WIDTH_SLOT_IDS: readonly string[] = [CHILD_SIZE_IDS.width, "width"];
+
+/**
+ * One axis: its three choices, the line under them, and Fixed's size: the
+ * axis's own field where one is given (Width's, from Size), drawn while it
+ * reads Fixed or Custom, else a plain size box while it reads Fixed.
+ */
 function AxisRow({
   axis,
   apply,
   reset,
+  field,
 }: {
   axis: Axis;
   apply: (writes: readonly LayoutWrite[]) => void;
   reset?: AxisReset | undefined;
+  field?: React.ReactNode;
 }): React.JSX.Element {
   const labelId = React.useId();
-  const sizeId = React.useId();
   const { size } = axis;
   const fixed = size.choice === "fixed" ? size.size : undefined;
+  const fieldShown =
+    field !== undefined &&
+    (size.choice === "fixed" || size.choice === "custom");
   const writes = {
     fill: layoutWritesText(axis.plan("fill")),
     fit: layoutWritesText(axis.plan("fit")),
@@ -297,39 +321,72 @@ function AxisRow({
             )
           }
         />
-        {reset === undefined ? null : (
-          <TooltipProvider delayDuration={300}>
-            <ChromeTooltip content="Reset">
-              <button
-                type="button"
-                className="nx-style-inspector__breakpoint-action"
-                data-action="reset"
-                onClick={reset.clear}
-                aria-label={reset.name}
-              >
-                <RotateCcw size={14} aria-hidden="true" />
-              </button>
-            </ChromeTooltip>
-          </TooltipProvider>
-        )}
+        {/* The field carries its own reset while it is drawn: one reset
+            per row. */}
+        {fieldShown ? null : <AxisResetButton reset={reset} />}
       </div>
       <p className="nx-inspector__note">{axis.lines[size.choice]}</p>
-      {fixed === undefined ? null : (
-        <div className="nx-inspector__field">
-          <label className="nx-inspector__field-name" htmlFor={sizeId}>
-            {`${axis.name} set`}
-          </label>
-          <DraftInput
-            id={sizeId}
-            value={fixed}
-            placeholder={axis.start}
-            onCommit={text => {
-              const typed = text.trim();
-              if (typed !== "") apply(axis.plan("fixed", typed));
-            }}
-          />
-        </div>
+      {fieldShown ? (
+        // Named for screen readers, not again on screen: the choices above
+        // already say Width.
+        <NamedAbove.Provider value>{field}</NamedAbove.Provider>
+      ) : (
+        <FixedSizeBox axis={axis} fixed={fixed} apply={apply} />
       )}
+    </div>
+  );
+}
+
+/** An axis's reset at the edited device, drawn as a style field's is. */
+function AxisResetButton({
+  reset,
+}: {
+  reset: AxisReset | undefined;
+}): React.JSX.Element | null {
+  if (reset === undefined) return null;
+  return (
+    <TooltipProvider delayDuration={300}>
+      <ChromeTooltip content="Reset">
+        <button
+          type="button"
+          className="nx-style-inspector__breakpoint-action"
+          data-action="reset"
+          onClick={reset.clear}
+          aria-label={reset.name}
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+        </button>
+      </ChromeTooltip>
+    </TooltipProvider>
+  );
+}
+
+/** A plain box for a Fixed size, where the axis has no field of its own. */
+function FixedSizeBox({
+  axis,
+  fixed,
+  apply,
+}: {
+  axis: Axis;
+  fixed: string | undefined;
+  apply: (writes: readonly LayoutWrite[]) => void;
+}): React.JSX.Element | null {
+  const sizeId = React.useId();
+  if (fixed === undefined) return null;
+  return (
+    <div className="nx-inspector__field">
+      <label className="nx-inspector__field-name" htmlFor={sizeId}>
+        {`${axis.name} set`}
+      </label>
+      <DraftInput
+        id={sizeId}
+        value={fixed}
+        placeholder={axis.start}
+        onCommit={text => {
+          const typed = text.trim();
+          if (typed !== "") apply(axis.plan("fixed", typed));
+        }}
+      />
     </div>
   );
 }
@@ -400,10 +457,9 @@ const SHARE_ROWS: ReadonlySet<string> = new Set([
 /**
  * The rows Width and Height draw in plain words while each reads as a
  * choice: they leave the raw rows, as Arrange's do, and come back while that
- * axis reads Custom. Width's own `width` among them, which Size then draws
- * no row for, so a block's width is set in one place; its share of a Row
- * stays in view ({@link SHARE_ROWS}). None where neither is drawn, as in a
- * style edited on its own, whose Size keeps its Width.
+ * axis reads Custom. A block's share of a Row stays in view
+ * ({@link SHARE_ROWS}). None where neither is drawn, as in a style edited
+ * on its own. Where the width itself is drawn is {@link widthFieldPlace}'s.
  */
 export function useDrawnChildRows(
   surroundings: StyleFieldSurroundings
@@ -421,12 +477,54 @@ export function useDrawnChildRows(
       continue;
     }
     const width = axis === "width";
-    if (width) drawn.add(axis);
     for (const row of childAxisRows(parent, axis, tiers.flow)) {
       if (!width || !SHARE_ROWS.has(row)) drawn.add(row);
     }
   }
   return drawn;
+}
+
+/**
+ * Where a block's Width field (Size's `width` row) is drawn:
+ *
+ * - `size`, in Size, where "Inside its parent" draws no Width: no parent is
+ *   known (a style edited on its own, a component's top block) or the block
+ *   has no "Inside its parent" section;
+ * - `inside-parent`, under Width there, while Width reads Fixed or Custom,
+ *   or before it has been read: the one place a block's width is typed;
+ * - `none` while Width reads Fill or Fit, whose choice is the width.
+ *
+ * The one answer the Style tab draws by and the settings search keeps by,
+ * so a search finds the field where it is drawn.
+ */
+export function widthFieldPlace(
+  choice: ChildSize["choice"] | undefined,
+  drawsWidth: boolean
+): WidthPlace {
+  if (!drawsWidth) return "size";
+  return choice === "fill" || choice === "fit" ? "none" : "inside-parent";
+}
+
+/** Where a block's Width field is drawn: see {@link widthFieldPlace}. */
+export type WidthPlace = "size" | "inside-parent" | "none";
+
+/**
+ * Where the selected block's Width field is drawn, read as "Inside its
+ * parent" reads its Width; `hasSection` says whether the block has that
+ * section to draw it in.
+ */
+export function useWidthPlace(
+  surroundings: StyleFieldSurroundings,
+  hasSection: boolean
+): WidthPlace {
+  const sizing = useParentSizing(surroundings);
+  if (sizing === undefined) return widthFieldPlace(undefined, false);
+  const { parent, tiers, items } = sizing;
+  return widthFieldPlace(
+    readChildSize(tiers, surroundings.breakpoint, parent, "width", items)
+      .choice,
+    hasSection
+  );
 }
 
 /**

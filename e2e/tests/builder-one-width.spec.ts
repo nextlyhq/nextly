@@ -164,8 +164,11 @@ test.describe("one Width, under Inside its parent", () => {
     await choose(page, "Fit");
     const drawn = await layoutWidth(page, IMAGE);
     await choose(page, "Fixed");
-    const size = page.getByTestId("inspector").getByLabel("Width set");
-    await expect(size).toHaveValue(`${drawn}px`);
+    const size = page
+      .getByTestId("inspector")
+      .locator('[data-control="inside-parent"] [data-property="width"] input');
+    // Its number, the unit beside it.
+    await expect(size).toHaveValue(`${drawn}`);
     // Fixed at the width it was drawn at: nothing moves.
     expect(await layoutWidth(page, IMAGE)).toBe(drawn);
     await expect.poll(() => rows(page, "size")).not.toContain("width");

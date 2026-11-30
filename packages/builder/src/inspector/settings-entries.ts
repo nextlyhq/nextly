@@ -89,6 +89,8 @@ import {
 import {
   ALIGN_WORDS,
   CHILD_SIZE_IDS,
+  widthFieldPlace,
+  type WidthPlace,
 } from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 import { keywordLabel } from "./style-inspector/style-keyword-labels";
@@ -490,21 +492,6 @@ function childSizeRows(
   }
 }
 
-/**
- * Whether a Size row is the Width that "Inside its parent" draws instead:
- * wherever the parent is known, a search for a width finds that one Width,
- * which says how the block takes its place, and Size lists none of its own.
- */
-function widthDrawnAbove(
-  key: StyleSection["key"],
-  property: { readonly property: string },
-  parent: ParentArrangement | undefined
-): boolean {
-  return (
-    key === "size" && property.property === "width" && parent !== undefined
-  );
-}
-
 /** Layout properties by their CSS names, as a search spells them. */
 function cssNamesOf(properties: readonly string[]): string[] {
   return properties.map(property => LAYOUT_CSS_NAMES[property] ?? property);
@@ -568,7 +555,8 @@ export function styleEntries(
   held?: {
     readonly added?: ReadonlySet<string> | undefined;
     readonly kept?: ReadonlySet<string> | undefined;
-  }
+  },
+  widthPlace?: WidthPlace
 ): SettingEntry[] {
   const props = inspection?.sections.styleProps ?? [];
   // Arranged as the tab draws them, so a search finds a row where it is
@@ -580,6 +568,18 @@ export function styleEntries(
     added: held?.added,
     kept: held?.kept,
   });
+  // Where the Width field is drawn, as the Style tab reports it; before the
+  // tab has read Width, where "Inside its parent" draws it unread.
+  const place =
+    widthPlace ??
+    widthFieldPlace(
+      undefined,
+      parent !== undefined &&
+        arranged.sections.some(section => section.key === "inside-parent")
+    );
+  const widthField = arranged.sections
+    .find(section => section.key === "size")
+    ?.properties.find(property => property.property === "width");
   return [
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
@@ -591,9 +591,17 @@ export function styleEntries(
           ? shortcutRows(shortcuts.node, shortcuts.at)
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),
-        ...section.properties
+        ...[
+          ...section.properties.filter(
+            property => property !== widthField || place === "size"
+          ),
+          ...(section.key === "inside-parent" &&
+          place === "inside-parent" &&
+          widthField !== undefined
+            ? [widthField]
+            : []),
+        ]
           .filter(property => property.common)
-          .filter(property => !widthDrawnAbove(section.key, property, parent))
           .map(property => ({
             id: property.property,
             label: property.label,
