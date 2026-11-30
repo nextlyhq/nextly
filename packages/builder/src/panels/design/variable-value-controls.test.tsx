@@ -565,16 +565,25 @@ describe("a radius", () => {
 });
 
 describe("a new size", () => {
-  /** Presses a group's add row and returns the new variable's editor. */
-  async function added(label: string, name: string): Promise<HTMLElement> {
-    fireEvent.click(screen.getByRole("button", { name: label }));
+  /**
+   * Presses a group's add row and returns the new variable's editor. By its
+   * group, since Spacing steps has an "Add spacing" of its own.
+   */
+  async function added(
+    group: string,
+    label: string,
+    name: string
+  ): Promise<HTMLElement> {
+    const list = document.querySelector<HTMLElement>(`[data-group="${group}"]`);
+    if (list === null) throw new Error(`no group ${group}`);
+    fireEvent.click(within(list).getByRole("button", { name: label }));
     return screen.findByRole("dialog", { name: `Edit ${name}` });
   }
 
   it("a radius opens on Fixed, in px, with Fluid still offered", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={SIZES} onChange={onChange} />);
-    const editor = await added("Add radius", "New radius");
+    const editor = await added("radius", "Add radius", "New radius");
     expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("true");
     expect(choice(editor, "Fluid")).toBeDefined();
     const set = savedSet(onChange);
@@ -584,14 +593,14 @@ describe("a new size", () => {
   it("a spacing starts in px", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={SIZES} onChange={onChange} />);
-    await added("Add spacing", "New spacing");
+    await added("spacing", "Add spacing", "New spacing");
     expect(savedSet(onChange).tokens.at(-1)?.values.light).toBe("16px");
   });
 
   it("a type size starts in rem, as the built-in ones are", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={SIZES} onChange={onChange} />);
-    const editor = await added("Add type size", "New size");
+    const editor = await added("type", "Add type size", "New size");
     const size = savedSet(onChange).tokens.find(
       token => token.name === "font-size.new-size"
     );
