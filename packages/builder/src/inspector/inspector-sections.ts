@@ -170,7 +170,9 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // element, so a box never shows them. A child's share of a Row or a Grid
     // is in "Inside its parent", and so is its Width wherever that section
     // draws one (`withoutDrawn` leaves Size's out): placed here for a style
-    // edited on its own, which has no parent to draw it under.
+    // edited on its own, which has no parent to draw it under. Height stays
+    // here in every parent, with Fill / Fit / Fixed under a Row or a Grid,
+    // and the limits of both sizes are up front beside it.
     properties: [
       ["objectFit", "common"],
       ["objectPosition", "common"],
@@ -179,8 +181,8 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["minWidth", "common"],
       ["maxWidth", "common"],
       ["aspectRatio", "common-on-media"],
-      ["minHeight", "more"],
-      ["maxHeight", "more"],
+      ["minHeight", "common"],
+      ["maxHeight", "common"],
       ["overflow", "more"],
       ["boxSizing", "more"],
     ],

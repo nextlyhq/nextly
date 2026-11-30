@@ -48,7 +48,9 @@ import {
   type ArrangeReading,
 } from "./plain-layout-controls";
 import {
+  HEIGHT_SLOT_IDS,
   InsideParentFields,
+  SizeHeightFields,
   useDrawnChildRows,
   useWidthPlace,
   type WidthPlace,
@@ -835,13 +837,7 @@ function SectionFields({
           <SettingSlot
             key={`${surroundings.nodeId}:${property.property}`}
             tab="style"
-            // Min height draws a Section's Height presets over it, so the
-            // row is kept for those as well.
-            ids={
-              property.property === "minHeight"
-                ? [property.property, SHORTCUT_IDS.height]
-                : [property.property]
-            }
+            ids={slotIdsOf(sectionKey, property.property)}
           >
             {waitsBehindButton(
               property,
@@ -871,6 +867,20 @@ function SectionFields({
   );
 }
 
+/**
+ * The ids the settings search keeps a shown row by: Min height's for a
+ * Section's Full screen too, which is drawn over it, and Size's Height's for
+ * its Fill / Fit / Fixed too, drawn with it as one row.
+ */
+function slotIdsOf(
+  sectionKey: InspectorSectionKey,
+  property: string
+): readonly string[] {
+  if (property === "minHeight") return [property, SHORTCUT_IDS.height];
+  if (sectionKey === "size" && property === "height") return HEIGHT_SLOT_IDS;
+  return [property];
+}
+
 /** One shown row: the presets a block draws over it, then its fields. */
 function ShownRow({
   property,
@@ -895,11 +905,26 @@ function ShownRow({
           stored={property.value}
         />
       ) : null}
-      <StylePropertyFields
-        property={withOverlayOffered(property, surroundings, target)}
-        namesSection={property.property === sectionKey}
-        {...surroundings}
-      />
+      {sectionKey === "size" && property.property === "height" ? (
+        // Size's Height, with Fill / Fit / Fixed over it under a Row or a
+        // Grid.
+        <SizeHeightFields
+          surroundings={surroundings}
+          field={
+            <StylePropertyFields
+              property={property}
+              namesSection={false}
+              {...surroundings}
+            />
+          }
+        />
+      ) : (
+        <StylePropertyFields
+          property={withOverlayOffered(property, surroundings, target)}
+          namesSection={property.property === sectionKey}
+          {...surroundings}
+        />
+      )}
     </>
   );
 }

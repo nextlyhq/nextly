@@ -241,19 +241,6 @@ function blocksWith(group: string): string[] {
 /** What isn't built yet, each in one place. */
 export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
   {
-    change: "Min height up front in Size on every block",
-    // A Section's Height presets already draw it.
-    blocks: blocksWith("Size").filter(block => block !== "core/section"),
-    group: "Size",
-    rows: ["minHeight"],
-  },
-  {
-    change: "Max height up front in Size on every block",
-    blocks: blocksWith("Size"),
-    group: "Size",
-    rows: ["maxHeight"],
-  },
-  {
     change: "Letter case and Letter spacing up front in Text",
     blocks: blocksWith("Text"),
     group: "Text",

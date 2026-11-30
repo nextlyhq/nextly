@@ -437,11 +437,12 @@ function shortcutRows(
 }
 
 /**
- * "Inside its parent"'s Width, and its Height under a Row or a Grid, by the
- * words they're drawn with, set where the block holds a share of its own.
- * Width's entry carries Align's words and what it writes too, as Align is
- * drawn in Width's slot, under it. None where the parent isn't known:
- * nothing draws them.
+ * The Fill / Fit / Fixed rows by the words they're drawn with, set where the
+ * block holds a share of its own: "Inside its parent"'s Width, and Size's
+ * Height under a Row or a Grid, filed by `styleEntries` in the section each
+ * is drawn in. Width's entry carries Align's words and what it writes too,
+ * as Align is drawn in Width's slot, under it. None where the parent isn't
+ * known: nothing draws them.
  */
 function childSizeRows(
   parent: ParentArrangement | undefined,
@@ -491,6 +492,15 @@ function childSizeRows(
     return [axis, ...childAxisRows(parent as ParentArrangement, axis, flow)];
   }
 }
+
+/**
+ * The section each Fill / Fit / Fixed row is drawn in: Width's under "Inside
+ * its parent", Height's in Size, in every parent.
+ */
+const CHILD_ROW_SECTIONS: Readonly<Record<string, string>> = {
+  [CHILD_SIZE_IDS.width]: "inside-parent",
+  [CHILD_SIZE_IDS.height]: "size",
+};
 
 /**
  * A Button's Full width as the value it is: Width's Fill under "Inside its
@@ -601,9 +611,9 @@ export function styleEntries(
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
       return sectionEntries("style", section, [
-        ...(section.key === "inside-parent"
-          ? childSizeRows(parent, sections, flow)
-          : []),
+        ...childSizeRows(parent, sections, flow).filter(
+          row => CHILD_ROW_SECTIONS[row.id] === section.key
+        ),
         ...(section.key === "size" && shortcuts !== undefined
           ? withFullWidthAsFill(
               shortcutRows(shortcuts.node, shortcuts.at),
