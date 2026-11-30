@@ -188,8 +188,6 @@ describe("the words a container's content width and a Box are offered in", () =>
 
   it("describes the Box as an empty box that holds other blocks", () => {
     const box = coreBlocks.find(block => block.name === "core/box");
-    expect(box?.editor?.description ?? box?.description).toBe(
-      "An empty box that holds other blocks."
-    );
+    expect(box?.description).toBe("An empty box that holds other blocks.");
   });
 });
