@@ -18,7 +18,7 @@ import type {
 
 import { describeHiddenNeedFix, hiddenTotal } from "./release-hidden";
 import { refusalProblemText } from "./release-problems";
-import { wallTimeIn } from "./release-timezone";
+import { quickChoiceWall } from "./schedule-quick-choices";
 
 /** The action's id in the editor's action model. */
 export const SCHEDULE_PUBLISH_ACTION_ID = "schedule-publish";
@@ -158,25 +158,12 @@ function userCharacters(text: string): Iterable<string> {
 }
 
 /**
- * The time the dialog opens on: nine in the morning, tomorrow, on the clock
- * of `zone`. A sensible first answer, read back in words before anything is
- * sent, rather than an empty box to fill.
- *
- * Tomorrow is the next date on that zone's calendar, not the date 24 hours
- * from now: on a night the clocks go back the day is 25 hours long, and 24
- * hours on is still today.
+ * The time the dialog opens on: the first quick choice, nine in the morning
+ * tomorrow on the clock of `zone`. A sensible first answer, read back in
+ * words before anything is sent, rather than an empty box to fill.
  */
 export function defaultScheduleWall(now: number, zone: string): string {
-  const today = wallTimeIn(new Date(now), zone).slice(0, 10);
-  const [year, month, day] = today.split("-").map(Number);
-  // Calendar arithmetic in UTC, where every day is 24 hours long; the
-  // date alone is kept, so the zone's clock changes cannot reach it.
-  const tomorrow = new Date(
-    Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + 1)
-  )
-    .toISOString()
-    .slice(0, 10);
-  return `${tomorrow}T09:00`;
+  return quickChoiceWall("tomorrow", now, zone);
 }
 
 /** What is wrong with the chosen time, or `null` when it can be sent. */
