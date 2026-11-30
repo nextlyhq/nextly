@@ -229,6 +229,7 @@
 }
 
 .nx-layer-row__label-start {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -236,12 +237,13 @@
 }
 
 /*
- * The end keeps its width up to most of the row, then shrinks under its own
- * ellipsis, so a long end never pushes the start out of sight entirely.
- * `pre`, so the space after the start is kept.
+ * The end never shrinks beside the start: a shared shrink would cut both, and
+ * the end is what tells copies apart. It is capped at most of the row
+ * instead, under its own ellipsis, so a long end never pushes the start out
+ * of sight entirely. `pre`, so the space after the start is kept.
  */
 .nx-layer-row__label-end {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
   max-width: 60%;
   overflow: hidden;

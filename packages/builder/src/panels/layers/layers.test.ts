@@ -263,6 +263,30 @@ describe("a component placement's name", () => {
       expect(layerLabel(bound, undefined, library)).toBe("Category chip");
     });
 
+    it("names a copy by the text the page draws when two exposures write it", () => {
+      // "label" and "caption" write the same text; only the later one is
+      // overridden, so it is in force and "label" reports a stale default.
+      const twice = {
+        ...chip,
+        exposed: [
+          ...(chip as unknown as { exposed: unknown[] }).exposed,
+          {
+            id: "caption",
+            label: "Caption",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const shared = componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: twice },
+      ]);
+      expect(
+        layerLabel(copy("h", { caption: "Dumpers" }), undefined, shared)
+      ).toBe("Category chip · Dumpers");
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(

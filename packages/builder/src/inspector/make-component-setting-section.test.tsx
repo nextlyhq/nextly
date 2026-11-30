@@ -316,9 +316,15 @@ describe("what a change to the component reaches", () => {
     expect(reachLine(undefined)).not.toMatch(/other pages/);
   });
 
-  it("says it is only on this page when one page uses it, or none saved yet does", () => {
-    expect(reachLine(1)).toMatch(/^Only on this page\./);
+  it("says it is only on this page when no saved page uses it yet", () => {
     expect(reachLine(0)).toMatch(/^Only on this page\./);
+  });
+
+  it("says one saved page as a count, since it may be another page", () => {
+    // The library counts saved pages; an unsaved page placing the component
+    // is not among them, so one counted page is no proof it is this one.
+    expect(reachLine(1)).toMatch(/^Used on 1 page\./);
+    expect(reachLine(1)).not.toMatch(/this page/);
   });
 
   it("says how many pages use it when more than one do", () => {

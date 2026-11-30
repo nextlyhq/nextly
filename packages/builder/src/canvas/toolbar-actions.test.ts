@@ -131,6 +131,23 @@ describe("toolbarActions", () => {
       expect(actionOf(top, "move-down").reason).toBe(undefined);
     });
 
+    it("marks a locked set's edge move, though the lock is what it says", () => {
+      // Unlocking would not give the set anywhere to go up, so a menu may
+      // leave Move up out; Move down is refused by the lock alone.
+      const locked = documentOf([
+        node("a", "acme/heading", { locked: true }),
+        node("b"),
+        node("c"),
+      ]);
+      const actions = toolbarActions(locked, "a", ["a", "b"]);
+      expect(actionOf(actions, "move-up").reason).toBe(
+        "Heading is locked. Unlock it to move it."
+      );
+      expect(actionOf(actions, "move-up").atEdge).toBe(true);
+      expect(actionOf(actions, "move-down").enabled).toBe(false);
+      expect(actionOf(actions, "move-down").atEdge).toBeUndefined();
+    });
+
     it("says the same thing for a top-level block's parent and its outdent", () => {
       // One fact, "this is the top level", asked by two verbs: one sentence.
       const parent = actionOf(toolbarActions(document, "a"), "select-parent");

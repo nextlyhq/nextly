@@ -139,17 +139,22 @@ function readFirstText(
   document: ComponentDocument,
   placement: BlockNode
 ): string | undefined {
-  const first = instanceExposure(document, placement).properties.find(
-    row => row.property.type === "text"
-  );
+  const rows = instanceExposure(document, placement).properties;
+  const first = rows.find(row => row.property.type === "text");
   if (first === undefined) return undefined;
+  // Two exposures may write the same text; the one the page draws is the
+  // one in force there (`shadowedBy`), so its value names the copy.
+  const shown =
+    first.shadowedBy === undefined
+      ? first
+      : (rows.find(row => row.property.id === first.shadowedBy) ?? first);
   // A text bound to a field shows the field's words, not its stored ones.
-  if (
-    placement.bindings?.[settingBindingKey(first.property.id)] !== undefined
-  ) {
-    return undefined;
-  }
-  const value = first.cleared ? undefined : first.value;
+  const bound = [first, shown].some(
+    row =>
+      placement.bindings?.[settingBindingKey(row.property.id)] !== undefined
+  );
+  if (bound) return undefined;
+  const value = shown.cleared ? undefined : shown.value;
   if (typeof value !== "string") return undefined;
   // One line, as a row is: a text of many lines reads as one.
   const words = value.replace(/\s+/g, " ").trim();

@@ -87,6 +87,7 @@ import {
 } from "./keyboard-move";
 import {
   isRefusal,
+  selectionAtEdge,
   selectionDeletion,
   selectionDuplication,
   selectionMove,
@@ -660,8 +661,14 @@ function moveAction(
       reason: EDGE_REASONS[direction],
       atEdge: true,
     };
-  if (isRefusal(plan))
-    return { id, label, enabled: false, reason: plan.reason };
+  if (isRefusal(plan)) {
+    // A lock refuses before the edge is asked: a locked set at its edge
+    // still says the lock, and is marked so a menu leaves the move out.
+    const edge = selectionAtEdge(document, ids, direction)
+      ? ({ atEdge: true } as const)
+      : {};
+    return { id, label, enabled: false, reason: plan.reason, ...edge };
+  }
   return heldByLock({ id, label, enabled: true }, ask, plan.ops);
 }
 

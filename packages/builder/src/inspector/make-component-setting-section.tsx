@@ -35,7 +35,10 @@ export interface MakeSettingPlacement {
   readonly componentId: string;
   /** The component's name, as the panel titles it. */
   readonly label: string;
-  /** How many pages place the component, where the library can say. */
+  /**
+   * How many saved pages place the component, where the library can say: the
+   * stored count, which leaves out this page until it is saved with it.
+   */
   readonly usedOn: number | undefined;
   /** The component, or `undefined` where it could not be read. */
   readonly definition: ComponentDocument | undefined;
@@ -74,15 +77,17 @@ const EDIT_REFUSED = "The page refused this edit, so nothing changed.";
 /**
  * What the section says the change reaches, once, above its rows. Only what
  * is known: a component whose pages are not counted yet (a new one) claims
- * no other pages, and one used on a single page is used on this one.
+ * no other pages. The count is the library's, of SAVED pages, so it may not
+ * include this page while it is unsaved: only a count of none says "only on
+ * this page"; one saved page may be another page, so it is said as a count.
  */
 export function reachLine(usedOn: number | undefined): string {
   const where =
     usedOn === undefined
       ? "Not counted yet"
-      : usedOn <= 1
+      : usedOn === 0
         ? "Only on this page"
-        : `Used on ${usedOn} pages`;
+        : `Used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
   return `${where}. A new setting keeps showing what each one shows now, until a page binds it or sets it.`;
 }
 
