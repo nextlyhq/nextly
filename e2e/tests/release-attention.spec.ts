@@ -100,8 +100,8 @@ test("the Releases page's strip names each stopped and overdue release, linked, 
 
 /**
  * Opens a person's Inbox on their dashboard and answers its Alerts tab, where
- * a release that stopped or missed its time is listed, and which the Inbox
- * opens on while it holds an unread alert.
+ * a release that stopped or missed its time is listed while its problem is
+ * open.
  */
 async function alertsOf(owner: LimitedUser): Promise<{
   page: Page;
@@ -111,6 +111,7 @@ async function alertsOf(owner: LimitedUser): Promise<{
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAdmin(page, "");
   await page.getByTestId("inbox-button").click();
+  await page.getByRole("tab", { name: /Alerts/ }).click();
   const alerts = page.getByRole("tabpanel", { name: /Alerts/ });
   await expect(alerts).toBeVisible();
   return { page, alerts };
@@ -162,14 +163,44 @@ test("each owner of an overdue release is told in their own bell, and sees no on
     );
     await publishNow(page, trigger);
 
+    // The pass then ran both, late: each owner was told it missed its time,
+    // and the alert was fixed when the release was published, so it is in
+    // their Alerts, fixed, and no longer in the popover.
     for (const [index, mine] of seeded.entries()) {
-      const theirs = seeded[1 - index];
+      const theirs = seeded[1 - index]!;
+      const ran = await mine.owner.context.request.get(
+        `/admin/api/releases/${mine.id}`
+      );
+      expect(ran.ok(), await ran.text()).toBe(true);
+      expect(((await ran.json()) as { state?: string }).state).toBe(
+        "published"
+      );
+      const listed = await mine.owner.context.request.get(
+        "/admin/api/notices?tab=alerts&page=1&limit=100"
+      );
+      expect(listed.ok(), await listed.text()).toBe(true);
+      const { items } = (await listed.json()) as {
+        items: Array<{
+          kind: string;
+          title: string;
+          subject: { id: string; link: string | null };
+          resolvedAt: string | null;
+        }>;
+      };
+      const told = items.filter(item => item.subject.id === mine.id);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({
+        kind: "releases.overdue",
+        title: `“${mine.title}” missed its time`,
+      });
+      expect(told[0]!.subject.link).toMatch(
+        new RegExp(`/admin/releases/${mine.id}$`)
+      );
+      expect(told[0]!.resolvedAt).not.toBeNull();
+      expect(items.some(item => item.subject.id === theirs.id)).toBe(false);
+
       const { page: ownerPage, alerts } = await alertsOf(mine.owner);
-      await expect(
-        alerts.getByRole("link", {
-          name: new RegExp(`“${mine.title}” missed its time`),
-        })
-      ).toHaveAttribute("href", new RegExp(`/admin/releases/${mine.id}$`));
+      await expect(alerts).not.toContainText(mine.title);
       await expect(alerts).not.toContainText(theirs.title);
       await ownerPage.close();
     }

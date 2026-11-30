@@ -4,8 +4,11 @@
  * - Read state is the server's: opening the Inbox marks nothing read, opening
  *   one of three unread items leaves two, a second browser signed in as the
  *   same person agrees once it is looked at again, and "Mark as unread" brings
- *   the count back in both. The items are real: overdue releases of the
- *   signed-in person's own, told to them by a pass of the release runner.
+ *   the count back in both. The items are real rows, read and written by the
+ *   server: overdue releases of the signed-in person's own, each told to them
+ *   as the release runner's pass tells it. The pass itself is not run, since
+ *   it would then publish them, and a published release's alert is fixed and
+ *   leaves the popover; the releases stay overdue, so their alerts stay open.
  * - The button and its popover are held to WCAG 2.2 AA: with more than nine
  *   unread items the count says "9+", and an axe scan of the dashboard with
  *   the popover open passes, in light and in dark. axe holds a two-character
@@ -14,25 +17,22 @@
  *
  * @module tests/inbox.spec
  */
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin, type Theme } from "./support/admin";
 import { emptyScanReason, scanAxe } from "./support/axe-scan.mjs";
 import { LOCK } from "./support/locks";
 import { leaveReleasesAsTheRunnerWould } from "./support/release-states";
-import {
-  cancel,
-  ok,
-  post,
-  publishNow,
-  release,
-  schedule,
-} from "./support/releases-api";
+import { cancel, ok, post, release, schedule } from "./support/releases-api";
 import { test } from "./support/test";
 
 // Scans the dashboard as a whole, which other specs change; and leaves
-// overdue releases and runs a pass of the release runner, as the release
-// specs do. See support/locks.ts.
+// overdue releases, which a release spec's pass of the runner would publish
+// from under it. See support/locks.ts.
 test.describe.configure({ lock: [LOCK.dashboard, LOCK.releases] });
 
 const CELLS = '[data-testid^="widget-cell-"]';
@@ -130,6 +130,60 @@ function unreadWithAlerts(n: number): RegExp {
   return new RegExp(`^Inbox, ${n} unread, \\d+ critical alerts?$`);
 }
 
+/** The suite's own database, never the one `pnpm dev:app` uses. */
+const E2E_DB = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../apps/playground/data/e2e.db"
+);
+
+/**
+ * Tell the signed-in person that each of their releases missed its time, as
+ * the release runner's pass does before it runs anything: one unread, open,
+ * critical "missed its time" alert per release, written to the suite's
+ * database as the pass writes it. Their releases are left overdue, so the
+ * Inbox finds each alert still open when it checks it.
+ */
+async function tellAsThePassWould(
+  page: Page,
+  releases: ReadonlyArray<{ id: string; title: string }>,
+  dueAt: Date
+): Promise<void> {
+  const session = await page.request.get("/admin/api/auth/session");
+  expect(session.ok(), await session.text()).toBe(true);
+  const { user } = (await session.json()) as { user?: { id?: string } };
+  expect(user?.id).toBeTruthy();
+  const now = Math.floor(Date.now() / 1000);
+  const db = new DatabaseSync(E2E_DB);
+  // The dev server holds the same file and may be writing: wait for its lock.
+  db.exec("PRAGMA busy_timeout = 5000");
+  try {
+    const insert = db.prepare(
+      "INSERT INTO nextly_notices (id, user_id, kind, subject_type, subject_id, occurrence, " +
+        "dedupe_key, data, created_at, updated_at, intent, critical) " +
+        "VALUES (?, ?, 'releases.overdue', 'release', ?, ?, ?, ?, ?, ?, 'operational', 1)"
+    );
+    for (const { id, title } of releases) {
+      insert.run(
+        `inbox-e2e-${id}`,
+        user!.id!,
+        id,
+        dueAt.toISOString(),
+        `inbox-e2e-${id}`,
+        JSON.stringify({
+          title,
+          scheduledAt: dueAt.toISOString(),
+          timezone: "UTC",
+          ranAt: null,
+        }),
+        now,
+        now
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
 /** Waits for the page to come to rest, then holds it to no axe findings. */
 async function expectNoAxeFindings(page: Page): Promise<void> {
   // Settled first: a color mid-animation is one the page never rests at.
@@ -185,8 +239,8 @@ test("an item is read when it is opened, not when it is shown, in every browser 
   page,
   browser,
 }) => {
-  // Seeding three releases and a pass of the runner, then up to a minute for
-  // the second browser's count, on a server that compiles routes as asked.
+  // Seeding three releases, then up to a minute for the second browser's
+  // count, on a server that compiles routes as asked.
   test.setTimeout(300_000);
   const stamp = Date.now().toString(36);
   const seeded: Array<{ id: string; title: string }> = [];
@@ -208,18 +262,11 @@ test("an item is read when it is opened, not when it is shown, in every browser 
       await schedule(page, id, new Date(Date.now() + 40 * DAY), "UTC");
       seeded.push({ id, title });
     }
-    await leaveReleasesAsTheRunnerWould(
+    const dueAt = await leaveReleasesAsTheRunnerWould(
       page,
       seeded.map(({ id }) => ({ id, outcome: "overdue" as const }))
     );
-    // A pass of the runner tells each overdue release's owner, and Publish
-    // now runs one.
-    const trigger = await release(
-      page,
-      `Inbox e2e pass ${stamp}`,
-      await post(page, `${stamp}-pass`)
-    );
-    await publishNow(page, trigger);
+    await tellAsThePassWould(page, seeded, dueAt);
 
     await gotoAdmin(page, "/");
     await expect(inbox(page)).toHaveAccessibleName(unreadWithAlerts(3));
