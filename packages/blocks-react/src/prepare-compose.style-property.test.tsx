@@ -201,9 +201,12 @@ describe("a copy's block style, as every surface draws it", () => {
 describe("reusing a route's preparation", () => {
   it("reuses it for a page whose copies ask for no block style", () => {
     const plain = page([placement("a")]);
-    const noStyle = new Map<string, BlockDocument>([
-      ["chip", { ...CHIP, exposed: [], variants: {} }],
-    ]);
+    const plainChip: ComponentDocument = {
+      ...CHIP,
+      exposed: [],
+      variants: {},
+    };
+    const noStyle = new Map<string, BlockDocument>([["chip", plainChip]]);
     const prepared = prepareDocument(plain, {
       resolver,
       definitions: noStyle,
@@ -233,6 +236,32 @@ describe("reusing a route's preparation", () => {
       withYellow ?? undefined
     );
     expect(same?.resolved.nodes[1]?.classes).toEqual([
+      "chip-yellow",
+      "rounded",
+    ]);
+  });
+
+  it("reuses it for a copy under the same styles held in another list, as each render reconciles them", () => {
+    // A route prepares under the site's styles, and the renderer reconciles
+    // the same styles into a new list on every render: the route's
+    // preparation, and the gating it decided, is the one drawn.
+    const prepared = prepareDocument(CHIPS, {
+      resolver,
+      definitions,
+      namedClasses: LIBRARY,
+    });
+    const first = readStagesFor(
+      CHIPS,
+      { resolver, definitions, namedClasses: [...LIBRARY] },
+      prepared ?? undefined
+    );
+    const again = readStagesFor(
+      CHIPS,
+      { resolver, definitions, namedClasses: [...LIBRARY] },
+      prepared ?? undefined
+    );
+    expect(first?.resolved).toBe(again?.resolved);
+    expect(first?.resolved.nodes[1]?.classes).toEqual([
       "chip-yellow",
       "rounded",
     ]);

@@ -771,7 +771,42 @@ function sameStylesRead(
   args: PrepareDocumentArgs
 ): boolean {
   if (record.stages.readsBlockStyles !== true) return true;
-  return record.namedClasses === namedClassesOf(args);
+  const asked = namedClassesOf(args);
+  if (record.namedClasses === asked) return true;
+  // The same styles in another array, as a renderer reconciling the site's
+  // styles makes per render: compared by what a copy's style is worn from.
+  return stylesKey(record.namedClasses) === stylesKey(asked);
+}
+
+/** Each styles list's key, made once per list. */
+const STYLES_KEYS = new WeakMap<readonly NamedClass[], string>();
+
+/**
+ * What a copy's block style is worn from in a styles list, as one string:
+ * each entry's id, slug, block type and marks, and whether its declarations
+ * are a record the engine reads, in order. The declarations themselves are
+ * left out: they decide how a style looks, never which one is worn.
+ */
+function stylesKey(classes: readonly NamedClass[] | undefined): string {
+  if (classes === undefined) return "";
+  const known = STYLES_KEYS.get(classes);
+  if (known !== undefined) return known;
+  const key = JSON.stringify(
+    classes.map(entry => {
+      const cls = entry as Partial<NamedClass> | null;
+      const styles: unknown = cls?.styles;
+      return [
+        cls?.id,
+        cls?.slug,
+        cls?.blockType,
+        cls?.isDefault,
+        cls?.role,
+        typeof styles === "object" && styles !== null && !Array.isArray(styles),
+      ];
+    })
+  );
+  STYLES_KEYS.set(classes, key);
+  return key;
 }
 
 /**

@@ -487,6 +487,7 @@ function VariantValueRow({
           field={field}
           value={shownValue(field, value)}
           set={set}
+          cleared={set && isUnsetOverride(value)}
           component={context.component}
           onCommit={commit}
         />
@@ -531,6 +532,7 @@ function VariantValueControl({
   field,
   value,
   set,
+  cleared,
   component,
   onCommit,
 }: {
@@ -539,6 +541,8 @@ function VariantValueControl({
   value: unknown;
   /** Whether the variant sets this field, or shows the component's own. */
   set: boolean;
+  /** Whether the variant clears the field rather than giving it a value. */
+  cleared: boolean;
   component: ComponentDocument;
   onCommit: (next: OverrideValue) => void;
 }): React.JSX.Element {
@@ -552,6 +556,7 @@ function VariantValueControl({
           field={field}
           value={value}
           set={set}
+          cleared={cleared}
           component={component}
           onCommit={onCommit}
         />
@@ -653,6 +658,7 @@ function StyleValue({
   field,
   value,
   set,
+  cleared,
   component,
   onCommit,
 }: {
@@ -660,6 +666,8 @@ function StyleValue({
   field: ExposedProperty;
   value: unknown;
   set: boolean;
+  /** A cleared style wears the block's own look, as the page draws it. */
+  cleared: boolean;
   component: ComponentDocument;
   onCommit: (next: OverrideValue) => void;
 }): React.JSX.Element {
@@ -672,7 +680,7 @@ function StyleValue({
             id: field.id,
             type: "style",
             value,
-            cleared: false,
+            cleared,
             source: set ? "variant" : "definition",
           },
           component,

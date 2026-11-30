@@ -95,7 +95,7 @@ import {
   type PageRendererElementProps,
   type SharedRendererProps,
 } from "./page-read-stages";
-import { PageRenderer } from "./page-renderer";
+import { PageRenderer, sharedStyleInputs } from "./page-renderer";
 import { pageBindingRun } from "./prepare-document";
 
 /**
@@ -757,7 +757,15 @@ export function blocksRouteConfig(
       // route serves later pages (a Single's gives no addresses, so its list
       // shows one page and claims its own read); a list whose read cannot be
       // claimed draws no links, as the route serves none of its later pages.
-      const terms = readTermsOf(config, resolver);
+      // With the site's styles the page is drawn with, reconciled as the
+      // renderer reconciles them, so the preparation it reuses has each
+      // component copy wearing the block style its style property names.
+      const namedClasses =
+        sharedStyleInputs(styleContext, siteStyles).namedClasses ?? undefined;
+      const terms = {
+        ...readTermsOf(config, resolver),
+        ...(namedClasses === undefined ? {} : { namedClasses }),
+      };
       const staged = await readPageStages({
         terms,
         sources: routeReadSources({

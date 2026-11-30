@@ -308,6 +308,48 @@ describe("inside the component", () => {
   });
 });
 
+describe("a variant's Style, in the component's own view", () => {
+  function mountVariants(variants: ComponentDocument["variants"]) {
+    function Host() {
+      const editor = useEditorState({
+        initialDocument: { ...CHIP, variants },
+      });
+      return (
+        <InspectorPanel
+          editor={editor}
+          classLibrary={LIBRARY}
+          componentFields={{ reserved: { properties: [], slots: [] } }}
+        />
+      );
+    }
+    render(<Host />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show the values of Active" })
+    );
+    return screen.getByRole("region", { name: "Variants" });
+  }
+
+  it("shows the style the variant sets, chosen from the block's styles", () => {
+    const section = mountVariants({
+      active: { label: "Active", overrides: { style: "chip-yellow" } },
+    });
+    expect(
+      within(section).getByRole("combobox", { name: "Style" }).textContent
+    ).toContain("Yellow");
+    expect(section.textContent).not.toContain("no longer exists");
+  });
+
+  it("shows a cleared style as the block's own look, with no warning", () => {
+    const section = mountVariants({
+      active: { label: "Active", overrides: { style: { $unset: true } } },
+    });
+    expect(
+      within(section).getByRole("combobox", { name: "Style" }).textContent
+    ).toContain("Primary");
+    expect(section.textContent).not.toContain("no longer exists");
+  });
+});
+
 describe("a color is never a property", () => {
   it("is not offered to be made a property of the component", () => {
     registerBlocks(
