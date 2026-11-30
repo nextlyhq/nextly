@@ -99,6 +99,8 @@ import {
   type CanvasFrameSlot,
   type ComponentVerbId,
   componentVerbRunner,
+  focusTakesDeleteKeys,
+  focusTakesSelectAll,
   type SharedBlockVerbs,
 } from "./keyboard-actions-options";
 import {
@@ -549,12 +551,26 @@ export function useBlockKeyboardActions({
   );
 
   // Whether Delete has a subject: a block, or a header or footer, which it
-  // refuses aloud.
+  // refuses aloud. And whether focus is where the key is the editor's, not
+  // on a control in the right panel that happened to have it.
   const deletes = React.useCallback(
     (): boolean =>
-      latest.current.selectedId !== null || latestRegion.current !== undefined,
+      (latest.current.selectedId !== null ||
+        latestRegion.current !== undefined) &&
+      focusTakesDeleteKeys(latestFrame.current),
     []
   );
+  // Every block at the page's top level, which is every block: one selected
+  // and the run to the last added, as a Shift-click there selects it.
+  const selectAll = React.useCallback(() => {
+    const editorNow = latest.current;
+    const { nodes } = editorNow.document;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (first === undefined || last === undefined) return;
+    editorNow.select(first.id);
+    if (last !== first) editorNow.select(last.id, "extend");
+  }, []);
   const editing = React.useMemo(
     () => [
       {
@@ -595,6 +611,17 @@ export function useBlockKeyboardActions({
         when: () => deletes(),
         whenTyping: false,
         run: () => deleteSelected(),
+      },
+      {
+        // Only from the canvas: anywhere else Ctrl/Cmd+A is the browser's,
+        // and in a field it selects the field's text.
+        keys: "mod+a",
+        description: "Select all blocks",
+        when: () =>
+          latest.current.document.nodes.length > 0 &&
+          focusTakesSelectAll(latestFrame.current),
+        whenTyping: false,
+        run: () => selectAll(),
       },
       {
         /*
@@ -673,7 +700,7 @@ export function useBlockKeyboardActions({
         },
       },
     ],
-    [announce, deleteSelected, deletes, duplicateSelected]
+    [announce, deleteSelected, deletes, duplicateSelected, selectAll]
   );
 
   /*

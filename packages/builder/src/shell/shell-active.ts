@@ -13,6 +13,9 @@
  */
 import * as React from "react";
 
+import { startedOnCanvas, startedOnNothing } from "../canvas/canvas-escape";
+import { CANVAS_ROOT_CLASS } from "../shell-state";
+
 /**
  * Whether the shell around this subtree is currently interactive.
  *
@@ -40,4 +43,26 @@ export const ShellActiveContext: React.Context<boolean> =
  */
 export function useShellIsActive(): boolean {
   return React.useContext(ShellActiveContext);
+}
+
+/**
+ * Whether focus is on the canvas, or on nothing at all: where a key that means
+ * "act on the page", a panel letter or Ctrl/Cmd+A, can only be meant for the
+ * editor. Anywhere else (the right panel, a menu, a popup, a dialog, a field)
+ * the author may be typing or working a control, so the key is theirs.
+ *
+ * Asked of the editor's own document, where focus inside the canvas's frame
+ * reads as the frame. With a frame, the canvas is what Escape counts as the
+ * canvas (`startedOnCanvas`). With none, the canvas shares the editor's
+ * document, and it is its root or an element holding it: the canvas's region.
+ */
+export function focusIsOnCanvas(
+  canvasFrame: HTMLIFrameElement | null,
+  doc: Document = document
+): boolean {
+  const active = doc.activeElement;
+  if (active === null || startedOnNothing(active)) return true;
+  if (canvasFrame !== null) return startedOnCanvas(active, canvasFrame);
+  const root = `.${CANVAS_ROOT_CLASS}`;
+  return active.closest(root) !== null || active.querySelector(root) !== null;
 }

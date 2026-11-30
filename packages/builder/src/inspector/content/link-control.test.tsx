@@ -786,3 +786,32 @@ describe("what the group reads of the block", () => {
     ).toBe("true");
   });
 });
+
+describe("typing that starts on the link before its search has focus", () => {
+  it("starts the search with every letter, rather than losing one", () => {
+    // Typing the moment the field is clicked can land before the list's
+    // search has focus; those letters belonged in the search.
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      trigger().dispatchEvent(slash);
+    });
+    // Taken here, so no shortcut on the page acts on it as well.
+    expect(slash.defaultPrevented).toBe(true);
+    fireEvent.keyDown(trigger(), { key: "p" });
+    expect((search() as HTMLInputElement).value).toBe("/p");
+  });
+
+  it("leaves Space and a modified key to the trigger and the page", () => {
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: " " });
+    fireEvent.keyDown(trigger(), { key: "a", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});

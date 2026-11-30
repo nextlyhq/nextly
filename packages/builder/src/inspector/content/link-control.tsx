@@ -577,6 +577,16 @@ function LinkControl({
                 if (event.key === "ArrowDown" && !open) {
                   event.preventDefault();
                   openWith(true);
+                  return;
+                }
+                // A letter typed here, as when typing starts the moment the
+                // field is clicked and before its search has focus, starts
+                // the search rather than being lost or taken as a shortcut.
+                if (typesALetter(event)) {
+                  event.preventDefault();
+                  const letter = event.key;
+                  if (!open) openWith(true);
+                  setTyped(was => (open ? was + letter : letter));
                 }
               }}
             >
@@ -614,6 +624,15 @@ function LinkControl({
       </BuilderPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Whether a key types one character: no Ctrl, Cmd or Alt, and not Space,
+ * which presses the trigger as it does any button.
+ */
+function typesALetter(event: React.KeyboardEvent): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey) return false;
+  return event.key.length === 1 && event.key !== " ";
 }
 
 /** One collection's rows, under its heading. */

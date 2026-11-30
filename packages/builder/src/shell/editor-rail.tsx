@@ -26,9 +26,12 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import { useCanvasFrame } from "../canvas/canvas-frame-context";
 import { ChromeTooltip } from "../chrome-tooltip";
 import { EDITOR_WORDS } from "../editor-words";
 import { LEFT_PANELS, RAIL_WIDTH, type LeftPanel } from "../shell-state";
+
+import { focusIsOnCanvas } from "./shell-active";
 
 /**
  * Each panel's name, from the editor's words, its icon, and the single key
@@ -156,27 +159,50 @@ export function panelKeyShortcuts(
  * so a rail hidden behind its editor's narrow-window notice, or beside a second
  * editor the author is in, passes the key on rather than switching panels in an
  * editor nobody is looking at.
+ *
+ * Only while focus is on the canvas, on this rail or on nothing, too. Focus
+ * anywhere else (the right panel, a menu, a popup, a dialog) is the author
+ * working a control, and a letter typed there by mistake, or before a field
+ * has focus, must not switch the panel under them.
  */
 function usePanelKeys(
   shortcuts: readonly (ActiveShortcut & { panel: LeftPanel })[],
   onSelect: (panel: LeftPanel) => void,
   claims: (() => boolean) | undefined,
-  layer: string
+  layer: string,
+  rail: React.RefObject<HTMLElement | null>
 ): void {
   // Read at press time through a ref: the manager asks `when` then, and a
   // predicate captured at registration would answer for an older render.
   const latest = React.useRef(claims);
   latest.current = claims;
+  // The frame the canvas is drawn in, read at press time for the same reason:
+  // it registers after the rail does.
+  const canvas = useCanvasFrame();
+  const frame = React.useRef(canvas.frame);
+  frame.current = canvas.frame;
   useShortcuts(
     shortcuts.map(({ panel, keys, description }) => ({
       keys,
       description,
       whenTyping: false,
-      when: () => latest.current?.() ?? true,
+      when: () =>
+        (latest.current?.() ?? true) && focusTakesPanelKeys(rail, frame),
       run: () => onSelect(panel),
     })),
     { name: layer }
   );
+}
+
+/** Whether focus is where a panel key is the editor's: the canvas, the rail or nothing. */
+function focusTakesPanelKeys(
+  rail: React.RefObject<HTMLElement | null>,
+  frame: React.RefObject<HTMLIFrameElement | null>
+): boolean {
+  const element = rail.current;
+  const doc = element?.ownerDocument ?? document;
+  if (element?.contains(doc.activeElement) === true) return true;
+  return focusIsOnCanvas(frame.current, doc);
 }
 
 export interface EditorRailProps {
@@ -225,11 +251,22 @@ export function EditorRail({
   keysOn = true,
   keysLayer = PANEL_KEYS_LAYER,
 }: EditorRailProps): React.JSX.Element {
+  // The rail's own element, which a panel key pressed on one of its items
+  // belongs to; the shell's ref is handed it too, for region navigation.
+  const rail = React.useRef<HTMLElement | null>(null);
+  const navRef = React.useCallback(
+    (element: HTMLElement | null) => {
+      rail.current = element;
+      railRef(element);
+    },
+    [railRef]
+  );
   usePanelKeys(
     keysOn ? panelKeyShortcuts(isAvailable, keysLayer) : [],
     onSelect,
     claimsKeys,
-    keysLayer
+    keysLayer,
+    rail
   );
   const item = (panel: LeftPanel) => {
     const { label, Icon } = PANEL_CHROME[panel];
@@ -251,7 +288,7 @@ export function EditorRail({
   };
   return (
     <nav
-      ref={railRef}
+      ref={navRef}
       tabIndex={-1}
       aria-label="Editor panels"
       style={{ width: RAIL_WIDTH }}

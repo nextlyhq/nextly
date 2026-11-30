@@ -18,9 +18,11 @@ import type {
   TurnIntoChoice,
 } from "../canvas/toolbar-actions";
 import type { EditorState } from "../editor-state";
+import { rowIdOf } from "../panels/layers/layer-row-shortcuts";
 import type { SharedStyleOffer } from "../styles/shared-style-target";
 
 import type { BlockActions, ToolbarFocusSlot } from "./block-actions-context";
+import { focusIsOnCanvas } from "./shell-active";
 
 /**
  * The verbs for the current selection, as a surface OUTSIDE the provider is
@@ -264,3 +266,20 @@ export interface BlockKeyboardActionsResult {
  * of its own, so a resize re-renders that child alone.
  */
 export type CanvasFrameSlot = React.MutableRefObject<HTMLIFrameElement | null>;
+
+/**
+ * Whether Delete and Backspace are the editor's where focus is: on the canvas,
+ * on nothing, or on a Layers row, each of which stands for blocks. On a
+ * control anywhere else (a style tile, a button in the right panel, a menu)
+ * the key is the author's, and a block must not vanish because a control
+ * had focus when they reached for it.
+ */
+export function focusTakesDeleteKeys(frame: HTMLIFrameElement | null): boolean {
+  const doc = frame?.ownerDocument ?? document;
+  return focusIsOnCanvas(frame, doc) || rowIdOf(doc.activeElement) !== null;
+}
+
+/** Whether Ctrl/Cmd+A selects every block: only from the canvas, or nothing. */
+export function focusTakesSelectAll(frame: HTMLIFrameElement | null): boolean {
+  return focusIsOnCanvas(frame, frame?.ownerDocument ?? document);
+}

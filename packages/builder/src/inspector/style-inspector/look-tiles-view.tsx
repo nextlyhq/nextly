@@ -21,9 +21,11 @@ import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
+import { styleChangedTo } from "../../glossary/words";
 import { variationLabel } from "../../panels/add/inserter";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
 import { radioGroupStep } from "../../roving-radios";
+import { useNoticeSink } from "../../shell/builder-notices";
 import { PanelSections } from "../panel-section";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
@@ -301,6 +303,12 @@ export function blockStyleTilesOf(
   return tiles.length === 0 ? undefined : { node, worn, tiles };
 }
 
+/** How a tile was chosen: a click is deliberate, a key may not be. */
+type ChosenFrom = "pointer" | "keyboard";
+
+/** The key of the notice a keyboard change of style raises, one at a time. */
+const BLOCK_STYLE_NOTICE = "block-style-changed";
+
 /** The section's key in the Style tab, which the panel's filter keeps it by. */
 const BLOCK_STYLE_KEY = "block-style";
 
@@ -341,13 +349,14 @@ export function LookTiles({
   // What the canvas draws of the selected block: an Image's tiles draw its
   // picture in each shape, a Quote's its words in each style.
   const rendered = React.useContext(RenderedSample);
+  const notify = useNoticeSink();
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
   // Every look of the type comes off when another is chosen, those the
   // library no longer offers included, so none is left to return later.
   const removable = boundLooksOf(library, node.type);
-  const choose = (tile: LookTile): void => {
+  const choose = (tile: LookTile, from: ChosenFrom): void => {
     if (held !== undefined) return;
     const choice = lookChoice(node.classes, removable, tile.id);
     if (choice.kind === "unchanged") return;
@@ -363,6 +372,22 @@ export function LookTiles({
       onRefused(
         `${tile.name} could not be applied to this block: the page could not take the change.`
       );
+      return;
+    }
+    // A click on a tile is meant. A key may not be: Space or an arrow on a
+    // tile that had focus while the author typed elsewhere changes the
+    // block's style, so the change is said, with the way back.
+    if (from === "keyboard") {
+      const before = node.classes ?? [];
+      notify(styleChangedTo(tile.name), {
+        key: BLOCK_STYLE_NOTICE,
+        action: {
+          label: "Undo",
+          run: () => {
+            editor.applyAll([lookOp(node.id, before)]);
+          },
+        },
+      });
     }
   };
   return (
@@ -435,7 +460,7 @@ function TileGrid({
   readonly sample: BlockSample;
   readonly tokens: SiteTokenSet | undefined;
   readonly mode: TokenMode;
-  readonly onChoose: (tile: LookTile) => void;
+  readonly onChoose: (tile: LookTile, from: ChosenFrom) => void;
 }): React.JSX.Element {
   return (
     <div
@@ -451,7 +476,7 @@ function TileGrid({
         const at = tiles.findIndex(tile => tile.id === worn);
         const next = tiles[(at + step + tiles.length) % tiles.length];
         if (next === undefined) return;
-        onChoose(next);
+        onChoose(next, "keyboard");
         // Focus follows the choice, as a radio group's does.
         const group = event.currentTarget;
         requestAnimationFrame(() => {
@@ -472,7 +497,11 @@ function TileGrid({
             tabIndex={checked ? 0 : -1}
             className="nx-look-tile"
             title={held}
-            onClick={() => onChoose(tile)}
+            // Space or Enter on a focused tile clicks it with no pointer
+            // press behind it, which the click's count of 0 says.
+            onClick={event =>
+              onChoose(tile, event.detail === 0 ? "keyboard" : "pointer")
+            }
           >
             {/* The choice said without colour as well as with the ring:
                 aria-checked for a reader, a mark for the eye. */}

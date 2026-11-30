@@ -222,7 +222,8 @@ describe("the rail's panel keys", () => {
     const [first, second] = screen
       .getAllByRole("navigation", { name: "Editor panels" })
       .map(rail => within(rail).getByRole("button", { name: "Layers" }));
-    screen.getByRole("button", { name: "first inspector control" }).focus();
+    // On the first editor's rail, where a panel key is the editor's.
+    first?.focus();
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
 
@@ -262,9 +263,9 @@ describe("the rail's panel keys", () => {
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("keeps focus in the editor when a key closes the panel holding it", () => {
-    // The panel unmounts the control holding focus; left there, focus fell to
-    // the page body, where a second editor on the page would claim no key.
+  it("passes the key on from a control in the open panel, which stays open", () => {
+    // A letter on a control in the panel is the author working it, so the
+    // panel holding their focus is not closed under them.
     renderShell({
       renderPanel: panel => <button type="button">{panel} control</button>,
     });
@@ -273,11 +274,118 @@ describe("the rail's panel keys", () => {
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
 
-    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).not.toBe(document.body);
-    expect(
-      document.activeElement?.closest(".nx-builder-chrome")
-    ).not.toBeNull();
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement?.textContent).toBe("layers control");
+  });
+
+  it("passes l, p and a on from a blank spot of the right panel", () => {
+    // Clicking a blank spot of the panel focuses the panel itself; typing
+    // there switched the left panel under the author.
+    renderShell({
+      renderPanel: panel => <p>{panel} panel</p>,
+      inspector: <p>Style tab</p>,
+    });
+    screen.getByRole("complementary", { name: "Inspector" }).focus();
+
+    for (const key of ["l", "p", "a"]) {
+      fireEvent.keyDown(document.activeElement ?? document, { key });
+    }
+
+    for (const name of ["Layers", "Pages", "Add"]) {
+      expect(railItem(name).getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("passes the keys on from a control in the right panel, a menu or a dialog", () => {
+    renderShell({
+      renderPanel: panel => <p>{panel} panel</p>,
+      inspector: <button type="button">Hero</button>,
+    });
+    const elsewhere = (role: string): HTMLElement => {
+      // As a menu or a dialog portals it, outside every region.
+      const layer = document.createElement("div");
+      layer.setAttribute("role", role);
+      const control = document.createElement("button");
+      layer.append(control);
+      document.body.append(layer);
+      return control;
+    };
+    const controls = [
+      screen.getByRole("button", { name: "Hero" }),
+      elsewhere("menu"),
+      elsewhere("dialog"),
+    ];
+    try {
+      for (const control of controls) {
+        control.focus();
+        fireEvent.keyDown(control, { key: "l" });
+      }
+      expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      // Appended by hand, so not unmounted by the cleanup after each case.
+      for (const control of controls.slice(1)) control.parentElement?.remove();
+    }
+  });
+
+  it("acts from the rail's own items", () => {
+    renderShell({ renderPanel: panel => <p>{panel} panel</p> });
+    railItem("Pages").focus();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("acts while focus is in the canvas's frame", () => {
+    // That the keys are heard in the frame's own document is shown below
+    // ("the shell's keys inside the canvas's frame"); this is whether they
+    // act while focus is there, which the editor's document reads as the
+    // frame being focused.
+    const frame = document.createElement("iframe");
+    stubContainerFits(true);
+    render(
+      <CanvasFrameProvider frame={frame}>
+        <BuilderShell
+          onExit={vi.fn()}
+          store={memoryStore()}
+          renderPanel={panel => <p>{panel} panel</p>}
+        >
+          <span />
+        </BuilderShell>
+      </CanvasFrameProvider>
+    );
+    screen.getByRole("region", { name: "Canvas" }).append(frame);
+    act(() => frame.focus());
+    expect(document.activeElement).toBe(frame);
+
+    fireEvent.keyDown(document, { key: "l" });
+
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("acts from the canvas's region, which keeps focus while the page is zoomed past it", () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(2000);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const frame = document.createElement("iframe");
+    stubContainerFits(true);
+    render(
+      <CanvasFrameProvider frame={frame}>
+        <BuilderShell
+          onExit={vi.fn()}
+          store={memoryStore()}
+          renderPanel={panel => <p>{panel} panel</p>}
+        >
+          <span />
+        </BuilderShell>
+      </CanvasFrameProvider>
+    );
+    const region = screen.getByRole("region", { name: "Canvas" });
+    region.append(frame);
+    act(() => region.focus());
+    expect(document.activeElement).toBe(region);
+
+    fireEvent.keyDown(region, { key: "p" });
+
+    expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
+    vi.restoreAllMocks();
   });
 
   it("can be turned off in Help, and then none answers or is offered", async () => {
