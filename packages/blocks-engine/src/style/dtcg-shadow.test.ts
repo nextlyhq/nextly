@@ -375,6 +375,27 @@ describe("a shadow whose colour is drawn at an opacity", () => {
     });
   });
 
+  it("follows the colour that owns the property, never a later one on the same property", () => {
+    // Both names declare --site-color-a-b, and the stylesheet keeps the first,
+    // which the file can't write as a colour: the shadow is kept apart rather
+    // than written in the second colour's white.
+    const { document } = tokensToDtcg({
+      tokens: [
+        {
+          name: "color.a-b",
+          kind: "color",
+          values: { light: "hsl(0 100% 50%)" },
+        },
+        { name: "color.a.b", kind: "color", values: { light: "#ffffff" } },
+        shadow(
+          "shadow.owned",
+          "0 4px 12px color-mix(in srgb, var(--site-color-a-b) 10%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.owned")?.$value).toBe(undefined);
+  });
+
   it("is kept apart, as before, where its variable is no colour the file names", () => {
     const { document } = tokensToDtcg({
       tokens: [

@@ -234,7 +234,7 @@ const COLOUR_AT_OPACITY =
   /^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+(\d+(?:\.\d{1,2})?)%\s*,\s*transparent\s*\)$/i;
 
 /** A reference to one custom property, with no fallback. */
-const PLAIN_VARIABLE = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/;
+const PLAIN_VARIABLE = /^var\(\s*--[A-Za-z0-9_-]+\s*\)$/i;
 
 /**
  * A layer colour written at an opacity, read back, or `undefined` where the
@@ -289,7 +289,9 @@ export function writeShadowColourOpacity(
   const held = Number.isFinite(opacity)
     ? Math.min(100, Math.max(0, opacity))
     : 100;
-  if (held === 100) return colour;
+  // Rounded first, so an opacity that rounds to 100 writes the colour whole,
+  // as the reader reads no mix at 100.
   const percent = Number(held.toFixed(2));
+  if (percent >= 100) return colour;
   return `color-mix(in srgb, ${colour} ${String(percent)}%, transparent)`;
 }

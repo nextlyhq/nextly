@@ -576,6 +576,7 @@ function useSliderDrag<T>(
 ): {
   moving: number | undefined;
   onPointerDown: () => void;
+  onPointerUp: () => void;
   onValueChange: (values: number[]) => void;
   onValueCommit: (values: number[]) => void;
 } {
@@ -585,6 +586,15 @@ function useSliderDrag<T>(
     moving,
     onPointerDown: () => {
       dragging.current = true;
+    },
+    // A drag let go where it began commits nothing, so its end is said here:
+    // the preview ends and the thumb shows the stored value again. A drag
+    // that moved commits after this, with nothing left to end.
+    onPointerUp: () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      setMoving(undefined);
+      preview?.(null);
     },
     onValueChange: ([next]) => {
       if (!dragging.current || next === undefined) return;
@@ -648,6 +658,7 @@ function SizeSlider({
       // one in a unit with no reach set keeps its field alone.
       disabled={readOnly || size === undefined || pxPer(unit) === undefined}
       onPointerDown={drag.onPointerDown}
+      onPointerUp={drag.onPointerUp}
       onValueChange={drag.onValueChange}
       onValueCommit={drag.onValueCommit}
       thumbs={[
@@ -717,6 +728,7 @@ function OpacitySlider({
         disabled={readOnly || colour === undefined}
         aria-labelledby={`${id}-label`}
         onPointerDown={drag.onPointerDown}
+        onPointerUp={drag.onPointerUp}
         onValueChange={drag.onValueChange}
         onValueCommit={drag.onValueCommit}
         thumbs={[

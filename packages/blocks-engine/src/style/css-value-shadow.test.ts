@@ -132,6 +132,14 @@ describe("a layer colour at an opacity", () => {
       "var(--site-ink)"
     );
     expect(writeShadowColourOpacity("red", 140)).toBe("red");
+    // An opacity that rounds to 100 is the colour whole.
+    expect(writeShadowColourOpacity("red", 99.996)).toBe("red");
+    // A function name in capitals is the same function.
+    expect(
+      shadowColourOpacity(
+        "color-mix(in srgb, VAR(--site-ink) 10%, transparent)"
+      )
+    ).toEqual({ colour: "VAR(--site-ink)", opacity: 10 });
     // No finite number: the colour whole, never "NaN%".
     expect(writeShadowColourOpacity("red", Number.NaN)).toBe("red");
     expect(writeShadowColourOpacity("red", Number.POSITIVE_INFINITY)).toBe(
@@ -240,5 +248,12 @@ describe("a shadow coloured by a variable at an opacity, compiled", () => {
     expect(blocks[1]?.body).toContain("--site-color-ink:#eeeeee");
     expect(blocks[2]?.body).toContain("--site-color-ink:#eeeeee");
     expect(blocks[0]?.body).toContain("--site-color-ink:#111111");
+    // And each block is the mode it says: the device's dark preference wraps
+    // the dark value, ahead of it in the sheet.
+    const css = emitTokenBlocks(set, ":root").css;
+    const darkMedia = css.search(/prefers-color-scheme:\s*dark/);
+    expect(darkMedia).toBeGreaterThan(-1);
+    expect(darkMedia).toBeLessThan(css.indexOf("--site-color-ink:#eeeeee"));
+    expect(css.indexOf("--site-color-ink:#111111")).toBeLessThan(darkMedia);
   });
 });

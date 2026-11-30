@@ -334,22 +334,27 @@ function colourAliases(
   tokens: readonly SiteToken[]
 ): { aliasOf: AliasOf; colourValueOf: AliasOf } {
   const written = resolveTokenPrefix(prefix).prefix;
-  const byProperty = new Map<string, { alias: string; light: string }>();
+  // The first colour declaring each property is its owner, as the emitted
+  // stylesheet keeps the first: a later colour on the same property never
+  // stands in for one the file can't write, which names no colour at all.
+  const byProperty = new Map<string, { alias: string; light: string } | null>();
   for (const token of tokens) {
     if (token.kind !== "color") continue;
     if (exportNamingRefusal(token, "") !== undefined) continue;
-    if (typedValue(token) === undefined) continue;
     const property = tokenCustomProperty(tokenIdentity(token), written);
-    if (!byProperty.has(property)) {
-      byProperty.set(property, {
-        alias: `{${token.name}}`,
-        light: token.values.light.trim(),
-      });
-    }
+    if (byProperty.has(property)) continue;
+    byProperty.set(
+      property,
+      typedValue(token) === undefined
+        ? null
+        : { alias: `{${token.name}}`, light: token.values.light.trim() }
+    );
   }
   const named = (reference: string) => {
     const found = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/.exec(reference.trim());
-    return found === null ? undefined : byProperty.get(found[1] ?? "");
+    return found === null
+      ? undefined
+      : (byProperty.get(found[1] ?? "") ?? undefined);
   };
   return {
     aliasOf: reference => named(reference)?.alias,
