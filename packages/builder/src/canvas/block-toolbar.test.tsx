@@ -2117,7 +2117,12 @@ describe("the rules the bar judges a save by", () => {
 
     const save = screen.getByLabelText("Save as section…");
     expect(save.getAttribute("aria-disabled")).toBeNull();
-    expect(save.getAttribute("title")).toBe("Save as section…");
+    // Its tooltip and description say it saves a copy; its name is the verb.
+    expect(save.getAttribute("title")).toBe("Save as section… · Copy");
+    const said = (save.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map(id => document.getElementById(id)?.textContent);
+    expect(said).toEqual(["Copy"]);
   });
 });
 
@@ -2183,6 +2188,22 @@ describe("Turn into, in the bar's More menu", () => {
       "—",
     ]);
     expect(rows.indexOf("Turn into component…")).toBeGreaterThan(at + 2);
+    // "Turn into component…" says it stays linked, its mark at the item's
+    // end and in its description, its name still the verb alone.
+    const turn = screen.getByRole("menuitem", {
+      name: "Turn into component…",
+    });
+    expect(turn.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      document.getElementById(turn.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Linked");
+    // A verb that makes no reusable thing carries no mark.
+    expect(
+      screen
+        .getByRole("menuitem", { name: /^Turn into Heading/ })
+        .querySelector(".nx-reuse-mark")
+    ).toBeNull();
     expect(
       screen.getByRole("menuitem", { name: /^Turn into Heading/ }).textContent
     ).toContain("Bold and links are removed");

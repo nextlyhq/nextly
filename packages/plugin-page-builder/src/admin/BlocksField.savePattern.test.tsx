@@ -350,7 +350,10 @@ describe("a save that committed and then partly failed", () => {
     await saveAs("Hero");
 
     expect(reported).toEqual([
-      { message: "Saved to Saved sections", warnings: [] },
+      {
+        message: "Saved a copy as “Hero”. Adding it to a page adds a copy.",
+        warnings: [],
+      },
     ]);
   });
 });
