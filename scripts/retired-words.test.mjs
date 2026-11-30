@@ -32,13 +32,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import { describe, expect, it } from "vitest";
 
 import {
   BRITISH_SPELLINGS,
   RETIRED_WORDS,
 } from "../packages/builder/src/glossary/retired-words.ts";
-import { keywordLabel } from "../packages/builder/src/inspector/style-inspector/style-keyword-labels.ts";
 import {
   ADD_PANEL_WORDS,
   POSITION_WORDS,
@@ -714,14 +714,15 @@ describe("the retired words", () => {
  * The glossary's words that are drawn today, each in the file that draws
  * it. A rename that changes the glossary and not its place, or the place and
  * not the glossary, fails here; a place switched to read the glossary still
- * passes, since it then draws the same word: what it draws is read from the
- * place itself (`draws`), not from its source text, so a reference left in a
- * comment can't stand in for a label that is gone.
+ * passes, since it then draws the same word: it maps its keyword to the
+ * glossary entry (`maps`), read from its code, where a comment is no node,
+ * so a reference left in a comment can't stand in for a label that is gone.
+ * Read from source, as the rest of this suite is, so it needs no build.
  */
 const DRAWN_TODAY = [
   ...["relative", "absolute", "sticky"].map(key => ({
     word: POSITION_WORDS[key],
-    draws: () => keywordLabel("position", key),
+    maps: { key, entry: ["POSITION_WORDS", key] },
     file: "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts",
   })),
   {
@@ -746,17 +747,45 @@ const DRAWN_TODAY = [
   },
 ];
 
+/**
+ * Whether a file's code maps `key` to the glossary entry `object.property`:
+ * a property `key: object.property` in an object literal. Read from its
+ * syntax tree, where comments are no nodes.
+ */
+function mapsToEntry(source, fileName, key, [object, property]) {
+  const { program } = parseSource(source, fileName);
+  let found = false;
+  walk(program, node => {
+    if (node.type !== "Property" || node.computed) return;
+    const name =
+      node.key.type === "Identifier" ? node.key.name : node.key.value;
+    const value = node.value;
+    if (
+      name === key &&
+      value.type === "MemberExpression" &&
+      !value.computed &&
+      value.object.type === "Identifier" &&
+      value.object.name === object &&
+      value.property.name === property
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
 describe("the glossary's words", () => {
   it.each(DRAWN_TODAY.map(drawn => [drawn.word, drawn]))(
     "says %s where it is drawn",
-    (_word, { word, draws, file }) => {
-      // What a place that reads the glossary draws, asked of the place; a
-      // place that writes the word, read from its shown text.
-      const shown =
-        draws === undefined
-          ? shownTexts(readFileSync(join(ROOT, file), "utf8"), file)
-          : [draws()];
-      expect(shown, `${file} says ${word}`).toContain(word);
+    (_word, { word, maps, file }) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      // A place that writes the word shows it; one that reads the glossary
+      // maps its keyword to the entry that spells it.
+      const says =
+        maps === undefined
+          ? shownTexts(source, file).includes(word)
+          : mapsToEntry(source, file, maps.key, maps.entry);
+      expect(says, `${file} says ${word}`).toBe(true);
     }
   );
 });
