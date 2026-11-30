@@ -816,11 +816,16 @@ describe("what the checker runs with a fork's head checked out", () => {
       return path === change.with.path || path.startsWith(`${change.with.path}/`);
     };
     const inChange = steps.filter(step => underChange(step["working-directory"])).map(step => step.name);
+    // The core-library check reads the change's lockfile as text with the root's checker.
     expect(inChange).toEqual([
       "No AI credit",
+      "No AI or MCP library in core",
       "Tool-list snapshot comes with a changeset",
       "Run gitleaks on the commits this run adds",
     ]);
+    // Run from the root's checkout: a path relative to the change would run the change's checker.
+    const coreLibraries = steps.find(step => step.name === "No AI or MCP library in core");
+    expect(coreLibraries.run).toBe('node "$GITHUB_WORKSPACE/scripts/check-core-ai-libraries.mjs"');
     // No step reaches into the change any other way: a `cd` into it, or a path under it.
     for (const step of steps) {
       expect(String(step.run ?? ""), step.name).not.toMatch(/\bcd\s+["']?(?:\.\/|\$GITHUB_WORKSPACE\/|\$\{\{\s*github\.workspace\s*\}\}\/)?change\b/);
