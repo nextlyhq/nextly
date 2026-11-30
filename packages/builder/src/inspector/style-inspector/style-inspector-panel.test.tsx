@@ -3025,12 +3025,29 @@ describe("what the arrow keys do and do not claim", () => {
 });
 
 describe("a length field's unit", () => {
+  /**
+   * The box as a component's top block, which goes wherever the component is
+   * placed: no parent is known, so "Inside its parent" draws no Width and
+   * Size keeps its own, the length field these cases type in. In a page,
+   * that Width is drawn under "Inside its parent" instead.
+   */
+  function mount(
+    supports: Record<string, boolean | Record<string, boolean>>,
+    styles?: NodeStyles
+  ) {
+    register(supports);
+    const editor = editorFor({ ...documentOf(styles), kind: "component" });
+    render(<StyleInspectorPanel editor={editor} />);
+    return editor;
+  }
+
   /** Width inherited from a class `.card`, nothing stored on the box. */
   function mountCardedWidth(value: string): void {
     register({ dimensions: true });
     const editor = editorFor({
       formatVersion: 1,
-      kind: "page",
+      // A component's top block, as `mount` above says why.
+      kind: "component",
       nodes: [
         {
           id: "a",
@@ -3309,14 +3326,16 @@ describe("a length field's unit", () => {
   it("drops a held number once the stored value moves under it", () => {
     // An undo while the menu is open must not be reversed when it closes.
     register({ dimensions: true });
-    const before = editorFor(documentOf());
+    // A component's top block, as `mount` above says why.
+    const before = editorFor({ ...documentOf(), kind: "component" });
     const view = render(<StyleInspectorPanel editor={before} />);
     const trigger = typeThenFocusUnit("20");
-    const after = editorFor(
-      documentOf({
+    const after = editorFor({
+      ...documentOf({
         base: { [BASE_BREAKPOINT]: { width: "50px" } },
-      } as NodeStyles)
-    );
+      } as NodeStyles),
+      kind: "component",
+    });
     // The typing itself was written as it went in.
     expect(before.applyAll).toHaveBeenCalledTimes(1);
     view.rerender(<StyleInspectorPanel editor={after} />);
