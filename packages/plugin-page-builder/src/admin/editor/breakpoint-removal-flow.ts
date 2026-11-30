@@ -154,6 +154,26 @@ function rowsOf(removed: RemovedBreakpoint): CountRow[] {
   return rows;
 }
 
+/** How many Menus show "☰" at a removed screen size, across every place. */
+function menusOf(removed: RemovedBreakpoint): number {
+  return Object.values(removed.places).reduce(
+    (sum, place) => sum + place.menus,
+    0
+  );
+}
+
+/**
+ * Where a Menu shows "☰" once the size it named is gone: at the default, the
+ * first screen size below the base that `next` keeps (the widest with a
+ * width), as the Menu itself reads it where it is drawn; or nowhere, its links
+ * shown at every width, where no such size is left.
+ */
+function menuFallbackOf(next: BreakpointSet): string | undefined {
+  return next.viewport
+    .filter(def => typeof def.maxWidth === "number" && def.maxWidth > 0)
+    .sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0))[0]?.label;
+}
+
 /** "38 style values and 6 hidden blocks in all, on …", or null for none. */
 function totalsOf(removed: RemovedBreakpoint): string | null {
   const places = Object.values(removed.places);
@@ -161,11 +181,13 @@ function totalsOf(removed: RemovedBreakpoint): string | null {
     places.reduce((sum, place) => sum + place.styles, 0) +
     removed.sharedStyles.styles;
   const hides = places.reduce((sum, place) => sum + place.hides, 0);
-  if (styles === 0 && hides === 0) return null;
-  const what = [
+  const menus = menusOf(removed);
+  if (styles === 0 && hides === 0 && menus === 0) return null;
+  const what = joinNames([
     ...(styles > 0 ? [count(styles, "style value", "style values")] : []),
     ...(hides > 0 ? [count(hides, "hidden block", "hidden blocks")] : []),
-  ].join(" and ");
+    ...(menus > 0 ? [count(menus, "menu", "menus")] : []),
+  ]);
   const { named, unnamed } = removed.documents;
   // Named only where some are: a list of none but a count would say less
   // than the rows above it already do.
@@ -174,9 +196,26 @@ function totalsOf(removed: RemovedBreakpoint): string | null {
 }
 
 /** The notes about one breakpoint, each only where it applies. */
-function notesOf(removed: RemovedBreakpoint): RemovalNote[] {
+function notesOf(
+  removed: RemovedBreakpoint,
+  next: BreakpointSet
+): RemovalNote[] {
   const { label } = removed;
   const notes: RemovalNote[] = [];
+  const menus = menusOf(removed);
+  if (menus > 0) {
+    // Nothing is deleted from a Menu: it shows "☰" at the default instead.
+    const one = menus === 1;
+    const fallback = menuFallbackOf(next);
+    notes.push({
+      lead: "Menus change too.",
+      rest: `${count(menus, "menu shows", "menus show")} ☰ at ${label}; from now on ${
+        fallback === undefined
+          ? `${one ? "its" : "their"} links show at every screen size.`
+          : `${one ? "it shows" : "they show"} it at ${fallback} and smaller.`
+      }`,
+    });
+  }
   const { locked } = removed;
   if (locked.named.length + locked.unnamed > 0) {
     notes.push({
@@ -309,7 +348,7 @@ export function confirmWords(
       label: removed.label,
       rows: rowsOf(removed),
       totals: totalsOf(removed),
-      notes: notesOf(removed),
+      notes: notesOf(removed, next),
     })),
     notes,
     undo: "You can undo this from Settings for 30 days.",

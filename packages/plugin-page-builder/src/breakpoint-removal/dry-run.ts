@@ -65,6 +65,12 @@ export interface PlaceCount {
   styles: number;
   /** Blocks storing their own visibility there, counted the same way. */
   hides: number;
+  /**
+   * Menus showing "☰" at it, counted the same way. Nothing is dropped from
+   * them (a removed size falls back to the default), but the warning names
+   * every block using the size.
+   */
+  menus: number;
 }
 
 /** Documents, named where the caller may read them and counted where not. */
@@ -152,6 +158,7 @@ export interface DryRunDeps {
 interface DocumentTally {
   styles: number;
   hides: number;
+  menus: number;
   locked: boolean;
   draft: boolean;
   unaddressable: boolean;
@@ -162,7 +169,7 @@ function emptyPlaces(): Record<RemovalPlace, PlaceCount> {
   return Object.fromEntries(
     REMOVAL_PLACES.map(place => [
       place,
-      { documents: 0, drafts: 0, styles: 0, hides: 0 },
+      { documents: 0, drafts: 0, styles: 0, hides: 0, menus: 0 },
     ])
   ) as Record<RemovalPlace, PlaceCount>;
 }
@@ -177,6 +184,7 @@ function tallyOf(
     tally = {
       styles: 0,
       hides: 0,
+      menus: 0,
       locked: false,
       draft: false,
       unaddressable: false,
@@ -256,6 +264,7 @@ async function addForm(
     }
     tally.styles += use.styles;
     tally.hides += use.hides;
+    tally.menus += use.menus;
     tally.locked ||= use.locked;
     tally.draft ||= form.draft;
   }
@@ -500,12 +509,13 @@ function gather(
     const entry = per.get(id);
     if (entry === undefined) continue;
     if (tally.unaddressable) entry.unaddressable += 1;
-    if (tally.styles + tally.hides === 0) continue;
+    if (tally.styles + tally.hides + tally.menus === 0) continue;
     const count = entry.places[place];
     count.documents += 1;
     if (tally.draft) count.drafts += 1;
     count.styles += tally.styles;
     count.hides += tally.hides;
+    count.menus += tally.menus;
     addTo(entry.documents, host);
     if (tally.locked) addTo(entry.locked, host);
   }
