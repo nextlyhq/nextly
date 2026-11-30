@@ -665,6 +665,13 @@ export type {
 } from "./page-checks/page-facts";
 
 /**
+ * @experimental The mark that says whether a reusable thing is linked or a
+ * copy, for the Page Builder plugin's screens, which name the same things as
+ * the editor and draw the same mark.
+ */
+export { ReuseMark, type ReuseMarkProps } from "./block-icon";
+
+/**
  * @experimental The editor's glossary: the words an author reads for each of
  * its ideas.
  *
@@ -690,6 +697,7 @@ export {
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -698,8 +706,13 @@ export {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  propertiesCount,
   propertyCount,
+  savedACopy,
+  turnedIntoComponent,
   type EditorWord,
+  type ReuseFamily,
 } from "./glossary";

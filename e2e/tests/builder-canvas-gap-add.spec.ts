@@ -440,7 +440,7 @@ test.describe("the + in the canvas's gaps", () => {
     await pointNear(page, add);
     await add.click();
     await picker(page)
-      .getByRole("button", { name: "Browse all blocks and sections →" })
+      .getByRole("button", { name: "Browse all blocks and saved sections →" })
       .click();
     await expect(
       page.locator(".nx-insert-panel__placement").first()

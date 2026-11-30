@@ -56,6 +56,7 @@ function answer(templateId = "t1"): EntryDesignsResponse {
       mayCreateTemplate: false,
       mayGiveDesign: true,
       servedBySite: null,
+      address: "/blog",
       entry: "e1",
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },

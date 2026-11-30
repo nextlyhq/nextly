@@ -109,7 +109,7 @@ describe("a component's variants in its own view", () => {
 
     expect(screen.queryByRole("region", { name: "Variants" })).toBeNull();
     // Its exposed fields are still listed.
-    expect(screen.getByRole("region", { name: "Fields" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Properties" })).toBeTruthy();
   });
 
   it("says where its variants are edited, with a button that opens that view", () => {

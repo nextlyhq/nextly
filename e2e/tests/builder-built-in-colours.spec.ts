@@ -28,6 +28,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -69,8 +70,8 @@ const NODES = [
   },
 ];
 
-const SETTING = "Show built-in colours";
-const HINT = "Hidden colours still work where core blocks use them";
+const SETTING = "Show built-in colors";
+const HINT = "Hidden colors still work where core blocks use them";
 
 interface StoredSet {
   tokens?: unknown[];
@@ -157,12 +158,17 @@ async function openColours(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Colours/ }).click();
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
-/** The colour rows the Colours tab lists, by the name shown. */
-function listed(panel: Locator): Promise<string[]> {
+/**
+ * The colour rows the Colours tab lists, by the name shown, every group
+ * opened first: a first visit opens only the first.
+ */
+async function listed(panel: Locator): Promise<string[]> {
+  await openDesignGroups(panel);
   return panel
     .locator('[data-group="colours"] .nx-vars__row .nx-vars__name')
     .allTextContents();
@@ -180,8 +186,8 @@ async function offered(page: Page): Promise<string[]> {
     await text.click();
   }
   await expect(text).toHaveAttribute("aria-expanded", "true");
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const list = page.getByRole("listbox", { name: "Colour variables" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const list = page.getByRole("listbox", { name: "Site colors" });
   await expect(list).toBeVisible();
   const options = await list.getByRole("option").allTextContents();
   await page.keyboard.press("Escape");
@@ -310,7 +316,7 @@ test("is reached and changed with the keyboard alone", async ({ page }) => {
     const panel = await openColours(page);
     const setting = panel.getByRole("checkbox", { name: SETTING });
     // Tab from the add row that ends the list reaches the setting.
-    await panel.getByRole("button", { name: "Add colour" }).last().focus();
+    await panel.getByRole("button", { name: "Add color" }).last().focus();
     for (let step = 0; step < 6; step += 1) {
       if (await setting.evaluate(box => box === document.activeElement)) break;
       await page.keyboard.press("Tab");

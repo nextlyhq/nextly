@@ -541,6 +541,8 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
     dimensions: true,
     background: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },

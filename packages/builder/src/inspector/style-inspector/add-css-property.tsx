@@ -55,6 +55,9 @@ export function useAddedProperties(nodeId: string): {
     readonly nodeId: string;
     readonly ids: ReadonlySet<string>;
   }>(() => ({ nodeId, ids: EMPTY }));
+  // Another block selected starts afresh, so coming back to this one later
+  // finds nothing added rather than what was added before.
+  if (held.nodeId !== nodeId) setHeld({ nodeId, ids: EMPTY });
   const mine = held.nodeId === nodeId;
   const change = (next: (ids: Set<string>) => void) =>
     setHeld(current => {

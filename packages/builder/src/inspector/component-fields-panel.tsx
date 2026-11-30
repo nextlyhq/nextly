@@ -54,6 +54,7 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
+import { PROPERTY_WORDS, propertyCount } from "../glossary/words";
 import {
   editedComponent,
   EXPOSURE_TYPE_LABEL,
@@ -286,8 +287,8 @@ function ExposeToggle({
   );
 }
 
-/** What the dashed row's "Field" label says on hover. */
-const FIELD_HINT = "The name each page’s editor shows for this field.";
+/** What the dashed row's "Property" label says on hover. */
+const FIELD_HINT = "The name each page’s editor shows for this property.";
 
 /**
  * Under a property, once it is exposed: the dashed row naming the field
@@ -315,7 +316,7 @@ function ExposedFieldName({
         title={FIELD_HINT}
       >
         <Component size={13} />
-        Field
+        Property
       </span>
       <span id={hintId} className="nx-sr-only">
         {FIELD_HINT}
@@ -543,14 +544,16 @@ function FieldName({
   );
 }
 
-/** "Component · 5 fields · 2 variants", or "Component · no fields yet". */
+/**
+ * "Component · 5 properties · 2 variants", or "Component · no properties
+ * yet": what each use of it may change is its properties.
+ */
 function holdsSentence(fieldCount: number, variantCount: number): string {
-  const parts = ["Component"];
-  parts.push(
+  const parts = [
     fieldCount === 0
-      ? "no fields yet"
-      : `${fieldCount} ${fieldCount === 1 ? "field" : "fields"}`
-  );
+      ? "Component · no properties yet"
+      : propertyCount("Component", fieldCount),
+  ];
   if (variantCount > 0) {
     parts.push(
       `${variantCount} ${variantCount === 1 ? "variant" : "variants"}`
@@ -593,7 +596,7 @@ function ComponentHeader({
 function NoFieldsYet(): React.JSX.Element {
   return (
     <div className="nx-component-fields__empty">
-      <p className="nx-component-fields__empty-title">No fields yet</p>
+      <p className="nx-component-fields__empty-title">No properties yet</p>
       <p className="nx-component-fields__empty-text">
         Select a block, then use{" "}
         <span
@@ -639,7 +642,7 @@ export function ExposedFieldsList({
       />
       <section aria-labelledby={headingId} className="nx-component-fields">
         <h3 id={headingId} className="nx-inspector__heading">
-          Fields
+          {PROPERTY_WORDS.properties}
         </h3>
         {fields.length === 0 && slots.length === 0 ? (
           <NoFieldsYet />
@@ -735,7 +738,7 @@ function ExposedFieldRow({
         <FieldName
           binding={binding}
           field={field}
-          label={`Name of the field ${field.label}`}
+          label={`Name of the property ${field.label}`}
           className="nx-component-field__name"
         />
         <span className="nx-component-field__source">
@@ -745,8 +748,8 @@ function ExposedFieldRow({
       <RowActions
         selectLabel={`Select the block ${field.label} comes from`}
         onSelect={() => editor.select(field.nodeId)}
-        removeLabel={`Remove the field ${field.label}`}
-        removeTitle="Remove field"
+        removeLabel={`Remove the property ${field.label}`}
+        removeTitle="Remove property"
         onRemove={() =>
           binding.requestRemoval({
             kind: "field",
@@ -793,8 +796,8 @@ function ExposedSlotRow({
         onSelect={() => {
           if (slot !== undefined) editor.select(slot.nodeId);
         }}
-        removeLabel={`Remove the field ${label}`}
-        removeTitle="Remove field"
+        removeLabel={`Remove the property ${label}`}
+        removeTitle="Remove property"
         onRemove={() =>
           binding.requestRemoval({ kind: "slot", id: slotId, label })
         }
@@ -822,7 +825,7 @@ function RemoveFieldDialog({
 }): React.JSX.Element {
   const planned = planFieldRemoval(component, removal, editor.limits);
   const [problem, setProblem] = useEditProblem();
-  const noun = removal.kind === "field" ? "field" : "slot";
+  const noun = removal.kind === "field" ? "property" : "slot";
   const confirm = () => {
     const outcome = applyFieldEdit(editor, component, planned);
     if (outcome.applied) onClose();
@@ -883,7 +886,7 @@ function PrunedVariants({
   if (removal.kind === "slot") return null;
   const { variants } = removalSentences(edit, removal, undefined);
   if (variants.length === 0) {
-    return <p className="nx-inspector__note">No variant sets this field.</p>;
+    return <p className="nx-inspector__note">No variant sets this property.</p>;
   }
   return (
     <div className="nx-remove-field__variants">

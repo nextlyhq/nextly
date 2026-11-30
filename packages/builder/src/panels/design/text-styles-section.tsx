@@ -39,7 +39,6 @@ import {
   useQueuedStyles,
   type SharedStylesHost,
 } from "../../inspector/style-inspector/style-target";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { EditClasses } from "../../styles/block-style-actions";
 import {
   heldByThisPage,
@@ -49,6 +48,7 @@ import {
 } from "../../styles/shared-style-library";
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
+import { usePanelFontStyle } from "./panel-fonts";
 import { removeSharedStylesThrough } from "./shared-style-details";
 import type {
   PageClassBlocks,
@@ -66,6 +66,7 @@ import {
   type TextStylePlanResult,
 } from "./text-style-plans";
 import { fluidRangeOf } from "./tokens-studio";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import { CloseVariableEditor } from "./variable-value-controls";
 
 /** What the section is handed. */
@@ -234,8 +235,11 @@ function TextStyleRow({
   const [refusal, setRefusal] = React.useState<string | null>(null);
   const button = React.useRef<HTMLButtonElement>(null);
   const returnTo = React.useRef<HTMLElement | null>(null);
+  const line = React.useRef<HTMLDivElement>(null);
   const issueId = React.useId();
   const renamable = writable && !row.locked;
+  // The sample in the style's real font, the site's face loaded for previews.
+  const preview = usePanelFontStyle(option.preview);
   if (renaming) {
     return (
       <li className="nx-vars__item">
@@ -273,7 +277,10 @@ function TextStyleRow({
         )
       }
     >
-      <div className="nx-vars__line">
+      {/* Its editor opens beside the whole row, the ⋯ with it, just outside
+          the panel. */}
+      <BesidePanelAnchor row={line} />
+      <div className="nx-vars__line" ref={line}>
         <PopoverTrigger asChild>
           <button
             ref={button}
@@ -299,7 +306,7 @@ function TextStyleRow({
             <span
               className="nx-site-text__preview"
               aria-hidden="true"
-              style={option.preview}
+              style={preview}
             >
               {SAMPLE}
             </span>
@@ -321,18 +328,14 @@ function TextStyleRow({
           />
         ) : null}
       </div>
-      <BuilderPopoverContent
-        side="right"
-        align="start"
-        sideOffset={12}
-        collisionPadding={8}
+      <BesidePanelContent
         className="nx-vars-editor nx-site-text__editor"
         aria-label={`${panel.readOnly ? "" : "Edit "}${option.name}`}
       >
         <CloseVariableEditor.Provider value={() => setOpen(false)}>
           <RowEditor row={row} name={option.name} panel={panel} />
         </CloseVariableEditor.Provider>
-      </BuilderPopoverContent>
+      </BesidePanelContent>
     </PopupRow>
   );
 }

@@ -65,6 +65,13 @@ export interface SideOrientation {
    */
   readonly display?: string;
   readonly flexDirection?: string;
+  /**
+   * The `direction` of the box that lays the element out (past any
+   * `display: contents` wrapper), which a self-alignment's start and end
+   * name. It can differ from the element's own where the element sets one.
+   * Absent where it wasn't measured.
+   */
+  readonly parentDirection?: string;
 }
 
 /**
