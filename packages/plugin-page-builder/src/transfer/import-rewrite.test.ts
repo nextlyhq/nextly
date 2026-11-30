@@ -345,9 +345,12 @@ describe("a component's block style values", () => {
     ...lookups,
     styleExposures: (id: string): ReadonlySet<string> =>
       new Set(id === "c-src" ? ["look"] : []),
+    // The component's own style, as the file holds it.
+    ownStyle: (id: string, exposure: string): string =>
+      id === "c-src" && exposure === "look" ? "k-src" : "",
   };
 
-  it("maps a copy's style to the style as the site will hold it, and keeps one the file doesn't carry naming none", () => {
+  it("maps a copy's style to the style as the site will hold it, and gives one the file doesn't carry the component's own", () => {
     const page: BlockDocument = {
       formatVersion: 1,
       kind: "page",
@@ -378,11 +381,11 @@ describe("a component's block style values", () => {
     const rewritten = rewriteDocument(page, maps, styled);
     expect(rewritten.nodes.map(node => node.props.overrides)).toEqual([
       { look: "k-dst" },
-      // Not carried: kept as a value naming no style here, so it still takes
-      // the place of a variant's and the copy draws its component's own
-      // style, never one this site holds under the same id. The import is
-      // not refused for it.
-      { look: "missing:k-gone", title: "Kept" },
+      // Not carried: the component's own style, as the site will hold it,
+      // so the copy draws it ahead of any variant, as it did on the source,
+      // never a style this site holds under the same id. The import is not
+      // refused for it.
+      { look: "k-dst", title: "Kept" },
       // The block's own look names no style.
       { look: "" },
     ]);
@@ -416,6 +419,21 @@ describe("a component's block style values", () => {
     expect(rewritten.nodes[0]?.classes).toEqual(["k-dst"]);
     expect(rewritten.variants).toEqual({
       active: { label: "Active", overrides: { look: "k-dst" } },
+    });
+    // A variant's style the file does not carry is dropped: below a
+    // variant comes only the component's own style.
+    const gone = rewriteDocument(
+      {
+        ...definition,
+        variants: {
+          active: { label: "Active", overrides: { look: "k-gone" } },
+        },
+      },
+      maps,
+      styled
+    );
+    expect(gone.variants).toEqual({
+      active: { label: "Active", overrides: {} },
     });
   });
 });

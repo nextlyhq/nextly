@@ -90,6 +90,7 @@ import {
   type ImportSite,
 } from "./import-plan";
 import {
+  ownStylesIn,
   rewriteClass,
   rewriteDocument,
   type ReferenceMaps,
@@ -638,6 +639,8 @@ async function writeDocuments(
     const lookups = {
       mediaProps: (type: string) => registryMediaProps(blocks, type),
       ...exposures,
+      // What a copy holding a style the file does not carry draws instead.
+      ownStyle: ownStylesIn(file.components, file.classes),
     };
     // A judging write tells the hooks it runs, so one with an effect the
     // rollback cannot undo (a message sent, a service called) can wait for

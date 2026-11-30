@@ -29,6 +29,7 @@ import {
   CONTENT_WIDTH_PROP,
   contentWidthTokenOf,
   BASE_BREAKPOINT,
+  findNode,
   isComponentInstance,
   mapForest,
   remapTokenReferences,
@@ -72,6 +73,45 @@ export interface RewriteLookups {
   readonly imageExposures: (sourceComponentId: string) => ReadonlySet<string>;
   /** The block style exposures of a component by its SOURCE id. */
   readonly styleExposures?: (sourceComponentId: string) => ReadonlySet<string>;
+  /**
+   * The block style a component gives the block one of its style exposures
+   * drives, by the component's SOURCE id and the exposure's id: a style's
+   * SOURCE id, or `""` for the block's own look. What a copy holding a style
+   * the file does not carry is given instead.
+   */
+  readonly ownStyle?: (sourceComponentId: string, exposureId: string) => string;
+}
+
+/**
+ * The block style each component in a file gives the block each of its
+ * style exposures drives ({@link RewriteLookups.ownStyle}): the first class
+ * the block wears that the file carries as a block style of the block's
+ * type, or `""` for the block's own look.
+ */
+export function ownStylesIn(
+  components: readonly {
+    readonly id: string;
+    readonly content: ComponentDocument;
+  }[],
+  classes: readonly NamedClass[]
+): (sourceComponentId: string, exposureId: string) => string {
+  const looks = new Map<string, string>();
+  for (const entry of classes) {
+    if (typeof entry.blockType === "string") {
+      looks.set(entry.id, entry.blockType);
+    }
+  }
+  const byComponent = new Map(components.map(item => [item.id, item.content]));
+  return (componentId, exposureId) => {
+    const definition = byComponent.get(componentId);
+    const exposure = definition?.exposed?.find(
+      entry => entry.id === exposureId
+    );
+    if (definition === undefined || exposure === undefined) return "";
+    const node = findNode(definition.nodes, exposure.nodeId);
+    if (node === undefined) return "";
+    return (node.classes ?? []).find(id => looks.get(id) === node.type) ?? "";
+  };
 }
 
 /** A document with every reference mapped, as the docblock describes. */
@@ -269,6 +309,7 @@ function rewritePlacement(
       {
         images: lookups.imageExposures(source),
         styles: lookups.styleExposures?.(source) ?? NO_EXPOSURES,
+        ownStyle: id => lookups.ownStyle?.(source, id) ?? "",
       },
       maps
     );
@@ -279,29 +320,25 @@ function rewritePlacement(
 const NO_EXPOSURES: ReadonlySet<string> = new Set();
 
 /**
- * What a style value the file does not carry becomes: its id behind a
- * prefix no style the site makes can hold, so it never binds to a style
- * this site keeps under the same id.
- */
-const UNCARRIED_STYLE_PREFIX = "missing:";
-
-/**
  * Values keyed by exposure, with the media an image value names and the
  * block style a style value chooses mapped; every other value as it was.
  *
  * A block style the file does not carry was no style on the source either
- * (a deleted one, drawing the component's own there). Its value is kept as
- * one that names no style here ({@link UNCARRIED_STYLE_PREFIX}), so it still
- * takes the place of the variant's, and the copy draws its component's own
- * style here too, as it did there, its panel saying so. It never binds to
- * whatever this site holds under the same id, as a class the file does not
- * carry never does, and the import is never refused for one.
+ * (a deleted one): there a copy holding it drew its component's own style,
+ * its value still taking the place of a variant's. A copy is given that
+ * style instead ({@link RewriteLookups.ownStyle}, mapped as any style is), so
+ * it draws the same here, ahead of its variant, and never binds to whatever
+ * this site holds under the same id. A variant, below which only the
+ * component's own style comes, drops the value. The import is never refused
+ * for one.
  */
 function rewriteValues(
   overrides: Record<string, unknown>,
   exposures: {
     readonly images: ReadonlySet<string>;
     readonly styles: ReadonlySet<string>;
+    /** A copy's: the component's own style for one of its style exposures. */
+    readonly ownStyle?: (exposureId: string) => string;
   },
   maps: ReferenceMaps
 ): Record<string, unknown> {
@@ -309,8 +346,9 @@ function rewriteValues(
   for (const [exposure, value] of Object.entries(overrides)) {
     const style = exposures.styles.has(exposure) ? styleIdOf(value) : undefined;
     if (style !== undefined) {
-      next[exposure] =
-        maps.classes.get(style) ?? `${UNCARRIED_STYLE_PREFIX}${style}`;
+      const to =
+        maps.classes.get(style) ?? ownStyleTo(exposures, exposure, maps);
+      if (to !== undefined) next[exposure] = to;
       continue;
     }
     const media = exposures.images.has(exposure) ? mediaIdOf(value) : undefined;
@@ -362,4 +400,19 @@ function mapped(map: ReadonlyMap<string, string>, id: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What a copy's uncarried style becomes: the component's own style, as this
+ * site will hold it, or the block's own look (`""`) where the file carries
+ * none. Nothing for a variant, which drops the value.
+ */
+function ownStyleTo(
+  exposures: { readonly ownStyle?: (exposureId: string) => string },
+  exposure: string,
+  maps: ReferenceMaps
+): string | undefined {
+  if (exposures.ownStyle === undefined) return undefined;
+  const own = styleIdOf(exposures.ownStyle(exposure));
+  return own === undefined ? "" : (maps.classes.get(own) ?? "");
 }
