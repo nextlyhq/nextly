@@ -307,8 +307,8 @@ export function rowFontStack(
 
 /**
  * The font a type size's preview is drawn in: the Headings font where a
- * heading row points at it, else the Body font, and the site's body font
- * variable while neither writes one.
+ * heading row points at it (and does not follow a text style), else the
+ * Body font, and the site's body font variable while neither writes one.
  */
 export function typeSizeFontStack(
   tokens: SiteTokenSet,
@@ -316,9 +316,16 @@ export function typeSizeFontStack(
   mode: TokenMode
 ): string | undefined {
   const rows = resolveSiteText(tokens.siteText);
+  // A heading following a text style draws the style's size and font, so
+  // the size and font it keeps for later say nothing of this type size.
   const heading = [...HEADING_ROLES].find(role => {
-    const size = rows[role]?.fontSize;
-    return isTokenRef(size) && size.$token === identity;
+    const entry = rows[role];
+    const size = entry?.fontSize;
+    return (
+      entry?.textStyle === undefined &&
+      isTokenRef(size) &&
+      size.$token === identity
+    );
   });
   const written = rowFontStack(tokens, heading ?? "body", mode);
   if (written !== undefined) return written;

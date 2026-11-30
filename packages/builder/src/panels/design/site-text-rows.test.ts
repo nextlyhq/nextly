@@ -14,6 +14,7 @@ import {
   pairWords,
   rowOwnFontStack,
   siteTextRowViews,
+  typeSizeFontStack,
   siteTextUseWords,
   siteTextWrites,
   typeSizeChoices,
@@ -209,6 +210,28 @@ describe("the font a row writes", () => {
     // Without the style in the library, the row's own font.
     expect(rowOwnFontStack(tokens, "h1", "light", [])).toBe(
       "Inter, sans-serif"
+    );
+  });
+});
+
+describe("the font a type size previews in", () => {
+  it("is not a heading's kept font while that heading follows a text style", () => {
+    const heading = {
+      fontSize: { $token: "font-size.h1" },
+      fontFamily: "Georgia, serif",
+    };
+    const pointing: SiteTokenSet = { ...SITE, siteText: { h1: heading } };
+    expect(typeSizeFontStack(pointing, "font-size.h1", "light")).toBe(
+      "Georgia, serif"
+    );
+    // Following a style, the heading draws the style's font, not Georgia,
+    // so the type size no longer previews in the heading's kept font.
+    const following: SiteTokenSet = {
+      ...SITE,
+      siteText: { h1: { ...heading, textStyle: "t-display-style" } },
+    };
+    expect(typeSizeFontStack(following, "font-size.h1", "light")).not.toBe(
+      "Georgia, serif"
     );
   });
 });
