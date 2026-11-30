@@ -11,6 +11,7 @@
  *
  * @module admin/editor/site-pages-client
  */
+import { readPickedPages, type PickedPages } from "@nextlyhq/builder/shell";
 import { readPluginRoute } from "@nextlyhq/plugin-sdk/admin";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
@@ -145,4 +146,57 @@ export function findSitePagesIn(
   locale: string | undefined
 ): (query: SitePagesRead) => Promise<SitePagesAnswerRead> {
   return query => findSitePages(query, locale);
+}
+
+/** One picked page's key, by collection and id, as `readPickedPages` keys it. */
+function keyOf(ref: { readonly collection: string; readonly id: string }) {
+  return `${ref.collection}\u0000${ref.id}`;
+}
+
+/** What the canvas draws a picked page's link with, or `null` for none. */
+type CanvasEntryLink = {
+  readonly path: string;
+  readonly title?: string;
+} | null;
+
+/**
+ * A canvas's `resolveEntryLinks`: a Menu's picked pages read as visitors
+ * read them, through one {@link findSitePages} read by reference per 20
+ * pages, as the person editing. A page that is gone, not published or served
+ * at no address draws no link, as on the live page.
+ *
+ * Kept per canvas, keyed by the set of pages asked: a menu drawn again with
+ * the same pages (typing elsewhere, each keystroke) reads nothing again. A
+ * page renamed while the editor is open shows its new title once the set of
+ * pages changes or the editor is opened again. A failed read is forgotten,
+ * so the next draw asks again.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export function canvasEntryLinksIn(
+  locale: string | undefined
+): (
+  refs: readonly { readonly collection: string; readonly id: string }[]
+) => Promise<readonly CanvasEntryLink[]> {
+  const find = findSitePagesIn(locale);
+  const reads = new Map<string, Promise<PickedPages>>();
+  return async refs => {
+    const set = [...new Set(refs.map(keyOf))].sort().join("\u0001");
+    let read = reads.get(set);
+    if (read === undefined) {
+      read = readPickedPages(find, refs);
+      reads.set(set, read);
+      read.catch(() => reads.delete(set));
+    }
+    const pages = await read;
+    return refs.map(ref => {
+      const page = pages.get(keyOf(ref));
+      if (page === null || page === undefined || !page.published) return null;
+      if (page.path === undefined) return null;
+      return {
+        path: page.path,
+        ...(page.title === "" ? {} : { title: page.title }),
+      };
+    });
+  };
 }

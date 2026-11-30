@@ -98,6 +98,45 @@ describe("the canvas's page context", () => {
     expect(readMedia).toHaveBeenCalledWith("m1");
   });
 
+  it("resolves a Menu's picked pages on the canvas as visitors read them: one read, published pages with an address only", async () => {
+    readPluginRoute.mockResolvedValueOnce({
+      items: [
+        {
+          id: "a",
+          collection: "pages",
+          title: "About",
+          path: "/about",
+          status: "published",
+        },
+        {
+          id: "d",
+          collection: "pages",
+          title: "Soon",
+          path: "/soon",
+          status: "draft",
+        },
+      ],
+      meta: {},
+    });
+    const { result } = renderHook(() => useCanvasPageContext());
+    const resolve = result.current.resolveEntryLinks;
+    expect(resolve).toBeDefined();
+    const refs = [
+      { collection: "pages", id: "a" },
+      { collection: "pages", id: "d" },
+      { collection: "pages", id: "gone" },
+    ];
+    await expect(resolve?.(refs)).resolves.toEqual([
+      { path: "/about", title: "About" },
+      null,
+      null,
+    ]);
+    // The same pages asked again read nothing again.
+    const before = readPluginRoute.mock.calls.length;
+    await resolve?.([...refs].reverse());
+    expect(readPluginRoute.mock.calls.length).toBe(before);
+  });
+
   it("answers nothing for an item the library cannot read", async () => {
     readMedia.mockResolvedValue(null);
     const { result } = renderHook(() => useCanvasPageContext());

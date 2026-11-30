@@ -19,6 +19,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { clickBlock, selection, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { canvasFrame } from "./support/canvas-frame";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -139,10 +140,22 @@ test.describe("the Menu block in the editor", () => {
     );
     await narrowTo(page, word);
     const pages = question(page).getByRole("list", { name: "Pages" });
-    // Published first: the draft is listed after every published page.
-    await expect(pages.getByRole("listitem").last()).toContainText(
-      `Draft ${word}`
-    );
+    // Published first: this test's draft comes after every published page,
+    // its own among them, whatever other pages the site holds.
+    await expect(pages.getByRole("listitem").first()).toBeVisible();
+    const words = await pages.getByRole("listitem").allTextContents();
+    const at = (title: string) =>
+      words.findIndex(each => each.startsWith(title));
+    const draft = at(`Draft ${word}`);
+    expect(draft).toBeGreaterThan(-1);
+    for (const published of [`About ${word}`, `Services ${word}`]) {
+      expect(at(published)).toBeGreaterThan(-1);
+      expect(at(published)).toBeLessThan(draft);
+    }
+    expect(
+      words.slice(draft).every(each => each.endsWith("Draft")),
+      "every page after the first draft is a draft"
+    ).toBe(true);
     await question(page)
       .getByRole("checkbox", { name: new RegExp(`About ${word}`) })
       .check();
@@ -155,6 +168,17 @@ test.describe("the Menu block in the editor", () => {
     await expect(linkRows(page).first()).toHaveAccessibleName(
       `Move About ${word}`
     );
+
+    // The canvas draws the picked pages by their titles, as visitors see
+    // them, and says nothing of hidden links.
+    const drawn = canvasFrame(page).locator(
+      `.nx-canvas [data-nx-node="${menu}"]`
+    );
+    await expect(drawn.getByRole("link")).toHaveText([
+      `About ${word}`,
+      `Services ${word}`,
+    ]);
+    await expect(page.locator(".nx-menu-empty__plate")).toHaveCount(0);
 
     // One Undo takes the whole Menu, links and all, away.
     await undo(page);
