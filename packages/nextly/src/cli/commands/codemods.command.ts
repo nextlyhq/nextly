@@ -12,7 +12,7 @@ import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
 /** The codemods `nextly codemods run` knows, by name; Commander refuses any other. */
-export const CODEMOD_NAMES = ["checked-server-calls"] as const;
+const CODEMOD_NAMES = ["checked-server-calls"] as const;
 
 export type CodemodName = (typeof CODEMOD_NAMES)[number];
 

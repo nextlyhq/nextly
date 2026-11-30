@@ -28,7 +28,7 @@ import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
 import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
-import type { CollectionService } from "../../services/collections/collection-service";
+import type { PluginCollectionService } from "../service-opts";
 import type { UserService } from "../../services/users/user-service";
 import { getMediaStorage } from "../../storage/storage";
 import {
@@ -61,7 +61,7 @@ afterEach(async () => {
 interface Captured {
   db: PluginContext["db"];
   users: PluginUserService;
-  collections: CollectionService;
+  collections: PluginCollectionService;
   media: PluginMediaService;
   settings: PluginSettingsApi;
 }
@@ -91,7 +91,7 @@ async function boot(
       captured = {
         db: ctx.db,
         users: ctx.services.users,
-        collections: ctx.services.collections as unknown as CollectionService,
+        collections: ctx.services.collections,
         media: ctx.services.media,
         settings: ctx.settings as PluginSettingsApi,
       };

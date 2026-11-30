@@ -19,7 +19,7 @@ import { registerHook, unregisterHook } from "../../hooks";
 import type { HookHandler } from "../../hooks/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
-import type { CollectionService } from "../../services/collections/collection-service";
+import type { PluginCollectionService } from "../service-opts";
 import { definePlugin } from "../plugin-context";
 import {
   createTestNextly,
@@ -43,20 +43,20 @@ afterEach(async () => {
 
 /** What a test observes, in the order it happened. */
 interface Booted {
-  collections: CollectionService;
+  collections: PluginCollectionService;
   entries: CollectionEntryService;
   /** `event.<action>:<id>` and `hook.<phase>:<id>`, in delivery order. */
   log: string[];
 }
 
 async function boot(dialect: TestDialect): Promise<Booted> {
-  let collections: CollectionService | undefined;
+  let collections: PluginCollectionService | undefined;
   const plugin = definePlugin({
     name: "@test/collection-events-at-commit",
     version: "1.0.0",
     nextly: ">=0.0.0",
     init(ctx) {
-      collections = ctx.services.collections as unknown as CollectionService;
+      collections = ctx.services.collections;
     },
   });
   current = await createTestNextly({

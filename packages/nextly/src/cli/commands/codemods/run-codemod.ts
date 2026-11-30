@@ -94,6 +94,86 @@ function where(file: string, site: CallSite): string {
   return `${file}:${site.line}:${site.column}  ${site.call}`;
 }
 
+/** Every source file the paths name, read from `root`: the whole project when none is named. */
+async function filesUnder(root: string, paths: string[]): Promise<string[]> {
+  const named = paths.length > 0 ? paths : ["."];
+  return (
+    await Promise.all(named.map(path => sourceFiles(resolve(root, path))))
+  ).flat();
+}
+
+/** What the codemod came to over `files`, written unless `dryRun`. */
+async function runOver(
+  files: string[],
+  root: string,
+  codemod: typeof rewriteCheckedServerCalls,
+  dryRun: boolean
+): Promise<{
+  reports: FileReport[];
+  unreadable: { path: string; error: string }[];
+}> {
+  const { parse } = await import("@babel/parser");
+  const reports: FileReport[] = [];
+  const unreadable: { path: string; error: string }[] = [];
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    const path = relative(root, file);
+    const result = codemod(source, file, parse);
+    if ("unreadable" in result) {
+      unreadable.push({ path, error: result.unreadable });
+      continue;
+    }
+    const { rewritten, unrewritable } = result;
+    if (rewritten.length === 0 && unrewritable.length === 0) continue;
+    reports.push({ path, rewritten, unrewritable });
+    if (!dryRun && result.output !== source) {
+      await writeFile(file, result.output, "utf8");
+    }
+  }
+  return { reports, unreadable };
+}
+
+/** The report, told as lines for a person. */
+function tell(
+  logger: ReturnType<typeof createContext>["logger"],
+  ran: Awaited<ReturnType<typeof runOver>>,
+  filesRead: number,
+  dryRun: boolean
+): void {
+  const { reports, unreadable } = ran;
+  const rewritten = reports.flatMap(report =>
+    report.rewritten.map(site => where(report.path, site))
+  );
+  const unrewritable = reports.flatMap(report =>
+    report.unrewritable.map(
+      site => `${where(report.path, site)}: ${site.reason ?? ""}`
+    )
+  );
+  if (rewritten.length === 0) {
+    logger.info(`No call needed changing in ${counted(filesRead, "file")}.`);
+  } else {
+    const changed = reports.filter(report => report.rewritten.length > 0);
+    logger.success(
+      `${dryRun ? "Would rewrite" : "Rewrote"} ${counted(rewritten.length, "call")} in ${counted(changed.length, "file")}:`
+    );
+    for (const line of rewritten) logger.item(line);
+  }
+  if (unrewritable.length > 0) {
+    logger.newline();
+    logger.warn(
+      `Could not rewrite ${counted(unrewritable.length, "call")}; change each by hand:`
+    );
+    for (const line of unrewritable) logger.item(line);
+  }
+  if (unreadable.length > 0) {
+    logger.newline();
+    logger.warn(
+      `Could not read ${counted(unreadable.length, "file")}, left as they were:`
+    );
+    for (const file of unreadable) logger.item(`${file.path}: ${file.error}`);
+  }
+}
+
 export async function runCodemodAction(
   // Commander has refused any name not in `CODEMOD_NAMES` before this runs.
   name: CodemodName,
@@ -104,56 +184,19 @@ export async function runCodemodAction(
   const globalOpts = cmd.optsWithGlobals<{ cwd?: string }>();
   const { logger } = createContext(globalOpts);
   try {
-    const codemod = CODEMODS[name];
+    const dryRun = options.dryRun === true;
     const root = resolve(globalOpts.cwd ?? process.cwd());
-    const { parse } = await import("@babel/parser");
-    const files = (
-      await Promise.all(
-        (paths.length > 0 ? paths : ["."]).map(path =>
-          sourceFiles(resolve(root, path))
-        )
-      )
-    ).flat();
-
-    const reports: FileReport[] = [];
-    const unreadable: { path: string; error: string }[] = [];
-    for (const file of files) {
-      const source = await readFile(file, "utf8");
-      const path = relative(root, file);
-      const result = codemod(source, file, parse);
-      if ("unreadable" in result) {
-        unreadable.push({ path, error: result.unreadable });
-        continue;
-      }
-      if (result.rewritten.length === 0 && result.unrewritable.length === 0)
-        continue;
-      reports.push({
-        path,
-        rewritten: result.rewritten,
-        unrewritable: result.unrewritable,
-      });
-      if (options.dryRun !== true && result.output !== source) {
-        await writeFile(file, result.output, "utf8");
-      }
-    }
-
-    const rewritten = reports.flatMap(report =>
-      report.rewritten.map(site => where(report.path, site))
-    );
-    const unrewritable = reports.flatMap(report =>
-      report.unrewritable.map(
-        site => `${where(report.path, site)}: ${site.reason ?? ""}`
-      )
-    );
+    const files = await filesUnder(root, paths);
+    const ran = await runOver(files, root, CODEMODS[name], dryRun);
     if (options.json === true) {
       process.stdout.write(
         `${JSON.stringify(
           {
             codemod: name,
-            dryRun: options.dryRun === true,
+            dryRun,
             filesRead: files.length,
-            files: reports,
-            unreadable,
+            files: ran.reports,
+            unreadable: ran.unreadable,
           },
           null,
           2
@@ -161,34 +204,7 @@ export async function runCodemodAction(
       );
       return;
     }
-    const verb = options.dryRun === true ? "Would rewrite" : "Rewrote";
-    if (rewritten.length === 0) {
-      logger.info(
-        `No call needed changing in ${counted(files.length, "file")}.`
-      );
-    } else {
-      const changed = reports.filter(
-        report => report.rewritten.length > 0
-      ).length;
-      logger.success(
-        `${verb} ${counted(rewritten.length, "call")} in ${counted(changed, "file")}:`
-      );
-      for (const line of rewritten) logger.item(line);
-    }
-    if (unrewritable.length > 0) {
-      logger.newline();
-      logger.warn(
-        `Could not rewrite ${counted(unrewritable.length, "call")}; change each by hand:`
-      );
-      for (const line of unrewritable) logger.item(line);
-    }
-    if (unreadable.length > 0) {
-      logger.newline();
-      logger.warn(
-        `Could not read ${counted(unreadable.length, "file")}, left as they were:`
-      );
-      for (const file of unreadable) logger.item(`${file.path}: ${file.error}`);
-    }
+    tell(logger, ran, files.length, dryRun);
   } catch (error) {
     exitWithError(logger, error);
   }

@@ -81,7 +81,7 @@ export interface CodemodResult {
  * the default decides. Signing in, accounts and site settings are not judged
  * by it, and are left alone.
  */
-export const DIRECT_METHODS: ReadonlySet<string> = new Set([
+const DIRECT_METHODS: ReadonlySet<string> = new Set([
   "bulkDelete",
   "count",
   "create",
@@ -254,6 +254,25 @@ function isNewNextly(node: unknown): boolean {
   );
 }
 
+/** The service `init` reads, where it is `<…>.services.<service>`. */
+function serviceMember(init: unknown): string | undefined {
+  const value = unwrapped(init);
+  if (!isNode(value)) return undefined;
+  const service = memberName(value);
+  return nameOf(unwrapped(value.object)) === "services" ? service : undefined;
+}
+
+/** `{ key: value }` of a destructured property naming both as plain names. */
+function renamedProperty(
+  property: unknown
+): { key: string; value: string } | undefined {
+  if (!isNode(property) || property.type !== "ObjectProperty") return undefined;
+  const { key, value } = property;
+  if (!isNode(key) || key.type !== "Identifier") return undefined;
+  if (!isNode(value) || value.type !== "Identifier") return undefined;
+  return { key: key.name as string, value: value.name as string };
+}
+
 /** The names `pattern = init` binds to a plugin service, where `init` is `.services`. */
 function serviceBindings(
   id: SyntaxNode,
@@ -262,30 +281,16 @@ function serviceBindings(
 ): void {
   // `const collections = ctx.services.collections`
   if (id.type === "Identifier") {
-    const service = memberName(unwrapped(init));
-    const owner = isNode(unwrapped(init))
-      ? unwrapped((unwrapped(init) as SyntaxNode).object)
-      : undefined;
-    if (service !== undefined && nameOf(owner) === "services") {
-      into.set(id.name as string, service);
-    }
+    const service = serviceMember(init);
+    if (service !== undefined) into.set(id.name as string, service);
     return;
   }
   // `const { collections, media: files } = ctx.services`
   if (id.type !== "ObjectPattern" || nameOf(unwrapped(init)) !== "services")
     return;
   for (const property of (id.properties as unknown[]) ?? []) {
-    if (!isNode(property) || property.type !== "ObjectProperty") continue;
-    const key = property.key;
-    const value = property.value;
-    if (
-      isNode(key) &&
-      key.type === "Identifier" &&
-      isNode(value) &&
-      value.type === "Identifier"
-    ) {
-      into.set(value.name as string, key.name as string);
-    }
+    const named = renamedProperty(property);
+    if (named) into.set(named.value, named.key);
   }
 }
 
@@ -627,12 +632,12 @@ function constructionDecision(
   return [firstEntry(source, object, "overrideAccess: true")];
 }
 
-/** What the codemod does with `call`, or undefined for a call that is not a server call. */
-function decide(
-  source: string,
-  call: SyntaxNode,
-  bound: Bound
-): Decision | undefined {
+/** The member `call` calls, `owner.method(...)`, or undefined for any other call. */
+function calledMember(
+  call: SyntaxNode
+):
+  | { owner: unknown; method: string | undefined; computed: boolean }
+  | undefined {
   const callee = unwrapped(call.callee);
   if (!isNode(callee)) return undefined;
   if (
@@ -641,47 +646,90 @@ function decide(
   ) {
     return undefined;
   }
-  const owner = unwrapped(callee.object);
-  const method = memberName(callee);
+  return {
+    owner: unwrapped(callee.object),
+    method: memberName(callee),
+    computed: callee.computed === true,
+  };
+}
 
-  // `nextly[operation](...)`: which method runs is decided at run time.
-  if (callee.computed === true) {
-    if (isNextly(owner, bound.nextly)) {
-      return {
-        kind: "list",
-        reason: "the method it calls is chosen at run time",
-      };
-    }
-    return undefined;
-  }
-  if (method === undefined) return undefined;
-
-  // `nextly.find(...)`, `nextly.users.find(...)`: the instance the method is
-  // called on, the owner itself for a top-level method, else the owner's own
-  // owner for a method of a namespace the default decides.
+/**
+ * The handles `owner.method` may be called on: the owner itself for a
+ * top-level Direct API method, and the owner's own owner for a method of a
+ * namespace the default decides (`nextly.users.find`).
+ */
+function directHandles(
+  owner: unknown,
+  method: string
+): { top: unknown; ofNamespace: unknown } {
   const namespace = memberName(owner);
   const ofNamespace =
     namespace !== undefined && DIRECT_NAMESPACES.has(namespace)
       ? unwrapped((owner as SyntaxNode).object)
       : undefined;
-  const instance =
-    DIRECT_METHODS.has(method) && !isNextly(ofNamespace, bound.nextly)
-      ? owner
-      : ofNamespace;
+  return { top: DIRECT_METHODS.has(method) ? owner : undefined, ofNamespace };
+}
+
+/** Whether `handle` is a name the file declares `Nextly`. */
+function isTypedHandle(handle: unknown, bound: Bound): boolean {
+  return (
+    isNode(handle) &&
+    handle.type === "Identifier" &&
+    bound.typed.has(handle.name as string)
+  );
+}
+
+/** What the codemod does with a call to a plugin service, `owner.method(...)`. */
+function serviceCallDecision(
+  source: string,
+  call: SyntaxNode,
+  owner: unknown,
+  method: string,
+  bound: Bound
+): Decision | undefined {
+  const service = serviceReached(owner, method, bound.services);
+  if (!service) return undefined;
+  if (!("list" in service)) return serviceDecision(source, call, service.at);
+  // Options that already say who the call is made as need nothing.
+  const named =
+    service.at === undefined
+      ? undefined
+      : objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[service.at]);
+  const keys = named ? keysOf(named).keys : undefined;
+  if (keys?.has("as") || keys?.has("principal")) return { kind: "leave" };
+  return { kind: "list", reason: service.list };
+}
+
+/** What the codemod does with `call`, or undefined for a call that is not a server call. */
+function decide(
+  source: string,
+  call: SyntaxNode,
+  bound: Bound
+): Decision | undefined {
+  const member = calledMember(call);
+  if (!member) return undefined;
+  const { owner, method } = member;
+
+  // `nextly[operation](...)`: which method runs is decided at run time.
+  if (member.computed) {
+    return isNextly(owner, bound.nextly)
+      ? { kind: "list", reason: "the method it calls is chosen at run time" }
+      : undefined;
+  }
+  if (method === undefined) return undefined;
+
+  // `nextly.find(...)`, `nextly.users.find(...)`: a namespace's own owner is
+  // the instance where it is one; else the owner, for a top-level method.
+  const { top, ofNamespace } = directHandles(owner, method);
+  const instance = isNextly(ofNamespace, bound.nextly) ? ofNamespace : top;
   if (instance !== undefined && isNextly(instance, bound.nextly)) {
     return directDecision(source, call);
   }
   // A handle passed in as `Nextly`: which instance arrives is not known here.
-  const typedHandle = [
-    ofNamespace,
-    DIRECT_METHODS.has(method) ? owner : undefined,
-  ].some(
-    handle =>
-      isNode(handle) &&
-      handle.type === "Identifier" &&
-      bound.typed.has(handle.name as string)
-  );
-  if (typedHandle && !hasAccessOption(call)) {
+  if (
+    [ofNamespace, top].some(handle => isTypedHandle(handle, bound)) &&
+    !hasAccessOption(call)
+  ) {
     return {
       kind: "list",
       reason:
@@ -690,19 +738,7 @@ function decide(
   }
   // `ctx.services.collections.createEntry(...)`, a service the file bound
   // (`const { media } = ctx.services`), and calls to list instead.
-  const service = serviceReached(owner, method, bound.services);
-  if (!service) return undefined;
-  if ("list" in service) {
-    // Options that already say who the call is made as need nothing.
-    const named =
-      service.at === undefined
-        ? undefined
-        : objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[service.at]);
-    const keys = named ? keysOf(named).keys : undefined;
-    if (keys?.has("as") || keys?.has("principal")) return { kind: "leave" };
-    return { kind: "list", reason: service.list };
-  }
-  return serviceDecision(source, call, service.at);
+  return serviceCallDecision(source, call, owner, method, bound);
 }
 
 /** The parser `parse` reads a file with, for its extension. */
