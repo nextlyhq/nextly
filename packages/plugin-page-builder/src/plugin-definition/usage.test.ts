@@ -72,6 +72,8 @@ describe("each component's usage count", () => {
     ]);
     expect(counts.size).toBe(ids.length);
     expect(counts.get("c0")).toEqual({ count: 0, complete: true });
+    // Every id asked once, in order, across the groups.
+    expect(readGroup.mock.calls.flatMap(([group]) => [...group])).toEqual(ids);
   });
 
   it("asks nothing for no components", async () => {

@@ -1366,10 +1366,11 @@ describe("how widely each component is used", () => {
         document: { formatVersion: 1, kind: "component", nodes: [] },
       },
     ]);
-    const none = await readComponentLibrary(ctx);
-    expect(none.items[0] !== undefined && "usedOn" in none.items[0]).toBe(
-      false
-    );
+    // A fresh library: the first read used up this one's listing, and a
+    // library with no rows would pass this for having none.
+    const none = await readComponentLibrary(library(["hero"]).ctx);
+    expect(none.items.map(item => item.id)).toEqual(["hero"]);
+    expect("usedOn" in (none.items[0] ?? {})).toBe(false);
   });
 
   /** A component whose document carries `filler` characters. */

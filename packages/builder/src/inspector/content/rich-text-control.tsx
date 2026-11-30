@@ -134,30 +134,51 @@ function paragraphOf(children: RichTextNode[]): RichTextNode {
   };
 }
 
-/** Blocks the caret can end in, which typed words are added to. */
-const TEXT_BLOCKS = new Set(["paragraph", "heading", "quote", "listitem"]);
+/**
+ * Inline elements whose end takes no typed text: a key typed at the end of a
+ * link goes after it, not into it (Lexical's `canInsertTextAfter` is false
+ * for a link), so the walk below stops beside one rather than entering it.
+ */
+const ENDS_OUTSIDE = new Set(["link", "autolink"]);
 
 /**
- * The blocks with `runs` added at the end of the last one, where the editor's
- * caret goes when it is focused with no offset: inside a list, at the end of
- * its last item. A last block that takes no words (a table, a code block)
- * gets a paragraph after it instead.
+ * The root's blocks with `runs` added where the attached editor's caret goes
+ * when it is focused with no offset: Lexical's `selectEnd`, which descends
+ * through each last child to the deepest last element (the end of a nested
+ * list's last item, a table's last cell) and selects its end. A root whose
+ * last block holds no children (a decorator) gets a paragraph after it.
  */
 function endingWith(
   blocks: readonly RichTextNode[],
   runs: RichTextNode[]
 ): RichTextNode[] {
   const last = blocks.at(-1);
-  const kept = blocks.slice(0, -1);
-  if (last !== undefined && Array.isArray(last.children)) {
-    if (last.type === "list" && last.children.length > 0) {
-      return [...kept, { ...last, children: endingWith(last.children, runs) }];
-    }
-    if (TEXT_BLOCKS.has(last.type)) {
-      return [...kept, { ...last, children: [...last.children, ...runs] }];
-    }
+  if (last === undefined || !Array.isArray(last.children)) {
+    return [...blocks, paragraphOf(runs)];
   }
-  return [...blocks, paragraphOf(runs)];
+  return [
+    ...blocks.slice(0, -1),
+    { ...last, children: atEnd(last.children, runs) },
+  ];
+}
+
+/** `children` with `runs` at their deepest end, as {@link endingWith} says. */
+function atEnd(
+  children: readonly RichTextNode[],
+  runs: RichTextNode[]
+): RichTextNode[] {
+  const last = children.at(-1);
+  if (
+    last !== undefined &&
+    Array.isArray(last.children) &&
+    !ENDS_OUTSIDE.has(last.type)
+  ) {
+    return [
+      ...children.slice(0, -1),
+      { ...last, children: atEnd(last.children, runs) },
+    ];
+  }
+  return [...children, ...runs];
 }
 
 /**
@@ -452,6 +473,9 @@ export function RichTextField({
   // since the field takes no typing itself, and handed to the editor with
   // the stored passage once it attaches.
   const typed = React.useRef("");
+  // Whether an editor is being loaded for this field now, which the keys
+  // are kept for.
+  const awaiting = React.useRef(false);
 
   // Loaded as soon as the field is drawn, so focusing it attaches at once
   // rather than after a fetch the author would type through.
@@ -466,15 +490,20 @@ export function RichTextField({
     const element = field.current;
     if (!editable || element === null || session.current !== null) return;
     setLoading(true);
+    // Keys are kept for the editor only while it is on its way: once it has
+    // attached, or refused, the field takes none (see `takeEarlyKey`).
+    awaiting.current = true;
     let editor: Awaited<ReturnType<typeof load>>;
     try {
       editor = await load();
     } catch {
       // The editor could not be loaded: the field stays as it is, read-only,
       // and the keys typed while it loaded are written without it.
+      awaiting.current = false;
       writeTyped();
       return;
     } finally {
+      awaiting.current = false;
       setLoading(false);
     }
     if (!focused.current || session.current !== null) return;
@@ -486,7 +515,9 @@ export function RichTextField({
     const attachment = attachField(
       editor,
       element,
-      withTyped(passage, early, oneParagraph),
+      // The passage the page holds NOW: an undo or a reset while the editor
+      // loaded is what the kept keys are added to, not the one at focus.
+      withTyped(passageNow.current, early, oneParagraph),
       typedLive(oneParagraph, typing.current, setDropped, next =>
         latestWrite.current(next)
       )
@@ -537,7 +568,11 @@ export function RichTextField({
    * Taken only from the field itself, and kept from the builder's shortcuts.
    */
   const takeEarlyKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (session.current !== null || !focused.current || !editable) return;
+    // Only while an editor is on its way to this field: one that refused it
+    // (held on the canvas) is protecting words a direct write would replace.
+    if (!awaiting.current || session.current !== null || !focused.current) {
+      return;
+    }
     if (event.target !== event.currentTarget) return;
     const next = earlyKey(typed.current, {
       key: event.key,

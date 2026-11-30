@@ -36,7 +36,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices } from "./content-services";
-import { RichTextField } from "./rich-text-control";
+import { RichTextField, withTyped } from "./rich-text-control";
 
 afterEach(() => {
   cleanup();
@@ -307,5 +307,133 @@ describe("keys typed into a rich-text field while its editor loads", () => {
     expect(screen.getByRole("status").textContent ?? "").toMatch(
       /being edited on the canvas/
     );
+  });
+
+  it("takes no key once the editor refused the field, and writes none on leaving", async () => {
+    // Refused because the editor is held on the canvas, protecting words a
+    // direct write would replace: the field is not to be typed in at all.
+    const { load, arrive } = slowEditor("held");
+    const { field, onCommit } = mount({ value: "Stored" }, load);
+    fireEvent.focus(field);
+    await act(async () => {
+      arrive();
+    });
+    expect(fireEvent.keyDown(field, { key: "x" })).toBe(true);
+    expect(field.textContent).toBe("Stored");
+    fireEvent.blur(field);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("adds the keys to the passage the page holds when the editor arrives", async () => {
+    // An undo or a reset while the editor loaded changed the stored words:
+    // the kept keys go after those, not after the words at focus.
+    const { load, arrive, attach } = slowEditor();
+    const props = {
+      id: "words",
+      labelledBy: "words-label",
+      disabled: false,
+      onCommit: vi.fn(() => undefined),
+      services: { loadRichTextEditor: load },
+      oneParagraph: true,
+    };
+    const view = render(
+      <>
+        <p id="words-label">Words</p>
+        <RichTextField {...props} value="Before " />
+      </>
+    );
+    const field = screen.getByRole("textbox", { name: "Words" });
+    fireEvent.focus(field);
+    typeAtOnce(field, "typed");
+    view.rerender(
+      <>
+        <p id="words-label">Words</p>
+        <RichTextField {...props} value="After " />
+      </>
+    );
+    await act(async () => {
+      arrive();
+    });
+    expect(linesOf(attachedValue(attach))).toBe("After typed");
+  });
+});
+
+describe("where kept keys go in a whole passage", () => {
+  const text = (words: string) => ({ type: "text", text: words, format: 0 });
+  const root = (
+    ...children: RichTextValue["root"]["children"]
+  ): RichTextValue => ({
+    root: { type: "root", children },
+  });
+  /** The text nodes of `node`, in order, by depth-first walk. */
+  const words = (node: { children?: unknown[]; text?: unknown }): string[] =>
+    typeof node.text === "string"
+      ? [node.text]
+      : (node.children ?? []).flatMap(child =>
+          words(child as { children?: unknown[]; text?: unknown })
+        );
+
+  it("goes to the end of a nested list's last item, as the editor's caret does", () => {
+    const nested = root({
+      type: "list",
+      children: [
+        {
+          type: "listitem",
+          children: [
+            text("Outer"),
+            {
+              type: "list",
+              children: [{ type: "listitem", children: [text("Inner")] }],
+            },
+          ],
+        },
+      ],
+    });
+    const next = withTyped(nested, "!", false) as RichTextValue;
+    const inner = (
+      next.root.children[0]?.children?.[0]?.children?.[1] as {
+        children: { children: unknown[] }[];
+      }
+    ).children[0];
+    expect(words(inner)).toEqual(["Inner", "!"]);
+    expect(next.root.children).toHaveLength(1);
+  });
+
+  it("goes into a table's last cell rather than after the table", () => {
+    const table = root({
+      type: "table",
+      children: [
+        {
+          type: "tablerow",
+          children: [
+            {
+              type: "tablecell",
+              children: [{ type: "paragraph", children: [text("A")] }],
+            },
+            {
+              type: "tablecell",
+              children: [{ type: "paragraph", children: [text("B")] }],
+            },
+          ],
+        },
+      ],
+    });
+    const next = withTyped(table, "!", false) as RichTextValue;
+    expect(next.root.children).toHaveLength(1);
+    expect(words(next.root.children[0] ?? {})).toEqual(["A", "B", "!"]);
+  });
+
+  it("goes after a closing link, not into its words", () => {
+    const linked = root({
+      type: "paragraph",
+      children: [
+        text("See "),
+        { type: "link", url: "/a", children: [text("this")] },
+      ],
+    });
+    const next = withTyped(linked, "!", false) as RichTextValue;
+    const paragraph = next.root.children[0]?.children ?? [];
+    expect(paragraph.map(node => node.type)).toEqual(["text", "link", "text"]);
+    expect(words(paragraph[1] ?? {})).toEqual(["this"]);
   });
 });
