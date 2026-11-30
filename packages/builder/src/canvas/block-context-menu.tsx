@@ -155,6 +155,9 @@ interface MenuEntry {
   readonly family?: ReuseFamily | undefined;
 }
 
+/** The block menu's widest: 288px, so its reasons wrap under their items. */
+const BLOCK_MENU_MAX_WIDTH = "18rem";
+
 /** The item's layout: stacked under a reason or note, with room for a mark. */
 function itemClass(action: MenuEntry): string | undefined {
   const stacked =
@@ -318,7 +321,13 @@ export function BlockContextMenu({
         cleared while the menu's own markup still existed.
       */}
       {selectedId === null ? null : (
-        <ContextMenuContent aria-label="Block actions">
+        <ContextMenuContent
+          aria-label="Block actions"
+          // Never wider than 288px: a long reason wraps under the verb it
+          // explains rather than widening the menu to a sentence. Set on this
+          // menu alone, so the shared menu keeps its own width elsewhere.
+          style={{ maxWidth: BLOCK_MENU_MAX_WIDTH }}
+        >
           <BlockMenuItems editor={editor} verbs={verbs} />
         </ContextMenuContent>
       )}

@@ -403,6 +403,31 @@ test.describe("a block locked in Layers", () => {
     await expect(await block(page, HERO)).toHaveCount(1);
     await expect.poll(() => selection(page)).toEqual([HERO]);
 
+    // The right-click menu says the same, narrow, with the reason wrapped
+    // under its item rather than widening the menu.
+    await (await block(page, HERO)).click({ button: "right" });
+    const menu = page.getByRole("menu", { name: "Block actions" });
+    await expect(menu).toBeVisible();
+    const item = menu.getByRole("menuitem", { name: /^Delete/ });
+    await expect(item).toContainText(
+      "Save first to delete this unlocked block."
+    );
+    const width = (await menu.boundingBox())?.width ?? Infinity;
+    expect(width).toBeLessThanOrEqual(288);
+    const [verbBox, reasonBox] = await item.evaluate(element => {
+      const [verb, reason] = [...element.querySelectorAll(":scope > span")];
+      const box = (node: Element | undefined) => {
+        const rect = node?.getBoundingClientRect();
+        return rect === undefined
+          ? null
+          : { top: rect.top, bottom: rect.bottom };
+      };
+      return [box(verb), box(reason)];
+    });
+    expect(reasonBox?.top ?? 0).toBeGreaterThanOrEqual(verbBox?.bottom ?? 0);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
     expect(await saveDraft(page)).toBe(1);
     await remove.click();
     await expect(await block(page, HERO)).toHaveCount(0);

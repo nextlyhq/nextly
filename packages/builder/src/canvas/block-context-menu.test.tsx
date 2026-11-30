@@ -431,6 +431,15 @@ describe("the canvas's right-click menu", () => {
     expect(editor.select).not.toHaveBeenCalledWith("inner-block", "replace");
   });
 
+  it("is never wider than 288 px, so a reason wraps under its item", () => {
+    // Widened by its longest reason, the menu would run to the width of a
+    // sentence; capped, the reason wraps under the verb it explains.
+    register();
+    const { container } = mount(editorSpy(pair(), "a"));
+    fireEvent.contextMenu(blockElement(container));
+    expect(screen.getByRole("menu").style.maxWidth).toBe("18rem");
+  });
+
   it("keeps an unavailable verb, carrying the reason it is unavailable", () => {
     /*
      * A lock is the one reason `toolbarActions` reports, because it is the one
