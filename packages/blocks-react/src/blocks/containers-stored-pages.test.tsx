@@ -111,7 +111,10 @@ const STORED: readonly (readonly [string, BlockNode[], string])[] = [
   [
     // Its summary carries the toggle's part (its 44px height and focus
     // ring); it opens each question alone, as before the One at a time
-    // setting, with no shared name and none opened for it.
+    // setting, with no shared name and none opened for it. Its answer's
+    // blocks sit in the question's body part, which arranges them as the
+    // question is arranged: markup added on purpose, drawn as before
+    // (`e2e/tests/accordion-item-arranging.spec.ts` measures it).
     "accordion",
     [
       node("a", "core/accordion", { titlesAs: "h3" }, [
@@ -120,7 +123,7 @@ const STORED: readonly (readonly [string, BlockNode[], string])[] = [
         ]),
       ]),
     ],
-    '<div class="nx-pb-page"><div class="nx-pb-27060nww1es nx-bt-core--accordion"><details class="nx-pb-9qzzwcmnkx nx-bt-core--accordion-item"><summary class="nx-bp-core--accordion-item--toggle"><span class="nx-pb-disclosure-icon" aria-hidden="true"></span><h3 class="nx-pb-disclosure-title nx-bp-core--accordion-item--title">A question</h3></summary><p class="nx-pb-a3gzrhx9ay nx-bt-core--text">Its answer</p></details></div></div>',
+    '<div class="nx-pb-page"><div class="nx-pb-27060nww1es nx-bt-core--accordion"><details class="nx-pb-9qzzwcmnkx nx-bt-core--accordion-item nx-bp-core--accordion-item--disclosure"><summary class="nx-bp-core--accordion-item--toggle"><span class="nx-pb-disclosure-icon" aria-hidden="true"></span><h3 class="nx-pb-disclosure-title nx-bp-core--accordion-item--title">A question</h3></summary><div class="nx-bp-core--accordion-item--body"><p class="nx-pb-a3gzrhx9ay nx-bt-core--text">Its answer</p></div></details></div></div>',
   ],
   [
     "gallery",

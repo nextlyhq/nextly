@@ -430,7 +430,7 @@ describe.each(getConfiguredTestDialects())(
           component: { id: ids.ridgeline, title: "ridgeline" },
         });
         expect(body.message).toBe(
-          "ridgeline is now the header of every page that uses the chosen header & footer."
+          "ridgeline is now the header of every page that uses this header & footer."
         );
         expect(await areasOf(main)).toEqual({
           header: ids.ridgeline,
@@ -566,7 +566,7 @@ describe.each(getConfiguredTestDialects())(
           component: { id: created, title: "Header" },
         });
         expect(body.message).toBe(
-          "Header was created. It is now the header of every page that uses the band-create header & footer."
+          "Header was created. It is now the header of every page that uses the site default."
         );
         expect(before).not.toContain(created);
         expect(await areasOf(main)).toEqual({

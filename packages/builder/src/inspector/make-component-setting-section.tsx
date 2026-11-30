@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * "Make this a setting of the component", in a placement's inspector: the
+ * "Make this a property of the component", in a placement's inspector: the
  * component's props a field could fill that are not settings yet, each with
  * the field picker. A pick asks the host to add the setting, named after the
  * field, and binds this placement's new setting to that field in one edit;
@@ -20,6 +20,7 @@ import { Check, Database } from "lucide-react";
 import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
+import { PROPERTY_WORDS } from "../glossary/words";
 import {
   settingCandidates,
   type SettingCandidate,
@@ -102,7 +103,7 @@ export function MakeSettingSection(
   return (
     <section aria-labelledby={headingId}>
       <h3 id={headingId} className="nx-inspector__heading">
-        Make this a setting of the component
+        {PROPERTY_WORDS.makeProperty}
       </h3>
       <p className="nx-inspector__note">
         {reachLine(props.label, props.usedOn)}

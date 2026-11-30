@@ -40,6 +40,7 @@ import {
 } from "../styles/side-orientation";
 import { markedElementOf } from "../styles/style-subject";
 
+import { layoutParentOf } from "./geometry-dom";
 import { observeRenderedTree } from "./rendered-tree";
 
 /**
@@ -226,13 +227,22 @@ function same(a: CanvasReading, b: CanvasReading): boolean {
     a.picturePosition === b.picturePosition &&
     a.words === b.words &&
     sameLengths(a.lengths, b.lengths) &&
-    a.orientation?.writingMode === b.orientation?.writingMode &&
-    a.orientation?.direction === b.orientation?.direction &&
-    // The layout too: alignment icons follow it, and it can change alone.
-    a.orientation?.display === b.orientation?.display &&
-    a.orientation?.flexDirection === b.orientation?.flexDirection
+    ORIENTATION_KEYS.every(key => a.orientation?.[key] === b.orientation?.[key])
   );
 }
+
+/**
+ * What an orientation says, each of which can change alone: the axes, the
+ * layout (alignment icons follow it), and the parent's direction (Align's
+ * Left and Right resolve by it).
+ */
+const ORIENTATION_KEYS: readonly (keyof SideOrientation)[] = [
+  "writingMode",
+  "direction",
+  "display",
+  "flexDirection",
+  "parentDirection",
+];
 
 /**
  * The selected node's reading, measured once: found by its id, then asked
@@ -247,12 +257,28 @@ function readSelected(
   const image = ownImage(element);
   return {
     tag: element?.tagName.toLowerCase(),
-    orientation: orientationOfElement(element),
+    orientation: withParentDirection(orientationOfElement(element), element),
     picture: addressOf(image),
     picturePosition: positionOf(image),
     words: quotationOf(element),
     lengths: lengthsOf(element),
   };
+}
+
+/**
+ * The element's orientation with the direction of the box that lays it out,
+ * which its self-alignment keywords resolve against. Left as measured where
+ * either can't be read: an unread parent says nothing, not left to right.
+ */
+function withParentDirection(
+  orientation: SideOrientation | undefined,
+  element: Element | undefined | null
+): SideOrientation | undefined {
+  if (orientation === undefined || element == null) return orientation;
+  const parent = orientationOfElement(layoutParentOf(element));
+  return parent === undefined
+    ? orientation
+    : { ...orientation, parentDirection: parent.direction };
 }
 
 /**

@@ -23,6 +23,7 @@ describe("what a block style's menu offers", () => {
       duplicate: true,
       hide: undefined,
       remove: true,
+      reasons: {},
     });
   });
 
@@ -34,6 +35,10 @@ describe("what a block style's menu offers", () => {
       duplicate: true,
       hide: "hide",
       remove: false,
+      reasons: {
+        rename: "Built-in styles keep their name",
+        remove: "Built-in styles can be hidden, not removed",
+      },
     });
     expect(
       blockStyleOffers(kind({ builtIn: true, hidden: true }), false).hide
@@ -49,14 +54,18 @@ describe("what a block style's menu offers", () => {
         duplicate: false,
         hide: undefined,
         remove: false,
+        reasons: {
+          rename: "The block's own style keeps its name",
+          remove: "The block's own style can't be removed",
+        },
       }
     );
   });
 
-  it("doesn't offer ★ to the style that already carries it", () => {
-    expect(blockStyleOffers(kind({ starred: true }), false).setDefault).toBe(
-      false
-    );
+  it("doesn't offer ★ to the style that already carries it, and says why", () => {
+    const offers = blockStyleOffers(kind({ starred: true }), false);
+    expect(offers.setDefault).toBe(false);
+    expect(offers.reasons.setDefault).toBe("Already the default");
   });
 
   it("offers nothing while read-only", () => {

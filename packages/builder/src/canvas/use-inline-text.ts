@@ -40,6 +40,7 @@
  */
 
 import { itemOfPropName, type BlockDocument } from "@nextlyhq/blocks-engine";
+import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { EditorState } from "../editor-state";
@@ -67,6 +68,11 @@ import {
   type ItemCaret,
   type ItemEdit,
 } from "./inline-text";
+import {
+  announcePlaceholder,
+  markEditedEmpty,
+  placeholderWordsAt,
+} from "./text-placeholders";
 
 /** The attribute naming the element an author is currently typing into. */
 export const EDITING_ATTRIBUTE = "data-nx-editing";
@@ -585,6 +591,7 @@ export function useInlineText(
     if (element === null) return;
     element.removeAttribute("contenteditable");
     element.removeAttribute(EDITING_ATTRIBUTE);
+    announcePlaceholder(element, undefined);
     return element;
   }, []);
 
@@ -761,6 +768,16 @@ export function useInlineText(
 
     element.setAttribute("contenteditable", "plaintext-only");
     element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
+    // The gray words an empty value shows, said to a screen reader as well.
+    announcePlaceholder(
+      element,
+      placeholderWordsAt(
+        editorRef.current.document.nodes,
+        editing.nodeId,
+        editing.prop,
+        registeredBlocks()
+      )
+    );
     element.focus();
     placeCaret(element, session.current.caretAt);
     session.current.caretAt = "all";
@@ -846,6 +863,15 @@ export function useInlineText(
     // In the capture phase: the element below stops a click's propagation.
     summary?.addEventListener("click", keepDisclosure, true);
 
+    // A line emptied by typing keeps a `<br>` for the caret, which `:empty`
+    // never matches: marked, so its placeholder shows again.
+    const markEmpty = () =>
+      markEditedEmpty(
+        element,
+        withoutPlaceholder(element, elementWords(element)) === ""
+      );
+    markEmpty();
+    element.addEventListener("input", markEmpty);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", tryToLeave);
     element.addEventListener("pointerdown", swallow);
@@ -854,6 +880,8 @@ export function useInlineText(
     return () => {
       summary?.removeEventListener("click", keepDisclosure, true);
       stopItemKeys();
+      element.removeEventListener("input", markEmpty);
+      markEditedEmpty(element, false);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", tryToLeave);
       element.removeEventListener("pointerdown", swallow);
