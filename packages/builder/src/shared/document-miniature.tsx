@@ -359,7 +359,7 @@ const PAGE_CLASS = "nx-picture__page";
  * content: drawn as plain elements in a copy that sits inside a link.
  */
 const CONTROL_SELECTOR =
-  "a, button, input, select, textarea, label, summary, details, iframe, embed, object";
+  "a, area, button, input, select, textarea, label, summary, details, iframe, embed, object";
 
 /** The attributes a plain stand-in keeps: how it looks, never what it does. */
 function keepsAttribute(name: string): boolean {
@@ -511,6 +511,18 @@ function shownContents(
   }
   return [...control.childNodes];
 }
+
+/** What makes any element a link, a focus stop, editable or draggable. */
+const SWEPT_ATTRIBUTES = new Set([
+  "href",
+  "xlink:href",
+  "tabindex",
+  "contenteditable",
+  "draggable",
+  "usemap",
+  "controls",
+  "autofocus",
+]);
 
 /** The play mark an embed's poster draws: a fixed shape, never read. */
 const PLAY_PATH = "M8 5v14l11-7z";
@@ -722,10 +734,14 @@ function plainCopy(drawn: Element): PlainCopy {
   const stands: Element[] = [];
   for (const control of [...copy.querySelectorAll(CONTROL_SELECTOR)]) {
     if (control.namespaceURI === SVG_NAMESPACE) {
-      // An SVG link only loses its address: an HTML span inside an SVG
-      // drawing would not be drawn at all.
-      control.removeAttribute("href");
-      control.removeAttributeNS(XLINK_NAMESPACE, "href");
+      // An SVG link becomes the group it draws as: an HTML span inside an
+      // SVG drawing would not be drawn at all.
+      const group = control.ownerDocument.createElementNS(SVG_NAMESPACE, "g");
+      for (const { name, value } of [...control.attributes]) {
+        group.setAttribute(name, value);
+      }
+      group.replaceChildren(...control.childNodes);
+      control.replaceWith(group);
       continue;
     }
     const original = sourceOf.get(control);
@@ -740,18 +756,22 @@ function plainCopy(drawn: Element): PlainCopy {
   for (const sheet of copy.querySelectorAll('style, link[rel="stylesheet"]')) {
     sheet.remove();
   }
+  // A final sweep of everything left, whatever its tag: nothing in the copy
+  // can be followed, focused, edited, dragged or handled (an image map's
+  // area, an SVG link's address, a handler written on any element).
+  for (const element of [copy, ...copy.querySelectorAll("*")]) {
+    for (const { name } of [...element.attributes]) {
+      if (SWEPT_ATTRIBUTES.has(name) || name.startsWith("on")) {
+        element.removeAttribute(name);
+      }
+    }
+    element.removeAttributeNS(XLINK_NAMESPACE, "href");
+  }
   // A picture's media are a still: the copy's never play or load ahead,
   // so a muted autoplaying video does not run once per tile.
   for (const media of copy.querySelectorAll("video, audio")) {
     media.removeAttribute("autoplay");
     media.setAttribute("preload", "none");
-  }
-  for (const element of copy.querySelectorAll(
-    "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
-  )) {
-    for (const name of ["tabindex", "contenteditable", "usemap", "controls"]) {
-      element.removeAttribute(name);
-    }
   }
   // A stand-in, and everything inside one, may have been styled by its tag
   // (a page's `a {}`, the browser's own button, a disclosure's icon chosen

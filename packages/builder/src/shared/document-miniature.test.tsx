@@ -110,6 +110,17 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
           placeholder: "Your name",
         }),
         createElement("input", { className: "acme-send", type: "submit" }),
+        createElement(
+          "map",
+          { name: "acme-map" },
+          createElement("area", {
+            className: "acme-area",
+            href: "/details",
+            shape: "rect",
+            coords: "0,0,10,10",
+            alt: "Details",
+          })
+        ),
         createElement("input", {
           className: "acme-secret",
           type: "hidden",
@@ -757,16 +768,17 @@ describe("a picture drawn with its links as plain text", () => {
     expect(visible?.querySelector(".acme-open")?.textContent).toBe(
       "OpenShown body"
     );
-    // SVG's own link, kept so it is still drawn, without its address.
-    const svgLink = visible?.querySelector(".acme-svg a");
-    expect(svgLink).not.toBeNull();
-    expect(svgLink?.hasAttribute("href")).toBe(false);
+    // SVG's own link, drawn as the group it is, with no address.
+    expect(visible?.querySelector(".acme-svg g")).not.toBeNull();
+    expect(visible?.querySelector(".acme-svg a")).toBeNull();
     // A field shows its value, else its placeholder; a submit its label.
     expect(visible?.querySelector(".acme-valued")?.textContent).toBe("Ada");
     const hinted = visible?.querySelector(".acme-hinted");
     expect(hinted?.textContent).toBe("Your name");
     expect(hinted?.hasAttribute("data-nx-picture-placeholder")).toBe(true);
     expect(visible?.querySelector(".acme-send")?.textContent).toBe("Submit");
+    // An image map's area is drawn as nothing to follow.
+    expect(visible?.querySelector(".acme-area")?.tagName).toBe("SPAN");
     // A hidden field stays hidden: no box, no text.
     const secret = visible?.querySelector<HTMLElement>(".acme-secret");
     expect(secret?.textContent).toBe("");
@@ -790,6 +802,32 @@ describe("a picture drawn with its links as plain text", () => {
     expect(
       visible?.querySelectorAll("select, details, summary, input")
     ).toHaveLength(0);
+  });
+
+  it("leaves nothing in the finished copy that can be followed, focused, edited or handled", () => {
+    const { container } = render(
+      <DocumentMiniature
+        documents={[
+          LINKS,
+          doc("00000000-0000-4000-8000-0000000000a9", "", "acme/controls"),
+        ]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const visible = container.querySelector('[data-slot="picture-surface"]');
+    if (visible === null) throw new Error("no picture");
+    expect(
+      visible.querySelectorAll(
+        "[href], [tabindex], [contenteditable], [draggable], a, area, button, input, select, textarea, iframe, summary, details, label, embed, object"
+      )
+    ).toHaveLength(0);
+    for (const element of visible.querySelectorAll("*")) {
+      for (const { name } of element.attributes) {
+        expect(name.startsWith("on"), `${element.tagName} ${name}`).toBe(false);
+      }
+    }
   });
 
   it("draws off screen inside the admin's root, where its styles are, and outside the row", () => {
