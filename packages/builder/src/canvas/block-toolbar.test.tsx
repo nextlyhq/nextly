@@ -1400,6 +1400,75 @@ describe("BlockToolbar", () => {
     }
   });
 
+  it("steps aside at once for words already selected when it is drawn again", () => {
+    // A drag hides the bar while the words stay selected: the bar drawn
+    // after it reads them as it starts listening, with no change to wait for.
+    const boxes = topBlockBoxes();
+    try {
+      const editor = editorSpy(pair(), "a");
+      const shown = (hidden: boolean) => (
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editor, { hidden })}
+        </div>
+      );
+      const { rerender } = render(shown(false));
+      rerender(shown(true));
+      const text = typedText("a");
+      act(() => {
+        formatBar.open({
+          element: text,
+          session: {
+            format: vi.fn(),
+            link: vi.fn(),
+            focus: vi.fn(),
+            selection: vi.fn(() => undefined),
+          },
+          actions: TEXT_FORMAT_ACTIONS,
+          finish: vi.fn(),
+        });
+        formatBar.selected({
+          collapsed: false,
+          bold: false,
+          italic: false,
+          link: null,
+        });
+      });
+      rerender(shown(false));
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      expect(bar.hasAttribute("data-typing")).toBe(true);
+    } finally {
+      act(() => formatBar.close(typedText("a")));
+      boxes.mockRestore();
+    }
+  });
+
+  it("stops listening to the format bar once it is gone", () => {
+    const boxes = topBlockBoxes();
+    const original = formatBar.subscribe;
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    const subscribe = vi
+      .spyOn(formatBar, "subscribe")
+      .mockImplementation(listener => {
+        const stop = vi.fn(original(listener));
+        stops.push(stop);
+        return stop;
+      });
+    try {
+      const view = render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      expect(stops.length).toBeGreaterThan(0);
+      view.unmount();
+      for (const stop of stops) expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+      boxes.mockRestore();
+    }
+  });
+
   it("stays when the words selected are in a block that is not selected", () => {
     const boxes = topBlockBoxes();
     try {

@@ -145,14 +145,18 @@ function isLinkLabel(
   prop: EditableProp,
   props: readonly EditableProp[]
 ): boolean {
+  // A section named, as the containers' Link is: two props placed nowhere
+  // in particular are not one setting's parts.
+  const section = prop.schema.section;
   return (
     prop.name === LINK_LABEL_PROP &&
     prop.schema.type === "text" &&
+    section !== undefined &&
     props.some(
       each =>
         each.name === "link" &&
         each.schema.type === "url" &&
-        each.schema.section === prop.schema.section
+        each.schema.section === section
     )
   );
 }
@@ -235,6 +239,11 @@ function LinkLabelField({
     live.end();
   };
   const placeholder = node === undefined ? "" : unlabelledLinkName(node, title);
+  // The words a block gives the setting to explain it, as any field's.
+  const hint =
+    typeof prop.schema.hint === "string" && prop.schema.hint !== ""
+      ? prop.schema.hint
+      : undefined;
   return (
     <div className="nx-inspector__field" data-content-control="text">
       <Label htmlFor={id}>{propLabel(prop.name, prop.schema)}</Label>
@@ -244,12 +253,18 @@ function LinkLabelField({
         disabled={disabled}
         value={live.draft}
         placeholder={placeholder}
+        {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
         onBlur={send}
         onChange={event => live.type(event.target.value, write)}
         onKeyDown={event => {
           commitOnEnter(event, send);
         }}
       />
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
