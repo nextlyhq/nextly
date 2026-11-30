@@ -22,6 +22,7 @@ import { LIGHT_TEXT_WORDS } from "../editor-words";
 import type { EditorState } from "../editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { HoveredBlockProvider, useLightTextWarning } from "./hovered-block";
 import { LightTextHint } from "./light-text-hint";
 
@@ -162,6 +163,29 @@ function landOn(
 const hint = () => screen.queryByText(LIGHT_TEXT_WORDS.hint);
 
 describe("the Use light text hint", () => {
+  /*
+   * The layer the hint is placed in covers the whole canvas and is always
+   * drawn. The chrome marker claims presses back with an unlayered rule
+   * (`canvas.css`) that outranks a layered utility such as
+   * `pointer-events-none`, so on the layer it would take every click meant
+   * for the page beneath. Only the hint box itself claims its presses.
+   */
+  it("leaves every press on the page to the page, claiming only its own box's", () => {
+    const { view } = landOn(
+      page(section("hero", "#111827", [])),
+      page(section("hero", "#111827", [text("t")])),
+      "t"
+    );
+    const box = view.container.querySelector("[data-light-text-hint]");
+    const layer = box?.parentElement;
+    expect(box?.hasAttribute(CHROME_ATTRIBUTE)).toBe(true);
+    expect(layer?.hasAttribute(CHROME_ATTRIBUTE)).toBe(false);
+    // Nothing else of the hint's claims presses, with the hint shown or not.
+    expect(
+      view.container.querySelectorAll(`[${CHROME_ATTRIBUTE}]`)
+    ).toHaveLength(1);
+  });
+
   it("shows for a text block added to a dark section, and marks it in the block card", () => {
     landOn(
       page(section("hero", "#111827", [])),
