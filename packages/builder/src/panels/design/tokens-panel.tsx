@@ -1187,12 +1187,7 @@ function Group({
   // A search opens every group it matches in and folds none; the folds come
   // back as they were once it is cleared.
   const { foldKey, folded } = foldOf(group, named, folds, searching, part);
-  // A value of this list dropped on its heading goes to its end; colours
-  // have their own drop.
-  const listDrop = useValueListDrop(
-    group === "colours" ? [] : entries.map(entry => entry.row.identity),
-    !readOnly
-  );
+  const { empty, addTo } = listOf(group, named, part);
   return (
     <section
       className="nx-vars__group"
@@ -1214,16 +1209,14 @@ function Group({
         folded={folded}
         searching={searching}
         summary={folded ? summary : null}
-        drop={listDrop}
+        // A value of this list dropped on its heading goes to its end;
+        // colours have their own drop.
+        list={group === "colours" || readOnly ? undefined : entries}
       />
       {folded ? null : (
         <GroupRows
           entries={entries}
-          empty={
-            named === undefined
-              ? (part?.empty ?? ADDS[group].empty)
-              : NEW_GROUP_EMPTY
-          }
+          empty={empty}
           searching={searching}
           openKey={openKey}
         >
@@ -1237,12 +1230,25 @@ function Group({
           folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
-            onAdd(what, from, named?.name ?? part?.addTo);
+            onAdd(what, from, addTo);
           }}
         />
       )}
     </section>
   );
+}
+
+/**
+ * What a list says while empty, and the display group its add row puts a
+ * new variable in: a named group of colours', the Spacing steps', or none.
+ */
+function listOf(
+  group: VariableGroup,
+  named: { readonly name: string } | undefined,
+  part: ListPart | undefined
+): { empty: string; addTo: string | undefined } {
+  if (named !== undefined) return { empty: NEW_GROUP_EMPTY, addTo: named.name };
+  return { empty: part?.empty ?? ADDS[group].empty, addTo: part?.addTo };
 }
 
 /**
@@ -1281,11 +1287,11 @@ function GroupHead({
   folded,
   searching,
   summary,
-  drop,
+  list,
 }: {
   id: string;
-  /** A list of values' drop, where a dragged value goes to its end. */
-  drop: React.HTMLAttributes<HTMLDivElement>;
+  /** A list of values, which a dragged value of it is dropped at the end of. */
+  list: readonly VariableEntry[] | undefined;
   /** A named group of colours' name. */
   name: string | undefined;
   foldKey: string;
@@ -1299,6 +1305,10 @@ function GroupHead({
 }): React.JSX.Element {
   // A colour dropped on a named group's heading goes to its end.
   const dropOnHead = useColourGroupDrop(name ?? "");
+  const drop = useValueListDrop(
+    (list ?? []).map(entry => entry.row.identity),
+    list !== undefined
+  );
   return (
     <div
       className="nx-vars__group-head"

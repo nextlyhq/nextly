@@ -56,7 +56,7 @@ import {
 } from "../../styles/shared-style-library";
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
-import { UpAndDown } from "./colour-move-items";
+import { dragHandle, dropPlace, UpAndDown } from "./colour-move-items";
 import { usePanelFontStyle } from "./panel-fonts";
 import { removeSharedStylesThrough } from "./shared-style-details";
 import type {
@@ -135,9 +135,9 @@ export function TextStylesSection(
         className="nx-vars__group-head"
         // A text style dropped on the heading goes to the list's end.
         {...(writable
-          ? headingDrop({ dragging, setDragging }, id =>
-              moveTextStyleIn(props, listed, id, { before: undefined })
-            )
+          ? dropPlace(dragging, setDragging, id => {
+              moveTextStyleIn(props, listed, id, { before: undefined });
+            })
           : {})}
       >
         <h3 className="nx-vars__group-name" id={headingId}>
@@ -475,46 +475,11 @@ function lineDrag(
   move: (id: string, to: OrderMove) => void
 ): React.HTMLAttributes<HTMLDivElement> {
   return {
-    draggable: true,
-    onDragStart: event => {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", id);
-      drag.setDragging(id);
-    },
-    onDragEnd: () => drag.setDragging(null),
-    onDragOver: event => {
-      if (drag.dragging === null) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    },
-    onDrop: event => {
-      event.preventDefault();
-      const dragged = drag.dragging;
-      drag.setDragging(null);
-      if (dragged === null || dragged === id) return;
+    ...dragHandle(id, drag.setDragging),
+    ...dropPlace(drag.dragging, drag.setDragging, dragged => {
       // The dragged style moves, before this one.
-      move(dragged, { before: id });
-    },
-  };
-}
-
-/** The heading's drop: a dragged text style goes to the list's end. */
-function headingDrop(
-  drag: TextStyleDrag,
-  move: (id: string) => void
-): React.HTMLAttributes<HTMLDivElement> {
-  return {
-    onDragOver: event => {
-      if (drag.dragging === null) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    },
-    onDrop: event => {
-      event.preventDefault();
-      const dragged = drag.dragging;
-      drag.setDragging(null);
-      if (dragged !== null) move(dragged);
-    },
+      if (dragged !== id) move(dragged, { before: id });
+    }),
   };
 }
 

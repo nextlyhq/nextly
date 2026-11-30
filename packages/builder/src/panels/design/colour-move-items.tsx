@@ -24,7 +24,12 @@ import * as React from "react";
 
 import { DESIGN_ORDER_WORDS } from "../../editor-words";
 
-import { ColourGroupHostContext, useColourGroupNames } from "./colour-group-ui";
+import {
+  ColourGroupHostContext,
+  useColourGroupNames,
+  useColourRowDrag,
+  useColourRowMove,
+} from "./colour-group-ui";
 import { colourGroups, moveColour, moveColourToGroup } from "./colour-groups";
 import { DesignMenuItem } from "./design-menu-item";
 import {
@@ -198,7 +203,7 @@ export function ValueMoveItems({
  * and Alt+Down; `undefined` for a colour. A move past either end changes
  * nothing. The panel is told after, so the row keeps the focus.
  */
-export function useValueRowMove(
+function useValueRowMove(
   row: {
     readonly key: string;
     readonly identity: string;
@@ -217,28 +222,64 @@ export function useValueRowMove(
   };
 }
 
-/** A dragged value dropped: before a row of its list, or at its end. */
-function dropValue(
-  host: ValueOrderHost,
+/** Where a drop sends a dragged value: before a row of its list, or last. */
+function landValue(
   tokens: SiteTokenSet,
   onChange: (tokens: SiteTokenSet) => void,
+  dragged: string,
   before: string | undefined,
   /** The list dropped on, by identity: a drop on another list does nothing. */
   list: readonly string[]
 ): void {
-  const dragged = host.dragging;
-  host.setDragging(null);
-  if (dragged === null || !list.includes(dragged)) return;
+  if (!list.includes(dragged)) return;
   const next = moveVariable(tokens, dragged, { before });
   if (next !== undefined) onChange(next);
 }
 
-/** What a drop target that takes a dragged value accepts. */
-function acceptsDrag(host: ValueOrderHost): React.DragEventHandler {
-  return event => {
-    if (host.dragging === null) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
+/**
+ * A row that can be picked up and dragged, by id: one drawing of a drag's
+ * start for Design's values and text styles.
+ */
+export function dragHandle(
+  id: string,
+  setDragging: (id: string | null) => void
+): Pick<
+  React.HTMLAttributes<HTMLElement>,
+  "draggable" | "onDragStart" | "onDragEnd"
+> {
+  return {
+    draggable: true,
+    onDragStart: event => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+      setDragging(id);
+    },
+    onDragEnd: () => setDragging(null),
+  };
+}
+
+/**
+ * A place a dragged row can be dropped on: `land` is told what was dragged.
+ * `own` keeps the drop from reaching a place around this one as well.
+ */
+export function dropPlace(
+  dragging: string | null,
+  setDragging: (id: string | null) => void,
+  land: (dragged: string) => void,
+  own = false
+): Pick<React.HTMLAttributes<HTMLElement>, "onDragOver" | "onDrop"> {
+  return {
+    onDragOver: event => {
+      if (dragging === null) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    },
+    onDrop: event => {
+      event.preventDefault();
+      if (own) event.stopPropagation();
+      setDragging(null);
+      if (dragging !== null) land(dragging);
+    },
   };
 }
 
@@ -247,7 +288,7 @@ function acceptsDrag(host: ValueOrderHost): React.DragEventHandler {
  * dropped on it lands before it. Nothing for a colour, which has its own,
  * or where the row cannot change.
  */
-export function useValueRowDrag(
+function useValueRowDrag(
   row: { readonly identity: string; readonly kind: string },
   tokens: SiteTokenSet,
   onChange: (tokens: SiteTokenSet) => void,
@@ -257,26 +298,47 @@ export function useValueRowDrag(
   if (host === undefined || !changing || isColourRow(row)) return {};
   const { identity } = row;
   return {
-    draggable: true,
-    onDragStart: event => {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", identity);
-      host.setDragging(identity);
-    },
-    onDragEnd: () => host.setDragging(null),
-    onDragOver: acceptsDrag(host),
-    onDrop: event => {
-      event.preventDefault();
-      event.stopPropagation();
-      dropValue(
-        host,
-        tokens,
-        onChange,
-        identity,
-        variableList(tokens, identity)
-      );
-    },
+    ...dragHandle(identity, host.setDragging),
+    ...dropPlace(
+      host.dragging,
+      host.setDragging,
+      dragged =>
+        landValue(
+          tokens,
+          onChange,
+          dragged,
+          identity,
+          variableList(tokens, identity)
+        ),
+      true
+    ),
   };
+}
+
+/**
+ * A row's moves, by its kind: Alt+Up and Alt+Down, and its drag, a colour's
+ * in the colour order, any other value's within its own list.
+ */
+export function useRowMoves(
+  row: {
+    readonly key: string;
+    readonly identity: string;
+    readonly kind: string;
+  },
+  tokens: SiteTokenSet,
+  onChange: (tokens: SiteTokenSet) => void,
+  changing: boolean
+): {
+  move: ((by: -1 | 1) => void) | undefined;
+  drag: React.LiHTMLAttributes<HTMLLIElement>;
+} {
+  const colourMove = useColourRowMove(row, tokens, onChange);
+  const valueMove = useValueRowMove(row, tokens, onChange);
+  const colourDrag = useColourRowDrag(row);
+  const valueDrag = useValueRowDrag(row, tokens, onChange, changing);
+  return isColourRow(row)
+    ? { move: colourMove, drag: colourDrag }
+    : { move: valueMove, drag: valueDrag };
 }
 
 /**
@@ -289,11 +351,7 @@ export function useValueListDrop(
 ): React.HTMLAttributes<HTMLDivElement> {
   const host = React.useContext(ValueOrderContext);
   if (host === undefined || !changing || list.length === 0) return {};
-  return {
-    onDragOver: acceptsDrag(host),
-    onDrop: event => {
-      event.preventDefault();
-      dropValue(host, host.tokens, host.commit, undefined, list);
-    },
-  };
+  return dropPlace(host.dragging, host.setDragging, dragged =>
+    landValue(host.tokens, host.commit, dragged, undefined, list)
+  );
 }

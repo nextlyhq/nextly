@@ -36,8 +36,7 @@ import {
 import { colourHexOf } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
 
-import { useColourRowDrag, useColourRowMove } from "./colour-group-ui";
-import { useValueRowDrag, useValueRowMove } from "./colour-move-items";
+import { useRowMoves } from "./colour-move-items";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
 import { usePanelFont } from "./panel-fonts";
@@ -124,19 +123,14 @@ export function VariableRow({
   const handOff = useHandOff(opened);
   const shown = shownName(entry);
   const changing = !readOnly && token !== undefined;
-  // Every row moves with Alt+Up and Alt+Down: a colour in the colour order,
-  // any other value within its own list.
-  const colourMove = useColourRowMove(entry.row, tokens, onChange);
-  const valueMove = useValueRowMove(entry.row, tokens, onChange);
+  // Every row moves with Alt+Up and Alt+Down and can be dragged: a colour
+  // in the colour order, any other value within its own list.
+  const { move, drag } = useRowMoves(entry.row, tokens, onChange, changing);
   const onKeyDown = rowKeys(changing, {
     rename: setRenaming,
     menu: setMenuOpen,
-    move: colourMove ?? valueMove,
+    move,
   });
-  // And can be dragged to another place, by the same two rules.
-  const colourDrag = useColourRowDrag(entry.row);
-  const valueDrag = useValueRowDrag(entry.row, tokens, onChange, changing);
-  const drag = entry.row.kind === "color" ? colourDrag : valueDrag;
   return (
     <li className="nx-vars__item" data-open={markOf(open)} {...drag}>
       <Popover open={open} onOpenChange={opened} modal>
