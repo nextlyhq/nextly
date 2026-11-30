@@ -134,10 +134,13 @@ export interface SinglePreviewConfig {
 
 export interface SingleAdminOptions {
   /**
-   * Group name for organizing Singles in the sidebar.
-   * Singles with the same group appear together under a common heading.
+   * The Content menu group: the heading the Single is listed under in the
+   * admin's Content panel, written as it is shown ("Site"). Collections and
+   * Singles that name the same group are listed together.
    *
-   * @example 'Settings', 'Navigation', 'Content'
+   * This is the one group setting; it replaces `sidebarGroup`.
+   *
+   * @example 'Site', 'Navigation', 'Marketing'
    */
   group?: string;
 
@@ -160,7 +163,13 @@ export interface SingleAdminOptions {
   /** Sort order within sidebar group (lower = higher position, default: 100) */
   order?: number;
 
-  /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+  /**
+   * A custom group's slug, named through the site's stored custom groups.
+   * Still read as the Content menu group when `group` is not set, with a note
+   * at a development start; where both are set and differ, `group` wins.
+   *
+   * @deprecated Use `group`, the group's name as shown (`group: "Blog"`).
+   */
   sidebarGroup?: string;
 
   /**
