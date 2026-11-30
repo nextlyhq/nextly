@@ -294,6 +294,23 @@ describe("which field fills each part", () => {
         { name: "publishedAt", type: "date" },
       ])
     );
+    // A date field holding several dates is passed over too: it can't fill
+    // one line of text.
+    expect(
+      partsOf(
+        withFields([
+          { name: "dates", type: "date", hasMany: true },
+          { name: "publishedAt", type: "date" },
+        ])
+      ).map(part => part.bindings)
+    ).toEqual([
+      {
+        text: {
+          $bind: "publishedAt",
+          format: { type: "date", options: { dateStyle: "long" } },
+        },
+      },
+    ]);
     expect(parts).toEqual([
       {
         type: "core/text",

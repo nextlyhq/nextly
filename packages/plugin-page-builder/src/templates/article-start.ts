@@ -221,7 +221,8 @@ function datedField(
   fields: readonly StoredField[]
 ): { readonly name: string; readonly format: BindingFormat } | undefined {
   for (const field of fields) {
-    if (field.type !== "date") continue;
+    // A field holding several dates can't fill one line of text.
+    if (field.type !== "date" || field.hasMany === true) continue;
     const appearance = pickerAppearanceOf(field);
     if (appearance === "timeOnly") continue;
     return {
@@ -394,17 +395,34 @@ function adminCondition(
     return undefined;
   }
   if (!onOneValue(on, bodies)) return undefined;
-  const legacy = shown.operator === undefined && shown.equals !== undefined;
-  const operator = legacy ? "equals" : (shown.operator ?? "equals");
-  const value = legacy ? shown.equals : shown.value;
-  const op =
-    typeof operator === "string" ? ADMIN_OPERATORS[operator] : undefined;
+  const { op, value } = adminTestOf(shown);
   if (op === undefined) return undefined;
   if (!op.takesValue) return { field: on, op: op.op };
   // The admin reads a missing value as "", equal to an empty one, and a
   // block reads every empty value as equal to nothing: only a value that is
   // set compares the same way on both.
   return isSetValue(value) ? { field: on, op: op.op, value } : undefined;
+}
+
+/**
+ * An admin field condition's test, read as the admin reads it: its
+ * `operator` and `value`, or the older `{ equals }` as `equals`. The test is
+ * undefined where a block's condition has no operator deciding it the same.
+ */
+function adminTestOf(shown: Record<string, unknown>): {
+  readonly op: (typeof ADMIN_OPERATORS)[string] | undefined;
+  readonly value: unknown;
+} {
+  const legacy = shown.operator === undefined && shown.equals !== undefined;
+  const operator = legacy ? "equals" : (shown.operator ?? "equals");
+  return {
+    // An own key only, so `toString` is no operator.
+    op:
+      typeof operator === "string" && Object.hasOwn(ADMIN_OPERATORS, operator)
+        ? ADMIN_OPERATORS[operator]
+        : undefined,
+    value: legacy ? shown.equals : shown.value,
+  };
 }
 
 /**
