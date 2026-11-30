@@ -460,3 +460,11 @@ export const STARTER_VALUE_WORDS = {
   startersHeading: "Starter values",
   pill: "pill",
 } as const;
+
+/**
+ * A size field's unit menu: the heading the less common units sit under,
+ * after px, %, Auto and, on a width, Fit content.
+ */
+export const UNIT_MENU_WORDS = {
+  more: "More",
+} as const;

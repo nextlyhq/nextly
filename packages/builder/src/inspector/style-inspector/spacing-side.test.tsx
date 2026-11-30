@@ -188,14 +188,39 @@ describe("a spacing-box side", () => {
     expect(own).toEqual(["Md 16px", "Xl 64px", "Sm 8px"]);
   });
 
+  it("lists the padding presets first on a padding, then the rest of the spacing", () => {
+    mount(undefined, {
+      tokens: [
+        { name: "space.sm", kind: "dimension", values: { light: "8px" } },
+        { name: "space.stack", kind: "dimension", values: { light: "16px" } },
+        { name: "space.card", kind: "dimension", values: { light: "24px" } },
+        { name: "space.gutter", kind: "dimension", values: { light: "32px" } },
+      ],
+    });
+    fireEvent.click(side("Padding top"));
+    const presets = radios("Presets");
+    // Found by value: the site's defaults are listed too, under their own
+    // names, as every site's are.
+    const at = (value: string): number =>
+      presets.findIndex(preset => preset.endsWith(` ${value}`));
+    expect(presets[0]).toBe("None 0");
+    // The paddings first, smallest first (Card 24px, Gutter 32px), then the
+    // rest of the spacing, smallest first (8px, then the gap's 16px).
+    expect(at("24px")).toBeGreaterThan(0);
+    expect(at("24px")).toBeLessThan(at("32px"));
+    expect(at("32px")).toBeLessThan(at("8px"));
+    expect(at("8px")).toBeLessThan(at("16px"));
+  });
+
   it("opens a popover titled with a top side: presets, a number with its unit, and Apply to", () => {
     mount();
     fireEvent.click(side("Padding top"));
     const popover = screen.getByRole("dialog", { name: "Padding top" });
-    // "None" first, then the site's spacing variables smallest first; a
-    // radius is not a spacing preset.
+    // "None" first, then the site's paddings, then the rest of its spacing
+    // smallest first; a radius is not a spacing preset.
     const presets = radios("Presets");
-    expect(presets.slice(0, 2)).toEqual(["None 0", "Sm 8px"]);
+    expect(presets[0]).toBe("None 0");
+    expect(presets.indexOf("Sm 8px")).toBeLessThan(presets.indexOf("Md 16px"));
     // Smallest first; a radius is not a spacing preset.
     expect(presets.indexOf("Md 16px")).toBeLessThan(presets.indexOf("Xl 64px"));
     expect(presets.some(preset => preset.startsWith("Pill"))).toBe(false);

@@ -32,6 +32,7 @@ import type {
   BreakpointSource,
 } from "../../styles/style-provenance";
 import type { StyleAddress, StylePolicy } from "../../styles/style-values";
+import { measurementOfText } from "../../styles/style-numeric";
 import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
@@ -188,8 +189,10 @@ function readsVariable(value: string): boolean {
  * here. Read from the same answer as the dot, so the two never disagree.
  *
  * A text size that reads a variable (Site text's heading sizes) is shown as
- * the size the canvas draws it at, at the device being edited, and not at
- * all where the canvas hasn't measured it: an author never sees the CSS. The
+ * the variable's own value where the site defines it as one length ("2.25rem",
+ * which the field reads out in px too); otherwise as the size the canvas
+ * draws it at, at the device being edited, and not at all where the canvas
+ * hasn't measured it: an author never sees the CSS. The
  * dot beside the label says where it comes from ("From Site text: Heading
  * 2"). Other values pass as they are: a spacing side names the variable it
  * reads from the value itself.
@@ -198,7 +201,8 @@ function inheritedShown(
   stored: StyleValue | undefined,
   answer: ProvenanceAnswer | undefined,
   leaf: StyleControl["leaf"],
-  rendered: RenderedLengthsValue
+  rendered: RenderedLengthsValue,
+  ownValue: (value: string) => string | undefined
 ): string | undefined {
   if (stored !== undefined || answer?.provenance.kind !== "inherited") {
     return undefined;
@@ -206,7 +210,9 @@ function inheritedShown(
   const value = answer.provenance.entry.value;
   const read = Object.hasOwn(RENDERED_TEXT_SIZES, leaf.cssProperty);
   if (!read || !readsVariable(value)) return value;
-  return rendered[leaf.cssProperty];
+  // The site's own value where it defines the variable, in the unit it is
+  // written in ("2.25rem"); else the size the canvas measured.
+  return ownValue(value) ?? rendered[leaf.cssProperty];
 }
 
 /**
@@ -355,14 +361,27 @@ export function StyleControlField({
   const answer = provenanceOf(control.leaf);
   // The sizes the canvas drew the block at, for an inherited variable.
   const rendered = React.useContext(RenderedLengths);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
   // In words where its number says nothing ("Gives way first"); the
-  // declaration it stands for is kept for the tooltip and the CSS names.
+  // declaration it stands for is kept for the tooltip and the CSS names. A
+  // text size read through a site variable shows that variable's own length
+  // ("2.25rem"), which the field also reads out in px.
   const plain = plainInherited(
     control.leaf.cssProperty,
-    inheritedShown(stored, answer, control.leaf, rendered)
+    inheritedShown(stored, answer, control.leaf, rendered, read => {
+      const own = inheritedVariable(
+        read,
+        control.leaf,
+        tokens,
+        tokenPrefix,
+        activeTokenMode(prefersDark)
+      );
+      return own !== undefined && measurementOfText(own.value) !== undefined
+        ? own.value
+        : undefined;
+    })
   );
   const inherited = plain?.shown;
-  const tokenPrefix = React.useContext(TokenPrefixContext);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);

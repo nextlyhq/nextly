@@ -1353,3 +1353,16 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+
+/*
+ * A size in rem or em read out in px after its unit ("2.25 rem ▾ · 36 px"),
+ * inside the field's one box: muted as the unit is, kept on one line, and
+ * never shrunk past its words, so the number and the unit keep their room.
+ */
+.nx-style-inspector__px-reading {
+  flex: 0 0 auto;
+  padding-inline-end: 0.5rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-builder-text-muted);
+}

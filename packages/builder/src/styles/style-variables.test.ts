@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { foldedLeaf, variablesFor } from "./style-colour";
 import {
   lengthInPx,
+  suitsField,
   tokenForTypedName,
   variableValueText,
   variableSample,
@@ -578,5 +579,31 @@ describe("a corner large enough to round any block", () => {
     expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
       "9999px"
     );
+  });
+});
+
+describe("suitsField", () => {
+  const named = (name: string) => ({ identity: name, name });
+
+  it.each([
+    ["space.stack", "gap", true],
+    ["space.columns", "column-gap", true],
+    ["gap.wide", "row-gap", true],
+    ["space.card", "gap", false],
+    ["space.section-y-compact", "padding-block-start", true],
+    ["space.gutter-roomy", "padding-inline-end", true],
+    ["space.card", "padding", true],
+    ["space.stack", "padding-block-start", false],
+    ["space.md", "gap", false],
+    ["space.md", "padding-block-start", false],
+    ["space.card", "margin-block-start", false],
+  ] as const)("%s suits %s: %s", (name, css, suits) => {
+    expect(suitsField(named(name), css)).toBe(suits);
+  });
+
+  it("keeps a renamed variable suiting the field its identity was made for", () => {
+    expect(
+      suitsField({ identity: "space.card", name: "space.box-inner" }, "padding")
+    ).toBe(true);
   });
 });

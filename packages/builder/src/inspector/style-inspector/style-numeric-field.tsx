@@ -15,7 +15,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -23,6 +25,7 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
+import { UNIT_MENU_WORDS } from "../../editor-words";
 import {
   focusVariableAfterPick,
   pickedVariable,
@@ -35,6 +38,7 @@ import {
   CSS_NUMBER,
   measurementOf,
   measurementOfText,
+  pxReadingOf,
   scrubbedValue,
   scrubOrigin,
   steppedValue,
@@ -300,7 +304,33 @@ export function NumericField({
         keywords={keywords}
         draft={draft}
       />
+      {showUnits && !unitMenu.isKeyword ? (
+        // An empty field reads out the value reaching it, which it shows.
+        <PxReading
+          draft={draft === "" ? (inheritedHint ?? "") : draft}
+          unit={unit}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * A value in rem or em read in px beside its unit, "· 36 px" after "2.25"
+ * and "rem", so a size written relative to the text reads as the size the
+ * page draws at the site's root. Nothing for any other unit.
+ */
+function PxReading({
+  draft,
+  unit,
+}: {
+  draft: string;
+  unit: string;
+}): React.JSX.Element | null {
+  const px = pxReadingOf(draft, unit);
+  if (px === undefined) return null;
+  return (
+    <span className="nx-style-inspector__px-reading">{`· ${String(px)} px`}</span>
   );
 }
 
@@ -460,9 +490,48 @@ function UnitMenu({
   );
 }
 
+/** The units an author reaches for first, listed above "More". */
+const FIRST_UNITS: readonly string[] = ["px", "%"];
+
+/** The widths, whose menus list Fit content first too. */
+const WIDTH_PROPERTIES: ReadonlySet<string> = new Set([
+  "width",
+  "min-width",
+  "max-width",
+]);
+
 /**
- * A unit menu's own choices: a stored unit it doesn't list, its units, and
- * its keywords after a line. Nothing where no unit choice could act.
+ * A unit menu's choices by how often an author reaches for them: px, %,
+ * Auto and, on a width, Fit content first; the other units under "More";
+ * the other keywords after a line. Each only where the field takes it, in
+ * the order the field lists them.
+ */
+function unitMenuGroups(
+  units: readonly string[],
+  keywords: readonly string[],
+  cssProperty: string
+): {
+  readonly first: readonly string[];
+  readonly firstKeywords: readonly string[];
+  readonly more: readonly string[];
+  readonly otherKeywords: readonly string[];
+} {
+  const common = WIDTH_PROPERTIES.has(cssProperty)
+    ? ["auto", "fit-content"]
+    : ["auto"];
+  const firstKeywords = common.filter(keyword => keywords.includes(keyword));
+  return {
+    first: units.filter(unit => FIRST_UNITS.includes(unit)),
+    firstKeywords,
+    more: units.filter(unit => !FIRST_UNITS.includes(unit)),
+    otherKeywords: keywords.filter(keyword => !firstKeywords.includes(keyword)),
+  };
+}
+
+/**
+ * A unit menu's own choices: a stored unit it doesn't list, then its units
+ * and keywords as {@link unitMenuGroups} orders them. Nothing where no unit
+ * choice could act.
  */
 function UnitItems({
   shown,
@@ -480,22 +549,57 @@ function UnitItems({
   draft: string;
 }): React.JSX.Element | null {
   if (!shown) return null;
+  const groups = unitMenuGroups(units, keywords, cssProperty);
   return (
     <>
       {extraUnit === null ? null : (
         <SelectItem value={extraUnit}>{extraUnit}</SelectItem>
       )}
-      {units.map(choice => (
+      {groups.first.map(choice => (
         <SelectItem key={choice} value={choice}>
           {choice}
         </SelectItem>
       ))}
+      {groups.firstKeywords.map(keyword => (
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
+      ))}
+      {groups.more.length === 0 ? null : (
+        <SelectGroup>
+          <SelectLabel className="nx-style-inspector__unit-more">
+            {UNIT_MENU_WORDS.more}
+          </SelectLabel>
+          {groups.more.map(choice => (
+            <SelectItem key={choice} value={choice}>
+              {choice}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      )}
       <KeywordItems
         cssProperty={cssProperty}
-        keywords={keywords}
+        keywords={groups.otherKeywords}
         draft={draft}
       />
     </>
+  );
+}
+
+/** One keyword in a unit menu, in words, with its CSS spelling in the tooltip. */
+function KeywordItem({
+  cssProperty,
+  keyword,
+}: {
+  cssProperty: string;
+  keyword: string;
+}): React.JSX.Element {
+  return (
+    <SelectItem value={keyword} title={keyword}>
+      {keywordLabel(cssProperty, keyword)}
+    </SelectItem>
   );
 }
 
@@ -536,9 +640,11 @@ function KeywordItems({
     <>
       <SelectSeparator />
       {offered.map(keyword => (
-        <SelectItem key={keyword} value={keyword} title={keyword}>
-          {keywordLabel(cssProperty, keyword)}
-        </SelectItem>
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
       ))}
     </>
   );
