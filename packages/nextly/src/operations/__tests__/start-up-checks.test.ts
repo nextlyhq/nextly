@@ -950,6 +950,76 @@ describe("old agent tool names", () => {
   });
 });
 
+describe("the releases an old name is kept for", () => {
+  /** The list's refusal of `posts.publish` declaring the old name `publish` with these releases. */
+  const refusedFor = (addedIn: string, removableFrom: string) =>
+    refusal({
+      core: [
+        writeOperation({
+          aliases: [{ command: ["publish"], addedIn, removableFrom }],
+        }),
+      ],
+    });
+
+  /** The list's answer for those releases: the operation listed, or the refusal. */
+  const kept = async (addedIn: string, removableFrom: string) =>
+    (
+      await assembleOperationList({
+        core: [
+          writeOperation({
+            aliases: [{ command: ["publish"], addedIn, removableFrom }],
+          }),
+        ],
+      })
+    ).byId("posts.publish")?.aliases;
+
+  it("refuses a release that is not a version", async () => {
+    expect(await refusedFor("soon", "0.2.0")).toEqual([
+      'Operation "posts.publish" from core: its old name "nextly publish" names "soon" as a release, which is not a version',
+    ]);
+    expect(await refusedFor("0.1.0", "later")).toEqual([
+      'Operation "posts.publish" from core: its old name "nextly publish" names "later" as a release, which is not a version',
+    ]);
+  });
+
+  it.each([
+    ["the same release", "0.1.0", "0.1.0", "0.1.3"],
+    ["two patches on", "0.1.0", "0.1.2", "0.1.3"],
+    ["an earlier release", "0.2.0", "0.1.9", "0.2.3"],
+    ["two betas on", "0.1.0-beta.4", "0.1.0-beta.6", "0.1.0-beta.7"],
+  ])(
+    "refuses removing it sooner than three releases after its rename: %s",
+    async (_what, addedIn, removableFrom, earliest) => {
+      expect(await refusedFor(addedIn, removableFrom)).toEqual([
+        `Operation "posts.publish" from core: its old name "nextly publish" may be removed from ${removableFrom}, before ${earliest}: an old name is kept until the first beta and for at least three releases after the one that renamed it (${addedIn})`,
+      ]);
+    }
+  );
+
+  // Three alpha releases can come within days, so an old name added in an alpha also stays until
+  // the first beta, which comes later than three alphas.
+  it("refuses removing an alpha's old name before the first beta, however many alphas on", async () => {
+    expect(await refusedFor("0.0.2-alpha.90", "0.0.2-alpha.120")).toEqual([
+      'Operation "posts.publish" from core: its old name "nextly publish" may be removed from 0.0.2-alpha.120, before 0.0.2-beta.0: an old name is kept until the first beta and for at least three releases after the one that renamed it (0.0.2-alpha.90)',
+    ]);
+  });
+
+  it.each([
+    ["three patches on", "0.1.0", "0.1.3"],
+    ["a later minor", "0.1.0", "0.2.0"],
+    ["the first beta after an alpha", "0.0.2-alpha.90", "0.0.2-beta.0"],
+    ["a later stable release after an alpha", "0.0.2-alpha.90", "0.1.0"],
+    ["three betas on", "0.1.0-beta.4", "0.1.0-beta.7"],
+  ])(
+    "keeps an old name kept long enough: %s",
+    async (_what, addedIn, removableFrom) => {
+      expect(await kept(addedIn, removableFrom)).toEqual([
+        { command: ["publish"], addedIn, removableFrom },
+      ]);
+    }
+  );
+});
+
 describe("what the list copies", () => {
   it("copies a declaration made as a class instance", async () => {
     class Declared {

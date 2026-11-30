@@ -14,6 +14,7 @@
 // Each function on its own: semver's root loads every one it has.
 import compareVersions from "semver/functions/compare.js";
 import incrementVersion from "semver/functions/inc.js";
+import parseVersion from "semver/functions/parse.js";
 import validVersion from "semver/functions/valid.js";
 
 import { SLUG_PATTERN } from "../shared/slug-pattern";
@@ -522,21 +523,75 @@ const exitCodesProblems: DefinitionCheck = op => {
   return problems;
 };
 
+/**
+ * The earliest release an old command name added in `addedIn` may be removed from: three releases
+ * after it (the prerelease number for a prerelease, the patch otherwise) and, for one added in a
+ * prerelease before the first beta, not before that beta. Alpha releases can come days apart, so
+ * three of them alone would not give a script that types the old name time to change.
+ */
+function earliestOldNameRemoval(addedIn: string): string | null {
+  const parsed = parseVersion(addedIn);
+  if (parsed === null) return null;
+  const prerelease = parsed.prerelease.length > 0;
+  let threeOn: string | null = addedIn;
+  for (let release = 0; release < 3 && threeOn !== null; release++) {
+    threeOn = incrementVersion(threeOn, prerelease ? "prerelease" : "patch");
+  }
+  if (threeOn === null || !prerelease) return threeOn;
+  const firstBeta = `${parsed.major}.${parsed.minor}.${parsed.patch}-beta.0`;
+  return compareVersions(threeOn, firstBeta) < 0 ? firstBeta : threeOn;
+}
+
+/**
+ * Why one old command name's releases do not keep it long enough, or undefined where they do:
+ * each must be a version, and the earliest release that may remove it no sooner than
+ * `earliestOldNameRemoval`, both releases named so the declaration can be fixed.
+ */
+function oldNameReleaseProblem(
+  words: readonly string[],
+  addedIn: string,
+  removableFrom: string
+): string | undefined {
+  const name = `"nextly ${words.join(" ")}"`;
+  const notVersion = [addedIn, removableFrom].find(
+    release => validVersion(release) === null
+  );
+  if (notVersion !== undefined) {
+    return `its old name ${name} names ${quoted(notVersion)} as a release, which is not a version`;
+  }
+  const earliest = earliestOldNameRemoval(addedIn);
+  if (earliest !== null && compareVersions(removableFrom, earliest) < 0) {
+    return `its old name ${name} may be removed from ${removableFrom}, before ${earliest}: an old name is kept until the first beta and for at least three releases after the one that renamed it (${addedIn})`;
+  }
+  return undefined;
+}
+
+/** One old name's problems: its words, then the releases that bound it. */
+function oldNameProblems(alias: OperationDefinition["aliases"][number]) {
+  const problems = commandProblems(alias?.command, "old name");
+  if (
+    !isNonEmptyText(alias?.addedIn) ||
+    !isNonEmptyText(alias?.removableFrom)
+  ) {
+    problems.push(
+      "an old name does not say the release that added it and the earliest that may remove it"
+    );
+    return problems;
+  }
+  // The releases are read only once the words could be, so the problem can name the old name.
+  if (problems.length > 0) return problems;
+  const release = oldNameReleaseProblem(
+    alias.command,
+    alias.addedIn,
+    alias.removableFrom
+  );
+  return release === undefined ? problems : [...problems, release];
+}
+
 /** Its old names, each with the releases that bound it. */
 const aliasesProblems: DefinitionCheck = op => {
   if (!Array.isArray(op.aliases)) return ["it does not list its old names"];
-  return op.aliases.flatMap(alias => {
-    const problems = commandProblems(alias?.command, "old name");
-    if (
-      !isNonEmptyText(alias?.addedIn) ||
-      !isNonEmptyText(alias?.removableFrom)
-    ) {
-      problems.push(
-        "an old name does not say the release that added it and the earliest that may remove it"
-      );
-    }
-    return problems;
-  });
+  return op.aliases.flatMap(oldNameProblems);
 };
 
 /**

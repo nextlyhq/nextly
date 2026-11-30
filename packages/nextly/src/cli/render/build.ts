@@ -17,13 +17,18 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { OperationDefinition } from "../../operations/definition";
 import { lazyAction } from "../lazy-action";
 
+import { addAliasCommands, type LeafOptions } from "./aliases";
 import { singularAliasOf } from "./names";
 
-/** What a built command is made from: an operation's ID, words and summary. */
+/**
+ * What a built command is made from: an operation's ID, words and summary, and the old names it
+ * still answers to, where it has any (`aliases.ts`).
+ */
 export type BuiltOperation = Pick<
   OperationDefinition,
   "id" | "command" | "summary"
->;
+> &
+  Partial<Pick<OperationDefinition, "aliases">>;
 
 /**
  * Runs `operation` for the command Commander parsed, which carries the
@@ -56,19 +61,50 @@ function pathOf(command: Command): string {
  * answers to its singular, unless that word already names a sibling. A group
  * registered by hand keeps the names it was given until it moves onto the
  * list, so building from the list adds no name to a command people use today.
+ *
+ * `forOldName` makes a group that only leads to old names: hidden from help,
+ * and with no singular, since an old name never gains a new spelling.
  */
-function groupUnder(parent: Command, word: string): Command {
+function groupUnder(
+  parent: Command,
+  word: string,
+  forOldName = false
+): Command {
   const existing = childNamed(parent, word);
   if (existing !== undefined) return existing;
   // `.command()` rather than `addCommand`, so the group takes the program's
   // settings (sorted help, the pointer to `--help` after an error, the output
   // and exit handling) as every hand-registered command does.
-  const group = parent.command(word);
-  const singular = singularAliasOf(word);
+  const group = parent.command(word, forOldName ? { hidden: true } : {});
+  const singular = forOldName ? undefined : singularAliasOf(word);
   if (singular !== undefined && childNamed(parent, singular) === undefined) {
     group.alias(singular);
   }
   return group;
+}
+
+/**
+ * Declares `command` as the command that runs `operation`: its help line and its action, and
+ * every argument and flag the operation takes. The one declaration for a command and every other
+ * name it is typed by, so an old name always takes what the command takes.
+ */
+function declareLeaf<Op extends BuiltOperation>(
+  command: Command,
+  operation: Op,
+  loadRunner: () => Promise<OperationRunner<Op>>,
+  options: LeafOptions = {}
+): Command {
+  return command.description(options.description ?? operation.summary).action(
+    lazyAction(async () => {
+      const run = await loadRunner();
+      // Commander hands the parsed command last, after the arguments and
+      // the options; the runner reads both from it.
+      return (...args: unknown[]) => {
+        options.before?.();
+        return run(operation, args.at(-1) as Command);
+      };
+    })
+  );
 }
 
 /**
@@ -103,18 +139,20 @@ export function addOperationCommands<Op extends BuiltOperation>(
       );
       continue;
     }
-    parent
-      .command(verb)
-      .description(operation.summary)
-      .action(
-        lazyAction(async () => {
-          const run = await loadRunner();
-          // Commander hands the parsed command last, after the arguments and
-          // the options; the runner reads both from it.
-          return (...args: unknown[]) => run(operation, args.at(-1) as Command);
-        })
-      );
+    declareLeaf(parent.command(verb), operation, loadRunner);
   }
+  // Old names and lasting forms go on last, so each is checked against every
+  // command the list and the hand registrations made, and its problems join
+  // the one refusal.
+  taken.push(
+    ...addAliasCommands(program, operations, {
+      childNamed,
+      pathOf,
+      groupForOldName: (parent, word) => groupUnder(parent, word, true),
+      declare: (command, operation, options) =>
+        declareLeaf(command, operation, loadRunner, options),
+    })
+  );
   if (taken.length > 0) {
     throw NextlyError.invalidInput({
       message: [
