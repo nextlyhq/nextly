@@ -90,16 +90,56 @@ export function componentTitles(
   const byId = new Map(
     components.map(component => [component.id, component] as const)
   );
-  return (componentId, placement) => {
+  const copyText: CopyTextOf = (componentId, placement) => {
+    const component = byId.get(componentId);
+    if (component === undefined || component.title.trim() === "") {
+      return undefined;
+    }
+    return firstTextOf(component.document, placement);
+  };
+  const lookup: ComponentTitleOf = (componentId, placement) => {
     const component = byId.get(componentId);
     if (component === undefined) return undefined;
-    const title = component.title.trim();
     const text =
-      placement === undefined || title === ""
-        ? undefined
-        : firstTextOf(component.document, placement);
-    return text === undefined ? component.title : `${title} · ${text}`;
+      placement === undefined ? undefined : copyText(componentId, placement);
+    return text === undefined
+      ? component.title
+      : `${component.title.trim()} · ${text}`;
   };
+  COPY_TEXTS.set(lookup, copyText);
+  return lookup;
+}
+
+/** The copy's own text a title lookup appends to a placement's name. */
+type CopyTextOf = (
+  componentId: string,
+  placement: BlockNode
+) => string | undefined;
+
+/**
+ * Each {@link componentTitles} lookup's own copy text, by the lookup: so a
+ * row knows where the copy's text starts in its name from the value that was
+ * appended, not by searching the name for a joint the title may also hold.
+ */
+const COPY_TEXTS = new WeakMap<ComponentTitleOf, CopyTextOf>();
+
+/**
+ * The copy's own text at the end of a placement's label, when the label is
+ * its component's title and that text (see {@link componentTitles}).
+ */
+function copyTextOf(
+  node: BlockNode,
+  label: string,
+  componentTitle: ComponentTitleOf | undefined
+): string | undefined {
+  if (componentTitle === undefined || authoredName(node) !== undefined) {
+    return undefined;
+  }
+  if (!isComponentInstance(node)) return undefined;
+  const id = storedComponentId(node);
+  const text =
+    id === "" ? undefined : COPY_TEXTS.get(componentTitle)?.(id, node);
+  return text !== undefined && label.endsWith(` · ${text}`) ? text : undefined;
 }
 
 /**
@@ -140,7 +180,11 @@ function readFirstText(
   placement: BlockNode
 ): string | undefined {
   const rows = instanceExposure(document, placement).properties;
-  const first = rows.find(row => row.property.type === "text");
+  // A text in a block this copy hides is not on the page, so it names nothing.
+  const hidden = hiddenInCopy(document, rows);
+  const first = rows.find(
+    row => row.property.type === "text" && !hidden(row.property.nodeId)
+  );
   if (first === undefined) return undefined;
   // Two exposures may write the same text; the one the page draws is the
   // one in force there (`shadowedBy`), so its value names the copy.
@@ -165,6 +209,40 @@ function readFirstText(
 }
 
 /**
+ * Whether a node of the component is hidden on this copy: it, or a block
+ * around it, is hidden by a visibility setting in force here (the copy's own
+ * or its variant's), as the resolver decides one: `false` or cleared hides.
+ */
+function hiddenInCopy(
+  document: ComponentDocument,
+  rows: ReturnType<typeof instanceExposure>["properties"]
+): (nodeId: string) => boolean {
+  const off = new Set<string>();
+  for (const row of rows) {
+    if (row.property.type !== "visibility") continue;
+    if (row.shadowedBy !== undefined || row.source === "definition") continue;
+    if (row.cleared || row.value === false) off.add(row.property.nodeId);
+  }
+  if (off.size === 0) return () => false;
+  // Every node's parent, so a hidden block hides what it holds.
+  const parentOf = new Map<string, string>();
+  const walk = (nodes: readonly BlockNode[], parent?: string): void => {
+    for (const node of nodes) {
+      if (parent !== undefined) parentOf.set(node.id, parent);
+      for (const inner of Object.values(node.slots ?? {})) walk(inner, node.id);
+    }
+  };
+  walk(document.nodes);
+  return nodeId => {
+    for (let at: string | undefined = nodeId; at !== undefined; ) {
+      if (off.has(at)) return true;
+      at = parentOf.get(at);
+    }
+    return false;
+  };
+}
+
+/**
  * One block, as a row in the tree.
  *
  * Badges are FACTS about the node rather than switches. `locked` is a boolean
@@ -183,6 +261,12 @@ export interface LayerNode {
    * a name the author wrote and must not be stored as one by a rename.
    */
   readonly name?: string;
+  /**
+   * A copy's own text at the end of its label ("Excavators" in "Category chip
+   * · Excavators"), when the label carries one: where its row cuts the name,
+   * so the copy's text stays whatever its component's title holds.
+   */
+  readonly copyText?: string;
   /**
    * The block is a component placement, so its row is marked as one: its label
    * may be the component's title, which would otherwise read as a block's own
@@ -545,6 +629,7 @@ function buildLayers(
     nodes.map(node => {
       const slot = slotOf(node);
       const label = layerLabel(node, undefined, componentTitle);
+      const copyText = copyTextOf(node, label, componentTitle);
       const locked = node.locked === true;
       const name = authoredName(node);
       // Asked of the engine's per-device reading, the cascade the published
@@ -558,6 +643,7 @@ function buildLayers(
         type: node.type,
         label,
         ...(name === undefined ? {} : { name }),
+        ...(copyText === undefined ? {} : { copyText }),
         component: isComponentInstance(node),
         locked,
         ...(locked || heldBy === undefined ? {} : { lockedBy: heldBy }),

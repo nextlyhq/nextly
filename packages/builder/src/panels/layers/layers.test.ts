@@ -287,6 +287,79 @@ describe("a component placement's name", () => {
       ).toBe("Category chip · Dumpers");
     });
 
+    it("skips a text in a block the copy hides, for one the page draws", () => {
+      // The first text sits in a box this copy hides; its words are not on
+      // the page, so the copy is named by the next text, which is.
+      const card = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "top",
+            type: "core/box",
+            version: 1,
+            props: {},
+            slots: {
+              children: [
+                {
+                  id: "eyebrow",
+                  type: "core/text",
+                  version: 1,
+                  props: { text: "New" },
+                },
+              ],
+            },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "eyebrow",
+            label: "Eyebrow",
+            nodeId: "eyebrow",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "showTop",
+            label: "Show top",
+            nodeId: "top",
+            propPath: "visibility",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-card", title: "Offer card", document: card },
+      ]);
+      const placed = (id: string, overrides: Record<string, unknown>) =>
+        node(id, "nextly/component-instance", {
+          props: { componentId: "cmp-card", overrides },
+        });
+      expect(
+        layerLabel(
+          placed("i", { eyebrow: "Sale", title: "Dumpers", showTop: false }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Dumpers");
+      // The control: shown, the first text names it.
+      expect(
+        layerLabel(
+          placed("j", { eyebrow: "Sale", title: "Dumpers" }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Sale");
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(

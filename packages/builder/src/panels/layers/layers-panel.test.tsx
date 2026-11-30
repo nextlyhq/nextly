@@ -34,6 +34,7 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
 import { keyHint } from "../../shell/key-hint";
@@ -41,6 +42,7 @@ import { labelNotInName } from "../../label-in-name.fixture";
 import { MOVE_KEYS } from "../../shell/keyboard-actions";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";
+import { componentTitles } from "./layers";
 import { useEditorState, type EditorState } from "../../editor-state";
 
 afterEach(() => {
@@ -720,44 +722,94 @@ describe("LayersPanel", () => {
 });
 
 describe("a long name in a Layers row", () => {
-  it("is shortened in the middle, its start and end kept, with the whole name on hover", () => {
-    const long = "Testimonials carousel with quotes · Excavators";
+  // A component with one text property, so a copy is named by its text.
+  const chip = {
+    formatVersion: 1,
+    kind: "component",
+    nodes: [
+      { id: "t", type: "core/heading", version: 1, props: { text: "Default" } },
+    ],
+    exposed: [
+      {
+        id: "label",
+        label: "Label",
+        nodeId: "t",
+        propPath: "text",
+        type: "text",
+      },
+    ],
+  } as unknown as ComponentDocument;
+
+  function renderCopies(title: string, nodes: BlockNode[]) {
+    register();
+    render(
+      <Host
+        document={{ formatVersion: 1, kind: "page", nodes } as BlockDocument}
+        componentTitle={componentTitles([
+          { id: "cmp-chip", title, document: chip },
+        ])}
+      />
+    );
+  }
+
+  const copy = (id: string, label: string) =>
+    node(id, "nextly/component-instance", {
+      props: { componentId: "cmp-chip", overrides: { label } },
+    });
+
+  function labelOf(id: string): HTMLElement {
+    const label = window.document.querySelector<HTMLElement>(
+      `.nx-layer-row__label[data-nx-layer="${id}"]`
+    );
+    if (label === null) throw new Error(`no row label for ${id}`);
+    return label;
+  }
+
+  it("cuts a copy's name where its own text starts, with the whole name on hover", () => {
+    // The title holds the joint too: the cut is at the copy's text, not at
+    // the first " · " in the name.
+    const title = "Marketing · seasonal promotions";
+    renderCopies(title, [copy("a", "Excavators")]);
+    const label = labelOf("a");
+    const whole = `${title} · Excavators`;
+    expect(label.getAttribute("title")).toBe(whole);
+    expect(label.textContent).toBe(whole);
+    // The copy's text in the part that never shrinks, so it stays.
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Excavators"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      title
+    );
+  });
+
+  it("cuts a short copy's name at its text too", () => {
+    renderCopies("Category chip", [copy("a", "Wheels")]);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Wheels"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      "Category chip"
+    );
+  });
+
+  it("keeps a long typed name's last characters, wherever a dot falls in it", () => {
+    // A name an author typed is not a copy's: no text was appended to it.
+    const long = "Testimonials carousel · with quotes and photos";
     renderPanel({
       formatVersion: 1,
       kind: "page",
       nodes: [node("a", "core/heading", { name: long })],
     } as BlockDocument);
-    const label = window.document.querySelector<HTMLElement>(
-      '.nx-layer-row__label[data-nx-layer="a"]'
-    );
-    if (label === null) throw new Error("no row label");
-    // The whole name for a pointer resting on it, and for a reader.
+    const label = labelOf("a");
     expect(label.getAttribute("title")).toBe(long);
-    expect(label.textContent).toBe(long);
-    // Its end in a part that never shrinks, so a cut falls in the middle.
-    const end = label.querySelector(".nx-layer-row__label-end");
-    expect(end?.textContent).toBe(" · Excavators");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      long.slice(-10)
+    );
     expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
-      "Testimonials carousel with quotes"
+      long.slice(0, -10)
     );
-  });
-
-  it("splits a short copy name at its dot, so the copy's own text is the part kept", () => {
-    renderPanel({
-      formatVersion: 1,
-      kind: "page",
-      nodes: [node("a", "core/heading", { name: "Category chip · Wheels" })],
-    } as BlockDocument);
-    const label = window.document.querySelector<HTMLElement>(
-      '.nx-layer-row__label[data-nx-layer="a"]'
-    );
-    // The space before the copy's text is the end's, where it is kept.
-    expect(label?.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
-      " · Wheels"
-    );
-    expect(
-      label?.querySelector(".nx-layer-row__label-start")?.textContent
-    ).toBe("Category chip");
   });
 
   it("keeps a short name whole, in one piece", () => {
@@ -766,12 +818,10 @@ describe("a long name in a Layers row", () => {
       kind: "page",
       nodes: [node("a", "core/heading", { name: "Page title" })],
     } as BlockDocument);
-    const label = window.document.querySelector<HTMLElement>(
-      '.nx-layer-row__label[data-nx-layer="a"]'
-    );
-    expect(label?.querySelector(".nx-layer-row__label-end")).toBeNull();
-    expect(label?.textContent).toBe("Page title");
-    expect(label?.getAttribute("title")).toBe("Page title");
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")).toBeNull();
+    expect(label.textContent).toBe("Page title");
+    expect(label.getAttribute("title")).toBe("Page title");
   });
 });
 
