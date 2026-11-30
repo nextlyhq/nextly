@@ -18,10 +18,10 @@ export const InheritedValue: React.Context<string | undefined> =
   React.createContext<string | undefined>(undefined);
 
 /**
- * Where that inherited value comes from, in brief, as the caption under the
- * field's label says it ("From Site text: Heading 2", "Site default"), or
- * `undefined` when nothing reaches the control. For a control that names
- * the source inside itself too: the colour picker's "Not set" row.
+ * Where that inherited value comes from, in full, as the source tag's
+ * tooltip says it ("Comes from Site text: Heading 2"), or `undefined` when
+ * nothing reaches the control. For a control that names the source inside
+ * itself too: the colour picker's "Not set" row.
  */
 export const InheritedSource: React.Context<string | undefined> =
   React.createContext<string | undefined>(undefined);

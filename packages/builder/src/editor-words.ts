@@ -13,7 +13,7 @@
  *
  * @module editor-words
  */
-import type { TokenKind } from "@nextlyhq/blocks-engine";
+import type { ContrastLevel, TokenKind } from "@nextlyhq/blocks-engine";
 
 export const EDITOR_WORDS = {
   add: "Add",
@@ -225,6 +225,28 @@ export const DESIGN_ORDER_WORDS = {
   atBottom: "Already at the bottom",
   spacingSteps: "Spacing steps",
   noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/**
+ * The WCAG detail behind a block's contrast readout, in its tooltip: the
+ * readout itself says the Design panel's words and the ratio ("Readable as
+ * text · 8.60:1"), and this says which level of the guidelines that meets.
+ */
+export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
+  AAA: "Meets AAA for body text (7:1 and up).",
+  AA: "Meets AA for body text (4.5:1 and up), not AAA (7:1).",
+  "AA-large":
+    "Meets AA for large text only (3:1 and up). Body text needs 4.5:1.",
+  fail: "Below AA, even for large text, which needs 3:1.",
+};
+
+/**
+ * The note under a colour written as a value rather than through a variable:
+ * what it says in its row, and the advice its tooltip adds.
+ */
+export const DARK_MODE_NOTE_WORDS = {
+  note: "Not adapted to dark mode.",
+  advice: "Choose a variable to follow light and dark.",
 } as const;
 
 /**

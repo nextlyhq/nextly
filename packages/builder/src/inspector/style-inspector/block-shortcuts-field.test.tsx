@@ -241,10 +241,12 @@ describe("a Section's Min height, with Full screen", () => {
       expect(input.value).toBe("");
       expect(input.placeholder).toBe("60");
       expect(field.textContent).toContain("vh");
-      expect(
-        field.querySelector(".nx-style-inspector__provenance-source")
-          ?.textContent
-      ).toBe("From Hero");
+      // "60 vh · Hero": the tag names the block style the value comes from.
+      const tag = field.querySelector("[data-source-tag]");
+      expect(tag?.textContent).toBe("Hero");
+      expect(tag?.getAttribute("aria-label")).toBe(
+        "Comes from Hero block style"
+      );
       expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
     });
 

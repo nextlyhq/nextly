@@ -46,6 +46,7 @@ import {
   type ParentArrangement,
   type ParentItems,
 } from "../../styles/plain-layout";
+import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
@@ -388,6 +389,10 @@ function AxisRow({
     fit: layoutWritesText(axis.plan("fit")),
     fixed: layoutWritesText(axis.plan("fixed", fixed ?? axis.start)),
   };
+  // A choice's line shows once the author makes it, until another block is
+  // selected; Custom's says what is in force, so it always shows.
+  const line = useChoiceLine();
+  const explained = size.choice === "custom" || line.shown;
   return (
     <div className="nx-inside-parent__axis">
       <div className="nx-inspector__field">
@@ -400,20 +405,26 @@ function AxisRow({
           labels={CHOICE_LABELS}
           labelId={labelId}
           writes={writes}
-          onChoose={choice =>
+          summaries={axis.lines}
+          onChoose={choice => {
+            line.chose();
             apply(
               axis.plan(
                 choice,
                 choice === "fixed" ? (fixed ?? axis.start) : undefined
               )
-            )
-          }
+            );
+          }}
         />
         {/* The field carries its own reset while it is drawn: one reset
             per row. */}
         {fieldShown ? null : <AxisResetButton reset={reset} />}
       </div>
-      <p className="nx-inspector__note">{axis.lines[size.choice]}</p>
+      {explained ? (
+        <p className="nx-inspector__note" data-choice-line="">
+          {axis.lines[size.choice]}
+        </p>
+      ) : null}
       {fieldShown ? (
         // Size's own field, its label and where its value comes from as it
         // draws them there.
