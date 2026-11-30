@@ -234,15 +234,14 @@
         "unanswered": []
       },
       "mediaGrid": {
-        "requests": 6,
+        "requests": 5,
         "rounds": 2,
-        "statements": 20,
+        "statements": 19,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
           "GET /admin/api/media/counts": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/media": 1
         },
         "occasional": [],
@@ -275,15 +274,14 @@
         }
       },
       "mediaList": {
-        "requests": 7,
+        "requests": 6,
         "rounds": 3,
-        "statements": 26,
+        "statements": 24,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
           "GET /admin/api/media/counts": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/media": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
         },
