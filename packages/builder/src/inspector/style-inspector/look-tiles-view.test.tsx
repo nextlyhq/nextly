@@ -761,7 +761,9 @@ describe("a block style changed from the keyboard", () => {
   });
 
   it("swaps only the block style back, keeping the block's other classes", () => {
-    const onApply = mountWithNotices(nodeOf("core/button", ["shared-brand"]));
+    const onApply = mountWithNotices(
+      nodeOf("core/button", ["shared-brand"])
+    );
     fireEvent.click(tile("Secondary"), { detail: 0 });
 
     undo();
@@ -781,9 +783,7 @@ describe("a block style changed from the keyboard", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
 
-    expect(
-      screen.queryByRole("radiogroup", { name: "Block style" })
-    ).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Block style" })).toBeNull();
     expect(notice().textContent).toBe("");
   });
 
