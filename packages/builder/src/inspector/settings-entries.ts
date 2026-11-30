@@ -89,6 +89,7 @@ import {
 import {
   ALIGN_WORDS,
   CHILD_SIZE_IDS,
+  offersHeightChoices,
   widthFieldPlace,
   type WidthPlace,
 } from "./style-inspector/plain-parent-controls";
@@ -448,7 +449,9 @@ function shortcutRows(
 function childSizeRows(
   parent: ParentArrangement | undefined,
   sections: readonly StyleSection[],
-  flow: PlainFlow | undefined
+  flow: PlainFlow | undefined,
+  /** Whether the tab's sections draw Height's choices (`offersHeightChoices`). */
+  heightOffered: boolean
 ): IndexedRow[] {
   if (parent === undefined) return [];
   const choices = ["Fill", "Fit", "Fixed"];
@@ -475,7 +478,7 @@ function childSizeRows(
       css: cssNamesOf([...new Set([...written("width"), ...place])]),
       set: holds(written("width")),
     },
-    ...(offersChildAxis(parent, "height", flow)
+    ...(heightOffered && offersChildAxis(parent, "height", flow)
       ? [
           {
             id: CHILD_SIZE_IDS.height,
@@ -605,6 +608,8 @@ export function styleEntries(
       parent !== undefined &&
         arranged.sections.some(section => section.key === "inside-parent")
     );
+  // Whether Size draws Height's choices, by the sections the tab draws.
+  const heightOffered = offersHeightChoices(arranged.sections);
   const widthField = arranged.sections
     .find(section => section.key === "size")
     ?.properties.find(property => property.property === "width");
@@ -612,13 +617,13 @@ export function styleEntries(
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
       return sectionEntries("style", section, [
-        ...childSizeRows(parent, sections, flow).filter(
+        ...childSizeRows(parent, sections, flow, heightOffered).filter(
           row => CHILD_ROW_SECTIONS[row.id] === section.key
         ),
         ...(section.key === "size" && shortcuts !== undefined
           ? withFullWidthAsFill(
               shortcutRows(shortcuts.node, shortcuts.at),
-              childSizeRows(parent, sections, flow)
+              childSizeRows(parent, sections, flow, heightOffered)
             )
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),

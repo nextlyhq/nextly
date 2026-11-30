@@ -57,6 +57,7 @@ import {
   axisFieldPlace,
   CHILD_SIZE_IDS,
   HEIGHT_SLOT_IDS,
+  offersHeightChoices,
 } from "./plain-parent-controls";
 import { inspectStyle } from "./style-inspector";
 
@@ -315,6 +316,21 @@ describe("one Height, in Size", () => {
     expect(chosen()).toBe("Fit");
   });
 
+  it("says a Custom Height is set under Inside its parent, where its alignment is", () => {
+    mountPage(
+      pageOf(
+        desktop(ROW),
+        "core/text",
+        desktop({ alignSelf: "center", height: "40%" })
+      )
+    );
+    expect(section("size").textContent).toContain(
+      "Custom: set another way, under Inside its parent."
+    );
+    // The alignment that makes it Custom is drawn there.
+    expect(rowsOf("inside-parent")).toContain("alignSelf");
+  });
+
   it("draws the field under the choices while Height reads Custom, so the value set is never hidden", () => {
     // Centered by its own alignment, which no Height choice writes.
     mountPage(
@@ -331,16 +347,62 @@ describe("one Height, in Size", () => {
   it("keeps Min height and Max height up front in Size, beside Min width and Max width", () => {
     for (const parent of [STACK, ROW, GRID]) {
       mountPage(pageOf(desktop(parent), "core/text"));
-      expect(rowsOf("size")).toEqual(
-        expect.arrayContaining([
-          "minWidth",
-          "maxWidth",
-          "minHeight",
-          "maxHeight",
-        ])
-      );
+      const rows = rowsOf("size");
+      const from = rows.indexOf("minWidth");
+      // The four limits side by side, widths first.
+      expect(rows.slice(from, from + 4)).toEqual([
+        "minWidth",
+        "maxWidth",
+        "minHeight",
+        "maxHeight",
+      ]);
       cleanup();
     }
+  });
+});
+
+describe("a block whose sections can't draw Height's choices", () => {
+  // Core blocks offer the child rows with their sizes (one dimensions
+  // group); a block of another kind might offer one without the other.
+  const row = (property: string) => ({ property }) as never;
+  const sizeWith = (...properties: string[]) =>
+    ({
+      key: "size",
+      label: "Size",
+      properties: properties.map(row),
+    }) as never;
+  const insideParent = {
+    key: "inside-parent",
+    label: "Inside its parent",
+    properties: [row("alignSelf")],
+  } as never;
+
+  it("draws them only with Size's Height to draw them in and Inside its parent to hold what they write", () => {
+    expect(
+      offersHeightChoices([insideParent, sizeWith("width", "height")])
+    ).toBe(true);
+    expect(offersHeightChoices([sizeWith("width", "height")])).toBe(false);
+    expect(offersHeightChoices([insideParent, sizeWith("width")])).toBe(false);
+  });
+
+  it("files no Height choices in the settings search where they aren't drawn", () => {
+    const page = pageOf(desktop(ROW), "core/text");
+    const sections = (inspectStyle(page, "child")?.sections ?? []).filter(
+      section => section.key !== "inside-parent"
+    );
+    const entries = styleEntries(
+      sections,
+      inspectSelection(page, "child"),
+      undefined,
+      "row"
+    );
+    expect(entries.some(entry => entry.id === CHILD_SIZE_IDS.height)).toBe(
+      false
+    );
+    // The height itself is still found, as the plain field it is.
+    expect(
+      entries.filter(entry => entry.id === "height").map(entry => entry.section)
+    ).toEqual(["size"]);
   });
 });
 
@@ -574,6 +636,8 @@ describe("a Row whose lines run down the screen", () => {
       try {
         mountPage(pageOf(desktop(ROW), "core/text"), { canvasRoot });
         choose(choice);
+        // The lines run down: Height is the Row's share, as Fill writes it.
+        if (choice === "Fill") expect(stored().flexGrow).toBe(1);
         expect(rowsOf("inside-parent")).toEqual(
           expect.arrayContaining(["flexGrow", "flexShrink", "flexBasis"])
         );

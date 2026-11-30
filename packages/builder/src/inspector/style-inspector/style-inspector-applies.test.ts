@@ -419,9 +419,9 @@ describe("what the block renders", () => {
       "height",
       "minWidth",
       "maxWidth",
-      "aspectRatio",
       "minHeight",
       "maxHeight",
+      "aspectRatio",
     ]);
     const box = sizeAndChild(nested(), "outer", {
       cascade: read("outer", []),

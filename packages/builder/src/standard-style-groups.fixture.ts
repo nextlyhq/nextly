@@ -96,14 +96,15 @@ const INSIDE_PARENT = [
   "order",
 ];
 const SIZE = ["width", "height", "minWidth", "maxWidth"];
-// Image fit and Focal point first, Aspect ratio after the sizes.
+// Image fit and Focal point first, Aspect ratio after the sizes and their
+// limits.
 const MEDIA_SIZE = [
   "objectFit",
   "objectPosition",
   ...SIZE,
-  "aspectRatio",
   "minHeight",
   "maxHeight",
+  "aspectRatio",
 ];
 const TEXT = [
   "fontFamily",

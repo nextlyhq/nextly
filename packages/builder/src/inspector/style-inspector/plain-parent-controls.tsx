@@ -56,7 +56,7 @@ import {
   StyleTargetContext,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
-import type { ParentLayout } from "./style-inspector";
+import type { ParentLayout, StyleSection } from "./style-inspector";
 
 /** How the selected block's parent lays it out, lent by the Style panel. */
 export const ParentArrangementContext: React.Context<ParentLayout | undefined> =
@@ -122,12 +122,16 @@ const WIDTH_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   custom: "Custom: set another way, in the rows below.",
 };
 
-/** What each Height choice does. */
+/**
+ * What each Height choice does. Its choices are drawn in Size, and what
+ * makes it Custom beside its own height (an alignment, or a share of a Row
+ * whose lines run down) is under "Inside its parent".
+ */
 const HEIGHT_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   fill: "Takes the height it's given.",
   fit: "As tall as its content.",
   fixed: "A height you set.",
-  custom: "Custom: set another way, in Size.",
+  custom: "Custom: set another way, under Inside its parent.",
 };
 
 /**
@@ -219,6 +223,35 @@ export function InsideParentFields({
 }
 
 /**
+ * Whether the block's sections can draw Height's Fill / Fit / Fixed: Size
+ * has its Height row to draw them in, and "Inside its parent" the rows they
+ * write, where a value no choice writes is shown and changed. A block
+ * offering only one of the two draws its plain Height, and its rows stay
+ * in view. The one answer the Style tab draws by
+ * ({@link HeightChoicesOffered}) and the settings search files Height's
+ * choices by.
+ */
+export function offersHeightChoices(
+  sections: readonly StyleSection[]
+): boolean {
+  return (
+    sections.some(section => section.key === "inside-parent") &&
+    sections.some(
+      section =>
+        section.key === "size" &&
+        section.properties.some(property => property.property === "height")
+    )
+  );
+}
+
+/**
+ * {@link offersHeightChoices} for the selected block's sections, lent by the
+ * Style tab to Size's Height and to the rows its choices draw.
+ */
+export const HeightChoicesOffered: React.Context<boolean> =
+  React.createContext<boolean>(true);
+
+/**
  * Size's Height: under a Row or a Grid (a Row not stacked at the edited
  * device), Fill, Fit and Fixed, writing round one's mapping for that parent,
  * with Size's own Height field (`field`) drawn under them while Height reads
@@ -237,11 +270,12 @@ export function SizeHeightFields({
   const sizing = useParentSizing(surroundings);
   const target = React.useContext(StyleTargetContext);
   const apply = useApply(surroundings, target);
+  const offered = React.useContext(HeightChoicesOffered);
   if (
     sizing === undefined ||
     axisFieldPlace(
       undefined,
-      offersChildAxis(sizing.parent, "height", sizing.tiers.flow)
+      offered && offersChildAxis(sizing.parent, "height", sizing.tiers.flow)
     ) === "alone"
   ) {
     return <>{field}</>;
@@ -531,11 +565,17 @@ export function useDrawnChildRows(
   surroundings: StyleFieldSurroundings
 ): ReadonlySet<string> {
   const sizing = useParentSizing(surroundings);
+  // Height's choices are drawn only where the block can draw them; else its
+  // rows stay raw rows.
+  const heightOffered = React.useContext(HeightChoicesOffered);
   if (sizing === undefined) return NONE;
   const { parent, tiers, items } = sizing;
   const editing = surroundings.breakpoint;
   const drawn = new Set<string>();
-  for (const axis of ["width", "height"] as const) {
+  const axes = heightOffered
+    ? (["width", "height"] as const)
+    : (["width"] as const);
+  for (const axis of axes) {
     if (!offersChildAxis(parent, axis, tiers.flow)) continue;
     if (
       readChildSize(tiers, editing, parent, axis, items).choice === "custom"

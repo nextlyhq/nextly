@@ -49,7 +49,9 @@ import {
 } from "./plain-layout-controls";
 import {
   HEIGHT_SLOT_IDS,
+  HeightChoicesOffered,
   InsideParentFields,
+  offersHeightChoices,
   SizeHeightFields,
   useDrawnChildRows,
   useWidthPlace,
@@ -155,31 +157,33 @@ export function StyleSections({
   );
   return (
     <RevealedRows.Provider value={revealed}>
-      <FocalFrame.Provider value={{ picture, position, fit }}>
-        <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-          {placed.map(section => (
-            <StyleSectionItem
-              // Keyed by group alone, so a closed section whose heading reads
-              // the same is kept as it is for the next block. What a field
-              // holds is keyed by node inside it (`SectionBody`).
-              key={section.key}
-              section={section}
-              open={open.includes(section.key)}
-              hidden={!sectionShown(match, "style", section.key)}
-              readOnlyReason={readOnlyReason}
-              {...surroundings}
-            />
-          ))}
-          {css === undefined ? null : (
-            <CssPropertiesSection
-              extras={css}
-              added={added}
-              readOnlyReason={readOnlyReason}
-              surroundings={surroundings}
-            />
-          )}
-        </Accordion>
-      </FocalFrame.Provider>
+      <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
+        <FocalFrame.Provider value={{ picture, position, fit }}>
+          <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
+            {placed.map(section => (
+              <StyleSectionItem
+                // Keyed by group alone, so a closed section whose heading reads
+                // the same is kept as it is for the next block. What a field
+                // holds is keyed by node inside it (`SectionBody`).
+                key={section.key}
+                section={section}
+                open={open.includes(section.key)}
+                hidden={!sectionShown(match, "style", section.key)}
+                readOnlyReason={readOnlyReason}
+                {...surroundings}
+              />
+            ))}
+            {css === undefined ? null : (
+              <CssPropertiesSection
+                extras={css}
+                added={added}
+                readOnlyReason={readOnlyReason}
+                surroundings={surroundings}
+              />
+            )}
+          </Accordion>
+        </FocalFrame.Provider>
+      </HeightChoicesOffered.Provider>
     </RevealedRows.Provider>
   );
 }

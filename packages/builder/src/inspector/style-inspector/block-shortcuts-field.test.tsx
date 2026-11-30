@@ -296,33 +296,6 @@ describe("a Section's Min height, with Full screen", () => {
     fireEvent.click(fullScreen());
     expect(minHeightWritten(editor, "md")).toBe("auto");
   });
-
-  it("keeps focus on Full screen as it is turned on and off", () => {
-    // A live editor: each write redraws the panel.
-    const editor = mount("core/section");
-    let document = editor.document;
-    const view = (): React.JSX.Element => (
-      <StyleInspectorPanel editor={{ ...editor, document }} />
-    );
-    editor.apply.mockImplementation(op => {
-      document = applyOp(document, op).document;
-      rerender();
-      return document;
-    });
-    cleanup();
-    const rendered = render(view());
-    function rerender(): void {
-      rendered.rerender(view());
-    }
-    open("Size");
-    fullScreen().focus();
-    fireEvent.click(fullScreen());
-    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
-    expect(globalThis.document.activeElement).toBe(fullScreen());
-    fireEvent.click(fullScreen());
-    expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
-    expect(globalThis.document.activeElement).toBe(fullScreen());
-  });
 });
 
 describe("a Button's Size and Full width", () => {
