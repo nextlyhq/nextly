@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import { useMenuShownHolders } from "../../canvas/hovered-block";
 import { RowMenuFrame } from "../../panels/design/block-style-row-menu";
 import { DesignMenuItem } from "../../panels/design/design-menu-item";
 import { useStoredDraft } from "../../stored-draft";
@@ -76,6 +77,7 @@ import {
   walkSitePages,
   type PickedPagesState,
 } from "./menu-pages";
+import { MenuPanelContext } from "./menu-phone-control";
 
 /** The words this control says, in one place. */
 export const MENU_LINKS_WORDS = {
@@ -656,6 +658,17 @@ export function MenuLinksControl({
   );
   const pages = usePickedPages(services?.findSitePages, refs);
   const [open, setOpen] = React.useState<string | null>(null);
+  // The open row, named with its Menu, for the canvas to show its dropdown
+  // open while it is; nothing once the panel goes.
+  const shownLink = useMenuShownHolders().link;
+  const { nodeId: menu } = React.useContext(MenuPanelContext);
+  React.useEffect(() => {
+    if (menu === undefined) return;
+    shownLink.set(open === null ? null : { menu, link: open });
+    return () => {
+      if (shownLink.get()?.menu === menu) shownLink.set(null);
+    };
+  }, [shownLink, open, menu]);
   const [picking, setPicking] = React.useState<string | null>(null);
   const [dragged, setDragged] = React.useState<string | null>(null);
   const [said, setSaid] = React.useState("");

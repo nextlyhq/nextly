@@ -35,6 +35,7 @@ import * as React from "react";
 
 import type { EditorState } from "../editor-state";
 import { useDraftFieldEdit } from "../field-edit";
+import { MESSAGE_WORDS } from "../glossary/words";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
@@ -794,9 +795,7 @@ function idProblemOf(
 ): string | undefined {
   const trimmed = id.trim();
   if (trimmed === "" || trimmed === stored) return undefined;
-  return taken.has(trimmed)
-    ? "Another block on this page already uses that id. Two elements with one id give a link, a label and a style rule two possible targets."
-    : undefined;
+  return taken.has(trimmed) ? MESSAGE_WORDS.anchorTaken : undefined;
 }
 
 /**

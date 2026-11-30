@@ -601,7 +601,7 @@ describe("a collection with no address", () => {
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
     expect(
       screen.getByText(
-        "Someone who manages template routing can set the address."
+        "Someone with the “Manage template routing” permission can set the address."
       )
     ).toBeTruthy();
     expect(
@@ -627,7 +627,7 @@ describe("a collection with no address", () => {
     ).toBeNull();
     expect(
       screen.getByText(
-        "Someone who manages template routing can set the address."
+        "Someone with the “Manage template routing” permission can set the address."
       )
     ).toBeTruthy();
   });

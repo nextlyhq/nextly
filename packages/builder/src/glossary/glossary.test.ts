@@ -48,6 +48,8 @@ import {
   turnedIntoComponent,
 } from "./index";
 import {
+  MENU_WORDS,
+  menuLinkCount,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
@@ -62,6 +64,7 @@ const GROUPS = {
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
   LINK_WORDS,
+  MENU_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
@@ -93,6 +96,8 @@ function glossaryTexts(): string[] {
     parentIsNowItsFrame("Section"),
     parentLockedNotFrame("Section"),
     parentOffersNoPosition("Section"),
+    menuLinkCount(5),
+    menuLinkCount(1),
   ];
 }
 

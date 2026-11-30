@@ -774,12 +774,13 @@ describe("every label fits the Style tab's label column", () => {
     ]);
   });
 
-  it("labels the background gradient Gradient, with its full name on hover", () => {
+  it("labels the background gradient Gradient, with what it does on hover", () => {
     const gradient = everyRow().find(
       row => row.property === "backgroundGradient"
     );
     expect(gradient?.label).toBe("Gradient");
-    expect(gradient?.summary.startsWith("Background gradient: ")).toBe(true);
+    // The CSS it writes follows the words in its tooltip, as code.
+    expect(gradient?.summary).toBe("A smooth blend between colors.");
   });
 });
 

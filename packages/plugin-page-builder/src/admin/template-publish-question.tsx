@@ -40,6 +40,7 @@ import type {
   TemplatePublishReach,
 } from "../templates/template-actions-contract";
 import { TEMPLATE_ADDRESS_FIELD } from "../templates/template-preview-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 import {
   inSentence,
@@ -64,7 +65,8 @@ const TEMPLATE_PUBLISH_WORDS = {
   noAddress: (reach: TemplatePublishReach): string =>
     `${reach.plural} won't get pages until an address is set.`,
   youCanSet: "You can set it in the template's settings.",
-  adminCanSet: "An admin who can manage template routing can set it.",
+  // Who may set it, by the permission's name, as every place says it.
+  adminCanSet: TEMPLATE_ROUTING_WORDS.theyCanSetIt,
   readyWhenSet: "The design is published, ready for when it is.",
   refused: "This template can't be published as it is:",
   failed: "What publishing changes couldn't be checked.",
