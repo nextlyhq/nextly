@@ -401,6 +401,68 @@ describe("the space between a container's blocks", () => {
   });
 });
 
+describe("Align while Spread is on", () => {
+  const SPREAD_NOTE =
+    "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.";
+  const points = () => within(group("Align")).getAllByRole("radio");
+  /** The words a control is described by. */
+  const describedAs = (element: HTMLElement) =>
+    (element.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map(id => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+
+  it("marks its points not in use along the row, and says to choose Packed", () => {
+    mount({
+      base: { base: { display: "flex", justifyContent: "space-between" } },
+    });
+    expect(points()).toHaveLength(9);
+    for (const point of points()) {
+      expect(point.getAttribute("data-not-in-use")).toBe("x");
+    }
+    expect(describedAs(group("Align"))).toBe(SPREAD_NOTE);
+  });
+
+  it("keeps them marked, and the note, whichever point is pressed", () => {
+    mount({
+      base: { base: { display: "flex", justifyContent: "space-between" } },
+    });
+    for (let at = 0; at < 9; at += 1) {
+      fireEvent.click(points()[at]!);
+      expect(stored().justifyContent).toBe("space-between");
+      for (const point of points()) {
+        expect(point.getAttribute("data-not-in-use")).toBe("x");
+      }
+      expect(describedAs(group("Align"))).toContain(SPREAD_NOTE);
+    }
+  });
+
+  it("marks the top-to-bottom places where a stacked Row spreads down the column", () => {
+    const panel = mount({
+      base: { base: { display: "flex", justifyContent: "space-between" } },
+    });
+    fireEvent.change(within(arrange()).getByLabelText("Stack on"), {
+      target: { value: "sm" },
+    });
+    panel.at("sm");
+    for (const point of points()) {
+      expect(point.getAttribute("data-not-in-use")).toBe("y");
+    }
+    expect(describedAs(group("Align"))).toBe(
+      "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom."
+    );
+  });
+
+  it("marks nothing while Spread is Packed", () => {
+    mount({ base: { base: { display: "flex" } } });
+    for (const point of points()) {
+      expect(point.hasAttribute("data-not-in-use")).toBe(false);
+    }
+    expect(arrange().textContent).not.toContain("Spread is on");
+  });
+});
+
 describe("settings a change leaves unused", () => {
   it("are kept and said, and Clear removes them in one undoable step", () => {
     mount({ base: { base: { display: "flex", flexWrap: "wrap" } } });
@@ -554,7 +616,7 @@ describe("a Row's Wrap and Spread, as drawn", () => {
     choose("Spread", "Spread out");
     expect(marked("Spread", "Spread out")).toBe("true");
     expect(arrange().textContent).toContain(
-      "Spread is on: it places blocks along the row."
+      "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right."
     );
     expect(
       within(group("Spread")).queryByRole("radio", { name: "Space between" })

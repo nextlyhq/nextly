@@ -90,6 +90,10 @@ describe("the glossary", () => {
       columnGap: "Column gap",
       hint: "Space between the blocks inside",
       spreadOut: "Spread out",
+      spreadHoldsAcross:
+        "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+      spreadHoldsDown:
+        "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });

@@ -28,6 +28,12 @@ export const GAP_WORDS = {
   hint: "Space between the blocks inside",
   // The Spread choice that pushes the blocks apart to fill the row.
   spreadOut: "Spread out",
+  // Under Align while Spread is on, which then places the blocks along the
+  // line it spreads them on: across a row, or from top to bottom.
+  spreadHoldsAcross:
+    "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+  spreadHoldsDown:
+    "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
   // The built-in gap variables. "Space between paragraphs" is not a gap and
   // keeps its name.
   defaultGap: "Default gap",

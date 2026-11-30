@@ -1097,6 +1097,13 @@
   background: var(--nx-background);
 }
 
+/* A point whose place along the axis Spread holds is not used while Spread
+   is on: drawn as a ring, not a dot, and still chosen by a press. */
+.nx-align-grid__point[data-not-in-use]::after {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--nx-muted-foreground);
+}
+
 .nx-align-grid__point:focus-visible {
   outline: 2px solid var(--nx-ring);
   outline-offset: 0;

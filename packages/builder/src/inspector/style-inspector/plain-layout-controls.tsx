@@ -665,6 +665,7 @@ function AlignGrid({
   held: "x" | "y" | undefined;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const noteId = React.useId();
   const points = Y_POINTS.flatMap(y => X_POINTS.map(x => ({ x, y })));
   const index =
     point === undefined
@@ -700,6 +701,9 @@ function AlignGrid({
         <div
           role="radiogroup"
           aria-labelledby={labelId}
+          // While Spread is on, the note says which of a point's two places
+          // is not in use, and why.
+          aria-describedby={held === undefined ? undefined : noteId}
           className="nx-align-grid"
         >
           {points.map((each, at) => (
@@ -711,17 +715,22 @@ function AlignGrid({
               aria-label={pointName(each)}
               tabIndex={at === stop ? 0 : -1}
               className="nx-align-grid__point"
+              // The place along the axis Spread holds is not used while it is
+              // on: each point is marked so, and still chooses its other place.
+              data-not-in-use={held}
               onKeyDown={event => onKey(event, at)}
               onClick={() => onChoose(at === index ? null : each)}
             />
           ))}
         </div>
-        <p className="nx-inspector__note">
-          {held !== undefined
-            ? "Spread is on: it places blocks along the row."
-            : point === undefined
-              ? "Fills the width."
-              : pointName(point)}
+        <p className="nx-inspector__note" id={noteId}>
+          {held === "x"
+            ? GAP_WORDS.spreadHoldsAcross
+            : held === "y"
+              ? GAP_WORDS.spreadHoldsDown
+              : point === undefined
+                ? "Fills the width."
+                : pointName(point)}
         </p>
       </div>
     </div>
