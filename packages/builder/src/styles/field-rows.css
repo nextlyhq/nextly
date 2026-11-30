@@ -466,7 +466,13 @@ label[data-named-above] .nx-style-inspector__field-label-text {
  * named in the selector, so this outweighs a button's own disabled fade,
  * which applies again once the row is pointed at.
  */
-:is(.nx-binding-row, .nx-list-sort, .nx-vars__line, .nx-vars__group-head):not(
+:is(
+    .nx-binding-row,
+    .nx-list-sort,
+    .nx-vars__line,
+    .nx-vars__group-head,
+    .nx-menu-links__head
+  ):not(
     :hover,
     :focus-within
   )

@@ -36,6 +36,11 @@ import {
 } from "./collection-list-picker";
 import { ColumnsLayoutPicker } from "./columns-layout-picker";
 import { isHTMLElement } from "./dom-kind";
+import { MenuEmptyStates } from "./menu-empty-states";
+import {
+  MenuPagesPicker,
+  type MenuPagesPickerServices,
+} from "./menu-pages-picker";
 import type { FirstAdd } from "./first-add";
 import {
   layoutFragments,
@@ -54,11 +59,13 @@ export interface FirstAddChoosersProps {
    */
   readonly hidden?: boolean;
   /**
-   * The host's collections, for a Collection list's first step. Absent, the
-   * step says the collections couldn't be listed, and Skip still leaves a
-   * blank list.
+   * The host's collections, for a Collection list's first step, and its
+   * pages, for a Menu's. Absent, the step says they couldn't be listed, and
+   * Skip (or Start empty) still leaves the block blank.
    */
-  readonly services?: CollectionPickerServices | undefined;
+  readonly services?:
+    | (CollectionPickerServices & MenuPagesPickerServices)
+    | undefined;
 }
 
 /**
@@ -118,7 +125,7 @@ interface Reserved {
 }
 
 /** Where the chooser is drawn: its block's shown part, in overlay space. */
-function shownRectOf(
+export function shownRectOf(
   layer: HTMLElement,
   nodeId: string
 ): { rect: Rect; element: Element; scale: number } | null {
@@ -361,6 +368,13 @@ export function FirstAddChoosers({
 
   return (
     <div ref={layer} className="nx-first-add" {...{ [CHROME_ATTRIBUTE]: "" }}>
+      {/* A Menu with no links says so where it stands, except the one
+          asking its first question. */}
+      <MenuEmptyStates
+        editor={editor}
+        hidden={hidden}
+        asking={firstAdd?.nodeId}
+      />
       {firstAdd === undefined ? null : (
         <div
           className="nx-first-add__plate"
@@ -406,7 +420,7 @@ function Chooser({
 }: {
   editor: EditorState;
   firstAdd: FirstAdd;
-  services: CollectionPickerServices | undefined;
+  services: FirstAddChoosersProps["services"];
   onDone: () => void;
 }): React.JSX.Element | null {
   switch (firstAdd.chooser) {
@@ -415,6 +429,16 @@ function Chooser({
         <CollectionListPicker
           // One picker per list: a step taken for one list never carries to
           // another selected after it.
+          key={firstAdd.nodeId}
+          firstAdd={firstAdd}
+          document={editor.document}
+          services={services}
+          onDone={onDone}
+        />
+      );
+    case "menu-pages":
+      return (
+        <MenuPagesPicker
           key={firstAdd.nodeId}
           firstAdd={firstAdd}
           document={editor.document}

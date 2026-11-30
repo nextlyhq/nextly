@@ -984,6 +984,9 @@ describe("the blocks entry", () => {
       // Added deliberately: the Menu block, a site's navigation, offered in
       // the Add panel once the editor can pick and edit its links.
       "menu",
+      // Added deliberately: a Menu's stored links read as the page reads
+      // them, so the editor's panel edits the links the page draws.
+      "menuLinksOf",
       // Added deliberately: how a list's stored custom source reads, for the
       // editor's choice of it and the host that runs it.
       "namedListBase",

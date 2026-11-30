@@ -319,11 +319,16 @@ function optionsFor(
     : [...address, ...found];
 }
 
-/** What a chosen row writes. */
-function pickOf(option: LinkOption): LinkPick {
+/**
+ * What a chosen row writes. A page is linked by the address it is served
+ * at where it has one; `byReference`, as a Menu links its pages, it is
+ * linked by reference even then, so a rename or a new address reaches the
+ * link with no edit.
+ */
+function pickOf(option: LinkOption, byReference = false): LinkPick {
   if (option.kind === "address") return { kind: "address", href: option.href };
   const { target } = option;
-  return target.path === undefined
+  return target.path === undefined || byReference
     ? { kind: "entry", collection: target.collection, id: target.id }
     : { kind: "address", href: target.path };
 }
@@ -514,6 +519,8 @@ interface LinkControlProps {
   readonly clearable: boolean;
   /** The id of the words under the row that explain the link, if it has any. */
   readonly describedBy?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
 }
 
 /** The link combobox: an empty trigger or the chosen link's chip, and the list. */
@@ -528,6 +535,7 @@ function LinkControl({
   onClear,
   clearable,
   describedBy,
+  byReference = false,
 }: LinkControlProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [typed, setTyped] = React.useState("");
@@ -547,7 +555,7 @@ function LinkControl({
   };
 
   const choose = (option: LinkOption): void => {
-    const pick = pickOf(option);
+    const pick = pickOf(option, byReference);
     if (option.kind === "target") remember(pickKey(pick), option.target);
     setOpen(false);
     onPick(pick);
@@ -610,6 +618,66 @@ function LinkControl({
           find={find}
           entryLinks={entryLinks}
           onChoose={choose}
+        />
+      </BuilderPopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * The site's link picker on its own, opened beside `children`, for a
+ * control that adds a link rather than changing one (a Menu's "Add link"):
+ * "Search pages or paste" an address, and a choice hands the pick on. A page
+ * is picked by reference, as a block that holds one links it.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export function LinkPicker({
+  open,
+  onOpenChange,
+  label,
+  find,
+  byReference = false,
+  onPick,
+  children,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** What the link being added is called, for the search's name. */
+  readonly label: string;
+  readonly find: FindLinkTargets | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean;
+  readonly onPick: (pick: LinkPick) => void;
+  /** What the picker opens beside: the button that opened it. */
+  readonly children: React.ReactElement;
+}): React.JSX.Element {
+  const [typed, setTyped] = React.useState("");
+  return (
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        if (next) setTyped("");
+        onOpenChange(next);
+      }}
+      modal={false}
+    >
+      <PopoverAnchor asChild>{children}</PopoverAnchor>
+      <BuilderPopoverContent
+        align="start"
+        sideOffset={4}
+        className="nx-link-pick__popover"
+      >
+        <LinkList
+          label={label}
+          typed={typed}
+          onType={setTyped}
+          find={find}
+          entryLinks
+          onChoose={option => {
+            onOpenChange(false);
+            onPick(pickOf(option, byReference));
+          }}
         />
       </BuilderPopoverContent>
     </Popover>
@@ -1022,6 +1090,8 @@ export interface LinkGroupFieldProps {
   readonly document?: BlockDocument | undefined;
   /** The block's id. */
   readonly nodeId?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
 }
 
 /**
@@ -1122,6 +1192,7 @@ export function LinkGroupField({
   bindable,
   document,
   nodeId,
+  byReference,
 }: LinkGroupFieldProps): React.JSX.Element {
   const id = React.useId();
   const tabId = React.useId();
@@ -1176,6 +1247,7 @@ export function LinkGroupField({
               find={services?.findLinkTargets}
               clearable={clearable}
               describedBy={hintId}
+              byReference={byReference}
               onPick={pick => {
                 const changes = pickChanges(group, pick);
                 if (changes !== undefined && destinationWritable) {
