@@ -64,6 +64,13 @@ export type { OpenPreferenceStore } from "./shell-state";
  * and no React.
  */
 export { lockViewOf, selectionIsInspectable } from "./inspector/inspector";
+/**
+ * Whether the selected block offers an interaction state (Disabled only on a
+ * block that may be disabled): the State menu's own rule, for the host that
+ * keeps the chosen state across selections.
+ * @experimental
+ */
+export { stateOfferedAt } from "./inspector/style-inspector/state-switcher";
 export { pageStyleTrace } from "./styles/style-trace";
 
 /**

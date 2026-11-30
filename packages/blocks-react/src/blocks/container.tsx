@@ -448,8 +448,8 @@ function firstBackground({
  * at once, as it always did, so a page linking by address streams as it did
  * before.
  *
- * The editor's canvas (an editor render, which marks the props it draws)
- * draws it with no link: a link over it there would take every click meant
+ * The editor's canvas (`ctx.canvas`, which a working-draft preview does not
+ * set) draws it with no link: a link over it there would take every click meant
  * to select a block inside it. The link is still read there, so the editor's
  * read count counts what the published page reads.
  */
@@ -502,7 +502,7 @@ function drawLinked(
   link: LinkAttributes | undefined,
   title?: string
 ): ReactElement {
-  if (link === undefined || args.markProp !== undefined) {
+  if (link === undefined || args.ctx.canvas === true) {
     return renderContainer(args);
   }
   const { props, ctx, node } = args;

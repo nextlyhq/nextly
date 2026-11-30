@@ -419,7 +419,7 @@ describe("on the editor's canvas", () => {
           heading("h", "Pricing plans"),
         ]),
       ],
-      createStandaloneContext({ diagnostics: true }),
+      createStandaloneContext({ diagnostics: true, canvas: true }),
       { nodeAttribute: true }
     );
     const root = rootOf(doc, "card");
@@ -434,6 +434,7 @@ describe("on the editor's canvas", () => {
       [node("k", "core/card", { entryCollection: "pages", entryId: "p-1" })],
       createStandaloneContext({
         diagnostics: true,
+        canvas: true,
         resolveEntryPath: async (collection, id) => {
           asked.push(`${collection}/${id}`);
           return "/pricing";
@@ -444,7 +445,7 @@ describe("on the editor's canvas", () => {
     expect(asked).toEqual(["pages/p-1"]);
   });
 
-  it("draws the link in a preview of a working draft, where no editor marks the page", async () => {
+  it("draws the link in a preview of a working draft, which is not the canvas", async () => {
     const doc = await page(
       [node("k", "core/card", { link: "/go" }, [heading("h", "Plans")])],
       createStandaloneContext({ diagnostics: true })

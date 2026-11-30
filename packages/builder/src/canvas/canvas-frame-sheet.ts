@@ -45,6 +45,7 @@ import {
 import { APPEAR_REPLAY_RULES } from "./appear-replay";
 import { DEVICE_HIDDEN_ATTRIBUTE } from "./canvas-device-hidden";
 import {
+  EMPTY_CONTAINER_MIN_WIDTH,
   EMPTY_CONTAINER_SELECTOR,
   EMPTY_DISCLOSURE_SELECTOR,
   EMPTY_TEXT_SELECTOR,
@@ -52,6 +53,18 @@ import {
 import { PAGE_PLACEHOLDER_ATTRIBUTE } from "./page-placeholder";
 
 const ROOT = `.${CANVAS_ROOT_CLASS}`;
+
+/**
+ * Weight that puts a canvas rule past every rule the page compiles for a
+ * block, whatever its classes: an id that no element has, inside `:not()`,
+ * so it matches every element and counts as an id. The page's rules are
+ * written after this sheet, and a block's can carry as many classes as the
+ * canvas's own selectors (`.nx-pb-page.nx-pb-page.nx-pb-part-page .nx-pb-…`),
+ * so equal weight is not enough. Used where the editor must draw a value
+ * differently from the page, in place of an important declaration, which
+ * this package keeps to a reviewed few.
+ */
+const OUTWEIGHS_PAGE = ":not(#nx-canvas-no-such-element)";
 
 /** A site token as the page's sheet names it, with what stands in without it. */
 function siteToken(name: string, fallback: string): string {
@@ -249,7 +262,18 @@ ${EMPTY_TEXT_SELECTOR} { min-height: 1lh; }
    unfilled: an outline takes no room and paints over no property the author
    styles, so the block's own background, border and corners show exactly as
    they are set, edge to edge. In the page's own text colour, so it reads on
-   a light page and a dark section alike. */
+   a light page and a dark section alike.
+   It has a width to aim at as well: a container whose width is its content's
+   (a Box in a Row, a Fit box in a centred Stack or a Grid) is otherwise 0px
+   wide with nothing in it, its outline and "+" squeezed to a sliver. The
+   width is enough for the outline and "+ Add a block", never wider than what
+   holds it; a box already wider (a block filling its line) is unchanged.
+   Unlike the height, it overrides the block's own minimum (the rule after
+   the outline, weighted past the page's own rules by OUTWEIGHS_PAGE): a Box
+   that Fills a Row stores a minimum of 0, and beside text wider than the
+   row it would get no width at all. An empty block's own minimum width is the one value
+   the editor draws differently, and only while it is empty; the published
+   page draws no width here. */
 :where(${EMPTY_CONTAINER_SELECTOR}) { min-height: 2.75rem; }
 /* An empty Gallery is the room its "Add images" plate is drawn in, its two
    buttons and its drop hint with it (\`image-states.tsx\`): a third of its
@@ -264,6 +288,10 @@ ${EMPTY_CONTAINER_SELECTOR} {
   display: block;
   outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: -1px;
+}
+/* Id weight, so it outweighs the page's own class rules without an important declaration. */
+${EMPTY_CONTAINER_SELECTOR}${OUTWEIGHS_PAGE} {
+  min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
 }
 /* An open Question emptied of its answer has the same start under its
    title: the box an empty container draws, after the summary, where the
