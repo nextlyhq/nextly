@@ -7,6 +7,7 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
+  defaultSiteTokens,
   DOCUMENT_FORMAT_VERSION,
   findNode,
   registerBlocks,
@@ -36,7 +37,12 @@ import {
 
 import { useEditorState, type EditorState } from "../../editor-state";
 import { POSITION_WORDS } from "../../glossary/words";
+import type { SideOrientation } from "../../styles/side-orientation";
+import { styleWriteOp } from "../../styles/style-values";
+import { pageStyleTrace } from "../../styles/style-trace";
 import { InspectorPanel } from "../inspector-panel";
+
+import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -62,7 +68,10 @@ afterEach(() => {
 });
 
 const BREAKPOINTS: BreakpointSet = {
-  viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
+  viewport: [
+    { id: BASE_BREAKPOINT, label: "Desktop" },
+    { id: "mobile", label: "Phone", maxWidth: 600 },
+  ],
   container: [],
 } as BreakpointSet;
 
@@ -103,21 +112,94 @@ function pageOf(
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
-function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+function Host({
+  page,
+  device,
+}: {
+  page: BlockDocument;
+  device: string;
+}): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
   return (
     <InspectorPanel
       editor={state}
       breakpoints={BREAKPOINTS}
-      breakpoint={BASE_BREAKPOINT}
+      breakpoint={device}
     />
   );
 }
 
-/** The Text selected, its Style tab open on Position. */
-function mount(page: BlockDocument): void {
-  render(<Host page={page} />);
+/** One shared style, worn as `cls-1`, holding these values on every device. */
+function siteWith(styles: Record<string, unknown>) {
+  return {
+    breakpoints: BREAKPOINTS,
+    classes: [
+      {
+        id: "cls-1",
+        slug: "card",
+        orderIndex: 0,
+        styles: { base: { [BASE_BREAKPOINT]: styles } },
+      },
+    ],
+  } as never;
+}
+
+/**
+ * The Style tab alone, with the cascade the canvas compiles from the live
+ * document and the shared style, and the axes the canvas measured.
+ */
+function CascadeHost({
+  page,
+  site,
+  orientation,
+}: {
+  page: BlockDocument;
+  site: never;
+  orientation: SideOrientation;
+}): React.JSX.Element {
+  const state = useEditorState({ initialDocument: page });
+  editorRef = state;
+  return (
+    <StyleInspectorPanel
+      editor={state}
+      tokens={{ tokens: defaultSiteTokens() }}
+      sideOrientation={orientation}
+      breakpoints={BREAKPOINTS}
+      breakpoint={BASE_BREAKPOINT}
+      cascade={pageStyleTrace(
+        state.document,
+        { breakpoints: BREAKPOINTS },
+        site
+      )}
+    />
+  );
+}
+
+const ACROSS: SideOrientation = {
+  writingMode: "horizontal-tb",
+  direction: "ltr",
+};
+
+/** The Text selected in {@link CascadeHost}, Position open. */
+function mountWithCascade(
+  page: BlockDocument,
+  site: never,
+  orientation: SideOrientation = ACROSS
+): void {
+  render(<CascadeHost page={page} site={site} orientation={orientation} />);
+  act(() => editor().select("badge"));
+  const header = document.querySelector<HTMLElement>(
+    '[data-section="position"] [data-slot="accordion-trigger"]'
+  );
+  if (header !== null && header.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(header);
+  }
+}
+
+/** The Text selected, its Style tab open on Position, at a device. */
+function mount(page: BlockDocument, device: string = BASE_BREAKPOINT): void {
+  render(<Host page={page} device={device} />);
   act(() => editor().select("badge"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = document.querySelector<HTMLElement>(
@@ -240,6 +322,50 @@ describe("choosing Absolute", () => {
     expect(group().querySelector("[data-position-frame]")).toBeNull();
   });
 
+  it("leaves a parent a shared style positions, as the cascade says", () => {
+    // Nothing on the Section itself says it is positioned: the shared style
+    // it wears does, and an own Relative would replace that Sticky.
+    const page = pageOf();
+    (page.nodes[0] as { classes?: string[] }).classes = ["cls-1"];
+    mountWithCascade(page, siteWith({ position: { type: "sticky" } }));
+    chooseScheme("Absolute");
+    expect(schemeOf("badge")).toBe("absolute");
+    expect(schemeOf("section")).toBeUndefined();
+    expect(group().querySelector("[data-position-frame]")).toBeNull();
+  });
+
+  it("stops saying Undo puts it back once another edit is made", () => {
+    mount(pageOf());
+    chooseScheme("Absolute");
+    expect(group().querySelector("[data-position-frame]")).not.toBeNull();
+    // An edit made elsewhere, to the Section's look: one Undo would now
+    // take that back, not the frame.
+    const section = findNode(editor().document.nodes, "section")!;
+    const write = styleWriteOp(
+      "section",
+      section.styles,
+      {
+        state: "base",
+        breakpoint: BASE_BREAKPOINT,
+        property: "opacity",
+        path: [],
+      },
+      0.5
+    );
+    if (!write.ok || write.op === null) throw new Error("no write");
+    const op = write.op;
+    act(() => {
+      editor().apply(op);
+    });
+    expect(schemeOf("badge")).toBe("absolute");
+    expect(group().querySelector("[data-position-frame]")).toBeNull();
+    // And a pin is another step too.
+    act(() => editor().undo());
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    expect(group().querySelector("[data-position-frame]")).toBeNull();
+  });
+
   it("leaves a parent that is positioned already, and says nothing", () => {
     mount(
       pageOf(undefined, {
@@ -302,6 +428,165 @@ describe("Pin to", () => {
       pin.compareDocumentPosition(fields[fields.length - 1]!) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+
+  it("follows Absolute and offsets that a shared style applies", () => {
+    // The block stores nothing: what the cascade applies is what is read.
+    const page = pageOf();
+    const badge = (page.nodes[0]!.slots!.children as BlockNode[])[0]!;
+    (badge as { classes?: string[] }).classes = ["cls-1"];
+    mountWithCascade(
+      page,
+      siteWith({
+        position: {
+          type: "absolute",
+          inset: { blockEnd: "0", inlineEnd: "0" },
+        },
+      })
+    );
+    expect(hint()).toBe("Placed on top of its parent, out of the flow.");
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    expect(
+      within(pin)
+        .getByRole("radio", { name: "Bottom right" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  /** What Center leaves on a block with no size: offsets, margins, Fit. */
+  const CENTERED = {
+    position: {
+      type: "absolute",
+      inset: {
+        blockStart: "0",
+        blockEnd: "0",
+        inlineStart: "0",
+        inlineEnd: "0",
+      },
+    },
+    margin: {
+      blockStart: "auto",
+      blockEnd: "auto",
+      inlineStart: "auto",
+      inlineEnd: "auto",
+    },
+    width: "fit-content",
+    height: "fit-content",
+  };
+
+  /** The badge's own values at one device. */
+  function ownAt(device: string): Record<string, unknown> | undefined {
+    return findNode(editor().document.nodes, "badge")?.styles?.base?.[
+      device
+    ] as Record<string, unknown> | undefined;
+  }
+
+  it("centers with auto margins and Fit, never self-alignment", () => {
+    mount(pageOf(absolute));
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    fireEvent.click(within(pin).getByRole("radio", { name: "Center" }));
+    expect(ownAt(BASE_BREAKPOINT)).toMatchObject(CENTERED);
+    expect(ownAt(BASE_BREAKPOINT)).not.toHaveProperty("alignSelf");
+    expect(ownAt(BASE_BREAKPOINT)).not.toHaveProperty("justifySelf");
+    expect(
+      within(pin)
+        .getByRole("radio", { name: "Center" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  it("keeps a width the block has of its own", () => {
+    mount(
+      pageOf({
+        base: {
+          [BASE_BREAKPOINT]: { position: { type: "absolute" }, width: "120px" },
+        },
+      })
+    );
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top center" }));
+    expect(ownAt(BASE_BREAKPOINT)?.width).toBe("120px");
+    expect(ownAt(BASE_BREAKPOINT)?.margin).toEqual({
+      inlineStart: "auto",
+      inlineEnd: "auto",
+    });
+  });
+
+  it("pins to an edge over a centering a shared style applies", () => {
+    const page = pageOf();
+    const badge = (page.nodes[0]!.slots!.children as BlockNode[])[0]!;
+    (badge as { classes?: string[] }).classes = ["cls-1"];
+    mountWithCascade(page, siteWith(CENTERED));
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    expect(
+      within(pin)
+        .getByRole("radio", { name: "Center" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    fireEvent.click(within(pin).getByRole("radio", { name: "Bottom right" }));
+    // The edge's own offsets only: the style's auto margins and Fit stay in
+    // force, and an `auto` offset on each axis makes those margins 0.
+    expect(ownAt(BASE_BREAKPOINT)).toEqual({
+      position: {
+        inset: {
+          blockStart: "auto",
+          blockEnd: "0",
+          inlineStart: "auto",
+          inlineEnd: "0",
+        },
+      },
+    });
+    expect(
+      within(group())
+        .getByRole("radio", { name: "Bottom right" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  it("pins to an edge on a phone over a centering set for every device", () => {
+    mount(pageOf({ base: { [BASE_BREAKPOINT]: CENTERED } }), "mobile");
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    // The wider device's Center is what is in force here, until pinned.
+    expect(
+      within(pin)
+        .getByRole("radio", { name: "Center" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    expect(ownAt("mobile")).toEqual({
+      position: {
+        inset: {
+          blockStart: "0",
+          blockEnd: "auto",
+          inlineStart: "0",
+          inlineEnd: "auto",
+        },
+      },
+    });
+    // Every device keeps its Center.
+    expect(ownAt(BASE_BREAKPOINT)).toEqual(CENTERED);
+    expect(
+      within(group())
+        .getByRole("radio", { name: "Top left" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  it("is unavailable where the block's lines run down the page", () => {
+    mountWithCascade(pageOf(absolute), siteWith({}), {
+      writingMode: "vertical-rl",
+      direction: "ltr",
+    });
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    expect(pin.getAttribute("aria-disabled")).toBe("true");
+    for (const point of within(pin).getAllByRole("radio")) {
+      expect(point.getAttribute("aria-disabled")).toBe("true");
+    }
+    expect(group().querySelector("[data-pin-note]")?.textContent).toBe(
+      POSITION_WORDS.pinUnavailable
+    );
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    expect(insetOf()).toBeUndefined();
   });
 
   it("reads Custom for offsets set another way", () => {
@@ -383,6 +668,27 @@ describe("Absolute in a block style", () => {
     expect(
       group().querySelector('[data-position-frame="shared"]')?.textContent
     ).toBe("The block's parent becomes its frame only if it is positioned.");
+  });
+
+  it("says its points follow each block's text direction", () => {
+    mountLook({ position: { type: "absolute" } });
+    expect(group().querySelector("[data-pin-note]")?.textContent).toBe(
+      POSITION_WORDS.sharedPinFollowsText
+    );
+  });
+
+  it("says when the style refuses a pin", async () => {
+    const { writeStyles } = mountLook({ position: { type: "absolute" } });
+    writeStyles.mockImplementation(
+      async () => "The style could not be saved." as string | undefined
+    );
+    const pin = within(group()).getByRole("radiogroup", { name: "Pin to" });
+    fireEvent.click(within(pin).getByRole("radio", { name: "Top left" }));
+    await act(async () => {});
+    expect(writeStyles).toHaveBeenCalledTimes(1);
+    expect(within(group()).getByRole("alert").textContent).toBe(
+      "The style could not be saved."
+    );
   });
 
   it("changes no parent when Absolute is chosen there", () => {

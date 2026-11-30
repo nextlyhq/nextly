@@ -142,6 +142,13 @@ export const POSITION_WORDS = {
   bottomCenter: "Bottom center",
   bottomRight: "Bottom right",
   custom: "Custom",
+  // Where the block's lines run down the page, so it has no plain top and
+  // left to pin to.
+  pinUnavailable:
+    "Pin to works where lines run across the block. Set the offsets below instead.",
+  // A shared style is worn by blocks of either text direction.
+  sharedPinFollowsText:
+    "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
   // In a block or shared style, which has no parent of its own.
   framedOnlyIfPositioned:
     "The block's parent becomes its frame only if it is positioned.",

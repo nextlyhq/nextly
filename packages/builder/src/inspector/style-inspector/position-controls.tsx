@@ -13,35 +13,47 @@
  */
 import {
   findNode,
+  type BlockDocument,
   type BreakpointId,
+  type BreakpointSet,
+  type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { chainedStyleOp } from "../../canvas/columns-layout";
 import type { EditorState } from "../../editor-state";
 import { parentIsNowItsFrame, POSITION_WORDS } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
 import { radioGroupStep } from "../../roving-radios";
+import { compiledViewportOrder } from "../../styles/breakpoints";
+import { ownCascade } from "../../styles/plain-layout";
 import { frameWriteFor } from "../../styles/position-frame";
 import {
   PIN_POINTS,
   pinPointOf,
+  pinSizesOf,
   pinWrites,
-  type PinnedValues,
   type PinPoint,
 } from "../../styles/position-pin";
-import { sharedStyleChanges } from "../../styles/shared-style-target";
 import type { SideOrientation } from "../../styles/side-orientation";
-import { readStyleValue, type StyleAddress } from "../../styles/style-values";
+import {
+  readStyleValue,
+  type StyleAddress,
+  type StylePolicy,
+} from "../../styles/style-values";
 import { designIsWritable, lockViewOf } from "../inspector";
 
-import { StyleTargetContext } from "./style-field-surroundings";
+import {
+  AppliedAtTier,
+  AppliedToBlocks,
+  type CascadeAt,
+} from "./style-field-surroundings";
 import {
   targetReadOnly,
   useFieldTarget,
   type FrameFor,
 } from "./style-field-target";
+import type { StyleTarget } from "./style-target";
 
 /** Each point's name, as "Pin to" says it. */
 const POINT_NAMES: Readonly<Record<PinPoint, string>> = {
@@ -85,11 +97,18 @@ export function useFrameFor(
   address: StyleAddress
 ): FrameFor | undefined {
   const framedBy = React.useContext(FramedBy);
+  const appliedTo = React.useContext(AppliedToBlocks);
   if (framedBy === null) return undefined;
   return value => {
-    const framed = frameWriteFor(editor.document, nodeId, address, value, id =>
-      designIsWritable(editor.document, id, lockViewOf(editor))
-    );
+    const framed = frameWriteFor(editor.document, nodeId, address, value, {
+      writable: id => designIsWritable(editor.document, id, lockViewOf(editor)),
+      // What positions the parent, read through the cascade where there is
+      // one: a shared style or one device's value positions it as surely as
+      // its own Normal value.
+      ...(appliedTo === undefined
+        ? {}
+        : { appliedSchemes: id => appliedTo(id, "position") }),
+    });
     if (framed === undefined) return undefined;
     return {
       op: framed.op,
@@ -98,30 +117,169 @@ export function useFrameFor(
   };
 }
 
+/** The parent an edit made a block's frame, and the document it made. */
+interface Framed {
+  readonly nodeId: string;
+  readonly parentName: string;
+  /**
+   * The document the edit left, once drawn: the note holds only while it is
+   * the one on screen, since after any other edit one Undo no longer takes
+   * the frame back.
+   */
+  readonly document?: BlockDocument;
+}
+
 /**
  * The Position group's frame: hands its scheme field `useFrameFor`, and
  * holds the name of the parent an edit made the block's frame, for the block
- * it was made for, so another block's group never says it.
+ * it was made for and only until the next change to the document, so the
+ * note's "Undo puts it back" is never said of a different step.
  */
 export function PositionFrame({
   nodeId,
+  document,
   children,
 }: {
   nodeId: string;
+  /** The document now: a change to it ends the note. */
+  document: BlockDocument;
   children: (framed: string | undefined) => React.ReactNode;
 }): React.JSX.Element {
-  const [framed, setFramed] = React.useState<
-    { nodeId: string; parentName: string } | undefined
-  >(undefined);
+  const [framed, setFramed] = React.useState<Framed | undefined>(undefined);
   const framedBy = React.useCallback(
     (parentName: string) => setFramed({ nodeId, parentName }),
     [nodeId]
   );
+  // The first document drawn after the edit is the one it made; any later
+  // one (another edit, an Undo, a redo) is a different step.
+  React.useEffect(() => {
+    setFramed(held => {
+      if (held === undefined) return held;
+      if (held.document === undefined) return { ...held, document };
+      return held.document === document ? held : undefined;
+    });
+  }, [document, framed]);
+  const holds =
+    framed !== undefined &&
+    framed.nodeId === nodeId &&
+    framed.document === document;
   return (
     <FramedBy.Provider value={framedBy}>
-      {children(framed?.nodeId === nodeId ? framed.parentName : undefined)}
+      {children(holds ? framed.parentName : undefined)}
     </FramedBy.Provider>
   );
+}
+
+/** What Position reads at the edited state and device, by its CSS name. */
+const POSITION_VALUES = {
+  scheme: { css: "position", property: "position", path: ["type"] },
+  blockStart: {
+    css: "inset-block-start",
+    property: "position",
+    path: ["inset", "blockStart"],
+  },
+  blockEnd: {
+    css: "inset-block-end",
+    property: "position",
+    path: ["inset", "blockEnd"],
+  },
+  inlineStart: {
+    css: "inset-inline-start",
+    property: "position",
+    path: ["inset", "inlineStart"],
+  },
+  inlineEnd: {
+    css: "inset-inline-end",
+    property: "position",
+    path: ["inset", "inlineEnd"],
+  },
+  marginBlockStart: {
+    css: "margin-block-start",
+    property: "margin",
+    path: ["blockStart"],
+  },
+  marginBlockEnd: {
+    css: "margin-block-end",
+    property: "margin",
+    path: ["blockEnd"],
+  },
+  marginInlineStart: {
+    css: "margin-inline-start",
+    property: "margin",
+    path: ["inlineStart"],
+  },
+  marginInlineEnd: {
+    css: "margin-inline-end",
+    property: "margin",
+    path: ["inlineEnd"],
+  },
+  width: { css: "width", property: "width", path: [] },
+  height: { css: "height", property: "height", path: [] },
+} as const;
+
+type PositionKey = keyof typeof POSITION_VALUES;
+type PositionValues = Readonly<Partial<Record<PositionKey, string>>>;
+
+const POSITION_KEYS = Object.keys(POSITION_VALUES) as PositionKey[];
+
+/** What a target stores for Position at one state and device, as text. */
+function ownPositionAt(
+  styles: NodeStyles | undefined,
+  state: StyleState,
+  device: string
+): PositionValues {
+  const values: Partial<Record<PositionKey, string>> = {};
+  for (const key of POSITION_KEYS) {
+    const { property, path } = POSITION_VALUES[key];
+    const value = readStyleValue(styles, {
+      state,
+      breakpoint: device,
+      property,
+      path,
+    });
+    if (typeof value === "string") values[key] = value;
+    // A variable set here is a value too, though no point's.
+    else if (value !== undefined) values[key] = JSON.stringify(value);
+  }
+  return values;
+}
+
+/**
+ * What is in force for Position at the edited state and device, which the
+ * hint, whether Pin to shows and its read-back all follow. A block reads
+ * what the cascade applies to it (its own values over a shared style it
+ * wears, a wider device's and its block's defaults); a shared style, or a
+ * block where no cascade is compiled, reads its own values cascading across
+ * devices and from the Normal state.
+ */
+function positionInForce({
+  target,
+  styles,
+  applied,
+  state,
+  breakpoint,
+  breakpoints,
+}: {
+  target: StyleTarget;
+  styles: NodeStyles | undefined;
+  applied: CascadeAt | undefined;
+  state: StyleState;
+  breakpoint: BreakpointId;
+  breakpoints: BreakpointSet | undefined;
+}): PositionValues {
+  if (target.kind === "block" && applied !== undefined) {
+    const values: Partial<Record<PositionKey, string>> = {};
+    for (const key of POSITION_KEYS) {
+      const answer = applied(breakpoint, POSITION_VALUES[key].css);
+      if (answer !== undefined) values[key] = answer.value;
+    }
+    return values;
+  }
+  return ownCascade<PositionKey>(
+    compiledViewportOrder(breakpoints),
+    device => ownPositionAt(styles, state, device),
+    device => ownPositionAt(styles, "base", device)
+  )(breakpoint);
 }
 
 /** The point an arrow moves to, wrapping at an edge, as every 3×3 here does. */
@@ -137,54 +295,75 @@ function pointAfter(key: string, from: PinPoint): PinPoint | undefined {
 
 /**
  * What the Position group draws under its scheme field: the scheme's line,
- * the frame notes, and "Pin to" while the block is Absolute.
+ * the frame notes, and "Pin to" while the block is Absolute, all read from
+ * what is in force rather than only what is stored here.
  */
 export function PositionExtras({
   nodeId,
   state,
   breakpoint,
+  breakpoints,
   editor,
+  policy,
   orientation,
   framed,
 }: {
   nodeId: string;
   state: StyleState;
   breakpoint: BreakpointId;
+  breakpoints: BreakpointSet | undefined;
   editor: EditorState;
+  policy: StylePolicy | undefined;
   orientation: SideOrientation | undefined;
   /** The parent an edit just made this block's frame, by name. */
   framed: string | undefined;
 }): React.JSX.Element {
-  const target = React.useContext(StyleTargetContext);
-  const inset: StyleAddress = {
-    state,
-    breakpoint,
-    property: "position",
-    path: ["inset"],
-  };
+  const applied = React.useContext(AppliedAtTier);
   const field = useFieldTarget({
     editor,
     nodeId,
-    address: inset,
-    policy: undefined,
+    address: { state, breakpoint, property: "position", path: ["inset"] },
+    policy,
   });
-  const scheme = readStyleValue(field.styles, { ...inset, path: ["type"] });
-  // Nothing set draws as the default scheme, so that is the line shown.
-  const shown = typeof scheme === "string" ? scheme : "static";
+  const inForce = positionInForce({
+    target: field.target,
+    styles: field.styles,
+    applied,
+    state,
+    breakpoint,
+    breakpoints,
+  });
+  // Nothing in force draws as the default scheme, so that is the line shown.
+  const shown = inForce.scheme ?? "static";
   const absolute = shown === "absolute";
+  const shared = field.target.kind === "shared";
   const stillThere = findNode(editor.document.nodes, nodeId) !== undefined;
   const readOnly = targetReadOnly(field.target, editor, nodeId);
+  /*
+   * The axes a point is said in. A block's own, as the canvas measured them.
+   * A shared style is worn by blocks of either direction, so it has no one
+   * element's axes: its points are read left to right, which the inline
+   * sides follow, and the panel says so.
+   */
+  const axes = shared ? undefined : orientation;
+  /*
+   * The sizes the block has of its own, by anything but `auto`: a centered
+   * axis without one is given Fit, and one the author set is kept.
+   */
+  const sized = pinSizesOf(inForce);
+  // A vertical writing mode has no plain top and left to pin to.
+  const pinnable = pinWrites("top-left", axes, sized) !== undefined;
   return (
     <div className="nx-position" data-scheme={shown}>
       <p className="nx-inspector__note" data-position-hint="">
         {SCHEME_HINTS[shown] ?? POSITION_WORDS.defaultHint}
       </p>
-      {absolute && target.kind === "shared" ? (
+      {absolute && shared ? (
         <p className="nx-inspector__note" data-position-frame="shared">
           {POSITION_WORDS.framedOnlyIfPositioned}
         </p>
       ) : null}
-      {absolute && target.kind === "block" && framed !== undefined ? (
+      {absolute && !shared && framed !== undefined ? (
         <p className="nx-inspector__note" role="status" data-position-frame="">
           {parentIsNowItsFrame(framed)}
         </p>
@@ -192,40 +371,48 @@ export function PositionExtras({
       {absolute && stillThere ? (
         <PinTo
           values={{
-            inset: field.stored as PinnedValues["inset"],
-            alignSelf: readStyleValue(field.styles, {
-              ...inset,
-              property: "alignSelf",
-              path: [],
-            }),
-            justifySelf: readStyleValue(field.styles, {
-              ...inset,
-              property: "justifySelf",
-              path: [],
-            }),
+            inset: {
+              blockStart: inForce.blockStart,
+              blockEnd: inForce.blockEnd,
+              inlineStart: inForce.inlineStart,
+              inlineEnd: inForce.inlineEnd,
+            },
+            margin: {
+              blockStart: inForce.marginBlockStart,
+              blockEnd: inForce.marginBlockEnd,
+              inlineStart: inForce.marginInlineStart,
+              inlineEnd: inForce.marginInlineEnd,
+            },
+            width: inForce.width,
+            height: inForce.height,
           }}
-          orientation={orientation}
-          readOnly={readOnly !== undefined}
+          orientation={axes}
+          unavailable={readOnly !== undefined || !pinnable}
+          note={
+            !pinnable
+              ? POSITION_WORDS.pinUnavailable
+              : shared
+                ? POSITION_WORDS.sharedPinFollowsText
+                : undefined
+          }
+          issue={field.issue}
           onPin={point => {
-            const writes = pinWrites(point, orientation);
+            const writes = pinWrites(point, axes, sized);
             if (writes === undefined || readOnly !== undefined) return;
-            // Every value at the edited state and device, as one step.
-            const steps = writes.map(write => ({
-              address: {
-                state,
-                breakpoint,
-                property: write.property,
-                path: write.path,
-              },
-              value: write.value,
-            }));
-            if (field.target.kind === "shared") {
-              void field.target.write(sharedStyleChanges(steps));
-              return;
-            }
-            const node = findNode(editor.document.nodes, nodeId);
-            const op = node === undefined ? null : chainedStyleOp(node, steps);
-            if (op !== null) editor.apply(op);
+            // Every value at the edited state and device, as one step,
+            // through the field's own write path: a lock, a refusal and a
+            // shared style's later refusal are each said beside the picker.
+            field.commitWrites(
+              writes.map(write => ({
+                address: {
+                  state,
+                  breakpoint,
+                  property: write.property,
+                  path: write.path,
+                },
+                value: write.value,
+              }))
+            );
           }}
         />
       ) : null}
@@ -241,23 +428,36 @@ export function PositionExtras({
 function PinTo({
   values,
   orientation,
-  readOnly,
+  unavailable,
+  note,
+  issue,
   onPin,
 }: {
-  values: PinnedValues;
+  values: Parameters<typeof pinPointOf>[0];
   orientation: SideOrientation | undefined;
-  readOnly: boolean;
+  /** Locked, or with no plain top and left: drawn, but nothing chosen. */
+  unavailable: boolean;
+  /** A line under the points, saying how they read here. */
+  note: string | undefined;
+  /** The last pin's refusal, said under the points. */
+  issue: string | null;
   onPin: (point: PinPoint) => void;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const noteId = React.useId();
+  const issueId = React.useId();
   const grid = React.useRef<HTMLDivElement>(null);
   const pinned = pinPointOf(values, orientation);
   const chosen = pinned === "custom" ? undefined : pinned;
   const focusable = chosen ?? "top-left";
   const choose = (point: PinPoint) => {
-    if (readOnly) return;
+    if (unavailable) return;
     onPin(point);
   };
+  const described = [
+    note === undefined ? undefined : noteId,
+    issue === null ? undefined : issueId,
+  ].filter(id => id !== undefined);
   const move = (event: React.KeyboardEvent, from: PinPoint) => {
     const next = pointAfter(event.key, from);
     if (next === undefined) return;
@@ -276,6 +476,10 @@ function PinTo({
         ref={grid}
         role="radiogroup"
         aria-labelledby={labelId}
+        aria-describedby={
+          described.length === 0 ? undefined : described.join(" ")
+        }
+        aria-disabled={unavailable ? true : undefined}
         className="nx-pin__points"
       >
         {PIN_POINTS.map(point => {
@@ -287,7 +491,7 @@ function PinTo({
               data-point={point}
               aria-checked={point === chosen}
               aria-label={POINT_NAMES[point]}
-              aria-disabled={readOnly ? true : undefined}
+              aria-disabled={unavailable ? true : undefined}
               title={POINT_NAMES[point]}
               tabIndex={point === focusable ? 0 : -1}
               className="nx-pin__point"
@@ -311,6 +515,16 @@ function PinTo({
             ? POSITION_WORDS.custom
             : POINT_NAMES[pinned]}
       </p>
+      {note === undefined ? null : (
+        <p className="nx-inspector__note" id={noteId} data-pin-note="">
+          {note}
+        </p>
+      )}
+      {issue === null ? null : (
+        <p className="nx-inspector__error" id={issueId} role="alert">
+          {issue}
+        </p>
+      )}
     </div>
   );
 }

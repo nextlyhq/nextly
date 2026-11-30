@@ -42,7 +42,7 @@ const SCHEME: StyleAddress = {
   path: ["type"],
 };
 
-const anyone = (): boolean => true;
+const anyone = { writable: (): boolean => true };
 
 /** The Section's scheme after the write is applied. */
 function frameAfter(document: BlockDocument): unknown {
@@ -107,6 +107,35 @@ describe("making a block Absolute", () => {
     }
   });
 
+  it("leaves a parent positioned on one device only as it is", () => {
+    // Read where no cascade is compiled: the parent's own stored values.
+    const document = page({
+      base: { mobile: { position: { type: "sticky" } } },
+    });
+    expect(
+      frameWriteFor(document, "badge", SCHEME, "absolute", anyone)
+    ).toBeUndefined();
+  });
+
+  it("leaves a parent the cascade positions as it is, as the cascade says", () => {
+    // A shared style or the block's defaults position it: nothing stored on
+    // the parent says so, and the cascade's answer is the one read.
+    const applied = (scheme: string | undefined) => ({
+      writable: () => true,
+      appliedSchemes: (id: string) =>
+        id === "section" ? ["static", scheme] : [],
+    });
+    for (const type of ["relative", "absolute", "fixed", "sticky"]) {
+      expect(
+        frameWriteFor(page(), "badge", SCHEME, "absolute", applied(type))
+      ).toBeUndefined();
+    }
+    expect(
+      frameWriteFor(page(), "badge", SCHEME, "absolute", applied(undefined))
+        ?.parent.id
+    ).toBe("section");
+  });
+
   it("makes a parent set to Default Relative", () => {
     const document = page({ base: { base: { position: { type: "static" } } } });
     expect(frameAfter(document)).toBe("relative");
@@ -114,7 +143,9 @@ describe("making a block Absolute", () => {
 
   it("leaves a parent the author may not change as it is", () => {
     expect(
-      frameWriteFor(page(), "badge", SCHEME, "absolute", id => id !== "section")
+      frameWriteFor(page(), "badge", SCHEME, "absolute", {
+        writable: id => id !== "section",
+      })
     ).toBeUndefined();
   });
 

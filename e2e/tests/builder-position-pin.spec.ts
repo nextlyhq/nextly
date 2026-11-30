@@ -4,6 +4,11 @@
  * press "Bottom right" in "Pin to". The badge sits in the Section's corner
  * on the canvas and on the published page.
  *
+ * The middle points center with both offsets 0, `auto` margins and Fit for a
+ * block with no size of its own: self-alignment does not center an
+ * absolutely placed block in Firefox 115 or Safari 18. An edge pinned later,
+ * on this device or a narrower one, lands on the edge over that centering.
+ *
  * Each test makes its own page, named uniquely, so no lock is needed.
  *
  * @module tests/builder-position-pin.spec
@@ -239,4 +244,110 @@ test("Center and Top center place a badge with no width of its own truly centere
       return at.narrow && Math.abs(at.dx) <= 1 && at.top <= 1;
     })
     .toBe(true);
+
+  // An edge after them lands on the edge: the `auto` margins and Fit they
+  // left stay, and the edge's `auto` offsets make those margins 0.
+  await pin.getByRole("radio", { name: "Bottom right", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const gap = await cornerGap(badge, section);
+      return Math.max(gap.right, gap.bottom);
+    })
+    .toBeLessThanOrEqual(1);
+});
+
+/** What Center leaves on a block with no size: offsets, margins, Fit. */
+const CENTERED = {
+  position: {
+    type: "absolute",
+    inset: { blockStart: "0", blockEnd: "0", inlineStart: "0", inlineEnd: "0" },
+  },
+  margin: {
+    blockStart: "auto",
+    blockEnd: "auto",
+    inlineStart: "auto",
+    inlineEnd: "auto",
+  },
+  width: "fit-content",
+  height: "fit-content",
+};
+
+test("an edge pinned on a narrower device lands on the edge over Center set for every device", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const nodes = [
+    {
+      ...NODES[0],
+      styles: {
+        base: { base: { minHeight: "320px", position: { type: "relative" } } },
+      },
+      slots: {
+        children: [
+          {
+            id: "badge",
+            type: "core/text",
+            version: 1,
+            props: { text: "New" },
+            styles: { base: { base: CENTERED } },
+          },
+        ],
+      },
+    },
+  ];
+  const { id } = await createPage(page, "draft", nodes);
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  const badge = await block(page, "badge");
+  const section = await block(page, "section");
+
+  /** Whether the badge sits at its own size in the Section's middle. */
+  async function centered(): Promise<boolean> {
+    const a = await badge.boundingBox();
+    const b = await section.boundingBox();
+    if (a === null || b === null) return false;
+    return (
+      a.width < b.width / 2 &&
+      Math.abs(a.x + a.width / 2 - (b.x + b.width / 2)) <= 1 &&
+      Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)) <= 1
+    );
+  }
+  await expect.poll(centered).toBe(true);
+
+  // Styling Tablet, a narrower device, where every device's Center is in
+  // force until something is set for Tablet itself.
+  const devices = page.getByRole("radiogroup", { name: "Device" });
+  await devices.getByRole("radio", { name: /^Tablet/ }).click();
+  await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
+  await badge.click();
+  await page.getByRole("tab", { name: "Style" }).click();
+  const heading = page
+    .locator('[role="tabpanel"]:not([hidden]) button[aria-expanded]', {
+      hasText: /^Position/,
+    })
+    .first();
+  if ((await heading.getAttribute("aria-expanded")) !== "true") {
+    await heading.click();
+  }
+  const pin = page
+    .locator('[data-property="position"]')
+    .getByRole("radiogroup", { name: "Pin to" });
+  await expect(
+    pin.getByRole("radio", { name: "Center", exact: true })
+  ).toHaveAttribute("aria-checked", "true");
+
+  await pin.getByRole("radio", { name: "Bottom right", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const gap = await cornerGap(badge, section);
+      return Math.max(gap.right, gap.bottom);
+    })
+    .toBeLessThanOrEqual(1);
+
+  // Desktop keeps its Center: the pin was Tablet's alone.
+  await devices.getByRole("radio", { name: /^Desktop/ }).click();
+  await expect(page.locator("[data-nx-active-width]")).toHaveText("1440px");
+  await expect.poll(centered).toBe(true);
 });

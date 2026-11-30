@@ -48,13 +48,23 @@ function isScheme(address: StyleAddress): boolean {
   );
 }
 
-/** A box's own scheme on every device, as stored, or `undefined`. */
-function schemeOf(node: BlockNode): unknown {
-  return readStyleValue(node.styles, {
-    ...schemeAt(),
-    property: "position",
-    path: ["type"],
-  });
+/**
+ * A box's own schemes in its Normal state, one for each device it stores
+ * values at: what is read where no cascade is compiled to say what applies.
+ */
+function storedSchemes(node: BlockNode): readonly unknown[] {
+  const normal = node.styles?.base;
+  // Read as untrusted, as every stored envelope is: a malformed state record
+  // holds no scheme rather than throwing.
+  if (normal === null || typeof normal !== "object") return [];
+  return Object.keys(normal).map(device =>
+    readStyleValue(node.styles, {
+      state: "base",
+      breakpoint: device,
+      property: "position",
+      path: ["type"],
+    })
+  );
 }
 
 /** Whether a box draws no box of its own, so it can be no frame. */
@@ -90,24 +100,47 @@ export interface FrameWrite {
   readonly op: BuilderOp;
 }
 
+/** What deciding on a frame reads about the page beyond the document. */
+export interface FrameReading {
+  /** Whether the author may change a block's design. */
+  readonly writable: (id: string) => boolean;
+  /**
+   * The scheme the cascade applies to a block in its Normal state, at each
+   * device: its own values over a shared style it wears and its block's
+   * defaults. Absent where no cascade is compiled, and the block's own
+   * stored values are read instead.
+   */
+  readonly appliedSchemes?: ((id: string) => readonly unknown[]) | undefined;
+}
+
+/**
+ * Whether a box is positioned on any device, by anything that styles it: a
+ * scheme from a shared style or set for one device is the author's own
+ * frame, which a `relative` written over it would replace.
+ */
+function positionedAnywhere(parent: BlockNode, reading: FrameReading): boolean {
+  const schemes = reading.appliedSchemes?.(parent.id) ?? storedSchemes(parent);
+  return schemes.some(scheme => POSITIONED.has(scheme));
+}
+
 /**
  * The write that makes a block's parent its frame, when an edit sets the
- * block's scheme to Absolute and the parent is not positioned already:
+ * block's scheme to Absolute and the parent is positioned on no device:
  * `relative` on the parent, on every device. `undefined` for any other edit,
- * a block at the top of the page, a parent already positioned, or one the
- * author may not change (`writable`), whose design is left as it is.
+ * a block at the top of the page, a parent positioned anywhere already, or
+ * one the author may not change, whose design is left as it is.
  */
 export function frameWriteFor(
   document: BlockDocument,
   nodeId: string,
   address: StyleAddress,
   value: StyleValue | null,
-  writable: (id: string) => boolean
+  reading: FrameReading
 ): FrameWrite | undefined {
   if (value !== "absolute" || !isScheme(address)) return undefined;
   const parent = frameCandidate(document, nodeId);
   if (parent === undefined) return undefined;
-  if (POSITIONED.has(schemeOf(parent)) || !writable(parent.id)) {
+  if (positionedAnywhere(parent, reading) || !reading.writable(parent.id)) {
     return undefined;
   }
   const write = styleWriteOp(

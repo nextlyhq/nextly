@@ -137,6 +137,10 @@ describe("the glossary", () => {
       bottomCenter: "Bottom center",
       bottomRight: "Bottom right",
       custom: "Custom",
+      pinUnavailable:
+        "Pin to works where lines run across the block. Set the offsets below instead.",
+      sharedPinFollowsText:
+        "In a shared style, left and right follow each block's text direction: on a right-to-left page they swap.",
       framedOnlyIfPositioned:
         "The block's parent becomes its frame only if it is positioned.",
     });

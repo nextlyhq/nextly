@@ -8,13 +8,19 @@
  * its top left and not to its inline start.
  *
  * Each axis is pinned on its own. To an edge: that edge's offset 0 and the
- * opposite one `auto`. To the middle: both offsets 0, and the block centered
- * between them by its own alignment (`align-self` down the block axis,
- * `justify-self` across the inline one), which an absolutely placed block
- * follows inside its offsets, so a block with no size of its own sits truly
- * centered rather than stretched across. An axis pinned to an edge clears a
- * centering left by an earlier pin, which would otherwise pull it back.
- * Nothing new is stored: only ordinary offsets and self-alignment.
+ * opposite one `auto`. To the middle: both offsets 0 and both margins on that
+ * axis `auto`, which centers a block of definite size between them; a block
+ * with no size of its own on that axis is given Fit (`fit-content`) there,
+ * since without one it would stretch from offset to offset. A size the author
+ * set, Fixed or Custom, is kept: `auto` margins center it as it is.
+ * Self-alignment is not used: Firefox 115 and Safari 18 do not center an
+ * absolutely placed block by it.
+ *
+ * An edge pin writes no margin. Its opposite offset is `auto`, and an
+ * absolutely placed block with an `auto` offset on an axis takes that axis's
+ * `auto` margins as 0, so a centering left by an earlier pin, a wider device
+ * or a shared style cannot pull it off the edge.
+ * Nothing new is stored: only ordinary offsets, margins and sizes.
  *
  * @module position-pin
  */
@@ -48,14 +54,22 @@ export const PIN_POINTS: readonly PinPoint[] = ROWS.flatMap(row =>
 /** A physical side of the frame. */
 type PhysicalSide = "top" | "right" | "bottom" | "left";
 
-/** The two sides of each axis, and the self-alignment that centers on it. */
+/** The two sides of each axis, and the size the axis measures. */
 const AXES = {
-  block: { start: "top", end: "bottom", centers: "alignSelf" },
-  inline: { start: "left", end: "right", centers: "justifySelf" },
+  block: { start: "top", end: "bottom", size: "height" },
+  inline: { start: "left", end: "right", size: "width" },
 } as const satisfies Record<
   string,
-  { start: PhysicalSide; end: PhysicalSide; centers: string }
+  { start: PhysicalSide; end: PhysicalSide; size: string }
 >;
+
+/** Which of a block's sizes are its own, set by anything other than a pin. */
+export interface PinSizes {
+  /** Whether a width (inline size) is in force other than `auto`. */
+  readonly inline: boolean;
+  /** Whether a height (block size) is in force other than `auto`. */
+  readonly block: boolean;
+}
 
 /** Where a point pins each axis: to its start edge, its end edge, or between. */
 type AxisPin = "start" | "center" | "end";
@@ -68,13 +82,13 @@ function axisPins(point: PinPoint): { block: AxisPin; inline: AxisPin } {
   };
 }
 
-/** One value a pin writes, or clears with `null`. */
+/** One value a pin writes. */
 export interface PinWrite {
-  /** The catalog property: `position`, `alignSelf` or `justifySelf`. */
+  /** The catalog property: `position`, `margin`, `width` or `height`. */
   readonly property: string;
-  /** Where in the property's value: an offset's `["inset", side]`, or none. */
+  /** Where in the property's value: a side, as `["inset", side]` or `[side]`. */
   readonly path: readonly string[];
-  readonly value: StyleValue | null;
+  readonly value: StyleValue;
 }
 
 /** The axes a block is read in until the canvas has measured it. */
@@ -97,19 +111,21 @@ function logicalSideOn(
 }
 
 /**
- * What pinning to a point writes: the four offsets (each `0` or `auto`) and
- * the two self-alignments (`center`, or cleared), or `undefined` where the
- * element's axes have no plain top and left (a vertical writing mode).
+ * What pinning to a point writes: the four offsets (each `0` or `auto`), and
+ * on a centered axis its two margins `auto` and, where the block has no size
+ * of its own there (`sized`), Fit. `undefined` where the element's axes have
+ * no plain top and left (a vertical writing mode).
  */
 export function pinWrites(
   point: PinPoint,
-  orientation: SideOrientation | undefined
+  orientation: SideOrientation | undefined,
+  sized: PinSizes
 ): readonly PinWrite[] | undefined {
   const axes = orientation ?? UNMEASURED;
   const pins = axisPins(point);
   const writes: PinWrite[] = [];
   for (const axis of ["block", "inline"] as const) {
-    const { start, end, centers } = AXES[axis];
+    const { start, end, size } = AXES[axis];
     const pin = pins[axis];
     for (const [physical, at] of [
       [start, "start"],
@@ -123,49 +139,72 @@ export function pinWrites(
         path: ["inset", side],
         value: touches ? "0" : "auto",
       });
+      if (pin === "center") {
+        writes.push({ property: "margin", path: [side], value: "auto" });
+      }
     }
-    writes.push({
-      property: centers,
-      path: [],
-      value: pin === "center" ? "center" : null,
-    });
+    if (pin === "center" && !sized[axis]) {
+      writes.push({ property: size, path: [], value: "fit-content" });
+    }
   }
   return writes;
 }
 
 /** What a block holds that a pin reads back from. */
 export interface PinnedValues {
-  /** The four offsets as stored, a side with nothing set left out. */
+  /** The four offsets as in force, a side with nothing set left out. */
   readonly inset: Readonly<Partial<Record<LogicalSide, unknown>>> | undefined;
-  readonly alignSelf: unknown;
-  readonly justifySelf: unknown;
+  /** The four margins as in force, a side with nothing set left out. */
+  readonly margin: Readonly<Partial<Record<LogicalSide, unknown>>> | undefined;
+  readonly width: unknown;
+  readonly height: unknown;
+}
+
+/** Whether a size is one: anything in force other than `auto`. */
+function isSize(value: unknown): boolean {
+  return value !== undefined && value !== "auto";
+}
+
+/** The sizes a block has, from its width and height in force. */
+export function pinSizesOf(
+  values: Partial<Pick<PinnedValues, "width" | "height">>
+): PinSizes {
+  return { inline: isSize(values.width), block: isSize(values.height) };
 }
 
 /**
  * The point a block's values read back as: the point whose writes they are
- * exactly (an offset with nothing set counts as `auto`, a self-alignment
- * with nothing set as not centered, which is what each draws as), `"custom"`
- * for any other offsets, or `undefined` while no offset is set at all.
+ * exactly, `"custom"` for any other values, or `undefined` while no offset is
+ * set at all.
+ *
+ * Exactly: an offset with nothing set counts as `auto`, which is what it
+ * draws as; a centered axis needs both its margins `auto` and a size in
+ * force there, Fit or the author's own, as the pin leaves it. An edge axis's
+ * margins are not the pin's, so any margin there is the author's and kept.
  */
 export function pinPointOf(
   values: PinnedValues,
   orientation: SideOrientation | undefined
 ): PinPoint | "custom" | undefined {
-  const { inset } = values;
+  const { inset, margin } = values;
   if (LOGICAL_SIDES.every(side => inset?.[side] === undefined)) {
     return undefined;
   }
-  const held = (write: PinWrite): boolean => {
-    if (write.property === "position") {
-      const side = write.path[1] as LogicalSide;
-      return (inset?.[side] ?? "auto") === write.value;
+  const sized = pinSizesOf(values);
+  const holds = (point: PinPoint): boolean => {
+    // Read as if the block has its sizes: a centered axis without one is
+    // stretched across, which no point writes.
+    const writes = pinWrites(point, orientation, { inline: true, block: true });
+    if (writes === undefined) return false;
+    const pins = axisPins(point);
+    for (const axis of ["block", "inline"] as const) {
+      if (pins[axis] === "center" && !sized[axis]) return false;
     }
-    const stored =
-      write.property === "alignSelf" ? values.alignSelf : values.justifySelf;
-    return write.value === "center" ? stored === "center" : stored !== "center";
+    return writes.every(write =>
+      write.property === "position"
+        ? (inset?.[write.path[1] as LogicalSide] ?? "auto") === write.value
+        : margin?.[write.path[0] as LogicalSide] === write.value
+    );
   };
-  return (
-    PIN_POINTS.find(point => pinWrites(point, orientation)?.every(held)) ??
-    "custom"
-  );
+  return PIN_POINTS.find(holds) ?? "custom";
 }

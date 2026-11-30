@@ -75,6 +75,7 @@ export function StylePropertyFields({
   provenanceOf,
   editing,
   onChooseForm,
+  breakpoints,
   namesSection,
 }: {
   property: InspectedStyleProperty;
@@ -246,7 +247,9 @@ export function StylePropertyFields({
                     nodeId={nodeId}
                     state={state}
                     breakpoint={breakpoint}
+                    breakpoints={breakpoints}
                     editor={editor}
+                    policy={policy}
                     orientation={orientation}
                     framed={framed}
                   />
@@ -259,7 +262,9 @@ export function StylePropertyFields({
     </div>
   );
   return position ? (
-    <PositionFrame nodeId={nodeId}>{drawn}</PositionFrame>
+    <PositionFrame nodeId={nodeId} document={editor.document}>
+      {drawn}
+    </PositionFrame>
   ) : (
     drawn(undefined)
   );

@@ -164,6 +164,24 @@ export type CascadeAt = (
 ) => { value: string; breakpoint: string; own: boolean } | undefined;
 
 /**
+ * What the cascade applies to a block of the page, by its id, in its Normal
+ * state, at each device the page's styles are written for, widest first:
+ * `undefined` at a device where nothing sets the property.
+ */
+export type AppliedOnDevices = (
+  nodeId: string,
+  cssProperty: string
+) => readonly (string | undefined)[];
+
+/**
+ * What the cascade applies to any block of the page, for a control whose
+ * edit depends on another block's applied values (Absolute, on whether the
+ * parent is positioned). Absent where the host compiles no cascade.
+ */
+export const AppliedToBlocks: React.Context<AppliedOnDevices | undefined> =
+  React.createContext<AppliedOnDevices | undefined>(undefined);
+
+/**
  * Whether this field's form toggle is drawn just above it. A single control
  * there keeps its label for assistive technology and drops the visible copy:
  * the toggle's row already says the name.

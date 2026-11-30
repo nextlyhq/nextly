@@ -316,6 +316,12 @@ export function useFieldTarget({
    * a clear.
    */
   commitPaths: (writes: readonly PathWrite[]) => CommitOutcome;
+  /**
+   * Values at several addresses of the target, of any property, written as
+   * one edit through the same path, its refusals said beside the field:
+   * "Pin to"'s offsets and self-alignments.
+   */
+  commitWrites: (writes: readonly StyleWriteRequest[]) => CommitOutcome;
   resetBlock: () => void;
   moveTo: (shared: Extract<StyleTarget, { kind: "shared" }>) => void;
 } {
@@ -419,15 +425,22 @@ export function useFieldTarget({
       pairFor,
       frameFor,
     });
-  const commitPaths = (writes: readonly PathWrite[]): CommitOutcome => {
+  const commitWrites = (
+    writes: readonly StyleWriteRequest[]
+  ): CommitOutcome => {
     quieten();
-    const [first, ...rest] = writes.map(write => ({
-      address: { ...address, path: write.path },
-      value: write.value,
-    }));
+    const [first, ...rest] = writes;
     if (first === undefined) return "unchanged";
     return writeTarget(first.value, rest, first.address);
   };
+  // Paths of this field's own property: the commonest several-value write.
+  const commitPaths = (writes: readonly PathWrite[]): CommitOutcome =>
+    commitWrites(
+      writes.map(write => ({
+        address: { ...address, path: write.path },
+        value: write.value,
+      }))
+    );
   return {
     target,
     nodeStyles,
@@ -463,6 +476,7 @@ export function useFieldTarget({
     commitSides: (paths, value) =>
       commitPaths(paths.map(path => ({ path, value }))),
     commitPaths,
+    commitWrites,
     resetBlock: () => {
       writeBlock(null);
     },
