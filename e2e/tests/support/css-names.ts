@@ -9,11 +9,11 @@
  */
 import { expect, type Page } from "@playwright/test";
 
-import { clearSelection, clickBlock, selection } from "../canvas/editor-driver";
+import { clickBlock, selection } from "../canvas/editor-driver";
 
 /**
  * Turns "Show CSS names" on or off, selecting the block `blockId` to reach
- * the menu and leaving nothing selected afterwards.
+ * the menu. The block stays selected.
  */
 export async function setCssNamesShown(
   page: Page,
@@ -33,5 +33,4 @@ export async function setCssNamesShown(
     await item.click();
   }
   await expect(item).toHaveCount(0);
-  await clearSelection(page);
 }

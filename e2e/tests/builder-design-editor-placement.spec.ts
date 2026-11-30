@@ -17,6 +17,7 @@
 import {
   expect,
   type APIRequestContext,
+  type ElementHandle,
   type Locator,
   type Page,
 } from "@playwright/test";
@@ -25,10 +26,14 @@ import { openEditorWith } from "./canvas/editor-driver";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
+import { countEveryPage } from "./support/usage-count";
 
 // The homepage Single is reseeded, and the site's variables and text styles
 // are changed and put back.
 test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+// Each step either happens or fails, naming it, rather than waiting out the
+// whole test.
+test.use({ actionTimeout: 15_000 });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
 /** The gap between the panel's outer edge and an editor beside it. */
@@ -77,8 +82,18 @@ const TEXT_STYLES = [
 
 type Box = { x: number; y: number; width: number; height: number };
 
-async function boxOf(locator: Locator): Promise<Box> {
-  const box = await locator.boundingBox();
+/**
+ * Something on the page that can say where it is: a locator, or a handle to
+ * an element held while an open editor hides the rest of the page from role
+ * queries (a modal popup marks everything else `aria-hidden`).
+ */
+type Measured = Locator | ElementHandle;
+
+async function boxOf(target: Measured): Promise<Box> {
+  const box =
+    "elementHandle" in target
+      ? await target.boundingBox({ timeout: 10_000 })
+      : await target.boundingBox();
   if (box === null) throw new Error("[e2e] not laid out");
   return box;
 }
@@ -115,19 +130,39 @@ async function storeSiteStyle(
 }
 
 /**
- * Makes `change`, and waits for the editor's write of the site style it
- * causes, so each edit has landed before the next and nothing is still on
- * its way when the test puts the style back.
+ * Watches the editor's writes of the site style. The editor holds a write
+ * until the author pauses, so `quiet` waits until none is on its way and
+ * none has started for a while after the last edit, before the test puts
+ * the style back.
  */
-async function written(page: Page, change: () => Promise<void>) {
-  const saved = page.waitForResponse(
-    response =>
-      response.url().includes(SITE_STYLE) &&
-      response.request().method() === "PATCH" &&
-      response.ok()
-  );
-  await change();
-  await saved;
+function watchWrites(page: Page): { quiet: () => Promise<void> } {
+  let pending = 0;
+  let last = Date.now();
+  const isWrite = (request: { url: () => string; method: () => string }) =>
+    request.url().includes(SITE_STYLE) && request.method() === "PATCH";
+  page.on("request", request => {
+    if (!isWrite(request)) return;
+    pending += 1;
+    last = Date.now();
+  });
+  const ended = (request: { url: () => string; method: () => string }) => {
+    if (!isWrite(request)) return;
+    pending -= 1;
+    last = Date.now();
+  };
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
+  return {
+    quiet: async () => {
+      last = Math.max(last, Date.now());
+      await expect
+        .poll(() => pending === 0 && Date.now() - last > 2_500, {
+          message: "the editor's held writes have landed",
+          timeout: 30_000,
+        })
+        .toBe(true);
+    },
+  };
 }
 
 /** Two frames, so anything a change would move has moved. */
@@ -167,9 +202,9 @@ const openEditor = (page: Page): Locator =>
 
 /** The panel's outer edge: the side panel the Design panel is drawn in. */
 async function panelEdge(page: Page): Promise<number> {
-  const box = await boxOf(
-    page.getByRole("region", { name: "Design", exact: true })
-  );
+  // By its label rather than its role: an open editor hides the panel
+  // from role queries.
+  const box = await boxOf(page.locator('section[aria-label="Design"]'));
   return box.x + box.width;
 }
 
@@ -182,7 +217,7 @@ async function panelEdge(page: Page): Promise<number> {
 async function expectBesideRow(
   page: Page,
   editor: Locator,
-  row: Locator,
+  row: Measured,
   what: string
 ): Promise<Box> {
   const box = await boxOf(editor);
@@ -245,10 +280,12 @@ const variableRows =
 /** Types `value` into the field named `label` and keeps it with Enter. */
 const typed =
   (label: string, values: readonly string[]) =>
-  async (page: Page, editor: Locator, round: number): Promise<void> => {
+  async (_page: Page, editor: Locator, round: number): Promise<void> => {
     const field = editor.getByRole("textbox", { name: label, exact: true });
-    await field.fill(values[round] ?? "");
-    await written(page, () => field.press("Enter"));
+    const value = values[round] ?? "";
+    await field.fill(value);
+    await field.press("Enter");
+    await expect(field).toHaveValue(value);
   };
 
 /**
@@ -257,11 +294,12 @@ const typed =
  */
 const renamed = (prefix: string) => {
   let count = 0;
-  return async (page: Page, editor: Locator): Promise<void> => {
+  return async (_page: Page, editor: Locator): Promise<void> => {
     count += 1;
     const field = editor.getByRole("textbox", { name: "Name", exact: true });
     await field.fill(`${prefix} ${count}`);
-    await written(page, () => field.press("Enter"));
+    await field.press("Enter");
+    await expect(field).toHaveValue(`${prefix} ${count}`);
   };
 };
 
@@ -304,7 +342,7 @@ const KINDS: readonly Kind[] = [
       panel
         .getByRole("region", { name: "Site text" })
         .getByRole("button", { name: /^Site text: / }),
-    edit: async (page, editor) => {
+    edit: async (_page, editor) => {
       // Held by its own name: "the first unchecked radio" is another one
       // once this one is checked.
       const label = await editor
@@ -313,7 +351,8 @@ const KINDS: readonly Kind[] = [
         .evaluate(input => input.closest("label")?.textContent?.trim() ?? "");
       expect(label, "an unchecked size").toBeTruthy();
       const radio = editor.getByRole("radio", { name: label, exact: true });
-      await written(page, () => radio.check());
+      await radio.check();
+      await expect(radio).toBeChecked();
     },
   },
   {
@@ -323,7 +362,25 @@ const KINDS: readonly Kind[] = [
       panel
         .getByRole("region", { name: "Text styles" })
         .getByRole("button", { name: /^Text styles: / }),
-    edit: typed("Size on Desktop", SIZES),
+    // A text style is saved as each value is kept, not held: each save is
+    // waited for, so the next value is not typed under its answer.
+    edit: async (page, editor, round) => {
+      const field = editor.getByRole("textbox", {
+        name: "Size on Desktop",
+        exact: true,
+      });
+      const value = SIZES[round] ?? "";
+      await field.fill(value);
+      const saved = page.waitForResponse(
+        response =>
+          response.url().includes(SITE_STYLE) &&
+          response.request().method() === "PATCH",
+        { timeout: 15_000 }
+      );
+      await field.press("Enter");
+      await saved;
+      await expect(field).toHaveValue(value);
+    },
   },
   {
     name: "a spacing",
@@ -341,13 +398,15 @@ const KINDS: readonly Kind[] = [
     name: "a shadow",
     tab: /^Spacing$/,
     rows: variableRows(/^Shadows, \d+$/),
-    edit: async (page, editor, round) => {
+    edit: async (_page, editor, round) => {
       const blur = editor
         .getByRole("group", { name: "Light", exact: true })
         .getByRole("group", { name: "Layer 1" })
         .getByLabel("Blur", { exact: true });
-      await blur.fill(SIZES[round] ?? "");
-      await written(page, () => blur.press("Enter"));
+      const value = SIZES[round] ?? "";
+      await blur.fill(value);
+      await blur.press("Enter");
+      await expect(blur).toHaveValue(value);
     },
   },
   {
@@ -384,12 +443,15 @@ async function opensBesideAndHolds(
   what: string
 ): Promise<void> {
   await row.scrollIntoViewIfNeeded();
+  // Held before the editor opens and hides the panel from role queries.
+  const held = await row.elementHandle({ timeout: 10_000 });
+  if (held === null) throw new Error(`[e2e] ${what}: no row`);
   await row.click();
   const editor = openEditor(page);
   await expect(editor).toBeVisible();
   await expect(editor).toHaveAttribute("data-nx-popup", "held");
   await settled(page);
-  const before = await expectBesideRow(page, editor, row, what);
+  const before = await expectBesideRow(page, editor, held, what);
   for (let round = 0; round < 5; round += 1) {
     await edit(page, editor, round);
     await settled(page);
@@ -399,30 +461,62 @@ async function opensBesideAndHolds(
       `${what}: still where it opened after edit ${round + 1}`
     ).toBeLessThanOrEqual(1);
   }
-  await expect(row, `${what}: its row stays in view`).toBeInViewport();
+  // Its row is still in the window, beside it.
+  const at = await boxOf(held);
+  const view = page.viewportSize();
+  expect(at.y, `${what}: its row stays in view`).toBeGreaterThanOrEqual(0);
+  expect(
+    at.y + at.height,
+    `${what}: its row stays in view`
+  ).toBeLessThanOrEqual(view?.height ?? 0);
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+  await held.dispose();
 }
+
+/** A stored entry's own name or id, to tell the seeded ones apart. */
+const keyOf = (entry: unknown): string => {
+  const record = (entry ?? {}) as { id?: unknown; name?: unknown };
+  return String(record.id ?? record.name ?? "");
+};
+const SEEDED = new Set([...EXTRA_TOKENS, ...TEXT_STYLES].map(keyOf));
+const unseeded = (entries: readonly unknown[]): unknown[] =>
+  entries.filter(entry => !SEEDED.has(keyOf(entry)));
 
 /**
  * Runs `work` with the extra variables and text styles seeded, and puts the
- * site's classes and variables back as they were stored, whatever it changed.
+ * site's classes and variables back as they were stored, whatever it changed:
+ * once the editor's held writes have landed, and with every page counted,
+ * since a variable is not removed while a page may still use it.
  */
 async function withSeededSiteStyle(
-  api: APIRequestContext,
+  page: Page,
   work: () => Promise<void>
 ): Promise<void> {
-  const kept = await storedSiteStyle(api);
+  const api = page.request;
+  const writes = watchWrites(page);
+  const stored = await storedSiteStyle(api);
+  // Left by an earlier run that stopped part-way: not kept, and not doubled.
+  const kept = {
+    classes: unseeded(stored.classes),
+    tokens: {
+      ...(stored.tokens ?? {}),
+      tokens: unseeded(stored.tokens?.tokens ?? []),
+    },
+  };
   try {
+    await countEveryPage(api);
     await storeSiteStyle(api, {
       classes: [...kept.classes, ...TEXT_STYLES],
       tokens: {
-        ...(kept.tokens ?? {}),
-        tokens: [...(kept.tokens?.tokens ?? []), ...EXTRA_TOKENS],
+        ...kept.tokens,
+        tokens: [...kept.tokens.tokens, ...EXTRA_TOKENS],
       },
     });
     await work();
   } finally {
+    await writes.quiet();
+    await countEveryPage(api);
     await storeSiteStyle(api, kept);
   }
 }
@@ -438,28 +532,29 @@ for (const window of [
   }) => {
     test.setTimeout(420_000);
     await page.setViewportSize(window);
-    await withSeededSiteStyle(page.request, async () => {
+    await withSeededSiteStyle(page, async () => {
       await openEditorWith(page, NODES, "placement-text");
       const panel = await openDesign(page);
       for (const kind of KINDS) {
         await openTab(panel, kind.tab);
         const rows = kind.rows(panel);
-        expect(
-          await rows.count(),
-          `${kind.name}: rows to open`
-        ).toBeGreaterThan(1);
+        const count = await rows.count();
+        expect(count, `${kind.name}: rows to open`).toBeGreaterThan(0);
         await opensBesideAndHolds(
           page,
           rows.first(),
           kind.edit,
           `${kind.name}, first row`
         );
-        await opensBesideAndHolds(
-          page,
-          rows.last(),
-          kind.edit,
-          `${kind.name}, last row`
-        );
+        // The content width is the site's one: its first row is its last.
+        if (count > 1) {
+          await opensBesideAndHolds(
+            page,
+            rows.last(),
+            kind.edit,
+            `${kind.name}, last row`
+          );
+        }
       }
     });
   });
@@ -469,20 +564,24 @@ for (const window of [
   }) => {
     test.setTimeout(300_000);
     await page.setViewportSize(window);
-    await withSeededSiteStyle(page.request, async () => {
+    await withSeededSiteStyle(page, async () => {
       await openEditorWith(page, NODES, "placement-text");
       const panel = await openDesign(page);
       for (const { add, tab, edit } of ADDS) {
         await openTab(panel, tab);
         const button = panel.getByRole("button", { name: add, exact: true });
         await button.scrollIntoViewIfNeeded();
-        await written(page, () => button.click());
+        await button.click();
         const editor = openEditor(page);
         await expect(editor).toBeVisible();
         await expect(editor).toHaveAttribute("data-nx-popup", "held");
         await settled(page);
         // The new row is the one drawn as open.
-        const row = panel.locator(".nx-vars__row[data-open]");
+        // By its label rather than its role: the open editor hides the
+        // panel from role queries.
+        const row = page.locator(
+          'section[aria-label="Design panel"] .nx-vars__row[data-open]'
+        );
         const before = await expectBesideRow(page, editor, row, add);
         for (let round = 0; round < 5; round += 1) {
           await edit(page, editor, round);
