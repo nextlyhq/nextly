@@ -353,20 +353,27 @@ function BlockMenuItems({
    * definitions included, so an item is offered exactly when pressing it
    * would move.
    */
+  // A verb that can never apply where the block is (Move up on the first
+  // block, Select parent at the top level) is left out, so the menu stays
+  // short; one that applies but is refused stays, dimmed with its reason.
   const entries = React.useMemo(
     () =>
-      actions.flatMap(action => {
-        const own = { ...action, run: run[action.id] };
-        return action.id !== "move-down"
-          ? [own]
-          : [
-              own,
-              ...depthMoves.map(move => ({
-                ...move,
-                run: () => verbs.move(move.direction),
-              })),
-            ];
-      }),
+      actions
+        // The depth moves keep their place after Move down even where Move
+        // down itself is left out.
+        .flatMap(action => {
+          const own = { ...action, run: run[action.id] };
+          return action.id !== "move-down"
+            ? [own]
+            : [
+                own,
+                ...depthMoves.map(move => ({
+                  ...move,
+                  run: () => verbs.move(move.direction),
+                })),
+              ];
+        })
+        .filter(action => action.atEdge !== true),
     [actions, run, verbs, depthMoves]
   );
 

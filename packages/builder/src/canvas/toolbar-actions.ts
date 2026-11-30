@@ -173,6 +173,13 @@ export interface ToolbarAction {
    */
   readonly reason?: string;
   /**
+   * Refused only because the block is at an edge of where it sits: the first
+   * or last block here, nothing above to move into, nothing around to move or
+   * step out to. Such a verb can never apply in this place, so a menu leaves
+   * it out, while the toolbar's fixed row keeps it, dimmed with its reason.
+   */
+  readonly atEdge?: true;
+  /**
    * Offered from a menu rather than as a button of its own: the block
    * toolbar keeps these behind its "More" button, and the context menu groups
    * them, so the bar stays one short row however many verbs the host adds.
@@ -588,7 +595,13 @@ function singleMove<Id extends string>(
   }
   return heldByLock(
     to === null
-      ? { id, label, enabled: false, reason: EDGE_REASONS[direction] }
+      ? {
+          id,
+          label,
+          enabled: false,
+          reason: EDGE_REASONS[direction],
+          atEdge: true,
+        }
       : { id, label, enabled: true },
     ask,
     to === null
@@ -640,7 +653,13 @@ function moveAction(
 ): ToolbarAction {
   const plan = selectionMove(document, ids, direction);
   if (plan === null)
-    return { id, label, enabled: false, reason: EDGE_REASONS[direction] };
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
   if (isRefusal(plan))
     return { id, label, enabled: false, reason: plan.reason };
   return heldByLock({ id, label, enabled: true }, ask, plan.ops);
@@ -995,7 +1014,9 @@ export function toolbarActions(
       // a top-level block with no container to step out to: the outdent's
       // reason, since it is the same fact.
       enabled: path.length > 1,
-      ...(path.length > 1 ? {} : { reason: EDGE_REASONS.outdent }),
+      ...(path.length > 1
+        ? {}
+        : { reason: EDGE_REASONS.outdent, atEdge: true as const }),
     },
     singleMove(
       document,
