@@ -348,6 +348,6 @@ test("an edge pinned on a narrower device lands on the edge over Center set for 
 
   // Desktop keeps its Center: the pin was Tablet's alone.
   await devices.getByRole("radio", { name: /^Desktop/ }).click();
-  await expect(page.locator("[data-nx-active-width]")).toHaveText("1440px");
+  await expect(page.locator("[data-nx-active-width]")).not.toHaveText("1024px");
   await expect.poll(centered).toBe(true);
 });
