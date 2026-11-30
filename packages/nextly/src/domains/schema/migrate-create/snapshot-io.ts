@@ -687,8 +687,27 @@ function fieldGroupStorageProblem(
   return undefined;
 }
 
-/** What is wrong with the envelope's optional parts, each checked only when present. */
+/**
+ * What is wrong with the envelope's optional parts, each checked only when present: what the
+ * snapshot records of the site, then its place in the history.
+ */
 function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
+  return recordedPartProblem(obj) ?? historyPartProblem(obj);
+}
+
+/** Whether `value`, present, lists migrations by name, as `merges` and `accountsFor` do. */
+function listsNamesWhenPresent(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every(each => typeof each === "string"))
+  );
+}
+
+/**
+ * What is wrong with what the snapshot records beside its tables: contributions, settings,
+ * permissions and whether translated tables are marked.
+ */
+function recordedPartProblem(obj: Record<string, unknown>): string | undefined {
   if (obj.contributions !== undefined && !isContributions(obj.contributions)) {
     return "expected contributions to map table names to their contributed element names";
   }
@@ -704,6 +723,14 @@ function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
   ) {
     return `expected translatedFieldsRecorded to be true when present, got ${JSON.stringify(obj.translatedFieldsRecorded)}`;
   }
+  return undefined;
+}
+
+/**
+ * What is wrong with the snapshot's place in the history: its parent, the branch ends it merges,
+ * the hand-written migrations it accounts for and the migration it was written for.
+ */
+function historyPartProblem(obj: Record<string, unknown>): string | undefined {
   if (
     obj.parent !== undefined &&
     obj.parent !== null &&
@@ -711,22 +738,10 @@ function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
   ) {
     return `expected parent to be a migration's name or null when present, got ${JSON.stringify(obj.parent)}`;
   }
-  if (
-    obj.merges !== undefined &&
-    !(
-      Array.isArray(obj.merges) &&
-      obj.merges.every(each => typeof each === "string")
-    )
-  ) {
+  if (!listsNamesWhenPresent(obj.merges)) {
     return `expected merges to list migrations' names when present, got ${JSON.stringify(obj.merges)}`;
   }
-  if (
-    obj.accountsFor !== undefined &&
-    !(
-      Array.isArray(obj.accountsFor) &&
-      obj.accountsFor.every(each => typeof each === "string")
-    )
-  ) {
+  if (!listsNamesWhenPresent(obj.accountsFor)) {
     return `expected accountsFor to list migrations' names when present, got ${JSON.stringify(obj.accountsFor)}`;
   }
   if (obj.migration !== undefined && typeof obj.migration !== "string") {
