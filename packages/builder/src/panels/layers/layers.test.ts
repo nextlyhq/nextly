@@ -360,6 +360,66 @@ describe("a component placement's name", () => {
       ).toBe("Offer card · Sale");
     });
 
+    it("skips a text the component itself gates, unless the copy shows it", () => {
+      // The definition gates its first text with a condition; nothing on
+      // this copy shows it, so the page withholds it and the next text names
+      // the copy. A copy that turns it on is named by it again.
+      const gated = {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "promo",
+            type: "core/text",
+            version: 1,
+            props: { text: "Members only" },
+            visibility: { conditions: [[{ field: "status", op: "exists" }]] },
+          },
+          { id: "t", type: "core/text", version: 1, props: { text: "Card" } },
+        ],
+        exposed: [
+          {
+            id: "promo",
+            label: "Promo",
+            nodeId: "promo",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "title",
+            label: "Title",
+            nodeId: "t",
+            propPath: "text",
+            type: "text",
+          },
+          {
+            id: "showPromo",
+            label: "Show promo",
+            nodeId: "promo",
+            propPath: "visibility",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const cards = componentTitles([
+        { id: "cmp-gated", title: "Offer card", document: gated },
+      ]);
+      const placed = (id: string, overrides: Record<string, unknown>) =>
+        node(id, "nextly/component-instance", {
+          props: { componentId: "cmp-gated", overrides },
+        });
+      expect(
+        layerLabel(placed("k", { title: "Dumpers" }), undefined, cards)
+      ).toBe("Offer card · Dumpers");
+      expect(
+        layerLabel(
+          placed("l", { title: "Dumpers", showPromo: true }),
+          undefined,
+          cards
+        )
+      ).toBe("Offer card · Members only");
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(

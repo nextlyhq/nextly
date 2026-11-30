@@ -53,7 +53,7 @@ import {
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
-import { gatedAsStored } from "../../conditions/condition-gate";
+import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
 import { holdsCustomCss } from "../../inspector/custom-css";
 import { storedComponentId } from "../../placement-props";
 import { blockLabel, type SavedComponent } from "../add/inserter";
@@ -210,32 +210,41 @@ function readFirstText(
 
 /**
  * Whether a node of the component is hidden on this copy: it, or a block
- * around it, is hidden by a visibility setting in force here (the copy's own
- * or its variant's), as the resolver decides one: `false` or cleared hides.
+ * around it, is withheld as the resolver decides. A visibility setting in
+ * force decides its node, whoever set it (the copy, its variant, or the
+ * definition, whose own row reports the node's gate): `false` or cleared
+ * hides, `true` shows. A node no setting decides is hidden by its own
+ * condition gate, which is what the resolver falls back to.
  */
 function hiddenInCopy(
   document: ComponentDocument,
   rows: ReturnType<typeof instanceExposure>["properties"]
 ): (nodeId: string) => boolean {
-  const off = new Set<string>();
+  const decided = new Map<string, boolean>();
   for (const row of rows) {
     if (row.property.type !== "visibility") continue;
-    if (row.shadowedBy !== undefined || row.source === "definition") continue;
-    if (row.cleared || row.value === false) off.add(row.property.nodeId);
+    if (row.shadowedBy !== undefined) continue;
+    if (row.cleared || row.value === false) {
+      decided.set(row.property.nodeId, false);
+    } else if (row.value === true) {
+      decided.set(row.property.nodeId, true);
+    }
   }
-  if (off.size === 0) return () => false;
-  // Every node's parent, so a hidden block hides what it holds.
+  // Every node's parent and own gate, so a hidden block hides what it holds.
   const parentOf = new Map<string, string>();
+  const gated = new Set<string>();
   const walk = (nodes: readonly BlockNode[], parent?: string): void => {
     for (const node of nodes) {
       if (parent !== undefined) parentOf.set(node.id, parent);
+      if (gatedAsDrawn(node)) gated.add(node.id);
       for (const inner of Object.values(node.slots ?? {})) walk(inner, node.id);
     }
   };
   walk(document.nodes);
   return nodeId => {
     for (let at: string | undefined = nodeId; at !== undefined; ) {
-      if (off.has(at)) return true;
+      const shown = decided.get(at) ?? !gated.has(at);
+      if (!shown) return true;
       at = parentOf.get(at);
     }
     return false;
