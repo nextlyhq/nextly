@@ -71,7 +71,7 @@ export const box: BlockDefinition<ContainerProps, PageContext> = defineBlock({
   baseStyles: { base: { base: LINKABLE_BASE_STYLE } },
   childGap: CONTAINER_CHILD_GAP,
   supports: CONTAINER_SUPPORTS,
-  // A linked box is an `<a>`, so what may sit inside it follows its link.
+  // A linked box refuses a linked heading inside it; see the renderer.
   contentModel: linkableContentModel,
   render: renderLinkableContainer,
 });

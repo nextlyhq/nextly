@@ -43,16 +43,24 @@ import {
   sizedFirstBackground,
 } from "../image-sources";
 
+import { authorLooking } from "./empty-words";
 import {
+  addressLinkFor,
   canLink,
   LINK_PROPS,
   linkFor,
+  linksToEntry,
   readClaimOf,
-  relFor,
-  text,
-  url,
   type LinkAttributes,
 } from "./props";
+import {
+  LINKED_ATTRIBUTE,
+  needsTitle,
+  STRETCHED_LINK_ATTRIBUTE,
+  STRETCHED_LINK_CSS,
+  STRETCHED_LINK_STYLE_KEY,
+  stretchedLinkName,
+} from "./stretched-link";
 
 /** What both presets store. */
 export interface ContainerProps {
@@ -77,10 +85,10 @@ export interface ContainerProps {
    */
   contentWidth?: string | TokenRef;
   /**
-   * Where the whole block links to. Box, Card and Column declare it; Box and
-   * Card render it: linked, the root element is an `<a>` instead of the `as`
-   * tag, which is what makes the block interactive content and refuses
-   * anything interactive inside it. Column stores it and draws its own tag.
+   * Where the whole block links to. Box, Card and Column declare and draw
+   * it: linked, the root keeps its `as` tag and holds one link of its own,
+   * stretched over the whole block (`./stretched-link`), so a Button or a
+   * link inside it keeps its own destination.
    */
   link?: string;
   /** The entry a linkable preset links to, with `entryId`; beats `link`. */
@@ -93,9 +101,8 @@ export interface ContainerProps {
   rel?: string;
   /**
    * What a screen reader calls a linkable preset's link, where the author
-   * names it ("Screen reader label"). Left empty, the link is named as it is
-   * without one. Stored, and not yet rendered: no preset names its link with
-   * it yet.
+   * names it ("Screen reader label"). Left empty, the link is named by the
+   * first heading inside, else the linked entry's title, else its address.
    *
    * @experimental
    */
@@ -262,18 +269,11 @@ export function containerContentModel(props: ContainerProps): ContentModel {
  * Content › Link for where it goes, how it opens and what it is called; the
  * relationship is HTML a visitor never reads, so Advanced › HTML.
  *
- * The panel says only what the published page does: a preset that does not
- * draw its link yet says the link is saved, and the label says it is not
- * read aloud yet, since no preset renders it.
- *
  * @param block - what the author calls the block, in lower case ("card"),
  *   for the line under its Link that says what a visitor can click.
- * @param drawsLink - whether the preset draws its link on the page; `false`
- *   for one that stores it and draws its own tag.
  */
 export function containerLinkProps(
-  block: string,
-  drawsLink = true
+  block: string
 ): Readonly<
   Record<
     "link" | "entryCollection" | "entryId" | "target" | "linkLabel" | "rel",
@@ -286,9 +286,7 @@ export function containerLinkProps(
       role: "content",
       type: "url",
       section: "Link",
-      hint: drawsLink
-        ? `Visitors can click anywhere on the ${block}.`
-        : `Saved now. Visitors can click the ${block} once ${block}s draw their links.`,
+      hint: `Visitors can click anywhere on the ${block}.`,
     },
     entryCollection: { ...LINK_PROPS.entryCollection, section: "Link" },
     entryId: { ...LINK_PROPS.entryId, section: "Link" },
@@ -300,7 +298,6 @@ export function containerLinkProps(
       role: "content",
       type: "text",
       section: "Link",
-      hint: "Saved now. Screen readers use it once linked blocks name their links with it.",
     },
     rel: { ...LINK_PROPS.rel, group: "advanced" },
   };
@@ -320,49 +317,53 @@ function linkPropsOf(props: ContainerProps) {
 /**
  * Whether a linkable preset renders a link: an address `url` follows, or an
  * entry. The renderer and the content model both ask this, so a link the
- * renderer would drop never makes the block count as interactive, and the
- * reverse. An entry that then fails to resolve draws no link where
- * interactive content was allowed, which refuses nothing it should not.
+ * renderer would drop never makes the block refuse a linked heading, and the
+ * reverse. An entry that then fails to resolve draws no link where a linked
+ * heading was refused, which lets nothing through it should not.
  */
 function isLinked(props: ContainerProps): boolean {
   return canLink(linkPropsOf(props));
 }
 
 /**
- * The element a container preset's root renders as: `a` for a linkable preset
- * while it is linked, else its tag, and `div` for a tag it may not render.
- * The render functions below draw it, and an editor asks it, through
- * `containerRootTag`, to say what the page will hold, so the two never
- * disagree; whether a preset is linked is `isLinked`'s answer, the one the
- * renderer and the content model use. Read from stored props, which may
- * hold anything.
+ * The element a container preset's root renders as: its tag, and `div` for a
+ * tag it may not render, linked or not, since a link is drawn inside the
+ * container rather than as it. The render functions below draw it, and an
+ * editor asks it, through `containerRootTag`, to say what the page will
+ * hold, so the two never disagree. Read from stored props, which may hold
+ * anything.
  */
-export function rootTagOf(
-  props: ContainerProps,
-  linkable: boolean
-): ContainerTag | "a" {
-  if (linkable && isLinked(props)) return "a";
+export function rootTagOf(props: ContainerProps): ContainerTag {
   return isContainerTag(props.as) ? props.as : "div";
 }
 
 /**
- * A linkable preset's content model: an `<a>` while linked, which is
- * interactive and refuses anything interactive (and a main) beneath it;
- * otherwise what its tag makes it.
+ * A linkable preset's content model: what its tag makes it, and while it is
+ * linked, a refusal of a heading with a link of its own anywhere beneath it.
+ * The container's own link is a separate element holding none of its
+ * blocks, so it is not interactive content and refuses nothing interactive:
+ * a Button, a link in a Text, an enlarging picture or an inner linked box
+ * may all sit inside, each drawn above its link's area. A linked heading may
+ * not, because it would be a second link on what reads as the container's
+ * title, which also names the container's link.
  */
 export function linkableContentModel(props: ContainerProps): ContentModel {
-  if (!isLinked(props)) return containerContentModel(props);
+  const own = containerContentModel(props);
+  if (!isLinked(props)) return own;
   return {
-    is: ["flow", "interactive"],
-    accepts: { without: ["interactive", "main"] },
+    is: own.is,
+    accepts: {
+      ...own.accepts,
+      without: [...(own.accepts?.without ?? []), "linked-heading"],
+    },
   };
 }
 
 /**
- * The base style a linkable preset carries: `display: block`, so a linked
- * block's `<a>` root lays out as the box it was rather than as inline text. A
- * `div` is already a block, so the declaration changes nothing until the link
- * is on, and a display the author sets on the node still wins over it.
+ * The base style a linkable preset carries: `display: block`, the display a
+ * Box or a Card lays out with, stated on the block so the editor's layout
+ * controls read it as the block's own. A display the author sets on the node
+ * still wins over it.
  */
 export const LINKABLE_BASE_STYLE = { display: "block" } as const;
 
@@ -439,50 +440,73 @@ function firstBackground({
 }
 
 /**
- * Render a linkable preset: an `<a>` while linked, its tag otherwise. Where
- * it links is read as every linking block reads it: an entry beats a typed
- * address, and a new tab adds its `rel` safety tokens. Only a link to an
- * entry waits, for the entry's address; a typed one renders at once, as it
- * always did, so a page linking by address streams as it did before.
+ * Render a linkable preset: its tag, holding one link stretched over it while
+ * it is linked. Where it links is read as every linking block reads it: an
+ * entry beats a typed address, and a new tab adds its `rel` safety tokens.
+ * Only a link to an entry waits, for the entry's address; a typed one renders
+ * at once, as it always did, so a page linking by address streams as it did
+ * before.
+ *
+ * The editor's canvas draws it unlinked: a stretched area there would take
+ * every click meant to select a block inside it.
  */
 export function renderLinkableContainer(
   args: BlockRenderArgs<ContainerProps>
 ): ReactElement | Promise<ReactElement> {
+  if (authorLooking(args.ctx)) return renderContainer(args);
   const link = linkPropsOf(args.props);
-  if (text(link.entryCollection) !== "" && text(link.entryId) !== "") {
-    return linkFor(link, (collection, id) =>
-      args.ctx.resolveEntryPath(collection, id, readClaimOf(args.node))
-    ).then(resolved => drawLinked(args, resolved));
+  if (!linksToEntry(link)) return drawLinked(args, addressLinkFor(link));
+  const claim = readClaimOf(args.node);
+  // The entry's title is read only where it names the link: one read, with
+  // its address, where the host reads both together.
+  const resolveLinks = args.ctx.resolveEntryLinks;
+  if (
+    resolveLinks !== undefined &&
+    needsTitle({ node: args.node, label: args.props.linkLabel })
+  ) {
+    let title: string | undefined;
+    return linkFor(link, async (collection, id) => {
+      const [found] = await resolveLinks([{ collection, id }], claim);
+      title = found?.title;
+      return found?.path ?? null;
+    }).then(resolved => drawLinked(args, resolved, title));
   }
-  const href = url(link.href);
-  const rel = relFor(link.target, link.rel);
-  return drawLinked(
-    args,
-    href === undefined
-      ? undefined
-      : {
-          href,
-          ...(link.target === "_blank" ? { target: "_blank" as const } : {}),
-          ...(rel === undefined ? {} : { rel }),
-        }
-  );
+  return linkFor(link, (collection, id) =>
+    args.ctx.resolveEntryPath(collection, id, claim)
+  ).then(resolved => drawLinked(args, resolved));
 }
 
-/** A linkable preset drawn with its link's attributes, or unlinked with none. */
+/**
+ * A linkable preset drawn with its link inside it, first, named for screen
+ * readers; or unlinked, with none, where it has nowhere to go.
+ */
 function drawLinked(
   args: BlockRenderArgs<ContainerProps>,
-  link: LinkAttributes | undefined
+  link: LinkAttributes | undefined,
+  title?: string
 ): ReactElement {
   if (link === undefined) return renderContainer(args);
-  const classes = withRevision(
-    withContentWidth(args.className, args.props),
-    args
-  );
+  const { props, ctx, node } = args;
+  const Tag = rootTagOf(props);
+  const classes = withRevision(withContentWidth(args.className, props), args);
+  const name = stretchedLinkName({
+    node,
+    label: props.linkLabel,
+    title,
+    address: link.href,
+  });
   return (
-    <a className={classes} {...link}>
+    <Tag className={classes} {...{ [LINKED_ATTRIBUTE]: "" }}>
+      <a {...link} {...{ [STRETCHED_LINK_ATTRIBUTE]: "" }}>
+        <span>{name}</span>
+      </a>
+      {/* Hoisted and deduped by React: one copy per page. */}
+      <style href={STRETCHED_LINK_STYLE_KEY} precedence="default">
+        {STRETCHED_LINK_CSS}
+      </style>
       {firstBackground(args)}
-      {args.renderSlot("children", childImageContext(args.ctx, args.node))}
-    </a>
+      {args.renderSlot("children", childImageContext(ctx, node))}
+    </Tag>
   );
 }
 
@@ -503,7 +527,7 @@ export function renderContainer(
   // be an object. A stored `as: "img"` would reach React as a void element
   // handed children and throw, taking the page with it, so an unknown tag falls
   // back to the one every container can safely be.
-  const Tag = rootTagOf(props, false);
+  const Tag = rootTagOf(props);
   const classes = withRevision(withContentWidth(className, props), args);
   // The children's images are sized to the width this container leaves them.
   return (

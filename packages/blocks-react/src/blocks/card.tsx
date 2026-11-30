@@ -169,7 +169,7 @@ export const card: BlockDefinition<ContainerProps, PageContext> = defineBlock({
   baseStyles: CARD_BASE_STYLES,
   childGap: CONTAINER_CHILD_GAP,
   supports: CONTAINER_SUPPORTS,
-  // A linked card is an `<a>`, so what may sit inside it follows its link.
+  // A linked card refuses a linked heading inside it; see the renderer.
   contentModel: linkableContentModel,
   render: renderLinkableContainer,
 });
