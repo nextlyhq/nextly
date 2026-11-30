@@ -9,7 +9,7 @@
  * @module blocks/button
  */
 import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
 
@@ -81,6 +81,29 @@ async function buttonIcon(
     : renderIconSvg(resolved, { className: partClass("icon") });
 }
 
+/**
+ * The label with the icon on its side, before or after it (after unless the
+ * button says before), or the label alone where there is no icon.
+ */
+function beside(
+  label: ReactNode,
+  icon: ReactElement | null,
+  place: ButtonProps["iconPlace"]
+): ReactNode {
+  if (icon === null) return label;
+  return oneOf(place, BUTTON_ICON_PLACES, "after") === "before" ? (
+    <>
+      {icon}
+      {label}
+    </>
+  ) : (
+    <>
+      {label}
+      {icon}
+    </>
+  );
+}
+
 export async function renderButton({
   props,
   className,
@@ -106,18 +129,7 @@ export async function renderButton({
       icon === null ? className : `${className} ${partClass("with-icon")}`,
     ...(ariaLabel === "" ? {} : { "aria-label": ariaLabel }),
   };
-  const before =
-    oneOf(props.iconPlace, BUTTON_ICON_PLACES, "after") === "before";
-  const content =
-    icon === null ? (
-      label
-    ) : (
-      <>
-        {before ? icon : null}
-        {label}
-        {before ? null : icon}
-      </>
-    );
+  const content = beside(label, icon, props.iconPlace);
 
   if (link === undefined) {
     return (
@@ -338,6 +350,9 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     shadow: true,
     effects: true,
     position: true,
+    // Style › Icon: the size of the icon beside the label and the space
+    // between them, shown while the button has an icon.
+    icon: true,
   },
   // An `<a>` or a `<button>` either way: interactive phrasing content.
   contentModel: () => ({ is: ["flow", "phrasing", "interactive"] }),
