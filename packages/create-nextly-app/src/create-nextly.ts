@@ -91,7 +91,15 @@ import {
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import {
+  NEXTLY_NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+  resolveTemplatePath,
+} from "./utils/template";
+import {
+  enclosingPnpmWorkspace,
+  joinWorkspaceMessage,
+} from "./utils/workspace";
 
 /**
  * Pick a safe project name when the user has chosen "install in cwd".
@@ -698,6 +706,22 @@ export async function createNextly(
       if (!installInCwd) cwd = targetDir;
 
       s.stop("Project scaffolded");
+
+      // Inside a pnpm workspace the project gets no workspace file of its
+      // own (copyTemplate leaves it out), so the person adds it to theirs.
+      const workspace =
+        scaffoldPackageManager === "pnpm"
+          ? await enclosingPnpmWorkspace(targetDir)
+          : undefined;
+      if (workspace) {
+        p.log.info(
+          joinWorkspaceMessage(
+            workspace,
+            targetDir,
+            NEXTLY_NATIVE_BUILD_DEPENDENCIES
+          )
+        );
+      }
     } catch (error) {
       s.stop("Scaffolding failed");
       // Roll back only when this CLI run created the target subdirectory

@@ -16,7 +16,14 @@ import { parse } from "yaml";
 
 import { approveNativeBuilds } from "../installers/native-build-approvals";
 import { detectAppPackageManager, detectProject } from "../utils/detect";
-import { NEXTLY_NATIVE_BUILD_DEPENDENCIES } from "../utils/template";
+import {
+  NEXTLY_NATIVE_BUILD_DEPENDENCIES,
+  writePnpmWorkspaceYaml,
+} from "../utils/template";
+import {
+  enclosingPnpmWorkspace,
+  joinWorkspaceMessage,
+} from "../utils/workspace";
 
 let repo: string;
 const originalUserAgent = process.env.npm_config_user_agent;
@@ -207,5 +214,55 @@ describe("where an app's build approvals go", () => {
         NEXTLY_NATIVE_BUILD_DEPENDENCIES.map(dep => [dep, true])
       ),
     });
+  });
+});
+
+describe("a new project's pnpm-workspace.yaml", () => {
+  const written = async (dir: string) =>
+    readFile(join(dir, "pnpm-workspace.yaml"), "utf8").then(
+      () => true,
+      () => false
+    );
+
+  it("is written for pnpm, with the build allowlist", async () => {
+    const dir = await app("my-site");
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
+  });
+
+  it("is not written for npm, Yarn or Bun, which never read it", async () => {
+    for (const manager of ["npm", "yarn", "bun"] as const) {
+      const dir = await app(`site-${manager}`);
+      await writePnpmWorkspaceYaml(dir, manager);
+      expect(await written(dir), manager).toBe(false);
+    }
+  });
+
+  it("is not written inside another pnpm workspace, which the person is told how to join", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const dir = await app("apps/my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBe(repo);
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(false);
+
+    const message = joinWorkspaceMessage(
+      repo,
+      dir,
+      NEXTLY_NATIVE_BUILD_DEPENDENCIES
+    );
+    expect(message).toContain(`inside the pnpm workspace at ${repo}`);
+    expect(message).toContain('Add "apps/my-site" to the packages list');
+    for (const dep of NEXTLY_NATIVE_BUILD_DEPENDENCIES) {
+      expect(message).toContain(dep);
+    }
+  });
+
+  it("takes a workspace file that declares no packages for no workspace", async () => {
+    // The allowlist file a scaffold writes has an empty packages list.
+    await file("pnpm-workspace.yaml", "packages: []\nallowBuilds: {}\n");
+    const dir = await app("my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBeUndefined();
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
   });
 });

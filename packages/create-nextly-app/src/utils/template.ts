@@ -23,6 +23,7 @@ import type {
 
 import { binaryRunner, scriptRunner } from "./package-manager-commands";
 import { PLUGIN_NODE_ENGINES } from "./plugin-node";
+import { enclosingPnpmWorkspace } from "./workspace";
 
 /**
  * Templates whose `nextly.config.ts` registers `formBuilderPlugin`. The
@@ -1737,6 +1738,27 @@ export const NEXTLY_NATIVE_BUILD_DEPENDENCIES: Exclude<
  * project's own root as a member would also have done but with a claim about
  * the layout that is not true.
  */
+/**
+ * Writes the project's `pnpm-workspace.yaml` when pnpm installs it and the
+ * folder is not inside another pnpm workspace. npm, Yarn and Bun never read
+ * the file, so a project they install has no use for it. Inside a workspace
+ * the allowlist and the members belong in that workspace's own file, which
+ * the installer tells the person to edit; a second file here would make the
+ * project a workspace of its own.
+ */
+export async function writePnpmWorkspaceYaml(
+  targetDir: string,
+  packageManager: PackageManager
+): Promise<void> {
+  if (packageManager !== "pnpm") return;
+  if (await enclosingPnpmWorkspace(targetDir)) return;
+  await fs.writeFile(
+    path.join(targetDir, "pnpm-workspace.yaml"),
+    generatePnpmWorkspaceYaml(),
+    "utf-8"
+  );
+}
+
 export function generatePnpmWorkspaceYaml(): string {
   const allowBuilds = NATIVE_BUILD_DEPENDENCIES.map(
     dep => `  ${dep}: true`
@@ -2161,11 +2183,7 @@ export async function copyTemplate(
   // allowlist. pnpm 10+ blocks dependency build scripts by default and pnpm 11
   // ignores the package.json `pnpm` field, so this file is what lets
   // better-sqlite3/sharp/esbuild compile. Harmless for npm/yarn/pnpm 9.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
-  );
+  await writePnpmWorkspaceYaml(targetDir, packageManager);
 
   // Step 6c: Give the project the real names for the files the template ships renamed — the
   // ignore file npm strips out of the tarball, and the agent guide kept inert in the source.
@@ -2264,11 +2282,7 @@ async function copyPluginTemplate(opts: {
   // pnpm 11 ignores the package.json `pnpm` field, and the embedded dev/
   // playground uses better-sqlite3 (native build) — so this file is what lets
   // `pnpm install` build it instead of aborting with ERR_PNPM_IGNORED_BUILDS.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
-  );
+  await writePnpmWorkspaceYaml(targetDir, packageManager);
 
   // The plugin scaffold is a git repository too, and npm strips its ignore file the same way. It
   // carries its own agent guide — a publishable library rather than an app, so the base guide
