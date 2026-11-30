@@ -56,7 +56,6 @@ import {
   MEDIA_LINK,
   ROOT_PREFIX,
   firstScreenPictures,
-  inView,
   mediaDrawn,
   railLink,
   removeUploadsSince,
@@ -704,29 +703,28 @@ async function mediaScreens(browser, context, log, keep) {
     const setup = await context.newPage();
     await setup.goto(`${BASE}/admin/media`, { timeout: 120_000 });
     await setup.getByRole("button", { name, exact: true }).click();
-    await inView(setup, name);
-    await mediaDrawn(setup, ROOT_PREFIX);
+    await mediaDrawn(setup, ROOT_PREFIX, name);
     await setup.close();
     const storageState = await context.storageState();
     return () => browser.newContext({ viewport: VIEWPORT, storageState });
   };
-  // Each load also confirms the fresh browser opened in the view chosen.
+  // Each load waits for the view chosen: the grid and the list download
+  // the same pictures, so the other view would otherwise pass unnoticed.
   const openMedia = view => async page => {
     await page.goto(`${BASE}/admin/media`, { timeout: 120_000 });
-    await mediaDrawn(page, ROOT_PREFIX);
-    await inView(page, view);
+    await mediaDrawn(page, ROOT_PREFIX, view);
   };
-  const reloadAndRevisit = async (page, pictures) => {
+  const reloadAndRevisit = view => async (page, pictures) => {
     pictures.reset();
     await page.reload({ timeout: 120_000 });
-    await mediaDrawn(page, ROOT_PREFIX);
+    await mediaDrawn(page, ROOT_PREFIX, view);
     const reload = await pictures.settled();
     await railLink(page, DASHBOARD_LINK).click();
     await widgetCell(page).waitFor({ timeout: 120_000 });
     await pictures.settled();
     pictures.reset();
     await railLink(page, MEDIA_LINK).click();
-    await mediaDrawn(page, ROOT_PREFIX);
+    await mediaDrawn(page, ROOT_PREFIX, view);
     const revisit = await pictures.settled();
     return {
       reloadRequests: reload.requests,
@@ -740,7 +738,7 @@ async function mediaScreens(browser, context, log, keep) {
     await steady(context, log, openMedia("Grid view"), {
       fresh: grid,
       pictures: true,
-      after: reloadAndRevisit,
+      after: reloadAndRevisit("Grid view"),
     })
   );
   screens.mediaFolder = keep(
@@ -754,7 +752,7 @@ async function mediaScreens(browser, context, log, keep) {
           .getByRole("button", { name: new RegExp(`^${FOLDER_NAME}`) })
           .first()
           .click();
-        await mediaDrawn(page, FOLDER_PREFIX);
+        await mediaDrawn(page, FOLDER_PREFIX, "Grid view");
       },
       { fresh: grid, before: openMedia("Grid view"), pictures: true }
     )
@@ -764,7 +762,7 @@ async function mediaScreens(browser, context, log, keep) {
     await steady(context, log, openMedia("List view"), {
       fresh: await chooseView("List view"),
       pictures: true,
-      after: reloadAndRevisit,
+      after: reloadAndRevisit("List view"),
     })
   );
   return screens;

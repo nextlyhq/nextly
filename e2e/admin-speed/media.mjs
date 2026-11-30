@@ -184,50 +184,75 @@ export function uploadMediaFixture(page, { root, inFolder, tag }) {
 }
 
 /**
- * Whether the library's first `count` items, each showing `contains` in its
- * text, show their pictures at full opacity: loaded, decoded to a size, and
- * neither the picture nor anything between it and its item still fading in.
- * Grid tiles and list rows both carry `data-row-id`. Run in the page, so it
- * reads nothing from this module's scope.
+ * Whether Media shows `view` ("Grid view" or "List view") and its first
+ * `count` items, each showing `contains` in its text, show their pictures at
+ * full opacity: loaded, decoded, and nothing from the picture up to the
+ * page's root still fading in. Grid tiles and list rows both carry
+ * `data-row-id`. Run in the page on every frame, so it reads nothing from
+ * this module's scope.
+ *
+ * The view is read from the toolbar, which draws the same choice as the
+ * items in the same frame. The grid and the list download the same
+ * pictures, and Media can draw the list for a frame before a stored grid
+ * choice applies, so without it the other view could satisfy the wait.
+ *
+ * A picture counts once it has decoded: a loaded file is not yet pixels.
+ * `decode()` is asked once per address, and the answer lands in a set the
+ * next frame's check reads, so the screen is drawn at the first frame after
+ * every picture decoded. The set lives as long as the document, as the
+ * browser's decoded pictures do.
  */
-export function firstScreenDrawn({ count, contains }) {
+export function firstScreenDrawn({ count, contains, view }) {
   if (!location.pathname.startsWith("/admin/media")) return false;
+  const chosen = document.querySelector(
+    `button[aria-pressed="true"][aria-label="${view}"]`
+  );
+  if (!chosen) return false;
   // Only items drawn: a layout for another width may hold the same items
   // hidden, with pictures that never load.
   const items = [...document.querySelectorAll("main [data-row-id]")]
     .filter(item => item.checkVisibility())
     .slice(0, count);
   if (items.length < count) return false;
-  return items.every(item => {
+  const decoded = (globalThis.__mediaDecodedPictures ??= {
+    done: new Set(),
+    asked: new Set(),
+  });
+  // Every item is looked at, none skipped after the first that is not
+  // ready, so each picture's decode starts in the same frame.
+  const ready = items.map(item => {
     if (!item.textContent?.includes(contains)) return false;
     const img = item.querySelector("img");
     if (!img || !img.complete || img.naturalWidth === 0) return false;
-    // Every element up to the page's root: a fade on the grid or on the
-    // page around it hides the picture as surely as one on the tile.
+    const address = img.currentSrc || img.src;
+    if (!decoded.done.has(address)) {
+      if (!decoded.asked.has(address)) {
+        decoded.asked.add(address);
+        img.decode().then(
+          () => decoded.done.add(address),
+          // A picture that cannot decode is never drawn: the wait times
+          // out on it. It may be asked again by a later element.
+          () => decoded.asked.delete(address)
+        );
+      }
+      return false;
+    }
     let opacity = 1;
     for (let el = img; el; el = el.parentElement)
       opacity *= Number(getComputedStyle(el).opacity);
     return opacity === 1;
   });
+  return ready.every(Boolean);
 }
 
 /**
- * Waits until the toolbar shows `name` ("Grid view" or "List view") as the
- * view chosen. The grid and the list download the same pictures, so without
- * it a lost click, or a stored choice that did not hold, would measure the
- * other view and look the same.
+ * Waits until Media shows `view` with its first screen of `contains` items
+ * drawn (`firstScreenDrawn`).
  */
-export async function inView(page, name) {
-  await page
-    .getByRole("button", { name, exact: true, pressed: true })
-    .waitFor({ timeout: 30_000 });
-}
-
-/** Waits until the library's first screen of `contains` items is drawn. */
-export async function mediaDrawn(page, contains, count = FIRST_SCREEN) {
+export async function mediaDrawn(page, contains, view) {
   await page.waitForFunction(
     firstScreenDrawn,
-    { count, contains },
+    { count: FIRST_SCREEN, contains, view },
     { timeout: 120_000, polling: "raf" }
   );
 }

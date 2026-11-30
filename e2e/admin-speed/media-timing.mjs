@@ -37,7 +37,6 @@ import {
   DASHBOARD_LINK,
   ROOT_PREFIX,
   firstScreenDrawn,
-  inView,
   mediaDrawn,
   railLink,
   removeUploadsSince,
@@ -78,6 +77,9 @@ const SETTLE_MS = 1000;
 /** The file in the build folder naming the commit it was built from. */
 const BUILT_FROM = "built-from-commit";
 
+/** The view both times are taken in, as the toolbar names it. */
+const GRID_VIEW = "Grid view";
+
 const ITEMS = Number(option("items") ?? 300);
 const RUNS = Number(option("runs") ?? 5);
 
@@ -105,9 +107,18 @@ function drawnAfterClick(drawn, args) {
   });
 }
 
-/** Clicks `link` and returns how long Media took to be fully drawn. */
+/**
+ * Clicks `link` and returns how long Media took to be fully drawn in the
+ * grid. A time that is not a number fails the run rather than joining it:
+ * the measurement lives on the page, so a click that loaded a new document
+ * instead of moving within the admin loses it.
+ */
 async function timeClick(page, link) {
-  const args = JSON.stringify({ count: FIRST_SCREEN, contains: ROOT_PREFIX });
+  const args = JSON.stringify({
+    count: FIRST_SCREEN,
+    contains: ROOT_PREFIX,
+    view: GRID_VIEW,
+  });
   // Started before the click and kept on the page, which a client-side
   // navigation keeps; `void` so this call does not wait for it.
   const measure = String(drawnAfterClick);
@@ -116,7 +127,12 @@ async function timeClick(page, link) {
     `void (globalThis.__mediaDrawnMs = (${measure})(${drawn}, ${args}))`
   );
   await link.click();
-  return page.evaluate("globalThis.__mediaDrawnMs");
+  const ms = await page.evaluate("globalThis.__mediaDrawnMs");
+  if (!Number.isFinite(ms))
+    throw new Error(
+      `Media's time was lost (${String(ms)}): the click loaded a new page instead of moving within the admin`
+    );
+  return ms;
 }
 
 /**
@@ -206,18 +222,16 @@ async function main() {
     const setupAgain = await context.newPage();
     await setupAgain.goto(`${BASE}/admin/media`, { timeout: 120_000 });
     await setupAgain
-      .getByRole("button", { name: "Grid view", exact: true })
+      .getByRole("button", { name: GRID_VIEW, exact: true })
       .click();
-    await inView(setupAgain, "Grid view");
-    await mediaDrawn(setupAgain, ROOT_PREFIX);
+    await mediaDrawn(setupAgain, ROOT_PREFIX, GRID_VIEW);
     await setupAgain.close();
 
     const revisitMs = [];
     for (let i = 0; i < RUNS; i++) {
       const page = await context.newPage();
       await page.goto(`${BASE}/admin/media`, { timeout: 120_000 });
-      await mediaDrawn(page, ROOT_PREFIX);
-      await inView(page, "Grid view");
+      await mediaDrawn(page, ROOT_PREFIX, GRID_VIEW);
       await railLink(page, DASHBOARD_LINK).click();
       await widgetCell(page).waitFor({ timeout: 120_000 });
       await sleep(SETTLE_MS);
@@ -242,8 +256,6 @@ async function main() {
         uploadThroughput: -1,
       });
       firstClickMs.push(await timeClick(page, railLink(page, MEDIA_LINK)));
-      // After the time is taken, so the check costs the click nothing.
-      await inView(page, "Grid view");
       await page.close();
     }
 

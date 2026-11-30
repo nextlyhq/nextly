@@ -132,8 +132,8 @@ and the stored choices, so nothing is cached:
   click.
 
 Each load waits until the first screen (the first 12 items) is fully drawn:
-every item's picture loaded and at full opacity, with nothing above it in the
-page fading. It also confirms the toolbar shows the view it was meant to
+every item's picture loaded, decoded and at full opacity, with nothing above
+it in the page fading. It also confirms the toolbar shows the view it was meant to
 open in, since the grid and the list download the same pictures and a lost
 click would otherwise measure the other view unnoticed.
 
@@ -164,7 +164,8 @@ build of the playground with local SQLite, 1440×900 at a pixel density of 1,
 
 Each time runs from the click's own timestamp to the first frame in which
 the first screen is fully drawn, read in the page as that frame starts, so
-up to one frame (about 16 ms) before it is painted. Its result names the commit the build was made from (marked `-dirty` when
+up to one frame (about 16 ms) before it is painted. A click that loads a new page instead of moving within the admin loses the
+time, and fails the run rather than joining it. Its result names the commit the build was made from (marked `-dirty` when
 the working tree differed), so a run on an earlier build never reports the
 commit checked out now. The times are recorded on
 the pull request that changes them, never judged: they move from machine to
