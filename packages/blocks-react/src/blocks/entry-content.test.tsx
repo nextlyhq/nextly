@@ -246,7 +246,7 @@ describe("a bound block inside the entry's content", () => {
 });
 
 describe("what Entry content says it is", () => {
-  it("says where each entry's own Page Builder content appears, in the Add panel and its card", () => {
+  it("declares its description as where each entry's own Page Builder content appears", () => {
     const definition = coreBlocks.find(
       block => block.name === "core/entry-content"
     );

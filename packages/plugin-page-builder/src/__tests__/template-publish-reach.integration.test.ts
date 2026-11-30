@@ -93,17 +93,19 @@ describe.each(getConfiguredTestDialects())(
 
     it("asks about the number of posts the publish then serves, and later every post it draws", async () => {
       const t = await boot();
+      const made: Record<string, string> = {};
       for (const [slug, status] of [
         ["one", "published"],
         ["two", "published"],
         ["three", "published"],
         ["draft", "draft"],
       ] as const) {
-        await t.nextly.create({
+        const row = await t.nextly.create({
           collection: "posts",
           data: { title: slug, slug, status },
           overrideAccess: true,
         });
+        made[slug] = String(row.item.id);
       }
       const id = await created(t, TEMPLATES_SLUG, {
         title: "Post template",
@@ -130,7 +132,10 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(published.status).toBe(200);
       const served = await servedPosts(t);
-      expect(served).toHaveLength(3);
+      // The three published posts, and not the draft.
+      expect(served).toEqual(
+        [made.one, made.two, made.three].map(String).sort()
+      );
       // The number asked is the number that happened.
       expect(first?.entries).toBe(served.length);
 
@@ -183,6 +188,9 @@ describe.each(getConfiguredTestDialects())(
       expect(reach).toMatchObject({ first: true, entries: 1 });
 
       await act(publisher.cookie, { kind: "publish-template", id }, false);
+      // Both now hold their address: "mine" through its own design, as
+      // before, and "theirs" through the template, the one counted.
+      expect(await servedPosts(t)).toEqual([...ids].sort());
       expect((await servedPosts(t)).length - 1).toBe(reach?.entries);
     });
 

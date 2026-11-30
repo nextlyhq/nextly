@@ -60,7 +60,11 @@ test.afterEach(async ({ page }) => {
   // Every step is tried whatever an earlier one did, and what failed is
   // said once all have run.
   const failed: string[] = [];
-  const held = await postsTemplate(page.request).catch(() => undefined);
+  // A lookup that failed is a failure, not "no template".
+  const held = await postsTemplate(page.request).catch(() => {
+    failed.push("finding the template");
+    return undefined;
+  });
   if (held !== undefined) {
     const removed = await templateAction(page.request, {
       kind: "delete-template",
