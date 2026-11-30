@@ -509,6 +509,10 @@ function StyleInspectorBody({
     // A shared target's values are the style's own, so the controls show
     // and offer what the style stores rather than what the block does.
     styles: targetStyles(target),
+    // And judged by the block types wearing it rather than by this block.
+    ...(target.kind === "shared" && target.wornBy !== undefined
+      ? { styledTypes: target.wornBy }
+      : {}),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>
