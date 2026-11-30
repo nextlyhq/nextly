@@ -26,7 +26,11 @@ import {
   forgetAILock,
   recordAILock,
 } from "../ai-switch";
-import { emitAIUsage, onAIUsage } from "../ai-usage-events";
+import {
+  emitAIUsage,
+  onAIUsage,
+  USAGE_LISTENER_WAIT_MS,
+} from "../ai-usage-events";
 
 const ALT_TEXT: AITaskRef = {
   owner: "@nextlyhq/ai",
@@ -758,6 +762,113 @@ describe("a provider that answers with something unreadable", () => {
   });
 });
 
+describe("a provider whose status cannot be read", () => {
+  const summary = {
+    task: { owner: "plugin-seo", name: "summary" },
+    input: "x",
+  };
+
+  it.each([
+    ["a role that is not yes or no", { roles: { writer: "yes" } }],
+    ["no roles", { roles: null }],
+    ["nothing", undefined],
+  ])(
+    "refuses a run when the status holds %s, and records it failed",
+    async (_what, answer) => {
+      const provider = stubProvider();
+      provider.status.mockReturnValue(
+        answer as unknown as { roles: Record<string, boolean> }
+      );
+      const { service, events } = setup({ provider });
+      const error = await refusal(service.run(person(), summary));
+      expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+      expect(events.map(e => e.result)).toEqual(["failed"]);
+      await expect(service.status(person())).rejects.toMatchObject({
+        code: "EXTERNAL_SERVICE_ERROR",
+      });
+    }
+  );
+
+  it("takes a role the status leaves out as having no model", async () => {
+    const provider = stubProvider();
+    provider.status.mockReturnValue({ roles: { writer: true } });
+    const { service } = setup({ provider });
+    expect((await service.status(person())).roles).toMatchObject({
+      writer: true,
+      vision: false,
+    });
+  });
+});
+
+describe("the target a run is admitted for", () => {
+  it("is the one the provider is handed, though the caller changes it meanwhile", async () => {
+    const provider = stubProvider();
+    const args = {
+      task: { owner: "@nextlyhq/ai", name: "alt-text" },
+      input: {},
+      target: { collection: "posts", id: "p1" },
+    };
+    // Asked after the target's checks, while the run is still being admitted.
+    provider.status.mockImplementation(() => {
+      args.target.collection = "users";
+      args.target.id = "u1";
+      return { roles: { vision: true } };
+    });
+    const { service, authorizeTarget } = setup({
+      provider,
+      targets: ["read-posts", "update-posts"],
+    });
+    await service.run(person(), args);
+    expect(authorizeTarget.mock.calls.map(([, , target]) => target)).toEqual([
+      { collection: "posts", id: "p1" },
+      { collection: "posts", id: "p1" },
+    ]);
+    expect(provider.asked[0]?.target).toEqual({
+      collection: "posts",
+      id: "p1",
+    });
+  });
+});
+
+describe("an admission that breaks rather than refuses", () => {
+  it("records the run as failed when a check cannot be answered", async () => {
+    const events: AIUsageEvent[] = [];
+    const service = createAIService({
+      provider: () => stubProvider(),
+      turnedOff: () => false,
+      tasks: () => [SUMMARY],
+      holds: async () => true,
+      requirePermission: async () => {
+        throw new Error("database unavailable");
+      },
+      authorizeTarget: async () => undefined,
+      mayTarget: async () => true,
+      emit: async event => void events.push(event),
+      now: () => new Date(),
+    });
+    await expect(
+      service.run(person(), {
+        task: { owner: "plugin-seo", name: "summary" },
+        input: "x",
+      })
+    ).rejects.toThrow("database unavailable");
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+});
+
+describe("the agent a usage event names", () => {
+  it("carries only its id and name", async () => {
+    const { service, events } = setup({ provider: stubProvider() });
+    const agent = { id: "a1", name: "Agent", token: "never-recorded" };
+    await service.run(person(), {
+      task: { owner: "plugin-seo", name: "summary" },
+      input: "x",
+      agent,
+    });
+    expect(events[0]?.agent).toEqual({ id: "a1", name: "Agent" });
+  });
+});
+
 describe("a provider that fails while a run is admitted", () => {
   it("records the run as failed, not refused, and passes its error on", async () => {
     const provider = stubProvider();
@@ -903,25 +1014,92 @@ describe("one usage event per stream, however it ends", () => {
   it("records a stop whose provider never finishes stopping, after the bounded wait", async () => {
     vi.useFakeTimers();
     try {
-      const { provider, settle } = controlledStream(
-        () => new Promise(() => undefined)
-      );
+      // Neither the provider's stop nor its usage ever settles.
+      const { provider } = controlledStream(() => new Promise(() => undefined));
       const { service, events } = setup({ provider });
-      settle(USAGE);
       const iterator = (await service.stream(person(), summary))[
         Symbol.asyncIterator
       ]();
       await iterator.next();
-      const stopping = iterator.return?.();
-      await vi.advanceTimersByTimeAsync(STREAM_USAGE_WAIT_MS);
+      let stopped = false;
+      const stopping = iterator.return?.().then(() => {
+        stopped = true;
+      });
+      await vi.advanceTimersByTimeAsync(STREAM_USAGE_WAIT_MS - 1);
+      expect(stopped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
       await stopping;
       expect(events.map(e => [e.result, e.tokensIn])).toEqual([
-        ["cancelled", USAGE.tokensIn],
+        ["cancelled", 0],
       ]);
     } finally {
       vi.useRealTimers();
     }
   });
+
+  it("rejects a read waiting at the end when the usage then fails, recording it once", async () => {
+    const { provider, fail } = controlledStream();
+    const { service, events } = setup({ provider });
+    const iterator = (await service.stream(person(), summary))[
+      Symbol.asyncIterator
+    ]();
+    await iterator.next();
+    await iterator.next();
+    const atEnd = iterator.next();
+    fail(new Error("usage lost late"));
+    await expect(atEnd).rejects.toThrow("usage lost late");
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+
+  it("ends a read waiting at the end as the stop that claimed it, whatever the usage does next", async () => {
+    const { provider, fail } = controlledStream();
+    const { service, events } = setup({ provider });
+    const iterator = (await service.stream(person(), summary))[
+      Symbol.asyncIterator
+    ]();
+    await iterator.next();
+    await iterator.next();
+    const atEnd = iterator.next();
+    const stopping = iterator.return?.();
+    fail(new Error("usage lost"));
+    await expect(atEnd).resolves.toEqual({ done: true, value: undefined });
+    await stopping;
+    expect(events.map(e => e.result)).toEqual(["cancelled"]);
+  });
+
+  it.each([
+    ["a chunk that is not text", { done: false, value: 42 }],
+    ["a read that is not a result", null],
+  ])(
+    "refuses %s from the provider, recording the stream as failed",
+    async (_what, bad) => {
+      const provider = stubProvider();
+      const stopped = vi.fn();
+      provider.stream.mockResolvedValueOnce({
+        text: {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => bad as IteratorResult<string>,
+            return: async () => {
+              stopped();
+              return { done: true as const, value: undefined };
+            },
+          }),
+        },
+        usage: Promise.resolve(USAGE),
+      });
+      const { service, events } = setup({ provider });
+      const read = async () => {
+        for await (const _chunk of await service.stream(person(), summary)) {
+          // read to the end
+        }
+      };
+      await expect(read()).rejects.toMatchObject({
+        code: "EXTERNAL_SERVICE_ERROR",
+      });
+      expect(events.map(e => e.result)).toEqual(["failed"]);
+      expect(stopped).toHaveBeenCalled();
+    }
+  );
 
   it("records a stop whose provider fails to stop", async () => {
     const { provider, settle } = controlledStream(async () => {
@@ -1022,6 +1200,38 @@ describe("one usage event per run", () => {
       task: null,
       result: "succeeded",
     });
+  });
+});
+
+describe("a usage listener that never finishes", () => {
+  it("holds a run no longer than the bounded wait", async () => {
+    vi.useFakeTimers();
+    const stop = onAIUsage(() => new Promise(() => undefined));
+    try {
+      let emitted = false;
+      const emitting = emitAIUsage({
+        kind: "embed",
+        task: null,
+        model: null,
+        tokensIn: 0,
+        tokensOut: 0,
+        estimatedCostMicroUsd: null,
+        personId: null,
+        agent: null,
+        result: "refused",
+        endedAt: new Date(),
+      }).then(() => {
+        emitted = true;
+      });
+      await vi.advanceTimersByTimeAsync(USAGE_LISTENER_WAIT_MS - 1);
+      expect(emitted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await emitting;
+      expect(emitted).toBe(true);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });
 
