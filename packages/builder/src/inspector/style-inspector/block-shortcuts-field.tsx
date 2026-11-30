@@ -47,6 +47,9 @@ import { CssHint } from "../css-hint";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
+import { useFullWidth } from "./plain-parent-controls";
+import type { StyleFieldSurroundings } from "./style-field-surroundings";
+
 /** The ids the settings search knows each shortcut by. */
 export const SHORTCUT_IDS = {
   height: "shortcut:height",
@@ -134,6 +137,12 @@ interface ShortcutProps {
   tokenPrefix?: string | undefined;
 }
 
+/** What a Button's shortcuts read the block's place in its parent by. */
+interface ButtonShortcutProps extends ShortcutProps {
+  /** The Style panel's surroundings, for Full width as Width's Fill. */
+  surroundings: StyleFieldSurroundings;
+}
+
 /**
  * The Section whose presets held focus when a choice moved them, if any.
  * Choosing Full screen draws the Min height field and the presets move over
@@ -217,7 +226,12 @@ export function MinHeightPresets({
   );
 }
 
-/** A Button's Size and Full width, at the top of its Size section. */
+/**
+ * A Button's Size and Full width, at the top of its Size section. Full width
+ * is Width's Fill under "Inside its parent", read and written as that one
+ * value, so the two always agree; where Width isn't drawn (a style edited on
+ * its own), it sets a width of 100% itself.
+ */
 export function BlockShortcutsControl({
   editor,
   nodeId,
@@ -225,7 +239,9 @@ export function BlockShortcutsControl({
   breakpoint,
   reaching,
   tokenPrefix,
-}: ShortcutProps): React.JSX.Element | null {
+  surroundings,
+}: ButtonShortcutProps): React.JSX.Element | null {
+  const fill = useFullWidth(surroundings);
   const node = findNode(editor.document.nodes, nodeId);
   if (node === undefined) return null;
   const at: ShortcutAt = {
@@ -265,13 +281,17 @@ export function BlockShortcutsControl({
       <SettingSlot tab="style" ids={[SHORTCUT_IDS.fullWidth]}>
         <div className="nx-inspector__field">
           <span className="nx-inspector__field-name">Full width</span>
-          <CssHint writes={FULL_WIDTH_WRITES}>
+          <CssHint writes={fill?.writes ?? FULL_WIDTH_WRITES}>
             <Switch
               aria-label="Full width"
-              checked={fullWidthOf(node, at, reaching)}
-              onCheckedChange={on =>
-                apply(planFullWidth(node, on, at, reaching))
-              }
+              checked={fill?.on ?? fullWidthOf(node, at, reaching)}
+              onCheckedChange={on => {
+                if (fill === undefined) {
+                  apply(planFullWidth(node, on, at, reaching));
+                } else {
+                  fill.turn(on);
+                }
+              }}
             />
           </CssHint>
         </div>

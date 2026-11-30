@@ -334,3 +334,15 @@ a section of an accordion nested inside one.
 | -------------------- | ---- | --------------------------------------------- | ------ | --------------------------------------------------------------------------- | ------------ |
 | `disclosureIcon`     |      | keyword: `chevron`, `plus`, `none`, `browser` |        | `--nx-pb-disclosure-icon`, and each section's title row, icon and open look | always       |
 | `disclosurePosition` |      | keyword: `before`, `after`                    |        | `--nx-pb-disclosure-position`, and the icon's order and start margin        | always       |
+
+### icon
+
+Offered by a block that draws an icon beside its text (a Button). Each value is
+a custom property on the block, which the icon and its row read, so a state or
+a look that sets it reaches the icon too. The icon defaults to the text's size,
+and the gap to half of it.
+
+| Property   | Flag | Value     | Tokens    | Emits                      | Applies when |
+| ---------- | ---- | --------- | --------- | -------------------------- | ------------ |
+| `iconSize` |      | dimension | dimension | `--nx-pb-button-icon-size` | always       |
+| `iconGap`  |      | dimension | dimension | `--nx-pb-button-icon-gap`  | always       |

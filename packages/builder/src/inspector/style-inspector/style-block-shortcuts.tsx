@@ -55,7 +55,7 @@ export function BlockShortcutsFields({
   const where = shortcutWhere(surroundings, tokenPrefix);
   return (
     <>
-      <BlockShortcutsControl {...where} />
+      <BlockShortcutsControl {...where} surroundings={surroundings} />
       {minHeightDrawn ? null : <MinHeightPresets {...where} over={false} />}
     </>
   );
