@@ -92,9 +92,7 @@ async function seed(page: Page): Promise<Seeded> {
 /** Open a Layout's edit screen and its Remove Layout dialog. */
 async function openRemove(page: Page, id: string) {
   await gotoAdmin(page, `/collections/layouts/${id}`);
-  await page
-    .getByRole("button", { name: "Remove header & footer…" })
-    .click();
+  await page.getByRole("button", { name: "Remove header & footer…" }).click();
   const dialog = page.getByRole("alertdialog", {
     name: "Remove header & footer",
   });
@@ -182,9 +180,7 @@ test("deletes a Layout no page uses, after a confirm, and returns to the list", 
     dialog.getByText(/No page uses this header & footer\./)
   ).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Unpublish" })).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "Delete header & footer" })
-    .click();
+  await dialog.getByRole("button", { name: "Delete header & footer" }).click();
 
   await expect(page).toHaveURL(/\/admin\/collections\/layouts$/, {
     timeout: 30_000,

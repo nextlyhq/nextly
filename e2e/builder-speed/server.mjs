@@ -7,7 +7,6 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 
 import {
@@ -23,6 +22,8 @@ import {
   flag,
   sleep,
 } from "./config.mjs";
+// The same port probe the admin speed check uses.
+import { portOpen } from "../admin-speed/playground.mjs";
 
 function serverEnv(log) {
   const { NODE_ENV: _inherited, ...base } = process.env;
@@ -52,17 +53,6 @@ function run(command, env) {
   });
   if (result.status !== 0)
     throw new Error(`"${command}" ended with ${String(result.status)}`);
-}
-
-async function portOpen(port) {
-  return new Promise(resolve => {
-    const socket = net.connect(port, "127.0.0.1");
-    socket.on("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.on("error", () => resolve(false));
-  });
 }
 
 /**

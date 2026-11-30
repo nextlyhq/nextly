@@ -240,7 +240,9 @@ function startsOpen(
  * Whether a section holds any block, read from the stored node as an Entry
  * content reads its own: an emptied one draws its title alone.
  */
-function holdsBlocks(node: BlockRenderArgs<AccordionItemProps>["node"]): boolean {
+function holdsBlocks(
+  node: BlockRenderArgs<AccordionItemProps>["node"]
+): boolean {
   const children = node.slots?.children;
   return Array.isArray(children) && children.length > 0;
 }

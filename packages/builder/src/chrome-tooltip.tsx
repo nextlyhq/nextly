@@ -132,6 +132,101 @@ function useClosedByFrames(): {
   return { open, onOpenChange: setOpen, trigger };
 }
 
+/** What the trigger hands its control: handlers, a ref, and its own state. */
+interface TriggerProps {
+  readonly children: React.ReactElement;
+  readonly [prop: string]: unknown;
+}
+
+/**
+ * Both refs set to the element, the trigger's and the control's own, and
+ * cleared when it goes: a callback ref's own clean-up is called (React 19
+ * lets a callback ref return one, called in place of a call with `null`),
+ * any other callback is called with `null`, and an object ref is emptied.
+ */
+function bothRefs(
+  first: unknown,
+  second: unknown
+): React.RefCallback<HTMLElement> {
+  return element => {
+    const cleanups: (() => void)[] = [];
+    for (const ref of [first, second]) {
+      if (typeof ref === "function") {
+        const cleanup: unknown = ref(element);
+        cleanups.push(
+          typeof cleanup === "function"
+            ? () => {
+                cleanup();
+              }
+            : () => {
+                ref(null);
+              }
+        );
+      } else if (ref !== null && typeof ref === "object" && "current" in ref) {
+        const target = ref as React.RefObject<HTMLElement | null>;
+        target.current = element;
+        cleanups.push(() => {
+          target.current = null;
+        });
+      }
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  };
+}
+
+/**
+ * The trigger's props laid over the control's own as the trigger itself would
+ * lay them (its handlers after the control's, classes joined, the control's
+ * values winning), except its `data-state`.
+ */
+function mergedOver(
+  trigger: Record<string, unknown>,
+  own: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...trigger, ...own };
+  for (const [name, value] of Object.entries(trigger)) {
+    const mine = own[name];
+    if (/^on[A-Z]/.test(name) && typeof value === "function") {
+      merged[name] =
+        typeof mine === "function"
+          ? (...args: unknown[]) => {
+              mine(...args);
+              value(...args);
+            }
+          : value;
+    }
+  }
+  if (
+    typeof trigger.className === "string" &&
+    typeof own.className === "string"
+  )
+    merged.className = `${trigger.className} ${own.className}`;
+  return merged;
+}
+
+/**
+ * The control under a tooltip, handed everything its trigger passes but the
+ * trigger's `data-state`: that is the tooltip's open state, and laid over a
+ * switch, a checkbox or a radio it replaced the control's own (checked,
+ * unchecked), which the control draws itself by. A switch with a hint drew
+ * as an empty outline, on or off.
+ */
+function KeepsOwnState(props: TriggerProps): React.JSX.Element {
+  // The trigger's ref arrives as a prop, as React hands a function component
+  // one, and is set together with the control's own.
+  const { children, ref, "data-state": _tooltipState, ...trigger } = props;
+  // A host or component element: its props are a record, whatever its type
+  // leaves them as.
+  const control = children as React.ReactElement<Record<string, unknown>>;
+  const own = control.props;
+  return React.cloneElement(control, {
+    ...mergedOver(trigger, own),
+    ref: bothRefs(ref, own.ref),
+  });
+}
+
 export function ChromeTooltip({
   content,
   children,
@@ -152,7 +247,7 @@ export function ChromeTooltip({
         onFocus={held.onFocus}
         {...(held.held ? { onPointerMove: held.release } : {})}
       >
-        {children}
+        <KeepsOwnState>{children}</KeepsOwnState>
       </TooltipTrigger>
       <TooltipContent
         side={side}
