@@ -179,7 +179,9 @@ test.describe("a Button that can't be pressed", () => {
     await expect(panel.getByText("Visitors can't press it.")).toBeVisible();
 
     await select(page, LINKED, "Content");
-    await expect(panel.getByRole("textbox", { name: "Label" })).toBeVisible();
+    await expect(
+      panel.getByRole("textbox", { name: "Label", exact: true })
+    ).toBeVisible();
     await expect(panel.getByRole("switch", { name: "Disabled" })).toHaveCount(
       0
     );
