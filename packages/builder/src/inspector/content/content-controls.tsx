@@ -259,6 +259,10 @@ function CheckboxControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A block's words for what "on" means beyond the label (a Button's
+  // Disabled: "Visitors can't press it."), under the row and read as the
+  // switch's description, as a typed field's hint is.
+  const hint = propHint(prop);
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
@@ -269,7 +273,13 @@ function CheckboxControl({
         disabled={disabled}
         checked={(prop.value ?? prop.defaultValue) === true}
         onCheckedChange={checked => onCommit(prop.name, checked)}
+        {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

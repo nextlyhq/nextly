@@ -776,7 +776,9 @@
   flex: 1;
   min-width: 1.5rem;
   height: 6px;
-  border-radius: 3px;
+  /* The admin's small radius, as the spacing bars use: a pill at this
+     height. */
+  border-radius: var(--radius-sm);
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--nx-info-solid) 25%, transparent),
