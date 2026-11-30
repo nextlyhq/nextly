@@ -24,6 +24,8 @@ export interface StepPresentation {
   href?: string;
   /** The button's own words, for an open step. */
   action?: string;
+  /** What the hint says once the step is done, where it is not "Done". */
+  doneDetail?: string;
 }
 
 /** How many of the Singles are filled in, of how many, for the Singles step. */
@@ -37,16 +39,45 @@ export function filledIn(step: Extract<SetupStep, { kind: "singles" }>): {
   };
 }
 
+/** "Settings → Email, with a test send", and why installed plugins need it. */
+function emailDetail(step: Extract<SetupStep, { kind: "email" }>): string {
+  const base = "Settings → Email, with a test send";
+  const reasons = step.neededBy ?? [];
+  return reasons.length === 0 ? base : `${base} (${reasons.join("; ")})`;
+}
+
 const BY_KIND: {
   [K in SetupStepKind]: (
     step: Extract<SetupStep, { kind: K }>
   ) => StepPresentation;
 } = {
+  // Always done: whoever reads the card made it to sign in.
+  account: () => ({ label: "Create your admin account", detail: "" }),
+  email: step => ({
+    label: "Set up email",
+    detail: emailDetail(step),
+    href: ROUTES.EMAIL_SENDING,
+    action: "Open email settings",
+  }),
+  // The check, its failure and the Vercel warning are drawn by the step's own controls
+  // (`setup/StorageCheckStep`), so the presentation holds only the words.
+  storage: step => ({
+    label: "Check image storage",
+    detail: step.lostOnDeploy
+      ? `Images are stored in ${step.storage} (public/uploads)`
+      : `Images are stored in ${step.storage}`,
+  }),
   // The run itself, its outcome and its failures are drawn by the step's own
   // sample-content controls, so the presentation holds only the words.
-  sample: () => ({
-    label: "Start with sample content",
-    detail: "A ready-made site to look around",
+  sample: step => ({
+    label: "Add sample content",
+    detail: "A few example pages and posts",
+    ...(step.answer === "loaded" ? { doneDetail: "Loaded" } : {}),
+  }),
+  // "Later" in place of a button until the style presets exist.
+  style: () => ({
+    label: "Pick a style",
+    detail: "Comes with the style presets",
   }),
   collection: () => ({
     label: "Create a collection",
@@ -77,7 +108,7 @@ const BY_KIND: {
     };
   },
   invite: () => ({
-    label: "Invite a teammate",
+    label: "Invite your team",
     detail: "Optional",
     href: ROUTES.USERS_CREATE,
     action: "Invite",

@@ -7,19 +7,21 @@
  * A declared widget's view (`core/setup`): the frame draws the title, loading and a failed load,
  * and this draws what `load` answered, in one of three states:
  * - setup could not be checked: says so with Retry, and never a step shown open on that basis;
- * - every step done: "You're all set", said once (the server has recorded it, so the next load
- *   leaves the card out), with Hide setup;
- * - the steps: "N of M done" in the frame's header beside the title, and in the body a thin
- *   progress bar over one line per step.
+ * - every counted step done or skipped: "You're all set", said once (the server has recorded it,
+ *   so the next load leaves the card out), with "N done, K skipped", Hide setup, and each skipped
+ *   step below it with Restore, which brings the card back;
+ * - the steps: "N of M done · K skipped" in the frame's header beside the title (a skipped step
+ *   leaves the total; "Pick a style" waits for the style presets and is not counted), and in the
+ *   body a thin progress bar over one line per step.
  *
  * Each line is a step: a tick once it is done, a dashed circle once it is skipped and an empty one
  * while it is open; its name and one hint line; and its buttons on the right, which drop under the
  * hint where the card is too narrow for both, so the card never scrolls sideways at any width.
- * Skip is offered on "Fill in your Singles" and "Invite a teammate" only, and Restore on a step
- * skipped. Show on the Singles' line lists them inside that line, each with its state and a
- * "Fill in" button. Sample content is the first line while it is open, with its load and decline
- * as its buttons and a load's progress and outcome in full under the steps
- * (`setup/SampleContentStep`); once anyone on the site has answered it the line goes, and it is
+ * Skip is offered on every step but the admin account, and Restore on a step skipped; after a
+ * Skip, focus moves to the next open step's button, or to "You're all set". Show on the Singles'
+ * line lists them inside that line, each with its state and a "Fill in" button. "Check image
+ * storage" runs its check from its line (`setup/StorageCheckStep`). Sample content's load and a
+ * load's progress and outcome are drawn in full under the steps (`setup/SampleContentStep`); it is
  * left out where the project's sample-content route says this reader cannot load it.
  *
  * The card's own hiding is the frame's: its menu offers Hide setup in place of Remove.
@@ -33,6 +35,7 @@ import {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   talliedSetup,
   type SetupAnswer,
   type SetupCardData,
@@ -70,8 +73,20 @@ import {
   stepPresentation,
   type StepPresentation,
 } from "./setup/step-presentation";
+import {
+  StorageCheckActions,
+  StorageCheckPanel,
+  storageBusy,
+  storageHint,
+  useStorageCheck,
+  type StorageCheckState,
+} from "./setup/StorageCheckStep";
 import { useSampleRun, type SampleRunState } from "./setup/useSampleRun";
-import { useSetupState, type SetupStateWrite } from "./setup/useSetupState";
+import {
+  useFocusAfterSkip,
+  useSetupState,
+  type SetupStateWrite,
+} from "./setup/useSetupState";
 
 /** The sidebar's own Singles request, so the card shares its answer for their labels. */
 const SINGLES_PARAMS = {
@@ -223,9 +238,10 @@ function retirementSignature(
   return JSON.stringify([steps, sampleRefused]);
 }
 
-/** "N of M done", from a counted answer. */
-function progressText(done: number, total: number): string {
-  return `${done} of ${total} done`;
+/** "N of M done", and "· K skipped" while any counted step is skipped. */
+function progressText(done: number, total: number, skipped: number): string {
+  const progress = `${done} of ${total} done`;
+  return skipped === 0 ? progress : `${progress} · ${skipped} skipped`;
 }
 
 /** Whether the Singles' list is open, and what opens it, as the Singles' line needs. */
@@ -238,13 +254,19 @@ interface SinglesListControl {
 /** The hint under a step's name: Done or Skipped once it is, else what it asks or how far it is. */
 function hintOf(
   step: SetupStep,
-  { detail }: StepPresentation,
-  sample: SampleRunState
+  { detail, doneDetail }: StepPresentation,
+  sample: SampleRunState,
+  storage: StorageCheckState
 ): { words: string; failed: boolean } {
-  if (step.status === "done") return { words: "Done", failed: false };
+  if (step.status === "done") {
+    return { words: doneDetail ?? "Done", failed: false };
+  }
   if (step.status === "skipped") return { words: "Skipped", failed: false };
   if (step.kind === "sample") {
     return sampleHint(sample.view) ?? { words: detail, failed: false };
+  }
+  if (step.kind === "storage") {
+    return storageHint(storage.check) ?? { words: detail, failed: false };
   }
   return { words: detail, failed: false };
 }
@@ -259,14 +281,30 @@ function OwnAction({
   presentation: { label, href, action },
   singles,
   sample,
+  storage,
 }: {
   step: SetupStep;
   presentation: StepPresentation;
   singles: SinglesListControl;
   sample: SampleRunState;
+  storage: StorageCheckState;
 }): React.ReactNode {
   if (step.status !== "open") return null;
   if (step.kind === "sample") return <SampleContentActions sample={sample} />;
+  if (step.kind === "storage") {
+    return <StorageCheckActions step={step} storage={storage} label={label} />;
+  }
+  if (step.kind === "style" && step.later) {
+    // In place of a button until the style presets exist.
+    return (
+      <span
+        className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-border px-2.5 text-[12.5px] font-medium text-muted-foreground"
+        data-setup-later=""
+      >
+        Later
+      </span>
+    );
+  }
   if (step.kind === "singles") {
     return (
       <Button
@@ -293,19 +331,28 @@ function OwnAction({
   );
 }
 
-/** Skip on an open step of a skippable kind, Restore on a skipped one, and nothing on any other. */
+/**
+ * Skip on an open step of a skippable kind, Restore on a skipped one, and nothing on any other.
+ * No Skip while the step is busy (`busy`): a check running, or a sample load the site started,
+ * whose outcome waits on someone.
+ */
 function SkipToggle({
   step,
   label,
   write,
+  busy = false,
 }: {
   step: SetupStep;
   label: string;
   write: SetupStateWrite;
+  busy?: boolean;
 }): React.ReactNode {
   const { kind } = step;
   if (!isSkippableKind(kind) || step.status === "done") return null;
   const skip = step.status === "open";
+  if (skip && (busy || (step.kind === "sample" && step.run !== undefined))) {
+    return null;
+  }
   return (
     <Button
       type="button"
@@ -399,15 +446,17 @@ function StepLine({
   write,
   singles,
   sample,
+  storage,
 }: {
   step: SetupStep;
   write: SetupStateWrite;
   singles: SinglesListControl;
   sample: SampleRunState;
+  storage: StorageCheckState;
 }) {
   const presentation = stepPresentation(step);
   const { label } = presentation;
-  const hint = hintOf(step, presentation, sample);
+  const hint = hintOf(step, presentation, sample, storage);
   return (
     <ChecklistItem
       data-setup-step={step.kind}
@@ -422,47 +471,114 @@ function StepLine({
             presentation={presentation}
             singles={singles}
             sample={sample}
+            storage={storage}
           />
-          <SkipToggle step={step} label={label} write={write} />
+          <SkipToggle
+            step={step}
+            label={label}
+            write={write}
+            busy={
+              (step.kind === "storage" && storageBusy(storage.check)) ||
+              // A load on show, or its outcome, waits on the person: Skip only where it is offered.
+              (step.kind === "sample" && sample.view.kind !== "offer")
+            }
+          />
         </>
       }
     >
       {step.kind === "singles" && step.status === "open" && singles.open && (
         <SinglesList step={step} id={singles.listId} />
       )}
+      {step.kind === "storage" && (
+        <StorageCheckPanel step={step} storage={storage} label={label} />
+      )}
     </ChecklistItem>
+  );
+}
+
+/** "N done", and ", K skipped" where any counted step was skipped. */
+function allSetSummary(done: number, skipped: number): string {
+  return skipped === 0 ? `${done} done` : `${done} done, ${skipped} skipped`;
+}
+
+/** A step skipped, kept below "You're all set" with Restore. */
+function SkippedLine({
+  step,
+  write,
+}: {
+  step: SetupStep;
+  write: SetupStateWrite;
+}) {
+  const { label } = stepPresentation(step);
+  return (
+    <ChecklistItem
+      data-setup-step={step.kind}
+      status="skipped"
+      label={label}
+      hint="Skipped"
+      actions={<SkipToggle step={step} label={label} write={write} />}
+    />
   );
 }
 
 /**
  * "You're all set": the server has recorded it, so the card will not be drawn again after this
- * visit; Hide setup takes it off now.
+ * visit; Hide setup takes it off now. Below it, each counted step skipped, with Restore, which
+ * brings the card back with the step open.
  */
-function AllSet({ write }: { write: SetupStateWrite }) {
+function AllSet({
+  write,
+  setup,
+}: {
+  write: SetupStateWrite;
+  setup: SetupAnswer;
+}) {
+  const skipped = setup.known
+    ? setup.steps.filter(step => step.status === "skipped" && stepCounted(step))
+    : [];
+  const done = setup.known ? setup.done : 0;
+  const container = useFocusAfterSkip(setup.known ? setup.steps : []);
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-3.5 gap-y-2"
-      data-testid="setup-all-set"
-    >
-      <ChecklistMark status="done" />
-      <div className="min-w-36 flex-1">
-        <p className="text-sm font-medium text-foreground">
-          You&apos;re all set
-        </p>
-        <p className="text-[12.5px] text-muted-foreground">
-          Every step is done or skipped.
-        </p>
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={cn(STEP_BUTTON, "ml-auto")}
-        onClick={write.dismiss}
-        disabled={write.isWriting}
+    <div ref={container} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+      <div
+        className="flex flex-wrap items-center gap-x-3.5 gap-y-2"
+        data-testid="setup-all-set"
       >
-        Hide setup
-      </Button>
+        <ChecklistMark status="done" />
+        <div className="min-w-36 flex-1">
+          <p
+            className="text-sm font-medium text-foreground outline-none"
+            tabIndex={-1}
+            data-setup-all-set-title=""
+          >
+            You&apos;re all set
+          </p>
+          <p className="text-[12.5px] text-muted-foreground">
+            {allSetSummary(done, skipped.length)}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn(STEP_BUTTON, "ml-auto")}
+          onClick={write.dismiss}
+          disabled={write.isWriting}
+        >
+          Hide setup
+        </Button>
+      </div>
+      {skipped.length > 0 && (
+        <ol
+          aria-label="Skipped steps"
+          className="mt-2 border-t border-border"
+          data-setup-skipped-list=""
+        >
+          {skipped.map(step => (
+            <SkippedLine key={step.kind} step={step} write={write} />
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
@@ -483,7 +599,7 @@ function AllSetAfterOutcome({
   return sample.awaitingContinue ? (
     <SampleContentPanel sample={sample} retry={retry} />
   ) : (
-    <AllSet write={write} />
+    <AllSet write={write} setup={sample.card.setup} />
   );
 }
 
@@ -529,24 +645,6 @@ function SaveFailure({ message }: { message: string | undefined }) {
 }
 
 /**
- * The steps the checklist lists: those the card draws, less sample content once anyone on the
- * site has answered it, whose line then goes rather than staying as a step done. Counted over
- * what is listed, so "N of M done" counts the lines shown. Whether setup is all set is judged
- * over the drawn steps before this (`useDrawnSetup`), so the line going changes no verdict.
- */
-function listedSteps(counted: CountedSetup): CountedSetup {
-  // Counted by the host's own tally, the one "You're all set" is judged by, so the two never
-  // count differently.
-  const listed = talliedSetup(
-    counted.steps.filter(
-      step => !(step.kind === "sample" && step.status === "done")
-    )
-  );
-  // A tally is always a known answer; the type cannot say so.
-  return listed.known ? listed : counted;
-}
-
-/**
  * The checklist: the bar, one line per step, and sample content's load or outcome under them
  * while one is on show.
  */
@@ -555,16 +653,20 @@ function SetupChecklist({
   write,
   singles,
   sample,
+  storage,
   samplePanel,
 }: {
   listed: CountedSetup;
   write: SetupStateWrite;
   singles: SinglesListControl;
   sample: SampleRunState;
+  storage: StorageCheckState;
   samplePanel: React.ReactNode;
 }) {
+  const list = useFocusAfterSkip(listed.steps);
   return (
     <div
+      ref={list}
       className="grid min-w-0 grid-cols-[minmax(0,1fr)]"
       data-testid="setup-card"
     >
@@ -576,6 +678,7 @@ function SetupChecklist({
             write={write}
             singles={singles}
             sample={sample}
+            storage={storage}
           />
         ))}
       </Checklist>
@@ -586,15 +689,17 @@ function SetupChecklist({
 }
 
 /**
- * "N of M done" in the frame's header beside the title, or the words of a change that could not
- * be saved, where they are seen; answers the count's words while steps are listed.
+ * "N of M done · K skipped" in the frame's header beside the title, or the words of a change that
+ * could not be saved, where they are seen; answers the count's words while steps are listed.
  */
 function useSetupInFrame(
   listed: CountedSetup | undefined,
   failed: string | undefined
 ): string | undefined {
   const progress =
-    listed === undefined ? undefined : progressText(listed.done, listed.total);
+    listed === undefined
+      ? undefined
+      : progressText(listed.done, listed.total, listed.skipped);
   useCardTitleCount(failed ?? progress);
   return progress;
 }
@@ -624,8 +729,8 @@ export const SetupCard: React.FC<DeclaredComponentProps> = ({
   const { card } = sample;
   const [singlesOpen, setSinglesOpen] = useState(false);
   const singlesListId = useId();
-  const { allSet, counted } = useDrawnSetup(card, sample, write);
-  const listed = counted === undefined ? undefined : listedSteps(counted);
+  const storage = useStorageCheck(retry);
+  const { allSet, counted: listed } = useDrawnSetup(card, sample, write);
   const progress = useSetupInFrame(listed, write.failed);
 
   if (!card.setup.known) return <NotKnown retry={retry} />;
@@ -643,6 +748,7 @@ export const SetupCard: React.FC<DeclaredComponentProps> = ({
         onToggle: () => setSinglesOpen(open => !open),
       }}
       sample={sample}
+      storage={storage}
       samplePanel={<SampleContentPanel sample={sample} retry={retry} />}
     />
   );

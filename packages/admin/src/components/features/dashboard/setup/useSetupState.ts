@@ -14,9 +14,17 @@
  * @module components/features/dashboard/setup/useSetupState
  */
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SampleRoute, SkippableSetupStepKind } from "nextly/config";
-import { useCallback } from "react";
+import {
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import type {
+  SampleRoute,
+  SetupStep,
+  SkippableSetupStepKind,
+} from "nextly/config";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import { DASHBOARD_LAYOUT_KEY } from "@admin/hooks/queries/useDashboardLayout";
 import { protectedApi } from "@admin/lib/api/protectedApi";
@@ -62,6 +70,58 @@ export interface SetupStateWrite {
 }
 
 /**
+ * The step each admin session last skipped, until focus has moved on from it. Kept outside the
+ * card: the card is drawn again once its data is read after the skip, and the card that asked is
+ * gone by then.
+ */
+const skippedLast = new WeakMap<QueryClient, SkippableSetupStepKind>();
+
+/** The first control in `line` that is not its Skip or Restore and can take focus. */
+function ownControl(line: Element | null): HTMLElement | null {
+  if (line === null) return null;
+  for (const control of line.querySelectorAll<HTMLElement>("button, a[href]")) {
+    const name = control.getAttribute("aria-label") ?? "";
+    if (/^(Skip|Restore):/.test(name)) continue;
+    if (control.hasAttribute("disabled")) continue;
+    return control;
+  }
+  return null;
+}
+
+/**
+ * After a Skip, moves focus to the next open step's own button, or to "You're all set" when none
+ * is left: never onto another Skip, so a second Enter cannot skip a second step. Waits until the
+ * steps drawn show the skip, and moves focus once.
+ */
+export function useFocusAfterSkip(
+  steps: readonly SetupStep[]
+): RefObject<HTMLDivElement | null> {
+  const queryClient = useQueryClient();
+  const container = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const kind = skippedLast.get(queryClient);
+    const root = container.current;
+    if (kind === undefined || root === null) return;
+    const at = steps.findIndex(step => step.kind === kind);
+    if (at === -1 || steps[at]?.status !== "skipped") return;
+    skippedLast.delete(queryClient);
+    const after = [...steps.slice(at + 1), ...steps.slice(0, at)];
+    for (const step of after) {
+      if (step.status !== "open") continue;
+      const control = ownControl(
+        root.querySelector(`[data-setup-step="${step.kind}"]`)
+      );
+      if (control !== null) {
+        control.focus();
+        return;
+      }
+    }
+    root.querySelector<HTMLElement>("[data-setup-all-set-title]")?.focus();
+  }, [queryClient, steps]);
+  return container;
+}
+
+/**
  * The card's writes. `refresh` asks for the card's data again: the frame's own
  * retry, which re-runs its `load`.
  */
@@ -92,9 +152,11 @@ export function useSetupState(refresh: () => void): SetupStateWrite {
   );
   const dismiss = useCallback(() => mutate({ dismissed: true }), [mutate]);
   const setSkipped = useCallback(
-    (kind: SkippableSetupStepKind, skipped: boolean) =>
-      mutate({ skip: { kind, skipped } }),
-    [mutate]
+    (kind: SkippableSetupStepKind, skipped: boolean) => {
+      if (skipped) skippedLast.set(queryClient, kind);
+      mutate({ skip: { kind, skipped } });
+    },
+    [mutate, queryClient]
   );
   const retire = useCallback(
     (route: SampleRoute, outcome?: WriteOutcome) =>
