@@ -1027,6 +1027,19 @@ function usePageStoreWaits(
 }
 
 /**
+ * What is asked of the region from around it while it is edited: a store
+ * of the page saves the header instead, and an edit or an end asked from
+ * the Pages panel is carried out.
+ */
+function useAsksOfTheRegion(
+  asks: Parameters<typeof useRegionAsks>[0],
+  store: RegionStore
+): void {
+  usePageStoreWaits(asks.area, store.store);
+  useRegionAsks(asks);
+}
+
+/**
  * The session on the component a region asked for, and how far it reaches:
  * in the language the page is edited in, as its regions are drawn.
  */
@@ -1218,8 +1231,7 @@ export function useRegionEditing({
     canvas,
     rereadRegions,
   });
-  usePageStoreWaits(area, store.store);
-  useRegionAsks({ cards, area, requestEdit, done: leaving.done });
+  useAsksOfTheRegion({ cards, area, requestEdit, done: leaving.done }, store);
 
   const draftable = draftableOf(session);
   const facts = {

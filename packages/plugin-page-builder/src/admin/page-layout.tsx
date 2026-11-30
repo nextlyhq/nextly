@@ -573,33 +573,8 @@ function Picker<T extends FieldValues>({
     }
     write(storedFor(value, stored));
   };
-  // A header & footer deleted from the Pages panel: a choice of it, not
-  // saved yet, goes back to the site's own.
-  const latest = useRef(stored);
-  useEffect(() => {
-    latest.current = stored;
-  }, [stored]);
-  useEffect(() => {
-    const drop = (setId: string) => {
-      if (layoutRelationId(latest.current.layout) !== setId) return;
-      write({ layout: null, noHeaderFooter: false });
-    };
-    pageChoice.droppers.add(drop);
-    return () => {
-      pageChoice.droppers.delete(drop);
-    };
-  }, [write]);
-
-  // More sets than ten, or than one answer lists: the menu searches titles on
-  // the server, so every set the author may read can be found and chosen.
-  const capped = state.kind === "ready" && state.choices.meta.more;
-  const searchable = capped || setCount(state, view) > SEARCH_ABOVE;
-  const { definitions: foundDefinitions, ...search } = useLayoutSearch(
-    open && searchable,
-    stored,
-    view
-  );
-  const picture = useOptionPictures(open, selected, state, foundDefinitions);
+  useDropDeletedChoice(stored, write);
+  const { picture, searchProps } = usePickerSearch(open, stored, view, state);
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-slot="page-layout">
@@ -615,15 +590,71 @@ function Picker<T extends FieldValues>({
         onOpenChange={setOpen}
         onChoose={choose}
         picture={picture}
-        {...(searchable
-          ? { search: { ...search, ...(capped ? { note: CAPPED_NOTE } : {}) } }
-          : {})}
+        {...searchProps}
         {...(manage ? withManage(manageHrefOf(state)) : {})}
       />
       <WhyLine id={whyId} view={view} state={state} retry={retry} />
       <RefusedLine id={errorId} refused={refused} />
     </div>
   );
+}
+
+/**
+ * A header & footer deleted from the Pages panel: a choice of it, not saved
+ * yet, goes back to the site's own.
+ */
+function useDropDeletedChoice(
+  stored: StoredLayoutChoice,
+  write: (next: StoredLayoutChoice) => void
+): void {
+  const latest = useRef(stored);
+  useEffect(() => {
+    latest.current = stored;
+  }, [stored]);
+  useEffect(() => {
+    const drop = (setId: string) => {
+      if (layoutRelationId(latest.current.layout) !== setId) return;
+      write({ layout: null, noHeaderFooter: false });
+    };
+    pageChoice.droppers.add(drop);
+    return () => {
+      pageChoice.droppers.delete(drop);
+    };
+  }, [write]);
+}
+
+/**
+ * The menu's search and its options' pictures. More sets than ten, or than
+ * one answer lists: the menu searches titles on the server, so every set
+ * the author may read can be found and chosen.
+ */
+function usePickerSearch(
+  open: boolean,
+  stored: StoredLayoutChoice,
+  view: LayoutPickerView,
+  state: LayoutChoicesState
+): {
+  picture: (option: PickerOption) => JSX.Element;
+  /** The menu's `search`, where the menu searches. */
+  searchProps: { search?: MenuSearch };
+} {
+  const capped = state.kind === "ready" && state.choices.meta.more;
+  const searchable = capped || setCount(state, view) > SEARCH_ABOVE;
+  const { definitions: foundDefinitions, ...search } = useLayoutSearch(
+    open && searchable,
+    stored,
+    view
+  );
+  const picture = useOptionPictures(
+    open,
+    selectedOf(stored),
+    state,
+    foundDefinitions
+  );
+  const searchProps = searchable
+    ? { search: { ...search, ...(capped ? { note: CAPPED_NOTE } : {}) } }
+    : {};
+  return { picture, searchProps };
 }
 
 /**

@@ -123,7 +123,7 @@ function setNote(
  * The counts with the open page moved from the header & footer it is saved
  * with to the one its menu now names, before the Save stores it.
  */
-export function countsWithChoice(
+function countsWithChoice(
   counts: LayoutPageCountsResponse | undefined,
   unsaved: UnsavedPageChoice | null,
   defaultLayout: string | null
@@ -162,24 +162,16 @@ function refused(error: unknown): boolean {
 }
 
 /**
- * The group, folding as the panel's other groups do.
- *
- * @param folds - the panel's fold memory, kept per author
+ * The group's reads: every set with its picture, the pages each is used on,
+ * and the open page's choice not saved yet, each asked again when what it
+ * shows may have changed.
  */
-export function HeaderFooterGroup({
-  folds,
-  currentPageId = null,
-  here,
-  currentSetId,
-}: {
-  readonly folds: GroupFolds;
-  /** The page being edited, by id, or null where none is saved yet. */
-  readonly currentPageId?: string | null;
-  /** What the document open here is called, which a set's Back says. */
-  readonly here?: string;
-  /** The set whose own screen this is, by id, marked as the one open. */
-  readonly currentSetId?: string;
-}): React.JSX.Element | null {
+function useHeaderFooterReads(): {
+  choices: ReturnType<typeof usePluginRoute<LayoutChoicesResponse>>;
+  counts: ReturnType<typeof usePluginRoute<LayoutPageCountsResponse>>;
+  unsaved: UnsavedPageChoice | null;
+  afterWrite: () => void;
+} {
   const choices = usePluginRoute<LayoutChoicesResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     // Every listed set's picture and its changes not published, which only
@@ -221,6 +213,29 @@ export function HeaderFooterGroup({
     refresh();
     askChoicesAgain();
   }, [refresh, askChoicesAgain]);
+  return { choices, counts, unsaved, afterWrite };
+}
+
+/**
+ * The group, folding as the panel's other groups do.
+ *
+ * @param folds - the panel's fold memory, kept per author
+ */
+export function HeaderFooterGroup({
+  folds,
+  currentPageId = null,
+  here,
+  currentSetId,
+}: {
+  readonly folds: GroupFolds;
+  /** The page being edited, by id, or null where none is saved yet. */
+  readonly currentPageId?: string | null;
+  /** What the document open here is called, which a set's Back says. */
+  readonly here?: string;
+  /** The set whose own screen this is, by id, marked as the one open. */
+  readonly currentSetId?: string;
+}): React.JSX.Element | null {
+  const { choices, counts, unsaved, afterWrite } = useHeaderFooterReads();
   const picture = useSetPictures(
     choices.data?.meta.regionDefinitions ?? {},
     choices.data !== undefined
