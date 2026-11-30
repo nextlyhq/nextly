@@ -113,6 +113,77 @@ describe("the query, parsed at the boundary", () => {
   });
 });
 
+describe("the pages asked for by reference", () => {
+  it("reads refs as pages, each split at its FIRST separator", () => {
+    expect(
+      parsePagesSearchQuery(url({ refs: "pages:p1,landing:urn:x:2" })).refs
+    ).toEqual([
+      { collection: "pages", id: "p1" },
+      { collection: "landing", id: "urn:x:2" },
+    ]);
+  });
+
+  it("refuses refs naming no page, or more pages than one answer holds, without echoing them", () => {
+    for (const refs of ["pages", "pages:", ":7", "pages:p1,,pages:p2"]) {
+      expect(refusedQuery({ refs }).code).toBe("VALIDATION_ERROR");
+    }
+    const many = Array.from(
+      { length: PAGES_SEARCH_LIMIT_MAX + 1 },
+      (_, at) => `pages:secret${at}`
+    ).join(",");
+    const error = refusedQuery({ refs: many });
+    expect(JSON.stringify(error.publicData)).toContain('"refs');
+    expect(JSON.stringify(error.publicData)).not.toContain("secret");
+    // At the ceiling, accepted.
+    const atCeiling = many.split(",").slice(1).join(",");
+    expect(parsePagesSearchQuery(url({ refs: atCeiling })).refs).toHaveLength(
+      PAGES_SEARCH_LIMIT_MAX
+    );
+  });
+
+  it("reads only the named pages of each collection, in the database, and no other collection", async () => {
+    const { reads, find } = readsOver(
+      [record("pages"), record("landing"), record("articles")],
+      async () => rows([])
+    );
+
+    await readPagesSearch(
+      request({
+        refs: [
+          { collection: "pages", id: "p1" },
+          { collection: "pages", id: "p2" },
+          { collection: "landing", id: "l1" },
+        ],
+      }),
+      reads
+    );
+
+    const whereOf = (slug: string) =>
+      find.mock.calls
+        .map(call => call[0] as PagesFindArgs)
+        .find(args => args.collection === slug)?.where;
+    expect(whereOf("pages")).toEqual({ id: { in: ["p1", "p2"] } });
+    expect(whereOf("landing")).toEqual({ id: { in: ["l1"] } });
+    // A collection none of the pages is in is not read at all.
+    expect(
+      find.mock.calls.some(
+        call => (call[0] as PagesFindArgs).collection === "articles"
+      )
+    ).toBe(false);
+  });
+
+  it("CONTROL: with no refs, every collection is read with no id filter", async () => {
+    const { reads, find } = readsOver(
+      [record("pages"), record("landing")],
+      async () => rows([])
+    );
+    await readPagesSearch(request(), reads);
+    expect(
+      find.mock.calls.map(call => (call[0] as PagesFindArgs).where)
+    ).toEqual([undefined, undefined]);
+  });
+});
+
 describe("the client's path", () => {
   it("writes each parameter the route reads, and leaves out what was not asked", () => {
     expect(pagesSearchPath()).toBe(PAGES_SEARCH_ROUTE_PATH);
@@ -120,6 +191,10 @@ describe("the client's path", () => {
       q: "about",
       limit: 3,
       exclude: { collection: "pages", id: "p:1" },
+      refs: [
+        { collection: "pages", id: "p:2" },
+        { collection: "landing", id: "l3" },
+      ],
       order: "collection",
       locale: "fr",
     });
@@ -129,6 +204,10 @@ describe("the client's path", () => {
       search: "about",
       limit: 3,
       exclude: { collection: "pages", id: "p:1" },
+      refs: [
+        { collection: "pages", id: "p:2" },
+        { collection: "landing", id: "l3" },
+      ],
       order: "collection",
       locale: "fr",
     });
@@ -590,6 +669,13 @@ describe("the merged answer", () => {
       ["p2", PAGES_UNTITLED],
       ["p3", "Kept"],
     ]);
+    // And says which have no title of their own, so a reader that must not
+    // show the neutral label (a menu's link) can tell them apart.
+    expect(answer.items.map(item => item.untitled === true)).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("never ranks a row the database cut above one it kept", async () => {
@@ -767,6 +853,29 @@ describe("what core refuses", () => {
 
     expect(answer.items.map(item => item.collection)).toEqual(["pages"]);
     expect(warn.mock.calls[0]?.[1]).toMatchObject({ collection: "landing" });
+  });
+});
+
+describe("a read by reference when a collection's read fails", () => {
+  const failing = (error: Error) =>
+    readsOver([record("pages"), record("landing")], async args => {
+      if (args.collection === "landing") throw error;
+      return rows([{ id: "p1", title: "Healthy" }]);
+    });
+  const refs = [
+    { collection: "pages", id: "p1" },
+    { collection: "landing", id: "l1" },
+  ];
+
+  it("fails the whole answer, so no page it names is read as gone", async () => {
+    const { reads } = failing(new Error("no such column: landing.content"));
+    await expect(readPagesSearch(request({ refs }), reads)).rejects.toThrow();
+  });
+
+  it("still leaves out a collection the caller may not read, as a page they can't open", async () => {
+    const { reads } = failing(NextlyError.forbidden());
+    const answer = await readPagesSearch(request({ refs }), reads);
+    expect(answer.items.map(item => item.id)).toEqual(["p1"]);
   });
 });
 
