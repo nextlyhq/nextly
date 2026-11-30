@@ -423,15 +423,25 @@ function openableHits(
 }
 
 /**
- * The where clause for one collection's read: the search on its title field,
- * the excluded page, both, or neither; {@link NO_MATCH} when the search cannot
- * match this collection's title field at all.
+ * The where clause for one collection's read: the pages named by reference,
+ * the search on its title field, the excluded page, any of them together, or
+ * none; {@link NO_MATCH} when the search cannot match this collection's title
+ * field at all, or no page named by reference is in it.
  */
 function whereFor(
   source: PageCollection,
   request: PagesSearchRequest
 ): WhereFilter | typeof NO_MATCH | undefined {
   const conditions: WhereFilter[] = [];
+  // Asked by reference: only the named pages of this collection, found in
+  // the database, and none at all of a collection no page is named in.
+  if (request.refs !== undefined) {
+    const ids = request.refs
+      .filter(ref => ref.collection === source.slug)
+      .map(ref => ref.id);
+    if (ids.length === 0) return NO_MATCH;
+    conditions.push({ id: { in: [...new Set(ids)] } });
+  }
   if (request.search !== undefined) {
     const searched = searchOn(request.search, source.title);
     if (searched === NO_MATCH) return NO_MATCH;
