@@ -1,0 +1,290 @@
+// @vitest-environment jsdom
+
+/**
+ * A Divider's Width, under "Inside its parent", in the real Style panel over
+ * the cascade the canvas compiles from the core blocks: a line with no width
+ * of its own fills its parent, which its block defaults draw, so Width reads
+ * Fill; Fixed sets a shorter one; and Fit isn't offered, since a line has no
+ * content to fit. Its line color shows the site's border color it inherits,
+ * tagged with where it comes from.
+ *
+ * What the Divider is drawn at in each parent is measured in a browser:
+ * `e2e/tests/builder-divider-fills.spec.ts`.
+ */
+import {
+  BASE_BREAKPOINT,
+  clearBlocks,
+  DOCUMENT_FORMAT_VERSION,
+  findNode,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+  type BreakpointSet,
+  resolveSiteTokens,
+} from "@nextlyhq/blocks-engine";
+import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
+import * as React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { useEditorState, type EditorState } from "../../editor-state";
+
+import { StyleInspectorPanel } from "./style-inspector-panel";
+
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => {};
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+});
+
+const BREAKPOINTS: BreakpointSet = {
+  viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
+  container: [],
+} as BreakpointSet;
+
+const BLOCKS = createBlockResolver(coreBlocks as never);
+/** The site's variables as a new site has them, its border color among them. */
+const TOKENS = resolveSiteTokens();
+const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
+
+/** The parents a Divider sits in, centered and not, by their own styles. */
+const PARENTS = {
+  "a Stack in flow": {},
+  "a Stack": { display: "flex", flexDirection: "column" },
+  "a centered Stack": {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+  },
+  "a Row": { display: "flex" },
+  "a Grid": { display: "grid", gridTemplateColumns: "1fr 1fr" },
+  "a centered Grid": {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    justifyItems: "center",
+  },
+} as const;
+
+type Parent = keyof typeof PARENTS;
+
+function versionOf(type: string): number {
+  return coreBlocks.find(each => each.name === type)?.version ?? 1;
+}
+
+/** A Box arranged as given, holding one Divider with these base values. */
+function pageOf(parent: Parent, own?: Record<string, unknown>): BlockDocument {
+  const line = {
+    id: "line",
+    type: "core/divider",
+    version: versionOf("core/divider"),
+    props: {},
+    ...(own === undefined ? {} : { styles: { base: { base: own } } }),
+  } as BlockNode;
+  return {
+    formatVersion: DOCUMENT_FORMAT_VERSION,
+    kind: "page",
+    nodes: [
+      {
+        id: "box",
+        type: "core/box",
+        version: versionOf("core/box"),
+        props: { as: "div" },
+        styles: { base: { base: PARENTS[parent] } },
+        slots: { children: [line] },
+      } as BlockNode,
+    ],
+  } as BlockDocument;
+}
+
+let editorRef: EditorState | null = null;
+const editor = (): EditorState => editorRef!;
+
+/** The Style panel on the page as it stands, the line drawn as an `<hr>`. */
+function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+  const state = useEditorState({ initialDocument: page });
+  editorRef = state;
+  const cascade = React.useMemo(
+    () =>
+      pageStyleTrace({
+        document: state.document,
+        styleContext: { breakpoints: BREAKPOINTS },
+        site: undefined,
+        blocks: BLOCKS,
+      }),
+    [state.document]
+  );
+  return (
+    <StyleInspectorPanel
+      editor={state}
+      breakpoints={BREAKPOINTS}
+      sideOrientation={LTR}
+      renderedTag="hr"
+      cascade={cascade}
+      tokens={TOKENS}
+    />
+  );
+}
+
+/** Opens a Style section by its key, if it is drawn and closed. */
+function openSection(key: string): void {
+  const header = document.querySelector<HTMLElement>(
+    `[data-section="${key}"] [data-slot="accordion-trigger"]`
+  );
+  if (header !== null && header.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(header);
+  }
+}
+
+function mount(page: BlockDocument): void {
+  render(<Host page={page} />);
+  act(() => editor().select("line"));
+  openSection("inside-parent");
+  openSection("size");
+}
+
+function width(): HTMLElement {
+  const fields = document.querySelector<HTMLElement>(
+    '[data-control="inside-parent"]'
+  );
+  if (fields === null) throw new Error("no Inside its parent");
+  return within(fields).getByRole("radiogroup", { name: "Width" });
+}
+
+/** Width's choices, by their words. */
+function choices(): string[] {
+  return within(width())
+    .getAllByRole("radio")
+    .map(radio => radio.textContent?.trim() ?? "");
+}
+
+function chosen(): string | undefined {
+  return within(width())
+    .getAllByRole("radio")
+    .find(radio => radio.getAttribute("aria-checked") === "true")
+    ?.textContent?.trim();
+}
+
+function choose(choice: string): void {
+  fireEvent.click(within(width()).getByRole("radio", { name: choice }));
+}
+
+function stored(): Record<string, unknown> {
+  const node = findNode(editor().document.nodes, "line");
+  const styles = node?.styles as
+    | Record<string, Record<string, Record<string, unknown>>>
+    | undefined;
+  return styles?.base?.base ?? {};
+}
+
+describe("a Divider's Width, under Inside its parent", () => {
+  for (const parent of Object.keys(PARENTS) as Parent[]) {
+    it(`reads Fill in ${parent} where it sets no width, with Fill and Fixed and no Fit`, () => {
+      mount(pageOf(parent));
+      expect(choices()).toEqual(["Fill", "Fixed"]);
+      expect(chosen()).toBe("Fill");
+      // Fill's choice is the width: no field for it, here or in Size.
+      expect(document.querySelector('[data-property="width"]')).toBeNull();
+    });
+  }
+
+  it("sets a shorter line with Fixed, and fills again with Fill", () => {
+    mount(pageOf("a centered Stack"));
+    choose("Fixed");
+    expect(chosen()).toBe("Fixed");
+    const field = document.querySelector<HTMLElement>(
+      '[data-control="inside-parent"] [data-property="width"]'
+    );
+    expect(field).not.toBeNull();
+    const number = field!.querySelector<HTMLInputElement>("input")!;
+    fireEvent.change(number, { target: { value: "200" } });
+    fireEvent.blur(number);
+    expect(stored().width).toBe("200px");
+    expect(chosen()).toBe("Fixed");
+    // Fill takes the width back off: none of its own, or `auto` where the
+    // parent's Fill sizes it otherwise and the defaults' width must not stay.
+    choose("Fill");
+    expect([undefined, "auto"]).toContain(stored().width);
+    expect(chosen()).toBe("Fill");
+  });
+
+  it("fills again in a Row with Fill, after a Fixed width", () => {
+    mount(pageOf("a Row", { width: "200px", flexShrink: "0" }));
+    expect(chosen()).toBe("Fixed");
+    choose("Fill");
+    expect([undefined, "auto"]).toContain(stored().width);
+    expect(String(stored().flexGrow)).toBe("1");
+    expect(chosen()).toBe("Fill");
+  });
+
+  it("reads a width of its own as Fixed, and one no choice writes as Custom", () => {
+    mount(pageOf("a centered Grid", { width: "40%" }));
+    expect(chosen()).toBe("Fixed");
+    cleanup();
+    mount(pageOf("a Row", { flexBasis: "120px" }));
+    expect(chosen()).toBeUndefined();
+  });
+});
+
+describe("another block's Width", () => {
+  it("still offers Fit", () => {
+    const page = pageOf("a Row");
+    const box = page.nodes[0] as BlockNode;
+    const words = {
+      id: "words",
+      type: "core/text",
+      version: versionOf("core/text"),
+      props: { text: "Hello" },
+    } as BlockNode;
+    render(
+      <Host
+        page={{ ...page, nodes: [{ ...box, slots: { children: [words] } }] }}
+      />
+    );
+    act(() => editor().select("words"));
+    openSection("inside-parent");
+    expect(choices()).toEqual(["Fill", "Fit", "Fixed"]);
+  });
+});
+
+describe("a Divider's line color", () => {
+  it("shows the site's border color it inherits, tagged Border · site", () => {
+    mount(pageOf("a Stack"));
+    openSection("border");
+    const row = document.querySelector<HTMLElement>(
+      '[data-section="border"] [data-property="border"]'
+    );
+    expect(row).not.toBeNull();
+    const tag = within(row!)
+      .getAllByRole("note")
+      .find(note => note.hasAttribute("data-source-tag"));
+    expect(tag?.textContent).toBe("Border · site");
+    // The swatch painted in the site's border color, not left empty.
+    const swatch = within(row!).getByRole("button", {
+      name: /^Color for .*line color$/i,
+    });
+    expect(swatch.getAttribute("style")).toContain("#e5e7eb");
+  });
+});

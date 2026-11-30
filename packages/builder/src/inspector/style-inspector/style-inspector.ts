@@ -78,6 +78,7 @@ import {
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type BlockFamily,
   type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
@@ -257,6 +258,13 @@ export interface StyleInspection {
    * nothing sets one: what decides what the focal point says it does.
    */
   readonly objectFit?: string | undefined;
+  /**
+   * What kind of block it is, from what it supports and what it draws
+   * ({@link blockFamilyOf}): what decides the rows kept out of view, and the
+   * Width choices "Inside its parent" offers a line. Absent where it can't
+   * be told.
+   */
+  readonly family?: BlockFamily;
 }
 
 /**
@@ -444,6 +452,7 @@ export function inspectStyle(
     breakpoint,
     sections,
     ...(objectFit === undefined ? {} : { objectFit }),
+    ...(family === undefined ? {} : { family }),
     ...parentFields(parentLayout),
   };
 }
@@ -649,9 +658,7 @@ const REPLACED_CONTENT: ReadonlySet<string> = new Set<BlockReplacedContent>([
  * Whether any of the contexts draws a replaced element: true where one does,
  * `undefined` where one isn't known, false where none does.
  */
-function anyReplaced(
-  contexts: readonly AppliesContext[]
-): boolean | undefined {
+function anyReplaced(contexts: readonly AppliesContext[]): boolean | undefined {
   if (contexts.some(context => context.replaced === true)) return true;
   return contexts.some(context => context.replaced === undefined)
     ? undefined

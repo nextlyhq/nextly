@@ -196,6 +196,22 @@ describe("the standard Style groups of the core blocks", () => {
     }
   });
 
+  it("reads a Divider as a line, whose Width offers Fill and Fixed, Fill by default", () => {
+    // The family "Inside its parent" draws a line's Width by: no Fit, and
+    // Fill while its block defaults draw it across its parent.
+    const familyOf = (type: string, tag?: string) =>
+      inspectStyle(pageWith(type), "a", {
+        ...(tag === undefined
+          ? {}
+          : { cascade: { trace: [], subject: { nodeId: "a", tag } } }),
+      })?.family;
+    expect(familyOf("core/divider", "hr")).toBe("line");
+    // Not a line before the canvas reads what it draws, nor any other block.
+    expect(familyOf("core/divider")).toBeUndefined();
+    expect(familyOf("core/button", "a")).toBe("content");
+    expect(familyOf("core/spacer", "div")).toBe("space");
+  });
+
   it("gives a Divider no outline even while its Focus state is edited", () => {
     expect(rowsOf(onCanvas("core/divider", "focus"))).not.toContain("outline");
     // The positive control: a Button's focus ring is there to set.

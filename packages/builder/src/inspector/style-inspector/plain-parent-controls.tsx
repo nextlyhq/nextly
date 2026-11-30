@@ -10,6 +10,9 @@
  * starting at the width the block is drawn at, and Size draws no Width
  * while this one reads a choice. A Button's Full width is Width's Fill.
  *
+ * A line (a Divider) has no content to fit: it offers Fill and Fixed, and
+ * reads Fill while its block defaults draw it across its parent.
+ *
  * A block's height is set in Size alone, in every parent: under a Row or a
  * Grid, Size's Height offers the same Fill, Fit and Fixed
  * ({@link SizeHeightFields}), its own field drawn under them for Fixed.
@@ -42,12 +45,14 @@ import {
   type ChildPlace,
   type ChildSize,
   type LayoutTiers,
+  type LayoutValues,
   type LayoutWrite,
   type ParentArrangement,
   type ParentItems,
 } from "../../styles/plain-layout";
 import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
+import type { BlockFamily } from "../inspector-sections";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
@@ -63,6 +68,13 @@ import type { ParentLayout, StyleSection } from "./style-inspector";
 export const ParentArrangementContext: React.Context<ParentLayout | undefined> =
   React.createContext<ParentLayout | undefined>(undefined);
 
+/**
+ * What kind of block is selected ({@link blockFamilyOf}), lent by the Style
+ * panel from its inspection; absent where it can't be told.
+ */
+export const BlockFamilyContext: React.Context<BlockFamily | undefined> =
+  React.createContext<BlockFamily | undefined>(undefined);
+
 /** What sizing a block in its parent reads by, where it is offered. */
 interface ParentSizing {
   readonly parent: ParentArrangement;
@@ -70,6 +82,8 @@ interface ParentSizing {
   readonly items: ParentItems;
   /** The parent block's name, as the Layers panel and Add panel give it. */
   readonly parentName: string;
+  /** Whether the block is a line, which has no content to fit. */
+  readonly line: boolean;
 }
 
 /**
@@ -83,6 +97,7 @@ function useParentSizing(
 ): ParentSizing | undefined {
   const layout = React.useContext(ParentArrangementContext);
   const target = React.useContext(StyleTargetContext);
+  const family = React.useContext(BlockFamilyContext);
   const tiers = useLayoutTiers(surroundings);
   if (layout === undefined || target.kind === "shared") return undefined;
   // The block whose box lays this one out: past a `display: contents`
@@ -103,7 +118,52 @@ function useParentSizing(
     items: { alignItems: layout.alignItems, justifyItems: layout.justifyItems },
     // A block at the top of the page sits in the page itself.
     parentName: holder === undefined ? "Page" : blockLabel(holder.type),
+    line: family === "line",
   };
+}
+
+/**
+ * The width a line's block defaults give it: its parent's whole content
+ * width, which a width of its own replaces.
+ */
+const LINE_WIDTH = "100%";
+
+/**
+ * A size as "Inside its parent" reads it: the table's answer
+ * ({@link readChildSize}), but for a line's width. A line is drawn across
+ * its parent by its block defaults' width, which the table would read as a
+ * Fixed 100%: while that is the width in force it reads Fill, as it is
+ * drawn, unless what else is set is no choice's (a basis of its own), which
+ * stays Custom. Fit, a width of its content, is no choice of a line's: one
+ * stored reads Custom, so its row is drawn.
+ */
+function readSize(
+  sizing: ParentSizing,
+  editing: string,
+  axis: ChildAxis
+): ChildSize {
+  const { tiers, parent, items } = sizing;
+  if (!sizing.line || axis !== "width") {
+    return readChildSize(tiers, editing, parent, axis, items);
+  }
+  if (tiers.inForce(editing).width === LINE_WIDTH) {
+    const drawn = readChildSize(
+      { ...tiers, inForce: device => widthless(tiers.inForce(device)) },
+      editing,
+      parent,
+      axis,
+      items
+    );
+    return drawn.choice === "custom" ? drawn : { choice: "fill" };
+  }
+  const read = readChildSize(tiers, editing, parent, axis, items);
+  return read.choice === "fit" ? { choice: "custom" } : read;
+}
+
+/** Values with no width of their own: what a line's other rows say. */
+function widthless(values: LayoutValues): LayoutValues {
+  const { width: _width, ...rest } = values;
+  return rest;
 }
 
 /** The ids the settings search knows Width's and Height's choices by. */
@@ -113,6 +173,8 @@ export const CHILD_SIZE_IDS = {
 } as const;
 
 const CHOICES = ["fill", "fit", "fixed"] as const;
+/** A line's Width choices: it has no content to fit. */
+const LINE_CHOICES = ["fill", "fixed"] as const;
 const CHOICE_LABELS = { fill: "Fill", fit: "Fit", fixed: "Fixed" } as const;
 
 /** What each Width choice does, in a line under the row. */
@@ -158,6 +220,7 @@ function startingWidth(drawn: string | undefined): string {
 /** What one axis offers: its choices' writes, and how a choice is planned. */
 interface Axis {
   readonly name: "Width" | "Height";
+  readonly choices: readonly ChildFit[];
   readonly lines: Readonly<Record<ChildFit | "custom", string>>;
   readonly size: ChildSize;
   readonly start: string;
@@ -189,12 +252,14 @@ export function InsideParentFields({
   if (sizing === undefined) return null;
   const { parent, tiers, items, parentName } = sizing;
   const editing = surroundings.breakpoint;
-  const width = axisOf(tiers, editing, parent, "width", items, drawn);
+  const width = axisOf(sizing, editing, "width", drawn);
   // Where a Fit or Fixed block sits: none while it fills, or under a Row,
   // whose Spread places its blocks.
-  const place = offersChildPlace(parent, tiers.flow)
-    ? readChildPlace(tiers, editing, parent, items)
-    : undefined;
+  const sized = width.size.choice === "fit" || width.size.choice === "fixed";
+  const place =
+    sized && offersChildPlace(parent, tiers.flow)
+      ? readChildPlace(tiers, editing, parent, items)
+      : undefined;
   return (
     <div className="nx-inside-parent" data-control="inside-parent">
       <SettingSlot tab="style" ids={WIDTH_SLOT_IDS}>
@@ -281,12 +346,12 @@ export function SizeHeightFields({
   ) {
     return <>{field}</>;
   }
-  const { parent, tiers, items } = sizing;
+  const { parent, tiers } = sizing;
   const editing = surroundings.breakpoint;
   return (
     <div className="nx-inside-parent" data-control="size-height">
       <AxisRow
-        axis={axisOf(tiers, editing, parent, "height", items)}
+        axis={axisOf(sizing, editing, "height")}
         apply={apply}
         field={field}
         reset={axisReset(
@@ -301,18 +366,18 @@ export function SizeHeightFields({
 
 /** One size's axis, by the role it plays in the parent here. */
 function axisOf(
-  tiers: LayoutTiers,
+  sizing: ParentSizing,
   editing: string,
-  parent: ParentArrangement,
   axis: ChildAxis,
-  items: ParentItems,
   drawnWidth?: string
 ): Axis {
+  const { tiers, parent } = sizing;
   const width = axis === "width";
   return {
     name: width ? "Width" : "Height",
+    choices: width && sizing.line ? LINE_CHOICES : CHOICES,
     lines: width ? WIDTH_LINES : HEIGHT_LINES,
-    size: readChildSize(tiers, editing, parent, axis, items),
+    size: readSize(sizing, editing, axis),
     start: width ? startingWidth(drawnWidth) : STARTING_SIZE.height,
     plan: (choice, size) =>
       planChildSize(tiers, editing, parent, axis, choice, size),
@@ -400,7 +465,7 @@ function AxisRow({
           {axis.name}
         </span>
         <SegmentChoices
-          options={CHOICES}
+          options={axis.choices}
           on={size.choice === "custom" ? undefined : size.choice}
           labels={CHOICE_LABELS}
           labelId={labelId}
@@ -580,7 +645,7 @@ export function useDrawnChildRows(
   // rows stay raw rows.
   const heightOffered = React.useContext(HeightChoicesOffered);
   if (sizing === undefined) return NONE;
-  const { parent, tiers, items } = sizing;
+  const { parent, tiers } = sizing;
   const editing = surroundings.breakpoint;
   const drawn = new Set<string>();
   const axes = heightOffered
@@ -588,11 +653,7 @@ export function useDrawnChildRows(
     : (["width"] as const);
   for (const axis of axes) {
     if (!offersChildAxis(parent, axis, tiers.flow)) continue;
-    if (
-      readChildSize(tiers, editing, parent, axis, items).choice === "custom"
-    ) {
-      continue;
-    }
+    if (readSize(sizing, editing, axis).choice === "custom") continue;
     for (const row of childAxisRows(parent, axis, tiers.flow)) {
       if (!SHARE_ROWS.has(row)) drawn.add(row);
     }
@@ -666,10 +727,8 @@ export function useWidthPlace(
 ): WidthPlace {
   const sizing = useParentSizing(surroundings);
   if (sizing === undefined) return widthFieldPlace(undefined, false);
-  const { parent, tiers, items } = sizing;
   return widthFieldPlace(
-    readChildSize(tiers, surroundings.breakpoint, parent, "width", items)
-      .choice,
+    readSize(sizing, surroundings.breakpoint, "width").choice,
     hasSection
   );
 }
@@ -687,9 +746,7 @@ export function useFullWidth(
   const target = React.useContext(StyleTargetContext);
   const apply = useApply(surroundings, target);
   if (sizing === undefined) return undefined;
-  const { parent, tiers, items } = sizing;
-  const editing = surroundings.breakpoint;
-  const width = axisOf(tiers, editing, parent, "width", items);
+  const width = axisOf(sizing, surroundings.breakpoint, "width");
   return {
     on: width.size.choice === "fill",
     writes: layoutWritesText(width.plan("fill")),
