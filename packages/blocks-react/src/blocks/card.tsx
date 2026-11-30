@@ -99,6 +99,10 @@ export const CARD_BASE_STYLES = {
         inlineEnd: { $token: "space.card" },
       },
       backgroundColor: { $token: "color.surface" },
+      // The card paints its own surface, so it sets its own text too: one
+      // inside a colored section (a dark band) would otherwise draw that
+      // section's text on its own surface.
+      color: { $token: "color.text" },
       border: {
         // A hairline on all four sides, written per LOGICAL side so it follows
         // writing direction rather than assuming left-to-right.

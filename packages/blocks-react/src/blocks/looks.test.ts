@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { sharedStyleInputsId } from "../shared-style-inputs";
 
 import { button } from "./button";
+import { card } from "./card";
 import { image } from "./image";
 import { section } from "./section";
 
@@ -192,4 +193,36 @@ describe("a Section's Dark look", () => {
     expect(body).toMatch(/background-color:\s*var\(--[^)]*text/);
     expect(body).toMatch(/(^|[;{\s])color:\s*var\(--[^)]*background/);
   });
+});
+
+describe("a Card inside a Section wearing Dark", () => {
+  const dark = blockLooks([section]).find(look => look.slug === "section-dark");
+  const cardBase = (card.baseStyles?.base?.base ?? {}) as Readonly<
+    Record<string, StyleValue>
+  >;
+
+  /** A site color variable's value in one mode, from the default kit. */
+  function valueOf(value: StyleValue | undefined, mode: "light" | "dark") {
+    const name =
+      typeof value === "object" && value !== null && "$token" in value
+        ? value.$token
+        : undefined;
+    const token = defaultSiteTokens().find(each => each.name === name);
+    return token?.values[mode] ?? token?.values.light;
+  }
+
+  it("sets its own text color, so the band's light text doesn't reach its surface", () => {
+    expect(cardBase.color).toEqual({ $token: "color.text" });
+  });
+
+  it.each(["light", "dark"] as const)(
+    "keeps its text readable on its own surface in %s mode (AA)",
+    mode => {
+      const text = valueOf(cardBase.color, mode);
+      const surface = valueOf(cardBase.backgroundColor, mode);
+      expect(
+        checkContrast(String(text), String(surface))?.ratio
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  );
 });
