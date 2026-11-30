@@ -153,7 +153,10 @@ function drawnLinkOf(
     link: attributes,
     label: link.label === "" ? title : link.label,
     mark: markOf({
+      // Only where the link goes to the picked entry: a typed address
+      // standing in for an entry that cannot be read is judged by itself.
       picksThisPage:
+        fromEntry !== undefined &&
         ref !== undefined &&
         page.ref !== undefined &&
         keyOf(ref) === keyOf(page.ref),

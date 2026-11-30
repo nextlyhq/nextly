@@ -87,7 +87,8 @@ function linksOf(
   value.forEach((stored: unknown, index) => {
     if (!isPlainRecord(stored)) return;
     const own = text(stored.id).trim();
-    const id = own !== "" && !taken.has(own) ? own : `${parent}${index}`;
+    const id =
+      own !== "" && !taken.has(own) ? own : madeId(parent, index, taken);
     taken.add(id);
     const target = stored.target;
     links.push({
@@ -102,6 +103,18 @@ function linksOf(
     });
   });
   return links;
+}
+
+/**
+ * An id made from a link's place (`2`, a sub-link `2.0`), with a counted
+ * suffix (`2-1`) where a stored id already holds it, so every id in a menu
+ * stays its own and the same value always reads the same ids.
+ */
+function madeId(parent: string, index: number, taken: ReadonlySet<string>) {
+  const place = `${parent}${index}`;
+  let id = place;
+  for (let again = 1; taken.has(id); again += 1) id = `${place}-${again}`;
+  return id;
 }
 
 /** `{ [name]: value }` for usable text, else nothing. */

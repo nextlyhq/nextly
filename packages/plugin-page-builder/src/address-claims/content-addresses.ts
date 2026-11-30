@@ -19,6 +19,12 @@ import {
 /** The plugin service the content route reads addresses through. */
 export const CONTENT_ADDRESS_SERVICE = "contentAddresses";
 
+/**
+ * How many entries' paths one read of the store asks: the published page's
+ * own batch, and well within the page any dialect's store answers whole.
+ */
+const PATHS_PER_READ = 100;
+
 /** The document a path is served from. */
 export interface ContentAddressHolder {
   /** The collection holding the address: the pages, or an entry's. */
@@ -136,18 +142,26 @@ export function contentAddressService(
     const paths = new Map<string, string | null>(wanted.map(id => [id, null]));
     if (wanted.length === 0 || !(await served(collection))) return paths;
     const language = locale ?? setup.defaultLocale();
-    // Each holder has one address per language, so the ids asked are the
-    // most rows the read can match; the page is that wide.
-    const { rows } = await committedClaims(
-      setup.claims,
-      {
-        kind: { equals: "address" },
-        holderCollection: { equals: collection },
-        holderId: wanted.length === 1 ? { equals: wanted[0] } : { in: wanted },
-        locale: { equals: language },
-      },
-      { limit: wanted.length }
-    );
+    const rows: Awaited<ReturnType<typeof committedClaims>>["rows"][number][] =
+      [];
+    // In pages a read answers whole, well within the store's own page cap,
+    // so no id of a long batch goes unanswered.
+    for (let at = 0; at < wanted.length; at += PATHS_PER_READ) {
+      const ids = wanted.slice(at, at + PATHS_PER_READ);
+      // Each holder has one address per language, so the ids asked are the
+      // most rows the read can match; the page is that wide.
+      const read = await committedClaims(
+        setup.claims,
+        {
+          kind: { equals: "address" },
+          holderCollection: { equals: collection },
+          holderId: ids.length === 1 ? { equals: ids[0] } : { in: ids },
+          locale: { equals: language },
+        },
+        { limit: ids.length }
+      );
+      rows.push(...read.rows);
+    }
     // Matched again exactly, as every read of the store is.
     for (const row of rows) {
       const id = row.holder?.id;

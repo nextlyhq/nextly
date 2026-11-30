@@ -558,7 +558,9 @@ describe("a Menu on the content route", () => {
     );
     // The page's own address joins the batch, so it is asked once too.
     expect(twelve.store).toHaveLength(1);
-    expect(twelve.store[0]).toHaveLength(13);
+    expect([...(twelve.store[0] ?? [])].sort()).toEqual(
+      ["pages:p1", ...TWELVE.map(row => `pages:${String(row.id)}`)].sort()
+    );
     expect(twelve.reads).toBe(one.reads);
     expect(twelve.claimed).toBe(one.claimed);
     // Every read made is one claimed: nothing the allowance does not see.
@@ -716,8 +718,12 @@ const POST_SHAPES: BlocksFieldShapes = {
 function comparable(report: PageReadReport | undefined) {
   return {
     used: report?.used,
+    // Whether any read was refused, not how many: the route asks a refused
+    // link's reads again where the count stops at the first refused, so the
+    // number refused is a lower bound on what the page needs.
     refused: (report?.refused ?? 0) > 0,
     byKind: report?.byKind,
+    unread: [...new Set(report?.unread.map(block => block.nodeId))].sort(),
   };
 }
 

@@ -26,7 +26,9 @@ export function slugLinkReads(
   collections: readonly string[],
   collection: string
 ): number {
-  return SLUG_LINK_READS + Math.max(0, collections.indexOf(collection));
+  // Each collection is searched once, in the order it is first named.
+  const searched = [...new Set(collections)];
+  return SLUG_LINK_READS + Math.max(0, searched.indexOf(collection));
 }
 
 /**

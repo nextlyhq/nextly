@@ -68,6 +68,17 @@ describe("a Menu's links", () => {
     ]);
   });
 
+  it("never gives a made id that a kept stored id already holds", () => {
+    const links = menuLinksOf([
+      { id: "1", label: "One", href: "/1" },
+      { label: "Two", href: "/2" },
+      { id: "1-1", label: "Three", href: "/3" },
+    ]);
+    const ids = everyLink(links).map(link => link.id);
+    expect(ids[0]).toBe("1");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("reads each field as its type, and skips what is not a link", () => {
     const links = menuLinksOf([
       "not a link",

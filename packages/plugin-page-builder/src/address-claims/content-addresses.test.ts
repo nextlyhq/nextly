@@ -225,6 +225,51 @@ describe("the paths entries are served at", () => {
     );
   });
 
+  it("are read in pages the store can answer whole, so every entry of a long batch gets its path", async () => {
+    // A store that answers as the query service does: the ids asked, at
+    // most the page size asked, and never more than it serves in one page.
+    const rows = Array.from({ length: 150 }, (_, at) =>
+      row(`c${String(at)}`, `p${String(at)}`, `/page-${String(at)}`)
+    );
+    const listEntries = vi.fn(
+      async (
+        _slug: string,
+        query: {
+          where: { holderId: { in?: string[]; equals?: string } };
+          pagination: { limit: number };
+        }
+      ) => {
+        const asked = query.where.holderId.in ?? [query.where.holderId.equals];
+        const matched = rows.filter(found => asked.includes(found.holderId));
+        return {
+          data: matched.slice(0, Math.min(query.pagination.limit, 100)),
+          pagination: { total: matched.length },
+        };
+      }
+    );
+    const service = contentAddressService({
+      claims: {
+        services: { ownCollections: { listEntries }, collections: {} },
+        slug: "claims",
+        dialect: "sqlite",
+      } as unknown as Claims,
+      defaultLocale: () => "en",
+      collections: [],
+      holders: ["pages"],
+      entryHolders: async () => [],
+      storesAddress: async () => false,
+      startup: () => null,
+    });
+    const paths = await service.pathsHeldBy(
+      "en",
+      "pages",
+      rows.map(found => found.holderId)
+    );
+    expect([...paths.values()].filter(path => path === null)).toEqual([]);
+    expect(paths.get("p149")).toBe("/page-149");
+    expect(listEntries).toHaveBeenCalledTimes(2);
+  });
+
   it("answers one entry's path through the same read, by its id alone", async () => {
     const { service, listEntries } = holding([row("c1", "p1", "/about")]);
     expect(await service.pathHeldBy(undefined, "pages", "p1")).toBe("/about");

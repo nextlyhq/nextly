@@ -331,6 +331,14 @@ describe("core/menu's marks for the page being read", () => {
     }
   );
 
+  it("marks nothing for a link whose picked page is the one drawn but cannot be read, and draws its typed address instead", async () => {
+    const body = await drawn(
+      menuDocument([pick("draft", { label: "Shop", href: "/shop" })]),
+      host(site(), { collection: "pages", id: "draft" }).ctx
+    );
+    expect(marks(body)).toEqual({ Shop: "none" });
+  });
+
   it("marks nothing on a page no link leads to", async () => {
     const body = await drawn(
       menuDocument([
