@@ -45,6 +45,15 @@ import { createPortal } from "react-dom";
 
 import { BlockIconMark } from "../block-icon";
 import { siteSurface } from "../canvas/canvas-site-surface";
+import {
+  isDetails,
+  isIFrame,
+  isInput,
+  isLinkElement,
+  isMedia,
+  isSelect,
+  isTextArea,
+} from "../canvas/dom-kind";
 
 import {
   MINIATURE_RENDER_WIDTH,
@@ -403,13 +412,13 @@ const HOLDER_LOOKS = new Set(["visibility", "pointer-events"]);
 function controlState(drawing: Element): string {
   return [...drawing.querySelectorAll("input, select, textarea")]
     .map(control => {
-      if (control instanceof HTMLSelectElement) {
+      if (isSelect(control)) {
         return String(control.selectedIndex);
       }
-      if (control instanceof HTMLInputElement) {
+      if (isInput(control)) {
         return `${String(control.checked)}:${control.value}`;
       }
-      return control instanceof HTMLTextAreaElement ? control.value : "";
+      return isTextArea(control) ? control.value : "";
     })
     .join("\u0000");
 }
@@ -510,28 +519,28 @@ function shownContents(
   const text = (value: string): Node[] => [
     control.ownerDocument.createTextNode(value),
   ];
-  if (original instanceof HTMLSelectElement) {
+  if (isSelect(original)) {
     // By its index, which every engine keeps current as the choice changes.
     const chosen = original.options[original.selectedIndex];
     return text(chosen?.textContent ?? "");
   }
-  if (original instanceof HTMLInputElement && isTick(original)) {
+  if (isInput(original) && isTick(original)) {
     return text(
       original.checked ? (original.type === "radio" ? "●" : "✓") : ""
     );
   }
-  if (original instanceof HTMLInputElement) return text(inputText(original));
+  if (isInput(original)) return text(inputText(original));
   // A text area's text is its value, which the person or the page may have
   // set apart from its children, else its placeholder.
-  if (original instanceof HTMLTextAreaElement) {
+  if (isTextArea(original)) {
     return text(original.value !== "" ? original.value : original.placeholder);
   }
-  if (original instanceof HTMLDetailsElement && !original.open) {
+  if (isDetails(original) && !original.open) {
     return [...control.children].filter(child => child.tagName === "SUMMARY");
   }
   // An embed's click-to-load poster is drawn again from what it says; any
   // other frame is a box of its size.
-  if (original instanceof HTMLIFrameElement) {
+  if (isIFrame(original)) {
     const poster = original.getAttribute("srcdoc");
     return poster === null ? [] : posterContents(control.ownerDocument, poster);
   }
@@ -804,13 +813,13 @@ function standIn(control: Element, original: Element | undefined): Element {
   for (const { name, value } of [...control.attributes]) {
     if (keepsAttribute(name)) plain.setAttribute(name, value);
   }
-  if (original instanceof HTMLInputElement && isTick(original)) {
+  if (isInput(original) && isTick(original)) {
     plain.setAttribute(TICK_ATTRIBUTE, original.type);
   }
   const showsPlaceholder =
-    (original instanceof HTMLInputElement &&
+    (isInput(original) &&
       !["submit", "reset", "button", "hidden"].includes(original.type)) ||
-    original instanceof HTMLTextAreaElement;
+    isTextArea(original);
   if (
     showsPlaceholder &&
     original.value === "" &&
@@ -963,7 +972,7 @@ function matchLooks(
     // A field or box that is not drawn at all (a hidden field, or one the
     // site hides) keeps the `display: none` it was matched with.
     const shown = was.display !== "none";
-    if (shown && original instanceof HTMLInputElement && !isTick(original)) {
+    if (shown && isInput(original) && !isTick(original)) {
       // A field's text sits on one line, in the middle of its box.
       Object.assign(copied.style, {
         display: "inline-flex",
@@ -1058,7 +1067,7 @@ function usePlainCopy(
       if (source.querySelector(PLACEHOLDER_SELECTOR) !== null) onBroken();
       // The drawing's media stay still: the copy is what is shown.
       for (const media of source.querySelectorAll("video, audio")) {
-        if (media instanceof HTMLMediaElement) media.pause();
+        if (isMedia(media)) media.pause();
       }
       // The scheme as handed in, not read back from the frame: a computed
       // style read here would force the page's whole pending restyle.
@@ -1108,12 +1117,12 @@ function usePlainCopy(
     // skipped; a stylesheet that loads changes looks the copy took, so it
     // is copied again whatever the markup.
     const loaded = (event: Event): void => {
-      if (event.target instanceof HTMLLinkElement) copiedFrom = undefined;
+      if (isLinkElement(event.target)) copiedFrom = undefined;
       later();
     };
     // A drawing's media that start playing are stopped again.
     const played = (event: Event): void => {
-      if (event.target instanceof HTMLMediaElement) event.target.pause();
+      if (isMedia(event.target)) event.target.pause();
     };
     source.addEventListener("load", loaded, true);
     source.addEventListener("play", played, true);
