@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  ownStylesIn,
   rewriteClass,
   rewriteDocument,
   type ReferenceMaps,
@@ -570,5 +571,49 @@ describe("rewriteClass", () => {
       orderIndex: 9,
       styles: { base: { md: { color: { $token: "color.dst" } } } },
     });
+  });
+});
+
+describe("ownStylesIn", () => {
+  it("reads the style a component's block wears by the engine's rule, the last of two in library order", () => {
+    const look = (id: string, orderIndex: number) => ({
+      id,
+      slug: id,
+      orderIndex,
+      styles: {},
+      blockType: "core/button",
+    });
+    const own = ownStylesIn(
+      [
+        {
+          id: "chip",
+          content: {
+            formatVersion: 1,
+            kind: "component",
+            nodes: [
+              {
+                id: "b",
+                type: "core/button",
+                version: 1,
+                props: {},
+                classes: ["early", "late", "shared"],
+              },
+            ],
+            exposed: [
+              {
+                id: "look",
+                label: "Style",
+                nodeId: "b",
+                propPath: "blockStyle",
+                type: "style",
+              },
+            ],
+          },
+        },
+      ],
+      [look("early", 1), look("late", 2)]
+    );
+    expect(own("chip", "look")).toBe("late");
+    expect(own("chip", "other")).toBe("");
   });
 });

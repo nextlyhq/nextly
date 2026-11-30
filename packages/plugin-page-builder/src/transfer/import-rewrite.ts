@@ -29,6 +29,7 @@ import {
   CONTENT_WIDTH_PROP,
   contentWidthTokenOf,
   BASE_BREAKPOINT,
+  blockStyleIndex,
   findNode,
   isComponentInstance,
   mapForest,
@@ -84,9 +85,10 @@ export interface RewriteLookups {
 
 /**
  * The block style each component in a file gives the block each of its
- * style exposures drives ({@link RewriteLookups.ownStyle}): the first class
- * the block wears that the file carries as a block style of the block's
- * type, or `""` for the block's own look.
+ * style exposures drives ({@link RewriteLookups.ownStyle}), read by the
+ * engine's own rule over the styles the file carries (`blockStyleIndex`), as
+ * the source's inspector and page read it: a style's id, or `""` for the
+ * block's own look.
  */
 export function ownStylesIn(
   components: readonly {
@@ -95,12 +97,7 @@ export function ownStylesIn(
   }[],
   classes: readonly NamedClass[]
 ): (sourceComponentId: string, exposureId: string) => string {
-  const looks = new Map<string, string>();
-  for (const entry of classes) {
-    if (typeof entry.blockType === "string") {
-      looks.set(entry.id, entry.blockType);
-    }
-  }
+  const styles = blockStyleIndex(classes);
   const byComponent = new Map(components.map(item => [item.id, item.content]));
   return (componentId, exposureId) => {
     const definition = byComponent.get(componentId);
@@ -110,7 +107,7 @@ export function ownStylesIn(
     if (definition === undefined || exposure === undefined) return "";
     const node = findNode(definition.nodes, exposure.nodeId);
     if (node === undefined) return "";
-    return (node.classes ?? []).find(id => looks.get(id) === node.type) ?? "";
+    return styles.worn(node.classes, node.type) ?? "";
   };
 }
 
