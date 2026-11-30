@@ -6,8 +6,8 @@
  * under the dim.
  */
 
-/* The bar: a band of the component purple across the top of the canvas
-   column, its words first and Done at its end. */
+/* The bar: a band of the warning amber across the top of the canvas column,
+   its words first and Done at its end. */
 .nx-region-bar {
   display: flex;
   align-items: center;
@@ -16,6 +16,8 @@
   padding: 0.25rem 0.75rem;
   background: var(--nx-builder-region-bar);
   color: var(--nx-builder-region-bar-text);
+  /* The amber edge the warning bars share, under the bar's plate. */
+  border-bottom: 2px solid var(--nx-builder-warning);
   font-size: var(--nx-builder-font-size);
   line-height: var(--nx-builder-line-height);
 }

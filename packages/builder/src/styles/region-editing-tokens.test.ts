@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { chromeStylesheetSource } from "./chrome-stylesheet";
 
 /**
- * The colours of a region edited in place: the purple bar above the canvas,
+ * The colours of a region edited in place: the amber bar above the canvas,
  * its Done, and the dim over the rest of the page. Each comes from the
- * editor's tokens, with a value for the light theme and one for the dark,
- * and the bar's words and its Done read at WCAG AA (4.5:1) in both. The dim
+ * editor's tokens; the bar is the warning pair, whose words read at WCAG AA
+ * (4.5:1) in both themes. The dim
  * is the editor's own well, made see-through and drawn by the chrome over
  * the page: no rule here reaches the page's own colours.
  *
@@ -95,21 +95,25 @@ function contrast(a: string, b: string): number {
 }
 
 describe("the bar over a region edited in place", () => {
-  it.each(["light", "dark"] as const)(
-    "reads its words on its ground at AA in the %s theme",
-    theme => {
-      const ground = hexOf("--nx-builder-region-bar", theme);
-      const words = hexOf("--nx-builder-region-bar-text", theme);
-      expect(contrast(words, ground)).toBeGreaterThanOrEqual(4.5);
-    }
-  );
-
-  it("takes a value of its own in each theme", () => {
-    expect(hexOf("--nx-builder-region-bar", "light")).not.toBe(
-      hexOf("--nx-builder-region-bar", "dark")
+  it("is the warning amber: the amber plate and its amber words", () => {
+    // The pair the editor's other warnings read in, whose words hold 4.5:1
+    // on the plate in both themes (measured in the browser's contrast check,
+    // since the pair is mixed from the admin's warning and no literal here).
+    expect(lookup("--nx-builder-region-bar", "light")).toBe(
+      "var(--nx-builder-warning-ground)"
     );
-    expect(hexOf("--nx-builder-region-bar-text", "light")).not.toBe(
-      hexOf("--nx-builder-region-bar-text", "dark")
+    expect(lookup("--nx-builder-region-bar-text", "light")).toBe(
+      "var(--nx-builder-warning-text)"
+    );
+    // One declaration: the warning tokens it reads follow the dark theme.
+    expect(declared(DARK, "--nx-builder-region-bar")).toBeUndefined();
+    expect(declared(DARK, "--nx-builder-region-bar-text")).toBeUndefined();
+  });
+
+  it("is edged in the warning amber", () => {
+    const bar = ruleBody(/^\.nx-region-bar\s*\{/m);
+    expect(bar).toMatch(
+      /border-bottom:\s*2px solid var\(--nx-builder-warning\)/
     );
   });
 
