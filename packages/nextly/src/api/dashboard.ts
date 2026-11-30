@@ -183,12 +183,13 @@ const AGENT_FILTER_QUERY = z.object({
       message: "Not an agent session's id.",
     }),
   agents: z.literal("only").optional(),
+  // A user's id as the users table holds it: any text up to its 191
+  // characters, since an install may bring ids from another sign-in system.
   for: z
     .string()
-    .optional()
-    .refine(value => value === undefined || isAttributionId(value), {
-      message: "Not a user's id.",
-    }),
+    .min(1, "Not a user's id.")
+    .max(191, "Not a user's id.")
+    .optional(),
   door: z
     .string()
     .optional()

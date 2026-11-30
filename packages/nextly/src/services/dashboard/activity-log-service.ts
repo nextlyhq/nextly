@@ -462,16 +462,13 @@ function oneSubjectConditions(
 }
 
 /**
- * The conditions that keep the saves of one person (`savedBy`) or every save
- * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
- * so the two are exact complements: a row written before the kind was
- * recorded is a person's; an API key's save is never one, whatever its id.
+ * The rows a person acted on themselves: their id as the actor, and the actor
+ * a user, as a row written before the kind was recorded is. An API key's row
+ * is never a person's, whatever its id. The one statement of "a person's
+ * row", which the saver filters and the agents-for-a-person filter share.
  */
-function saverConditions(
-  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
-): WhereClause[] {
-  const conditions: WhereClause[] = [];
-  const byPerson = (id: string): WhereClause => ({
+function personRows(id: string): WhereClause {
+  return {
     and: [
       { column: "userId", op: "=", value: id },
       {
@@ -481,9 +478,21 @@ function saverConditions(
         ],
       },
     ],
-  });
+  };
+}
+
+/**
+ * The conditions that keep the saves of one person (`savedBy`) or every save
+ * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
+ * so the two are exact complements: a row written before the kind was
+ * recorded is a person's; an API key's save is never one, whatever its id.
+ */
+function saverConditions(
+  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
+): WhereClause[] {
+  const conditions: WhereClause[] = [];
   if (options.savedBy !== undefined) {
-    conditions.push(byPerson(options.savedBy));
+    conditions.push(personRows(options.savedBy));
   }
   if (options.notSavedBy !== undefined) {
     // NOT of the person's condition, spelled out: a NULL `userId` is nobody's.
@@ -1078,7 +1087,7 @@ function agentConditions(
     ],
   };
   return options.agentsFor
-    ? [anAgent, { column: "userId", op: "=", value: options.agentsFor }]
+    ? [anAgent, personRows(options.agentsFor)]
     : [anAgent];
 }
 
@@ -1282,6 +1291,7 @@ export class ActivityLogService extends BaseService {
       // actor above, erased through the identity columns as ever.
       ...storedAttribution(input.attribution, "activity", {
         actorIsPerson: input.actorType === "user",
+        recordsAnOperationThatRan: true,
       }),
     };
   }

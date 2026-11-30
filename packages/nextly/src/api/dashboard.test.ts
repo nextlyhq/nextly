@@ -381,22 +381,28 @@ describe("getDashboardActivity", () => {
     );
   });
 
-  it("hands a person's id on as given, never respelled", async () => {
+  it.each([
+    "Imported-User-7",
+    // An id from another sign-in system: an underscore, and past 32 characters.
+    "auth_user_0123456789abcdefghijklmnopqrstuvwxyz",
+  ])("hands a person's id %s on as given, never respelled", async id => {
     const getRecentActivity = vi
       .fn()
       .mockResolvedValue({ activities: [], hasMore: false });
     serviceStub = { getRecentActivity };
-    await getDashboardActivity(
-      makeReq("http://x/api/dashboard/activity?for=Imported-User-7")
+    const res = await getDashboardActivity(
+      makeReq(`http://x/api/dashboard/activity?for=${id}`)
     );
+    expect(res.status).toBe(200);
     expect(getRecentActivity).toHaveBeenCalledWith(
-      expect.objectContaining({ agentsFor: "Imported-User-7" })
+      expect.objectContaining({ agentsFor: id })
     );
   });
 
   it.each([
     ["an agents value other than only", "agents=all"],
-    ["a person that is not a user's id", "for=nx_live_abc_def"],
+    ["an empty person", "for="],
+    ["a person longer than any user's id", `for=${"u".repeat(192)}`],
     ["a door there is none of", "door=fax"],
     ["an empty agent", "agent="],
     ["an agent name too long to be stored", `agent=${"x".repeat(192)}`],

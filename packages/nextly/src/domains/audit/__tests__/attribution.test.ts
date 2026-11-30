@@ -331,6 +331,30 @@ describe("attribution columns", () => {
       ).toBe("approved");
     });
 
+    it("refuses a refused request on a row that records an operation it ran", () => {
+      // A refused request runs nothing, so a row saying its operation ran
+      // (an activity row) cannot also say the request behind it was refused.
+      const { columns, refused } = attributionColumns(
+        { door: "command", approval: { ...approval, decision: "refused" } },
+        { recordsAnOperationThatRan: true }
+      );
+      expect(refused).toEqual(["approval.decision"]);
+      expect(columns).toMatchObject({
+        approvalRequestId: null,
+        approvedVia: null,
+        approvalDecision: null,
+        door: "command",
+      });
+      // An approved one is kept there, and a refused one on a decision's own
+      // record (an audit row) too.
+      expect(
+        attributionColumns(
+          { approval: { ...approval, decision: "approved" } },
+          { recordsAnOperationThatRan: true }
+        ).columns.approvalDecision
+      ).toBe("approved");
+    });
+
     it("stores no decision when none is given, which reads as approved", () => {
       expect(
         attributionColumns({ approval }).columns.approvalDecision

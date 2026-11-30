@@ -364,6 +364,12 @@ function deploymentColumns(
 export interface AttributionOptions {
   /** Whether the row's actor is a person, whose erasure reaches the row. */
   actorIsPerson?: boolean;
+  /**
+   * Whether the row records an operation that ran (an activity row). A
+   * refused request runs nothing, so such a row cannot carry a refusal: one
+   * is refused there, and kept for the decision's own record (an audit row).
+   */
+  recordsAnOperationThatRan?: boolean;
 }
 
 /**
@@ -394,7 +400,14 @@ export function attributionColumns(
     (typeof given.deployment !== "object" || given.deployment === null);
   if (unreadable || (options.actorIsPerson && given.deployment)) {
     refused.push("deployment");
-    attribution = { ...given, deployment: undefined };
+    attribution = { ...attribution, deployment: undefined };
+  }
+  if (
+    options.recordsAnOperationThatRan &&
+    given.approval?.decision === "refused"
+  ) {
+    refused.push("approval.decision");
+    attribution = { ...attribution, approval: undefined };
   }
   const columns: AttributionColumns = {
     ...EMPTY_ATTRIBUTION_COLUMNS,

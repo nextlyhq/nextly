@@ -327,8 +327,9 @@ describe.each(getConfiguredTestDialects())(
         approvedVia: "phone",
       });
 
-      // A refused decision on an activity row, read back as the feed hands
-      // it to its readers, not only as stored.
+      // An activity row records an operation that ran, which a refused
+      // request never does: a refused decision is not stored there, and the
+      // row says nothing of an approval rather than calling it refused.
       await createAs(t, request("req-refused-row", "refused"), "refused row");
       await grantTo(t, PERSON.id, "read", ["posts"]);
       const fed = (
@@ -338,10 +339,12 @@ describe.each(getConfiguredTestDialects())(
         })
       ).activities;
       expect(fed.find(row => row.entryTitle === "refused row")).toMatchObject({
-        approvedVia: "phone",
-        approvalDecision: "refused",
+        approvedVia: null,
+        approvalDecision: null,
       });
+      // The approved one reads back as approved, as the feed hands it on.
       expect(fed.find(row => row.entryTitle !== "refused row")).toMatchObject({
+        approvedVia: "phone",
         approvalDecision: "approved",
       });
     });
@@ -592,6 +595,18 @@ describe.each(getConfiguredTestDialects())(
       // The agents that acted for this person, and none for anyone else.
       expect((await feed({ agentsFor: PERSON.id })).length).toBe(4);
       expect(await feed({ agentsFor: APPROVER })).toEqual([]);
+      // A key's id is not a person: rows a key made never match `for`, even
+      // when the key's id is asked for.
+      await container
+        .get<ActivityLogService>("activityLogService")
+        .logActivityOrThrow({
+          actorType: "apiKey",
+          userId: "key-for-agents",
+          action: "update",
+          collection: "posts",
+          attribution: { door: "rest-key", agent: { name: "Cursor" } },
+        });
+      expect(await feed({ agentsFor: "key-for-agents" })).toEqual([]);
       // One door.
       expect(await feed({ door: "chat-app" })).toEqual([
         ["another agent", "ChatGPT"],
