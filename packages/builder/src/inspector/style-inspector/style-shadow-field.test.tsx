@@ -124,6 +124,22 @@ function openSection(key: string): void {
 }
 
 describe("a block's shadow field", () => {
+  it("is the same builder as Design's: a slider beside each size, and the color's opacity", () => {
+    mount();
+    openTab("Style");
+    openSection("effects");
+    const layer = screen.getByRole("group", { name: "Layer 1" });
+    for (const size of ["Across", "Down", "Blur", "Spread"]) {
+      expect(within(layer).getByLabelText(size)).toBeDefined();
+      expect(
+        within(layer).getByRole("slider", { name: `${size} slider` })
+      ).toBeDefined();
+    }
+    expect(
+      within(layer).getByRole("slider", { name: "Opacity of layer 1's color" })
+    ).toBeDefined();
+  });
+
   it("draws the shadow control, and writes the block's shadow through it", () => {
     const editor = mount();
     openTab("Style");
