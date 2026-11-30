@@ -12,7 +12,8 @@
  * served to each engine as it is, inside a sticky site header. The Menu
  * can't be placed in the playground's editor yet, and a published page
  * would only wrap the same markup. Each engine is launched from the browsers
- * this Playwright release ships.
+ * this Playwright release ships. The suite's `test` still signs the file in,
+ * as for every spec here, though no page here talks to the server.
  *
  * Two browsers this can't launch are drawn by the same rules with the
  * feature taken out of them, which is what those browsers do with them:
@@ -32,7 +33,6 @@ import {
   chromium,
   expect,
   firefox,
-  test,
   webkit,
   type Browser,
   type BrowserContextOptions,
@@ -52,6 +52,8 @@ import {
 import { createStandaloneContext } from "../../packages/blocks-react/src/context";
 import { PageRenderer } from "../../packages/blocks-react/src/page-renderer";
 import { createBlockResolver } from "../../packages/blocks-react/src/resolver";
+
+import { test } from "./support/test";
 
 const LINKS = [
   { id: "home", label: "Home", href: "#top" },
