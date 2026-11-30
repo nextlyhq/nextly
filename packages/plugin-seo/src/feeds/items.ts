@@ -137,16 +137,20 @@ function wholeAddress(url: string, origin: string): string | undefined {
 const textIn = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-/** The media type each picture file's ending names. */
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  svg: "image/svg+xml",
-};
+/**
+ * The media type each picture file's ending names. A Map, so an ending such
+ * as `constructor` finds nothing rather than a property every object
+ * inherits.
+ */
+const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["png", "image/png"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["svg", "image/svg+xml"],
+]);
 
 /**
  * An item's picture as its enclosure names it, `{ image }`: whole, with the
@@ -161,7 +165,7 @@ function imageOf(picture: unknown, origin: string): { image?: RssImage } {
   // The ending of the path alone, never of a query or fragment after it.
   const ending = /\.([a-z0-9]+)$/i.exec(new URL(whole).pathname)?.[1];
   const type =
-    ending === undefined ? undefined : IMAGE_TYPES[ending.toLowerCase()];
+    ending === undefined ? undefined : IMAGE_TYPES.get(ending.toLowerCase());
   return type === undefined ? {} : { image: { url: whole, type } };
 }
 
@@ -266,6 +270,11 @@ async function entryCandidates(
   const { pages } = await listPages(ctx, {
     origin: reading.origin,
     readRules: reading.readRules,
+    // As the sitemap lists them, so a page's image mapped from a field is
+    // its item's picture too.
+    ...(reading.readStructuredDataRules === undefined
+      ? {}
+      : { readStructuredDataRules: reading.readStructuredDataRules }),
     collections: feed.collections,
   });
   // The listing lists every Single and every language too: only the

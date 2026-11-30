@@ -18,7 +18,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, defineSingle, text, textarea } from "nextly";
+import { defineCollection, defineSingle, text, textarea, upload } from "nextly";
 import { date } from "nextly/config";
 import {
   contentPageMetadata,
@@ -103,7 +103,7 @@ async function boot(
             posts: {
               type: "article",
               details: {
-                article: { datePublished: "publishedAt" },
+                article: { datePublished: "publishedAt", image: "picture" },
                 blogPosting: { datePublished: "writtenAt" },
               },
             },
@@ -135,6 +135,8 @@ async function boot(
           date({ name: "writtenAt" }),
           text({ name: "author" }),
           text({ name: "category" }),
+          // The cover structured data reads an article's image from.
+          upload({ name: "picture", relationTo: "media" }),
           // Kept from the public, and so from every feed.
           textarea({ name: "internal", access: { read: () => false } }),
         ],
@@ -338,20 +340,32 @@ describe.each(getConfiguredTestDialects())("RSS feeds (%s)", dialect => {
       publishedAt: "2026-11-25T09:00:00.000Z",
       seo: { ogImage: String(uploaded.id) },
     });
+    // No share image of its own, only the cover structured data maps, which
+    // the sitemap lists as its image too.
+    const cover = await t.nextly.media.upload({
+      file: {
+        data: PNG,
+        name: "feed-mapped-cover.png",
+        mimetype: "image/png",
+        size: PNG.length,
+      },
+    });
+    await post(t, "mapped", "published", {
+      publishedAt: "2026-11-24T12:00:00.000Z",
+      picture: String(cover.id),
+    });
     await post(t, "plain", "published", {
       publishedAt: "2026-11-24T09:00:00.000Z",
     });
 
     const blog = await feed("/blog/feed.xml");
     expect(rssProblems(blog.body, `${SITE}/blog/feed.xml`, xml)).toEqual([]);
+    const enclosed = (url: unknown) => [
+      { url: new URL(String(url), SITE).href, length: "0", type: "image/png" },
+    ];
     expect(itemsOf(blog.body).map(item => item.enclosures)).toEqual([
-      [
-        {
-          url: new URL(String(uploaded.url), SITE).href,
-          length: "0",
-          type: "image/png",
-        },
-      ],
+      enclosed(uploaded.url),
+      enclosed(cover.url),
       [],
     ]);
   });

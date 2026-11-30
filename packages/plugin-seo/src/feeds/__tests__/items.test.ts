@@ -89,8 +89,17 @@ describe("a feed's code sources", () => {
         // No file type to read, so no enclosure claims one.
         image: "https://cdn.example/picture",
       },
+      {
+        id: "release:1.4.0",
+        title: "Version 1.4",
+        url: "/changelog#1.4.0",
+        published: "2026-11-24T12:00:00Z",
+        // An ending that names a property every object inherits, never a type.
+        image: "/uploads/odd.constructor",
+      },
     ]);
     expect(items.map(item => item.image)).toEqual([
+      undefined,
       undefined,
       {
         url: `${SITE}/uploads/release.WEBP?download=1`,
