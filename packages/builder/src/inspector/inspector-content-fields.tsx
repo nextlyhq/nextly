@@ -184,16 +184,20 @@ export function firstHeadingWords(node: BlockNode): string | undefined {
  * is empty, which the empty field shows: the first heading inside it, else
  * the linked page's or entry's title (`linkedTitle`, where it is known),
  * else the address. Empty where none of them is set.
+ *
+ * @param address - the link's address as the link is read (`linkValueOf`):
+ *   an address the renderer would refuse, so draws no link with, names none.
  */
 export function unlabelledLinkName(
   node: BlockNode,
-  linkedTitle: string | undefined
+  linkedTitle: string | undefined,
+  address: string | undefined
 ): string {
   const heading = firstHeadingWords(node);
   if (heading !== undefined) return heading;
   const title = linkedTitle?.trim() ?? "";
   if (title !== "") return title;
-  return authoredText(node.props.link).trim();
+  return address ?? "";
 }
 
 /**
@@ -240,7 +244,14 @@ function LinkLabelField({
   const send = (): void => {
     live.end();
   };
-  const placeholder = node === undefined ? "" : unlabelledLinkName(node, title);
+  const placeholder =
+    node === undefined
+      ? ""
+      : unlabelledLinkName(
+          node,
+          title,
+          linked.kind === "address" ? linked.href : undefined
+        );
   // The words a block gives the setting to explain it, as any field's.
   const hint =
     typeof prop.schema.hint === "string" && prop.schema.hint !== ""

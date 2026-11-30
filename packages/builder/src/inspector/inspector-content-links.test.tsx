@@ -112,6 +112,9 @@ const PAGE: BlockDocument = {
       link: "https://example.com/tour",
       target: "_blank",
     }),
+    // A stored address the renderer refuses, and no heading: no link is
+    // drawn, so nothing names one.
+    nodeOf("refused", "core/box", { as: "div", link: "javascript:alert(1)" }),
     // Linked to an entry, with no heading inside: the entry's title names it.
     nodeOf("promo", "core/card", {
       as: "div",
@@ -213,6 +216,13 @@ describe("a container's Link", () => {
       expect((label as HTMLInputElement).value).toBe("");
     }
   );
+
+  it("names no link where the stored address is one the renderer refuses", () => {
+    const label = within(linkOf("refused")).getByRole("textbox", {
+      name: "Screen reader label",
+    });
+    expect(label.getAttribute("placeholder")).toBe("");
+  });
 
   it("shows the linked entry's title where nothing inside is a heading", async () => {
     const label = within(linkOf("promo")).getByRole("textbox", {
