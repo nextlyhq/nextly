@@ -73,6 +73,7 @@ import type {
   DefinitionsById,
   DocumentLimits,
   MigratedNode,
+  NamedClass,
   ResolvedBlockNode,
   ResolvedDocument,
   StyleCompileContext,
@@ -100,6 +101,15 @@ export interface PrepareDocumentArgs {
   limits?: DocumentLimits;
   /** Consulted for `limits` when none was given directly. */
   styleContext?: StyleCompileContext;
+  /**
+   * The site's styles the page is drawn with, for a component copy's style
+   * property: the copy wears the block style it names. Read from
+   * `styleContext` when not given here. Without either, every copy draws its
+   * component's own style.
+   *
+   * @experimental Settles with the component style property.
+   */
+  namedClasses?: readonly NamedClass[];
   /**
    * The component definitions this document may inline, at whatever posture
    * the caller chose — a draft one for the editor, a published one for a
@@ -357,6 +367,13 @@ export interface DocumentReadStages {
   referencedComponents: readonly string[];
   /** Every instance left standing, and why. Empty on a clean composition. */
   unresolvedInstances: readonly UnresolvedInstance[];
+  /**
+   * Set when a copy's style property asked for a block style, so the
+   * composition depends on the site's styles it was read with.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readsBlockStyles?: true;
   /** After migration to the current format. */
   migrated: BlockDocument;
   /**
@@ -463,12 +480,20 @@ function stagesBeforeBindings(
 
   const limits = limitsOf(args);
   const sanitized = sanitizeDocument(document, limits);
+  // With the styles the page is drawn with, so a component copy wears the
+  // block style its style property names, on the canvas, in a preview and on
+  // the published page alike.
+  const namedClasses = namedClassesOf(args);
   const composed = resolveComponentInstances(
     sanitized,
     args.definitions === undefined || args.definitions.size === 0
       ? EMPTY_DEFINITIONS
       : repairingLookup(args.definitions, limits),
-    decide === undefined ? { limits } : { limits, conditioned: "carry" }
+    {
+      limits,
+      ...(decide === undefined ? {} : { conditioned: "carry" as const }),
+      ...(namedClasses === undefined ? {} : { namedClasses }),
+    }
   );
   const { doc, rewritten } = migrateDocument(
     composed.document,
@@ -491,11 +516,21 @@ function stagesBeforeBindings(
     resolved: composed.document,
     referencedComponents: composed.referenced,
     unresolvedInstances: composed.unresolved,
+    ...(composed.readsBlockStyles === true
+      ? { readsBlockStyles: true as const }
+      : {}),
     migrated: doc,
     rewritten,
     gated,
     deduped: visible,
   };
+}
+
+/** The site's styles a reading composes with, as given or from its context. */
+function namedClassesOf(
+  args: Pick<PrepareDocumentArgs, "namedClasses" | "styleContext">
+): readonly NamedClass[] | undefined {
+  return args.namedClasses ?? args.styleContext?.namedClasses;
 }
 
 /** Passes 7 and 8: the page's bindings, then the known placeholders. */
@@ -561,6 +596,8 @@ interface PreparedRecord {
   readonly resolver: BlockResolver;
   readonly definitions: DefinitionsById | undefined;
   readonly limits: DocumentLimits;
+  /** The site's styles it was composed with. */
+  readonly namedClasses: readonly NamedClass[] | undefined;
   readonly stages: StagesBeforeBindings;
   /**
    * The entry-scoped blocks kept because their conditions held for the page's
@@ -601,6 +638,7 @@ export function prepareDocument(
     resolver: args.resolver,
     definitions: definitionsKey(args.definitions),
     limits: limitsOf(args),
+    namedClasses: namedClassesOf(args),
     stages,
     held: NOTHING_HELD,
   });
@@ -649,6 +687,10 @@ export function regateDocument(
     ...(record.definitions === undefined
       ? {}
       : { definitions: record.definitions }),
+    // Composed again under the styles the preparation was read with.
+    ...(record.namedClasses === undefined
+      ? {}
+      : { namedClasses: record.namedClasses }),
   };
   // From the stored document again, so a conditioned component instance is
   // composed now that something can decide it, through every pass in the
@@ -713,9 +755,23 @@ export function readStagesFor(
     record.definitions === definitionsKey(args.definitions) &&
     // The same caps object, as the route hands the renderer the one it
     // prepared under: a different one may hold different caps.
-    record.limits === limitsOf(args);
+    record.limits === limitsOf(args) &&
+    sameStylesRead(record, args);
   if (reusable) return withBindings(record.stages, args);
   return prepareDocumentReadStages(document, args);
+}
+
+/**
+ * Whether a preparation's composition holds for these styles: always, where
+ * no copy asked for a block style; else only under the same styles, by
+ * identity, since a copy's style is worn from them.
+ */
+function sameStylesRead(
+  record: PreparedRecord,
+  args: PrepareDocumentArgs
+): boolean {
+  if (record.stages.readsBlockStyles !== true) return true;
+  return record.namedClasses === namedClassesOf(args);
 }
 
 /**

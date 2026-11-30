@@ -210,6 +210,19 @@ describe("resolving a style property", () => {
     expect(JSON.stringify(withLibrary.document)).toBe(
       JSON.stringify(without.document)
     );
+    // Nothing asked for a block style, so a reader may reuse it under any.
+    expect(withLibrary.readsBlockStyles).toBeUndefined();
+  });
+
+  it("says when a copy asked for a block style, with or without the site's styles", () => {
+    const doc = page([placement("p", { variant: "active" })]);
+    expect(
+      resolveComponentInstances(doc, definitions()).readsBlockStyles
+    ).toBe(true);
+    expect(
+      resolveComponentInstances(doc, definitions(), { namedClasses: LIBRARY })
+        .readsBlockStyles
+    ).toBe(true);
   });
 });
 

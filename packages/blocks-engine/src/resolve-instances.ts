@@ -229,6 +229,7 @@ export function resolveComponentInstances(
       options.namedClasses === undefined
         ? undefined
         : blockStyleIndex(options.namedClasses),
+    readBlockStyle: false,
     carryConditions: options.conditioned === "carry",
     // What is LEFT under the cap, not the cap itself. `maxNodes` bounds a
     // document, and the composed tree IS the document every later pass walks —
@@ -259,5 +260,6 @@ export function resolveComponentInstances(
     unresolved: run.unresolved,
     renamedDomIds: run.renamedDomIds,
     loopsClosed: run.loopsClosed,
+    ...(run.readBlockStyle ? { readsBlockStyles: true as const } : {}),
   };
 }

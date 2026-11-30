@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { inlineComponentInstances } from "./component-inline";
 import { planDetach } from "./composition-planners";
 import {
   COMPONENT_INSTANCE_TYPE,
@@ -244,5 +245,42 @@ describe("detaching a copy", () => {
 
   it("takes the component's style without the site's styles", () => {
     expect(detachedClasses(undefined)).toEqual(["chip-dark", "rounded"]);
+  });
+});
+
+describe("deleting the component, which turns its copies into blocks", () => {
+  const anyParent = { parentsOf: () => undefined };
+  const noBlocks = { get: () => undefined };
+
+  function convertedClasses(
+    library: readonly NamedClass[] | undefined
+  ): (string[] | undefined)[] {
+    const result = inlineComponentInstances(
+      page(placed({}), { ...placed({}, { variant: "active" }), id: "p2" }),
+      "chip",
+      LOOKUP,
+      anyParent,
+      noBlocks,
+      undefined,
+      library
+    );
+    if (result.problem !== undefined) {
+      throw new Error(`refused: ${String(result.problem)}`);
+    }
+    return result.document.nodes.map(node => node.classes);
+  }
+
+  it("keeps each copy's block style", () => {
+    expect(convertedClasses(LIBRARY)).toEqual([
+      ["chip-dark", "rounded"],
+      ["chip-yellow", "rounded"],
+    ]);
+  });
+
+  it("takes the component's style without the site's styles", () => {
+    expect(convertedClasses(undefined)).toEqual([
+      ["chip-dark", "rounded"],
+      ["chip-dark", "rounded"],
+    ]);
   });
 });

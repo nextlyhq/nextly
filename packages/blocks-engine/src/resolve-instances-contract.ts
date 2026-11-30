@@ -280,6 +280,15 @@ export interface ResolvedComposition {
    * loop in it. A caller asking whether the definitions loop at all reads this.
    */
   loopsClosed: readonly string[];
+  /**
+   * Set when a copy's style property asked for a block style: what the
+   * result draws then depends on the site's styles it was given, so a
+   * reader holding this result may reuse it only under the same styles.
+   * Absent when no copy asked.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readsBlockStyles?: true;
 }
 
 /**

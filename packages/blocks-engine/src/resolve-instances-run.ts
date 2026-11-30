@@ -40,6 +40,8 @@ export interface ResolveRun {
    * component gave it.
    */
   blockStyles: BlockStyleIndex | undefined;
+  /** Whether a copy's style property asked for a block style. */
+  readBlockStyle: boolean;
   /** Whether an instance carrying conditions is expanded, carrying them. */
   carryConditions: boolean;
   /** Nodes this resolution may still produce, across every instance. */

@@ -42,6 +42,7 @@ import {
   type BreakpointId,
   type BreakpointSet,
   type ComponentLookup,
+  type NamedClass,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
@@ -221,7 +222,9 @@ function surfaceFor(
   /** The canvas's root, where the instance panel marks a placement's parts. */
   canvasRoot: HTMLElement | null | undefined,
   /** The host's view of the open document, drawn while nothing is selected. */
-  documentSettings: DocumentSettingsView | undefined
+  documentSettings: DocumentSettingsView | undefined,
+  /** The site's styles, for a component's Style choices. */
+  classLibrary: readonly NamedClass[] | undefined
 ):
   | { readonly tabless: React.JSX.Element }
   | { readonly block: BlockInspection } {
@@ -258,6 +261,7 @@ function surfaceFor(
           verbs={verbs}
           definition={placedDefinition(definitions, instance.componentId)}
           canvasRoot={canvasRoot}
+          library={classLibrary}
         />
       ),
     };
@@ -281,6 +285,7 @@ function surfaceFor(
           <ComponentVariantsSection
             editor={editor}
             component={fields.context.component}
+            library={classLibrary}
           />
         </ExposedFieldsList>
       ) : null;
@@ -717,7 +722,8 @@ function SelectionInspector({
     fields,
     (componentLibrary ?? NO_LIBRARY).definitions,
     canvasRoot,
-    documentSettings
+    documentSettings,
+    styleOnly.classLibrary
   );
   // A tabless surface still reaches the host's media library: a component
   // placement's exposed image chooses a file as the Content tab does.

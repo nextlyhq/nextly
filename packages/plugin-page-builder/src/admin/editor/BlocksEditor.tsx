@@ -522,6 +522,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     // Said by the banner's Back in the view a placement here opens.
     here: page.title,
     inline,
+    library: canvas.canvasRender.styleContext.namedClasses,
   });
   // The canvas's render inputs with the sources its bindings read, asked of
   // the tree the canvas draws (in a component's view, the open variant's)

@@ -332,6 +332,7 @@ export function scopeNode(
   // Without them, or for a style the block's type doesn't have, the node
   // keeps the style the component gave it.
   if (plan?.blockStyle !== undefined) {
+    ctx.run.readBlockStyle = true;
     wearBlockStyle(scoped, plan.blockStyle, ctx.run.blockStyles);
   }
   if (plan !== undefined && plan.props.length > 0) {
