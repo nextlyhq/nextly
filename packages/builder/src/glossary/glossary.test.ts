@@ -38,6 +38,7 @@ import {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderKeptInUse,
   ownHeaderMade,
   propertiesCount,
   propertyCount,
@@ -257,6 +258,9 @@ describe("the glossary", () => {
     });
     expect(ownHeaderMade("Pricing")).toBe(
       "Pricing now has its own header, a copy of the site header."
+    );
+    expect(ownHeaderKeptInUse("Pricing")).toBe(
+      "The Pricing header stays in Components because another page uses it now."
     );
   });
 

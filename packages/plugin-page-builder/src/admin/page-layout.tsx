@@ -18,7 +18,11 @@ import {
   type BlockDocument,
   type RegionArea,
 } from "@nextlyhq/blocks-engine";
-import { headerAndFooterLabel, ownHeaderMade } from "@nextlyhq/builder";
+import {
+  headerAndFooterLabel,
+  ownHeaderKeptInUse,
+  ownHeaderMade,
+} from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import {
   useDocumentIdentity,
@@ -862,9 +866,7 @@ function offerUndo(
                 `${made.header.title} stays in Components, used by nothing.`
               );
             } else if (header === "in-use") {
-              toast.message(
-                `${made.header.title} stays in Components, where something else uses it now.`
-              );
+              toast.message(ownHeaderKeptInUse(made.title));
             }
           },
           (error: unknown) => {

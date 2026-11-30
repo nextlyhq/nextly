@@ -1343,7 +1343,7 @@ describe("the menu on a site with one header & footer", () => {
     });
     await vi.waitFor(() =>
       expect(toasts.message).toHaveBeenCalledWith(
-        "Pricing header stays in Components, where something else uses it now."
+        "The Pricing header stays in Components because another page uses it now."
       )
     );
     expect(values()).toMatchObject({ layout: null });

@@ -214,6 +214,15 @@ export function ownHeaderMade(page: string): string {
 }
 
 /**
+ * "The Pricing header stays in Components because another page uses it
+ * now.": an Undo that took the page's own header & footer back but kept its
+ * header, which something else places by then.
+ */
+export function ownHeaderKeptInUse(page: string): string {
+  return `The ${page} header stays in Components because another page uses it now.`;
+}
+
+/**
  * Whether a reusable thing is linked or a copy, the two families an author
  * meets it in.
  *

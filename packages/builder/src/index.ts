@@ -710,6 +710,7 @@ export {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderKeptInUse,
   ownHeaderMade,
   propertiesCount,
   propertyCount,
