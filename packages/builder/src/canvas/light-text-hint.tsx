@@ -173,9 +173,19 @@ function useHintPlace(
 /** The hint and its button, under the block that just landed. */
 export function LightTextHint({
   editor,
-  site,
+  site: given,
   hidden = false,
 }: LightTextHintProps): React.JSX.Element {
+  // Held by what it carries, not by the object: a host may build a fresh one
+  // each render, which would judge the page again every time.
+  const { tokens, classes } = given;
+  const site = React.useMemo(
+    (): LightTextSite => ({
+      ...(tokens === undefined ? {} : { tokens }),
+      ...(classes === undefined ? {} : { classes }),
+    }),
+    [tokens, classes]
+  );
   const layer = React.useRef<HTMLDivElement | null>(null);
   const landed = useLandedBlock(editor, site);
   const fix: LightTextFix | undefined = React.useMemo(
