@@ -567,9 +567,10 @@ describe("a Section's block styles, drawn as a section band", () => {
     expect(sampleOf("Hero").style.paddingBlockStart).toBe("6rem");
     expect(sampleOf("Hero").style.backgroundColor).not.toBe("");
     // Dark is a band in the site's Text color with its words in the site's
-    // Background color.
-    expect(sampleOf("Dark").style.backgroundColor).not.toBe("");
-    expect(sampleOf("Dark").style.color).not.toBe("");
+    // Background color: here the page colours a site without its own gets,
+    // Text #111827 and Background #ffffff, so swapped tokens would fail.
+    expect(sampleOf("Dark").style.backgroundColor).toBe("rgb(17, 24, 39)");
+    expect(sampleOf("Dark").style.color).toBe("rgb(255, 255, 255)");
   });
 });
 

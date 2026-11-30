@@ -203,9 +203,12 @@ function hintBox(
  * The part of the overlay the canvas shows, so a page scrolled past counts:
  * the on-screen band the marks and the block toolbar keep to, read through
  * the geometry module, in the same chrome coordinates as the block's box.
+ * `null` where none of the canvas is on screen, so the hint keeps its place
+ * below the block rather than judging room against an empty band.
  */
-function shownPart(space: OverlaySpace): Shown {
+function shownPart(space: OverlaySpace): Shown | null {
   const band = onScreenOf(space);
+  if (band.height <= 0) return null;
   return { top: band.y, bottom: band.y + band.height };
 }
 
