@@ -458,6 +458,7 @@ function VariablesView({
               tokens={tokens}
               current={() => currentTokens() ?? tokens}
               readOnly={readOnly}
+              searching={searching}
               suppliedOf={identity => suppliedFor(supplied, identity)}
               startGroup={lastGroup ?? firstOpenGroup(tokens, folds)}
               onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
@@ -836,7 +837,19 @@ function sectionsOf(
   hidden: ReadonlySet<string> = new Set()
 ): ListSection[] {
   const whole: ListSection = { ...group, key: group.group };
-  if (group.group !== "colours" || group.entries.length === 0) return [whole];
+  if (group.group !== "colours") return [whole];
+  if (group.entries.length === 0) {
+    // With no colour yet, a group just made with "New group" is still drawn,
+    // so it can be named; otherwise the empty line.
+    if (searching || pending.length === 0) return [whole];
+    return pending.map(name => ({
+      key: colourGroupFoldKey(name),
+      group: group.group,
+      heading: name,
+      entries: [],
+      named: { name },
+    }));
+  }
   const byIdentity = new Map(
     group.entries.map(entry => [entry.row.identity, entry])
   );

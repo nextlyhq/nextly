@@ -38,12 +38,18 @@ export function ColoursTabFoot({
   tokens,
   current,
   readOnly,
+  searching,
   suppliedOf,
   startGroup,
   onSetting,
   onAdd,
 }: {
   groups: readonly { readonly group: VariableGroup }[];
+  /**
+   * Whether a search narrows the list: a group made then isn't drawn until
+   * it is cleared, so "New group" waits too.
+   */
+  searching: boolean;
   tokens: SiteTokenSet;
   /** The site's colours as they are now, which an add builds on. */
   current: () => SiteTokenSet;
@@ -67,7 +73,7 @@ export function ColoursTabFoot({
             startGroup={startGroup}
             onAdd={onAdd}
           />
-          <NewGroupButton />
+          {searching ? null : <NewGroupButton />}
         </div>
       )}
       <ColoursTabEnd

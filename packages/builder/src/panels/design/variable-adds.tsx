@@ -286,12 +286,27 @@ export function ColourAddEditor({
       : groups[0]
   );
   const [refused, setRefused] = React.useState<DraftIssue | undefined>();
+  // What each colour field shows but hasn't committed yet: a colour picked
+  // in its open picker, or typed and not yet left. "Add color" adds what is
+  // shown, not the value from before.
+  const shown = React.useRef<{ light: string | null; dark: string | null }>({
+    light: null,
+    dark: null,
+  });
+  // A field's reason goes once that field changes, and only then.
+  const clear = (field: DraftIssue["field"]): void =>
+    setRefused(was => (was?.field === field ? undefined : was));
   const issueId = `${id}-issue`;
   // The reason's id, on the field it is about.
   const reasonFor = (field: DraftIssue["field"]): string | undefined =>
     refused?.field === field ? issueId : undefined;
   const add = (): void => {
-    const made = addedColour(current(), { name, light, dark, group });
+    const made = addedColour(current(), {
+      name,
+      light: shown.current.light ?? light,
+      dark: dark === undefined ? undefined : (shown.current.dark ?? dark),
+      group,
+    });
     if ("issue" in made) {
       setRefused(made);
       return;
@@ -322,7 +337,7 @@ export function ColourAddEditor({
           aria-describedby={reasonFor("name")}
           onChange={event => {
             setName(event.currentTarget.value);
-            setRefused(undefined);
+            clear("name");
           }}
         />
       </div>
@@ -350,9 +365,12 @@ export function ColourAddEditor({
         value={light}
         readOnly={false}
         refusedBy={reasonFor("light")}
+        onPreview={text => {
+          shown.current.light = text;
+        }}
         onCommit={value => {
           setLight(value);
-          setRefused(undefined);
+          clear("light");
         }}
         mode="light"
       />
@@ -362,7 +380,11 @@ export function ColourAddEditor({
           // A target at least 24 by 24: the track itself is under 19px tall.
           className="relative before:absolute before:left-1/2 before:top-1/2 before:h-6 before:w-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
           checked={dark !== undefined}
-          onCheckedChange={on => setDark(on ? light : undefined)}
+          onCheckedChange={on => {
+            setDark(on ? light : undefined);
+            shown.current.dark = null;
+            clear("dark");
+          }}
         />
         <Label htmlFor={`${id}-dark`}>Different color in dark mode</Label>
       </div>
@@ -372,9 +394,12 @@ export function ColourAddEditor({
           value={dark}
           readOnly={false}
           refusedBy={reasonFor("dark")}
+          onPreview={text => {
+            shown.current.dark = text;
+          }}
           onCommit={value => {
             setDark(value);
-            setRefused(undefined);
+            clear("dark");
           }}
           mode="dark"
         />

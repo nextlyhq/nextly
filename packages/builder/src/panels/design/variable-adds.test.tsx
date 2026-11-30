@@ -534,6 +534,65 @@ describe("the Colours tab's pinned Add color", () => {
     expect(within(editor).queryByRole("status")).toBeNull();
   });
 
+  it("adds the colour shown, though its field hasn't been left yet", async () => {
+    const onChange = vi.fn();
+    render(<Spied onChange={onChange} />);
+    const editor = await openAdd();
+    // Typed, still in the field: drawn as the preview, not yet committed,
+    // as a colour picked in the open picker is.
+    fireEvent.change(within(editor).getByLabelText("Light"), {
+      target: { value: "#ff0000" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    const added = saved.tokens.find(
+      token => !GROUPED.tokens.some(each => each.name === token.name)
+    );
+    expect(added?.values.light).toBe("#ff0000");
+  });
+
+  it("keeps a refused colour's reason while another field changes", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    const editor = await openAdd();
+    const light = within(editor).getByLabelText("Light");
+    fireEvent.change(light, { target: { value: "12px" } });
+    fireEvent.blur(light);
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    fireEvent.change(within(editor).getByLabelText("Name"), {
+      target: { value: "Accent" },
+    });
+    expect(within(editor).getByRole("status").textContent).not.toBe("");
+  });
+
+  it("offers no New group while a search is on", () => {
+    render(
+      <TokensPanel
+        tokens={GROUPED}
+        currentTokens={() => GROUPED}
+        onChange={() => undefined}
+        search="brand"
+        groups={["colours"]}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "New group" })).toBeNull();
+  });
+
+  it("draws a group made with New group on a site with no colours yet", async () => {
+    const none = { tokens: [] } as SiteTokenSet;
+    render(
+      <TokensPanel
+        tokens={none}
+        currentTokens={() => none}
+        onChange={() => undefined}
+        groups={["colours"]}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    expect(
+      await screen.findByRole("textbox", { name: "Group name" })
+    ).toBeDefined();
+  });
+
   it("draws no second Add color where the site has no colours yet", () => {
     const none = { tokens: [] } as SiteTokenSet;
     render(
