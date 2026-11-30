@@ -11,12 +11,13 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clickBlock, openEditorWith } from "./canvas/editor-driver";
+import { block, clickBlock, openEditorWith } from "./canvas/editor-driver";
 import {
   createSignedInUser,
   superAdminRoleId,
   uniqueTag,
 } from "./support/accounts";
+import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
@@ -302,6 +303,24 @@ test("values and text styles move by drag, menu and keys, kept for every author 
     await openEditorWith(page, NODES, BOX);
     await expectOrders(page);
 
+    // A block's padding lists the spacing steps in the same order.
+    await clickBlock(page, "reorder-text");
+    await page.keyboard.press("Escape");
+    const inspector = page.getByTestId("inspector");
+    await inspector.getByRole("tab", { name: "Style" }).click();
+    const spacing = inspector.getByRole("button", { name: /^Spacing/ });
+    if ((await spacing.getAttribute("aria-expanded")) !== "true") {
+      await spacing.click();
+    }
+    await page
+      .locator(".nx-spacing-box")
+      .getByRole("button", { name: /^Padding top / })
+      .click();
+    const offered = await page
+      .getByRole("radio", { name: /^Step [SML]/ })
+      .allTextContents();
+    expect(offered.map(text => text.match(/Step [SML]/)?.[0])).toEqual(SPACING);
+    await page.keyboard.press("Escape");
     // A second author's own session lists the same order.
     if (!baseURL) throw new Error("The suite configures no baseURL.");
     const tag = uniqueTag();
@@ -319,28 +338,12 @@ test("values and text styles move by drag, menu and keys, kept for every author 
     try {
       const other = await second.newPage();
       await other.setViewportSize({ width: 1440, height: 900 });
-      await openEditorWith(other, NODES, BOX);
+      // The first author still holds the page: the second takes it over to
+      // open the builder, as a colleague arriving would.
+      await gotoAdmin(other, "/singles/homepage/builder?field=layout");
+      await other.getByRole("button", { name: "Take over" }).click();
+      await expect(await block(other, BOX)).toBeVisible({ timeout: 30_000 });
       await expectOrders(other);
-      // A block's padding lists the spacing steps in the same order.
-      await clickBlock(page, "reorder-text");
-      await page.keyboard.press("Escape");
-      const inspector = page.getByTestId("inspector");
-      await inspector.getByRole("tab", { name: "Style" }).click();
-      const spacing = inspector.getByRole("button", { name: /^Spacing/ });
-      if ((await spacing.getAttribute("aria-expanded")) !== "true") {
-        await spacing.click();
-      }
-      await page
-        .locator(".nx-spacing-box")
-        .getByRole("button", { name: /^Padding top / })
-        .click();
-      const offered = await page
-        .getByRole("radio", { name: /^Step [SML]/ })
-        .allTextContents();
-      expect(offered.map(text => text.match(/Step [SML]/)?.[0])).toEqual(
-        SPACING
-      );
-      await page.keyboard.press("Escape");
     } finally {
       await second.close();
     }
