@@ -170,7 +170,7 @@ describe("a control's tooltip says what it writes", () => {
     openSection("html");
     expect(
       await hintOn(screen.getByRole("textbox", { name: "Anchor (ID)" }))
-    ).toBe("id");
+    ).toBe("Lets a link jump here: #your-idid");
   });
 
   it("on Content width's Boxed, as the class it puts on the block", async () => {
@@ -230,7 +230,8 @@ describe("the tooltip on keyboard focus", () => {
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => anchor.focus());
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toBe("id");
+    // What it is for, then what it writes.
+    expect(tip.textContent).toBe("Lets a link jump here: #your-idid");
   });
 
   it("stays closed when focus is only handed back, as after a menu closes", async () => {

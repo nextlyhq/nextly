@@ -1480,3 +1480,38 @@
     grid-row: 2;
   }
 }
+
+/*
+ * What a green value in the spacing box means: one small mark at the box's
+ * top corner, opposite its "Margin" label, whose tooltip says it. A hit area
+ * of 24px, the icon muted until it is pointed at or focused.
+ */
+.nx-spacing-box:has(> .nx-spacing-box__legend) {
+  position: relative;
+}
+
+.nx-spacing-box__legend {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-builder-text-muted);
+  cursor: help;
+}
+
+.nx-spacing-box__legend:hover,
+.nx-spacing-box__legend:focus-visible {
+  color: var(--nx-foreground);
+}
+
+.nx-spacing-box__legend:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}

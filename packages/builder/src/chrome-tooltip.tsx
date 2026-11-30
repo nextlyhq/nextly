@@ -55,6 +55,12 @@ export interface ChromeTooltipProps {
    * the focus the popup hands back as it closes does not open it.
    */
   popupOpen?: boolean;
+  /**
+   * A tap opens the tooltip too, and a second tap or one elsewhere closes it:
+   * for help that lives only in the tooltip, which a touch screen with no
+   * hover would otherwise never show.
+   */
+  opensOnTap?: boolean;
 }
 
 /**
@@ -130,6 +136,46 @@ function useClosedByFrames(): {
     return () => at.removeEventListener("pointerover", intoFrame, true);
   }, [open]);
   return { open, onOpenChange: setOpen, trigger };
+}
+
+/**
+ * A tap that toggles the tooltip: open after a tap on a closed one, closed
+ * after a tap on an open one or a tap anywhere else. The state is read as
+ * the finger comes down, before the tooltip's own handler closes it for any
+ * press, and acted on as it lifts, after the focus the tap brings, which the
+ * tooltip ignores after a press; so a tap opens it once. A pen or a mouse is
+ * left to hover.
+ */
+function useTapToggle(
+  open: boolean,
+  onOpenChange: (open: boolean) => void,
+  trigger: React.RefObject<HTMLElement | null>
+): {
+  onPointerDown: (event: React.PointerEvent) => void;
+  onPointerUp: (event: React.PointerEvent) => void;
+} {
+  const openAtPress = React.useRef(false);
+  React.useEffect(() => {
+    if (!open) return;
+    // A press elsewhere in the control's own document closes it, as a tap
+    // away from any popup does; one on the control is the toggle's.
+    const at = trigger.current?.ownerDocument ?? document;
+    const away = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && trigger.current?.contains(target)) return;
+      onOpenChange(false);
+    };
+    at.addEventListener("pointerdown", away, true);
+    return () => at.removeEventListener("pointerdown", away, true);
+  }, [open, onOpenChange, trigger]);
+  return {
+    onPointerDown: event => {
+      if (event.pointerType === "touch") openAtPress.current = open;
+    },
+    onPointerUp: event => {
+      if (event.pointerType === "touch") onOpenChange(!openAtPress.current);
+    },
+  };
 }
 
 /** What the trigger hands its control: handlers, a ref, and its own state. */
@@ -235,9 +281,11 @@ export function ChromeTooltip({
   className,
   disabled = false,
   popupOpen = false,
+  opensOnTap = false,
 }: ChromeTooltipProps): React.JSX.Element {
   const { trigger, open, onOpenChange } = useClosedByFrames();
   const held = useHeldAfterPopup(popupOpen, onOpenChange);
+  const tap = useTapToggle(open && opensOnTap, onOpenChange, trigger);
   const shown = open && !disabled && !popupOpen && !held.held;
   return (
     <Tooltip open={shown} onOpenChange={onOpenChange}>
@@ -246,6 +294,7 @@ export function ChromeTooltip({
         ref={trigger}
         onFocus={held.onFocus}
         {...(held.held ? { onPointerMove: held.release } : {})}
+        {...(opensOnTap ? tap : {})}
       >
         <KeepsOwnState>{children}</KeepsOwnState>
       </TooltipTrigger>

@@ -432,19 +432,48 @@ describe("a spacing-box side", () => {
     expect(document.activeElement).toBe(side("Padding right"));
   });
 
-  it("shows a variable's value green and named, and says what green means", () => {
+  it("shows a variable's value green and named, what green means in a tooltip", () => {
     mount(at({ padding: { blockStart: { $token: "space.xl" } } }));
     const top = side("Padding top");
     expect(top.textContent).toBe("Xl");
     expect(top.hasAttribute("data-bound")).toBe(true);
-    expect(box().textContent).toContain(
-      "Green values come from your spacing variables."
-    );
+    // No standing line: the legend is the tooltip of the box's one mark.
+    expect(box().textContent).not.toContain("Green values");
+    expect(
+      screen.getByRole("button", { name: "What green values mean" })
+    ).toBeTruthy();
   });
+
+  it.each(["hover", "keyboard focus", "a tap"] as const)(
+    "says what green means on %s",
+    async how => {
+      mount(at({ padding: { blockStart: { $token: "space.xl" } } }));
+      const mark = screen.getByRole("button", {
+        name: "What green values mean",
+      });
+      if (how === "hover") fireEvent.pointerMove(mark);
+      if (how === "keyboard focus") {
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        act(() => mark.focus());
+      }
+      if (how === "a tap") {
+        fireEvent.pointerDown(mark, { pointerType: "touch" });
+        act(() => mark.focus());
+        fireEvent.pointerUp(mark, { pointerType: "touch" });
+      }
+      const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+      expect(tip.textContent).toBe(
+        "Green values come from your spacing variables."
+      );
+    }
+  );
 
   it("says nothing of green while no side holds a variable", () => {
     mount(at({ padding: { blockStart: "8px" } }));
     expect(box().textContent).not.toContain("Green values");
+    expect(
+      screen.queryByRole("button", { name: "What green values mean" })
+    ).toBeNull();
   });
 
   it("resets from the popover's menu", () => {

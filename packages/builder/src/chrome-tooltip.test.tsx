@@ -200,6 +200,69 @@ describe("ChromeTooltip", () => {
   });
 });
 
+describe("a tooltip that opens on a tap", () => {
+  function renderTapTip(opensOnTap = true): HTMLElement {
+    render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip
+          content="Separate names with spaces."
+          opensOnTap={opensOnTap}
+        >
+          <input aria-label="CSS classes" />
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    return screen.getByRole("textbox", { name: "CSS classes" });
+  }
+
+  /** A finger on the control: down, the focus it brings, up. */
+  function tap(control: HTMLElement): void {
+    fireEvent.pointerDown(control, { pointerType: "touch" });
+    act(() => control.focus());
+    fireEvent.pointerUp(control, { pointerType: "touch" });
+  }
+
+  const tips = (): HTMLElement[] => screen.queryAllByRole("tooltip");
+
+  it("opens once on a tap, though the tap also focuses its control", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tips()).toHaveLength(1);
+    expect(tips()[0]?.textContent).toBe("Separate names with spaces.");
+  });
+
+  it("closes on a second tap", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    tap(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("closes on a tap outside", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("stays closed on a tap for a tooltip not asked to open on one", () => {
+    // Every other caller keeps hover and keyboard focus alone, as before.
+    const control = renderTapTip(false);
+    tap(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("still opens on keyboard focus, as every chrome tooltip does", async () => {
+    const control = renderTapTip();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => control.focus());
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+  });
+});
+
 /**
  * Bounded, as every source scan is: it takes every way a module loads
  * `@nextlyhq/ui` from the repository's own specifier reader, and a module that
