@@ -164,6 +164,13 @@ export type InsertOffersInputs = Pick<
    * each edit is work nobody is looking at. `true` when absent.
    */
   enabled?: boolean;
+  /**
+   * Whether to judge each entry inside and after a selected block that holds
+   * blocks too, for the Add panel's Inside / After switch. Only the panel
+   * draws the switch, so the other surfaces leave it off and judge each
+   * entry once. `false` when absent.
+   */
+  choices?: boolean;
 };
 
 /** What can be added, where each would go, and the act of adding one. */
@@ -217,6 +224,7 @@ export function useInsertOffers({
   at,
   onInsert,
   enabled = true,
+  choices = false,
 }: InsertOffersInputs): InsertOffers {
   // Where the author's insert counts are kept, for the picker's most used.
   const usage = useInsertUsage();
@@ -312,6 +320,7 @@ export function useInsertOffers({
     // blocks, and never where an explicit place was chosen.
     const choosable =
       enabled &&
+      choices &&
       inside === undefined &&
       after === undefined &&
       at === undefined &&
@@ -337,7 +346,7 @@ export function useInsertOffers({
           }
         : {}),
     };
-  }, [document, selectedId, slotSource, inside, after, at, enabled]);
+  }, [document, selectedId, slotSource, inside, after, at, enabled, choices]);
   const candidates = places.content;
 
   // Remembered by what the verdicts depend on — the document, the places, the

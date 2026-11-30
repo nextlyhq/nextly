@@ -350,6 +350,19 @@
   cursor: not-allowed;
 }
 
+/*
+ * Pressed, and unable to take the pointed block (both halves refuse it): the
+ * pressed half keeps a tint of the accent, so it still reads as the chosen
+ * one while its text is quiet.
+ */
+.nx-place-switch__half[aria-pressed="true"][aria-disabled="true"] {
+  background: color-mix(
+    in oklch,
+    var(--nx-primary) 18%,
+    var(--nx-builder-panel)
+  );
+}
+
 .nx-place-switch__half:focus-visible {
   outline: 2px solid var(--nx-ring);
   outline-offset: -2px;

@@ -767,7 +767,9 @@ function usePanelOffers(
   offerInputs: Parameters<typeof useInsertOffers>[0],
   root: React.RefObject<HTMLElement | null>
 ) {
-  const offered = useInsertOffers(offerInputs);
+  // The Inside / After offers are judged for this panel only, the one
+  // surface with the switch.
+  const offered = useInsertOffers({ ...offerInputs, choices: true });
   const placing = usePlaceChoice({
     selectedId: offerInputs.editor.selectedId,
     offersAtRest: offered.offers,
@@ -807,9 +809,11 @@ function usePlaceChoice({
   const add = (entryId: string): void => {
     const offer = offersAtRest.get(entryId);
     const pressed = shownChoiceOf(offer, choice, switchable);
-    insert(offerFor(offer, clickChoice(pressed, choice, alt.take())));
-    // The switch goes back to its default after the add.
-    setChoice(undefined);
+    const chosen = offerFor(offer, clickChoice(pressed, choice, alt.take()));
+    insert(chosen);
+    // The switch goes back to its default after an add, and keeps its flip
+    // when the click added nothing (a tile the chosen half refuses).
+    if (chosen?.place !== undefined) setChoice(undefined);
   };
   return { choice, setChoice, offers, add, alt };
 }

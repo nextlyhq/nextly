@@ -603,6 +603,53 @@ describe("the Inside / After switch", () => {
     expect(half("Inside Buttons box").getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("changes nothing when a disabled half is pressed", () => {
+    registerWithImage();
+    render(<InsertPanel editor={boxesEditor("buttons")} />);
+    fireEvent.click(half("After it"));
+    fireEvent.pointerMove(tile("Column"));
+    fireEvent.click(half("Inside Buttons box"));
+    // Still flipped to After: the refused half was not taken.
+    fireEvent.pointerMove(tile("Heading"));
+    expect(pressed()).toBe("After it");
+  });
+
+  it("shows a disabled half's reason when it has focus", async () => {
+    registerWithImage();
+    render(<InsertPanel editor={boxesEditor("buttons")} />);
+    fireEvent.pointerMove(tile("Column"));
+    const inside = half("Inside Buttons box");
+    act(() => inside.focus());
+    fireEvent.focus(inside);
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/Columns/);
+  });
+
+  it("keeps focus on a half while the pointed tile changes what it can take", () => {
+    registerWithImage();
+    render(<InsertPanel editor={boxesEditor("buttons")} />);
+    const inside = half("Inside Buttons box");
+    act(() => inside.focus());
+    fireEvent.pointerMove(tile("Column"));
+    expect(half("Inside Buttons box").getAttribute("aria-disabled")).toBe(
+      "true"
+    );
+    expect(document.activeElement).toBe(half("Inside Buttons box"));
+    fireEvent.pointerMove(tile("Heading"));
+    expect(document.activeElement).toBe(half("Inside Buttons box"));
+  });
+
+  it("stays flipped after a click on a tile that the chosen half refuses", () => {
+    registerWithImage();
+    const editor = boxesEditor("buttons");
+    render(<InsertPanel editor={editor} />);
+    fireEvent.click(half("Inside Buttons box"));
+    fireEvent.click(tile("Column"));
+    expect(editor.apply).not.toHaveBeenCalled();
+    // Nothing was added, so the flip still waits for the next add.
+    fireEvent.pointerMove(tile("Box"));
+    expect(pressed()).toBe("Inside Buttons box");
+  });
+
   it("does not take Enter on a half for the highlighted tile", () => {
     registerWithImage();
     const editor = boxesEditor("buttons");
@@ -683,6 +730,23 @@ describe("Alt (Option on a Mac) adds to the other place", () => {
     render(<InsertPanel editor={editor} />);
     fireEvent.click(half("After it"));
     fireEvent.click(tile("Image"), { altKey: true });
+    expect(insertedAt(editor, 0)).toEqual({
+      parentId: "buttons",
+      slot: "children",
+      index: 1,
+    });
+  });
+
+  it("forgets Alt after an Alt+Enter that added nothing", () => {
+    registerWithImage();
+    const editor = boxesEditor("buttons");
+    render(<InsertPanel editor={editor} />);
+    const search = screen.getByRole("combobox", { name: "Insert a block" });
+    // A search that matches nothing: Enter has no tile to add.
+    fireEvent.change(search, { target: { value: "zzzz" } });
+    fireEvent.keyDown(search, { key: "Enter", altKey: true });
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(tile("Heading"));
     expect(insertedAt(editor, 0)).toEqual({
       parentId: "buttons",
       slot: "children",

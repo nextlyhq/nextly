@@ -168,10 +168,12 @@ export function PlaceSwitch({
         {words}
       </button>
     );
-    return refusal === undefined ? (
-      button
-    ) : (
-      <ChromeTooltip content={refusal}>{button}</ChromeTooltip>
+    // Always wrapped, the tooltip only switched off, so the half stays one
+    // element and keeps focus as the pointed tile changes what it can take.
+    return (
+      <ChromeTooltip content={refusal ?? ""} disabled={refusal === undefined}>
+        {button}
+      </ChromeTooltip>
     );
   };
   // Each refused half's reason, for its description, kept out from between
