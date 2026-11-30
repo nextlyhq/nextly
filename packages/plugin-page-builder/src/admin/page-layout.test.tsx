@@ -13,7 +13,12 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { useForm, type Control, type FieldValues } from "react-hook-form";
+import {
+  FormProvider,
+  useForm,
+  type Control,
+  type FieldValues,
+} from "react-hook-form";
 import {
   afterEach,
   beforeAll,
@@ -31,6 +36,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentIdentity: vi.fn(),
   useDocumentLocale: vi.fn(() => null),
   usePluginClientConfig: () => clientConfig,
+  // The right panel's other rows, which these tests do not draw.
+  useDocumentField: () => null,
+  TargetSlot: () => null,
 }));
 
 const ownHeaderWrites = vi.hoisted(() => ({
@@ -88,13 +96,17 @@ import {
 } from "../layout-choices-contract";
 
 import {
+  dropPageChoiceOf,
   NewPageLayoutPicker,
   PageLayoutPicker,
+  usePageChoiceFollowed,
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
   useUnsavedPageChoice,
 } from "./page-layout";
+import { DocumentSettingsPanel } from "./editor/document-settings-panel";
+import { withBuilderSets } from "./editor/editor-inspector";
 import { ManageSetsContext } from "./editor/manage-sets";
 
 const read = vi.mocked(usePluginRoute);
@@ -1379,45 +1391,120 @@ describe("the menu on a site with one header & footer", () => {
   });
 });
 
-describe("the open page's unsaved choice, shared with the Pages panel", () => {
-  function Shared({ second }: { second: boolean }) {
-    return (
-      <ManageSetsContext.Provider value={() => {}}>
-        <Form defaults={{ layout: null, noHeaderFooter: false }}>
-          {control => (
-            <>
-              <PageLayoutPicker control={control} />
-              {second ? <PageLayoutPicker control={control} /> : null}
-            </>
-          )}
-        </Form>
-      </ManageSetsContext.Provider>
+describe("the right panel's page settings, in the builder", () => {
+  const oneSet = (): LayoutChoicesResponse => ({
+    ...choices,
+    items: [choices.items[0] as LayoutChoicesResponse["items"][number]],
+    meta: { ...choices.meta, canCreateLayouts: true },
+  });
+
+  /** The builder's view, as far as the right panel reaches it. */
+  function builderView() {
+    return { requestPanel: vi.fn(), pages: { revealSets: vi.fn() } };
+  }
+
+  /** The right panel with nothing selected, as the builder draws it. */
+  function renderRightPanel(view: ReturnType<typeof builderView>) {
+    return render(
+      <Form
+        defaults={{ title: "Pricing", layout: null, noHeaderFooter: false }}
+      >
+        {control =>
+          withBuilderSets(
+            view as never,
+            <DocumentSettingsPanel
+              kind="page"
+              own={null}
+              control={control}
+              onOpenSettings={() => {}}
+              address={null}
+              place={null}
+            />
+          )
+        }
+      </Form>
     );
   }
 
-  it("says the choice once it differs from what is saved, and keeps it while one menu of two closes", async () => {
-    const { rerender } = render(<Shared second />);
-    const seen = renderHook(() => useUnsavedPageChoice());
-    expect(seen.result.current).toBeNull();
+  it("offers a different header there, as Page settings does", async () => {
+    answering(oneSet());
+    renderRightPanel(builderView());
+    await openMenu();
+    expect(optionNamed("Use a different header on this page")).toBeTruthy();
+  });
+
+  it("opens the Pages panel at its sets from Manage headers & footers, not a new tab", async () => {
+    answering(choices);
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const view = builderView();
+    renderRightPanel(view);
+    await openMenu();
     await act(async () => {
       fireEvent.click(
-        screen.getAllByRole("combobox", {
-          name: "Header & footer",
-        })[0] as HTMLElement
+        screen.getByRole("option", { name: /Manage headers & footers/ })
       );
     });
-    await act(async () => {
-      fireEvent.click(optionNamed("Header & footer: Landing"));
+    expect(view.requestPanel).toHaveBeenCalledWith("pages");
+    expect(view.pages.revealSets).toHaveBeenCalledTimes(1);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
+  });
+});
+
+describe("the open page's unsaved choice, shared with the Pages panel", () => {
+  /**
+   * The page open in the builder, its menu drawn or not: the editor sits
+   * inside the entry's form, as the document view draws it.
+   */
+  function OpenPage({ menu }: { menu: boolean }) {
+    const form = useForm({
+      defaultValues: { layout: null, noHeaderFooter: false } as FieldValues,
     });
+    values = form.getValues;
+    return (
+      <FormProvider {...form}>
+        <Editor control={form.control} menu={menu} />
+      </FormProvider>
+    );
+  }
+
+  function Editor({
+    control,
+    menu,
+  }: {
+    control: Control<FieldValues>;
+    menu: boolean;
+  }) {
+    usePageChoiceFollowed(control, true);
+    return menu ? <PageLayoutPicker control={control} /> : null;
+  }
+
+  it("keeps the choice while no menu is drawn, for as long as the page is open", async () => {
+    answering(choices);
+    const { rerender } = render(<OpenPage menu />);
+    const seen = renderHook(() => useUnsavedPageChoice());
+    expect(seen.result.current).toBeNull();
+    await choose("Header & footer: Landing");
     seen.rerender();
     expect(seen.result.current?.chosen.layout).toBe("landing");
     expect(seen.result.current?.saved.layout).toBeNull();
-    // Page settings closes; the right panel's menu is still open on it.
-    rerender(<Shared second={false} />);
+    // A block is selected, or the header is edited in place: the right
+    // panel's menu goes, and the form still holds the choice.
+    rerender(<OpenPage menu={false} />);
     seen.rerender();
     expect(seen.result.current?.chosen.layout).toBe("landing");
-    // The last menu goes: nothing unsaved is said any more.
+    // The page is left: nothing unsaved is said any more.
     cleanup();
+    expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
+  });
+
+  it("takes a choice of a deleted header & footer back to the site's own while no menu is drawn", async () => {
+    answering(choices);
+    const { rerender } = render(<OpenPage menu />);
+    await choose("Header & footer: Landing");
+    rerender(<OpenPage menu={false} />);
+    act(() => dropPageChoiceOf("landing"));
+    expect(values().layout).toBeNull();
     expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
   });
 });

@@ -109,10 +109,7 @@ const pageChoice: {
   readonly droppers: Set<(setId: string) => void>;
   /** Who reads the header & footers again when the menu made or removed one. */
   readonly rereaders: Set<() => void>;
-  /** How many page menus share the choice now. */
-  sharers: number;
 } = {
-  sharers: 0,
   current: null,
   listeners: new Set(),
   droppers: new Set(),
@@ -549,7 +546,6 @@ function Picker<T extends FieldValues>({
     offerOwnHeader: manage && inBuilder,
   });
   const [open, setOpen] = useState(false);
-  useUnsavedChoiceShared(control, stored, manage && inBuilder);
   const id = useId();
   const whyId = `${id}-why`;
   const errorId = `${id}-error`;
@@ -573,7 +569,6 @@ function Picker<T extends FieldValues>({
     }
     write(storedFor(value, stored));
   };
-  useDropDeletedChoice(stored, write);
   const { picture, searchProps } = usePickerSearch(open, stored, view, state);
 
   return (
@@ -605,13 +600,15 @@ function Picker<T extends FieldValues>({
  */
 function useDropDeletedChoice(
   stored: StoredLayoutChoice,
-  write: (next: StoredLayoutChoice) => void
+  write: (next: StoredLayoutChoice) => void,
+  follow: boolean
 ): void {
   const latest = useRef(stored);
   useEffect(() => {
     latest.current = stored;
   }, [stored]);
   useEffect(() => {
+    if (!follow) return;
     const drop = (setId: string) => {
       if (layoutRelationId(latest.current.layout) !== setId) return;
       write({ layout: null, noHeaderFooter: false });
@@ -620,7 +617,7 @@ function useDropDeletedChoice(
     return () => {
       pageChoice.droppers.delete(drop);
     };
-  }, [write]);
+  }, [write, follow]);
 }
 
 /**
@@ -658,8 +655,36 @@ function usePickerSearch(
 }
 
 /**
+ * The open page's header & footer choice, followed for as long as the page
+ * is open in the builder, not only while one of its menus is drawn: the
+ * right panel's menu goes while a block is selected or the header is edited
+ * in place, and the form still holds the choice. The Pages panel's counts
+ * and "Not saved yet", and the in-place bar's count, read it; a header &
+ * footer deleted there takes an unsaved choice of it back to the site's own.
+ */
+export function usePageChoiceFollowed<T extends FieldValues>(
+  control: Control<T>,
+  follow: boolean
+): void {
+  const stored = useWatchedLayout(control);
+  useUnsavedChoiceShared(control, stored, follow);
+  // Written through the page's form, which the builder sits inside.
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
+  const write = useCallback(
+    (next: StoredLayoutChoice) => {
+      if (form === null) return;
+      form.setValue(LAYOUT_FIELD, next.layout, { shouldDirty: true });
+      form.setValue(SWITCH_FIELD, next.noHeaderFooter, { shouldDirty: true });
+    },
+    [form]
+  );
+  useDropDeletedChoice(stored, write, follow);
+}
+
+/**
  * Share the open page's unsaved choice, in the builder, for the Pages
  * panel's counts: what the form was saved with beside what it says now.
+ * Shared from the one hook that follows the page, so its own end clears it.
  */
 function useUnsavedChoiceShared<T extends FieldValues>(
   control: Control<T>,
@@ -684,15 +709,10 @@ function useUnsavedChoiceShared<T extends FieldValues>(
       sameChoice(saved, stored) ? null : { saved, chosen: stored }
     );
   }, [share, saved, stored]);
-  // The menu shows in the right panel and in Page settings at once, over
-  // the one form: the choice is cleared only when the last of them goes.
+  // The page left, or no longer followed: nothing unsaved is said.
   useEffect(() => {
     if (!share) return;
-    pageChoice.sharers += 1;
-    return () => {
-      pageChoice.sharers -= 1;
-      if (pageChoice.sharers === 0) setUnsavedPageChoice(null);
-    };
+    return () => setUnsavedPageChoice(null);
   }, [share]);
 }
 
