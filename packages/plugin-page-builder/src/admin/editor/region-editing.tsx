@@ -711,10 +711,12 @@ function useRegionStore({
       if (!(await writeHeldSettings())) {
         setBusy(false);
         // Its reason is said where the setting is; the button says the save
-        // didn't happen, as for any refusal.
+        // didn't happen, as for any refusal. A save's failure whichever
+        // button asked: a write the region depends on, which reads as
+        // "Retry save" under a Publish too, as a page's does.
         setFailure({
           opening: removal.opening,
-          value: { intent, reason: heldSettingRefused(area) },
+          value: { intent: "save", reason: heldSettingRefused(area) },
         });
         return false;
       }

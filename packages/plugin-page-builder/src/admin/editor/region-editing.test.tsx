@@ -589,6 +589,28 @@ describe("saving the header", () => {
     expect(held).toHaveBeenCalledTimes(2);
   });
 
+  it("reads Retry save when a held component setting is refused on the way to a publish", async () => {
+    const publish = vi.fn(() => Promise.resolve(STORED));
+    hoisted.session = sessionWith({ publish });
+    const held = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+    writeHeld = held;
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+    await waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(current().host.topBar?.busy).toBe(false));
+    expect(publish).not.toHaveBeenCalled();
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "a setting in the header couldn't be saved first.",
+    });
+  });
+
   it("is busy while the held component settings are written, so a second Save or a Discard waits", async () => {
     const saveDraft = vi.fn(() => Promise.resolve(STORED));
     hoisted.session = sessionWith({ saveDraft });
