@@ -143,8 +143,9 @@ function useClosedByFrames(): {
  * after a tap on an open one or a tap anywhere else. The state is read as
  * the finger comes down, before the tooltip's own handler closes it for any
  * press, and acted on as it lifts, after the focus the tap brings, which the
- * tooltip ignores after a press; so a tap opens it once. A pen or a mouse is
- * left to hover.
+ * tooltip ignores after a press, and the click that follows is kept from
+ * closing it again; so a tap opens it once. A pen or a mouse is left to
+ * hover.
  */
 function useTapToggle(
   open: boolean,
@@ -153,8 +154,11 @@ function useTapToggle(
 ): {
   onPointerDown: (event: React.PointerEvent) => void;
   onPointerUp: (event: React.PointerEvent) => void;
+  onClick: (event: React.MouseEvent) => void;
 } {
   const openAtPress = React.useRef(false);
+  // Whether the click on its way ends a tap, which has already toggled.
+  const tapped = React.useRef(false);
   React.useEffect(() => {
     if (!open) return;
     // A press elsewhere in the control's own document closes it, as a tap
@@ -173,7 +177,16 @@ function useTapToggle(
       if (event.pointerType === "touch") openAtPress.current = open;
     },
     onPointerUp: event => {
-      if (event.pointerType === "touch") onOpenChange(!openAtPress.current);
+      tapped.current = event.pointerType === "touch";
+      if (tapped.current) onOpenChange(!openAtPress.current);
+    },
+    // The click a tap ends with would close the tooltip the tap just
+    // opened, as the trigger closes it on any click: marked handled, the
+    // trigger leaves it, and a mouse's click still closes it.
+    onClick: event => {
+      if (!tapped.current) return;
+      tapped.current = false;
+      event.preventDefault();
     },
   };
 }

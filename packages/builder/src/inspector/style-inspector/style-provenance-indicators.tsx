@@ -198,7 +198,21 @@ export function ProvenanceDot({
    * names it, and goes there.
    */
   if (described.kind === "inherited" && answer?.jump === undefined) {
-    return <SourceTag {...sourceWords(described, variable)} />;
+    const words = sourceWords(described, variable);
+    return (
+      <>
+        <SourceTag {...words} />
+        {/* The whole source in text for a sighted keyboard user, shown on
+            focus, since the tag takes none; hidden from assistive
+            technology, which has it as the tag's name. */}
+        <span
+          className="nx-style-inspector__provenance-text"
+          aria-hidden="true"
+        >
+          {words.full}
+        </span>
+      </>
+    );
   }
   return (
     <>
@@ -246,9 +260,9 @@ const SITE_DEFAULT_TAG = "site default";
 /**
  * An inherited value's source in the tag's words and in full, with the site
  * variable it reads named first where it reads one: "Surface · Hero", "Comes
- * from Hero block style, as the Surface variable". A site default reading
- * one says "site" after it, to keep to three words ("Section padding ·
- * site").
+ * from Hero block style, as the Surface variable". One of the site's own
+ * settings reading one says "site" after it, to keep to three words
+ * ("Section padding · site", "Body font · site").
  */
 export function sourceWords(
   described: Extract<
@@ -260,8 +274,7 @@ export function sourceWords(
   if (variable === undefined) {
     return { tag: described.source, full: described.full };
   }
-  const where =
-    described.source === SITE_DEFAULT_TAG ? "site" : described.source;
+  const where = described.fromSite ? "site" : described.source;
   return {
     tag: `${variable} · ${where}`,
     full: `${described.full}, as the ${variable} variable`,
@@ -290,6 +303,8 @@ export function describeProvenance(
       source: string;
       /** The whole source, as the tag's tooltip and name say it. */
       full: string;
+      /** Whether the source is one of the site's own settings. */
+      fromSite: boolean;
     }
   | null {
   if (provenance === undefined) return null;
@@ -311,6 +326,7 @@ export function describeProvenance(
       text: `From ${place}`,
       source: `${siteTextRowBrief(role)} · ${EDITOR_WORDS.siteText.toLowerCase()}`,
       full: `Comes from ${place}`,
+      fromSite: true,
     };
   }
   // A block default reading a site setting is named as the setting: "Site
@@ -322,6 +338,7 @@ export function describeProvenance(
       text: siteDefault,
       source: SITE_DEFAULT_TAG,
       full: `Comes from ${siteDefault}`,
+      fromSite: true,
     };
   }
   // A shared style is named as the source the author chose for the block,
@@ -334,6 +351,7 @@ export function describeProvenance(
     text: `${lead} ${place}`,
     source: originBrief(from, entry, editing, controlDescendant),
     full: `Comes from ${place}`,
+    fromSite: false,
   };
 }
 

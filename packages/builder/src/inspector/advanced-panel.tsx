@@ -466,9 +466,11 @@ export function AdvancedPanel({
               id="nx-block-css-id"
               value={draft.id}
               placeholder="none"
-              aria-describedby={
-                idProblem === undefined ? undefined : "nx-css-id-problem"
-              }
+              // Only while there is a problem to point at: an absent key
+              // leaves the description its open tooltip gives it.
+              {...(idProblem === undefined
+                ? {}
+                : { "aria-describedby": "nx-css-id-problem" })}
               aria-invalid={idProblem === undefined ? undefined : true}
               onChange={event => {
                 typed();
@@ -739,7 +741,9 @@ function CssClassesField({
           placeholder="none"
           spellCheck={false}
           autoComplete="off"
-          aria-describedby={refused.length === 0 ? undefined : refusedId}
+          // Only while names were refused: an absent key leaves the
+          // description its open tooltip gives it.
+          {...(refused.length === 0 ? {} : { "aria-describedby": refusedId })}
           aria-invalid={refused.length === 0 ? undefined : true}
           onChange={event => {
             edit.begin(() => {

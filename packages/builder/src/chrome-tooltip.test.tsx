@@ -215,11 +215,12 @@ describe("a tooltip that opens on a tap", () => {
     return screen.getByRole("textbox", { name: "CSS classes" });
   }
 
-  /** A finger on the control: down, the focus it brings, up. */
+  /** A finger on the control: down, the focus it brings, up, and the click. */
   function tap(control: HTMLElement): void {
     fireEvent.pointerDown(control, { pointerType: "touch" });
     act(() => control.focus());
     fireEvent.pointerUp(control, { pointerType: "touch" });
+    fireEvent.click(control);
   }
 
   const tips = (): HTMLElement[] => screen.queryAllByRole("tooltip");
@@ -232,11 +233,29 @@ describe("a tooltip that opens on a tap", () => {
     expect(tips()[0]?.textContent).toBe("Separate names with spaces.");
   });
 
+  it("stays open after the click a tap ends with", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(tips()).toHaveLength(1);
+  });
+
   it("closes on a second tap", async () => {
     const control = renderTapTip();
     tap(control);
     await screen.findByRole("tooltip", {}, { timeout: 2000 });
     tap(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("still closes on a mouse click, as every chrome tooltip does", async () => {
+    const control = renderTapTip();
+    fireEvent.pointerMove(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    fireEvent.pointerDown(control, { pointerType: "mouse" });
+    fireEvent.pointerUp(control, { pointerType: "mouse" });
+    fireEvent.click(control);
     expect(tips()).toHaveLength(0);
   });
 

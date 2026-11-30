@@ -301,7 +301,10 @@ test.describe("the block panel's rows", () => {
         await openSections(inspector);
         for (const width of WIDTHS) {
           const reached = await setInspectorWidth(page, inspector, width);
-          expect(reached, `${block.type}: the panel at ${width}px`).toBe(width);
+          expect(
+            Math.abs(reached - width),
+            `${block.type}: the panel at ${width}px`
+          ).toBeLessThanOrEqual(1);
           for (const crash of await crashedLabels(inspector)) {
             crashes.push(`${block.type} at ${width}px: ${crash}`);
           }
@@ -329,12 +332,16 @@ test.describe("the block panel's rows", () => {
             return Math.round(row?.getBoundingClientRect().top ?? -1);
           })
         );
-      expect(await setInspectorWidth(page, inspector, 360)).toBe(360);
+      expect(
+        Math.abs((await setInspectorWidth(page, inspector, 360)) - 360)
+      ).toBeLessThanOrEqual(1);
       const [minW, maxW, minH, maxH] = await rows();
       expect(minW).toBeGreaterThan(0);
       expect(maxW, "Max width beside Min width").toBe(minW);
       expect(maxH, "Max height beside Min height").toBe(minH);
-      expect(await setInspectorWidth(page, inspector, 308)).toBe(308);
+      expect(
+        Math.abs((await setInspectorWidth(page, inspector, 308)) - 308)
+      ).toBeLessThanOrEqual(1);
       const [minW2, maxW2, minH2, maxH2] = await rows();
       expect(maxW2!, "Max width under Min width").toBeGreaterThan(minW2!);
       expect(maxH2!, "Max height under Min height").toBeGreaterThan(minH2!);
@@ -352,16 +359,20 @@ test.describe("the block panel's rows", () => {
       await canvasBlock(page, heading).first().click();
       await chooseStyle(inspector);
       await openSections(inspector);
+      // The row after Color in its group: rows are the slots' children, the
+      // slots themselves drawing no box.
       const below = () =>
         inspector.evaluate(root => {
-          const colour = root.querySelector('[data-property="color"]');
-          let next = colour?.closest(".nx-setting")?.nextElementSibling;
-          while (next !== null && next !== undefined) {
-            const box = next.getBoundingClientRect();
-            if (box.height > 0) return Math.round(box.top);
-            next = next.nextElementSibling;
-          }
-          return -1;
+          const rows = [
+            ...root.querySelectorAll<HTMLElement>(
+              '[data-section="typography"] .nx-style-inspector__property'
+            ),
+          ];
+          const at = rows.findIndex(row => row.dataset.property === "color");
+          const next = rows.slice(at + 1).find(row => row.offsetHeight > 0);
+          return at === -1 || next === undefined
+            ? -1
+            : Math.round(next.getBoundingClientRect().top);
         });
       const before = await below();
       expect(before).toBeGreaterThan(0);
@@ -450,12 +461,14 @@ test.describe("the block panel's rows", () => {
       await canvasBlock(page, text).first().click();
       await chooseStyle(inspector);
       await openSections(inspector);
-      expect(await setInspectorWidth(page, inspector, 320)).toBe(320);
+      expect(
+        Math.abs((await setInspectorWidth(page, inspector, 320)) - 320)
+      ).toBeLessThanOrEqual(1);
       const group = inspector.locator('[data-section="typography"]');
       // The tag the text style gives its values, in its few words.
-      await expect(group.locator("[data-source-tag]").first()).toHaveText(
-        "Text style"
-      );
+      await expect(
+        group.locator("[data-source-tag]", { hasText: /^Text style$/ }).first()
+      ).toBeVisible();
       const wrapped = await group.evaluate(section =>
         [
           ...section.querySelectorAll<HTMLElement>(

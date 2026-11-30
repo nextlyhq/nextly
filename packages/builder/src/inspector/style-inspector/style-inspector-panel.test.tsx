@@ -4152,11 +4152,14 @@ describe("where a control's value came from", () => {
     expect(tag).not.toBeNull();
     expect(tag?.textContent).toBe(".card");
     expect(tag?.getAttribute("aria-label")).toBe("Comes from .card");
-    expect(
-      document.querySelector(
-        '[data-property="color"] .nx-style-inspector__provenance-text'
-      )
-    ).toBeNull();
+    // And the whole source in text for a keyboard user, shown on focus: the
+    // tag takes no focus of its own. Hidden from assistive technology, which
+    // has it as the tag's name already.
+    const text = document.querySelector(
+      '[data-property="color"] .nx-style-inspector__provenance-text'
+    );
+    expect(text?.textContent).toBe(tag?.getAttribute("aria-label"));
+    expect(text?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("puts 'Set here' in TEXT too, revealed when the field has focus", () => {

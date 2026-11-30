@@ -22,7 +22,7 @@ import type { EditorState } from "../../editor-state";
 
 import { SourceTag } from "./source-tag";
 import { StyleInspectorPanel } from "./style-inspector-panel";
-import { describeProvenance } from "./style-provenance-indicators";
+import { describeProvenance, sourceWords } from "./style-provenance-indicators";
 
 beforeAll(() => {
   // Radix measures; jsdom provides no observer.
@@ -137,6 +137,53 @@ describe("the source tag's words", () => {
         tag.split(/\s+/).filter(word => word !== "·").length
       ).toBeLessThanOrEqual(3);
     }
+  });
+});
+
+describe("a source tag naming a variable", () => {
+  /** The words for a value from `from` that reads the variable `label`. */
+  function withVariable(
+    from: unknown,
+    entry: Record<string, unknown>,
+    label: string
+  ) {
+    const described = describeProvenance(
+      {
+        kind: "inherited",
+        entry: { state: "base", breakpoint: BASE_BREAKPOINT, ...entry },
+        from,
+      } as never,
+      editing as never,
+      undefined,
+      DEFAULT_TOKEN_PREFIX
+    );
+    if (described?.kind !== "inherited") throw new Error("not inherited");
+    return sourceWords(described, label);
+  }
+
+  it("keeps to three words over a Site text row: the variable, then the site", () => {
+    expect(
+      withVariable(
+        { kind: "element", tag: "root" },
+        { property: "font-family", value: "var(--site-font-body)" },
+        "Body font"
+      ).tag
+    ).toBe("Body font · site");
+  });
+
+  it("names a block style after the variable", () => {
+    expect(
+      withVariable(
+        {
+          kind: "class",
+          id: "look-hero",
+          slug: "section-hero",
+          blockType: "core/section",
+        },
+        { property: "background-color", value: "var(--site-color-surface)" },
+        "Surface"
+      ).tag
+    ).toBe("Surface · Hero");
   });
 });
 

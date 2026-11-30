@@ -182,9 +182,16 @@ describe("the Advanced fields' hints, in their tooltips", () => {
   it.each(HINTS)("%s says its hint on keyboard focus", async (label, hint) => {
     const html = advancedOf("hero");
     fireEvent.keyDown(document.body, { key: "Tab" });
-    act(() => within(html).getByLabelText(label).focus());
+    const field = within(html).getByLabelText(label);
+    act(() => field.focus());
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toContain(hint);
+    // And to a screen reader: the field is described by its open tooltip.
+    const described = (field.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map(id => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(described).toContain(hint);
   });
 
   it.each(HINTS)("%s says its hint on a tap", async (label, hint) => {
@@ -193,6 +200,7 @@ describe("the Advanced fields' hints, in their tooltips", () => {
     fireEvent.pointerDown(field, { pointerType: "touch" });
     act(() => field.focus());
     fireEvent.pointerUp(field, { pointerType: "touch" });
+    fireEvent.click(field);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toContain(hint);
   });

@@ -99,12 +99,36 @@ function textOfEveryTab(): string {
   return text;
 }
 
+/**
+ * What the panel no longer says standing: the filler, every choice's
+ * explanation (shown only right after the choice), and the hints that live
+ * in their fields' tooltips.
+ */
+const QUIET = [
+  "Nothing set here yet",
+  "Takes the space it's given.",
+  "As wide as its content.",
+  "A width you set.",
+  "Takes the height it's given.",
+  "As tall as its content.",
+  "A height you set.",
+  "Content runs edge to edge.",
+  "Blocks one under another.",
+  "Blocks side by side.",
+  "Blocks in columns and rows.",
+  "Hides only on the devices you pick",
+  "Lets a link jump here",
+  "Separate names with spaces.",
+  "Green values come from your spacing variables.",
+];
+
 describe("the block panel's help", () => {
   it.each(coreBlocks.map(block => block.name))(
-    "draws no filler line on a new %s, in any tab",
+    "draws no filler line and no standing help on a new %s, in any tab",
     type => {
       render(<InspectorPanel editor={editorFor(pageWith(type))} />);
-      expect(textOfEveryTab()).not.toContain("Nothing set here yet");
+      const text = textOfEveryTab();
+      expect(QUIET.filter(words => text.includes(words))).toEqual([]);
     }
   );
 });

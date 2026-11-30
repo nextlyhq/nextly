@@ -460,6 +460,7 @@ describe("a spacing-box side", () => {
         fireEvent.pointerDown(mark, { pointerType: "touch" });
         act(() => mark.focus());
         fireEvent.pointerUp(mark, { pointerType: "touch" });
+        fireEvent.click(mark);
       }
       const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
       expect(tip.textContent).toBe(
