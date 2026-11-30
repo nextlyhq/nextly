@@ -25,10 +25,11 @@ import {
   type TokenMode,
 } from "@nextlyhq/blocks-engine";
 
+import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { designReadOnlyReason, type LockView } from "../../inspector/inspector";
 import type { BuilderOp } from "../../op-vocabulary";
 import { nodeHasRoom } from "../../styles/class-library";
-import { lengthInPx } from "../../styles/fluid-size";
+import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { pairWords, valueText } from "./site-text-rows";
@@ -52,9 +53,6 @@ export interface TextStylePreview {
   letterSpacing?: string;
   textTransform?: string;
 }
-
-/** The sizes a preview is drawn between, in px, so every row fits its line. */
-const PREVIEW_PX = { min: 11, max: 20 } as const;
 
 /** A style's values at the widest device, which the preview shows. */
 function baseValues(styles: NodeStyles): Readonly<Record<string, StyleValue>> {
@@ -114,14 +112,13 @@ export function textStylePreview(
   const transform = read("textTransform");
   if (transform !== undefined) preview.textTransform = transform;
   const size = read("fontSize");
-  const px = size === undefined ? undefined : lengthInPx(size);
-  if (px !== undefined) {
-    const scaled = Math.min(
-      PREVIEW_PX.max,
-      Math.max(PREVIEW_PX.min, px * 0.55)
-    );
-    preview.fontSize = `${String(Math.round(scaled * 10) / 10)}px`;
-  }
+  // On the curve Default text's samples use, so a larger style always
+  // previews larger and still fits; a fluid size at the widest device.
+  const px =
+    size === undefined
+      ? undefined
+      : previewTextPx(size, DESKTOP_PREVIEW_WIDTH, SAMPLE_CURVE);
+  if (px !== undefined) preview.fontSize = `${String(px)}px`;
   return preview;
 }
 

@@ -21,6 +21,8 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CssNamesContext } from "../../inspector/css-names-context";
+import { fluidValue } from "../../styles/fluid-size";
+import { FontChoicesContext } from "./font-family-field";
 import { labelNotInName } from "../../label-in-name.fixture";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 
@@ -120,7 +122,7 @@ describe("the Site text rows", () => {
       expect(labelNotInName(row)).toBeNull();
     }
     expect(
-      siteRow(/^Heading 1, \d+ \/ [\d.]+$/).getAttribute("data-site-text")
+      siteRow(/^Heading 1, H1 · \d+ \/ [\d.]+$/).getAttribute("data-site-text")
     ).toBe("h1");
   });
 
@@ -141,8 +143,9 @@ describe("the Site text rows", () => {
       expect.stringContaining("Buttons"),
       expect.stringContaining("Captions"),
     ]);
-    expect(siteRow(/^Heading 2/).textContent).toContain("28 / 1.2");
-    expect(siteRow(/^Heading 1/).textContent).toContain("36 / 1.15");
+    // A row pointing at a type size names it, with its values.
+    expect(siteRow(/^Heading 2/).textContent).toContain("H2 · 28 / 1.2");
+    expect(siteRow(/^Heading 1/).textContent).toContain("H1 · 36 / 1.15");
     expect(siteRow(/^Body/).textContent).toContain("Your site's own");
     expect(siteRow(/^Captions/).textContent).toContain("Your site's own");
   });
@@ -156,7 +159,8 @@ describe("the Site text rows", () => {
       if (found === null) throw new Error("no preview");
       return found;
     };
-    expect(preview(/^Heading 1/).textContent).toBe("The quick survey");
+    expect(preview(/^Heading 1/).textContent).toBe("Heading 1");
+    expect(preview(/^Body/).textContent).toBe("Body text reads like this.");
     // Bigger text previews bigger, within the row's bounds.
     const px = (name: RegExp): number =>
       Number.parseFloat(preview(name).style.fontSize);
@@ -385,6 +389,33 @@ describe("a row following a text style", () => {
     styles: { base: { base: { fontSize: "56px", lineHeight: 1.05 } } },
   };
 
+  it("previews at the size the canvas measures once measured, not the style's base size", async () => {
+    // The style writes 56px at its base; the canvas draws Body at 24px
+    // (the style's size at this width, say).
+    const page = document.createElement("div");
+    page.className = "nx-pb-page";
+    page.style.fontSize = "24px";
+    document.body.append(page);
+    try {
+      render(
+        <Hosted
+          tokens={{ ...SITE, siteText: { body: { textStyle: display.id } } }}
+          groups={["type", "fonts"]}
+          classes={[display]}
+        />
+      );
+      const sample = (): number =>
+        Number.parseFloat(
+          siteRow(/^Body/).querySelector<HTMLElement>(".nx-site-text__preview")
+            ?.style.fontSize ?? ""
+        );
+      // 24px on the samples' curve: 40 × 24 / (24 + 24).
+      await waitFor(() => expect(sample()).toBe(20));
+    } finally {
+      page.remove();
+    }
+  });
+
   it("is chosen in its popup, keeping the row's own values, and says so", async () => {
     const onChange = vi.fn();
     render(
@@ -449,5 +480,137 @@ describe("a row following a text style", () => {
     );
     const last = onChange.mock.lastCall?.[0] as SiteTokenSet;
     expect(last.siteText?.h2).not.toHaveProperty("textStyle");
+  });
+});
+
+describe("the previews in real fonts and true sizes", () => {
+  const BEBAS = {
+    family: "Bebas Neue",
+    src: [{ url: "/api/media/bebas-neue.woff2", format: "woff2" }],
+    weight: "400",
+  };
+  const HEADINGS = '"Bebas Neue", sans-serif';
+  /** The site with Bebas Neue as its Headings font and a fluid H1. */
+  const FLUID: SiteTokenSet = {
+    ...SITE,
+    tokens: SITE.tokens.map(token =>
+      token.name === "font-size.h1"
+        ? {
+            ...token,
+            values: {
+              light: fluidValue(
+                { small: 32, large: 48 },
+                { min: 360, max: 1280 }
+              ),
+            },
+          }
+        : token.name === "line-height.h1"
+          ? { ...token, values: { light: "1.17" } }
+          : token
+    ),
+    siteText: Object.fromEntries(
+      (["h1", "h2", "h3", "h4", "h5", "h6"] as const).map(level => [
+        level,
+        {
+          fontSize: { $token: `font-size.${level}` },
+          lineHeight: { $token: `line-height.${level}` },
+          fontFamily: HEADINGS,
+        },
+      ])
+    ),
+  };
+
+  function WithFonts(): React.JSX.Element {
+    return (
+      <FontChoicesContext.Provider value={{ faces: [BEBAS], fromCode: [] }}>
+        <Hosted tokens={FLUID} groups={["type", "fonts"]} />
+      </FontChoicesContext.Provider>
+    );
+  }
+
+  const preview = (name: RegExp): HTMLElement => {
+    const found = siteRow(name).querySelector<HTMLElement>(
+      ".nx-site-text__preview"
+    );
+    if (found === null) throw new Error("no preview");
+    return found;
+  };
+
+  afterEach(() => {
+    document.head.querySelector("style[data-nx-panel-fonts]")?.remove();
+  });
+
+  it("draws the heading rows and the type sizes in Bebas Neue, by its preview-only name", () => {
+    render(<WithFonts />);
+    const family = preview(/^Heading 1/).style.fontFamily;
+    expect(family).toMatch(/^"?nx-panel-font-\d+"?, /);
+    // The type size H1 points at draws in the same face.
+    const specimen = document.querySelector<HTMLElement>(
+      '[data-variable-key="font-size.h1"] .nx-vars__specimen'
+    );
+    expect(specimen?.style.fontFamily).toBe(family);
+    // Loaded from the site's own media, under that name.
+    const sheet =
+      document.head.querySelector("style[data-nx-panel-fonts]")?.textContent ??
+      "";
+    expect(sheet).toContain("/api/media/bebas-neue.woff2");
+    expect(sheet).not.toContain('font-family:"Bebas Neue"');
+  });
+
+  it("names a fluid type size by its two ends, and previews it larger than H3", () => {
+    render(<WithFonts />);
+    expect(siteRow(/^Heading 1/).textContent).toContain("H1 · 32 → 48 / 1.17");
+    const px = (name: RegExp): number =>
+      Number.parseFloat(preview(name).style.fontSize);
+    expect(px(/^Heading 1/)).toBeGreaterThan(px(/^Heading 3/));
+    expect(px(/^Heading 3/)).toBeGreaterThan(px(/^Body/));
+  });
+
+  it("draws a row in the font the canvas measures once it is measured", async () => {
+    // The canvas draws Body in Arial (a text style's font at this width, say),
+    // while the row's own base font is Georgia.
+    const page = document.createElement("div");
+    page.className = "nx-pb-page";
+    page.style.fontSize = "16px";
+    page.style.fontFamily = "Arial";
+    document.body.append(page);
+    try {
+      render(
+        <Hosted
+          tokens={{
+            ...SITE,
+            siteText: { body: { fontFamily: "Georgia, serif" } },
+          }}
+          groups={["type", "fonts"]}
+        />
+      );
+      await waitFor(() =>
+        expect(preview(/^Body/).style.fontFamily).toBe("Arial")
+      );
+    } finally {
+      page.remove();
+    }
+  });
+
+  it("says what the page measures for a row that writes nothing, with its tooltip", async () => {
+    const page = document.createElement("div");
+    page.className = "nx-pb-page";
+    page.style.fontSize = "16px";
+    page.style.lineHeight = "24px";
+    document.body.append(page);
+    try {
+      render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
+      await waitFor(() =>
+        expect(siteRow(/^Body/).textContent).toContain("16 / 1.5 · site's own")
+      );
+      const chip = siteRow(/^Body/).querySelector(".nx-vars__chip");
+      expect(chip?.getAttribute("title")).toBe(
+        "Not set here. Measured on the page; your site's own CSS sets it."
+      );
+      // The page itself is left as it was.
+      expect(page.childElementCount).toBe(0);
+    } finally {
+      page.remove();
+    }
   });
 });
