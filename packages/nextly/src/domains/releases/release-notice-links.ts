@@ -45,11 +45,11 @@ export function mayReadReleaseNotices(userId: string): Promise<boolean> {
 
 /**
  * Of these releases, the ones no longer in Needs attention for `reason`: a
- * stopped release resumed, cancelled or published, or an overdue one run,
- * moved or cancelled. Asked by the Inbox of a page of open release alerts, so
- * an alert is fixed by the very rule the Releases page's Needs attention reads
- * (`releaseTabQuery`), and the two never disagree. A release deleted since is
- * not among them: its alert is closed as gone, by its link.
+ * stopped release resumed, cancelled or published, an overdue one run, moved
+ * or cancelled, or one deleted since. Asked by the Inbox of a page of open
+ * release alerts, so an alert is fixed by the very rule the Releases page's
+ * Needs attention reads (`releaseTabQuery`), and the two never disagree.
+ * Without a database to ask, none: an alert is never closed on a guess.
  */
 export async function releasesNoLongerNeedingAttention(
   ids: readonly string[],
@@ -57,19 +57,15 @@ export async function releasesNoLongerNeedingAttention(
 ): Promise<Set<string>> {
   if (ids.length === 0 || !container.has("adapter")) return new Set();
   const attention = releaseTabQuery("attention", new Date(), "soonest", reason);
-  const adapter = container.get<Pick<VersionsDbApi, "select">>("adapter");
-  const [still, existing] = await Promise.all([
-    adapter.select<{ id: string }>(RELEASES_TABLE, {
+  const still = await container
+    .get<Pick<VersionsDbApi, "select">>("adapter")
+    .select<{ id: string }>(RELEASES_TABLE, {
       columns: ["id"],
       where: {
         and: [{ column: "id", op: "IN", value: [...ids] }, ...attention.where],
       },
-    }),
-    adapter.select<{ id: string }>(RELEASES_TABLE, {
-      columns: ["id"],
-      where: { and: [{ column: "id", op: "IN", value: [...ids] }] },
-    }),
-  ]);
+    });
+  // Every release not still in the tab: one sorted since, or one gone.
   const needing = new Set(still.map(row => row.id));
-  return new Set(existing.map(row => row.id).filter(id => !needing.has(id)));
+  return new Set(ids.filter(id => !needing.has(id)));
 }

@@ -514,20 +514,40 @@ export class NoticesService {
     const present =
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return 0;
+    return this.closeAlerts(input.kind, input, tx ?? this.deps.db);
+  }
+
+  /**
+   * Mark a subject's open alerts of one kind fixed, for everyone: those of
+   * `occurrence` when given, and only those last written by `writtenBy` when
+   * given, so a check's answer closes nothing recorded after it asked.
+   */
+  private closeAlerts<TData>(
+    kind: OperationalNoticeKind<TData>,
+    scope: { subjectId: string; occurrence?: string; writtenBy?: Date },
+    writer: NoticesWriter
+  ): Promise<number> {
     const conditions: VersionsWhereCondition[] = [
-      { column: "kind", op: "=", value: input.kind.key },
-      { column: "subjectType", op: "=", value: input.kind.subjectType },
-      { column: "subjectId", op: "=", value: input.subjectId },
+      { column: "kind", op: "=", value: kind.key },
+      { column: "subjectType", op: "=", value: kind.subjectType },
+      { column: "subjectId", op: "=", value: scope.subjectId },
       { column: "resolvedAt", op: "IS NULL" },
     ];
-    if (input.occurrence !== undefined) {
+    if (scope.occurrence !== undefined) {
       conditions.push({
         column: "occurrence",
         op: "=",
-        value: input.occurrence,
+        value: scope.occurrence,
       });
     }
-    return (tx ?? this.deps.db).updateCount(
+    if (scope.writtenBy !== undefined) {
+      conditions.push({
+        column: "updatedAt",
+        op: "<=",
+        value: scope.writtenBy,
+      });
+    }
+    return writer.updateCount(
       NOTICES_TABLE,
       { resolvedAt: new Date() },
       { and: conditions }
@@ -668,11 +688,17 @@ export class NoticesService {
     )
   ): Promise<number> {
     if ("ids" in input && input.ids.length === 0) return 0;
-    const ids = await this.idsCovered(
-      input.userId,
-      { unread: true, tab: "tab" in input ? input.tab : undefined },
-      "ids" in input ? input.ids : undefined
-    );
+    // Named rows are looked up read or not: an open alert already read still
+    // heads its group in Alerts, and opening it reads the members under it.
+    // The write marks only those still unread.
+    const ids =
+      "ids" in input
+        ? await this.idsCovered(input.userId, {}, input.ids)
+        : await this.idsCovered(
+            input.userId,
+            { unread: true, tab: input.tab },
+            undefined
+          );
     return this.updateByIds(ids, { readAt: new Date() }, [
       { column: "readAt", op: "IS NULL" },
     ]);
@@ -714,10 +740,13 @@ export class NoticesService {
     if (kinds === null) return 0;
     // An alert fixed by a path that did not say so is not refused for it.
     await this.settleOpenAlerts(input.userId, kinds);
+    // Everything the named rows stand for, groups included, so a request
+    // that would reach an open alert through its group is refused whole too.
+    const ids = await this.idsCovered(input.userId, {}, input.ids);
     const open = await new NoticeQuery(this.deps.db, input.userId, kinds, {
       tab: "alerts",
       open: true,
-    }).ids(input.ids);
+    }).ids(ids);
     if (open.length > 0) {
       throw NextlyError.conflict({
         message:
@@ -725,7 +754,6 @@ export class NoticesService {
         logContext: { reason: "notice-done-open-alert", count: open.length },
       });
     }
-    const ids = await this.idsCovered(input.userId, {}, input.ids);
     // Asked again in the write, so an alert reopened since is not filed away.
     return this.updateByIds(ids, { doneAt: new Date() }, [
       { column: "doneAt", op: "IS NULL" },
@@ -817,6 +845,9 @@ export class NoticesService {
       );
     });
     if (asked.length === 0) return;
+    // Only what was open when the kinds were asked is closed by their answer:
+    // an alert written since (the problem back again) is not.
+    const checkedAt = new Date();
     const open = await new NoticeQuery(this.deps.db, userId, asked, {
       tab: "alerts",
       open: true,
@@ -824,16 +855,24 @@ export class NoticesService {
     for (const [key, subjects] of open) {
       const kind = registeredNoticeKind(key);
       if (kind?.intent !== "operational") continue;
+      const ids = [...subjects.keys()];
       const fixed = new Set<string>();
       if (kind.resolve !== undefined) {
-        for (const id of await kind.resolve(subjects)) fixed.add(id);
-      }
-      if (kind.link !== undefined) {
-        const links = await kind.link(subjects);
-        for (const id of subjects) if (!links.has(id)) fixed.add(id);
+        // A kind that can tell answers for a gone subject too, and answers
+        // none when it cannot ask, so its link is not read as "gone" here.
+        for (const id of await kind.resolve(ids)) fixed.add(id);
+      } else if (kind.link !== undefined) {
+        const links = await kind.link(ids);
+        for (const id of ids) if (!links.has(id)) fixed.add(id);
       }
       for (const subjectId of fixed) {
-        await this.resolve({ kind, subjectId });
+        for (const occurrence of subjects.get(subjectId) ?? []) {
+          await this.closeAlerts(
+            kind,
+            { subjectId, occurrence, writtenBy: checkedAt },
+            this.deps.db
+          );
+        }
       }
     }
   }

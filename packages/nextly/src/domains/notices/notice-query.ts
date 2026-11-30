@@ -31,6 +31,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  max,
   notExists,
   or,
   type SQL,
@@ -299,23 +300,42 @@ export class NoticeQuery {
   }
 
   /**
-   * The subjects of the person's open alerts among the filter, by kind: what
-   * a read asks each kind whether it is fixed. At most `limit` of them.
+   * The person's open alerts among the filter, by kind, then subject, with
+   * each subject's open occurrences: what a read asks each kind whether it is
+   * fixed, and closes by occurrence. At most `limit` subjects and occurrences,
+   * the most recently written first, so the alerts a person is looking at are
+   * the ones checked.
    */
-  async openSubjects(limit: number): Promise<Map<string, string[]>> {
+  async openSubjects(
+    limit: number
+  ): Promise<Map<string, Map<string, string[]>>> {
     const t = this.table;
     const rows = await this.drizzle()
-      .select({ kind: t.kind, subjectId: t.subjectId })
+      .select({
+        kind: t.kind,
+        subjectId: t.subjectId,
+        occurrence: t.occurrence,
+      })
       .from(t)
       .where(and(this.matches(t), openAlert(t)))
-      .groupBy(t.kind, t.subjectId)
+      .groupBy(t.kind, t.subjectId, t.occurrence)
+      .orderBy(desc(max(t.updatedAt)), t.kind, t.subjectId, t.occurrence)
       .limit(limit);
-    const byKind = new Map<string, string[]>();
+    const byKind = new Map<string, Map<string, string[]>>();
     for (const row of rows) {
-      if (typeof row.kind !== "string" || typeof row.subjectId !== "string") {
+      if (
+        typeof row.kind !== "string" ||
+        typeof row.subjectId !== "string" ||
+        typeof row.occurrence !== "string"
+      ) {
         continue;
       }
-      byKind.set(row.kind, [...(byKind.get(row.kind) ?? []), row.subjectId]);
+      const subjects = byKind.get(row.kind) ?? new Map<string, string[]>();
+      subjects.set(row.subjectId, [
+        ...(subjects.get(row.subjectId) ?? []),
+        row.occurrence,
+      ]);
+      byKind.set(row.kind, subjects);
     }
     return byKind;
   }

@@ -23,6 +23,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { ServiceContainer } from "../../../services";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
 import { WORKFLOW_ASSIGNED_NOTICE } from "../../workflows/workflow-notices";
@@ -44,6 +45,9 @@ afterEach(async () => {
 /** Subjects whose problem the kinds' `resolve` reports as over. */
 let fixedNow = new Set<string>();
 
+/** Run once while the next check is asking, before it answers. */
+let duringCheck: (() => Promise<void>) | undefined;
+
 /** A critical alert, fixed by its area or found fixed when it is read. */
 const broken = defineNoticeKind({
   key: "test.broken",
@@ -53,7 +57,12 @@ const broken = defineNoticeKind({
   subjectType: "thing",
   data: z.object({ title: z.string() }),
   render: data => ({ title: `${data.title} is broken` }),
-  resolve: async ids => new Set(ids.filter(id => fixedNow.has(id))),
+  resolve: async ids => {
+    const during = duringCheck;
+    duringCheck = undefined;
+    await during?.();
+    return new Set(ids.filter(id => fixedNow.has(id)));
+  },
 });
 
 /** An alert that is not critical, grouped by the address it failed at. */
@@ -95,6 +104,7 @@ const postsDown = defineNoticeKind({
 
 beforeEach(() => {
   fixedNow = new Set();
+  duringCheck = undefined;
   registerNoticeKind(broken);
   registerNoticeKind(failed);
   registerNoticeKind(assigned);
@@ -447,6 +457,81 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect((await notices.find({ userId: alice, tab: "alerts" })).total).toBe(
       4
     );
+  });
+
+  it("closes only what was open when the check asked, not the problem reported again meanwhile", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const input = {
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      data: { title: "Email" },
+    };
+    await notices.record({ ...input, occurrence: "1" });
+    fixedNow = new Set(["s1"]);
+    // While the check asks, the problem comes back as a new occurrence.
+    duringCheck = async () => {
+      await notices.record({ ...input, occurrence: "2" });
+    };
+
+    expect(await notices.counts(alice)).toMatchObject({
+      alerts: 1,
+      critical: 1,
+    });
+  });
+
+  it("refuses Done whole when the row named stands for a group with an alert still open", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const subjectId of ["d1", "d2"]) {
+      await notices.record({
+        kind: failed,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { address: "orders.example.com" },
+      });
+    }
+    const [head] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    expect(head?.group?.count).toBe(2);
+    // The head is fixed but still unread, so it still stands for the group,
+    // whose other member is open.
+    await notices.resolve({ kind: failed, subjectId: head!.subject.id });
+
+    await expect(
+      notices.markDone({ userId: alice, ids: [head!.id] })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(
+      (await notices.find({ userId: alice, tab: "alerts", done: true })).total
+    ).toBe(0);
+  });
+
+  it("reads a group's unread members when its head, an open alert, was already read", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const subjectId of ["d1", "d2"]) {
+      await notices.record({
+        kind: failed,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { address: "orders.example.com" },
+      });
+    }
+    const [head] = (
+      await notices.find({ userId: alice, tab: "alerts", open: true })
+    ).rows;
+    // The head read on its own, as no path through the service does today.
+    await current!.adapter.updateCount(
+      NOTICES_TABLE,
+      { readAt: new Date() },
+      { and: [{ column: "id", op: "=", value: head!.id }] }
+    );
+    expect((await notices.counts(alice)).total).toBe(1);
+
+    expect(await notices.markRead({ userId: alice, ids: [head!.id] })).toBe(1);
+    expect((await notices.counts(alice)).total).toBe(0);
   });
 
   it("records an alert for everyone holding its audience, and for a new holder on the next report", async () => {

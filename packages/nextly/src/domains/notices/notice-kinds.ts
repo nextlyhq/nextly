@@ -236,11 +236,12 @@ export interface OperationalNoticeKind<TData = unknown>
    */
   critical?: boolean;
   /**
-   * Of these subjects with open alerts, the ones whose problem is over now:
-   * asked when a person's open alerts are read, so an alert closes when its
-   * subject was fixed by a path that did not say so. A subject that is gone
-   * closes its alerts without being asked. Omitted, an alert closes only
-   * when its area resolves it.
+   * Of these subjects with open alerts, the ones whose problem is over now,
+   * a subject that no longer exists included: asked when a person's open
+   * alerts are read, so an alert closes when its subject was fixed by a path
+   * that did not say so. When it cannot tell (its store is not reachable),
+   * it reports none, and the alerts stay open. Omitted, an alert closes when
+   * its area resolves it, or when its `link` finds the subject gone.
    */
   resolve?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
 }
