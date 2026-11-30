@@ -18,6 +18,9 @@
  * Also here:
  * - in production, the definitions are read through REST and the Direct API, and a user's value
  *   in a custom field is written through REST and read back;
+ * - in production, the way a field still reaches a deployed site works: a field defined in code
+ *   (`users.fields`) gets its definition and its `user_ext` column from what `nextly migrate`
+ *   runs (`provisionUserFieldTables`), refused by none of the roads above;
  * - in development with `showBuilder: false`, the admin's roads (REST and the stand-alone routes)
  *   are refused with the "turned off" refusal, while the code's roads (the Direct API and the
  *   dispatcher called directly) go ahead, as the builder's own code-side saves do: that setting
@@ -46,6 +49,9 @@ import { PATCH as reorderUserFieldsRoute } from "../api/user-fields-reorder";
 import { buildClaims } from "../auth/jwt/claims";
 import { signAccessToken } from "../auth/jwt/sign";
 import { resetSessionStandingForTests } from "../auth/session/session-standing";
+import { createLogger } from "../cli/utils/logger";
+import { provisionUserFieldTables } from "../cli/commands/migrate";
+import { text } from "../collections/fields/helpers";
 import { dispatchUserFields } from "../dispatcher/handlers/user-field-dispatcher";
 import type { UserExtSchemaService } from "../domains/users/services/user-ext-schema-service";
 import type { UserFieldDefinitionService } from "../domains/users/services/user-field-definition-service";
@@ -506,6 +512,28 @@ describe.each(getConfiguredTestDialects())(
         }
       }
     );
+
+    it("lets `nextly migrate` bring a field defined in code to a production database", async () => {
+      await superAdminSession();
+      const before = await userFieldState(dialect);
+      expect(before.columns).not.toContain("office");
+
+      await underEnv("production", () =>
+        provisionUserFieldTables(
+          { fields: [text({ name: "office", label: "Office" })] },
+          t.adapter,
+          createLogger({ quiet: true })
+        )
+      );
+
+      const after = await userFieldState(dialect);
+      expect(after.columns).toEqual(expect.arrayContaining(["office"]));
+      expect(JSON.stringify(after.definitions)).toContain("office");
+      // The fields made before stay as they were.
+      expect(after.columns).toEqual(
+        expect.arrayContaining(["department", "team"])
+      );
+    });
 
     it("reads the definitions, and writes and reads a user's value, in production", async () => {
       await superAdminSession();
