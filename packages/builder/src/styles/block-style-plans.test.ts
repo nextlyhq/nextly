@@ -100,7 +100,7 @@ describe("a new block style", () => {
     // Outline carrying every mark a style can: ★, hidden and locked.
     const marked = library.map(entry =>
       entry === outline
-        ? { ...outline, hidden: true as const, locked: true }
+        ? { ...outline, hidden: true as const, locked: true as const }
         : entry
     );
     const starred = withDefaultBlockStyle(marked, "core/button", outline.id);
