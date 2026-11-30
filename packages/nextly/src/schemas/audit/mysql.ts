@@ -90,6 +90,11 @@ function attributionColumnSet() {
       length: ATTRIBUTION_ID_LENGTH,
     }),
     approvedVia: varchar("approved_via", { length: ATTRIBUTION_WORD_LENGTH }),
+    // What was decided where: "approved" or "refused". NULL on a row that
+    // records no decision, which reads as approved, as every earlier row did.
+    approvalDecision: varchar("approval_decision", {
+      length: ATTRIBUTION_WORD_LENGTH,
+    }),
     grantId: varchar("grant_id", { length: ATTRIBUTION_ID_LENGTH }),
     undoesSessionId: varchar("undoes_session_id", {
       length: ATTRIBUTION_ID_LENGTH,
