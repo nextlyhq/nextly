@@ -153,29 +153,42 @@ function openEveryGroup(): void {
   }
 }
 
-/** What one field shows, by its label: the nth field of that name. */
-function field(label: string, nth = 0) {
+/** The nth field drawn under a label, by the label's own words. */
+function fieldElement(label: string, nth: number): HTMLElement {
   const fields = [
     ...document.querySelectorAll<HTMLElement>(".nx-inspector__field"),
-  ].filter(element => {
-    const own = element.querySelector("label");
-    return own?.firstChild?.textContent?.trim() === label;
-  });
+  ].filter(
+    element =>
+      element.querySelector("label")?.firstChild?.textContent?.trim() === label
+  );
   const shown = fields[nth];
   if (shown === undefined) throw new Error(`no field ${label} #${nth}`);
+  return shown;
+}
+
+/** An attribute's value, or `null` where the element or the value is absent. */
+function attribute(element: Element | null, name: string): string | null {
+  return element === null ? null : element.getAttribute(name);
+}
+
+/** What one field shows, by its label: the nth field of that name. */
+function field(label: string, nth = 0) {
+  const shown = fieldElement(label, nth);
   const box = shown.querySelector("input");
   const swatch = shown.querySelector<HTMLElement>(
     ".nx-style-inspector__swatch"
   );
   const tag = shown.querySelector("[data-source-tag]");
+  const names = shown.querySelector(".nx-css-names");
   return {
-    tag: tag?.textContent ?? null,
-    whole: tag?.getAttribute("aria-label") ?? null,
-    placeholder: box?.placeholder ?? null,
-    value: box?.value ?? null,
-    painted: swatch?.style.getPropertyValue("--nx-swatch") || null,
-    swatchInherited: swatch?.hasAttribute("data-inherited") ?? false,
-    cssNames: shown.querySelector(".nx-css-names")?.textContent ?? null,
+    tag: tag === null ? null : tag.textContent,
+    whole: attribute(tag, "aria-label"),
+    placeholder: attribute(box, "placeholder"),
+    value: box === null ? null : box.value,
+    painted:
+      swatch === null ? null : swatch.style.getPropertyValue("--nx-swatch"),
+    swatchInherited: attribute(swatch, "data-inherited") !== null,
+    cssNames: names === null ? null : names.textContent,
   };
 }
 

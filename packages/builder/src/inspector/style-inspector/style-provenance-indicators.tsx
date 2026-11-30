@@ -396,16 +396,29 @@ function originBrief(
   if (!defaults && entry.breakpoint !== editing.breakpoint) {
     parts.push(editing.labelOf(entry.breakpoint));
   }
-  // The state only where the value is the edited values' own ("Normal"):
-  // another tier is named as the tier ("Block defaults", "Primary style"),
-  // the state it was set in left to the whole source in the tooltip.
-  if (ownBlock && entry.state !== editing.state) {
-    parts.push(stateLabel(entry.state));
-  }
+  parts.push(ownStateBrief(ownBlock, entry, editing));
   const named = parts.filter(part => part !== undefined);
-  return named.length === 0
-    ? (editing.ownName ?? "this block")
-    : named.join(" · ");
+  return named.length === 0 ? ownWords(editing) : named.join(" · ");
+}
+
+/**
+ * The state a value was set in, in a tag, only where the value is the
+ * edited values' own ("Normal"): another tier is named as the tier ("Block
+ * defaults", "Primary style"), its state left to the tooltip's whole source.
+ */
+function ownStateBrief(
+  ownBlock: boolean,
+  entry: StyleTraceEntry,
+  editing: EditedAddress
+): string | undefined {
+  return ownBlock && entry.state !== editing.state
+    ? stateLabel(entry.state)
+    : undefined;
+}
+
+/** What the edited values are called: "this block", or "this style". */
+function ownWords(editing: EditedAddress): string {
+  return editing.ownName ?? "this block";
 }
 
 /** {@link originSubject}'s tiers, in the words a one-row caption can hold. */
@@ -511,7 +524,7 @@ function originSubject(
     case "node":
       if (origin.id !== editing.nodeId)
         return enclosingName(editing, origin.id);
-      return control ?? editing.ownName ?? "this block";
+      return control ?? ownWords(editing);
   }
 }
 

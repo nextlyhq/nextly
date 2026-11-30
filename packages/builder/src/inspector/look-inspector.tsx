@@ -61,6 +61,7 @@ import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
   useLookTarget,
   type SharedStylesHost,
+  type StyleTarget,
 } from "./style-inspector/style-target";
 
 /** What the host lends the inspector while a look is edited on its own. */
@@ -197,6 +198,19 @@ function useStandInCascade(
       entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
     };
   }, [trace, formatVersion, kind, blockType, styles]);
+}
+
+/**
+ * What the look's controls edit and read: the look, read over the stand-in
+ * carrying its values while the host compiles one, so the stand-in's
+ * provenance is the look's; else the look alone, with the page's cascade.
+ */
+function overStandIn(
+  target: StyleTarget,
+  standIn: PageStyleCascade | undefined
+): { target: StyleTarget; cascade?: PageStyleCascade } {
+  if (standIn === undefined || target.kind !== "shared") return { target };
+  return { target: { ...target, standIn: true }, cascade: standIn };
 }
 
 /**
@@ -391,9 +405,7 @@ export function LookInspector({
             {...style}
             state={state}
             editor={stand}
-            {...(standIn === undefined || target.kind !== "shared"
-              ? { target }
-              : { target: { ...target, standIn: true }, cascade: standIn })}
+            {...overStandIn(target, standIn)}
             sideOrientation={sideOrientation}
           />
         </StateTint>
