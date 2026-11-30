@@ -18,6 +18,12 @@ import type { ActionBy } from "../component-actions-contract";
 
 export type { TemplateAction, TemplateStart };
 
+/**
+ * One part of the Article start a collection's field fills: its title, its
+ * first image, its first date, and its body.
+ */
+export type ArticlePart = "title" | "image" | "date" | "body";
+
 /** Where the template actions are served, under the plugin's route prefix. */
 export const TEMPLATE_ACTIONS_ROUTE_PATH = "/templates/actions";
 
@@ -129,6 +135,12 @@ export interface TemplateActionResult {
    * Blank. A dry run answers it, so a client offers the same default.
    */
   readonly start?: TemplateStart;
+  /**
+   * For a `create-template`: the parts the collection's Article start
+   * connects to its fields, in the order the dialog names them, whichever
+   * start is asked. A part whose field the collection lacks is left out.
+   */
+  readonly connects?: readonly ArticlePart[];
   /**
    * For an applied `set-template-address`: how many of the collection's
    * entries wait for an address another document holds, unserved until it
