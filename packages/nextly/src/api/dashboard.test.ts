@@ -359,11 +359,38 @@ describe("getDashboardActivity", () => {
     expect(options).not.toHaveProperty("agentSessionId");
   });
 
+  it("narrows the feed to agents only, to one person's agents, or to one door", async () => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+
+    await getDashboardActivity(
+      makeReq(
+        "http://x/api/dashboard/activity?agents=only&for=5A1C7E0E-0B7A-4C55-9D3E-6F1E2A3B4C5D&door=chat-app"
+      )
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentsOnly: true,
+        // A user id is matched in the spelling it is stored in.
+        agentsFor: "5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d",
+        door: "chat-app",
+      })
+    );
+  });
+
   it.each([
+    ["an agents value other than only", "agents=all"],
+    ["a person that is not a user's id", "for=nx_live_abc_def"],
+    ["a door there is none of", "door=fax"],
     ["an empty agent", "agent="],
     ["an agent name too long to be stored", `agent=${"x".repeat(192)}`],
     ["a session that is not an id", "session=nx_live_abc_def"],
-    ["a session shaped like a short credential", "session=glpat-AbCdEfGhIjKlMnOpQrSt"],
+    [
+      "a session shaped like a short credential",
+      "session=glpat-AbCdEfGhIjKlMnOpQrSt",
+    ],
     ["an agent name holding a NUL", "agent=%00"],
   ])("refuses %s rather than answering everything", async (_, query) => {
     const getRecentActivity = vi.fn();

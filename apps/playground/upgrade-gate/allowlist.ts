@@ -789,4 +789,38 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     dialects: ["mysql"],
     reason: ATTRIBUTION_INDEX_ADDED,
   },
+  {
+    operation: "add column activity_log.approval_decision: text null",
+    dialects: ["sqlite"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation: "add column audit_log.approval_decision: text null",
+    dialects: ["sqlite"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column activity_log.approval_decision: character varying(16) null",
+    dialects: ["postgresql"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column audit_log.approval_decision: character varying(16) null",
+    dialects: ["postgresql"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column activity_log.approval_decision: varchar(16) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column audit_log.approval_decision: varchar(16) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: ATTRIBUTION_COLUMN_ADDED,
+  },
 ];

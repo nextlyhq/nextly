@@ -307,4 +307,100 @@ describe("attribution columns", () => {
     expect(columns.approvedVia).toBeNull();
     expect(columns.approvalRequestId).toBe("req-1");
   });
+
+  describe("an approval's decision", () => {
+    const approval = {
+      requestId: "req-1",
+      approvedBy: "user-1",
+      via: "phone",
+    } as const;
+
+    it("stores a refused request as refused, beside who decided and where", () => {
+      expect(
+        attributionColumns({ approval: { ...approval, decision: "refused" } })
+          .columns
+      ).toMatchObject({
+        approvalRequestId: "req-1",
+        approvedByUserId: "user-1",
+        approvedVia: "phone",
+        approvalDecision: "refused",
+      });
+      expect(
+        attributionColumns({ approval: { ...approval, decision: "approved" } })
+          .columns.approvalDecision
+      ).toBe("approved");
+    });
+
+    it("stores no decision when none is given, which reads as approved", () => {
+      expect(
+        attributionColumns({ approval }).columns.approvalDecision
+      ).toBeNull();
+    });
+
+    it("refuses a decision it does not know, keeping the rest of the approval", () => {
+      const { columns, refused } = attributionColumns({
+        approval: { ...approval, decision: "maybe" as never },
+      });
+      expect(refused).toEqual(["approval.decision"]);
+      expect(columns).toMatchObject({
+        approvalDecision: null,
+        approvalRequestId: "req-1",
+      });
+    });
+  });
+
+  describe("input its types would not allow", () => {
+    // The mapping never throws, whatever a caller that bypassed the types
+    // hands it: a part it cannot read is refused like any malformed part.
+    it("refuses a deployment that is not an object", () => {
+      const result = () =>
+        attributionColumns({ deployment: "local" as never, door: "command" });
+      expect(result).not.toThrow();
+      expect(result().refused).toEqual(["deployment"]);
+      expect(result().columns).toMatchObject({
+        door: "command",
+        deploymentHost: null,
+      });
+    });
+
+    it("refuses a commit that is not a string", () => {
+      const result = () =>
+        attributionColumns({
+          deployment: { pipeline: "Vercel build", commit: 1234567 as never },
+        });
+      expect(result).not.toThrow();
+      expect(result().refused).toEqual(["deployment.commit"]);
+      expect(result().columns).toMatchObject({
+        deploymentHost: "Vercel build",
+        deploymentCommit: null,
+      });
+    });
+  });
+
+  describe("a command-line sign-in or agent pass, by its own id", () => {
+    const NCC = "ncc_0123456789abcdef0123456789abcdef";
+
+    it("keeps the id a sign-in or pass is issued under", () => {
+      expect(
+        attributionColumns({ door: "command", credentialId: NCC }).columns
+          .credentialId
+      ).toBe(NCC);
+    });
+
+    it.each([
+      ["a wrong prefix", "ncx_0123456789abcdef0123456789abcdef"],
+      ["one character short", "ncc_0123456789abcdef0123456789abcde"],
+      ["one character long", "ncc_0123456789abcdef0123456789abcdef0"],
+      ["upper case", "ncc_0123456789ABCDEF0123456789ABCDEF"],
+      ["a trailing newline", `${NCC}\n`],
+      [
+        "a whole refresh token",
+        `nxcli_${NCC}.0.${"a".repeat(43)}.${"b".repeat(43)}`,
+      ],
+    ])("still refuses %s", (_, value) => {
+      const { columns, refused } = attributionColumns({ credentialId: value });
+      expect(refused).toEqual(["credentialId"]);
+      expect(columns.credentialId).toBeNull();
+    });
+  });
 });
