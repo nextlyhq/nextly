@@ -799,6 +799,29 @@ export interface PageContext {
     claim?: ReadClaim
   ): Promise<string | null>;
   /**
+   * Resolve many entry references at once to the address each is served at
+   * and its title, as a visitor reads the entry: `null` for one the visitor
+   * may not read (a draft, a deleted entry, one its collection's read access
+   * withholds) or that is served at no address. Answered in the order asked.
+   *
+   * For a block that names its links by their entries' titles, such as a
+   * Menu. The entries are read in one batch per collection, not one read per
+   * link, so a long menu costs a page few reads. The title is the field the
+   * collection names its entries with (its `useAsTitle`, else the
+   * conventional names the admin falls back to); absent where it has none.
+   *
+   * Optional: a host without it is asked `resolveEntryPath` for each link,
+   * and the links carry no titles.
+   *
+   * @experimental
+   */
+  resolveEntryLinks?(
+    refs: readonly { readonly collection: string; readonly id: string }[],
+    claim?: ReadClaim
+  ): Promise<
+    readonly ({ readonly path: string; readonly title?: string } | null)[]
+  >;
+  /**
    * What a collection list reads ahead for the entries it draws. Absent, each
    * entry's reads are made as it is drawn.
    *
