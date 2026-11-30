@@ -393,11 +393,16 @@ describe("a look's sides, named by the site's direction", () => {
     return canvas;
   }
 
-  /** Open the Border section, which is folded while Spacing is open. */
+  /**
+   * Open the Border section, which is folded while Spacing is open, with
+   * its width's sides listed: "Same on all sides" turned off.
+   */
   function openBorder(): void {
     const border = screen.getByRole("button", { name: /^Border/ });
     if (border.getAttribute("aria-expanded") !== "true")
       fireEvent.click(border);
+    const linked = screen.getByRole("button", { name: "Same on all sides" });
+    if (linked.getAttribute("aria-pressed") === "true") fireEvent.click(linked);
   }
 
   afterEach(() => {
@@ -432,9 +437,9 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
+      "Right",
       "Bottom",
       "Left",
-      "Right",
     ]);
     expect(labelsOf("borderRadius")).toEqual([
       "Top left",
@@ -455,8 +460,8 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
-      "Bottom",
       "Right",
+      "Bottom",
       "Left",
     ]);
     expect(labelsOf("borderRadius")).toEqual([

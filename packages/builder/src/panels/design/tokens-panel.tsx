@@ -71,15 +71,13 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeFields } from "./fluid-popover";
+import { FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
   SPACING_STEPS_GROUP,
-  fluidRangeOf,
   isSpacingStep,
-  setFluidRange,
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
@@ -498,9 +496,9 @@ function TypeTabSiteText({
 }
 
 /**
- * The site's fluid range, where the view lists the type scale: the Type
- * tab, or a view of every group. Changing it remakes every size made with
- * "Fluid…", in the same edit, so it saves and undoes as one.
+ * "Screen sizes for fluid text", where the view lists the type scale: the
+ * Text tab, or a view of every group. Changing a width remakes every size
+ * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */
 function TypeTabRange({
   groups,
@@ -515,11 +513,7 @@ function TypeTabRange({
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeFields
-      range={fluidRangeOf(tokens)}
-      onRange={range => onChange(setFluidRange(tokens, range))}
-      readOnly={readOnly}
-    />
+    <FluidRangeBox tokens={tokens} onChange={onChange} readOnly={readOnly} />
   );
 }
 
@@ -785,6 +779,11 @@ interface ListPart {
   readonly foldKey: string;
   readonly addTo: string;
   readonly empty: string;
+  /**
+   * What its add row is named for, beside the words it draws ("Add spacing
+   * to Spacing steps"), so it is told apart from the group's own.
+   */
+  readonly into: string;
 }
 
 /**
@@ -873,6 +872,7 @@ function spacingSections(
         foldKey: SPACING_STEPS_FOLD,
         addTo: SPACING_STEPS_GROUP,
         empty: DESIGN_ORDER_WORDS.noSpacingSteps,
+        into: DESIGN_ORDER_WORDS.spacingSteps,
       },
     },
   ];
@@ -1237,6 +1237,7 @@ function Group({
         <GroupEnd
           group={group}
           named={named}
+          into={part?.into}
           folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
@@ -1349,11 +1350,14 @@ function GroupHead({
 function GroupEnd({
   group,
   named,
+  into,
   folded,
   onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
+  /** The list's own heading, where it is a group's second list. */
+  into: string | undefined;
   /** Folded, a group ends with nothing, but for the colours' last. */
   folded: boolean;
   onAdd: OnAdd;
@@ -1365,7 +1369,7 @@ function GroupEnd({
   if (folded && named === undefined) return null;
   return (
     <>
-      <AddRows group={group} onAdd={onAdd} />
+      <AddRows group={group} onAdd={onAdd} into={into} />
       {named === undefined ? null : <NewGroupButton />}
     </>
   );

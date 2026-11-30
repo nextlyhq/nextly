@@ -32,7 +32,11 @@
  *
  * @module style-sides
  */
-import type { LogicalSidesShape } from "@nextlyhq/blocks-engine";
+import {
+  sameStyleValue,
+  type LogicalSidesShape,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 
 import type { SideOrientation } from "./side-orientation";
 import type { StyleControl } from "./style-controls";
@@ -229,4 +233,105 @@ export function physicalCornerName(
   return block === undefined || inline === undefined
     ? undefined
     : `${block} ${inline}`;
+}
+
+/**
+ * The properties whose four sides are drawn as ONE value with a "Same on all
+ * sides" toggle, by the field holding the sides: a border's width. Not the
+ * spacing box's margin and padding, which draw a box of their own, nor a
+ * position's offsets, which are the pin's.
+ */
+const LINKED_SIDES: Readonly<Record<string, string>> = { border: "width" };
+
+/** Four sides drawn as one value, and the field they sit under. */
+export interface LinkedSides {
+  /** The field holding the four sides (`["width"]`): clearing it clears all four. */
+  readonly path: readonly string[];
+  /** The four side controls, in the shorthand's order ({@link LOGICAL_SIDES}). */
+  readonly sides: readonly StyleControl[];
+}
+
+/**
+ * A property's four sides drawn as one value, or `undefined`: only for a
+ * property that links its sides, and only while all four are drawn. A block
+ * drawing fewer (a Divider's top border alone) keeps its own fields.
+ *
+ * @param property - the catalog key
+ * @param controls - the controls the property is drawn with
+ * @returns the field and its four sides, or `undefined`
+ */
+export function linkedSideGroup(
+  property: string,
+  controls: readonly StyleControl[]
+): LinkedSides | undefined {
+  const field = LINKED_SIDES[property];
+  if (field === undefined) return undefined;
+  const sides = LOGICAL_SIDES.map(side =>
+    controls.find(
+      control =>
+        control.path.length === 2 &&
+        control.path[0] === field &&
+        control.path[1] === side
+    )
+  );
+  if (sides.some(control => control === undefined)) return undefined;
+  return { path: [field], sides: sides as readonly StyleControl[] };
+}
+
+/**
+ * A side's place going round the box as an author names it: Top, Right,
+ * Bottom, Left. `undefined` where the side has no plain name.
+ */
+const ROUND_THE_BOX = ["top", "right", "bottom", "left"] as const;
+
+/**
+ * Linked sides in the order they are listed once split: Top, Right, Bottom,
+ * Left, as the element's axes name them, so a right-to-left element lists its
+ * inline start second. Where no side has a plain name (the canvas has not
+ * said which way the element runs, or it runs vertically) the shorthand's
+ * order stands, which is the same order on a left-to-right page.
+ *
+ * @param sides - side controls, each at `[field, side]`
+ * @param axes - the edited element's writing mode and direction, or none
+ * @returns the same controls, going round the box
+ */
+export function sidesAroundTheBox(
+  sides: readonly StyleControl[],
+  axes: SideOrientation | undefined
+): readonly StyleControl[] {
+  if (axes === undefined) return sides;
+  const placeOf = (control: StyleControl): number => {
+    const side = control.path[control.path.length - 1] ?? "";
+    const name = isLogicalSide(side) ? physicalSideName(side, axes) : undefined;
+    return name === undefined ? -1 : ROUND_THE_BOX.indexOf(name);
+  };
+  if (sides.some(control => placeOf(control) === -1)) return sides;
+  return [...sides].sort((a, b) => placeOf(a) - placeOf(b));
+}
+
+/**
+ * Whether four sides hold one value: each the same as the first, unset ones
+ * included, so a border set on one side only reads as sides that differ.
+ * Compared as the style compiler reads values, so a variable's keys may come
+ * in any order.
+ */
+export function sidesAgree(
+  values: readonly (StyleValue | undefined)[]
+): boolean {
+  const [first, ...rest] = values;
+  return rest.every(value =>
+    value === undefined || first === undefined
+      ? value === first
+      : sameStyleValue(value, first)
+  );
+}
+
+/**
+ * The one value sides take when linked again: the first side's, going round
+ * the box, or the first that holds one.
+ */
+export function linkedValueOf(
+  values: readonly (StyleValue | undefined)[]
+): StyleValue | undefined {
+  return values.find(value => value !== undefined);
 }
