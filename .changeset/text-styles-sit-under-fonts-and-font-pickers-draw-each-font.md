@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 Design's Type tab reads top to bottom: Fonts, then Text styles, then Site text with "How text works" on its header, then "Screen sizes for fluid text", the type scale, and the font and weight values. Fonts, Text styles, Site text and the screen sizes fold like the tab's other groups; on a first visit only Fonts is open, and a folded section shows what it holds ("3 styles", "360 → 1280px").
