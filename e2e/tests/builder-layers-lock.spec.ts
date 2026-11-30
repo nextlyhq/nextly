@@ -434,7 +434,12 @@ test.describe("a block locked in Layers", () => {
       };
       return [box(verb), box(reason)];
     });
-    expect(reasonBox?.top ?? 0).toBeGreaterThanOrEqual(verbBox?.bottom ?? 0);
+    // Both parts drawn, so the comparison below measures them rather than
+    // two missing boxes read as zero.
+    if (verbBox === null || reasonBox === null) {
+      throw new Error("the Delete item lost its verb or its reason part");
+    }
+    expect(reasonBox.top).toBeGreaterThanOrEqual(verbBox.bottom);
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 

@@ -600,7 +600,10 @@ describe("the canvas's right-click menu", () => {
       const down = screen
         .getAllByRole("menuitem")
         .find(item => item.textContent?.startsWith("Move down"));
-      expect(down?.getAttribute("data-disabled")).not.toBeNull();
+      // Offered first, so a menu that dropped it fails here rather than
+      // reading its missing attribute as present.
+      expect(down).toBeDefined();
+      expect(down?.getAttribute("data-disabled")).toBe("");
     });
 
     it("leaves out Select parent at the page's top level", () => {
