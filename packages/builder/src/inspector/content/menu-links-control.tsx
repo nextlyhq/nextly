@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import { useMenuShownHolders } from "../../canvas/hovered-block";
 import { RowMenuFrame } from "../../panels/design/block-style-row-menu";
 import { DesignMenuItem } from "../../panels/design/design-menu-item";
 import { useStoredDraft } from "../../stored-draft";
@@ -656,6 +657,13 @@ export function MenuLinksControl({
   );
   const pages = usePickedPages(services?.findSitePages, refs);
   const [open, setOpen] = React.useState<string | null>(null);
+  // The open row, for the canvas to show its dropdown open while it is;
+  // nothing once the panel goes.
+  const shownLink = useMenuShownHolders().link;
+  React.useEffect(() => {
+    shownLink.set(open);
+  }, [shownLink, open]);
+  React.useEffect(() => () => shownLink.set(null), [shownLink]);
   const [picking, setPicking] = React.useState<string | null>(null);
   const [dragged, setDragged] = React.useState<string | null>(null);
   const [said, setSaid] = React.useState("");

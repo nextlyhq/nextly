@@ -41,6 +41,7 @@ import { formSectionBodies, formSourceSections } from "./content/form-sections";
 import { useFormSources } from "./content/form-source-control";
 import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
+import { MenuScreenSizesContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
 import {
   blockIsReadOnly,
@@ -101,22 +102,30 @@ function DrawnContentTab({
 }): React.JSX.Element {
   // Why a write was refused, for a field that says so (`prop-refusal.ts`).
   const refusal = usePropRefusal(editor);
+  // The site's screen sizes and the one the canvas shows, for a Menu's
+  // "Show ☰ menu on" and its preview.
+  const sizes = React.useMemo(
+    () => ({ sizes: around?.breakpoints, shown: around?.shown }),
+    [around?.breakpoints, around?.shown]
+  );
   return (
-    <PropRefusalContext.Provider value={refusal}>
-      <ContentSurface
-        // Keyed by node, so a custom inspector holding local state does not
-        // carry one block's draft to the next, as the generated fields do not.
-        key={`${block.nodeId}:content`}
-        inspection={block}
-        editor={editor}
-        onCommit={commit}
-        inspectors={inspectors}
-        services={services}
-        reasonId={reasonId}
-        fields={fields}
-        around={around}
-      />
-    </PropRefusalContext.Provider>
+    <MenuScreenSizesContext.Provider value={sizes}>
+      <PropRefusalContext.Provider value={refusal}>
+        <ContentSurface
+          // Keyed by node, so a custom inspector holding local state does not
+          // carry one block's draft to the next, as the generated fields do not.
+          key={`${block.nodeId}:content`}
+          inspection={block}
+          editor={editor}
+          onCommit={commit}
+          inspectors={inspectors}
+          services={services}
+          reasonId={reasonId}
+          fields={fields}
+          around={around}
+        />
+      </PropRefusalContext.Provider>
+    </MenuScreenSizesContext.Provider>
   );
 }
 
@@ -127,6 +136,8 @@ function DrawnContentTab({
  */
 interface ContentAround {
   readonly breakpoints: BreakpointSet | undefined;
+  /** The screen size the canvas shows, by id; the base where unset. */
+  readonly shown?: string | undefined;
   readonly cascade: PageStyleCascade | undefined;
   readonly renderedTag: string | undefined;
 }

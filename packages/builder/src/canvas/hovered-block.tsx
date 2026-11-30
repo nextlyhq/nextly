@@ -43,6 +43,24 @@ const LightTextWarningContext =
   React.createContext<LightTextWarning>(nowhereHolder());
 
 /**
+ * What the selected Menu's panel shows open, for the canvas to show it too:
+ * the link whose row is open (its dropdown drawn open), and whether the phone
+ * menu's Preview is Open. Set by the panel, read by the canvas, and set back
+ * to nothing by the canvas where the author closes the phone menu there. On
+ * the canvas only: nothing is stored, and the page a visitor gets starts
+ * closed.
+ */
+export interface MenuShown {
+  readonly link: ValueHolder<string>;
+  readonly phone: ValueHolder<true>;
+}
+
+const MenuShownContext = React.createContext<MenuShown>({
+  link: nowhereHolder(),
+  phone: nowhereHolder(),
+});
+
+/**
  * Shares one hovered block with everything under it: the panels and the
  * canvas of one editor. A host with two editors gives each its own.
  */
@@ -53,10 +71,16 @@ export function HoveredBlockProvider({
 }): React.JSX.Element {
   const [hovered] = React.useState(() => createValueHolder<string>());
   const [warning] = React.useState(() => createValueHolder<string>());
+  const [menu] = React.useState<MenuShown>(() => ({
+    link: createValueHolder<string>(),
+    phone: createValueHolder<true>(),
+  }));
   return (
     <HoveredBlockContext.Provider value={hovered}>
       <LightTextWarningContext.Provider value={warning}>
-        {children}
+        <MenuShownContext.Provider value={menu}>
+          {children}
+        </MenuShownContext.Provider>
       </LightTextWarningContext.Provider>
     </HoveredBlockContext.Provider>
   );
@@ -82,4 +106,14 @@ export function useLightTextWarningSetter(): LightTextWarning["set"] {
 export function useLightTextWarning(): string | null {
   const warning = React.useContext(LightTextWarningContext);
   return React.useSyncExternalStore(warning.subscribe, warning.get, () => null);
+}
+
+/** The holders of what the selected Menu's panel shows open. */
+export function useMenuShownHolders(): MenuShown {
+  return React.useContext(MenuShownContext);
+}
+
+/** One of them, re-rendering when it changes. */
+export function useHeld<T>(holder: ValueHolder<T>): T | null {
+  return React.useSyncExternalStore(holder.subscribe, holder.get, () => null);
 }

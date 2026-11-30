@@ -256,16 +256,28 @@ function markedClass(
   return base;
 }
 
+/**
+ * What the canvas marks a link's label with, by its link's id, so the editor
+ * can open its row and edit its words in place; `undefined` wherever no
+ * addresses are asked for, as on the published page, which carries none.
+ */
+export type MenuLabelMark =
+  | ((id: string) => Readonly<Record<string, string>>)
+  | undefined;
+
 function MenuAnchor({
   drawn,
   partClass,
+  labelMark,
 }: {
   readonly drawn: DrawnMenuLink;
   readonly partClass: (name: string) => string;
+  readonly labelMark: MenuLabelMark;
 }): ReactElement {
   return (
     <a
       {...drawn.link}
+      {...labelMark?.(drawn.id)}
       className={markedClass(partClass("link"), drawn.mark, partClass)}
       // The page being read, for a screen reader; "Current area" is a look
       // only, since the page is not the one the link leads to.
@@ -289,16 +301,18 @@ export function MenuItem({
   stem,
   index,
   partClass,
+  labelMark,
 }: {
   readonly item: DrawnMenuItem;
   readonly stem: string;
   readonly index: number;
   readonly partClass: (name: string) => string;
+  readonly labelMark: MenuLabelMark;
 }): ReactElement {
   if (children.length === 0) {
     return (
       <li className={partClass("item")}>
-        <MenuAnchor drawn={top} partClass={partClass} />
+        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
       </li>
     );
   }
@@ -324,7 +338,9 @@ export function MenuItem({
       <style href={MENU_DROPDOWN_STYLE_KEY} precedence="default">
         {MENU_DROPDOWN_CSS}
       </style>
-      {hasLink ? <MenuAnchor drawn={top} partClass={partClass} /> : null}
+      {hasLink ? (
+        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+      ) : null}
       <button
         type="button"
         className={toggleClass}
@@ -334,7 +350,13 @@ export function MenuItem({
         {...(hasLink ? { "aria-label": moreIn } : {})}
         {...{ [TOGGLE_ATTRIBUTE]: "" }}
       >
-        {hasLink ? null : top.label}
+        {/* A label-only top's words, marked on the canvas in a span of
+            their own, so they are edited in place without its caret. */}
+        {hasLink ? null : labelMark === undefined ? (
+          top.label
+        ) : (
+          <span {...labelMark(top.id)}>{top.label}</span>
+        )}
         <span aria-hidden="true" {...{ [CARET_ATTRIBUTE]: "" }} />
       </button>
       <details {...{ [FOLD_ATTRIBUTE]: "" }}>
@@ -349,7 +371,11 @@ export function MenuItem({
       >
         {children.map(child => (
           <li key={child.id} className={partClass("item")}>
-            <MenuAnchor drawn={child} partClass={partClass} />
+            <MenuAnchor
+              drawn={child}
+              partClass={partClass}
+              labelMark={labelMark}
+            />
           </li>
         ))}
       </ul>

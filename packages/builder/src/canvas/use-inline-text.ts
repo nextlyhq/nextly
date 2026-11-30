@@ -44,7 +44,7 @@ import {
   textLines,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
-import { registeredBlocks } from "@nextlyhq/blocks-react";
+import { menuLinkOfLabelProp, registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { EditorState } from "../editor-state";
@@ -597,6 +597,12 @@ export function useInlineText(
   const session = useRef<{
     finished?: (outcome: InlineEditOutcome) => void;
     opened: string | null;
+    /*
+     * The words a Menu link's label showed as it opened, which may be its
+     * page's title while the stored label is empty: left as they were,
+     * nothing is written, so the link goes on following the page.
+     */
+    shown?: string | undefined;
     openedFor: InlineTextEditing | null;
     /*
      * Where the caret goes in the next edit opened: across its value, unless
@@ -658,6 +664,7 @@ export function useInlineText(
     const next = editedWords(element, current);
     const opened = session.current.opened;
     if (next === opened || !element.isConnected) return NOTHING_TO_WRITE;
+    if (next === session.current.shown) return NOTHING_TO_WRITE;
     const refused = stalenessOf(editorRef.current, current, opened);
     if (refused !== null) return { refused };
     const op = commitOp(current, next);
@@ -711,8 +718,14 @@ export function useInlineText(
     if (element !== null && current !== null) {
       // The opened value where the document's is no longer editable here, so
       // a line held after a lock arrived still shows what the page holds.
-      const restored =
+      const live =
         liveValueOf(editorRef.current, current) ?? session.current.opened;
+      // A Menu link's label still unwritten shows what it showed as it
+      // opened: its page's title, not the empty label stored.
+      const restored =
+        live === "" && session.current.shown !== undefined
+          ? session.current.shown
+          : live;
       if (restored !== null) showWords(element, restored);
     }
     release();
@@ -790,6 +803,10 @@ export function useInlineText(
     if (session.current.openedFor !== editing) {
       session.current.openedFor = editing;
       session.current.opened = liveValueOf(editorRef.current, editing) ?? null;
+      session.current.shown =
+        menuLinkOfLabelProp(editing.prop) === undefined
+          ? undefined
+          : elementWords(element);
     }
 
     element.setAttribute("contenteditable", "plaintext-only");

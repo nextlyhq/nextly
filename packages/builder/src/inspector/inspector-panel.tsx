@@ -805,6 +805,7 @@ function SelectionInspector({
               fields={fields}
               around={{
                 breakpoints: styleOnly.breakpoints,
+                shown: breakpoint,
                 cascade,
                 renderedTag: canvas.tag,
               }}
