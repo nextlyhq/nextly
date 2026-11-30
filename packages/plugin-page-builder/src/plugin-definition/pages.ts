@@ -376,7 +376,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           pagination: { limit: ids.length },
           select: { id: true, [ENTRY_SLUG_FIELD]: true, status: true },
           depth: 0,
-        }
+        },
+        { as: "system" }
       );
       return found.data;
     },
@@ -428,7 +429,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           sort: { field: "id", direction: "asc" },
           pagination: { limit: size, page },
           depth: 0,
-        }
+        },
+        { as: "system" }
       );
       return found.data;
     },

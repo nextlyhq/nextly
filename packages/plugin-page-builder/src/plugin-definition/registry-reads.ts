@@ -110,6 +110,8 @@ export async function fieldGroupRows(): Promise<unknown[]> {
   const rows: unknown[] = [];
   for (let offset = 0; ; offset += FIELD_GROUP_PAGE_SIZE) {
     const page = await nextly.fieldGroups.find({
+      // The registry's own read, as the server.
+      overrideAccess: true,
       limit: FIELD_GROUP_PAGE_SIZE,
       offset,
     });

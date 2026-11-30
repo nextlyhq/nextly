@@ -1108,7 +1108,8 @@ async function takeBack(
 ): Promise<void> {
   for (const id of uploaded.values()) {
     try {
-      await ctx.services.media.delete(id);
+      // The plugin removing a file its own import uploaded, as itself.
+      await ctx.services.media.delete(id, { as: "system" });
     } catch (error) {
       ctx.logger?.warn(
         "[page-builder] an import's upload could not be taken back",

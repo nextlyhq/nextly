@@ -393,7 +393,9 @@ async function insert(
     created = await claims.services.collections.createEntryInTransaction(
       tx,
       claims.slug,
-      data
+      data,
+      // The plugin's own bookkeeping, as itself.
+      { as: "system" }
     );
   } catch (error) {
     if (NextlyError.isCode(error, "DUPLICATE")) return null;
@@ -418,7 +420,8 @@ async function remove(claims: Claims, tx: Tx, row: ClaimRow): Promise<void> {
     await claims.services.collections.deleteEntryInTransaction(
       tx,
       claims.slug,
-      row.id
+      row.id,
+      { as: "system" }
     );
   } catch (error) {
     if (!NextlyError.isCode(error, "NOT_FOUND")) throw error;
