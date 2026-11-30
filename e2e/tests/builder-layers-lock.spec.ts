@@ -405,9 +405,17 @@ test.describe("a block locked in Layers", () => {
 
     // The right-click menu says the same, narrow, with the reason wrapped
     // under its item rather than widening the menu.
-    await (await block(page, HERO)).click({ button: "right" });
+    // On Hero's own padding: its middle is the heading inside it, and a
+    // right-click there would open the heading's menu instead.
+    await (
+      await block(page, HERO)
+    ).click({
+      button: "right",
+      position: { x: 6, y: 6 },
+    });
     const menu = page.getByRole("menu", { name: "Block actions" });
     await expect(menu).toBeVisible();
+    await expect.poll(() => selection(page)).toEqual([HERO]);
     const item = menu.getByRole("menuitem", { name: /^Delete/ });
     await expect(item).toContainText(
       "Save first to delete this unlocked block."

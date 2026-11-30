@@ -305,6 +305,21 @@ describe("toolbarActions", () => {
     expect(actionOf(actions, "delete").reason).toBe("Heading is locked.");
   });
 
+  it("says the lock for a locked block at an edge, and marks only the edge move", () => {
+    // The lock is the cause the author can act on, so it is what every
+    // surface says; Move up, with nowhere to go either way, is also marked
+    // as an edge so a menu can leave it out. Move down is not an edge.
+    const document = documentOf([
+      node("a", "acme/heading", { locked: true }),
+      node("b"),
+    ]);
+    const actions = toolbarActions(document, "a");
+
+    expect(actionOf(actions, "move-up").reason).toBe("Heading is locked.");
+    expect(actionOf(actions, "move-up").atEdge).toBe(true);
+    expect(actionOf(actions, "move-down").atEdge).toBeUndefined();
+  });
+
   it("a lock does NOT stop a duplicate", () => {
     // Duplicating neither moves nor removes the original. Refusing would mean
     // an author could not copy the one block they had most deliberately
@@ -776,13 +791,13 @@ describe("depthMoveActions", () => {
       ]),
     ]);
     const moves = depthMoveActions(document, "outer");
-    // Move out at the top level is an edge, not the lock's doing: unlocking
-    // would not give it anywhere to go, so it says the edge and is marked so.
+    // Move out at the top level is also an edge: it still says the lock,
+    // the cause the author can act on, but is marked so a menu leaves it out.
     expect(
       moves.map(move => [move.id, move.enabled, move.reason, move.atEdge])
     ).toEqual([
       ["move-in", false, "Heading inside this block is locked.", undefined],
-      ["move-out", false, "Already at the top level of the page", true],
+      ["move-out", false, "Heading inside this block is locked.", true],
     ]);
   });
 

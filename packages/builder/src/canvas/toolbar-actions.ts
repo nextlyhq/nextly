@@ -576,8 +576,22 @@ function singleMove<Id extends string>(
   judge?: MoveJudge
 ): Omit<ToolbarAction, "id"> & { readonly id: Id } {
   const to = position(document, selectedId, direction);
-  // An edge first: a move with nowhere to go can never apply here, locked or
-  // not, since unlocking would not give it anywhere to go.
+  // A move with nowhere to go can never apply here, locked or not, since
+  // unlocking would not give it anywhere to go: marked `atEdge` either way,
+  // so a menu leaves it out.
+  const edge = to === null ? ({ atEdge: true } as const) : {};
+  // The lock's reason still wins the words: every surface that refuses a
+  // locked block says the lock, which is the one cause the author can act on.
+  const moveLock = lockBlockingMove(document, selectedId);
+  if (moveLock !== undefined) {
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: lockedBy(moveLock, selectedId, "move"),
+      ...edge,
+    };
+  }
   if (to === null) {
     return {
       id,
@@ -587,45 +601,20 @@ function singleMove<Id extends string>(
       atEdge: true,
     };
   }
-  const moveLock = lockBlockingMove(document, selectedId);
-  if (moveLock !== undefined) {
-    return {
-      id,
-      label,
-      enabled: false,
-      reason: lockedBy(moveLock, selectedId, "move"),
-    };
-  }
   // The placement rule's refusal, said where the author would press.
   const refused =
-    to === null || judge === undefined
-      ? null
-      : judge(document, selectedId, to.to);
+    judge === undefined ? null : judge(document, selectedId, to.to);
   if (refused !== null) {
     return { id, label, enabled: false, reason: refusalAnnouncement(refused) };
   }
-  return heldByLock(
-    to === null
-      ? {
-          id,
-          label,
-          enabled: false,
-          reason: EDGE_REASONS[direction],
-          atEdge: true,
-        }
-      : { id, label, enabled: true },
-    ask,
-    to === null
-      ? undefined
-      : [
-          {
-            kind: "move",
-            id: selectedId,
-            to: to.to,
-            dropSlotIfEmpty: to.dropSlotIfEmpty,
-          },
-        ]
-  );
+  return heldByLock({ id, label, enabled: true }, ask, [
+    {
+      kind: "move",
+      id: selectedId,
+      to: to.to,
+      dropSlotIfEmpty: to.dropSlotIfEmpty,
+    },
+  ]);
 }
 
 /**
