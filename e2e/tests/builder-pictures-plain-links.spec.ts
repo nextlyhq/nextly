@@ -272,7 +272,7 @@ test.describe("pictures drawn inside a link or an option", () => {
       });
       await openPanel(page, "Add");
       await page.getByRole("tab", { name: "Saved sections" }).click();
-      await page.evaluate(() => performance.clearMeasures("nx-picture-copy"));
+      await page.evaluate(() => performance.clearMeasures());
       for (const title of titles) {
         const tile = page.getByRole("option", { name: title, exact: true });
         await tile.scrollIntoViewIfNeeded();
@@ -280,20 +280,33 @@ test.describe("pictures drawn inside a link or an option", () => {
           tile.locator('.nx-picture[data-drawn="true"] .nx-picture__page')
         ).toContainText("Book", { timeout: 30_000 });
       }
-      const timings = await page.evaluate(() =>
-        performance
-          .getEntriesByName("nx-picture-copy")
-          .map(entry => entry.duration)
+      // Each copy's time in all, and in its three steps: cloning the
+      // drawing, placing the copy (with the restyle it causes) and
+      // matching its looks.
+      const steps = await page.evaluate(() =>
+        Object.fromEntries(
+          ["", "-clone", "-insert", "-match"].map(step => [
+            step === "" ? "total" : step.slice(1),
+            performance
+              .getEntriesByName(`nx-picture-copy${step}`)
+              .map(entry => entry.duration),
+          ])
+        )
       );
-      const total = timings.reduce((sum, duration) => sum + duration, 0);
+      const timings = steps.total ?? [];
+      const summary = Object.entries(steps)
+        .map(([step, durations]) => {
+          const sum = durations.reduce((all, one) => all + one, 0);
+          const most = durations.length === 0 ? 0 : Math.max(...durations);
+          return `${step}: ${String(durations.length)} × ${sum.toFixed(1)} ms in all, longest ${most.toFixed(1)} ms`;
+        })
+        .join("; ");
       const longest = Math.max(...timings);
       test.info().annotations.push({
         type: "copy timings",
-        description: `${String(timings.length)} copies, ${total.toFixed(1)} ms in all, longest ${longest.toFixed(1)} ms`,
+        description: summary,
       });
-      console.log(
-        `picture copies: ${String(timings.length)}, total ${total.toFixed(1)} ms, longest ${longest.toFixed(1)} ms`
-      );
+      console.log(`picture copies — ${summary}`);
       expect(timings.length).toBeGreaterThanOrEqual(20);
       // A frame's budget: one copy never holds the panel up for longer.
       expect(longest).toBeLessThan(16);

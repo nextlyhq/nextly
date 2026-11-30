@@ -403,6 +403,24 @@ const HOLDER_LOOKS = new Set(["visibility", "pointer-events"]);
 /** The name of the page timing each plain copy records. */
 const COPY_MEASURE = "nx-picture-copy";
 
+/** Records a timing from `start` to `end`, or to now, where it can. */
+function measured(
+  view: Window,
+  name: string,
+  start: number | undefined,
+  end: number | undefined
+): void {
+  if (start === undefined) return;
+  try {
+    view.performance.measure(name, {
+      start,
+      ...(end === undefined ? {} : { end }),
+    });
+  } catch {
+    // A platform that records no such timing draws the copy the same.
+  }
+}
+
 /** Marks a checkbox's or a radio's stand-in, drawn as a box of its own. */
 const TICK_ATTRIBUTE = "data-nx-picture-tick";
 
@@ -494,6 +512,12 @@ function plainCopy(drawn: Element): PlainCopy {
     if (original !== undefined) sourceOf.set(plain, original);
     control.replaceWith(plain);
     stands.push(plain);
+  }
+  // The drawing's own sheets already apply, scoped by class, to the copy
+  // as to the drawing: a second copy of each, added to the document, would
+  // make the browser restyle the whole admin for every picture.
+  for (const sheet of copy.querySelectorAll('style, link[rel="stylesheet"]')) {
+    sheet.remove();
   }
   for (const element of copy.querySelectorAll(
     "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
@@ -622,18 +646,23 @@ function usePlainCopy(
       const started = view?.performance.now();
       const page = source.querySelector(`.${PAGE_CLASS}`);
       const copies = [...(page?.children ?? [])].map(plainCopy);
+      const cloned = view?.performance.now();
       into.replaceChildren(...copies.map(copied => copied.node));
+      // Laid out here, so the restyle the copy causes is counted as placing
+      // it rather than in the matching's first read.
+      void into.offsetHeight;
+      const inserted = view?.performance.now();
       // Matched once the copy is in place, where it is styled as shown.
       if (view !== null) {
         for (const copied of copies) matchLooks(copied.drawnFrom, view);
       }
-      // What a copy costs, for a check that reads the page's timings.
+      // What a copy costs, step by step, for a check that reads the page's
+      // timings.
       if (view !== null && started !== undefined) {
-        try {
-          view.performance.measure(COPY_MEASURE, { start: started });
-        } catch {
-          // A platform that records no such timing draws the copy the same.
-        }
+        measured(view, `${COPY_MEASURE}-clone`, started, cloned);
+        measured(view, `${COPY_MEASURE}-insert`, cloned, inserted);
+        measured(view, `${COPY_MEASURE}-match`, inserted, undefined);
+        measured(view, COPY_MEASURE, started, undefined);
       }
     };
     copy();
