@@ -440,7 +440,12 @@ describe("an empty container takes the new block inside", () => {
       insertionCandidates(document, "box", { slots, role: "layout" }).map(
         place => place.kind
       )
-    ).toEqual(["inside", "after-selection", "after-ancestor", "after-ancestor"]);
+    ).toEqual([
+      "inside",
+      "after-selection",
+      "after-ancestor",
+      "after-ancestor",
+    ]);
     expect(lands(document, "box", "core/column", "layout")).toMatchObject({
       kind: "after-ancestor",
       afterId: "col",
@@ -473,7 +478,9 @@ describe("the place an author chose: inside the selection, or after it", () => {
     return page(
       node("hero", "core/section", {
         children: [
-          node("buttons", "core/box", { children: [node("h", "core/heading")] }),
+          node("buttons", "core/box", {
+            children: [node("h", "core/heading")],
+          }),
           node("empty", "core/box"),
         ],
       })

@@ -66,9 +66,12 @@ import {
   type PatternInsertEntry,
 } from "./inserter";
 import {
+  choiceOf,
   entryRoles,
+  holdsBlocks,
   type EntryRole,
   type InsertionOptions,
+  type PlaceChoice,
 } from "./insertion-candidates";
 
 /**
@@ -87,13 +90,47 @@ export type EntryOffer =
        */
       readonly climbed: boolean;
       readonly refusal?: undefined;
+      readonly alternatives?: Alternatives;
     }
   | {
       readonly entry: InsertEntry;
       readonly place?: undefined;
       readonly climbed?: undefined;
       readonly refusal: string;
+      readonly alternatives?: Alternatives;
     };
+
+/**
+ * With a block that holds blocks selected, the entry's offer for each half of
+ * the Add panel's switch: inside the selection, or after it. Absent for any
+ * other selection, where there is only one place.
+ */
+type Alternatives = Readonly<Record<PlaceChoice, EntryOffer>>;
+
+/**
+ * An entry's offer at the half the author chose, or its default offer when
+ * nothing was chosen or the selection offers no choice.
+ */
+export function offerFor(
+  offer: EntryOffer | undefined,
+  choice: PlaceChoice | undefined
+): EntryOffer | undefined {
+  if (offer === undefined || choice === undefined) return offer;
+  return offer.alternatives?.[choice] ?? offer;
+}
+
+/**
+ * The selected block the Add panel's switch offers Inside and After for, and
+ * which half a content block takes at rest, with each half's refusal where no
+ * content block on offer can take it.
+ */
+export interface PlaceSwitchFacts {
+  readonly selectedId: string;
+  readonly rest: PlaceChoice;
+  /** The place a content block takes at each half, where one does. */
+  readonly places: Readonly<Partial<Record<PlaceChoice, InsertionCandidate>>>;
+  readonly refusals: Readonly<Partial<Record<PlaceChoice, string>>>;
+}
 
 /**
  * The lookup a host that supplies none is judged under: nothing resolves.
@@ -152,6 +189,11 @@ export interface InsertOffers {
   readonly blockSource: Parameters<typeof nodeForEntry>[1];
   /** Add an entry where its offer says, or nothing when it was refused. */
   readonly insert: (offer: EntryOffer | undefined) => void;
+  /**
+   * With a block that holds blocks selected (and no explicit place), the
+   * facts the Add panel's Inside / After switch is drawn from.
+   */
+  readonly switchable: PlaceSwitchFacts | undefined;
 }
 
 /**
@@ -257,14 +299,42 @@ export function useInsertOffers({
       ...(after === undefined ? {} : { after }),
       ...(at === undefined ? {} : { at }),
     };
-    const placesFor = (role: EntryRole): InsertionCandidate[] =>
-      insertionCandidates(document, selectedId, { ...placeOptions, role });
+    const placesFor = (
+      role: EntryRole,
+      place?: PlaceChoice
+    ): InsertionCandidate[] =>
+      insertionCandidates(document, selectedId, {
+        ...placeOptions,
+        role,
+        ...(place === undefined ? {} : { place }),
+      });
+    // Inside and After are offered only around a selected block that holds
+    // blocks, and never where an explicit place was chosen.
+    const choosable =
+      enabled &&
+      inside === undefined &&
+      after === undefined &&
+      at === undefined &&
+      holdsBlocks(document, selectedId, slotSource);
     // The layout and band places only where the offers are judged: the
     // closed search reads the content block's first place alone.
     return {
       content: placesFor("content"),
       ...(enabled
         ? { layout: placesFor("layout"), band: placesFor("band") }
+        : {}),
+      ...(choosable
+        ? {
+            choices: {
+              // The same place for every kind of block.
+              inside: placesFor("content", "inside"),
+              after: {
+                content: placesFor("content", "after"),
+                layout: placesFor("layout", "after"),
+                band: placesFor("band", "after"),
+              },
+            },
+          }
         : {}),
     };
   }, [document, selectedId, slotSource, inside, after, at, enabled]);
@@ -284,6 +354,7 @@ export function useInsertOffers({
           layout: places.layout ?? [],
           band: places.band ?? [],
         },
+        ...(places.choices === undefined ? {} : { choices: places.choices }),
         roles,
         catalog,
         source,
@@ -439,7 +510,40 @@ export function useInsertOffers({
     offers,
     blockSource,
     insert,
+    switchable: switchFacts(selectedId, rest, places.choices, offers, roles),
   };
+}
+
+/**
+ * What the switch is drawn from, when the selection offers a choice: which
+ * half a content block takes at rest, and why a half no content block on
+ * offer can take is refused (the first content block's reason there).
+ */
+function switchFacts(
+  selectedId: string | null,
+  rest: InsertionCandidate | undefined,
+  choices: OfferInputs["choices"],
+  offers: ReadonlyMap<string, EntryOffer>,
+  roles: ReadonlyMap<string, EntryRole>
+): PlaceSwitchFacts | undefined {
+  if (selectedId === null || choices === undefined || rest === undefined) {
+    return undefined;
+  }
+  const refusals: Partial<Record<PlaceChoice, string>> = {};
+  const places: Partial<Record<PlaceChoice, InsertionCandidate>> = {};
+  for (const half of ["inside", "after"] as const) {
+    const halves = [...offers.values()]
+      .filter(offer => (roles.get(offer.entry.id) ?? "content") === "content")
+      .map(offer => offer.alternatives?.[half]);
+    const taken = halves.find(offer => offer?.place !== undefined)?.place;
+    if (taken !== undefined) {
+      places[half] = taken;
+      continue;
+    }
+    const reason = halves.find(offer => offer?.refusal !== undefined)?.refusal;
+    if (reason !== undefined) refusals[half] = reason;
+  }
+  return { selectedId, rest: choiceOf(rest, selectedId), places, refusals };
 }
 
 /** Each entry's offer, and the place the line names at rest. */
@@ -468,6 +572,14 @@ interface OfferInputs {
   readonly document: BlockDocument;
   /** The places each kind of block tries, in order. */
   readonly places: Readonly<Record<EntryRole, readonly InsertionCandidate[]>>;
+  /**
+   * With a block that holds blocks selected: the places inside it, and the
+   * places after it each kind of block tries, for the switch's two halves.
+   */
+  readonly choices?: {
+    readonly inside: readonly InsertionCandidate[];
+    readonly after: Readonly<Record<EntryRole, readonly InsertionCandidate[]>>;
+  };
   /** What kind of block each entry adds, by entry id. */
   readonly roles: ReadonlyMap<string, EntryRole>;
   readonly catalog: readonly InsertEntry[];
@@ -492,7 +604,7 @@ function cachedOffers(
   cache: { current: OfferCache | undefined },
   inputs: OfferInputs
 ): Judged {
-  const places = JSON.stringify(inputs.places);
+  const places = JSON.stringify([inputs.places, inputs.choices]);
   const held = cache.current;
   if (
     held !== undefined &&
@@ -552,26 +664,57 @@ function offersFor(inputs: OfferInputs): Judged {
   };
   const taken = new Map<string, EntryOffer>();
   for (const entry of inputs.catalog) {
-    taken.set(entry.id, offerOf(inputs, entry, contextOf));
+    const candidates = inputs.places[inputs.roles.get(entry.id) ?? "content"];
+    taken.set(entry.id, offerOf(inputs, entry, candidates, contextOf));
   }
   const rest = restPlace(inputs, taken);
   const restKey = rest === undefined ? undefined : placeKey(rest);
+  // Whether a place is past the one the line names, for each offer.
+  const measured = (offer: EntryOffer): EntryOffer =>
+    offer.place === undefined
+      ? offer
+      : { ...offer, climbed: placeKey(offer.place) !== restKey };
   const offers = new Map<string, EntryOffer>();
   for (const [id, offer] of taken) {
-    offers.set(
-      id,
-      offer.place === undefined
-        ? offer
-        : { ...offer, climbed: placeKey(offer.place) !== restKey }
-    );
+    const alternatives = alternativesOf(inputs, offer.entry, contextOf);
+    offers.set(id, {
+      ...measured(offer),
+      ...(alternatives === undefined
+        ? {}
+        : {
+            alternatives: {
+              inside: measured(alternatives.inside),
+              after: measured(alternatives.after),
+            },
+          }),
+    });
   }
   return { offers, rest };
+}
+
+/**
+ * An entry's offer inside the selection and after it, judged as its default
+ * is, or nothing when the selection offers no choice.
+ */
+function alternativesOf(
+  inputs: OfferInputs,
+  entry: InsertEntry,
+  contextOf: (candidate: InsertionCandidate) => PlaceContext
+): Alternatives | undefined {
+  const choices = inputs.choices;
+  if (choices === undefined) return undefined;
+  const role = inputs.roles.get(entry.id) ?? "content";
+  return {
+    inside: offerOf(inputs, entry, choices.inside, contextOf),
+    after: offerOf(inputs, entry, choices.after[role], contextOf),
+  };
 }
 
 /** One entry's place, or why it has none, before it is compared to the line. */
 function offerOf(
   inputs: OfferInputs,
   entry: InsertEntry,
+  candidates: readonly InsertionCandidate[],
   contextOf: (candidate: InsertionCandidate) => PlaceContext
 ): EntryOffer {
   // A rule about the whole document refuses the entry wherever it goes: a
@@ -585,7 +728,6 @@ function offerOf(
         )
       : undefined;
   if (anywhere !== undefined) return { entry, refusal: anywhere };
-  const candidates = inputs.places[inputs.roles.get(entry.id) ?? "content"];
   const first: { refusal: string | undefined } = { refusal: undefined };
   const taken = insertionFor(candidates, candidate => {
     const refusal = refusalAt(inputs, entry, candidate, contextOf(candidate));

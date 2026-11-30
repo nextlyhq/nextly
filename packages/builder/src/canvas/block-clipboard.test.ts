@@ -235,9 +235,9 @@ describe("where pasted blocks land", () => {
   it("puts a layout block inside a selected EMPTY container, as a click on its tile would", () => {
     const { document, newIds } = copyAndPaste(hero(), ["box"], hero(), "box");
     expect(document.nodes.map(block => block.id)).toEqual(["hero", "box"]);
-    expect(
-      document.nodes[1]?.slots?.children?.map(block => block.id)
-    ).toEqual([newIds[0]]);
+    expect(document.nodes[1]?.slots?.children?.map(block => block.id)).toEqual([
+      newIds[0],
+    ]);
   });
 
   it("gives every pasted block a new id and keeps the run's order", () => {
