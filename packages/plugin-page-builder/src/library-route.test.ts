@@ -1372,52 +1372,58 @@ describe("how widely each component is used", () => {
     );
   });
 
+  /** A component whose document carries `filler` characters. */
+  const heavy = (filler: number) => ({
+    id: "big",
+    title: "Component big",
+    content: {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "n",
+          type: "acme/text",
+          version: 1,
+          props: { text: "x".repeat(filler) },
+        },
+      ],
+    },
+  });
+  /** The library of the big component and a small one. */
+  const nearCeiling = (filler: number) =>
+    componentContext({
+      pages: [[heavy(filler), row("small")]],
+      byId: { big: heavy(filler), small: row("small") },
+    }).ctx;
+  const wire = (value: unknown) =>
+    Buffer.byteLength(JSON.stringify(value), "utf8");
+  /**
+   * The filler that, without counts, leaves the answer five bytes under the
+   * ceiling with both rows in it.
+   */
+  const fillerFiveUnder = async () => {
+    const probe = 1_000_000;
+    const probed = await readComponentLibrary(nearCeiling(probe));
+    expect(probed.items).toHaveLength(2);
+    const filler = probe + (MAX_LIBRARY_BYTES - wire(probed)) - 5;
+    const uncounted = await readComponentLibrary(nearCeiling(filler));
+    expect(uncounted.items).toHaveLength(2);
+    expect(wire(uncounted)).toBe(MAX_LIBRARY_BYTES - 5);
+    return filler;
+  };
+
   it("keeps the answer within the budget once the counts are on its rows", async () => {
     // The counts are read after every row is admitted, so a row the budget
     // let in at its last bytes would carry the answer over the ceiling once
-    // its count was written on it, unless the count's room was charged when
-    // the row was admitted.
-    const heavy = (filler: number) => ({
-      id: "big",
-      title: "Component big",
-      content: {
-        formatVersion: 1,
-        kind: "component",
-        nodes: [
-          {
-            id: "n",
-            type: "acme/text",
-            version: 1,
-            props: { text: "x".repeat(filler) },
-          },
-        ],
-      },
-    });
-    const over = (filler: number) =>
-      componentContext({
-        pages: [[heavy(filler), row("small")]],
-        byId: { big: heavy(filler), small: row("small") },
-      }).ctx;
-    const counted = async () =>
-      new Map([
-        ["big", { count: 123_456, complete: true }],
-        ["small", { count: 2, complete: true }],
-      ]);
-    const wire = (value: unknown) =>
-      Buffer.byteLength(JSON.stringify(value), "utf8");
-    // Sized so that, without the counts, the answer ends five bytes under
-    // the ceiling with both rows in it.
-    const probe = 1_000_000;
-    const probed = await readComponentLibrary(over(probe));
-    expect(probed.items).toHaveLength(2);
-    const filler = probe + (MAX_LIBRARY_BYTES - wire(probed)) - 5;
-    const uncounted = await readComponentLibrary(over(filler));
-    expect(uncounted.items).toHaveLength(2);
-    expect(wire(uncounted)).toBe(MAX_LIBRARY_BYTES - 5);
-
+    // its count was written on it, unless the count's bytes are charged.
+    const filler = await fillerFiveUnder();
     const read = await readComponentLibrary({
-      ...over(filler),
-      usageOf: counted,
+      ...nearCeiling(filler),
+      usageOf: async () =>
+        new Map([
+          ["big", { count: 123_456, complete: true }],
+          ["small", { count: 2, complete: true }],
+        ]),
     });
 
     // Liveness: a row still arrives, carrying its count. Which rows fit is
@@ -1426,5 +1432,22 @@ describe("how widely each component is used", () => {
     expect(read.items.every(item => item.usedOn !== undefined)).toBe(true);
     expect(wire(read)).toBeLessThanOrEqual(MAX_LIBRARY_BYTES);
     expect(read.meta.truncated).toBe(true);
+  });
+
+  it("cuts nothing for counts that are not written, as while the index is not whole", async () => {
+    // Room set aside for every count before the counts are read would cut
+    // this library, which fits whole once no count is written on it.
+    const filler = await fillerFiveUnder();
+    const read = await readComponentLibrary({
+      ...nearCeiling(filler),
+      usageOf: async () =>
+        new Map([
+          ["big", { count: 3, complete: false }],
+          ["small", { count: 2, complete: false }],
+        ]),
+    });
+    expect(read.items.map(item => item.id)).toEqual(["big", "small"]);
+    expect(read.meta.truncated).toBe(false);
+    expect(wire(read)).toBeLessThanOrEqual(MAX_LIBRARY_BYTES);
   });
 });

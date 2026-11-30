@@ -25,13 +25,9 @@ const using = (
 });
 
 /** The composition stores, under the names a host gave two of them. */
-const isPage = pagesIn(
-  new Map([
-    ["site-components", "components"],
-    ["patterns", "patterns"],
-    ["site-layouts", "layouts"],
-  ])
-);
+const isPage = pagesIn(["site-components", "patterns", "site-layouts"], {
+  templates: "site-templates",
+});
 
 /** The counts for `ids` over a whole index, every read answered by `answer`. */
 const countsOf = (
@@ -107,6 +103,24 @@ describe("each component's usage count", () => {
         ])
     );
     expect(counts.get("hero")).toEqual({ count: 4, complete: true });
+  });
+
+  it("counts a component placed only in a collection template on no page", async () => {
+    // The template draws its collection's entries and is none of them: its
+    // reach is the banner's to say, not this count's.
+    const counts = await countsOf(
+      ["card"],
+      async () => new Map([["card", using({ "site-templates": ["tpl-1"] })]])
+    );
+    expect(counts.get("card")).toEqual({ count: 0, complete: true });
+  });
+
+  it("leaves out the templates collection under its default name too", async () => {
+    const byDefault = pagesIn([], {});
+    expect(byDefault({ collection: "templates", documents: ["t"] })).toBe(
+      false
+    );
+    expect(byDefault({ collection: "pages", documents: ["p"] })).toBe(true);
   });
 
   it("counts a component placed only in patterns on no page", async () => {

@@ -16,6 +16,7 @@ import { registerClassUsageMaintenance } from "../class-usage-hook";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
+import { TEMPLATES_SLUG } from "../collections/templates";
 import { componentUsageCount, componentUsageIndex } from "../component-usage";
 import type { SharedStyleUsageKind } from "../library-contract";
 import type { ComponentUsageOf } from "../library-route";
@@ -81,21 +82,30 @@ export const COMPONENT_USAGE_GROUP = 200;
 
 /**
  * Whether a collection in a listing holds pages: a Single, or any collection
- * that is not one of `compositions` (components, patterns and Layouts).
+ * that is neither one of `compositions` (components, patterns and Layouts)
+ * nor the collection templates, under the name the host gave it. A template
+ * draws the entries of its collection, and is none of them.
  */
-export const pagesIn =
-  (compositions: ReadonlyMap<string, unknown>) =>
-  (entry: UsingCollection): boolean =>
-    entry.single === true || !compositions.has(entry.collection);
+export function pagesIn(
+  compositions: Iterable<string>,
+  collections: Readonly<Record<string, string | undefined>>
+): (entry: UsingCollection) => boolean {
+  const notPages = new Set([
+    ...compositions,
+    collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+  ]);
+  return entry => entry.single === true || !notPages.has(entry.collection);
+}
 
 /**
  * How many PAGES place each of `ids`, and whether each count is whole, read a
  * group of ids at a time.
  *
- * Pages and Singles only: a component placed in another component, a pattern
- * or a Layout is placed in no page by that, so those documents are left out
- * rather than counted as pages. The count follows neither nesting nor Layouts;
- * the banner over a component's own view says how far a change reaches.
+ * Pages and Singles only: a component placed in another component, a
+ * pattern, a Layout or a collection template is placed in no page by that, so
+ * those documents are left out rather than counted as pages. The count
+ * follows neither nesting, Layouts nor templates; the banner over a
+ * component's own view says how far a change reaches.
  *
  * A read of the index is bounded in rows, and reaching that bound makes every
  * id it was asked about a floor; asked for a whole library of thousands at
@@ -247,11 +257,10 @@ export function usageParts(def: Definition): UsageParts {
     (): ComponentUsageOf => async (ids, collections) => {
       const health =
         await usageHealthService(requireInstalled).read(componentUsageIndex);
-      const kinds = compositionKinds(collections);
       return componentUsageCounts({
         ids,
         whole: indexIsWhole(health),
-        isPage: pagesIn(kinds),
+        isPage: pagesIn(compositionKinds(collections).keys(), collections),
         readGroup: group =>
           listDocumentsUsingEach({
             index: componentUsageIndex,

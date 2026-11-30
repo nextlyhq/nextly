@@ -210,19 +210,6 @@ const RESPONSE_FRAMING_BYTES = measureBytes(
 const ROW_SEPARATOR_BYTES = 1;
 
 /**
- * What a component row's count of the pages using it can add, at its largest:
- * the `,"usedOn":N` that is written onto the row only after every row has been
- * admitted, since the count is read once for the whole library. Charged to
- * each component row when a count is to be read, so the rows the budget
- * admitted still fit once their counts are on them.
- */
-const USED_ON_BYTES =
-  measureBytes({ usedOn: Number.MAX_SAFE_INTEGER }, Number.MAX_SAFE_INTEGER)
-    .bytes -
-  measureBytes({}, Number.MAX_SAFE_INTEGER).bytes +
-  ROW_SEPARATOR_BYTES;
-
-/**
  * One page of one collection, as the walk consumes it.
  *
  * `hasMore` is the SERVICE's answer to whether more rows exist. A page can come
@@ -564,14 +551,52 @@ export async function readComponentLibrary(
   const tier = await readTier(
     page => ctx.components.list(slug, page),
     row => completeComponent(ctx, slug, row),
-    COMPONENT_LIST_PAGE_SIZE,
-    ctx.usageOf === undefined ? 0 : USED_ON_BYTES
+    COMPONENT_LIST_PAGE_SIZE
   );
-  return envelope({
-    ...tier,
-    items: await withUsage(tier.items, ctx.usageOf, ctx.self.collections),
-  });
+  return envelope(
+    withinBudget(
+      tier,
+      await withUsage(tier.items, ctx.usageOf, ctx.self.collections)
+    )
+  );
 }
+
+/**
+ * The counted rows, under the ceiling the uncounted rows were admitted under.
+ *
+ * The counts are read once for the whole library, after every row is
+ * admitted, so the bytes a count adds are charged here, exactly, and only for
+ * the rows that carry one: no room is set aside for counts that never come,
+ * as none do while the index is not whole. Only where the counts carry the
+ * answer over the ceiling are rows taken off its end, and the library said to
+ * be cut.
+ */
+function withinBudget(
+  tier: TierRead<LibraryComponent>,
+  counted: LibraryComponent[]
+): TierRead<LibraryComponent> {
+  let bytes = tier.bytes;
+  for (const row of counted) bytes += countBytes(row);
+  if (bytes <= MAX_LIBRARY_BYTES) return { ...tier, items: counted, bytes };
+  const items = [...counted];
+  while (bytes > MAX_LIBRARY_BYTES && items.length > 0) {
+    const last = items.pop();
+    if (last === undefined) break;
+    bytes -= (rowCost(last) ?? 0) + ROW_SEPARATOR_BYTES;
+  }
+  return { items, truncated: true, bytes };
+}
+
+/** What a row's count adds to it on the wire: `,"usedOn":N`, or nothing. */
+function countBytes(row: LibraryComponent): number {
+  if (row.usedOn === undefined) return 0;
+  const counted = measureBytes({ usedOn: row.usedOn }, MAX_LIBRARY_BYTES);
+  // Less the braces, which the row has already; plus the comma before it.
+  return counted.bytes - EMPTY_OBJECT_BYTES + 1;
+}
+
+/** `{}`, which {@link countBytes} measures a count inside. */
+const EMPTY_OBJECT_BYTES = measureBytes({}, MAX_LIBRARY_BYTES).bytes;
 
 /**
  * The components, each with the pages using it where that count is whole. A
@@ -683,6 +708,8 @@ function page(rows: readonly unknown[], hasMore: boolean): CollectionPage {
 interface TierRead<T> {
   readonly items: T[];
   readonly truncated: boolean;
+  /** What the answer costs with these items in it, framing included, at most. */
+  readonly bytes: number;
 }
 
 /** The canonical list envelope, built in one place so neither route drifts. */
@@ -706,9 +733,7 @@ function envelope<T>(tier: TierRead<T>): LibraryListResponse<T> {
 async function readTier<T extends LibraryPattern | LibraryComponent>(
   pageAt: (at: ListPosition) => Promise<CollectionPage>,
   complete: (row: unknown) => Promise<Completed<T>> | Completed<T>,
-  pageSize: number,
-  /** Bytes each row may gain after it is admitted; see {@link USED_ON_BYTES}. */
-  reserve = 0
+  pageSize: number
 ): Promise<TierRead<T>> {
   const lastPage = mostPages(pageSize);
   const items: T[] = [];
@@ -723,7 +748,7 @@ async function readTier<T extends LibraryPattern | LibraryComponent>(
   let at: ListPosition = { page: 1 };
   for (let read = 1; ; read += 1) {
     const result = await pageAt(at);
-    const kept = await collect(result.data, complete, items, bytes, reserve);
+    const kept = await collect(result.data, complete, items, bytes);
     bytes = kept.bytes;
     omitted ||= kept.omitted;
     if (kept.full) {
@@ -743,7 +768,7 @@ async function readTier<T extends LibraryPattern | LibraryComponent>(
         ? { ...at, page: at.page + 1 }
         : { after: result.next, page: 1 };
   }
-  return { items, truncated: truncated || omitted };
+  return { items, truncated: truncated || omitted, bytes };
 }
 
 /**
@@ -1002,8 +1027,7 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
   rows: readonly unknown[],
   complete: (row: unknown) => Promise<Completed<T>> | Completed<T>,
   into: T[],
-  from: number,
-  reserve: number
+  from: number
 ): Promise<Collected> {
   let bytes = from;
   let omitted = false;
@@ -1015,7 +1039,7 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
         .slice(start, start + COMPLETION_CONCURRENCY)
         .map(async row => complete(row))
     );
-    const admitted = admitAll(batch, into, bytes, reserve);
+    const admitted = admitAll(batch, into, bytes);
     bytes = admitted.bytes;
     omitted ||= admitted.omitted;
     if (admitted.full) return { bytes, full: true, omitted };
@@ -1027,8 +1051,7 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
 function admitAll<T extends LibraryPattern | LibraryComponent>(
   batch: readonly Completed<T>[],
   into: T[],
-  from: number,
-  reserve: number
+  from: number
 ): Collected {
   let bytes = from;
   let omitted = false;
@@ -1039,7 +1062,7 @@ function admitAll<T extends LibraryPattern | LibraryComponent>(
       omitted = true;
       continue;
     }
-    const charged = size + ROW_SEPARATOR_BYTES + reserve;
+    const charged = size + ROW_SEPARATOR_BYTES;
     const verdict = admits(charged, bytes, into.length);
     if (verdict === "stop") return { bytes, full: true, omitted };
     if (verdict === "omit") {
