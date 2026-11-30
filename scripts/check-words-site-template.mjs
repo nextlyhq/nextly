@@ -55,12 +55,14 @@ const SKIPPED_DIR = new Set(["node_modules", "dist", ".turbo", ".next"]);
 /**
  * "site" and "template(s)" as a reader sees them: with spaces, a comment's
  * `*` or `//`, an HTML tag (`site <em>template</em>`), a link's bracket
- * (`site [template](…)`), the end of a link (`[site](…) template`) or a code
- * span's backtick between them. So a comment wrapped between the two, or one
- * word linked, styled or set as code, is still read.
+ * (`site [template](…)`), the end of a link (`[site](…) template`), a code
+ * span's backtick, or an underscore of emphasis beside a space
+ * (`site _template_`) between them. So a comment wrapped between the two, or
+ * one word linked, styled or set as code, is still read; an identifier such
+ * as `site_template_id` is not prose.
  */
 const SITE_TEMPLATE =
-  /\bsite(?:\s|\*|`|\/\/|<[^>\n]*>|\[|\]\([^)\n]*\))+templates?\b/gi;
+  /(?<![A-Za-z0-9])site(?:\s_|_\s|\s|\*|`|\/\/|<[^>\n]*>|\[|\]\([^)\n]*\))+templates?(?![A-Za-z0-9])/gi;
 
 /** Every read file beneath `at`, or `at` itself when it is a file. */
 function readFiles(at) {

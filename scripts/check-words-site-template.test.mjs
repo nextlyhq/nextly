@@ -84,6 +84,8 @@ describe("the words 'site template'", () => {
       "Choose a site <em>template</em> to start from.",
       "Choose a [site](/docs/sites) template to start from.",
       "Choose a `site` template to start from.",
+      "Choose a site _template_ to start from.",
+      "Choose a _site_ template to start from.",
     ];
     for (const text of cases) {
       expect(siteTemplateWordsIn("fixture.ts", text)).toHaveLength(1);
@@ -107,6 +109,7 @@ describe("the words 'site template'", () => {
     // words that only contain the two.
     const text = [
       'slug: "site-templates",',
+      "const site_template_id = row.id;",
       'tableName: "dc_site_templates",',
       "a website template",
       "your own templates, as against plugin templates",

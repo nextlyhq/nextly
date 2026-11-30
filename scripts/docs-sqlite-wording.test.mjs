@@ -56,7 +56,7 @@ const OLD_WORDINGS = [
  * judge.
  */
 const VERDICT =
-  /\b(?:demos?|local (?:work|development|only)|serious|recommended|not suitable|single server|vercel|(?:not|never) (?:for|in) production|production[- ]ready|(?:suitable|fit|ready|good|great) for production|prototyp\w*|experiments?)\b/gi;
+  /\b(?:demos?|local (?:work|development|only)|development only|serious|recommended|not suitable|single server|vercel|(?:not|never) (?:for|in) production|production[- ]ready|(?:suitable|fit|ready|good|great) for production|(?:do not|don't|never) use|prototyp\w*|experiments?)\b/gi;
 
 /** A database's name, as pages spell it in prose, code and addresses. */
 const DATABASE = /(?<![a-z])(sqlite|postgres(?:ql)?|mysql|mariadb)(?![a-z])/gi;
@@ -163,7 +163,38 @@ function judgesSqlite(text) {
  * `mysql`, `sqlite`" lands on PostgreSQL. A sentence ends at a full stop, a
  * question or exclamation mark, or a line break.
  */
+/**
+ * A page's prose with Markdown's soft wraps joined, so a sentence wrapped
+ * across lines ("SQLite is not for" / "production.") is read as one. A line
+ * that starts a block (a list item, a table row, a heading, a quote, an HTML
+ * tag or a code fence) is left where it is, and nothing inside a code fence
+ * is joined.
+ */
+export function unwrapped(text) {
+  const out = [];
+  let inFence = false;
+  const startsBlock = line =>
+    /^\s*(?:[-*+]\s|\d+[.)]\s|\||#|>|<|```|~~~)/.test(line);
+  for (const line of text.split("\n")) {
+    const fence = /^\s*(?:```|~~~)/.test(line);
+    const previous = out[out.length - 1];
+    const joins =
+      !inFence &&
+      !fence &&
+      line.trim() !== "" &&
+      !startsBlock(line) &&
+      previous !== undefined &&
+      previous.trim() !== "" &&
+      !/^\s*(?:\||#|```|~~~)/.test(previous);
+    if (joins) out[out.length - 1] = `${previous} ${line.trim()}`;
+    else out.push(line);
+    if (fence) inFence = !inFence;
+  }
+  return out.join("\n");
+}
+
 export function otherDescriptionsIn(text) {
+  text = unwrapped(text);
   const found = [];
   // The database the previous sentence or line ended on, for a verdict that
   // follows it without naming one: "SQLite. It is not for production." and a
@@ -185,8 +216,15 @@ export function otherDescriptionsIn(text) {
     ) {
       found.push(sentence.trim());
     }
-    // Only the next fragment inherits, and only when it is not blank.
-    if (names.length > 0) carried = names[names.length - 1][1].toLowerCase();
+    // Only the next fragment inherits, only when it is not blank, and only
+    // from a fragment about one database: a row listing "Postgres, MongoDB,
+    // SQLite" hands no subject to the sentence after it.
+    const named = new Set(
+      names.map(name =>
+        name[1].toLowerCase().replace(/^postgresql$/, "postgres")
+      )
+    );
+    if (names.length > 0) carried = named.size === 1 ? [...named][0] : null;
     else if (sentence.trim() !== "") carried = null;
   }
   return found;
@@ -300,6 +338,10 @@ describe("docs: how SQLite is described", () => {
     // A verdict in the next sentence or list line, without naming SQLite.
     "SQLite. It is not for production.",
     "- SQLite\n  - Not for production",
+    // A verdict a soft wrap splits across two lines.
+    "SQLite is not for\nproduction.",
+    "SQLite is for development only.",
+    "Do not use SQLite in production.",
   ])("would catch the verdict in %s", line => {
     expect(otherDescriptionsIn(line)).toHaveLength(1);
   });
@@ -315,6 +357,8 @@ describe("docs: how SQLite is described", () => {
     "In production, SQLite runs migrations in one transaction.",
     // A place named after SQLite is not a verdict carried over to it.
     "PostgreSQL, MySQL, or SQLite. Local disk by default; S3, Vercel Blob, or UploadThing for storage.",
+    // The agreed sentence wrapped across two lines is still the agreed one.
+    "SQLite is great on your own machine and on a single server;\non Vercel, choose PostgreSQL.",
   ])("would leave %s alone", line => {
     expect(otherDescriptionsIn(line)).toEqual([]);
   });
