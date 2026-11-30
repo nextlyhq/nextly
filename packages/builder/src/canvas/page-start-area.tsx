@@ -171,12 +171,17 @@ interface StartAreaProps {
  * state is `aria-expanded`, and it names the tiles it controls.
  */
 function StarterRow({
+  open,
+  onToggle,
   show,
   hide,
   notAvailable,
   starters,
   onStarter,
 }: {
+  /** Whether the tiles are drawn: held by the area, which grows with them. */
+  readonly open: boolean;
+  readonly onToggle: () => void;
   readonly show: string;
   readonly hide: string;
   /** What a starter the site can't use says above its reason. */
@@ -185,7 +190,6 @@ function StarterRow({
   readonly onStarter: ((id: string) => void) | undefined;
 }): React.JSX.Element {
   const id = React.useId();
-  const [open, setOpen] = React.useState(false);
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <div className="nx-page-start__starters">
@@ -196,7 +200,7 @@ function StarterRow({
         // Names the tiles only while they are drawn: folded, they are not in
         // the page for it to name.
         aria-controls={open ? `${id}-tiles` : undefined}
-        onClick={() => setOpen(was => !was)}
+        onClick={onToggle}
       >
         {open ? hide : show}
         <Chevron size={14} aria-hidden="true" />
@@ -317,6 +321,10 @@ export function StartArea({
   onStarter,
 }: StartAreaProps): React.JSX.Element {
   const area = React.useRef<HTMLDivElement | null>(null);
+  // Whether the starter pages are open, held here rather than in their row:
+  // opening them makes the area taller, and the body is held open by the
+  // area's height, measured as this component draws.
+  const [startersOpen, setStartersOpen] = React.useState(false);
   useBodyRoom(area, place !== null);
   const words = startWords(document.kind, title);
   return (
@@ -359,6 +367,8 @@ export function StartArea({
       <p className="nx-page-start__line">{words.drag}</p>
       {starters.length === 0 ? null : (
         <StarterRow
+          open={startersOpen}
+          onToggle={() => setStartersOpen(was => !was)}
           show={words.showStarters(starters.length)}
           hide={words.hideStarters}
           notAvailable={words.notAvailable}

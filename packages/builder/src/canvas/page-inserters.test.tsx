@@ -445,6 +445,31 @@ describe("an empty page", () => {
     expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("64px");
   });
 
+  it("holds the body open by the area's new height when the starter pages open and fold", async () => {
+    // jsdom lays nothing out: the area is 100px tall folded, and 300px with
+    // its tiles drawn.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (!this.classList.contains("nx-page-start")) return 0;
+        return this.querySelector(".nx-page-start__tiles") === null ? 100 : 300;
+      }
+    );
+    mount(page([]), { starters: [{ id: "home", title: "Home" }] });
+    await act(async () => undefined);
+    const root = document.querySelector<HTMLElement>(".nx-canvas");
+    if (root === null) throw new Error("no canvas");
+    // The area and its room above and below (32px each).
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("164px");
+    openStarters();
+    await act(async () => undefined);
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("364px");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide ready-made pages" })
+    );
+    await act(async () => undefined);
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("164px");
+  });
+
   it("lets go of the body once the page has a block", async () => {
     const view = mount(page([]));
     await act(async () => undefined);
