@@ -18,7 +18,7 @@ import { expect, type Page, type Route } from "@playwright/test";
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 // Reads the site default and compares other pages' choices with it.
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
@@ -192,7 +192,9 @@ test.describe("a site with one header & footer", () => {
     await expect(
       page.getByRole("list", { name: "Headers & footers" })
     ).toHaveCount(0);
-    await expect(page.getByText("New header & footer")).toHaveCount(0);
+    await expect(
+      includingHidden(page).getByText("New header & footer")
+    ).toHaveCount(0);
 
     await group.getByRole("link", { name: /^Site footer/ }).click();
     await expect(page).toHaveURL(/\/in-builder\?.*part=footer/);
