@@ -308,10 +308,11 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
       const first = await act(cookie, {
-        action: { kind: "create-template", collection: "posts", publish: true },
+        action: { kind: "create-template", collection: "posts" },
       });
       const firstId =
         (first.body.item as TemplateActionResult).template?.id ?? "";
+      await act(cookie, { action: { kind: "publish-template", id: firstId } });
       expect((await stored(t, firstId)).status).toBe("published");
 
       // Unpublished, it is still the collection's template: a second is refused.
@@ -391,11 +392,12 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(answered.status).toBe(403);
       }
-      // Creating and publishing at once needs both rights.
+      // A create always makes a draft: asking it to publish too is refused
+      // as a request the action does not take, and nothing is made.
       const publishing = await act(creator.cookie, {
         action: { kind: "create-template", collection: "posts", publish: true },
       });
-      expect(publishing.status).toBe(403);
+      expect(publishing.status).toBe(400);
       expect(await templateCount(t)).toBe(0);
 
       const draft = await act(creator.cookie, {

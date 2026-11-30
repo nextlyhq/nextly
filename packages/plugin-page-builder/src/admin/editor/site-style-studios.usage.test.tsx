@@ -253,9 +253,25 @@ function openTab(name: string): void {
   fireEvent.mouseDown(tab(name), { button: 0 });
 }
 
+/**
+ * Open every folded Design group, as an author opens the one they are
+ * after: a first visit opens only the first. Waits for the groups to draw.
+ */
+async function openFoldedGroups(): Promise<void> {
+  await waitFor(() =>
+    expect(document.querySelector(".nx-vars__group-toggle")).not.toBeNull()
+  );
+  for (const toggle of document.querySelectorAll<HTMLElement>(
+    '.nx-vars__group-toggle[aria-expanded="false"]'
+  )) {
+    fireEvent.click(toggle);
+  }
+}
+
 describe("the Variables studio's usage", () => {
   it("reaches the Variables tab, so each row says how widely it is used", async () => {
     render(<Studio />);
+    await openFoldedGroups();
     expect(
       await screen.findByRole("button", { name: /^Brand.*Used in 2 places$/ })
     ).toBeTruthy();
@@ -263,6 +279,7 @@ describe("the Variables studio's usage", () => {
 
   it("opens a shared style using a variable in Shared styles, its details open", async () => {
     render(<Studio />);
+    await openFoldedGroups();
     fireEvent.click(
       await screen.findByRole("button", { name: /^Brand.*Used in 2 places$/ })
     );
@@ -271,7 +288,7 @@ describe("the Variables studio's usage", () => {
     // What Card sets with Brand, from the site's styles the studio handed on.
     const card = await within(editor).findByRole("button", { name: "Card" });
     expect(card.closest("li")?.textContent).toBe(
-      "Card · shared style · sets text colour"
+      "Card · shared style · sets text color"
     );
     fireEvent.click(card);
 
@@ -312,6 +329,7 @@ describe("the Variables studio's usage", () => {
 
   it("opens Shared styles on its list when chosen again later", async () => {
     render(<Studio />);
+    await openFoldedGroups();
     fireEvent.click(
       await screen.findByRole("button", { name: /^Brand.*Used in 2 places$/ })
     );
@@ -322,7 +340,7 @@ describe("the Variables studio's usage", () => {
     );
     await screen.findByRole("dialog", { name: "Card" });
 
-    openTab("Colours");
+    openTab("Colors");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull()
     );
@@ -335,6 +353,7 @@ describe("the Variables studio's usage", () => {
   it("opens a block look using a variable in the editor's look editor", async () => {
     const look = vi.fn();
     render(<Studio look={look} />);
+    await openFoldedGroups();
     fireEvent.click(
       await screen.findByRole("button", { name: /^Brand.*Used in 2 places$/ })
     );
@@ -348,6 +367,6 @@ describe("the Variables studio's usage", () => {
       blockType: "core/button",
     });
     // The Colours tab stays: a look does not open in Styles.
-    expect(tab("Colours").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Colors").getAttribute("aria-selected")).toBe("true");
   });
 });

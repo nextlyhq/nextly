@@ -62,7 +62,7 @@ import {
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 
 /** What is being published, in the words the dialog uses for it. */
-export type PublishSubject = "page" | "component" | "header & footer set";
+export type PublishSubject = "page" | "component" | "header & footer";
 
 /** The author's answer. */
 export type PublishChoice =
@@ -410,7 +410,7 @@ export function reportLeftUnpublished(
 function nameOf(entry: UnpublishedDependency): string {
   if (entry.title !== null) return entry.title;
   return entry.kind === "layout"
-    ? "A header & footer set you can't view"
+    ? "A header & footer you can't view"
     : "A component you can't view";
 }
 
@@ -419,7 +419,7 @@ function withheldBecause(entry: UnpublishedDependency): string | null {
   if (entry.mayPublish) return null;
   if (entry.title === null) return "You can't view it";
   return entry.kind === "layout"
-    ? "You can't publish header & footer sets"
+    ? "You can't publish headers & footers"
     : "You can't publish components";
 }
 
@@ -438,7 +438,7 @@ function headingFor(
       : `This ${subject} uses components that no longer exist`;
   }
   if (components === 0)
-    return `This ${subject}'s header & footer set isn't published`;
+    return `This ${subject}'s header & footer isn't published`;
   const noun =
     components === 1 ? "1 component" : `${String(components)} components`;
   // Live, each named for a new setting only its unpublished changes have.
@@ -451,7 +451,7 @@ function headingFor(
     } published`;
   }
   return layout
-    ? `This ${subject}'s header & footer set and ${noun} aren't published`
+    ? `This ${subject}'s header & footer and ${noun} aren't published`
     : `This ${subject} uses ${noun} that ${
         components === 1 ? "isn't" : "aren't"
       } published`;
@@ -477,7 +477,7 @@ function consequenceFor(
       ? `Visitors see a component without its new setting until it's published, and publishing it publishes its other unpublished changes too.`
       : null,
     layout
-      ? `Until its header & footer set is published, the ${subject} is shown inside the site's default header & footer set.`
+      ? `Until its header & footer is published, the ${subject} is shown inside the site's default header & footer.`
       : null,
     readiness.missing > 0
       ? `${
@@ -597,7 +597,7 @@ export function PublishOfferDialog({
                     {nameOf(entry)}
                     <span className="sr-only">
                       {entry.kind === "layout"
-                        ? ", header & footer set"
+                        ? ", header & footer"
                         : ", component"}
                     </span>
                   </label>

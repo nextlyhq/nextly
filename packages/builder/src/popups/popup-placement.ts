@@ -66,39 +66,81 @@ export interface PopupHold {
 }
 
 /**
- * The hold that puts a popup where `plan` places it, `size` as it is now. A
- * popup above or left of its anchor and larger than the room there starts at
- * the window's inset, and its content scrolls inside.
+ * Where a popup starts across its side's axis (its top for one above or
+ * below, its left edge for one beside), kept inside the window.
+ *
+ * Beside its anchor where that is inside, and otherwise moved in, off the
+ * anchor: an anchor a smaller window, or a scroll before a resize, has left
+ * beyond an edge would hold the popup past that edge too, where the room it
+ * is limited to squeezes its content to nothing. A popup after its anchor
+ * (below, right) keeps its start clear of the window's start edge, and may
+ * run past the far edge, where its content scrolls inside. One before its
+ * anchor (above, left) also keeps its far edge inside, which an anchor past
+ * the far edge would otherwise push out; taller or wider than the room, it
+ * starts at the window's inset.
+ */
+function startAcross(
+  after: boolean,
+  anchorStart: number,
+  anchorLength: number,
+  length: number,
+  sideOffset: number,
+  edges: { min: number; max: number }
+): number {
+  if (after) {
+    return Math.max(edges.min, anchorStart + anchorLength + sideOffset);
+  }
+  const beside = anchorStart - sideOffset - length;
+  return Math.max(edges.min, Math.min(beside, edges.max - length));
+}
+
+/**
+ * The hold that puts a popup where `plan` places it, `size` as it is now,
+ * inside `viewport`'s insets (`startAcross`). A popup above or left of its
+ * anchor and larger than the room there starts at the window's inset, and
+ * its content scrolls inside.
  */
 export function holdFor(
   plan: PopupPlan,
   anchor: PopupBox,
   size: { width: number; height: number },
   sideOffset: number,
-  insets: PopupInsets
+  insets: PopupInsets,
+  viewport: { width: number; height: number }
 ): PopupHold {
   const { alignOffset } = plan;
-  const above = Math.min(size.height, anchor.top - sideOffset - insets.top);
-  const before = Math.min(size.width, anchor.left - sideOffset - insets.left);
-  switch (plan.side) {
-    case "bottom":
-      return { side: "bottom", sideOffset, alignOffset };
-    case "right":
-      return { side: "right", sideOffset, alignOffset };
-    case "top":
-      // Its top, measured from the anchor's bottom edge.
-      return {
-        side: "bottom",
-        sideOffset: Math.round(-(sideOffset + above + anchor.height)),
-        alignOffset,
-      };
-    case "left":
-      return {
-        side: "right",
-        sideOffset: Math.round(-(sideOffset + before + anchor.width)),
-        alignOffset,
-      };
+  const rows = { min: insets.top, max: viewport.height - insets.bottom };
+  const columns = { min: insets.left, max: viewport.width - insets.right };
+  if (stacksVertically(plan.side)) {
+    const top = startAcross(
+      plan.side === "bottom",
+      anchor.top,
+      anchor.height,
+      size.height,
+      sideOffset,
+      rows
+    );
+    // Its top, measured from the anchor's bottom edge.
+    return {
+      side: "bottom",
+      sideOffset: Math.round(top - (anchor.top + anchor.height)),
+      alignOffset,
+    };
   }
+  const left = startAcross(
+    plan.side === "right",
+    anchor.left,
+    anchor.width,
+    size.width,
+    sideOffset,
+    columns
+  );
+  // Its left edge, measured from the anchor's right edge.
+  return {
+    side: "right",
+    sideOffset: Math.round(left - (anchor.left + anchor.width)),
+    alignOffset,
+  };
 }
 
 const OPPOSITE: Record<PopupSide, PopupSide> = {

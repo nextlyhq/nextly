@@ -780,7 +780,7 @@ function usePickerPanel(
 }
 
 /**
- * "Browse all blocks and sections →": the Add panel opened with the picker's
+ * "Browse all blocks and saved sections →": the Add panel opened with the picker's
  * target, so a block clicked there lands where it would have in the picker.
  *
  * - By the rule ("/"), nothing is carried: the panel places each block from

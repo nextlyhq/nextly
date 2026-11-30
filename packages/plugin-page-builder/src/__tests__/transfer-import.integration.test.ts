@@ -33,7 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
   BLOCK_SERVICE,
@@ -243,6 +243,16 @@ describe.each(getConfiguredTestDialects())(
   "importing a transfer file (%s)",
   (dialect: TestDialect) => {
     let current: TestNextly | undefined;
+
+    // The first start in a file loads Nextly's module graph and builds the
+    // dialect's system tables, and the first case starts two sites. Paying
+    // that here, under a budget of its own, leaves each case timing only the
+    // starts and requests it makes: on a loaded runner the cold first case
+    // took past the 30 s test budget where it takes about 5 s locally.
+    beforeAll(async () => {
+      await (await boot()).destroy();
+      current = undefined;
+    }, 120_000);
 
     afterEach(async () => {
       await current?.destroy();
