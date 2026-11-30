@@ -71,6 +71,8 @@ interface Painted {
   readonly subtree: boolean;
   /** Whether a colour comes from somewhere this check can't read. */
   readonly unknown: boolean;
+  /** The block that paints the background, where a block on the page does. */
+  readonly painter?: string;
 }
 
 /** A node's text colour and background at its base state and width. */
@@ -190,15 +192,23 @@ function paintedBy(
   const obscuring = obscuringOf(node, page);
   // A background of its own covers what its container paints behind it.
   const covered = nearest(own.background, type.background) !== undefined;
+  // The block that paints what lies behind: this one where it covers it.
+  const painter = covered ? { painter: node.id } : painterOf(around);
   return {
     ...(color === undefined ? {} : { color }),
     ...(background === undefined ? {} : { background }),
+    ...painter,
     chosen:
       around.chosen || own.color !== undefined || own.background !== undefined,
     backdrop: obscuring.local !== undefined || (!covered && around.backdrop),
     subtree: around.subtree || obscuring.subtree !== undefined,
     unknown: around.unknown || unreadable(node),
   };
+}
+
+/** The painter a container passes down, as a field to spread, or none. */
+function painterOf(around: Painted): { readonly painter?: string } {
+  return around.painter === undefined ? {} : { painter: around.painter };
 }
 
 /** Inline styles that change what colour a run of text is drawn in. */
@@ -485,19 +495,32 @@ function childrenOf(block: BlockNode): unknown[] {
   );
 }
 
-/** The block's finding, where it is a text block that draws words. */
+/** What this check reads of a page: its blocks, their kinds, the site. */
+export type ContrastPage = Pick<
+  ResolvedPage,
+  "drawn" | "blocks" | "siteLooks" | "tokens"
+>;
+
+/**
+ * The block's finding, where it is a text block that draws words, or, asked
+ * `wordless`, one that will: a block that has just landed empty is judged by
+ * the colors its words will be drawn in.
+ */
 function judged(
   block: BlockNode,
   painted: Painted,
-  page: ResolvedPage
+  page: ContrastPage,
+  wordless = false
 ): PageCheckResult | undefined {
-  if (!TEXT_BLOCKS.has(block.type) || !drawsWords(block)) return undefined;
+  if (!TEXT_BLOCKS.has(block.type)) return undefined;
+  if (!wordless && !drawsWords(block)) return undefined;
   return contrastFinding(block, painted, page.tokens);
 }
 
-/** Every text block whose contrast is too low, or which couldn't be judged. */
-function contrastFindings(page: ResolvedPage): PageCheckResult[] {
-  const found: PageCheckResult[] = [];
+/** Every block on the page, in drawing order, with what it is drawn with. */
+function* paintedBlocks(
+  page: ContrastPage
+): Generator<{ readonly block: BlockNode; readonly painted: Painted }> {
   const start: Painted = {
     chosen: false,
     backdrop: false,
@@ -513,14 +536,64 @@ function contrastFindings(page: ResolvedPage): PageCheckResult[] {
     if (block === undefined) continue;
     seen.add(block);
     const painted = paintedBy(block, next.around, page);
-    const finding = judged(block, painted, page);
-    if (finding !== undefined) found.push(finding);
+    yield { block, painted };
     const children = childrenOf(block);
     for (let index = children.length - 1; index >= 0; index -= 1) {
       stack.push({ node: children[index], around: painted });
     }
   }
+}
+
+/** Every text block whose contrast is too low, or which couldn't be judged. */
+function contrastFindings(page: ResolvedPage): PageCheckResult[] {
+  const found: PageCheckResult[] = [];
+  for (const { block, painted } of paintedBlocks(page)) {
+    const finding = judged(block, painted, page);
+    if (finding !== undefined) found.push(finding);
+  }
   return found;
+}
+
+/**
+ * One block as this check judges it, by the same walk and rule, so an
+ * editor's warning beside the block and Page checks can't disagree: the
+ * finding Page checks gives it (none where it reads or isn't judged), and
+ * the block that paints the background behind it, where one on the page
+ * does. `wordless` judges a block that has just landed empty by the colors
+ * its words will have; Page checks never asks it. Nothing for a block that
+ * isn't on the page.
+ * @experimental
+ */
+export function contrastAt(
+  page: ContrastPage,
+  nodeId: string,
+  options: { readonly wordless?: boolean } = {}
+):
+  | {
+      readonly finding?: PageCheckResult;
+      readonly painter?: string;
+      readonly background?: StyleValue;
+      /**
+       * Whether the rule could read the block's colors at all: false under
+       * a class or look the site styles, where no finding means "not
+       * known", not "reads".
+       */
+      readonly judged: boolean;
+    }
+  | undefined {
+  for (const { block, painted } of paintedBlocks(page)) {
+    if (block.id !== nodeId) continue;
+    const finding = judged(block, painted, page, options.wordless === true);
+    return {
+      ...(finding === undefined ? {} : { finding }),
+      ...(painted.painter === undefined ? {} : { painter: painted.painter }),
+      // The background the block was judged on, wherever it was set: its
+      // own, its type's, a container's or the site's.
+      background: painted.background ?? SITE_BACKGROUND,
+      judged: !painted.unknown,
+    };
+  }
+  return undefined;
 }
 
 /** Text that is hard to read against its background, in light and dark. */

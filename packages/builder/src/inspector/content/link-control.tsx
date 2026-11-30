@@ -213,7 +213,7 @@ type StoredLookup =
  * asked again on every render. `retry` asks again, once, after a failure: the
  * control calls it when the author comes back to the link.
  */
-function useStoredTarget(
+export function useStoredTarget(
   find: FindLinkTargets | undefined,
   value: LinkValue
 ): { lookup: StoredLookup; retry: () => void } {

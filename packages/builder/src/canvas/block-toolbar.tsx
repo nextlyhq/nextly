@@ -113,6 +113,7 @@ import { watchScreenBand } from "./canvas-geometry-watch";
 import { useTabPost } from "./canvas-tab-places";
 import { isHTMLElement } from "./dom-kind";
 import { FormatBar } from "./format-bar";
+import { formatBar, formatBarShown } from "./format-bar-state";
 import {
   canvasContentRect,
   canvasScroller,
@@ -402,6 +403,11 @@ function writesText(event: KeyboardEvent): boolean {
  * one and the bar's, which differ when the canvas is in a frame. The end of
  * the editing is the element being typed into losing its editing mark, so
  * that element is watched, and the watch moves with the typing.
+ *
+ * Words selected in that text count as typing while the format bar is drawn
+ * for them: the bar sits over the block's first line, which is where those
+ * words are. It comes back when the format bar goes, unless a key has been
+ * typed since, and on the pointer moving, as after typing.
  */
 function listenForTyping(
   canvas: Document,
@@ -411,9 +417,14 @@ function listenForTyping(
 ): () => void {
   const documents = new Set([canvas, bar.ownerDocument]);
   let watched: { element: Element; observer: MutationObserver } | null = null;
+  // Whether the bar is aside for the format bar rather than for a key, so
+  // the format bar going brings it back only then: typing over selected
+  // words closes the format bar, and the bar stays aside for the typing.
+  let forWords = false;
   const back = (): void => {
     watched?.observer.disconnect();
     watched = null;
+    forWords = false;
     aside(false);
   };
   const watch = (typing: Element): void => {
@@ -440,15 +451,36 @@ function listenForTyping(
     if (root === undefined) return;
     const typing = typingIn(event.target, root, ids);
     if (typing === null) return;
+    forWords = false;
     aside(true);
     watch(typing);
   };
+  // The format bar drawn for words in the selected blocks' text, or gone.
+  const selected = (): void => {
+    const state = formatBar.get();
+    const root = overlaySpaceOf(bar, CANVAS_ROOT_CLASS)?.root;
+    const words =
+      root !== undefined && formatBarShown(state)
+        ? typingIn(state.target?.element ?? null, root, ids)
+        : null;
+    if (words !== null) {
+      forWords = true;
+      aside(true);
+      watch(words);
+    } else if (forWords) {
+      back();
+    }
+  };
+  const stopSelected = formatBar.subscribe(selected);
+  // Words already selected when the listening starts count as well.
+  selected();
   canvas.addEventListener("keydown", typed, true);
   canvas.addEventListener("beforeinput", typed, true);
   bar.addEventListener("focusin", back);
   for (const each of documents) each.addEventListener("pointermove", back);
   return () => {
     watched?.observer.disconnect();
+    stopSelected();
     canvas.removeEventListener("keydown", typed, true);
     canvas.removeEventListener("beforeinput", typed, true);
     bar.removeEventListener("focusin", back);

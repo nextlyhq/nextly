@@ -145,10 +145,11 @@ export const entryContent: BlockDefinition<EntryContentProps, PageContext> =
   defineBlock({
     name: ENTRY_CONTENT_TYPE,
     version: 1,
-    // What an author reads, in the Add panel and the block card: one plain line.
-    // What the block does, for whoever maintains it: draws the entry's own
-    // blocks field inside the collection's template, read-only.
-    description: "Shows the entry’s own blocks content, read-only.",
+    // What an author reads, in the Add panel and the block card: one plain line,
+    // the same for every collection's template, so it says "entry". What the
+    // block does, for whoever maintains it: draws the entry's own blocks field
+    // inside the collection's template, read-only.
+    description: "Where each entry's own Page Builder content appears.",
     // Palette metadata. Under a heading of its own, which the Add panel
     // offers only while a template is open.
     editor: {
