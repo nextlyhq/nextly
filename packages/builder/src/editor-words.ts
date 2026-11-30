@@ -202,3 +202,12 @@ export const LIGHT_TEXT_WORDS = {
   container: "the block around it",
   undo: "Undo",
 } as const;
+
+/**
+ * How the panel says linking is done. Under a Text's words: how to link some
+ * of them, followed by the Link key as this keyboard spells it, in brackets
+ * ("(⌘K)" on Apple, "(Ctrl+K)" elsewhere).
+ */
+export const LINK_HINT_WORDS = {
+  linkWords: "To link words, select them on the page and press Link",
+} as const;

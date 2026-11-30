@@ -39,7 +39,11 @@
  * @module use-inline-text
  */
 
-import { itemOfPropName, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  itemOfPropName,
+  textLines,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -211,6 +215,25 @@ export function elementWords(element: Node): string {
     }
   }
   return parts.join("");
+}
+
+/**
+ * Writes words into an element as the page draws them: each newline as a
+ * `<br>`, the inverse of {@link elementWords}. Writing `textContent` instead
+ * would leave a newline that shows as a space once the edit ends, and reading
+ * one back with `textContent` drops a `<br>` without a trace, so a heading's
+ * break would be lost.
+ */
+function showWords(element: HTMLElement, words: string): void {
+  const owner = element.ownerDocument;
+  // Gathered in a fragment rather than spread into one call: a value may
+  // hold more lines than a call takes arguments.
+  const drawn = owner.createDocumentFragment();
+  textLines(words).forEach((line, at) => {
+    if (at > 0) drawn.append(owner.createElement("br"));
+    drawn.append(owner.createTextNode(line));
+  });
+  element.replaceChildren(drawn);
 }
 
 export function editableFrom(target: EventTarget | null): {
@@ -690,7 +713,7 @@ export function useInlineText(
       // a line held after a lock arrived still shows what the page holds.
       const restored =
         liveValueOf(editorRef.current, current) ?? session.current.opened;
-      if (restored !== null) element.textContent = restored;
+      if (restored !== null) showWords(element, restored);
     }
     release();
   }, [release]);
@@ -757,8 +780,11 @@ export function useInlineText(
     }
     // The page it was typed into is gone, but the typing is not committed:
     // it goes on in the new page's element rather than being lost with it.
+    // Read and written as words, so a line break typed there comes too.
     if (held !== null && held !== element) {
-      element.textContent = held.textContent;
+      // Read as the edit reads its words, so an emptied list item's
+      // placeholder `<br>` is not carried as a line break.
+      showWords(element, editedWords(held, editing));
     }
     elementRef.current = element;
     if (session.current.openedFor !== editing) {
@@ -839,6 +865,10 @@ export function useInlineText(
       // out of a heading. The schema says which, so a block changing a field
       // from one type to the other changes this with it.
       if (target?.multiline === true) return;
+      // Shift+Enter in a value that takes line breaks (a heading's text) is
+      // the break itself, typed by the browser as `plaintext-only` types it;
+      // Enter alone still ends the edit there.
+      if (event.shiftKey && target?.lineBreaks === true) return;
       event.preventDefault();
       if (event.repeat) return;
       tryToLeave();

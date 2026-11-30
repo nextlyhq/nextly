@@ -42,9 +42,13 @@ import { escapeOutcome, isTextEntry, pressOrigin } from "./canvas-escape";
 import { CommandPalette } from "../shell/command-palette";
 import {
   deepActiveElement,
+  isDetails,
   isElement,
   isHTMLElement,
   isInput,
+  isLinkElement,
+  isMedia,
+  isSelect,
   isTextArea,
 } from "./dom-kind";
 import type { EditorState } from "../editor-state";
@@ -128,6 +132,36 @@ describe("the node-kind helpers", () => {
     expect(isInput(area)).toBe(false);
     expect(isInput(input)).toBe(true);
     expect(isTextArea(input)).toBe(false);
+  });
+
+  it("name a select, a details, a media element and a link element by their tag, in another realm", () => {
+    const { doc } = otherRealm();
+    const select = foreign(doc, "select");
+    const details = foreign(doc, "details");
+    const video = foreign(doc, "video");
+    const audio = foreign(doc, "audio");
+    const link = foreign(doc, "link");
+    const anchor = foreign(doc, "a");
+    // The control: the realm's own constructors answer no for these nodes.
+    expect(select instanceof HTMLSelectElement).toBe(false);
+    expect(isSelect(select)).toBe(true);
+    expect(isDetails(details)).toBe(true);
+    expect(isMedia(video)).toBe(true);
+    expect(isMedia(audio)).toBe(true);
+    expect(isLinkElement(link)).toBe(true);
+    // Each names its own tag only: an anchor is not a link element.
+    expect(isLinkElement(anchor)).toBe(false);
+    expect(isMedia(select)).toBe(false);
+    expect(isSelect(details)).toBe(false);
+    expect(isDetails(link)).toBe(false);
+    // An SVG element of the same name is not the HTML one, for each helper.
+    const svg = (tag: string): Element =>
+      doc.createElementNS("http://www.w3.org/2000/svg", tag);
+    expect(isLinkElement(svg("link"))).toBe(false);
+    expect(isSelect(svg("select"))).toBe(false);
+    expect(isDetails(svg("details"))).toBe(false);
+    expect(isMedia(svg("video"))).toBe(false);
+    expect(isMedia(svg("audio"))).toBe(false);
   });
 });
 
