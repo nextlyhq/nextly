@@ -492,6 +492,11 @@ function shownContents(
     );
   }
   if (original instanceof HTMLInputElement) return text(inputText(original));
+  // A text area's text is its value, which the person or the page may have
+  // set apart from its children, else its placeholder.
+  if (original instanceof HTMLTextAreaElement) {
+    return text(original.value !== "" ? original.value : original.placeholder);
+  }
   if (original instanceof HTMLDetailsElement && !original.open) {
     return [...control.children].filter(child => child.tagName === "SUMMARY");
   }
@@ -536,11 +541,14 @@ function standIn(control: Element, original: Element | undefined): Element {
   if (original instanceof HTMLInputElement && isTick(original)) {
     plain.setAttribute(TICK_ATTRIBUTE, original.type);
   }
+  const showsPlaceholder =
+    (original instanceof HTMLInputElement &&
+      !["submit", "reset", "button", "hidden"].includes(original.type)) ||
+    original instanceof HTMLTextAreaElement;
   if (
-    original instanceof HTMLInputElement &&
+    showsPlaceholder &&
     original.value === "" &&
-    original.placeholder !== "" &&
-    !["submit", "reset", "button", "hidden"].includes(original.type)
+    original.placeholder !== ""
   ) {
     plain.setAttribute(PLACEHOLDER_ATTRIBUTE, "");
   }
@@ -713,7 +721,8 @@ function usePlainCopy(
   host: React.RefObject<HTMLDivElement | null>,
   frame: React.RefObject<HTMLSpanElement | null>,
   scheme: TokenMode | undefined,
-  onBroken: () => void
+  onBroken: () => void,
+  renderWidth: number
 ): boolean {
   const [placed, setPlaced] = React.useState(false);
   React.useLayoutEffect(() => {
@@ -818,7 +827,9 @@ function usePlainCopy(
     };
     // The scheme is read when the copy is made: a new one (the device's,
     // read after mount or changed later) makes it again.
-  }, [placed, source, host, frame, scheme, onBroken]);
+    // The width is read through the looks the copy took: a new one makes
+    // the copy again, its markup unchanged or not.
+  }, [placed, source, host, frame, scheme, onBroken, renderWidth]);
   return placed;
 }
 
@@ -890,7 +901,14 @@ function DrawnPicture({
   // Before the layout is read: the copy is what is measured and searched
   // for a block that could not be drawn, so it must be in place first, and
   // the layout is read again once it is.
-  const placed = usePlainCopy(source, page, frame, scheme, onBroken);
+  const placed = usePlainCopy(
+    source,
+    page,
+    frame,
+    scheme,
+    onBroken,
+    renderWidth
+  );
   const composed = useDrawnLayout(scaled, source === null || placed, onBroken);
   const pages = useDrawnDocuments(documents, render, session);
   // The site's body font and ink, named as the canvas root names them.

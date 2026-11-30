@@ -110,6 +110,14 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
           placeholder: "Your name",
         }),
         createElement("input", { className: "acme-send", type: "submit" }),
+        createElement("textarea", {
+          className: "acme-note",
+          placeholder: "A note",
+        }),
+        createElement("textarea", {
+          className: "acme-written",
+          defaultValue: "Written",
+        }),
         createElement("video", {
           className: "acme-video",
           autoPlay: true,
@@ -741,6 +749,13 @@ describe("a picture drawn with its links as plain text", () => {
     expect(hinted?.textContent).toBe("Your name");
     expect(hinted?.hasAttribute("data-nx-picture-placeholder")).toBe(true);
     expect(visible?.querySelector(".acme-send")?.textContent).toBe("Submit");
+    // A text area shows its value, else its placeholder in its colour.
+    const note = visible?.querySelector(".acme-note");
+    expect(note?.textContent).toBe("A note");
+    expect(note?.hasAttribute("data-nx-picture-placeholder")).toBe(true);
+    expect(visible?.querySelector(".acme-written")?.textContent).toBe(
+      "Written"
+    );
     // The copy's media are a still: they never play or load ahead.
     const video = visible?.querySelector(".acme-video");
     expect(video?.hasAttribute("autoplay")).toBe(false);
@@ -867,6 +882,34 @@ describe("a picture drawn with its links as plain text", () => {
     );
     expect(source?.style.colorScheme).toBe("dark");
     read.mockRestore();
+  });
+
+  it("is copied again at a new width, its markup unchanged", () => {
+    const session = createMiniatureSession();
+    const shown = render(
+      <DocumentMiniature
+        documents={[LINKS]}
+        render={RENDER}
+        session={session}
+        renderWidth={1280}
+        linksAsText
+      />
+    );
+    const page = shown.container.querySelector(
+      '[data-slot="picture-surface"] .nx-picture__page'
+    );
+    const before = page?.firstElementChild;
+    shown.rerender(
+      <DocumentMiniature
+        documents={[LINKS]}
+        render={RENDER}
+        session={session}
+        renderWidth={1440}
+        linksAsText
+      />
+    );
+    expect(before).not.toBeNull();
+    expect(page?.firstElementChild).not.toBe(before);
   });
 
   it("is not copied again when nothing in its drawing changed", async () => {
