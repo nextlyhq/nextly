@@ -155,6 +155,36 @@ describe("a heading with no break, published", () => {
   });
 });
 
+/**
+ * A Text's paragraph as published on dev before headings took breaks: one
+ * line, then a break written as \n, \r\n and \r, each drawn as <br/>.
+ * Text's split is the same expression it was, now named `textLines`.
+ */
+const PUBLISHED_PARAGRAPHS = [
+  '<p class="nx-pb-2cw6ydp7kll nx-bt-core--text">One line</p>',
+  '<p class="nx-pb-2cw6ydp7kll nx-bt-core--text">One<br/>Two</p>',
+  '<p class="nx-pb-2cw6ydp7kll nx-bt-core--text">One<br/>Two</p>',
+  '<p class="nx-pb-2cw6ydp7kll nx-bt-core--text">One<br/>Two</p>',
+];
+
+describe("a Text's lines, published", () => {
+  /** The first paragraph the page draws, as published. */
+  const firstParagraph = (html: string) =>
+    /<p[^>]*>.*?<\/p>/s.exec(html)?.[0] ?? "";
+
+  it("draws as before, whichever way its breaks were written", async () => {
+    // Text splits its lines with the same reading as a heading's breaks;
+    // these are its words as published before headings took breaks.
+    const drawn: string[] = [];
+    for (const text of ["One line", "One\nTwo", "One\r\nTwo", "One\rTwo"]) {
+      drawn.push(
+        firstParagraph(await markup(page(block("p", "core/text", { text }))))
+      );
+    }
+    expect(drawn).toEqual(PUBLISHED_PARAGRAPHS);
+  });
+});
+
 describe("the heading's text field", () => {
   it("takes line breaks, so its editors break the line on Shift+Enter", () => {
     expect(takesLineBreaks(heading.props?.text)).toBe(true);
