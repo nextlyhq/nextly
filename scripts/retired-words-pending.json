@@ -46,8 +46,6 @@
     "Labels and colours"
   ],
   "packages/blocks-engine/src/style/site-tokens.ts": [
-    "Space between blocks",
-    "Space between columns",
     "\"{…}\" is nested too deeply, so it was not written. A token name holds at most {…} dot-separated parts.",
     "\"{…}\" is written under more than {…} characters, so it was not written. The {…} a token is written under is at most {…} characters.",
     "\"{…}\" is not a token name, so it was not written. A name is dot-separated words of letters, digits and dashes, like \"color.primary\".",

@@ -902,7 +902,8 @@ interface SpacingDefault {
 const SPACING_DEFAULTS: readonly SpacingDefault[] = [
   {
     name: "space.stack",
-    label: "Space between blocks",
+    // Named as the panel names a gap: the space between a container's blocks.
+    label: "Default gap",
     value: { min: "1rem", preferred: "0.875rem + 0.5vw", max: "1.25rem" },
     description: "The space a container puts between the blocks it holds.",
   },
@@ -947,7 +948,7 @@ const SPACING_DEFAULTS: readonly SpacingDefault[] = [
   },
   {
     name: "space.columns",
-    label: "Space between columns",
+    label: "Gap between columns",
     value: { min: "1rem", preferred: "0.5rem + 2vw", max: "2rem" },
     description: "The space between columns, and between gallery images.",
   },

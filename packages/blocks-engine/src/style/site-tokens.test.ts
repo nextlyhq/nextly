@@ -1246,9 +1246,7 @@ describe("resolveSiteTokens", () => {
     });
     expect(resolved.builtInColoursShown).toBe(false);
     // Hidden, never removed: every built-in colour is still in the set.
-    expect(
-      resolved.tokens.filter(token => token.kind === "color").length
-    ).toBe(
+    expect(resolved.tokens.filter(token => token.kind === "color").length).toBe(
       resolveSiteTokens().tokens.filter(token => token.kind === "color").length
     );
     expect(resolveSiteTokens({ tokens: [] })).not.toHaveProperty(
@@ -2000,5 +1998,16 @@ describe("the built-in type sizes", () => {
     expect(resolveSiteTokens({ tokens: [], siteText }).siteText).toEqual(
       siteText
     );
+  });
+});
+
+describe("the built-in gap variables' names", () => {
+  // As the Design panel names a built-in: by the plain name it ships with.
+  const labelOf = (name: string) => tokenDisplayLabel({ name });
+
+  it("say Default gap and Gap between columns; paragraphs keep their space", () => {
+    expect(labelOf("space.stack")).toBe("Default gap");
+    expect(labelOf("space.columns")).toBe("Gap between columns");
+    expect(labelOf("space.paragraph")).toBe("Space between paragraphs");
   });
 });
