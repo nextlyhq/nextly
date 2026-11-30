@@ -122,9 +122,18 @@ function clickBox(document: BlockDocument, selectedId: string) {
   return op;
 }
 
+/** A node's own base values as text, as the Style panel reads them. */
+function asText(node: BlockNode | undefined): LayoutValues {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
+    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  }
+  return values as LayoutValues;
+}
+
 /** How the panel reads a node's width under a row. */
 function widthUnderRow(node: BlockNode) {
-  const values = (node.styles?.base?.base ?? {}) as LayoutValues;
+  const values = asText(node);
   return readChildWidth(
     { order: ["base"], own: () => values, inForce: () => values },
     "base",

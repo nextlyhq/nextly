@@ -51,6 +51,7 @@ import {
   type PlacementTarget,
   type PlacementVerdict,
   type SlotDefaultSource,
+  STYLE_CATALOG,
 } from "@nextlyhq/blocks-engine";
 
 import type { OpPosition } from "../../op-vocabulary";
@@ -62,6 +63,7 @@ import {
   type LayoutValues,
   type LayoutWrite,
 } from "../../styles/plain-layout";
+import { styleWriteOps } from "../../styles/style-values";
 import type {
   BlockInsertEntry,
   InsertEntry,
@@ -410,44 +412,62 @@ export function startingForPlace(
   return withWrites(node, planChildWidth(storedTiers(node), BASE, "row", "fill"));
 }
 
-/** A node's own values at the widest device, as the layout layer reads them. */
+/**
+ * A node's own values at the widest device, as the layout layer reads them:
+ * as text, a stored number (a flex share) as its digits.
+ */
 function storedTiers(node: BlockNode): LayoutTiers {
-  const values = (node.styles?.base?.base ?? {}) as LayoutValues;
+  const values: Partial<Record<string, string>> = {};
+  for (const [property, value] of Object.entries(node.styles?.base?.base ?? {})) {
+    if (typeof value === "string") values[property] = value;
+    else if (value !== undefined) values[property] = JSON.stringify(value);
+  }
   return {
     order: [BASE],
-    own: () => values,
-    inForce: () => values,
+    own: () => values as LayoutValues,
+    inForce: () => values as LayoutValues,
     beneath: () => ({}),
   };
 }
 
-/** The node with these writes made to its own values at the widest device. */
+/**
+ * The node with these writes made to its own values at the widest device,
+ * through the value layer the Style panel writes by, so each value is judged
+ * and stored as the panel would store it: a flex share as a number, a margin
+ * side inside `margin`. A write the layer refuses leaves the node as made.
+ */
 function withWrites(node: BlockNode, writes: readonly LayoutWrite[]): BlockNode {
-  const values: Record<string, unknown> = { ...node.styles?.base?.base };
-  for (const write of writes) {
-    if (write.device !== BASE) continue;
-    const { property, path } = layoutAddress(write.property);
-    if (path.length === 0) {
-      if (write.value === null) delete values[property];
-      else values[property] = write.value;
-      continue;
-    }
-    // A side of a shorthand (a margin's), stored inside it.
-    const held = values[property];
-    const sides: Record<string, unknown> =
-      typeof held === "object" && held !== null ? { ...held } : {};
-    const side = path.join(".");
-    if (write.value === null) delete sides[side];
-    else sides[side] = write.value;
-    values[property] = sides;
+  const result = styleWriteOps(
+    node.id,
+    node.styles,
+    writes.flatMap(write =>
+      write.value === null
+        ? []
+        : [
+            {
+              address: {
+                state: "base" as const,
+                breakpoint: write.device,
+                ...layoutAddress(write.property),
+              },
+              value: storedForm(write.property, write.value),
+            },
+          ]
+    )
+  );
+  if (!result.ok || result.op === null || result.op.kind !== "update") {
+    return node;
   }
-  return {
-    ...node,
-    styles: {
-      ...node.styles,
-      base: { ...node.styles?.base, base: values as never },
-    },
-  };
+  const styles = result.op.patch.styles;
+  return styles === undefined ? node : { ...node, styles };
+}
+
+/** A planned value as the catalog stores it: a number where it is one. */
+function storedForm(property: string, value: string): string | number {
+  const shape = STYLE_CATALOG.find(entry => entry.property === property)?.shape;
+  if (shape?.kind !== "number") return value;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
 }
 
 /**

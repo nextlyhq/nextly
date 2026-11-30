@@ -2438,10 +2438,19 @@ describe("Gallery in the core catalog's search", () => {
   });
 });
 
+/** A node's own base values as text, as the Style panel reads them. */
+function asText(node: BlockNode | undefined): LayoutValues {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
+    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  }
+  return values as LayoutValues;
+}
+
 describe("startingForPlace", () => {
   /** A block's stored base values, read as the Style panel reads them. */
   function tiersOf(node: BlockNode): LayoutTiers {
-    const values = (node.styles?.base?.base ?? {}) as LayoutValues;
+    const values = asText(node);
     return {
       order: ["base"],
       own: () => values,
@@ -2521,6 +2530,8 @@ describe("startingForPlace", () => {
     const made = box("new", { base: { base: { padding: "1rem" } } });
     const placed = startingForPlace(made, at, pageOf(box("row", ROW)));
     expect(placed.styles?.base?.base?.padding).toBe("1rem");
+    // Stored as the panel stores it: a flex share as a number.
+    expect(placed.styles?.base?.base?.flexGrow).toBe(1);
     expect(readChildWidth(tiersOf(placed), "base", "row").choice).toBe("fill");
     // The made node is never changed in place.
     expect(made.styles?.base?.base).toEqual({ padding: "1rem" });

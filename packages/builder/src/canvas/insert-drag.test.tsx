@@ -951,6 +951,15 @@ describe("a palette drag judged by the one placement rule", () => {
   });
 });
 
+/** A node's own base values as text, as the Style panel reads them. */
+function asText(node: BlockNode | undefined): LayoutValues {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(node?.styles?.base?.base ?? {})) {
+    values[property] = typeof value === "string" ? value : JSON.stringify(value);
+  }
+  return values as LayoutValues;
+}
+
 describe("a Box dragged from the palette into a row", () => {
   /** A Box, as the core one is: a region an author fills. */
   const BOX: AnyBlockDefinition[] = [
@@ -989,7 +998,7 @@ describe("a Box dragged from the palette into a row", () => {
     const dropped = dropInto({ base: { base: { display: "flex" } } });
     // CONTROL: the drop landed inside the row.
     expect(dropped?.id).toBe(INSERTED);
-    const values = (dropped?.styles?.base?.base ?? {}) as LayoutValues;
+    const values = asText(dropped);
     expect(
       readChildWidth(
         { order: ["base"], own: () => values, inForce: () => values },
