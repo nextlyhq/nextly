@@ -1,0 +1,342 @@
+/**
+ * Which view Media opens in, and how its pictures arrive, in a real browser.
+ *
+ * What a unit test cannot see:
+ *
+ * - **The view.** Someone who never chose opens Media in the grid. A choice
+ *   is kept on the device: leaving Media and coming back, or reloading, opens
+ *   the chosen view, and the other view (its tiles or rows, or its loading
+ *   outline) is never put on the page first, which a person sees as a flash.
+ * - **A cached revisit.** Back on Media from the dashboard, every picture the
+ *   browser already holds is at full opacity in every frame its tile is on
+ *   the page: no fade, no blank tile.
+ * - **A picture still downloading.** Its tile holds the plain backdrop at its
+ *   final size, the picture fades in over about 100 ms when it arrives (at
+ *   once under reduced motion), and nothing in the tiles moves when it does.
+ *
+ * Each test signs in with a context of its own, so its device starts with
+ * nothing remembered, as a new sign-in does.
+ *
+ * @module tests/media-view-and-pictures.spec
+ */
+import { expect, type Page } from "@playwright/test";
+
+import { gotoAdmin } from "./support/admin";
+import { dropFiles, pngBuffer } from "./support/media-files";
+import { test } from "./support/test";
+
+/**
+ * What the grid puts on the page: its tiles, its loading outline, or the
+ * screen's outline drawn while Media's code loads.
+ */
+const GRID_DRAWN =
+  'div[role="button"][data-row-id], [aria-label="Loading media"], [data-media-outline="grid"]';
+/** What the list puts on the page: its table rows, or its loading outline. */
+const LIST_DRAWN = 'tr[data-row-id], [aria-label="Loading media files"]';
+/** A grid tile's picture. */
+const TILE_PICTURE = 'div[role="button"][data-row-id] img';
+
+const railLink = (page: Page, name: RegExp) =>
+  page.getByRole("navigation").first().getByRole("link", { name });
+const MEDIA_LINK = /^Media( Library)?$/;
+const DASHBOARD_LINK = /^Dashboard$/;
+
+/** A name no other run or test shares. */
+const unique = (stem: string) =>
+  `${stem}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+/** Upload pictures into the library from the Media page, and close the tray. */
+async function upload(page: Page, names: string[]): Promise<void> {
+  await dropFiles(
+    page,
+    names.map((name, i) => ({
+      name,
+      buffer: pngBuffer(40 + i * 20, 0, { width: 64, height: 48 }),
+    }))
+  );
+  await expect(
+    page.getByRole("status").filter({ hasText: /uploaded/ })
+  ).toContainText(`${names.length} uploaded`, { timeout: 30_000 });
+  await page.getByRole("button", { name: "Close uploads" }).click();
+}
+
+/**
+ * Records, from before the page's first script, whether the grid or the list
+ * was ever put on the page, by watching every element added.
+ */
+async function watchViewsDrawn(page: Page): Promise<void> {
+  await page.addInitScript(
+    ([grid, list]) => {
+      const seen = { grid: false, list: false };
+      (window as unknown as { __viewsDrawn: typeof seen }).__viewsDrawn = seen;
+      const look = (node: Node) => {
+        if (!(node instanceof Element)) return;
+        if (node.matches(grid) || node.querySelector(grid)) seen.grid = true;
+        if (node.matches(list) || node.querySelector(list)) seen.list = true;
+      };
+      new MutationObserver(records => {
+        for (const record of records) record.addedNodes.forEach(look);
+      }).observe(document, { childList: true, subtree: true });
+    },
+    [GRID_DRAWN, LIST_DRAWN] as const
+  );
+}
+
+const viewsDrawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __viewsDrawn: { grid: boolean; list: boolean } })
+        .__viewsDrawn
+  );
+
+const forgetViewsDrawn = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (
+      window as unknown as { __viewsDrawn: { grid: boolean; list: boolean } }
+    ).__viewsDrawn;
+    seen.grid = false;
+    seen.list = false;
+  });
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("a new sign-in opens Media in the grid", async ({ page }) => {
+  await watchViewsDrawn(page);
+  await gotoAdmin(page, "/media", "light");
+
+  // Nothing is remembered on this device yet.
+  expect(
+    await page.evaluate(() =>
+      window.localStorage.getItem("nextly:admin:media:view-mode")
+    )
+  ).toBeNull();
+  await expect(
+    page.getByRole("button", { name: "Grid view", exact: true })
+  ).toHaveAttribute("aria-pressed", "true");
+  await upload(page, [`${unique("first-grid")}.png`]);
+  await expect(page.locator(GRID_DRAWN).first()).toBeVisible();
+  expect((await viewsDrawn(page)).list).toBe(false);
+});
+
+test("the chosen view opens on coming back and on reload, never the other view first", async ({
+  page,
+}) => {
+  await watchViewsDrawn(page);
+  await gotoAdmin(page, "/media", "light");
+  await upload(page, [`${unique("kept-view")}.png`]);
+
+  for (const [choice, other] of [
+    ["list", "grid"],
+    ["grid", "list"],
+  ] as const) {
+    const label = choice === "list" ? "List view" : "Grid view";
+    const drawn = choice === "list" ? LIST_DRAWN : GRID_DRAWN;
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.locator(drawn).first()).toBeVisible();
+
+    // Away and back, within the admin.
+    await railLink(page, DASHBOARD_LINK).click();
+    await expect(page.locator(drawn)).toHaveCount(0);
+    await forgetViewsDrawn(page);
+    await railLink(page, MEDIA_LINK).click();
+    await expect(page.locator(drawn).first()).toBeVisible();
+    expect(
+      (await viewsDrawn(page))[other],
+      `${other} drawn on coming back`
+    ).toBe(false);
+
+    // A reload: the watcher starts afresh with the new page.
+    await page.reload();
+    await expect(page.locator(drawn).first()).toBeVisible({ timeout: 30_000 });
+    expect((await viewsDrawn(page))[other], `${other} drawn on reload`).toBe(
+      false
+    );
+  }
+});
+
+test("on a cached revisit every picture is at full opacity in every frame its tile is drawn", async ({
+  page,
+}) => {
+  await gotoAdmin(page, "/media", "light");
+  await upload(
+    page,
+    Array.from({ length: 4 }, (_, i) => `${unique(`revisit-${i}`)}.png`)
+  );
+  await page.getByRole("button", { name: "Grid view", exact: true }).click();
+
+  // Every picture on the first screen has arrived: these are the ones the
+  // browser now holds. A lazy one further down that was never fetched is
+  // not cached, and is left out.
+  await expect
+    .poll(() =>
+      page.$$eval(TILE_PICTURE, images =>
+        images
+          .slice(0, 12)
+          .every(
+            image =>
+              (image as HTMLImageElement).complete &&
+              (image as HTMLImageElement).naturalWidth > 0
+          )
+      )
+    )
+    .toBe(true);
+  const held = await page.$$eval(TILE_PICTURE, images =>
+    images
+      .filter(
+        image =>
+          (image as HTMLImageElement).complete &&
+          (image as HTMLImageElement).naturalWidth > 0
+      )
+      .map(image => (image as HTMLImageElement).currentSrc)
+  );
+  expect(held.length).toBeGreaterThanOrEqual(4);
+
+  await railLink(page, DASHBOARD_LINK).click();
+  await expect(page.locator(TILE_PICTURE)).toHaveCount(0);
+
+  // Sample every frame from before the click until the tiles have settled:
+  // the lowest opacity of a held picture whose tile is on the page.
+  await page.evaluate(
+    ([selector, srcs]) => {
+      const heldSrcs = new Set(srcs);
+      const frames: number[] = [];
+      (window as unknown as { __frames: number[] }).__frames = frames;
+      const sample = () => {
+        const shown = [...document.querySelectorAll(selector)].filter(image =>
+          heldSrcs.has((image as HTMLImageElement).src)
+        );
+        if (shown.length > 0) {
+          frames.push(
+            Math.min(
+              ...shown.map(image => Number(getComputedStyle(image).opacity))
+            )
+          );
+        }
+        if (frames.length < 60) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    },
+    [TILE_PICTURE, held] as const
+  );
+  await railLink(page, MEDIA_LINK).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __frames: number[] }).__frames.length
+      )
+    )
+    .toBe(60);
+
+  const frames = await page.evaluate(
+    () => (window as unknown as { __frames: number[] }).__frames
+  );
+  test.info().annotations.push({
+    type: "lowest opacity per frame",
+    description: frames.join(","),
+  });
+  expect(frames.every(opacity => opacity === 1)).toBe(true);
+});
+
+/**
+ * Hold every request for a picture whose address contains `stem` until
+ * `release` is called. Routing also turns the browser's cache off, as
+ * "Disable cache" in the developer tools does.
+ */
+async function holdPictures(
+  page: Page,
+  stem: string
+): Promise<{ release: () => void }> {
+  let release = () => {};
+  const gate = new Promise<void>(resolve => (release = resolve));
+  await page.route(
+    url => url.pathname.includes(stem),
+    async route => {
+      await gate;
+      await route.continue();
+    }
+  );
+  return { release };
+}
+
+/**
+ * Records layout shifts that moved anything inside a tile, from page start;
+ * the test sets it back to 0 at the moment it wants to count from.
+ */
+async function watchTileShifts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const record = { value: 0 };
+    (window as unknown as { __tileShift: typeof record }).__tileShift = record;
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries() as (PerformanceEntry & {
+        value: number;
+        hadRecentInput: boolean;
+        sources: { node: Node | null }[];
+      })[]) {
+        if (entry.hadRecentInput) continue;
+        const inTiles = entry.sources.some(
+          source =>
+            source.node instanceof Element &&
+            source.node.closest("[data-row-id]") !== null
+        );
+        if (inTiles) record.value += entry.value;
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+}
+
+test("a picture still downloading holds its tile's place, fades in briefly, and moves nothing", async ({
+  page,
+}) => {
+  const stem = unique("arriving");
+  await gotoAdmin(page, "/media", "light");
+  await upload(page, [`${stem}.png`]);
+  await page.getByRole("button", { name: "Grid view", exact: true }).click();
+
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await watchTileShifts(page);
+    const pictures = await holdPictures(page, stem);
+    await page.reload();
+
+    const tile = page.getByRole("button", { name: new RegExp(`^${stem}`) });
+    const picture = tile.locator("img");
+    await expect(picture).toBeAttached({ timeout: 30_000 });
+    const square = tile.locator("div").first();
+    const before = await square.boundingBox();
+
+    // Waiting: hidden over the square's plain backdrop, which nothing pulses.
+    await expect(picture).toHaveCSS("opacity", "0");
+    await expect(tile.locator(".animate-pulse")).toHaveCount(0);
+    // About 100 ms of opacity; under reduced motion, no transition at all
+    // (the duration stays declared, but nothing is transitioned).
+    if (reducedMotion === "reduce") {
+      await expect(picture).toHaveCSS("transition-property", "none");
+    } else {
+      await expect(picture).toHaveCSS("transition-property", "opacity");
+      await expect(picture).toHaveCSS("transition-duration", "0.1s");
+    }
+
+    // Only what the picture's arrival moves is counted, not the page's own
+    // settling before it (the folder row or the counts arriving above).
+    await page.evaluate(() => {
+      (
+        window as unknown as { __tileShift: { value: number } }
+      ).__tileShift.value = 0;
+    });
+    pictures.release();
+    await expect(picture).toHaveCSS("opacity", "1");
+    // Let any shift the arrival caused be reported.
+    await page.waitForTimeout(300);
+    expect(await square.boundingBox()).toEqual(before);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { __tileShift: { value: number } }).__tileShift
+            .value
+      )
+    ).toBe(0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
