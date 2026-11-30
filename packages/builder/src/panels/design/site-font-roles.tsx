@@ -77,7 +77,7 @@ export interface SiteFontRolesProps {
 }
 
 /** What the section's fold is kept under in the author's folds. */
-export const FONT_ROLES_FOLD = "font-roles";
+const FONT_ROLES_FOLD = "font-roles";
 
 /** One entry of a role's list. */
 interface RoleChoice {

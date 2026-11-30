@@ -35,6 +35,7 @@ import {
   type ListedChoice,
 } from "../../choice-list";
 import { FONT_PICK_WORDS } from "../../editor-words";
+import { useFirstSeen } from "../../shared/miniature-surface";
 
 import { NAMED_WEIGHTS, weightName } from "./font-library";
 import { usePanelFont } from "./panel-fonts";
@@ -167,7 +168,7 @@ export function FontChoiceList<C extends FontListEntry>({
  * sees. Until then, and for a stack that can't be drawn, it draws as the
  * list does.
  */
-export function FontName({
+function FontName({
   stack,
   faces,
   children,
@@ -177,7 +178,8 @@ export function FontName({
   children: React.ReactNode;
 }): React.JSX.Element {
   const ref = React.useRef<HTMLSpanElement>(null);
-  const seen = useSeen(ref, stack !== undefined);
+  // A name with no font of its own has nothing to wait for.
+  const seen = useFirstSeen(ref, stack === undefined);
   const family = usePanelFont(seen ? stack : undefined, faces);
   return (
     <span
@@ -188,41 +190,6 @@ export function FontName({
       {children}
     </span>
   );
-}
-
-/** How far past the list's edge a row counts as about to be seen. */
-const SEEN_MARGIN = "64px 0px";
-
-/**
- * Whether an element has been scrolled into view of the list it sits in,
- * once and for good. Where the browser can't tell (no IntersectionObserver),
- * it counts as seen.
- */
-function useSeen(
-  ref: React.RefObject<HTMLElement | null>,
-  wanted: boolean
-): boolean {
-  const [seen, setSeen] = React.useState(
-    () => typeof IntersectionObserver === "undefined"
-  );
-  React.useEffect(() => {
-    const element = ref.current;
-    if (seen || !wanted || element === null) return;
-    const observer = new IntersectionObserver(
-      entries => {
-        if (!entries.some(entry => entry.isIntersecting)) return;
-        setSeen(true);
-        observer.disconnect();
-      },
-      {
-        root: element.closest(".nx-font-pick__list"),
-        rootMargin: SEEN_MARGIN,
-      }
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref, seen, wanted]);
-  return seen;
 }
 
 /**

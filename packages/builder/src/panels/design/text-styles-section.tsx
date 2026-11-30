@@ -127,7 +127,7 @@ export interface TextStylesSectionProps {
 }
 
 /** What the section's fold is kept under in the author's folds. */
-export const TEXT_STYLES_FOLD = "text-styles";
+const TEXT_STYLES_FOLD = "text-styles";
 
 /** What the folded section shows of itself: "3 styles". */
 function stylesSummary(count: number): string {
