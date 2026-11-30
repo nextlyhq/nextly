@@ -239,7 +239,8 @@ test.describe("a Divider with no width of its own", () => {
             .locator(".nx-pb-page p", { hasText: LEFT })
             .last()
             .evaluate(left =>
-              [...left.closest("div")!.parentElement!.children].map(
+              // The bare Row's Texts, which the Row holds directly.
+              [...left.parentElement!.children].map(
                 child => child.getBoundingClientRect().width
               )
             )

@@ -223,20 +223,28 @@ describe("a Divider's Width, under Inside its parent", () => {
     fireEvent.blur(number);
     expect(stored().width).toBe("200px");
     expect(chosen()).toBe("Fixed");
-    // Fill takes the width back off: none of its own, or `auto` where the
-    // parent's Fill sizes it otherwise and the defaults' width must not stay.
+    // Fill takes the width back off, and spells out no automatic one over
+    // the defaults' full width: one stored would draw the line at nothing
+    // once the parent no longer stretched it.
     choose("Fill");
-    expect([undefined, "auto"]).toContain(stored().width);
+    expect(stored()).not.toHaveProperty("width");
     expect(chosen()).toBe("Fill");
   });
 
   it("fills again in a Row with Fill, after a Fixed width", () => {
-    mount(pageOf("a Row", { width: "200px", flexShrink: "0" }));
+    mount(pageOf("a Row", { width: "200px", flexShrink: 0 }));
     expect(chosen()).toBe("Fixed");
     choose("Fill");
-    expect([undefined, "auto"]).toContain(stored().width);
+    expect(stored()).not.toHaveProperty("width");
     expect(String(stored().flexGrow)).toBe("1");
     expect(chosen()).toBe("Fill");
+  });
+
+  it("reads Custom in a Row where a shrink of 0 holds its full width", () => {
+    // Fixed's shrink of 0 left behind once its width is cleared: the full
+    // width would push the neighbours out, which is no Fill.
+    mount(pageOf("a Row", { flexShrink: 0 }));
+    expect(chosen()).toBeUndefined();
   });
 
   it("reads a width of its own as Fixed, and one no choice writes as Custom", () => {

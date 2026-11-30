@@ -134,8 +134,10 @@ const LINE_WIDTH = "100%";
  * its parent by its block defaults' width, which the table would read as a
  * Fixed 100%: while that is the width in force it reads Fill, as it is
  * drawn, unless what else is set is no choice's (a basis of its own), which
- * stays Custom. Fit, a width of its content, is no choice of a line's: one
- * stored reads Custom, so its row is drawn.
+ * stays Custom, and so does a Row's shrink of 0 left by a Fixed width,
+ * under which the full width would push its neighbours out. Fit, a width
+ * of its content, is no choice of a line's: one stored reads Custom, so its
+ * row is drawn.
  */
 function readSize(
   sizing: ParentSizing,
@@ -154,10 +156,49 @@ function readSize(
       axis,
       items
     );
-    return drawn.choice === "custom" ? drawn : { choice: "fill" };
+    const held =
+      tiers.inForce(editing).flexShrink === "0" &&
+      childAxisRows(parent, axis, tiers.flow).includes("flexShrink");
+    return drawn.choice === "custom" || held ? CUSTOM : { choice: "fill" };
   }
   const read = readChildSize(tiers, editing, parent, axis, items);
-  return read.choice === "fit" ? { choice: "custom" } : read;
+  return read.choice === "fit" ? CUSTOM : read;
+}
+
+const CUSTOM: ChildSize = { choice: "custom" };
+
+/**
+ * A size's choice as written for a line: Fill's clear of the width leaves
+ * the defaults' full width in force, where the table would spell out an
+ * automatic width over it (which draws a line with no content at nothing
+ * under a parent that doesn't stretch it, a centered one or a Row). The
+ * defaults count as nothing beneath, so the clear is enough; over a wider
+ * device's width, Fill spells out the full width instead.
+ */
+function planLineSize(
+  sizing: ParentSizing,
+  editing: string,
+  choice: ChildFit,
+  size: string | undefined
+): LayoutWrite[] {
+  const { tiers, parent } = sizing;
+  const beneath = tiers.beneath;
+  const lineTiers: LayoutTiers =
+    beneath === undefined
+      ? tiers
+      : {
+          ...tiers,
+          beneath: device => {
+            const values = beneath(device);
+            return values.width === LINE_WIDTH ? widthless(values) : values;
+          },
+        };
+  return planChildSize(lineTiers, editing, parent, "width", choice, size).map(
+    write =>
+      choice === "fill" && write.property === "width" && write.value !== null
+        ? { ...write, value: LINE_WIDTH }
+        : write
+  );
 }
 
 /** Values with no width of their own: what a line's other rows say. */
@@ -380,7 +421,9 @@ function axisOf(
     size: readSize(sizing, editing, axis),
     start: width ? startingWidth(drawnWidth) : STARTING_SIZE.height,
     plan: (choice, size) =>
-      planChildSize(tiers, editing, parent, axis, choice, size),
+      width && sizing.line
+        ? planLineSize(sizing, editing, choice, size)
+        : planChildSize(tiers, editing, parent, axis, choice, size),
   };
 }
 
