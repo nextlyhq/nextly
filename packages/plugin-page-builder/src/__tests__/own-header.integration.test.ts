@@ -386,7 +386,7 @@ describe.each(getConfiguredTestDialects())(
       await direct.update({
         collection: "pages",
         id: pages.pricing,
-        data: { layout: made.id },
+        data: { layout: made.id, _overwrite: true },
         overrideAccess: true,
       });
       expect(String(await choiceOf(pages.pricing))).toBe(made.id);
