@@ -311,6 +311,70 @@ export function editableElement(
 }
 
 /**
+ * The element an edit opens in: the one a press handed over, while it is
+ * still the page's (a frame that replaces its document mid-edit leaves it in
+ * the discarded page, and the value is then found again in the page the
+ * canvas now draws); else the one carrying the value. Where none can take
+ * the caret, the edit ends, or a keyboard edit of a Menu label its page
+ * leaves out moves to the first label it draws.
+ */
+function elementForEdit(
+  held: HTMLElement | null,
+  canvasDocument: Document | null,
+  editing: InlineTextEditing
+): { readonly element: HTMLElement } | { readonly moveTo?: string } {
+  const current =
+    held !== null &&
+    held.isConnected &&
+    (canvasDocument === null || held.ownerDocument === canvasDocument)
+      ? held
+      : null;
+  const element =
+    current ??
+    (canvasDocument === null ? null : editableElement(canvasDocument, editing));
+  if (element === null) {
+    // A Menu's first link may be one its page leaves out (to a page gone or
+    // not published): the keyboard's edit goes to the first label it draws.
+    // Otherwise nothing on screen carries this value: the node may have been
+    // removed between the request and this effect, and dropping the edit is
+    // the honest answer rather than a caret nobody can see.
+    const drawn =
+      held === null ? firstDrawnMenuLabel(canvasDocument, editing) : undefined;
+    return drawn === undefined ? {} : { moveTo: drawn };
+  }
+  // A keyboard edit of a label inside a part the page holds shut (a Menu's
+  // phone menu, or a dropdown, not open): nothing there can take the caret,
+  // so the edit is declined rather than left open out of sight.
+  if (held === null && hiddenInShutPopover(element)) return {};
+  return { element };
+}
+
+/**
+ * Whether an element is not drawn because a popover it sits in is shut. A
+ * shut popover drawn in place anyway (a Menu's panel on a wide screen) still
+ * draws it, and a browser that can't say is taken to draw it.
+ */
+function hiddenInShutPopover(element: Element): boolean {
+  return element.getClientRects().length === 0 && insideShutPopover(element);
+}
+
+/** Whether an element sits in a popover that is shut. */
+function insideShutPopover(element: Element): boolean {
+  for (
+    let popover = element.closest("[popover]");
+    popover !== null;
+    popover = popover.parentElement?.closest("[popover]") ?? null
+  ) {
+    try {
+      if (!popover.matches(":popover-open")) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * The words a Menu link's label shows as its edit opens, which may be its
  * page's title while it stores none; `undefined` for any other value.
  */
@@ -832,34 +896,16 @@ export function useInlineText(
      * the value is then found again in the page the canvas now draws.
      */
     const held = elementRef.current;
-    const current =
-      held !== null &&
-      held.isConnected &&
-      (canvasDocument === null || held.ownerDocument === canvasDocument)
-        ? held
-        : null;
-    const element =
-      current ??
-      (canvasDocument === null
-        ? null
-        : editableElement(canvasDocument, editing));
-    if (element === null) {
-      // A Menu's first link may be one its page leaves out (to a page gone or
-      // not published): the keyboard's edit goes to the first label it draws.
-      const drawn =
-        held === null
-          ? firstDrawnMenuLabel(canvasDocument, editing)
-          : undefined;
-      if (drawn !== undefined) {
-        setEditing({ nodeId: editing.nodeId, prop: drawn });
-        return;
-      }
-      // Nothing on screen carries this value. The node may have been removed
-      // between the request and this effect; dropping the edit is the honest
-      // answer, and leaving `editing` set would show a caret nobody can see.
-      setEditing(null);
+    const resolved = elementForEdit(held, canvasDocument, editing);
+    if (!("element" in resolved)) {
+      setEditing(
+        resolved.moveTo === undefined
+          ? null
+          : { nodeId: editing.nodeId, prop: resolved.moveTo }
+      );
       return;
     }
+    const { element } = resolved;
     // The page it was typed into is gone, but the typing is not committed:
     // it goes on in the new page's element rather than being lost with it.
     // Read and written as words, so a line break typed there comes too.

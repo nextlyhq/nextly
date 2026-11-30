@@ -442,4 +442,15 @@ describe("what the canvas shows open, while the page is drawn again", () => {
     expect(shown.has(dropdownOf(root, "services"))).toBe(false);
     expect(shown.has(root.querySelector("[data-nx-menu-panel]")!)).toBe(false);
   });
+
+  it("hears the canvas's own ☰ opening the phone menu, so Preview says Open, and Closed shuts it", async () => {
+    const { root } = await mount();
+    const panel = root.querySelector<HTMLElement>("[data-nx-menu-panel]")!;
+    // The author presses ☰ on the canvas: the browser opens the panel.
+    act(() => panel.showPopover());
+    expect(holders?.phone.get()).toBe("m");
+    // Preview: Closed.
+    act(() => holders?.phone.set(null));
+    expect(shown.has(panel)).toBe(false);
+  });
 });

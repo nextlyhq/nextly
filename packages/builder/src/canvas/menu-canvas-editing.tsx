@@ -95,6 +95,12 @@ function dropdownItemOf(menu: Element, link: string): Element | null {
   return label?.closest(`[${SUB}]`) ?? null;
 }
 
+/** The selected Menu's phone panel on the canvas, where it draws one. */
+function panelOf(root: Element | null, menu: string): HTMLElement | null {
+  const element = root === null ? null : menuElement(root, menu);
+  return element?.querySelector<HTMLElement>(`[${PANEL}]`) ?? null;
+}
+
 /** A child of `parent` carrying `attribute`. */
 function childWith(parent: Element, attribute: string): HTMLElement | null {
   return (
@@ -250,29 +256,46 @@ export function MenuCanvasEditing({
     };
   }, [selected, openLink, rootOf, canvasFrame]);
 
-  // The phone menu, open while the panel's Preview says so, on the panel the
-  // canvas draws now: a Menu drawn again (moved in Layers, say) has a new
-  // one, opened in its turn. Closed on the canvas, the Preview goes back to
-  // Closed.
+  // The selected Menu's phone menu, heard opening and closing on the canvas
+  // whatever the Preview says, so the Preview follows the canvas's own ☰
+  // and Close: the panel the canvas draws now, a Menu drawn again (moved in
+  // Layers, say) having a new one.
   React.useEffect(() => {
-    if (selected === null || !phoneOpen) return;
+    if (selected === null) return;
     let current: HTMLElement | null = null;
-    let ours = true;
     const toggled = (event: Event): void => {
+      if (event.target !== current) return;
       const state = (event as Event & { newState?: string }).newState;
-      if (state === "closed" && ours && event.target === current) {
-        if (holders.phone.get() === selected) holders.phone.set(null);
+      if (state === "open") holders.phone.set(selected);
+      else if (state === "closed" && holders.phone.get() === selected) {
+        holders.phone.set(null);
       }
     };
     const apply = (): void => {
-      const root = rootOf();
-      const menu = root === null ? null : menuElement(root, selected);
-      const panel = menu?.querySelector<HTMLElement>(`[${PANEL}]`) ?? null;
+      const panel = panelOf(rootOf(), selected);
       if (panel === current) return;
       current?.removeEventListener("toggle", toggled);
       current = panel;
+      current?.addEventListener("toggle", toggled);
+    };
+    apply();
+    const stop = watchCanvasFor(() => layer.current, apply);
+    return () => {
+      stop?.();
+      current?.removeEventListener("toggle", toggled);
+    };
+  }, [selected, rootOf, canvasFrame, holders.phone]);
+
+  // The phone menu, open while the Preview says so, on the panel the canvas
+  // draws now; shut again once it says Closed.
+  React.useEffect(() => {
+    if (selected === null || !phoneOpen) return;
+    let current: HTMLElement | null = null;
+    const apply = (): void => {
+      const panel = panelOf(rootOf(), selected);
+      if (panel === current) return;
+      current = panel;
       if (panel === null) return;
-      panel.addEventListener("toggle", toggled);
       // The panel's Close takes focus as it opens, for a visitor; here the
       // author stays where they chose Open.
       const focused = layer.current?.ownerDocument.activeElement;
@@ -282,13 +305,10 @@ export function MenuCanvasEditing({
     apply();
     const stop = watchCanvasFor(() => layer.current, apply);
     return () => {
-      ours = false;
       stop?.();
-      if (current === null) return;
-      current.removeEventListener("toggle", toggled);
-      hide(current);
+      if (current !== null) hide(current);
     };
-  }, [selected, phoneOpen, rootOf, canvasFrame, holders.phone]);
+  }, [selected, phoneOpen, rootOf, canvasFrame]);
 
   return <div ref={layer} hidden data-menu-canvas-editing="" />;
 }

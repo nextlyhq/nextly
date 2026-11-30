@@ -281,4 +281,41 @@ describe("a Menu link's label, edited on the canvas", () => {
     expect(editing).not.toBeNull();
     expect(editing?.getAttribute("data-nx-prop")).toBe(inline?.editing?.prop);
   });
+
+  it("declines a keyboard edit of a label in the phone menu while it is shut, and opens one in it while it is open", () => {
+    mount();
+    // The links in a phone menu, drawn shut: no label in it is drawn.
+    const panel = document.createElement("div");
+    panel.setAttribute("popover", "auto");
+    document.querySelector('[data-nx-node="m"]')!.append(panel);
+    for (const link of document.querySelectorAll("a[data-nx-prop]")) {
+      panel.append(link);
+    }
+    let open = false;
+    const matches = window.Element.prototype.matches;
+    window.Element.prototype.matches = function (
+      this: Element,
+      selector: string
+    ) {
+      if (selector === ":popover-open") return this === panel && open;
+      return matches.call(this, selector);
+    } as typeof matches;
+    try {
+      act(() => {
+        inline?.begin("m", menuLabelProp("home"));
+      });
+      expect(inline?.editing).toBeNull();
+      expect(label("home").hasAttribute("contenteditable")).toBe(false);
+      // Open, the same edit goes in.
+      open = true;
+      act(() => {
+        inline?.begin("m", menuLabelProp("home"));
+      });
+      expect(label("home").getAttribute("contenteditable")).toBe(
+        "plaintext-only"
+      );
+    } finally {
+      window.Element.prototype.matches = matches;
+    }
+  });
 });
