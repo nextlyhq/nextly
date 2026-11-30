@@ -60,6 +60,8 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
+import { pathOf } from "../address-claims/claim-key";
+import { entryAddresses, NO_ADDRESS } from "../address-claims/entry-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import {
   entryDesignKey,
@@ -88,6 +90,7 @@ import {
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { addressSegments } from "./template-addresses";
 import {
   templateCollectionProblem,
   type TemplateGuardSetup,
@@ -226,15 +229,10 @@ export interface EntryDesignsReads {
     /** Which page of `limit` rows, from 1; the first when absent. */
     page?: number;
   }): Promise<{ rows: Record<string, unknown>[]; hasNext: boolean }>;
-  /**
-   * Which of `ids` the caller may read in `collection`, in one read; with
-   * `"published"`, only those with a published version (core's lifecycle
-   * filter, which a collection without drafts ignores).
-   */
+  /** Which of `ids` the caller may read in `collection`, in one read. */
   readableEntries(
     collection: string,
-    ids: readonly string[],
-    lifecycle?: "published"
+    ids: readonly string[]
   ): Promise<ReadonlySet<string>>;
   /**
    * Core's list of the site's types with no public address
@@ -247,6 +245,14 @@ export interface EntryDesignsReads {
    * read as the caller, or null for one with no value yet to fill it.
    */
   entryAddress(collection: string, entry: string): Promise<string | null>;
+  /**
+   * `entry` as the caller reads it, its working copy included, or null where
+   * they may not read it or it does not exist.
+   */
+  entryRow(
+    collection: string,
+    entry: string
+  ): Promise<Record<string, unknown> | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -556,7 +562,11 @@ export async function readEntryDesigns(
   const entryPage =
     address === null || ask.entry === undefined
       ? null
-      : await entryPageOf(collection, ask.entry, reads);
+      : entryPageOf(
+          await reads.entryRow(collection, ask.entry),
+          address,
+          record?.status === true
+        );
 
   return {
     items,
@@ -591,18 +601,30 @@ export async function readEntryDesigns(
 }
 
 /**
- * Where one entry is shown, by core's one answer, filled as the caller reads
- * the entry; null for an entry the caller may not read, so a page is never
- * named for a document its reader cannot open, and for one with no published
- * version, whose page the site does not serve yet.
+ * The entry's own page where the page builder serves its collection at
+ * `address`: by the page builder's own rule for what an entry holds
+ * (`entryAddresses`, the collection's address and the entry's slug), so
+ * only while it is published, in a collection with a Draft/Published
+ * `lifecycle` or without one. `row` is the entry as the caller reads it,
+ * null where they may not, so a page is never named for a document its
+ * reader cannot open, nor one the site does not serve yet.
  */
-async function entryPageOf(
-  collection: string,
-  entry: string,
-  reads: EntryDesignsReads
-): Promise<string | null> {
-  const live = await reads.readableEntries(collection, [entry], "published");
-  return live.has(entry) ? reads.entryAddress(collection, entry) : null;
+function entryPageOf(
+  row: Record<string, unknown> | null,
+  address: string,
+  lifecycle: boolean
+): string | null {
+  if (row === null) return null;
+  // One language's address is enough to name the path, which every
+  // language shares; the language itself goes unused here.
+  const held = entryAddresses(
+    row,
+    addressSegments(address),
+    ["page"],
+    lifecycle
+  );
+  if (held === NO_ADDRESS || held[0] === undefined) return null;
+  return pathOf(held[0]);
 }
 
 /** Whether `value` is a row: an object, not an array. */
@@ -633,6 +655,23 @@ function directEntryDesignsReads(
   ctx: EntryDesignsContext,
   templates: string
 ): EntryDesignsReads {
+  // One entry as the caller reads it: their read rule decides, a filter
+  // included, and anything they may not read is no row.
+  const readEntryRow = async (
+    collection: string,
+    entry: string
+  ): Promise<Record<string, unknown> | null> => {
+    const row = await readOrNull(async () =>
+      (await getCachedNextly()).findByID({
+        collection,
+        id: entry,
+        ...(await readingAsUser(ctx)),
+        status: "all",
+        depth: 0,
+      })
+    );
+    return isRecord(row) ? row : null;
+  };
   return {
     // No caller is no reader: the route is authenticated, so this guards a
     // caller the dispatcher could not resolve, and it lists nothing.
@@ -678,7 +717,7 @@ function directEntryDesignsReads(
       ),
     // The collection's own read, as the caller: its read rule, a filter
     // included, decides which of the entries come back.
-    readableEntries: async (collection, ids, lifecycle) => {
+    readableEntries: async (collection, ids) => {
       if (ids.length === 0) return new Set<string>();
       const { rows } = rowsOf(
         await readOrNull(async () =>
@@ -688,7 +727,7 @@ function directEntryDesignsReads(
             limit: ids.length,
             select: { id: true },
             ...(await readingAsUser(ctx)),
-            status: lifecycle ?? "all",
+            status: "all",
             depth: 0,
           })
         )
@@ -699,22 +738,15 @@ function directEntryDesignsReads(
     // Core's one answer for where an entry is shown, filled from the entry
     // as the caller reads it.
     entryAddress: async (collection, entry) => {
-      const row = await readOrNull(async () =>
-        (await getCachedNextly()).findByID({
-          collection,
-          id: entry,
-          ...(await readingAsUser(ctx)),
-          status: "all",
-          depth: 0,
-        })
-      );
-      if (!isRecord(row)) return null;
+      const row = await readEntryRow(collection, entry);
+      if (row === null) return null;
       const found = await publicAddressOf(
         { kind: "collection", slug: collection },
         row
       );
       return found.status === "resolved" ? found.path : null;
     },
+    entryRow: readEntryRow,
   };
 }
 

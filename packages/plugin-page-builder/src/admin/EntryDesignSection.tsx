@@ -482,7 +482,7 @@ function UsesTemplate({
               href={meta.entryPage}
               target="_blank"
               rel="noreferrer"
-              className="shrink-0 font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
+              className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {WORDS.viewPage}
             </a>

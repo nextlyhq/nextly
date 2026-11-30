@@ -285,6 +285,12 @@ describe("the entry's Design section", () => {
     const page = screen.getByRole("link", { name: "View page" });
     expect(page.getAttribute("href")).toBe("/blog/hello");
     expect(page.getAttribute("target")).toBe("_blank");
+    // Readable whatever the site's brand colour: the text colour, and
+    // underlined at rest, as the admin's other small links are.
+    const classes = page.className.split(/\s+/);
+    expect(classes).toContain("text-foreground");
+    expect(classes).toContain("underline");
+    expect(classes).not.toContain("text-primary");
   });
 
   it("offers no View page where the entry has no page of its own", () => {
