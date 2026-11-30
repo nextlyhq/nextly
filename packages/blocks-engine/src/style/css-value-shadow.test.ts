@@ -132,6 +132,11 @@ describe("a layer colour at an opacity", () => {
       "var(--site-ink)"
     );
     expect(writeShadowColourOpacity("red", 140)).toBe("red");
+    // No finite number: the colour whole, never "NaN%".
+    expect(writeShadowColourOpacity("red", Number.NaN)).toBe("red");
+    expect(writeShadowColourOpacity("red", Number.POSITIVE_INFINITY)).toBe(
+      "red"
+    );
     expect(writeShadowColourOpacity("red", -5)).toBe(
       "color-mix(in srgb, red 0%, transparent)"
     );

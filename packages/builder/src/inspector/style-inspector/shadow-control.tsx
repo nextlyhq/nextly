@@ -556,8 +556,10 @@ function measured(value: string): { amount: number; unit: string } | undefined {
  * a print unit keeps its number field alone.
  */
 function pxPer(unit: string): number | undefined {
-  if (unit === "px") return 1;
-  return unit === "rem" || unit === "em" ? 16 : undefined;
+  // Units are case-insensitive in CSS: `0.25REM` is a rem.
+  const named = unit.toLowerCase();
+  if (named === "px") return 1;
+  return named === "rem" || named === "em" ? 16 : undefined;
 }
 
 /**

@@ -275,7 +275,8 @@ export function shadowColourOpacity(
 /**
  * A layer colour as CSS at an opacity: the colour itself at 100%, else the
  * `color-mix()` form {@link shadowColourOpacity} reads back. An opacity is
- * held to 0–100 and written with no trailing zeros.
+ * held to 0–100 and written with no trailing zeros; one that is no finite
+ * number writes the colour whole.
  *
  * @experimental
  */
@@ -283,7 +284,11 @@ export function writeShadowColourOpacity(
   colour: string,
   opacity: number
 ): string {
-  const held = Math.min(100, Math.max(0, opacity));
+  // A number that is no opacity (NaN, Infinity) draws the colour whole,
+  // rather than writing a percentage CSS can't read.
+  const held = Number.isFinite(opacity)
+    ? Math.min(100, Math.max(0, opacity))
+    : 100;
   if (held === 100) return colour;
   const percent = Number(held.toFixed(2));
   return `color-mix(in srgb, ${colour} ${String(percent)}%, transparent)`;
