@@ -3470,9 +3470,10 @@ describe("a property named like its section", () => {
 
 describe("where a control's value came from", () => {
   /** The dot for one property's single control. */
+  /** The field's provenance mark: the dot, or the tag an inherited value wears. */
   const dotIn = (property: string) =>
     document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance`
+      `[data-property="${property}"] :is(.nx-style-inspector__provenance, [data-source-tag])`
     );
 
   /**
@@ -3548,9 +3549,8 @@ describe("where a control's value came from", () => {
   const fromCard = (over: Record<string, unknown>) =>
     entry({ origin: { kind: "class", id: "cls-1", slug: "card" }, ...over });
   const sourceIn = (property: string) =>
-    document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance-source`
-    )?.textContent;
+    document.querySelector(`[data-property="${property}"] [data-source-tag]`)
+      ?.textContent;
 
   it("lays out a shared target's controls by its own display, not the block's", () => {
     // Card stores `display: flex`; this block overrides it to `block`. While
@@ -3814,7 +3814,7 @@ describe("where a control's value came from", () => {
     );
     expect(input?.getAttribute("placeholder")).toBe("#123456");
     expect(input?.value).toBe("");
-    expect(sourceIn("color")).toBe("From .card");
+    expect(sourceIn("color")).toBe(".card");
   });
 
   it("shows an inherited opacity in percent, however small its number is written", () => {
@@ -3863,9 +3863,11 @@ describe("where a control's value came from", () => {
     const unset = within(
       screen.getByRole("listbox", { name: "Site colors" })
     ).getByRole("option", { name: /^Not set/ });
-    // The caption's own words, beside the colour it paints.
-    expect(unset.textContent).toBe(`Not set${sourceIn("color")}`);
-    expect(unset.textContent).toContain("From .card");
+    // The tag's whole source, beside the colour it paints.
+    expect(unset.textContent).toBe(
+      `Not set${dotIn("color")?.getAttribute("aria-label")}`
+    );
+    expect(unset.textContent).toContain("Comes from .card");
     expect(
       unset
         .querySelector<HTMLElement>('[data-row="unset"]')
@@ -3893,7 +3895,7 @@ describe("where a control's value came from", () => {
     );
     const flex = screen.getByRole("radio", { name: "Flex, inherited" });
     expect(flex.getAttribute("aria-checked")).toBe("false");
-    expect(sourceIn("display")).toBe("From .card");
+    expect(sourceIn("display")).toBe(".card");
   });
 
   it("shows an inherited weight by its name, not Not set", () => {
@@ -3902,7 +3904,7 @@ describe("where a control's value came from", () => {
       typography: true,
     });
     expect(screen.getByLabelText(/^Font weight/).textContent).toBe("Bold 700");
-    expect(sourceIn("fontWeight")).toBe("From .card");
+    expect(sourceIn("fontWeight")).toBe(".card");
   });
 
   it("names the enclosing block an inherited colour comes from, as Layers does", () => {
@@ -3942,10 +3944,8 @@ describe("where a control's value came from", () => {
         }
       />
     );
-    expect(sourceIn("color")).toBe("From Hero");
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe(
-      "Inherited from Hero"
-    );
+    expect(sourceIn("color")).toBe("Hero");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from Hero");
     expect(
       document
         .querySelector('[data-property="color"] input')
@@ -4004,7 +4004,7 @@ describe("where a control's value came from", () => {
     );
     const dot = dotIn("color");
     expect(dot?.getAttribute("data-provenance")).toBe("inherited");
-    expect(dot?.getAttribute("aria-label")).toBe("From .card");
+    expect(dot?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("refuses to style a block whose id another block also uses", () => {
@@ -4096,7 +4096,7 @@ describe("where a control's value came from", () => {
       />
     );
 
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe("From .card");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("puts the same sentence in TEXT, for someone who tabs rather than points", () => {
@@ -4145,29 +4145,18 @@ describe("where a control's value came from", () => {
       />
     );
 
-    // An inherited value's source is shown without focus, in brief, with the
-    // dot's whole sentence on the caption for a pointer.
-    const source = document.querySelector(
-      '[data-property="color"] .nx-style-inspector__provenance-source'
-    );
-
-    // The POPULATION first. Both sides of the comparison below read through
-    // `?.`, so a query that found nothing would compare `undefined` with
-    // `undefined` and pass while nothing was rendered at all.
-    expect(dotIn("color")).not.toBeNull();
-    expect(source).not.toBeNull();
-    expect(source?.getAttribute("title")).toBe(
-      dotIn("color")?.getAttribute("aria-label")
-    );
-    expect(source?.textContent).toBe("From .card");
-    expect(source?.getAttribute("aria-hidden")).toBe("true");
-    // And the whole sentence in text for a keyboard user, as for "Set here":
-    // the caption is brief and may be cut short.
-    const text = document.querySelector(
-      '[data-property="color"] .nx-style-inspector__provenance-text'
-    );
-    expect(text?.textContent).toBe(dotIn("color")?.getAttribute("aria-label"));
-    expect(text?.getAttribute("aria-hidden")).toBe("true");
+    // An inherited value's source is shown without focus, in brief, as a
+    // tag named by the whole source: one element carries both, so there is
+    // no second copy to announce or to drift.
+    const tag = dotIn("color");
+    expect(tag).not.toBeNull();
+    expect(tag?.textContent).toBe(".card");
+    expect(tag?.getAttribute("aria-label")).toBe("Comes from .card");
+    expect(
+      document.querySelector(
+        '[data-property="color"] .nx-style-inspector__provenance-text'
+      )
+    ).toBeNull();
   });
 
   it("puts 'Set here' in TEXT too, revealed when the field has focus", () => {
@@ -4752,7 +4741,7 @@ describe("naming the place a value came from", () => {
     expect(describeProvenance(undefined, editing as never)).toBeNull();
   });
 
-  describe("in brief, as the caption shown beside an inherited value", () => {
+  describe("in brief, as the tag beside an inherited value says it", () => {
     const sourceFor = (
       origin: unknown,
       entry = at(),
@@ -4771,52 +4760,50 @@ describe("naming the place a value came from", () => {
       // already knows: they selected this block.
       expect(
         sourceFor({ kind: "node", id: "a" }, at({ breakpoint: "md" }))
-      ).toBe("From Medium");
+      ).toBe("Medium");
       expect(sourceFor({ kind: "node", id: "a" }, at({ state: "hover" }))).toBe(
-        "From Hover"
+        "Hover"
       );
       expect(
         sourceFor(
           { kind: "node", id: "a" },
           at({ breakpoint: "md", state: "hover" })
         )
-      ).toBe("From Medium · Hover");
+      ).toBe("Medium · Hover");
     });
 
     it("names the tier it came from, with what differs after it", () => {
       expect(sourceFor({ kind: "class", id: "cls-1", slug: "card" })).toBe(
-        "From .card"
+        ".card"
       );
       expect(
         sourceFor(
           { kind: "class", id: "cls-1", slug: "card" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From .card · Medium");
-      expect(sourceFor({ kind: "page" })).toBe("From the page");
+      ).toBe(".card · Medium");
+      expect(sourceFor({ kind: "page" })).toBe("the page");
       expect(sourceFor({ kind: "node", id: "outer" })).toBe(
-        "From an enclosing block"
+        "an enclosing block"
       );
     });
 
     it("calls a block's defaults and the typography baseline defaults", () => {
       expect(sourceFor({ kind: "blockType", type: "acme/box" })).toBe(
-        "From block defaults"
+        "block defaults"
       );
       expect(sourceFor({ kind: "blockType", type: "acme/section" })).toBe(
-        "From enclosing block defaults"
+        "enclosing block defaults"
       );
       // A heading's weight from the h2 baseline: the element an author sees
       // in the HTML tag control, not the tier's internal name.
-      expect(sourceFor({ kind: "element", tag: "h2" })).toBe(
-        "From H2 defaults"
-      );
+      expect(sourceFor({ kind: "element", tag: "h2" })).toBe("H2 defaults");
     });
 
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("From Site text: Heading 2");
+      ).toBe("H2 · site text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4832,7 +4819,7 @@ describe("naming the place a value came from", () => {
           { kind: "element", tag: "h2" },
           at({ property: "font-weight" })
         )
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
     });
 
     it("names no breakpoint after defaults, which no breakpoint edits", () => {
@@ -4840,13 +4827,13 @@ describe("naming the place a value came from", () => {
       // is not, since defaults are no tier's to edit.
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ breakpoint: "md" }))
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
       expect(
         sourceFor(
           { kind: "blockType", type: "acme/box" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From block defaults");
+      ).toBe("block defaults");
     });
 
     it("names the control a descendant rule came from by its label alone", () => {
@@ -4856,7 +4843,7 @@ describe("naming the place a value came from", () => {
           at({ property: "color", descendant: " a" }),
           "a:hover"
         )
-      ).toBe("From Link color");
+      ).toBe("Link color");
     });
   });
 });

@@ -210,39 +210,27 @@ describe("an inherited colour's swatch", () => {
   });
 });
 
-describe("an inherited value's source", () => {
-  it("sits muted at the end of the label's row, wrapping to two lines before it is cut", () => {
+describe("an inherited value's source tag", () => {
+  it("is a muted pill on the label's line, cut before the label is", () => {
     // Always shown, unlike the dot: it is half of what the greyed value in
-    // the control means. One line in the 7rem label column cut "From section
-    // · Tablet" to "From se…"; two hold it, and a longer one ends in an
-    // ellipsis with the whole sentence in its tooltip.
-    const source = ruleBody(".nx-style-inspector__provenance-source");
-    expect(source).toContain("margin-inline-start: auto");
-    expect(source).toContain("color: var(--nx-builder-text-muted)");
-    expect(source).toContain("font-size: var(--text-xs)");
-    expect(source).toContain("text-overflow: ellipsis");
-    expect(source).toContain("-webkit-line-clamp: 2");
-    expect(source).toContain("overflow-wrap: anywhere");
-    expect(source).not.toContain("white-space: nowrap");
-    expect(source).not.toContain("opacity: 0");
+    // the control means. One line, so the row stays one line; it gives way
+    // first, its whole source in its tooltip and name.
+    const tag = ruleBody(".nx-style-inspector__source-tag");
+    expect(tag).toContain("color: var(--nx-builder-text-muted)");
+    expect(tag).toContain("border-radius: 999px");
+    expect(tag).toContain("white-space: nowrap");
+    expect(tag).toContain("text-overflow: ellipsis");
+    expect(tag).toContain("flex: 0 100 auto");
+    expect(tag).not.toContain("opacity: 0");
   });
 
-  it("takes a line of its own under the label in the wide layout", () => {
-    // Beside its control the label has a 7rem column, which the label and
-    // its source cannot share on one line.
+  it("keeps the label's words and the tag on one line", () => {
+    // The caption that took a line of its own under the label is gone, and
+    // with it the label's wrapping.
+    expect(FLAT).not.toContain(".nx-style-inspector__provenance-source");
     expect(
       ruleBody(".nx-style-inspector .nx-inspector__field > label")
-    ).toContain("flex-wrap: wrap");
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__provenance-source { flex-basis: 100%; margin-inline-start: 0; }"
-    );
-    // Stacked, the label has the row to itself, so the source shares it.
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__provenance-source { flex-basis: auto; margin-inline-start: auto; }"
-    );
+    ).toContain("flex-wrap: nowrap");
   });
 });
 

@@ -18,9 +18,11 @@ import {
   DEFAULT_TOKEN_PREFIX,
   SITE_TEXT_LABELS,
   siteTextRoleOf,
+  type SiteTextRole,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { EDITOR_WORDS } from "../../editor-words";
 import type { SharedStyleRow } from "../../styles/shared-style-library";
 import {
   breakpointSource,
@@ -31,6 +33,7 @@ import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { fieldLabel } from "../inspector";
 
 import { siteDefaultSource } from "./site-default-source";
+import { SourceTag, type SourceTagWords } from "./source-tag";
 import { stateLabel } from "./state-switcher";
 import {
   TokenPrefixContext,
@@ -172,11 +175,14 @@ export function ProvenanceDot({
   answer,
   editing,
   descendant,
+  variable,
 }: {
   answer: ProvenanceAnswer | undefined;
   editing: EditedAddress;
   /** The control's own descendant selector, to tell its rules from a sibling's. */
   descendant: string | undefined;
+  /** The name of the site variable the inherited value reads, if it reads one. */
+  variable?: string | undefined;
 }): React.JSX.Element | null {
   const tokenPrefix = React.useContext(TokenPrefixContext);
   const described = describeProvenance(
@@ -186,6 +192,16 @@ export function ProvenanceDot({
     tokenPrefix
   );
   if (described === null) return null;
+  /*
+   * An inherited value's source stays in sight, as a tag on the label's
+   * line: the value shown greyed in the control is only half an answer
+   * without where it came from. In place of the dot, which would say the
+   * same once more. Not where the row offers a jump to its source: the jump
+   * names it, and goes there.
+   */
+  if (described.kind === "inherited" && answer?.jump === undefined) {
+    return <SourceTag {...sourceWords(described, variable)} />;
+  }
   return (
     <>
       <span
@@ -219,28 +235,39 @@ export function ProvenanceDot({
        * copies in the accessibility tree is the same sentence announced twice,
        * which reads as a stutter rather than as emphasis.
        */}
-      {described.kind === "inherited" && answer?.jump === undefined ? (
-        /*
-         * An inherited value's source stays in sight, under the label: the
-         * value shown greyed in the control is only half an answer without
-         * where it came from. In brief, with the whole sentence on hover for
-         * a caption the row cuts short, and in text on focus below. Not where
-         * the row offers a jump to its source: the jump names it, and goes
-         * there.
-         */
-        <span
-          className="nx-style-inspector__provenance-source"
-          title={described.text}
-          aria-hidden="true"
-        >
-          {described.source}
-        </span>
-      ) : null}
       <span className="nx-style-inspector__provenance-text" aria-hidden="true">
         {described.text}
       </span>
     </>
   );
+}
+
+/** What the tag says of a block default reading one of the site's settings. */
+const SITE_DEFAULT_TAG = "site default";
+
+/**
+ * An inherited value's source in the tag's words and in full, with the site
+ * variable it reads named first where it reads one: "Surface · Hero", "Comes
+ * from Hero block style, as the Surface variable". A site default reading
+ * one says "site" after it, to keep to three words ("Section padding ·
+ * site").
+ */
+export function sourceWords(
+  described: Extract<
+    ReturnType<typeof describeProvenance>,
+    { kind: "inherited" }
+  >,
+  variable: string | undefined
+): SourceTagWords {
+  if (variable === undefined) {
+    return { tag: described.source, full: described.full };
+  }
+  const where =
+    described.source === SITE_DEFAULT_TAG ? "site" : described.source;
+  return {
+    tag: `${variable} · ${where}`,
+    full: `${described.full}, as the ${variable} variable`,
+  };
 }
 
 /**
@@ -258,7 +285,14 @@ export function describeProvenance(
   tokenPrefix: string = DEFAULT_TOKEN_PREFIX
 ):
   | { kind: "authored"; text: string }
-  | { kind: "inherited"; text: string; source: string }
+  | {
+      kind: "inherited";
+      text: string;
+      /** The source tag's few words: "H1 · site text", "Hero". */
+      source: string;
+      /** The whole source, as the tag's tooltip and name say it. */
+      full: string;
+    }
   | null {
   if (provenance === undefined) return null;
   if (provenance.kind === "authored") {
@@ -266,41 +300,51 @@ export function describeProvenance(
   }
   if (provenance.kind !== "inherited") return null;
   const { from, entry } = provenance;
-  // A Site text row is named as the row: "From Site text: Heading 2", in the
-  // sentence and the caption alike, since the row is where it is changed.
-  const row = siteTextRowOf(from, entry);
-  if (row !== undefined) {
-    const words = `From Site text: ${row}`;
-    return { kind: "inherited", text: words, source: words };
+  // A Site text row is named as the row, since the row is where it is
+  // changed: "From Site text: Heading 2", "H2 · site text" in brief.
+  const role =
+    from.kind === "element"
+      ? siteTextRoleOf(from.tag, entry.property)
+      : undefined;
+  if (role !== undefined) {
+    const place = `${EDITOR_WORDS.siteText}: ${SITE_TEXT_LABELS[role]}`;
+    return {
+      kind: "inherited",
+      text: `From ${place}`,
+      source: `${siteTextRowBrief(role)} · ${EDITOR_WORDS.siteText.toLowerCase()}`,
+      full: `Comes from ${place}`,
+    };
   }
   // A block default reading a site setting is named as the setting: "Site
-  // default: Section spacing", and "Site default" in brief.
+  // default: Section spacing", and "site default" in brief.
   const siteDefault = siteDefaultSource(from, entry, tokenPrefix);
   if (siteDefault !== undefined) {
-    return { kind: "inherited", text: siteDefault, source: "Site default" };
+    return {
+      kind: "inherited",
+      text: siteDefault,
+      source: SITE_DEFAULT_TAG,
+      full: `Comes from ${siteDefault}`,
+    };
   }
   // A shared style is named as the source the author chose for the block,
-  // "From Card"; every other tier is inherited.
+  // "From Card"; every other tier is inherited. The sentence and the tag's
+  // whole source name one place.
   const lead = from.kind === "class" ? "From" : "Inherited from";
+  const place = originName(from, entry, editing, controlDescendant);
   return {
     kind: "inherited",
-    text: `${lead} ${originName(from, entry, editing, controlDescendant)}`,
-    source: `From ${originBrief(from, entry, editing, controlDescendant)}`,
+    text: `${lead} ${place}`,
+    source: originBrief(from, entry, editing, controlDescendant),
+    full: `Comes from ${place}`,
   };
 }
 
 /**
- * The Site text row a declaration came from, by its label ("Heading 2"), or
- * `undefined` for any other: the element tier writes a row's values and its
- * own defaults (a margin, a heading's weight), and only the first are a row's.
+ * A Site text row in the tag's few words: a heading by its tag as the HTML
+ * tag control shows it ("H2"), any other row by its name ("Body").
  */
-function siteTextRowOf(
-  origin: StyleOrigin,
-  entry: StyleTraceEntry
-): string | undefined {
-  if (origin.kind !== "element") return undefined;
-  const role = siteTextRoleOf(origin.tag, entry.property);
-  return role === undefined ? undefined : SITE_TEXT_LABELS[role];
+function siteTextRowBrief(role: SiteTextRole): string {
+  return /^h[1-6]$/.test(role) ? role.toUpperCase() : SITE_TEXT_LABELS[role];
 }
 
 /**
@@ -336,8 +380,9 @@ function originBrief(
 /** {@link originSubject}'s tiers, in the words a one-row caption can hold. */
 function briefSubject(origin: StyleOrigin, editing: EditedAddress): string {
   switch (origin.kind) {
+    // A text style in the tag's words, its name in the whole source.
     case "class":
-      return className(origin, editing);
+      return origin.role === "text" ? "Text style" : className(origin, editing);
     case "blockType":
       return origin.type === editing.blockType
         ? "block defaults"
@@ -390,8 +435,12 @@ function originSubject(
   control: string | undefined
 ): string {
   switch (origin.kind) {
+    // A block style said to be one ("Hero block style"): its name alone is
+    // a word an author meets on several blocks.
     case "class":
-      return className(origin, editing);
+      return origin.blockType !== undefined && origin.role !== "text"
+        ? `${className(origin, editing)} block style`
+        : className(origin, editing);
     case "blockType":
       /*
        * The same problem the `node` case has, and it arrives by the same route:
