@@ -160,14 +160,16 @@ test.describe("pictures drawn inside a link or an option", () => {
         ],
       },
     });
-    const pageId = await created(page, PAGES, {
-      title: `Plain links ${t}`,
-      slug: `plain-links-${t}`,
-      status: "draft",
-      content: { formatVersion: 1, kind: "page", nodes: [] },
-    });
-
+    // Inside the cleanup's reach from here on: a page that fails to seed
+    // still leaves the section deleted.
+    let pageId: string | undefined;
     try {
+      pageId = await created(page, PAGES, {
+        title: `Plain links ${t}`,
+        slug: `plain-links-${t}`,
+        status: "draft",
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      });
       await gotoAdmin(
         page,
         `/collections/pages/${pageId}/builder?field=content`
@@ -216,6 +218,92 @@ test.describe("pictures drawn inside a link or an option", () => {
       expect(errors.filter(text => NESTING.test(text))).toEqual([]);
     } finally {
       await page.request.delete(`${PATTERNS}/${sectionId}`);
+      if (pageId !== undefined) {
+        await page.request.delete(`${PAGES}/${pageId}`);
+      }
+    }
+  });
+
+  test("copies twenty pictures quickly", async ({ page }) => {
+    // What the plain copies cost where many are shown at once: twenty saved
+    // sections, each with a linked button, drawn in the Saved sections tab.
+    const t = stamp();
+    const titles = Array.from(
+      { length: 20 },
+      (_, index) => `Timed section ${String(index + 1).padStart(2, "0")} ${t}`
+    );
+    const sectionIds: string[] = [];
+    let pageId: string | undefined;
+    try {
+      for (const [index, title] of titles.entries()) {
+        sectionIds.push(
+          await created(page, PATTERNS, {
+            title,
+            slug: `timed-section-${String(index)}-${t}`,
+            granularity: "section",
+            status: "published",
+            content: {
+              formatVersion: 1,
+              kind: "pattern",
+              nodes: [
+                {
+                  id: `00000000-0000-4000-8000-0000000c5${String(index).padStart(3, "0")}`,
+                  type: "core/button",
+                  version: 1,
+                  props: { label: `Book ${String(index + 1)}`, href: "/book" },
+                },
+              ],
+            },
+          })
+        );
+      }
+      pageId = await created(page, PAGES, {
+        title: `Timed pictures ${t}`,
+        slug: `timed-pictures-${t}`,
+        status: "draft",
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      });
+      await gotoAdmin(
+        page,
+        `/collections/pages/${pageId}/builder?field=content`
+      );
+      await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+        timeout: 60_000,
+      });
+      await openPanel(page, "Add");
+      await page.getByRole("tab", { name: "Saved sections" }).click();
+      await page.evaluate(() => performance.clearMeasures("nx-picture-copy"));
+      for (const title of titles) {
+        const tile = page.getByRole("option", { name: title, exact: true });
+        await tile.scrollIntoViewIfNeeded();
+        await expect(
+          tile.locator('.nx-picture[data-drawn="true"] .nx-picture__page')
+        ).toContainText("Book", { timeout: 30_000 });
+      }
+      const timings = await page.evaluate(() =>
+        performance
+          .getEntriesByName("nx-picture-copy")
+          .map(entry => entry.duration)
+      );
+      const total = timings.reduce((sum, duration) => sum + duration, 0);
+      const longest = Math.max(...timings);
+      test.info().annotations.push({
+        type: "copy timings",
+        description: `${String(timings.length)} copies, ${total.toFixed(1)} ms in all, longest ${longest.toFixed(1)} ms`,
+      });
+      console.log(
+        `picture copies: ${String(timings.length)}, total ${total.toFixed(1)} ms, longest ${longest.toFixed(1)} ms`
+      );
+      expect(timings.length).toBeGreaterThanOrEqual(20);
+      // A frame's budget: one copy never holds the panel up for longer.
+      expect(longest).toBeLessThan(16);
+    } finally {
+      for (const id of sectionIds) {
+        await page.request.delete(`${PATTERNS}/${id}`);
+      }
+      if (pageId !== undefined) {
+        await page.request.delete(`${PAGES}/${pageId}`);
+      }
     }
   });
 });

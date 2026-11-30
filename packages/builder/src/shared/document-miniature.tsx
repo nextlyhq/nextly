@@ -361,26 +361,6 @@ const PAGE_CLASS = "nx-picture__page";
 const CONTROL_SELECTOR =
   "a, button, input, select, textarea, label, summary, details, iframe, embed, object";
 
-/**
- * What a control's own tag is given by the browser and a span is not, read
- * from the drawn original and written on its plain stand-in, so the copy
- * looks the same: a link's colour and underline, a button's box and font.
- * Whatever a page's own sheet says about the tag is in these values too.
- */
-const CONTROL_LOOK = [
-  "display",
-  "color",
-  "text-decoration",
-  "font",
-  "padding",
-  "border",
-  "background",
-  "text-align",
-  "vertical-align",
-  "box-sizing",
-  "white-space",
-] as const;
-
 /** The attributes a plain stand-in keeps: how it looks, never what it does. */
 function keepsAttribute(name: string): boolean {
   return (
@@ -398,8 +378,8 @@ const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 
 /**
  * Controls whose box is their own rather than their content's (a field, a
- * frame, an embed): a span of their contents would collapse, so the stand-in
- * keeps the size they were drawn at.
+ * frame, an embed): their contents are not drawn, and an inline one is
+ * drawn as an inline block so the size it was drawn at holds.
  */
 const SIZED_CONTROLS = new Set([
   "INPUT",
@@ -414,17 +394,38 @@ const SIZED_CONTROLS = new Set([
 const ADMIN_ROOT_SELECTOR = ".nextly-admin";
 
 /**
+ * Looks the hidden holder gives everything in it, which the copy, shown,
+ * must not take: they differ by where the drawing is kept, not by how it
+ * looks.
+ */
+const HOLDER_LOOKS = new Set(["visibility", "pointer-events"]);
+
+/** The name of the page timing each plain copy records. */
+const COPY_MEASURE = "nx-picture-copy";
+
+/** Marks a checkbox's or a radio's stand-in, drawn as a box of its own. */
+const TICK_ATTRIBUTE = "data-nx-picture-tick";
+
+/**
  * What a control's stand-in shows: a list's displayed option only, a closed
- * disclosure's summary only, and a field's or a frame's nothing, as a
- * picture of each shows them. Everything else keeps its contents.
+ * disclosure's summary only, a box's tick when it is checked, and a field's
+ * or a frame's nothing, as a picture of each shows them. Everything else
+ * keeps its contents.
  */
 function shownContents(
   control: Element,
   original: Element | undefined
 ): Node[] {
+  const text = (value: string): Node[] => [
+    control.ownerDocument.createTextNode(value),
+  ];
   if (original instanceof HTMLSelectElement) {
-    const shown = original.selectedOptions[0]?.textContent ?? "";
-    return [control.ownerDocument.createTextNode(shown)];
+    return text(original.selectedOptions[0]?.textContent ?? "");
+  }
+  if (original instanceof HTMLInputElement && isTick(original)) {
+    return text(
+      original.checked ? (original.type === "radio" ? "●" : "✓") : ""
+    );
   }
   if (original instanceof HTMLDetailsElement && !original.open) {
     return [...control.children].filter(child => child.tagName === "SUMMARY");
@@ -435,60 +436,65 @@ function shownContents(
   return [...control.childNodes];
 }
 
-/** `control`'s stand-in: a span that looks as the drawn `original` does. */
-function standIn(
-  control: Element,
-  original: Element | undefined,
-  view: Window | null
-): HTMLSpanElement {
+/** Whether a field is a checkbox or a radio, drawn by the browser itself. */
+function isTick(field: HTMLInputElement): boolean {
+  return field.type === "checkbox" || field.type === "radio";
+}
+
+/** `control`'s stand-in: a plain span holding what it shows. */
+function standIn(control: Element, original: Element | undefined): Element {
   const plain = control.ownerDocument.createElement("span");
   for (const { name, value } of [...control.attributes]) {
     if (keepsAttribute(name)) plain.setAttribute(name, value);
   }
-  if (original instanceof HTMLElement && view !== null) {
-    const look = view.getComputedStyle(original);
-    for (const property of CONTROL_LOOK) {
-      const value = look.getPropertyValue(property);
-      if (value !== "") plain.style.setProperty(property, value);
-    }
-    if (SIZED_CONTROLS.has(original.tagName)) {
-      plain.style.setProperty("width", `${original.offsetWidth}px`);
-      plain.style.setProperty("height", `${original.offsetHeight}px`);
-      if (look.display === "inline") {
-        plain.style.setProperty("display", "inline-block");
-      }
-    }
-    // A summary's own marker is a list item's; the stand-in draws none.
-    if (look.display === "list-item")
-      plain.style.setProperty("display", "block");
+  if (original instanceof HTMLInputElement && isTick(original)) {
+    plain.setAttribute(TICK_ATTRIBUTE, original.type);
   }
   plain.replaceChildren(...shownContents(control, original));
   return plain;
 }
 
 /**
- * A copy of `drawn` with every link and control a plain `span`: its class,
- * style and data attributes kept, its look as drawn written on it, and
- * nothing it does (its address, type, focus or handlers). A video's or an
- * image map's controls are dropped, and nothing in the copy takes focus.
+ * A copy of a drawing, with what each changed element of it was drawn from:
+ * the stand-ins and everything inside them, in document order, so their
+ * looks can be matched once the copy is in place.
  */
-function plainCopy(drawn: Element): Node {
+interface PlainCopy {
+  readonly node: Node;
+  readonly drawnFrom: readonly (readonly [Element, Element])[];
+}
+
+/**
+ * A copy of `drawn` with every link and control a plain `span`: its class,
+ * style and data attributes kept, and nothing it does (its address, type,
+ * focus or handlers). A video's or an image map's controls are dropped, and
+ * nothing in the copy takes focus.
+ */
+function plainCopy(drawn: Element): PlainCopy {
   const copy = drawn.cloneNode(true) as Element;
-  // Both lists are fixed when read, in the same order, so the n-th copy is
-  // the n-th original even after an outer one is replaced.
-  const originals = [...drawn.querySelectorAll(CONTROL_SELECTOR)];
-  const copies = [...copy.querySelectorAll(CONTROL_SELECTOR)];
-  const view = drawn.ownerDocument.defaultView;
-  copies.forEach((control, index) => {
+  // A clone has the drawing's shape exactly, so its n-th element is the
+  // drawing's n-th: each copied element is known by what it was drawn from.
+  const originals = [...drawn.querySelectorAll("*")];
+  const sourceOf = new Map<Element, Element>();
+  [...copy.querySelectorAll("*")].forEach((element, index) => {
+    const original = originals[index];
+    if (original !== undefined) sourceOf.set(element, original);
+  });
+  const stands: Element[] = [];
+  for (const control of [...copy.querySelectorAll(CONTROL_SELECTOR)]) {
     if (control.namespaceURI === SVG_NAMESPACE) {
       // An SVG link only loses its address: an HTML span inside an SVG
       // drawing would not be drawn at all.
       control.removeAttribute("href");
       control.removeAttributeNS(XLINK_NAMESPACE, "href");
-      return;
+      continue;
     }
-    control.replaceWith(standIn(control, originals[index], view));
-  });
+    const original = sourceOf.get(control);
+    const plain = standIn(control, original);
+    if (original !== undefined) sourceOf.set(plain, original);
+    control.replaceWith(plain);
+    stands.push(plain);
+  }
   for (const element of copy.querySelectorAll(
     "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
   )) {
@@ -496,7 +502,69 @@ function plainCopy(drawn: Element): Node {
       element.removeAttribute(name);
     }
   }
-  return copy;
+  // A stand-in, and everything inside one, may have been styled by its tag
+  // (a page's `a {}`, the browser's own button, a disclosure's icon chosen
+  // by `details > summary`): those are the elements whose looks are matched.
+  const changed = new Set<Element>();
+  for (const plain of stands) {
+    // One dropped with a closed disclosure's body is not drawn at all.
+    if (!copy.contains(plain)) continue;
+    changed.add(plain);
+    for (const inner of plain.querySelectorAll("*")) changed.add(inner);
+  }
+  const drawnFrom = [...copy.querySelectorAll("*")]
+    .filter(element => changed.has(element))
+    .flatMap(element => {
+      const original = sourceOf.get(element);
+      return original === undefined ? [] : [[element, original] as const];
+    });
+  return { node: copy, drawnFrom };
+}
+
+/**
+ * Writes on each copied element, parents first, every look whose computed
+ * value differs from what it was drawn from, so the copy, in place, looks
+ * exactly as the drawing does whatever made it look so. A field or a frame
+ * drawn inline is an inline block, so its size holds; a checkbox or a radio,
+ * which the browser draws itself, is drawn as a box of its own.
+ */
+function matchLooks(
+  drawnFrom: readonly (readonly [Element, Element])[],
+  view: Window
+): void {
+  for (const [copied, original] of drawnFrom) {
+    if (!(copied instanceof HTMLElement)) continue;
+    const was = view.getComputedStyle(original);
+    const is = view.getComputedStyle(copied);
+    for (let index = 0; index < was.length; index += 1) {
+      const property = was.item(index);
+      if (HOLDER_LOOKS.has(property)) continue;
+      const value = was.getPropertyValue(property);
+      if (value !== is.getPropertyValue(property)) {
+        copied.style.setProperty(property, value);
+      }
+    }
+    if (SIZED_CONTROLS.has(original.tagName) && was.display === "inline") {
+      copied.style.setProperty("display", "inline-block");
+    }
+    if (was.display === "list-item") {
+      // A summary's marker is a list item's; the stand-in draws none.
+      copied.style.setProperty("display", "block");
+    }
+    const tick = copied.getAttribute(TICK_ATTRIBUTE);
+    if (tick !== null) {
+      Object.assign(copied.style, {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        boxSizing: "border-box",
+        border: "1px solid currentColor",
+        borderRadius: tick === "radio" ? "50%" : "3px",
+        fontSize: "0.75em",
+        lineHeight: "1",
+      });
+    }
+  }
 }
 
 /**
@@ -512,7 +580,8 @@ function plainCopy(drawn: Element): Node {
 function usePlainCopy(
   source: HTMLDivElement | null,
   host: React.RefObject<HTMLDivElement | null>,
-  frame: React.RefObject<HTMLSpanElement | null>
+  frame: React.RefObject<HTMLSpanElement | null>,
+  scheme: TokenMode | undefined
 ): boolean {
   const [placed, setPlaced] = React.useState(false);
   React.useLayoutEffect(() => {
@@ -536,8 +605,22 @@ function usePlainCopy(
           frame.current
         ).colorScheme;
       }
+      const started = view?.performance.now();
       const page = source.querySelector(`.${PAGE_CLASS}`);
-      into.replaceChildren(...[...(page?.children ?? [])].map(plainCopy));
+      const copies = [...(page?.children ?? [])].map(plainCopy);
+      into.replaceChildren(...copies.map(copied => copied.node));
+      // Matched once the copy is in place, where it is styled as shown.
+      if (view !== null) {
+        for (const copied of copies) matchLooks(copied.drawnFrom, view);
+      }
+      // What a copy costs, for a check that reads the page's timings.
+      if (view !== null && started !== undefined) {
+        try {
+          view.performance.measure(COPY_MEASURE, { start: started });
+        } catch {
+          // A platform that records no such timing draws the copy the same.
+        }
+      }
     };
     copy();
     let pending = 0;
@@ -565,7 +648,9 @@ function usePlainCopy(
       source.removeEventListener("load", later, true);
       if (pending !== 0) view?.cancelAnimationFrame(pending);
     };
-  }, [placed, source, host, frame]);
+    // The scheme is read when the copy is made: a new one (the device's,
+    // read after mount or changed later) makes it again.
+  }, [placed, source, host, frame, scheme]);
   return placed;
 }
 
@@ -615,6 +700,7 @@ function DrawnPicture({
   renderWidth,
   linksAsText,
   pictureId,
+  scheme,
   onBroken,
 }: {
   frame: React.RefObject<HTMLSpanElement | null>;
@@ -625,6 +711,8 @@ function DrawnPicture({
   renderWidth: number;
   linksAsText: boolean;
   pictureId: string;
+  /** The picture's scheme, the previewed mode's or the device's. */
+  scheme: TokenMode | undefined;
   onBroken: () => void;
 }): React.JSX.Element {
   const scaled = React.useRef<HTMLDivElement>(null);
@@ -634,7 +722,7 @@ function DrawnPicture({
   // Before the layout is read: the copy is what is measured and searched
   // for a block that could not be drawn, so it must be in place first, and
   // the layout is read again once it is.
-  const placed = usePlainCopy(source, page, frame);
+  const placed = usePlainCopy(source, page, frame, scheme);
   const composed = useDrawnLayout(scaled, source === null || placed, onBroken);
   const pages = useDrawnDocuments(documents, render, session);
   // The site's body font and ink, named as the canvas root names them.
@@ -744,6 +832,7 @@ export function DocumentMiniature({
           renderWidth={renderWidth}
           linksAsText={linksAsText}
           pictureId={pictureId}
+          scheme={scheme}
           onBroken={broke}
         />
       ) : null}

@@ -96,6 +96,11 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
           createElement("summary", null, "Open"),
           createElement("p", null, "Shown body")
         ),
+        createElement("input", {
+          type: "checkbox",
+          defaultChecked: true,
+          className: "acme-tick",
+        }),
         createElement(
           "svg",
           { className: "acme-svg" },
@@ -690,9 +695,14 @@ describe("a picture drawn with its links as plain text", () => {
     const svgLink = visible?.querySelector(".acme-svg a");
     expect(svgLink).not.toBeNull();
     expect(svgLink?.hasAttribute("href")).toBe(false);
-    expect(visible?.querySelectorAll("select, details, summary")).toHaveLength(
-      0
-    );
+    // A checked box, which the browser draws itself, drawn as a ticked box.
+    const tick = visible?.querySelector<HTMLElement>(".acme-tick");
+    expect(tick?.tagName).toBe("SPAN");
+    expect(tick?.textContent).toBe("✓");
+    expect(tick?.style.borderStyle).toBe("solid");
+    expect(
+      visible?.querySelectorAll("select, details, summary, input")
+    ).toHaveLength(0);
   });
 
   it("draws off screen inside the admin's root, where its styles are, and outside the row", () => {
