@@ -27,12 +27,49 @@ import {
   type NextlyErrorResponseJSON,
 } from "nextly/errors";
 
-import { MAX_ANSWER_CHARACTERS } from "./answers";
+import { MAX_ANSWER_CHARACTERS, oneLine } from "./answers";
 
 /** Where a tool's unexpected failures are written. */
 export interface ToolLogger {
   error(message: string, context: Record<string, unknown>): void;
 }
+
+/**
+ * Writes one line to `logger`, never throwing. A door's logger is outside the
+ * adapter's control, and one that throws mid-answer would otherwise reach the
+ * protocol library, which answers with the thrown message: that message would
+ * go to the agent, and a tool that changed something would lose its advice not
+ * to run again. A logger declared `async` returns a promise whatever its type
+ * says, and one that rejects unhandled can end the process before the answer
+ * goes out, so a rejection is caught too. Every log call in the adapter goes
+ * through here, so none can change what the agent is answered.
+ */
+export function logSafely(
+  logger: ToolLogger,
+  message: string,
+  context: Record<string, unknown>
+): void {
+  try {
+    const returned: unknown = logger.error(message, context);
+    if (isThenable(returned)) returned.then(undefined, ignore);
+  } catch {
+    // Nothing to do: the answer goes out either way.
+  }
+}
+
+/** Whether `value` is a promise, or anything else with a `then` to call. */
+function isThenable(
+  value: unknown
+): value is { then(fulfilled: undefined, rejected: () => void): unknown } {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+/** Takes a logger's failure and does nothing with it: the answer goes out either way. */
+function ignore(): void {}
 
 /** What to do next, for the codes whose advice is more exact than their status's. */
 const NEXT_BY_CODE: Readonly<Partial<Record<NextlyErrorCode, string>>> = {
@@ -197,16 +234,16 @@ function unknownNameOf(data: unknown): UnknownNameData["unknown"] | undefined {
 const MAX_NAME_CHARACTERS = 200;
 
 /**
- * A name as inline code, with backticks it holds made harmless, cut to
- * {@link MAX_NAME_CHARACTERS}: a caller can send a name of any length, and the
- * answer's text repeats it.
+ * A name as inline code, on one line and with backticks it holds made
+ * harmless, cut to {@link MAX_NAME_CHARACTERS}: a caller can send a name of any
+ * length, and the answer's text repeats it.
  */
 function code(name: string): string {
   const shown =
     name.length > MAX_NAME_CHARACTERS
       ? `${name.slice(0, MAX_NAME_CHARACTERS)}…`
       : name;
-  return `\`${shown.replace(/`/g, "'")}\``;
+  return `\`${oneLine(shown).replace(/`/g, "'")}\``;
 }
 
 /** What the error answer carries in structured content. */
@@ -252,22 +289,24 @@ function framesOf(error: Error): string[] {
  * ID. The door's route never sees an error the adapter has answered, so
  * without this the request ID the answer gives the site owner would match no
  * log entry. Refusals below 500 are expected answers and stay quiet, as they
- * do at core's boundary. Guarded, since a log context can hold anything and a
- * logger that throws must not cost the caller its answer.
+ * do at core's boundary. Building the log JSON is guarded as well as writing
+ * it, since a log context can hold anything.
  */
 function logServerFailure(
   error: NextlyError,
   options: ErrorAnswerOptions
 ): void {
+  let logJson: Record<string, unknown>;
   try {
-    options.logger.error("@nextlyhq/mcp: a tool failed on the server", {
-      tool: options.tool,
-      ...error.toLogJSON(options.requestId),
-      requestId: options.requestId,
-    });
+    logJson = { ...error.toLogJSON(options.requestId) };
   } catch {
-    // Nothing to do: the answer goes out either way.
+    logJson = { code: error.code };
   }
+  logSafely(options.logger, "@nextlyhq/mcp: a tool failed on the server", {
+    tool: options.tool,
+    ...logJson,
+    requestId: options.requestId,
+  });
 }
 
 /**
@@ -280,15 +319,28 @@ function refusalFor(error: unknown, options: ErrorAnswerOptions): NextlyError {
     if (error.statusCode >= 500) logServerFailure(error, options);
     return error;
   }
-  options.logger.error("@nextlyhq/mcp: a tool failed", {
+  logSafely(options.logger, "@nextlyhq/mcp: a tool failed", {
     requestId: options.requestId,
     tool: options.tool,
-    error:
-      error instanceof Error
-        ? { name: error.name, frames: framesOf(error) }
-        : { type: typeof error },
+    error: failureOf(error),
   });
   return NextlyError.internal();
+}
+
+/**
+ * What the log says about a thrown value that is not a `NextlyError`: an
+ * error's name and call frames, or the value's type. An error's `name` and
+ * `stack` can be getters that throw themselves, so reading them is guarded
+ * too: answering a failure must not fail.
+ */
+function failureOf(error: unknown): Record<string, unknown> {
+  try {
+    return error instanceof Error
+      ? { name: String(error.name), frames: framesOf(error) }
+      : { type: typeof error };
+  } catch {
+    return { type: typeof error };
+  }
 }
 
 /** The answer's line about close names, or none when it has none to name. */
@@ -307,9 +359,22 @@ function suggestionLine(
     : `${missing}, and none you may use is close to it.`;
 }
 
-/** Whether `data`'s JSON fits the answer cap. */
-function fits(data: ErrorAnswerData): boolean {
-  return JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS;
+/**
+ * `data` as JSON carries it, when that fits the answer cap: a copy through
+ * JSON, so the answer holds exactly what the wire would (a function or a
+ * symbol in a refusal's details is dropped here rather than later). Data with
+ * no JSON (a BigInt or a cycle) can't be sent either: `undefined`, as for data
+ * too long to send.
+ */
+function sendable(data: ErrorAnswerData): ErrorAnswerData | undefined {
+  try {
+    const text = JSON.stringify(data);
+    return text.length <= MAX_ANSWER_CHARACTERS
+      ? (JSON.parse(text) as ErrorAnswerData)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -321,12 +386,13 @@ function fits(data: ErrorAnswerData): boolean {
  * than an answer may.
  */
 function withinCap(data: ErrorAnswerData): ErrorAnswerData {
-  if (fits(data)) return data;
+  const whole = sendable(data);
+  if (whole) return whole;
   const { data: _details, ...rest } = data.error;
-  const withoutDetails: ErrorAnswerData = {
+  const withoutDetails = sendable({
     error: { ...rest, detailsLeftOut: DETAILS_LEFT_OUT },
-  };
-  if (fits(withoutDetails)) return withoutDetails;
+  });
+  if (withoutDetails) return withoutDetails;
   return {
     error: {
       code: rest.code.slice(0, MAX_CODE_CHARACTERS),
@@ -339,7 +405,7 @@ function withinCap(data: ErrorAnswerData): ErrorAnswerData {
 }
 
 /** What a refusal says when its details were left out for length. */
-const DETAILS_LEFT_OUT = `The details of this refusal were longer than ${MAX_ANSWER_CHARACTERS} characters, so they were left out. Fix the first problems you can find and call again, or send less in one call.`;
+const DETAILS_LEFT_OUT = `The details of this refusal were left out: they were longer than ${MAX_ANSWER_CHARACTERS} characters, or not data an answer can carry. Fix the first problems you can find and call again, or send less in one call.`;
 
 /** The longest error code an answer repeats. Core's are under 50 characters. */
 const MAX_CODE_CHARACTERS = 100;
