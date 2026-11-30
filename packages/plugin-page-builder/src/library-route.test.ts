@@ -1371,4 +1371,60 @@ describe("how widely each component is used", () => {
       false
     );
   });
+
+  it("keeps the answer within the budget once the counts are on its rows", async () => {
+    // The counts are read after every row is admitted, so a row the budget
+    // let in at its last bytes would carry the answer over the ceiling once
+    // its count was written on it, unless the count's room was charged when
+    // the row was admitted.
+    const heavy = (filler: number) => ({
+      id: "big",
+      title: "Component big",
+      content: {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "n",
+            type: "acme/text",
+            version: 1,
+            props: { text: "x".repeat(filler) },
+          },
+        ],
+      },
+    });
+    const over = (filler: number) =>
+      componentContext({
+        pages: [[heavy(filler), row("small")]],
+        byId: { big: heavy(filler), small: row("small") },
+      }).ctx;
+    const counted = async () =>
+      new Map([
+        ["big", { count: 123_456, complete: true }],
+        ["small", { count: 2, complete: true }],
+      ]);
+    const wire = (value: unknown) =>
+      Buffer.byteLength(JSON.stringify(value), "utf8");
+    // Sized so that, without the counts, the answer ends five bytes under
+    // the ceiling with both rows in it.
+    const probe = 1_000_000;
+    const probed = await readComponentLibrary(over(probe));
+    expect(probed.items).toHaveLength(2);
+    const filler = probe + (MAX_LIBRARY_BYTES - wire(probed)) - 5;
+    const uncounted = await readComponentLibrary(over(filler));
+    expect(uncounted.items).toHaveLength(2);
+    expect(wire(uncounted)).toBe(MAX_LIBRARY_BYTES - 5);
+
+    const read = await readComponentLibrary({
+      ...over(filler),
+      usageOf: counted,
+    });
+
+    // Liveness: a row still arrives, carrying its count. Which rows fit is
+    // the accounting's business, so no exact list is pinned.
+    expect(read.items.length).toBeGreaterThan(0);
+    expect(read.items.every(item => item.usedOn !== undefined)).toBe(true);
+    expect(wire(read)).toBeLessThanOrEqual(MAX_LIBRARY_BYTES);
+    expect(read.meta.truncated).toBe(true);
+  });
 });

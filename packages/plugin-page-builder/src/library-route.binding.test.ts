@@ -343,7 +343,8 @@ describe("the component route's usage counts", () => {
     const body = (await response.json()) as {
       items: { id: string; usedOn?: number }[];
     };
-    expect(usageOf).toHaveBeenCalledWith(["header"]);
+    // With the route's collections, so the count knows which hold pages.
+    expect(usageOf).toHaveBeenCalledWith(["header"], expect.any(Object));
     expect(body.items).toEqual([
       expect.objectContaining({ id: "header", usedOn: 3 }),
     ]);

@@ -8,35 +8,52 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DocumentsUsing } from "../usage-count";
 
-import { COMPONENT_USAGE_GROUP, componentUsageCounts } from "./usage";
+import { COMPONENT_USAGE_GROUP, componentUsageCounts, pagesIn } from "./usage";
 
 /** The index's answer for one id: documents by collection, and whether whole. */
 const using = (
   documents: Record<string, readonly (string | null)[]>,
-  complete = true
+  complete = true,
+  singles: readonly string[] = []
 ): DocumentsUsing => ({
   collections: Object.entries(documents).map(([collection, ids]) => ({
     collection,
     documents: ids,
+    ...(singles.includes(collection) ? { single: true as const } : {}),
   })),
   complete,
 });
 
+/** The composition stores, under the names a host gave two of them. */
+const isPage = pagesIn(
+  new Map([
+    ["site-components", "components"],
+    ["patterns", "patterns"],
+    ["site-layouts", "layouts"],
+  ])
+);
+
+/** The counts for `ids` over a whole index, every read answered by `answer`. */
+const countsOf = (
+  ids: readonly string[],
+  readGroup: (group: readonly string[]) => Promise<Map<string, DocumentsUsing>>
+) => componentUsageCounts({ ids, whole: true, isPage, readGroup });
+
 describe("each component's usage count", () => {
-  it("counts the documents placing each component, and says whether each count is whole", async () => {
-    const counts = await componentUsageCounts(
+  it("counts the pages placing each component, and says whether each count is whole", async () => {
+    const counts = await countsOf(
       ["hero", "card"],
       async group =>
         new Map(
           group.map(id => [
             id,
             id === "hero"
-              ? using({ pages: ["p1", "p2"], components: ["c1"] })
+              ? using({ pages: ["p1", "p2"], "site-components": ["c1"] })
               : using({ pages: ["p3"] }, false),
           ])
         )
     );
-    expect(counts.get("hero")).toEqual({ count: 3, complete: true });
+    expect(counts.get("hero")).toEqual({ count: 2, complete: true });
     expect(counts.get("card")).toEqual({ count: 1, complete: false });
   });
 
@@ -50,7 +67,7 @@ describe("each component's usage count", () => {
         new Map(group.map(id => [id, using({ pages: [] })]))
     );
     // Asked twice for one id: read once.
-    const counts = await componentUsageCounts([...ids, "c0"], readGroup);
+    const counts = await countsOf([...ids, "c0"], readGroup);
     expect(readGroup).toHaveBeenCalledTimes(3);
     expect(readGroup.mock.calls.map(([group]) => group.length)).toEqual([
       COMPONENT_USAGE_GROUP,
@@ -63,7 +80,55 @@ describe("each component's usage count", () => {
 
   it("asks nothing for no components", async () => {
     const readGroup = vi.fn();
-    expect(await componentUsageCounts([], readGroup)).toEqual(new Map());
+    expect(await countsOf([], readGroup)).toEqual(new Map());
+    expect(readGroup).not.toHaveBeenCalled();
+  });
+
+  it("counts pages and Singles only, not the components, patterns and Layouts placing it", async () => {
+    const counts = await countsOf(
+      ["hero"],
+      async () =>
+        new Map([
+          [
+            "hero",
+            using(
+              {
+                pages: ["p1"],
+                posts: ["a1", "a2"],
+                home: [null],
+                "site-components": ["c1"],
+                patterns: ["t1", "t2"],
+                "site-layouts": ["l1"],
+              },
+              true,
+              ["home"]
+            ),
+          ],
+        ])
+    );
+    expect(counts.get("hero")).toEqual({ count: 4, complete: true });
+  });
+
+  it("counts a component placed only in patterns on no page", async () => {
+    const counts = await countsOf(
+      ["card"],
+      async () => new Map([["card", using({ patterns: ["t1", "t2", "t3"] })]])
+    );
+    expect(counts.get("card")).toEqual({ count: 0, complete: true });
+  });
+
+  it("reads nothing while the index is not whole, since no count could be shown", async () => {
+    const readGroup = vi.fn(
+      async (group: readonly string[]) =>
+        new Map(group.map(id => [id, using({ pages: ["p1"] })]))
+    );
+    const counts = await componentUsageCounts({
+      ids: ["hero", "card"],
+      whole: false,
+      isPage,
+      readGroup,
+    });
+    expect(counts).toEqual(new Map());
     expect(readGroup).not.toHaveBeenCalled();
   });
 });

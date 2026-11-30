@@ -210,6 +210,19 @@ const RESPONSE_FRAMING_BYTES = measureBytes(
 const ROW_SEPARATOR_BYTES = 1;
 
 /**
+ * What a component row's count of the pages using it can add, at its largest:
+ * the `,"usedOn":N` that is written onto the row only after every row has been
+ * admitted, since the count is read once for the whole library. Charged to
+ * each component row when a count is to be read, so the rows the budget
+ * admitted still fit once their counts are on them.
+ */
+const USED_ON_BYTES =
+  measureBytes({ usedOn: Number.MAX_SAFE_INTEGER }, Number.MAX_SAFE_INTEGER)
+    .bytes -
+  measureBytes({}, Number.MAX_SAFE_INTEGER).bytes +
+  ROW_SEPARATOR_BYTES;
+
+/**
  * One page of one collection, as the walk consumes it.
  *
  * `hasMore` is the SERVICE's answer to whether more rows exist. A page can come
@@ -307,7 +320,9 @@ export interface ComponentLibraryContext extends LibraryCaller {
  * one read for the whole library, never one per component.
  */
 export type ComponentUsageOf = (
-  ids: readonly string[]
+  ids: readonly string[],
+  /** The route's collections, under the names the host gave them. */
+  collections: Readonly<Record<string, string | undefined>>
 ) => Promise<
   ReadonlyMap<string, { readonly count: number; readonly complete: boolean }>
 >;
@@ -549,9 +564,13 @@ export async function readComponentLibrary(
   const tier = await readTier(
     page => ctx.components.list(slug, page),
     row => completeComponent(ctx, slug, row),
-    COMPONENT_LIST_PAGE_SIZE
+    COMPONENT_LIST_PAGE_SIZE,
+    ctx.usageOf === undefined ? 0 : USED_ON_BYTES
   );
-  return envelope({ ...tier, items: await withUsage(tier.items, ctx.usageOf) });
+  return envelope({
+    ...tier,
+    items: await withUsage(tier.items, ctx.usageOf, ctx.self.collections),
+  });
 }
 
 /**
@@ -563,12 +582,16 @@ export async function readComponentLibrary(
  */
 async function withUsage(
   components: readonly LibraryComponent[],
-  usageOf: ComponentUsageOf | undefined
+  usageOf: ComponentUsageOf | undefined,
+  collections: Readonly<Record<string, string | undefined>>
 ): Promise<LibraryComponent[]> {
   if (usageOf === undefined || components.length === 0) return [...components];
   let counts: Awaited<ReturnType<ComponentUsageOf>>;
   try {
-    counts = await usageOf(components.map(component => component.id));
+    counts = await usageOf(
+      components.map(component => component.id),
+      collections
+    );
   } catch {
     return [...components];
   }
@@ -683,7 +706,9 @@ function envelope<T>(tier: TierRead<T>): LibraryListResponse<T> {
 async function readTier<T extends LibraryPattern | LibraryComponent>(
   pageAt: (at: ListPosition) => Promise<CollectionPage>,
   complete: (row: unknown) => Promise<Completed<T>> | Completed<T>,
-  pageSize: number
+  pageSize: number,
+  /** Bytes each row may gain after it is admitted; see {@link USED_ON_BYTES}. */
+  reserve = 0
 ): Promise<TierRead<T>> {
   const lastPage = mostPages(pageSize);
   const items: T[] = [];
@@ -698,7 +723,7 @@ async function readTier<T extends LibraryPattern | LibraryComponent>(
   let at: ListPosition = { page: 1 };
   for (let read = 1; ; read += 1) {
     const result = await pageAt(at);
-    const kept = await collect(result.data, complete, items, bytes);
+    const kept = await collect(result.data, complete, items, bytes, reserve);
     bytes = kept.bytes;
     omitted ||= kept.omitted;
     if (kept.full) {
@@ -977,7 +1002,8 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
   rows: readonly unknown[],
   complete: (row: unknown) => Promise<Completed<T>> | Completed<T>,
   into: T[],
-  from: number
+  from: number,
+  reserve: number
 ): Promise<Collected> {
   let bytes = from;
   let omitted = false;
@@ -989,7 +1015,7 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
         .slice(start, start + COMPLETION_CONCURRENCY)
         .map(async row => complete(row))
     );
-    const admitted = admitAll(batch, into, bytes);
+    const admitted = admitAll(batch, into, bytes, reserve);
     bytes = admitted.bytes;
     omitted ||= admitted.omitted;
     if (admitted.full) return { bytes, full: true, omitted };
@@ -1001,7 +1027,8 @@ async function collect<T extends LibraryPattern | LibraryComponent>(
 function admitAll<T extends LibraryPattern | LibraryComponent>(
   batch: readonly Completed<T>[],
   into: T[],
-  from: number
+  from: number,
+  reserve: number
 ): Collected {
   let bytes = from;
   let omitted = false;
@@ -1012,7 +1039,7 @@ function admitAll<T extends LibraryPattern | LibraryComponent>(
       omitted = true;
       continue;
     }
-    const charged = size + ROW_SEPARATOR_BYTES;
+    const charged = size + ROW_SEPARATOR_BYTES + reserve;
     const verdict = admits(charged, bytes, into.length);
     if (verdict === "stop") return { bytes, full: true, omitted };
     if (verdict === "omit") {

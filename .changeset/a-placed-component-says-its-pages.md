@@ -32,5 +32,6 @@
 
 Page builder: a placed component says how many pages use it.
 
-- The component library route now fills each component's `usedOn` from the component usage index, counting every component in one bounded read. The inspector of a placed component then says "Used on N pages" (or "Only on this page") instead of always "Not counted yet", and the Add panel's component tiles show the same count.
+- The component library route now fills each component's `usedOn` from the component usage index, counting every component in bounded reads of the index, and skips the reads while the index is not whole. The inspector of a placed component then says "Used on N pages" (or "Only on this page") instead of always "Not counted yet", and the Add panel's component tiles show the same count.
+- Only pages and Singles are counted. A component placed in another component, a pattern or a Layout is placed on no page by that, so those documents are left out. The count does not follow nesting or Layouts; the banner over a component's own view says how many pages a change reaches.
 - A count that is only a floor (the index has not reached every page yet, or the read was capped) is left out, so the panel keeps saying it isn't counted yet rather than showing a number that is too small.
