@@ -60,7 +60,7 @@ describe("a list's sample items on the canvas", () => {
     expect(CANVAS_FRAME_SHEET).toContain('content: "Sample"');
   });
 
-  it("grey and tag a new site's empty starter Menu's sample links by the same rule", async () => {
+  it("grey and tag a new site's empty starter Menu's sample links by the same rule, once", async () => {
     const stream = await renderToReadableStream(
       <PageRenderer
         document={{
@@ -85,12 +85,8 @@ describe("a list's sample items on the canvas", () => {
     const written = [...html.matchAll(/\s(data-nx-list-[a-z-]+)=""/g)].map(
       match => match[1]
     );
-    // CONTROL: the Menu drew its three samples at all.
-    expect(written).toEqual([
-      "data-nx-list-sample",
-      "data-nx-list-sample",
-      "data-nx-list-sample",
-    ]);
+    // CONTROL: the Menu drew its samples at all, tagged once.
+    expect(written).toEqual(["data-nx-list-sample"]);
     expect(CANVAS_FRAME_SHEET).toContain(`[${String(written[0])}]::before`);
   });
 });

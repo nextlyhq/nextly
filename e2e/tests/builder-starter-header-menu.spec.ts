@@ -3,7 +3,7 @@
  *
  * - The browser tests start on a fresh database, whose boot seeds the
  *   starter before any page exists: its Menu holds no links. The builder
- *   draws three grey "Page 1", "Page 2", "Page 3" links there, each tagged
+ *   draws three grey "Page 1", "Page 2", "Page 3" links there, tagged
  *   "Sample", and the published page draws no menu at all.
  * - Those samples last until the Menu's links are first written: an author
  *   who adds a link and removes it again gets "No links yet · Add link",
@@ -168,22 +168,74 @@ test("a fresh site's starter header holds an empty Menu: grey Sample links in th
   await openBuilder(page, id);
   const region = (await canvasRoot(page)).locator('[data-nx-region="header"]');
   await expect(region).toContainText("Contact us", { timeout: 30_000 });
-  const samples = region.locator("[data-nx-list-sample]");
-  await expect(samples).toHaveText(["Page 1", "Page 2", "Page 3"]);
-  // Grey, and tagged "Sample" by the canvas.
-  for (const at of [0, 1, 2]) {
-    const look = await samples.nth(at).evaluate(item => ({
-      opacity: Number(getComputedStyle(item.firstElementChild!).opacity),
-      tag: getComputedStyle(item, "::before").content,
-    }));
-    expect(look.opacity).toBeLessThan(1);
-    expect(look.tag).toBe('"Sample"');
-  }
+  const tagged = region.locator("[data-nx-list-sample]");
+  await expect(tagged).toHaveCount(1);
+  await expect(tagged.locator("li")).toHaveText(["Page 1", "Page 2", "Page 3"]);
+  // Grey, tagged "Sample" by the canvas, and the tag clear of every word.
+  const look = await tagged.evaluate(list => {
+    const tag = getComputedStyle(list, "::before");
+    const top = list.getBoundingClientRect().top;
+    const words = [...list.querySelectorAll("li")].map(
+      item => item.getBoundingClientRect().top - top
+    );
+    return {
+      opacity: Number(getComputedStyle(list.firstElementChild!).opacity),
+      tag: tag.content,
+      tagHeight: Number.parseFloat(tag.height),
+      firstWord: Math.min(...words),
+    };
+  });
+  expect(look.opacity).toBeLessThan(1);
+  expect(look.tag).toBe('"Sample"');
+  expect(look.firstWord).toBeGreaterThanOrEqual(look.tagHeight);
   // Samples, not the empty state of a Menu an author emptied.
   await expect(page.locator(".nx-menu-empty__plate")).toHaveCount(0);
-  await page.screenshot({
-    path: test.info().outputPath("builder-fresh-starter-header.png"),
-  });
+  // The tag covers neither the site's name nor Contact us, on a laptop's
+  // canvas and a phone's, light and dark.
+  const devices = page.getByRole("radiogroup", { name: "Device" });
+  for (const device of ["Desktop", "Mobile"] as const) {
+    await devices
+      .getByRole("radio", { name: new RegExp(`^${device}`) })
+      .click();
+    for (const scheme of ["light", "dark"] as const) {
+      const dark = page.getByRole("button", { name: "Preview in dark mode" });
+      if (
+        ((await dark.getAttribute("aria-pressed")) === "true") !==
+        (scheme === "dark")
+      ) {
+        await dark.click();
+      }
+      await expect(tagged.locator("li").first()).toBeVisible();
+      const overlaps = await region.evaluate(header => {
+        const list = header.querySelector("[data-nx-list-sample]")!;
+        const box = list.getBoundingClientRect();
+        const tag = getComputedStyle(list, "::before");
+        const width = Number.parseFloat(tag.width);
+        const height = Number.parseFloat(tag.height);
+        const chip = {
+          left: box.right - width,
+          right: box.right,
+          top: box.top,
+          bottom: box.top + height,
+        };
+        return [...header.querySelectorAll('a[href="/"], a[href="/contact"]')]
+          .map(link => link.getBoundingClientRect())
+          .filter(
+            rect =>
+              rect.left < chip.right &&
+              rect.right > chip.left &&
+              rect.top < chip.bottom &&
+              rect.bottom > chip.top
+          ).length;
+      });
+      expect(overlaps, `${device}, ${scheme}`).toBe(0);
+      await region.screenshot({
+        path: test
+          .info()
+          .outputPath(`builder-starter-${device.toLowerCase()}-${scheme}.png`),
+      });
+    }
+  }
 
   // The published page: the name and Contact us, and no menu.
   const published = await page.request.get(`/fresh-${STAMP}`);
@@ -218,7 +270,7 @@ test("a starter Menu whose links were added and removed shows No links yet after
   });
   await openBuilder(page, id);
   const root = await canvasRoot(page);
-  await expect(root.locator("[data-nx-list-sample]")).toHaveCount(3, {
+  await expect(root.locator("[data-nx-list-sample] li")).toHaveCount(3, {
     timeout: 30_000,
   });
 
@@ -272,7 +324,11 @@ test("a starter Menu whose links were added and removed shows No links yet after
     { data: { status: "published", _overwrite: true } }
   );
   expect(published.ok(), await published.text()).toBe(true);
-  const html = await (await page.request.get(`/round-trip-${STAMP}`)).text();
+  const live = await page.request.get(`/round-trip-${STAMP}`);
+  expect(live.ok(), `the published page: ${live.status()}`).toBe(true);
+  const html = await live.text();
+  // CONTROL: the page drew, inside the site's header.
+  expect(html).toContain('data-nextly-region="header"');
   expect(html).not.toContain("data-nx-menu");
   expect(html).not.toContain("Page 1");
 });

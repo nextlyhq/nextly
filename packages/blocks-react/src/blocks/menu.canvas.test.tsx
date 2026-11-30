@@ -158,21 +158,34 @@ describe("a new site's starter Menu, made before the site had pages", () => {
   /** As the starter header stores it: its links never written. */
   const seeded = { samplesWhenEmpty: true };
 
-  it("draws three grey sample links on the canvas, each tagged as a sample, and no empty state", async () => {
+  it("draws three grey sample links on the canvas, tagged once as a sample menu, and no empty state", async () => {
     const body = await drawn(menuWith(seeded), true);
     const nav = body.querySelector("nav");
     expect(nav?.getAttribute("data-nx-node")).toBe("menu");
     // Not the empty box the editor draws "No links yet" over.
     expect(body.querySelector("[data-nx-menu-empty]")).toBeNull();
-    const samples = [...body.querySelectorAll("[data-nx-list-sample]")];
-    expect(samples.map(sample => sample.textContent)).toEqual([
-      "Page 1",
-      "Page 2",
-      "Page 3",
-    ]);
+    // One tagged list, which the canvas greys and tags "Sample".
+    const tagged = [...body.querySelectorAll("[data-nx-list-sample]")];
+    expect(tagged.map(element => element.tagName)).toEqual(["UL"]);
+    expect(
+      [...(tagged[0]?.querySelectorAll("li") ?? [])].map(
+        item => item.textContent
+      )
+    ).toEqual(["Page 1", "Page 2", "Page 3"]);
+    // Room above the words for the tag, so it covers none of them.
+    expect((tagged[0] as HTMLElement).style.paddingBlockStart).not.toBe("");
     // Stand-ins, not links: nothing to follow, nothing saved.
     expect(body.querySelector("a")).toBeNull();
-    expect(samples.every(sample => sample.tagName === "LI")).toBe(true);
+  });
+
+  it("names its samples' landmark as the Menu itself is named", async () => {
+    const body = await drawn(
+      menuWith({ ...seeded, ariaLabel: "Site pages" }),
+      true
+    );
+    expect(body.querySelector("nav")?.getAttribute("aria-label")).toBe(
+      "Site pages"
+    );
   });
 
   it("draws nothing on the published page", async () => {

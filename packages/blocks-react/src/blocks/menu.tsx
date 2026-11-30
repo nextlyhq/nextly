@@ -110,12 +110,15 @@ function emptyMenu(
 }
 
 /**
- * The attribute on a sample link, which the editor's canvas greys and tags
- * "Sample" by the rule it keeps for a Collection list's sample items. Spelled
+ * The attribute on the sample links' list, which the editor's canvas greys
+ * and tags "Sample" by the rule it keeps for a Collection list's samples. Spelled
  * as that block spells it; the canvas sheet's test draws both blocks to find
  * it, so the spellings cannot drift apart unseen.
  */
 const SAMPLE_ATTRIBUTE = "data-nx-list-sample";
+
+/** The room above the sample links that the canvas's "Sample" tag takes. */
+const SAMPLE_TAG_ROOM = "1.125rem";
 
 /** What the sample links read: stand-ins for the pages a site will have. */
 const SAMPLE_LABELS = ["Page 1", "Page 2", "Page 3"] as const;
@@ -132,20 +135,22 @@ function drawsSamples(props: MenuProps): boolean {
 
 /**
  * A starter Menu's sample links, where an author is looking: three grey
- * stand-ins, tagged "Sample" by the canvas, in a list laid out as the
- * menu's links are. Not links: there is nothing to follow and nothing is
- * saved. Their layout is written on them, because the block's own rules are
- * left out of the stylesheet while it holds no links. Nothing on a page a
- * visitor is served.
+ * stand-ins in a list laid out as the menu's links are, tagged "Sample" once
+ * by the canvas, as one stand-in menu. The list's top padding is the room
+ * the tag takes, so it never covers a word. Not links: there is nothing to
+ * follow and nothing is saved. Their layout is written on them, because the
+ * block's own rules are left out of the stylesheet while it holds no links.
+ * Nothing on a page a visitor is served.
  */
 function sampleMenu(
   ctx: PageContext,
   className: string,
-  partClass: (part: string) => string
+  partClass: (part: string) => string,
+  name: string
 ): ReactElement | null {
   if (ctx.diagnostics !== true) return null;
   return (
-    <nav className={className} aria-label={MENU_NAME}>
+    <nav className={className} aria-label={name}>
       <ul
         className={partClass("list")}
         style={{
@@ -157,14 +162,12 @@ function sampleMenu(
           listStyleType: "none",
           margin: 0,
           padding: 0,
+          paddingBlockStart: SAMPLE_TAG_ROOM,
         }}
+        {...{ [SAMPLE_ATTRIBUTE]: "" }}
       >
         {SAMPLE_LABELS.map(label => (
-          <li
-            key={label}
-            className={partClass("item")}
-            {...{ [SAMPLE_ATTRIBUTE]: "" }}
-          >
+          <li key={label} className={partClass("item")}>
             <span
               className={partClass("link")}
               style={{ display: "inline-flex", minHeight: "24px" }}
@@ -175,6 +178,17 @@ function sampleMenu(
         ))}
       </ul>
     </nav>
+  );
+}
+
+/**
+ * The menu's name for screen readers: the author's, else "Main menu" in the
+ * site header and "Menu" anywhere else.
+ */
+function menuNameOf(props: MenuProps, ctx: PageContext): string {
+  return (
+    text(props.ariaLabel).trim() ||
+    (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME)
   );
 }
 
@@ -350,7 +364,7 @@ async function renderMenu({
   // samples.
   if (links.length === 0) {
     return drawsSamples(props)
-      ? sampleMenu(ctx, className, partClass)
+      ? sampleMenu(ctx, className, partClass, menuNameOf(props, ctx))
       : emptyMenu(ctx, className, "none");
   }
   const pageRef = pageRefOf(ctx);
@@ -380,9 +394,7 @@ async function renderMenu({
   );
   // Every link gone (each to a deleted or hidden page): nothing, as empty.
   if (items.length === 0) return emptyMenu(ctx, className, "hidden");
-  const name =
-    text(props.ariaLabel).trim() ||
-    (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
+  const name = menuNameOf(props, ctx);
   // What the menu's dropdowns and panel are named by, unique on the page.
   const stem = menuStemOf(node.id, ctx.itemPosition);
   const list = (

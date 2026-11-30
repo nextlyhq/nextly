@@ -708,7 +708,7 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
-    it("keeps a starter Menu its author emptied as an empty list, so it shows the empty state, not samples", async () => {
+    it("keeps a starter Menu its author emptied as an empty list, written, and draws no menu on the published page", async () => {
       const t = await boot();
       const header = await starterHeader(t);
       // An author added a link, then removed it: the list is written, empty.
