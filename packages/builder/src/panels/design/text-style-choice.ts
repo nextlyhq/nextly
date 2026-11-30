@@ -15,6 +15,7 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  inStoredOrder,
   isTextStyle,
   textStylesOf,
   type BlockDocument,
@@ -74,18 +75,24 @@ export function textStyleOptions(
 ): TextStyleOption[] {
   if (library === undefined) return [];
   const set = tokens ?? { tokens: [] };
-  return textStylesOf(library).map(style => {
-    const values = baseValues(style.styles);
-    return {
-      id: style.id,
-      name: sharedStyleName(style),
-      pair: pairWords(
-        valueText(values.fontSize, set, mode),
-        valueText(values.lineHeight, set, mode)
-      ),
-      preview: textStylePreview(style.styles, set, mode),
-    };
-  });
+  // In the order the site's authors put them, kept by id in the site's one
+  // stored order; display only, as the class list, each class's orderIndex
+  // and so the CSS stay as they are. A site that never moved one lists them
+  // as the library does.
+  return inStoredOrder(textStylesOf(library), style => style.id, set.order).map(
+    style => {
+      const values = baseValues(style.styles);
+      return {
+        id: style.id,
+        name: sharedStyleName(style),
+        pair: pairWords(
+          valueText(values.fontSize, set, mode),
+          valueText(values.lineHeight, set, mode)
+        ),
+        preview: textStylePreview(style.styles, set, mode),
+      };
+    }
+  );
 }
 
 /**

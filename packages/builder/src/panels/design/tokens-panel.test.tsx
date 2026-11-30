@@ -134,6 +134,7 @@ describe("the rows", () => {
       "Colors",
       "Type scale",
       "Spacing",
+      "Spacing steps",
       "Radius",
       "Shadows",
     ]);
@@ -1817,9 +1818,21 @@ describe("a Design tab's view of the variables", () => {
     const toggle = screen.getByRole("button", { name: /^Spacing, \d+$/ });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Add spacing" })).toBeNull();
+    // Spacing's own list; the Spacing steps keep their own add row.
+    const spacing = (): HTMLElement => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-fold="spacing"]'
+      );
+      if (found === null) throw new Error("no Spacing group");
+      return found;
+    };
+    expect(
+      within(spacing()).queryByRole("button", { name: "Add spacing" })
+    ).toBeNull();
     fireEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "Add spacing" })).toBeTruthy();
+    expect(
+      within(spacing()).getByRole("button", { name: "Add spacing" })
+    ).toBeTruthy();
   });
 
   it("keeps Add color and New group at the colours' end while the last group is folded", () => {

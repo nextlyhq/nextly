@@ -1050,8 +1050,8 @@ interface MatchAt {
 /**
  * The Style tab's own sections while it is open: the target it edits may be
  * a shared style. Closed, it edits the block, read here the same way. With
- * them, what "Inside its parent" offers: none for a shared style, worn
- * wherever.
+ * them, what "Inside its parent" offers, as the inspection answers it: none
+ * for a style edited on its own, which sits in no parent.
  */
 function styleOfBlock(
   document: BlockDocument,
@@ -1065,7 +1065,7 @@ function styleOfBlock(
   if (reported !== undefined) {
     return {
       sections: reported.sections,
-      parent: reported.shared ? undefined : reported.parent,
+      parent: reported.parent,
     };
   }
   const inspected = inspectStyle(document, block.nodeId, {

@@ -37,6 +37,7 @@ export type {
   BlockSeoImage,
   BlockRenderArgs,
   BlockRenderResult,
+  BlockReplacedContent,
   BlockSupports,
   BlockSupportValue,
   BlockVariation,

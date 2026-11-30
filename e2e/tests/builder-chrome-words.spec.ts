@@ -140,6 +140,25 @@ function placement(page: Page): Locator {
   return page.locator(".nx-insert-panel__placement").first();
 }
 
+/** The halves of the Add panel's Inside / After switch. */
+function placeHalves(page: Page): Locator {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .getByRole("button");
+}
+
+/** The switch's pressed half. */
+function pressedHalf(page: Page): Locator {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .locator('[aria-pressed="true"]');
+}
+
+/** What the switch's polite region says of its place. */
+function switchSays(page: Page): Locator {
+  return placement(page).locator("[aria-live]");
+}
+
 /** An Add panel tile, by its block's name. */
 function tile(page: Page, name: string): Locator {
   return page.getByRole("option", { name, exact: true });
@@ -257,17 +276,25 @@ test.describe("the chrome's words", () => {
       await expect(placement(page)).toHaveText("Adding at the end of the page");
       retired.push(...(await retiredSaid(page, "nothing selected")));
 
-      // A Section selected: inside it, at the end; a leaf: after it.
+      // A Section selected: the line is the switch "Inside Hero · After
+      // it", at rest inside (where a content block goes), saying so; each
+      // tile says its own place. A leaf selected: words, after it.
       await canvasBlock(page, HERO).click({ position: { x: 4, y: 4 } });
-      await expect(placement(page)).toHaveText(
+      await expect(placeHalves(page)).toHaveText(["Inside Hero", "After it"]);
+      await expect(pressedHalf(page)).toHaveText("Inside Hero");
+      await expect(switchSays(page)).toHaveText(
         "Adding inside Hero, at the end"
       );
       await tile(page, "Heading").hover();
-      await expect(placement(page)).toHaveText(
-        "Heading goes inside Hero, at the end"
+      await expect(pressedHalf(page)).toHaveText("Inside Hero");
+      await expect(tile(page, "Heading")).toHaveAccessibleDescription(
+        /^Goes inside Hero, at the end\./
       );
       await tile(page, "Section").hover();
-      await expect(placement(page)).toHaveText("Section goes after Hero");
+      await expect(pressedHalf(page)).toHaveText("After it");
+      await expect(tile(page, "Section")).toHaveAccessibleDescription(
+        /^Goes after Hero\./
+      );
       await page.mouse.move(0, 0);
       await canvasBlock(page, HERO_TITLE).click();
       await expect(placement(page)).toHaveText(
