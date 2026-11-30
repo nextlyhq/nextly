@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { box } from "./box";
 import { card } from "./card";
+import { column } from "./column";
 import { LINKABLE_BASE_STYLE } from "./container";
 import { coreBlocks } from "./index";
 
@@ -455,7 +456,7 @@ describe("the link on Box and Card", () => {
     expect(card.baseStyles?.base?.base).toMatchObject(LINKABLE_BASE_STYLE);
   });
 
-  it("is declared on Box and Card only", () => {
+  it("is declared on Box, Card and Column only", () => {
     const linkable = coreBlocks
       .filter(
         block =>
@@ -463,6 +464,12 @@ describe("the link on Box and Card", () => {
           undefined
       )
       .map(block => block.name);
-    expect(linkable.sort()).toEqual(["core/box", "core/card"]);
+    expect(linkable.sort()).toEqual(["core/box", "core/card", "core/column"]);
+  });
+
+  it("is stored on a Column, which still draws its own tag", () => {
+    expect(
+      render(column.render(args({ as: "div", link: "/go" })) as ReactElement)
+    ).toBe('<div class="nx-b">inside</div>');
   });
 });
