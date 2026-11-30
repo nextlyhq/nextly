@@ -22,6 +22,10 @@
  *
  * @module canvas/image-states.test
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import {
   DOCUMENT_FORMAT_VERSION,
   type BlockDocument,
@@ -386,6 +390,106 @@ describe("Link", () => {
       key: "Escape",
     });
     expect(screen.getByText("Add an image")).toBeTruthy();
+  });
+});
+
+/** The boxes an Image draws a line of text tall, as in a header row. */
+const SMALL_EMPTY =
+  '<div data-nx-node="img" data-nx-image-empty="empty" data-test-rect="0,0,200,24"></div>';
+const SMALL_MISSING =
+  '<div data-nx-node="img" data-nx-image-empty="missing" data-test-rect="0,0,200,24"></div>';
+
+describe("an Image on a box a line of text tall", () => {
+  it("offers Upload, Media library and Link as icons named by their words", () => {
+    mount(page(imageNode("img")), SMALL_EMPTY);
+    const plate = screen.getByRole("group", { name: "Image" });
+    expect(plate.getAttribute("data-plate-size")).toBe("small");
+    for (const name of ["Upload", "Media library", "Link"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.querySelector("svg")).not.toBeNull();
+      // The words name it, for a screen reader and on hover, and are not
+      // drawn beside the icon.
+      expect(button.querySelector(".nx-sr-only")?.textContent).toBe(name);
+      expect(button.getAttribute("title")).toBe(name);
+      // The icon is pressed in the 24px square its class gives it.
+      expect(button.classList.contains("nx-image-state__choice--icon")).toBe(
+        true
+      );
+    }
+  });
+
+  it("offers a missing file's Replace as an icon too", () => {
+    mount(page(imageNode("img", { mediaId: "deleted" })), SMALL_MISSING);
+    const replace = screen.getByRole("button", { name: "Replace" });
+    expect(replace.querySelector("svg")).not.toBeNull();
+    expect(replace.classList.contains("nx-image-state__choice")).toBe(true);
+  });
+
+  it("lifts only the panel out of a small box, never a note inside it", () => {
+    // Where it is drawn is the stylesheet's to say, which jsdom does not
+    // apply, so the rules are read: on a small box only the aside is taken
+    // out of the box, so a link that did not load drops out whole, its note
+    // above its buttons, rather than its note a second time on its own.
+    const css = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../styles/image-states.css"
+      ),
+      "utf8"
+    );
+    const lifted = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, , body]) => /position:\s*absolute/.test(body ?? ""))
+      .flatMap(([, selectors]) => (selectors ?? "").split(","))
+      .map(selector => selector.trim())
+      .filter(selector => selector.includes('[data-plate-size="small"]'));
+    // The aside itself is lifted: without its rule a link's panel would
+    // stay inside the small box, whatever else is positioned.
+    expect(
+      lifted.some(selector => selector.endsWith(".nx-image-state__aside"))
+    ).toBe(true);
+    for (const selector of lifted) {
+      expect(selector).toMatch(/\.nx-image-state__aside$/);
+    }
+  });
+
+  it("turns its panel the other way when the canvas scrolls it near an edge", () => {
+    // The plate is placed in the canvas's coordinates, which a scroll does
+    // not change, so the scroll itself has to bring the measure round again.
+    const { editor } = editorOver(page(imageNode("img")));
+    render(
+      <div style={{ overflowY: "auto" }} data-testid="scroller">
+        <div
+          className={`${CANVAS_ROOT_CLASS} nx-canvas-layer`}
+          data-test-rect="0,0,400,1000"
+        >
+          <div dangerouslySetInnerHTML={{ __html: SMALL_EMPTY }} />
+          <ImageStates editor={editor} services={{ MediaPicker: FakePicker }} />
+        </div>
+      </div>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    const plate = screen.getByRole("group", { name: "Image" });
+    const aside = plate.querySelector(".nx-image-state__aside");
+    expect(aside).not.toBeNull();
+    expect(plate.hasAttribute("data-aside-up")).toBe(false);
+
+    // Scrolled to the bottom of what the canvas shows: no room beneath.
+    plate.setAttribute("data-test-rect", "0,950,200,24");
+    aside?.setAttribute("data-test-rect", "0,980,200,60");
+    act(() => {
+      screen.getByTestId("scroller").dispatchEvent(new Event("scroll"));
+    });
+    expect(plate.hasAttribute("data-aside-up")).toBe(true);
+  });
+
+  it("keeps its words on a box with room for them", () => {
+    mount(page(imageNode("img")), EMPTY_BOX);
+    const upload = screen.getByRole("button", { name: "Upload" });
+    expect(upload.textContent).toBe("Upload");
+    expect(upload.querySelector("svg")).toBeNull();
+    expect(upload.classList.contains("nx-image-state__choice--icon")).toBe(
+      false
+    );
   });
 });
 

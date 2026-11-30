@@ -637,7 +637,7 @@ export const pageBuilder = (
           resource: "page-builder-site",
           label: "Manage page builder site settings",
           description:
-            "Change the site's breakpoints, and choose its default header & footer set.",
+            "Change the site's screen sizes, and choose its default header & footer.",
         },
         // Locking a shared style is its own grant, distinct from changing
         // Design (`update-site-style`), so a lock protects a style from every

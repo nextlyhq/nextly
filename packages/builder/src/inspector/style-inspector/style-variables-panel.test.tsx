@@ -513,7 +513,7 @@ describe("where focus goes as a field changes shape", () => {
   it("lands on the colour field, holding the colour, once Unlink keeps it", async () => {
     register({ color: { text: true } });
     render(<LivePanel values={{ color: { $token: "color.ink" } }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Unlink Colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Color" }));
     const field = (await waitFor(() =>
       fieldsOf("color").getByRole("textbox")
     )) as HTMLInputElement;
@@ -705,7 +705,7 @@ describe("the mode a field's variables are read in", () => {
     try {
       mount({ color: { text: true } }, {}, NIGHT);
       fireEvent.click(
-        fieldsOf("color").getByRole("button", { name: /^Colour for/ })
+        fieldsOf("color").getByRole("button", { name: /^Color for/ })
       );
       const ink = await screen.findByRole("option", { name: "Ink" });
       await waitFor(() =>

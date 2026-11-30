@@ -39,6 +39,7 @@ export {
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -47,8 +48,13 @@ export {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  propertiesCount,
   propertyCount,
+  savedACopy,
+  turnedIntoComponent,
+  type ReuseFamily,
 } from "./words";
 export { RETIRED_WORDS } from "./retired-words";

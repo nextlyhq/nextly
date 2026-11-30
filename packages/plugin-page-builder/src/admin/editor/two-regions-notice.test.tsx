@@ -53,9 +53,9 @@ function memoryStore(initial: string | null = null): PreferenceStore & {
 }
 
 const HEADER_WORDS =
-  "This page shows two headers: the site header (Foursight) and a header block on the page.";
+  "This page shows two headers: the site header and a header block on the page.";
 const FOOTER_WORDS =
-  "This page shows two footers: the site footer (Foursight) and a footer block on the page.";
+  "This page shows two footers: the site footer and a footer block on the page.";
 
 function draw({
   nodes,

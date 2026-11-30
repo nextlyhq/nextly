@@ -17,6 +17,7 @@
  *
  * @module admin/editor/header-footer-group
  */
+import { headerAndFooterLabel, ReuseMark } from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -41,6 +42,7 @@ import {
   type LayoutPageCount,
   type LayoutPageCountsResponse,
 } from "../../layout-counts-contract";
+import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
@@ -218,7 +220,7 @@ function GroupBody({
   if (read.error !== null) {
     return (
       <div className="grid justify-items-start gap-2 text-sm text-muted-foreground">
-        <p>Couldn&rsquo;t load the header & footer sets.</p>
+        <p>Couldn&rsquo;t load the headers & footers.</p>
         <Button
           type="button"
           size="sm"
@@ -235,7 +237,7 @@ function GroupBody({
   return (
     <>
       {makeDefault.dialog}
-      <ul aria-label="Header & footer sets" className="grid gap-0.5">
+      <ul aria-label="Headers & footers" className="grid gap-0.5">
         {items.map(set => (
           <SetRow
             key={set.id}
@@ -273,7 +275,7 @@ function GroupBody({
               rel="noopener noreferrer"
               className="block rounded-md px-1.5 py-1 text-xs text-muted-foreground underline-offset-4 hover:underline"
             >
-              Showing the first {items.length}. See every header & footer set
+              Showing the first {items.length}. See every header & footer
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
           </li>
@@ -309,7 +311,7 @@ function GroupBody({
 function refusalOf(error: unknown): string {
   return error instanceof Error && error.message !== ""
     ? error.message
-    : "The header & footer set could not be changed. Try again.";
+    : "The header & footer could not be changed. Try again.";
 }
 
 /**
@@ -379,6 +381,7 @@ function SetRow({
       toast.error(refusalOf(error))
     );
   };
+  const familyId = React.useId();
   return (
     <li
       className={`group flex items-center gap-1 rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
@@ -388,7 +391,7 @@ function SetRow({
           <SetPicture>{picture}</SetPicture>
           <RenameField
             title={shownTitle}
-            label="Header & footer set name"
+            label="Header & footer name"
             onDone={title => {
               setRenaming(false);
               if (title !== null && title !== shownTitle) {
@@ -404,14 +407,21 @@ function SetRow({
         <a
           href={href}
           {...(open ? { "aria-current": "page" as const } : {})}
+          // Linked: said after the row's name, as its mark shows it.
+          aria-describedby={familyId}
           className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
         >
           <SetPicture>{picture}</SetPicture>
           <span className="grid min-w-0">
-            <span className="truncate font-medium">{shownTitle}</span>
+            <span className="truncate font-medium">
+              {headerAndFooterLabel(shownTitle, isDefault)}
+            </span>
             <span className="truncate text-xs text-muted-foreground">
               {note}
             </span>
+          </span>
+          <span aria-hidden="true" className="ml-auto flex shrink-0">
+            <ReuseMark family="linked" id={familyId} />
           </span>
         </a>
       )}
@@ -426,7 +436,9 @@ function SetRow({
         onDuplicate={() =>
           write(async () => {
             const copy = await duplicateLayout(set.id);
-            toast.success(`${copy.title} was made.`);
+            toast.success(
+              `${headerAndFooterLabel(copy.title, false)} was made.`
+            );
           })
         }
         onDelete={removal.open}
@@ -471,7 +483,7 @@ function SetMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`More for ${shownTitle}`}
+          aria-label={`More for ${headerAndFooterLabel(shownTitle, isDefault)}`}
           className="mr-1 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
         >
           <MoreHorizontal aria-hidden="true" className="size-4" />
@@ -531,9 +543,7 @@ function SetMenu({
                 // The default is taken down only once another set is the
                 // default: said here, before any check is asked.
                 if (isDefault) {
-                  toast.error(
-                    `${shownTitle} is the site default. Make another set the default before deleting it.`
-                  );
+                  toast.error(defaultLayoutRefusal("delete"));
                   return;
                 }
                 onDelete();

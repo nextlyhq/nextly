@@ -202,7 +202,9 @@ test.describe("the chrome's words", () => {
         picker.getByRole("combobox", { name: "Search blocks" })
       ).toHaveAttribute("placeholder", "Search blocks");
       await expect(
-        picker.getByRole("button", { name: "Browse all blocks and sections →" })
+        picker.getByRole("button", {
+          name: "Browse all blocks and saved sections →",
+        })
       ).toBeVisible();
       retired.push(...(await retiredSaid(page, "the picker")));
       await page.keyboard.press("Escape");
@@ -285,7 +287,7 @@ test.describe("the chrome's words", () => {
         "Adding between Hero and Pricing"
       );
       await picker
-        .getByRole("button", { name: "Browse all blocks and sections →" })
+        .getByRole("button", { name: "Browse all blocks and saved sections →" })
         .click();
       await expect(placement(page)).toHaveText(
         "Adding between Hero and Pricing"

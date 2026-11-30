@@ -8,7 +8,7 @@
 import type { PluginContext, PluginDefinition } from "../plugin-context";
 import { resolutionError } from "../resolution-error";
 
-import type { PluginProxyHandler } from "./proxy-types";
+import type { PluginProxyHandler, ProxyAnswer } from "./proxy-types";
 
 /** A handler collected from a plugin, ready to register. */
 export interface CollectedProxyHandler {
@@ -63,12 +63,16 @@ function checkedName(
       { pluginName, handler: name }
     );
   }
-  if (handler.claims !== undefined && typeof handler.claims !== "function") {
-    throw resolutionError(
-      "invalid-proxy-handler",
-      `Plugin "${pluginName}" contributes the proxy handler "${name}" whose claims is not a function`,
-      { pluginName, handler: name }
-    );
+  // The optional parts asked before the start: each a function where given.
+  for (const part of ["claims", "answerBeforeStart"] as const) {
+    const given: unknown = handler[part];
+    if (given !== undefined && typeof given !== "function") {
+      throw resolutionError(
+        "invalid-proxy-handler",
+        `Plugin "${pluginName}" contributes the proxy handler "${name}" whose ${part} is not a function`,
+        { pluginName, handler: name }
+      );
+    }
   }
   if (seen.has(name)) {
     throw resolutionError(
@@ -160,14 +164,64 @@ function mergeHeaders(
 /** What every handler said about one request, put together. */
 export interface CombinedProxyAnswer {
   response?: Response;
+  /** The same-origin address the request is served from, made whole. */
+  rewrite?: URL;
   headers: Record<string, string>;
   requestHeaders: Record<string, string>;
 }
 
 /**
+ * `rewrite` read against `request`'s address, where it stays on the
+ * request's own origin; else none. A path such as `//other.example/x`, or
+ * one a backslash turns into it, reads as another host, and is passed over.
+ */
+function sameOriginRewrite(
+  request: Request,
+  rewrite: unknown
+): URL | undefined {
+  if (typeof rewrite !== "string" || rewrite === "") return undefined;
+  const asked = new URL(request.url);
+  let target: URL;
+  try {
+    target = new URL(rewrite, asked);
+  } catch {
+    return undefined;
+  }
+  return target.origin === asked.origin ? target : undefined;
+}
+
+/**
+ * Handlers' answers to `request`, in plugin order, put together: the first
+ * final answer (a `response`, or a `rewrite` that stays on the request's
+ * origin) answers, and headers are merged, a later handler's value for one
+ * replacing an earlier one's. The one rule the Proxy combines answers by,
+ * before Nextly has started and after.
+ */
+export function combineProxyAnswers(
+  request: Request,
+  answers: readonly (ProxyAnswer | undefined | null)[]
+): CombinedProxyAnswer {
+  const combined: CombinedProxyAnswer = { headers: {}, requestHeaders: {} };
+  for (const answer of answers) {
+    if (answer === undefined || answer === null) continue;
+    if (combined.response === undefined && combined.rewrite === undefined) {
+      if (answer.response !== undefined) {
+        combined.response = answer.response;
+      } else {
+        const rewrite = sameOriginRewrite(request, answer.rewrite);
+        if (rewrite !== undefined) combined.rewrite = rewrite;
+      }
+    }
+    mergeHeaders(combined.headers, answer.headers);
+    mergeHeaders(combined.requestHeaders, answer.requestHeaders);
+  }
+  return combined;
+}
+
+/**
  * Put `request` to every registered handler, all at once, and combine their
- * answers in plugin order: the first response answers, and headers are
- * merged, a later handler's value for one replacing an earlier one's. A
+ * answers in plugin order ({@link combineProxyAnswers}): the first response
+ * or same-origin rewrite answers, and headers are merged. A
  * handler that throws is logged through its own plugin's logger and passed
  * over, so one plugin's failure never stops the site serving pages.
  */
@@ -189,14 +243,5 @@ export async function answerProxyRequest(
       }
     })
   );
-  const combined: CombinedProxyAnswer = { headers: {}, requestHeaders: {} };
-  for (const answer of answers) {
-    if (answer === undefined || answer === null) continue;
-    if (combined.response === undefined && answer.response !== undefined) {
-      combined.response = answer.response;
-    }
-    mergeHeaders(combined.headers, answer.headers);
-    mergeHeaders(combined.requestHeaders, answer.requestHeaders);
-  }
-  return combined;
+  return combineProxyAnswers(request, answers);
 }

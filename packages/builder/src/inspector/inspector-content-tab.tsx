@@ -31,7 +31,7 @@ import {
   PropExposeControl,
   type ComponentFieldsBinding,
 } from "./component-fields-panel";
-import { ACCORDION_BLOCK } from "./content/accordion-icon";
+import { offersFoldIcon } from "./content/accordion-icon";
 import { accordionContentSections } from "./content/accordion-icon-field";
 import { columnsContentSection } from "./content/columns-layout-field";
 import type { ContentServices } from "./content/content-controls";
@@ -270,8 +270,9 @@ function builderSectionsOf(
     labels
   );
   if (gallery.length > 0) return gallery;
-  // An Accordion's Icon is drawn after the block's own Behaviour, below.
-  if (inspection.blockName === ACCORDION_BLOCK) return [];
+  // A fold icon (an Accordion's, a Table of contents') is drawn after the
+  // block's own sections, below.
+  if (offersFoldIcon(inspection.blockName)) return [];
   const [label] = labels;
   if (label === undefined) return [];
   const section = columnsContentSection({

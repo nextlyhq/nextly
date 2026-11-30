@@ -602,7 +602,7 @@ async function createSeed(
         throw NextlyError.conflict({
           reason: "state",
           message:
-            "The default header & footer set could not be given a free address.",
+            "The default header & footer could not be given a free address.",
           logContext: {
             reason: "default-layout-seed-slug-exhausted",
             attempts: attempt,
@@ -649,8 +649,9 @@ async function createNamed(
     throw new NextlyError({
       code: "INTERNAL_ERROR",
       publicMessage:
-        "The default header & footer set was created but could not be identified.",
-      logMessage: "create returned no usable id for the seeded default Layout",
+        "The default header & footer was created but could not be identified.",
+      logMessage:
+        "create returned no usable id for the seeded default header & footer",
       logContext: { reason: "default-layout-seed-no-id" },
     });
   }

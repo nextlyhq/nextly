@@ -414,6 +414,20 @@ export function outlineForPart(
 }
 
 /**
+ * The part of the page a view of the outline answers for: `header` or
+ * `footer` for a Layout region's blocks, else the page's own content. The
+ * one record of which part a block is drawn in, which `outlineForPart` keeps
+ * for every part drawn, so a block that is named by where it sits (a Menu in
+ * the site header) asks it here rather than being told a second way.
+ *
+ * @experimental
+ */
+export function outlineAreaOf(outline: PageOutline | undefined): OutlineArea {
+  if (outline === undefined) return "content";
+  return RECORDS.get(outline)?.area ?? "content";
+}
+
+/**
  * The anchors a block's headings are drawn with on this render: the
  * outline's, with the entry's place after each inside a Collection list's
  * entry, where the block is drawn once per entry (`title--0`). A made anchor

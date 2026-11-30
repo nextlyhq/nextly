@@ -72,11 +72,18 @@ export const PROPERTY_WORDS = {
   properties: "Properties",
   // The Page settings tab of a page's own extra fields.
   moreDetails: "More details",
+  // Inside a component: what turns a block's setting into a property.
+  makeProperty: "Make this a property of the component",
 } as const;
+
+/** "2 properties", or "1 property". */
+export function propertiesCount(count: number): string {
+  return `${count} ${count === 1 ? "property" : "properties"}`;
+}
 
 /** "Feature card · 2 properties". */
 export function propertyCount(componentName: string, count: number): string {
-  return `${componentName} · ${count} ${count === 1 ? "property" : "properties"}`;
+  return `${componentName} · ${propertiesCount(count)}`;
 }
 
 /** "Let each page change Title". */
@@ -152,6 +159,9 @@ export const SAVED_SECTION_SIZE_WORDS = {
   oneBlock: "One block",
   aFewBlocks: "A few blocks",
   fullWidthBand: "A full-width band",
+  fullWidthBandHint: "A band across the page, like a hero.",
+  // A stored size no longer offered, shown only on a row that holds it.
+  wholePage: "A whole page",
 } as const;
 
 /**
@@ -160,12 +170,75 @@ export const SAVED_SECTION_SIZE_WORDS = {
  */
 export const HEADER_FOOTER_WORDS = {
   headerAndFooter: "Header & footer",
+  headersAndFooters: "Headers & footers",
   siteDefault: "Site default",
+  // The two pickers of a header & footer's form, and its parts' names.
+  header: "Header",
+  footer: "Footer",
 } as const;
 
 /** "Header & footer: Landing", for any but the site default. */
 export function headerAndFooterNamed(name: string): string {
   return `${HEADER_FOOTER_WORDS.headerAndFooter}: ${name}`;
+}
+
+/**
+ * What a header & footer is called where it is picked or listed: "Site
+ * default" for the site's own, whatever its stored name, and "Header &
+ * footer: Landing" for any other.
+ */
+export function headerAndFooterLabel(name: string, isDefault: boolean): string {
+  return isDefault
+    ? HEADER_FOOTER_WORDS.siteDefault
+    : headerAndFooterNamed(name);
+}
+
+/**
+ * Whether a reusable thing is linked or a copy, the two families an author
+ * meets it in.
+ *
+ * Linked: Components, the header & footer and Collection templates, which
+ * change everywhere they are used. Copy: Saved sections and Starter pages,
+ * copied once and then the page's own. Each mark says its family as an icon
+ * and one of these words, with its tip; the lines are what the hover cards,
+ * the Components panel, the overview and "Turn into component" say of them.
+ */
+export const REUSE_FAMILY_WORDS = {
+  linked: "Linked",
+  copy: "Copy",
+  copies: "Copies",
+  linkedTip: "Linked: change it once, and every page that uses it changes.",
+  copyTip:
+    "Copy: added to a page as a copy. Changing it changes only that page.",
+  // The hover card's line beside the mark.
+  linkedLine: "Edit it once and every page updates.",
+  copyLine: "Added as a copy. Change it freely; nothing else changes.",
+  // The Components panel's line under its heading, and the list's.
+  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The overview's two groups.
+  linkedGroup: "Change it once, and every page that uses it changes.",
+  copiesGroup:
+    "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",
+  turnIntoComponentLine:
+    "Linked: this page and every page you add it to show the same component.",
+  // The admin lists' column of marks.
+  reuse: "Reuse",
+} as const;
+
+/** The two families a reusable thing is in. */
+export type ReuseFamily = "linked" | "copy";
+
+/** "Saved a copy as “Pricing cards”. Adding it to a page adds a copy." */
+export function savedACopy(name: string): string {
+  return `Saved a copy as “${name}”. Adding it to a page adds a copy.`;
+}
+
+/**
+ * "Turned “Pricing table” into a component. It stays linked: edit it once
+ * and every page updates."
+ */
+export function turnedIntoComponent(name: string): string {
+  return `Turned “${name}” into a component. It stays linked: edit it once and every page updates.`;
 }
 
 /** The plain names for choices whose CSS names say nothing to an author. */
