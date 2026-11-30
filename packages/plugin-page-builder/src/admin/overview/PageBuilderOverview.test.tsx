@@ -204,8 +204,8 @@ describe("the overview's libraries", () => {
     expect(said).toEqual([
       [
         "Header & footer",
-        'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-        "New header & footer set",
+        "The header and footer around your pages. Pages use the site default, or another one made for them.",
+        "New header & footer",
       ],
       [
         "Saved sections",

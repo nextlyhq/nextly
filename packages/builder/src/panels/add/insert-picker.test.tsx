@@ -271,7 +271,9 @@ describe("the in-place picker", () => {
     ]);
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "Browse all blocks and sections →" })
+      screen.getByRole("button", {
+        name: "Browse all blocks and saved sections →",
+      })
     ).toBeTruthy();
   });
 
@@ -415,7 +417,9 @@ describe("the in-place picker", () => {
     const onBrowseAll = vi.fn();
     openPicker({ target: between, editor: editorOn(null), onBrowseAll });
     fireEvent.click(
-      screen.getByRole("button", { name: "Browse all blocks and sections →" })
+      screen.getByRole("button", {
+        name: "Browse all blocks and saved sections →",
+      })
     );
     expect(onBrowseAll).toHaveBeenCalledWith(between);
     expect(screen.queryByRole("dialog")).toBeNull();

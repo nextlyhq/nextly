@@ -83,7 +83,7 @@ const PLACE_WORDS: Record<RemovalPlace, readonly [string, string]> = {
   singles: ["single", "singles"],
   components: ["component", "components"],
   patterns: ["saved section", "saved sections"],
-  layouts: ["header & footer set", "header & footer sets"],
+  layouts: ["header & footer", "headers & footers"],
   entries: ["other entry", "other entries"],
 };
 

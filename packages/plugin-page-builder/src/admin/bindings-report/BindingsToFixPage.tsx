@@ -51,7 +51,7 @@ const PLACE_LABEL: Readonly<Record<string, string>> = {
   pages: "Page",
   components: "Component",
   patterns: "Saved section",
-  layouts: "Header & footer set",
+  layouts: "Header & footer",
   entries: "Entry",
   singles: "Single",
 };
