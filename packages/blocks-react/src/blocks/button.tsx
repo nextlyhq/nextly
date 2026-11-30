@@ -18,6 +18,7 @@ import { renderIconSvg } from "./icon";
 import { buttonLooks } from "./looks";
 import {
   boundText,
+  canLink,
   LINK_PROPS,
   linkFor,
   oneOf,
@@ -118,21 +119,15 @@ function beside(
   );
 }
 
-/** Whether a link is stored, whether or not it resolves today. */
-function storesLink(props: ButtonProps): boolean {
-  return (
-    text(props.href) !== "" ||
-    (text(props.entryCollection) !== "" && text(props.entryId) !== "")
-  );
-}
-
 /**
  * What a Button set to Disabled carries: nothing unless it is, so a Button
  * that can be pressed renders exactly as one did before the setting existed.
  *
- * - Only while no link is stored. The switch is offered only then, so one
- *   left on from before a link was added, whose entry later can't be found,
- *   must not draw a button nobody can switch back on.
+ * - Only while it has no link, read as every linking block reads one
+ *   (`canLink`): an address that draws no link (spaces, a refused scheme)
+ *   is none, and an entry counts even when it can't be found today, so a
+ *   switch left on from before the link was added never draws a button
+ *   nobody can switch back on.
  * - On the editor's canvas, `aria-disabled` instead of `disabled`: a
  *   disabled control receives no clicks, and the canvas selects a block by
  *   its click. It wears the same Disabled look, since the state's rule
@@ -143,7 +138,7 @@ function disabledAttributes(
   props: ButtonProps,
   ctx: PageContext
 ): { disabled?: true; "aria-disabled"?: "true" } {
-  if (props.disabled !== true || storesLink(props)) return {};
+  if (props.disabled !== true || canLink(props)) return {};
   return ctx.canvas === true ? { "aria-disabled": "true" } : { disabled: true };
 }
 

@@ -180,6 +180,22 @@ describe("a disabled Button given a link later", () => {
   });
 });
 
+describe("a disabled Button whose stored address draws no link", () => {
+  it.each([
+    ["spaces", "   "],
+    ["a refused scheme", "javascript:alert(1)"],
+  ])(
+    "is really disabled with %s, since it is drawn as a button",
+    async (_case, href) => {
+      const page = await drawn([buttonNode("b1", { disabled: true, href })]);
+      expect(page.querySelector("a")).toBeNull();
+      const drawnButton = page.querySelector("button");
+      expect(drawnButton?.hasAttribute("disabled")).toBe(true);
+      expect(wearsGray(page, drawnButton as Element)).toBe(true);
+    }
+  );
+});
+
 describe("the Button's Disabled setting", () => {
   it("declares that a Button may be disabled", () => {
     expect(button.mayBeDisabled).toBe(true);
