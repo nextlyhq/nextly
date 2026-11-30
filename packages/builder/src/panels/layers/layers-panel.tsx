@@ -108,6 +108,7 @@ import { revealNode } from "../../canvas/reveal-node";
 import type { EditorState } from "../../editor-state";
 import { EDITOR_WORDS } from "../../editor-words";
 import { FieldsOfDocument, useDraftFieldEdit } from "../../field-edit";
+import { graphemesOf } from "../../graphemes";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -303,19 +304,21 @@ function markOf(
   return node.component ? "component" : icons.get(node.type);
 }
 
-/** A name with no copy's text in it, longer than this, is cut in the middle. */
-const MIDDLE_CUT_LONGER_THAN = 24;
-
-/** How much of such a name's end stays. */
+/**
+ * How much of a name's end stays, in graphemes, when it has no copy's text
+ * to keep instead. A name no longer than this is drawn in one piece.
+ */
 const KEPT_END = 10;
 
 /**
  * A row's name, shortened in the middle where the row is too narrow: its
  * start shrinks under an ellipsis and its end stays, since the end is what
- * tells two names apart. A copy's name is cut where its own text starts
- * ("Category chip · Excavators"), known from the text itself rather than a
- * search for the joint, which the component's title may also hold; another
- * long name keeps its last few characters. The whole name is on hover.
+ * tells two names apart. Split whatever its length, since a row's width (a
+ * narrow panel, deep nesting, badges, wide letters) is not known from a
+ * count. A copy's name is cut where its own text starts ("Category chip ·
+ * Excavators"), known from the text itself rather than a search for the
+ * joint, which the component's title may also hold; another name keeps its
+ * last few graphemes. The whole name is on hover.
  */
 function RowName({
   id,
@@ -327,11 +330,12 @@ function RowName({
   copyText?: string | undefined;
 }): React.JSX.Element {
   const joined = copyText === undefined ? "" : ` · ${copyText}`;
+  const chars = graphemesOf(label);
   const cut =
     joined !== "" && label.endsWith(joined)
       ? label.length - joined.length
-      : label.length > MIDDLE_CUT_LONGER_THAN
-        ? label.length - KEPT_END
+      : chars.length > KEPT_END
+        ? label.length - chars.slice(-KEPT_END).join("").length
         : -1;
   if (cut < 0) {
     return (

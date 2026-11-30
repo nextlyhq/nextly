@@ -812,7 +812,23 @@ describe("a long name in a Layers row", () => {
     );
   });
 
-  it("keeps a short name whole, in one piece", () => {
+  it("splits a short name too, since a narrow row can still hide its end", () => {
+    // 18 characters: short by count, yet a deep or narrow row can cut it, so
+    // its end is kept in its own part whatever the count.
+    const name = "Testimonials strip";
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      name.slice(-10)
+    );
+    expect(label.textContent).toBe(name);
+  });
+
+  it("keeps a name no longer than its kept end whole, in one piece", () => {
     renderPanel({
       formatVersion: 1,
       kind: "page",

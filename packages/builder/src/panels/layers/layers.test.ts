@@ -420,6 +420,45 @@ describe("a component placement's name", () => {
       ).toBe("Offer card · Members only");
     });
 
+    it("names a copy by the component alone where its own block binds the text", () => {
+      // The component's text block is bound to a field: the page draws the
+      // field's words, so the stored fallback names nothing.
+      const boundChip = {
+        ...chip,
+        nodes: [
+          {
+            id: "t",
+            type: "core/text",
+            version: 1,
+            props: { text: "Fallback" },
+            bindings: { text: { kind: "field", path: "title" } },
+          },
+        ],
+      } as unknown as ComponentDocument;
+      const lookup = componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: boundChip },
+      ]);
+      expect(
+        layerLabel(copy("m", { label: "Excavators" }), undefined, lookup)
+      ).toBe("Category chip");
+      // The control: unbound, the same copy is named by its text.
+      expect(
+        layerLabel(copy("m", { label: "Excavators" }), undefined, library)
+      ).toBe("Category chip · Excavators");
+    });
+
+    it("cuts a long text between characters, never inside an emoji", () => {
+      // 38 letters, then an emoji whose two UTF-16 units straddle the cut a
+      // count of code units would make.
+      const text = `${"A".repeat(38)}😀 and many more words after it`;
+      const label = layerLabel(copy("n", { label: text }), undefined, library);
+      expect(label).toBe(`Category chip · ${"A".repeat(38)}😀…`);
+      // No half of a surrogate pair is left anywhere in the name.
+      expect(label).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+      );
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(

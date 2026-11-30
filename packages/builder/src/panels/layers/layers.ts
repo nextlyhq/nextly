@@ -54,6 +54,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
+import { graphemesOf } from "../../graphemes";
 import { holdsCustomCss } from "../../inspector/custom-css";
 import { storedComponentId } from "../../placement-props";
 import { blockLabel, type SavedComponent } from "../add/inserter";
@@ -180,8 +181,9 @@ function readFirstText(
   placement: BlockNode
 ): string | undefined {
   const rows = instanceExposure(document, placement).properties;
+  const tree = componentTree(document);
   // A text in a block this copy hides is not on the page, so it names nothing.
-  const hidden = hiddenInCopy(document, rows);
+  const hidden = hiddenInCopy(tree, rows);
   const first = rows.find(
     row => row.property.type === "text" && !hidden(row.property.nodeId)
   );
@@ -192,20 +194,66 @@ function readFirstText(
     first.shadowedBy === undefined
       ? first
       : (rows.find(row => row.property.id === first.shadowedBy) ?? first);
-  // A text bound to a field shows the field's words, not its stored ones.
-  const bound = [first, shown].some(
-    row =>
-      placement.bindings?.[settingBindingKey(row.property.id)] !== undefined
-  );
+  // A text bound to a field shows the field's words, not its stored ones:
+  // bound by this copy's setting, or by the component's own block, which
+  // the resolver keeps on the copy.
+  const bound =
+    [first, shown].some(
+      row =>
+        placement.bindings?.[settingBindingKey(row.property.id)] !== undefined
+    ) ||
+    boundInDefinition(tree.byId.get(shown.property.nodeId), shown.property);
   if (bound) return undefined;
   const value = shown.cleared ? undefined : shown.value;
   if (typeof value !== "string") return undefined;
   // One line, as a row is: a text of many lines reads as one.
   const words = value.replace(/\s+/g, " ").trim();
   if (words === "") return undefined;
-  return words.length <= COPY_TEXT_LONGEST
+  // Counted in graphemes, so an emoji is never split at the cut.
+  const chars = graphemesOf(words);
+  return chars.length <= COPY_TEXT_LONGEST
     ? words
-    : `${words.slice(0, COPY_TEXT_LONGEST - 1).trimEnd()}…`;
+    : `${chars
+        .slice(0, COPY_TEXT_LONGEST - 1)
+        .join("")
+        .trimEnd()}…`;
+}
+
+/** A component's blocks by id, and each one's parent. */
+interface ComponentTree {
+  readonly byId: ReadonlyMap<string, BlockNode>;
+  readonly parentOf: ReadonlyMap<string, string>;
+}
+
+function componentTree(document: ComponentDocument): ComponentTree {
+  const byId = new Map<string, BlockNode>();
+  const parentOf = new Map<string, string>();
+  const walk = (nodes: readonly BlockNode[], parent?: string): void => {
+    for (const node of nodes) {
+      byId.set(node.id, node);
+      if (parent !== undefined) parentOf.set(node.id, parent);
+      for (const inner of Object.values(node.slots ?? {})) walk(inner, node.id);
+    }
+  };
+  walk(document.nodes);
+  return { byId, parentOf };
+}
+
+/**
+ * Whether the component's own block binds the prop an exposure writes,
+ * under its path or the top of it: the page then draws the field's words.
+ */
+function boundInDefinition(
+  node: BlockNode | undefined,
+  property: { readonly propPath?: string }
+): boolean {
+  const bindings = node?.bindings;
+  if (bindings === undefined || typeof property.propPath !== "string") {
+    return false;
+  }
+  const path = property.propPath;
+  const top = path.split(".")[0] ?? path;
+  return Object.hasOwn(bindings, path) || Object.hasOwn(bindings, top);
 }
 
 /**
@@ -217,7 +265,7 @@ function readFirstText(
  * condition gate, which is what the resolver falls back to.
  */
 function hiddenInCopy(
-  document: ComponentDocument,
+  tree: ComponentTree,
   rows: ReturnType<typeof instanceExposure>["properties"]
 ): (nodeId: string) => boolean {
   const decided = new Map<string, boolean>();
@@ -230,22 +278,13 @@ function hiddenInCopy(
       decided.set(row.property.nodeId, true);
     }
   }
-  // Every node's parent and own gate, so a hidden block hides what it holds.
-  const parentOf = new Map<string, string>();
-  const gated = new Set<string>();
-  const walk = (nodes: readonly BlockNode[], parent?: string): void => {
-    for (const node of nodes) {
-      if (parent !== undefined) parentOf.set(node.id, parent);
-      if (gatedAsDrawn(node)) gated.add(node.id);
-      for (const inner of Object.values(node.slots ?? {})) walk(inner, node.id);
-    }
-  };
-  walk(document.nodes);
   return nodeId => {
     for (let at: string | undefined = nodeId; at !== undefined; ) {
-      const shown = decided.get(at) ?? !gated.has(at);
+      const node = tree.byId.get(at);
+      const shown =
+        decided.get(at) ?? !(node !== undefined && gatedAsDrawn(node));
       if (!shown) return true;
-      at = parentOf.get(at);
+      at = tree.parentOf.get(at);
     }
     return false;
   };
