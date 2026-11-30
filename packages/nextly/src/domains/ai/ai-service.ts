@@ -161,7 +161,7 @@ function notConfiguredError(reason: AINotConfiguredReason): NextlyError {
   return NextlyError.serviceUnavailable({
     publicMessage:
       reason === "turned-off"
-        ? `AI is turned off where this site is deployed (${AI_LOCK_VARIABLE}=${AI_LOCK_OFF}). Nothing in the admin turns it back on; AI's settings are kept.`
+        ? `AI is turned off for this site, by ${AI_LOCK_VARIABLE}=${AI_LOCK_OFF} where it is deployed or ai: "${AI_LOCK_OFF}" in its Nextly config. Nothing in the admin turns it back on; AI's settings are kept.`
         : "AI isn't set up on this site. Add @nextlyhq/ai to the plugins in your Nextly config.",
     logContext: { reason: `ai-${reason}` },
   });

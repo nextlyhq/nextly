@@ -1,9 +1,10 @@
 /**
- * The deploy-time lock that turns AI off: `NEXTLY_AI=off` where the site is
- * deployed.
+ * The lock that turns AI off: `NEXTLY_AI=off` where the site is deployed, or
+ * `ai: "off"` in its Nextly config. The environment's `off` wins: no config
+ * value lifts it.
  *
  * Read once, when a boot records its plugins, and kept for that boot: the
- * lock is set where the site is deployed, so nothing a request does, and
+ * lock is set where the site is deployed or in its config, so nothing a request does, and
  * nothing in the admin, can lift it while the site runs. Core holds the one
  * answer; the AI package and anything else that must stay off with AI read
  * it here rather than reading the environment again. It removes nothing: the

@@ -31,8 +31,9 @@ export const AI_SERVICE = "ai";
 
 /**
  * The deploy-time lock that turns AI off for a site: `NEXTLY_AI=off` in the
- * environment where it is deployed. Nothing in the admin undoes it, and the
- * AI settings are kept as they were.
+ * environment where it is deployed, which wins over the config's `ai`
+ * setting. Nothing in the admin undoes it, and the AI settings are kept as
+ * they were.
  */
 export const AI_LOCK_VARIABLE = "NEXTLY_AI";
 

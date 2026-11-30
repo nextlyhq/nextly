@@ -300,7 +300,9 @@ describe("the environment switch", () => {
       })
     );
     expect(error.code).toBe("SERVICE_UNAVAILABLE");
+    // Both places the lock is set are named, since either may be the one.
     expect(error.publicMessage).toContain("NEXTLY_AI=off");
+    expect(error.publicMessage).toContain('ai: "off"');
     expect(provider.run).not.toHaveBeenCalled();
     expect(provider.status).not.toHaveBeenCalled();
   });

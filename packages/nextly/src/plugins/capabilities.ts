@@ -17,7 +17,11 @@
  */
 import { z } from "zod";
 
-import { AI_CAPABILITY, AI_SERVICE } from "../domains/ai/ai-contract";
+import {
+  AI_CAPABILITY,
+  AI_LOCK_OFF,
+  AI_SERVICE,
+} from "../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../domains/ai/ai-switch";
 import { SCHEMA_VERSION_SHAPE } from "../domains/schema/migrate/plugin/schema-version-shape";
 import {
@@ -676,6 +680,12 @@ const globalForCapabilityProviders = globalThis as unknown as {
   __nextly_capabilityProviders?: ReadonlyMap<string, RecordedProvider>;
 };
 
+/** The site settings the boot records beside its providers. */
+export interface CapabilitySettings {
+  /** The config's AI setting, as written: only `"off"` locks AI off. */
+  ai?: unknown;
+}
+
 /**
  * Record which started plugin provides each capability, for code that acts on
  * a capability at request time rather than at boot, such as the route helpers
@@ -696,7 +706,10 @@ const globalForCapabilityProviders = globalThis as unknown as {
  * @throws NextlyError for an AI provider that contributes no `ai` service:
  * every AI run and status would ask it.
  */
-export function recordCapabilityProviders(started: PluginDefinition[]): void {
+export function recordCapabilityProviders(
+  started: PluginDefinition[],
+  settings: CapabilitySettings = {}
+): void {
   const provided = resolveProvides(started);
   const pageMetadata = provided.get(PAGE_METADATA_CAPABILITY);
   if (pageMetadata !== undefined) {
@@ -732,7 +745,12 @@ export function recordCapabilityProviders(started: PluginDefinition[]): void {
   globalForCapabilityProviders.__nextly_capabilityProviders = provided;
   // The AI lock is decided by the same boot step, once, so the answer every
   // AI check reads is this boot's and cannot change under a running site.
-  recordAILock({ environment: process.env });
+  // The config's `ai: "off"` locks it too; the environment's `off` locks it
+  // whatever the config says, and no config value lifts it.
+  recordAILock({
+    environment: process.env,
+    configuration: settings.ai === AI_LOCK_OFF,
+  });
 }
 
 /**
