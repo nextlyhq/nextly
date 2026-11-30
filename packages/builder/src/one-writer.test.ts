@@ -155,48 +155,86 @@ function cssNamesOf(write: string): readonly string[] {
   return [name];
 }
 
-/** The control a row is part of: its own, or the size choices it sits under. */
+/**
+ * Catalog values the page layers into one CSS property, each its own stored
+ * value: a background's image and its gradient, both `background-image`.
+ */
+const LAYERED: readonly (readonly string[])[] = [
+  ["background", "backgroundGradient"],
+];
+
+/** Whether catalog values meeting in one CSS property are layered ones. */
+function layered(ids: ReadonlySet<string>): boolean {
+  return LAYERED.some(group => [...ids].every(id => group.includes(id)));
+}
+
+/**
+ * The control a row is part of, by where it is drawn: its own, or the size
+ * choices it sits under.
+ */
 function controlOf(row: SettingEntry, rows: readonly SettingEntry[]): string {
   const choices = AXIS_FIELDS[row.id];
   const under =
     choices !== undefined &&
     rows.some(each => each.id === choices && each.section === row.section);
-  return `${row.tab}:${under ? choices : row.id}`;
+  return `${row.tab}:${row.section}:${under ? choices : row.id}`;
+}
+
+/** Whether a row is a catalog value's own row, drawn as itself. */
+function ownsValue(row: SettingEntry, control: string): boolean {
+  return (
+    row.tab === "style" &&
+    getStyleProperty(row.id) !== undefined &&
+    control === `${row.tab}:${row.section}:${row.id}`
+  );
+}
+
+/** One CSS property's writers: catalog values by id, and other controls. */
+interface Writers {
+  readonly values: Set<string>;
+  readonly controls: Set<string>;
 }
 
 /**
  * The CSS that two controls write, by property, with the controls. A
- * catalog property's own row owns its stored value, so two such rows
- * meeting in one CSS property (a background's image and its gradient,
- * layered into one `background-image`) are two values, not two writers.
- * Any other row (a choice, a preset, a shortcut) writing a CSS property
- * that a row already writes is a second writer, unless it is declared
- * above.
+ * catalog property's own row owns its stored value, and one value drawn in
+ * two places is two controls. Two values meeting in one CSS property are
+ * two writers unless the page layers them ({@link LAYERED}). Any other row
+ * (a choice, a preset, a shortcut) writing a CSS property another row
+ * writes is a second writer, unless it is declared a shortcut above.
  */
 function sharedWrites(
   rows: readonly SettingEntry[]
 ): Map<string, readonly string[]> {
-  const owners = new Map<string, Set<string>>();
-  const others = new Map<string, Set<string>>();
+  const byCss = new Map<string, Writers>();
+  const places = new Map<string, Set<string>>();
   for (const row of rows) {
     const control = controlOf(row, rows);
-    const own = getStyleProperty(row.id) !== undefined && row.tab === "style";
+    const owns = ownsValue(row, control);
+    if (owns)
+      places.set(row.id, (places.get(row.id) ?? new Set()).add(control));
+    const declared = SHORTCUTS[row.id] ?? [];
     for (const css of new Set(row.css.flatMap(cssNamesOf))) {
-      const declared = SHORTCUTS[row.id];
-      if (declared?.includes(css) === true || declared?.includes("*") === true)
-        continue;
-      const into =
-        own && !control.endsWith(`:child:${row.id}`) ? owners : others;
-      into.set(css, (into.get(css) ?? new Set()).add(control));
+      if (declared.includes(css) || declared.includes("*")) continue;
+      const writers = byCss.get(css) ?? {
+        values: new Set(),
+        controls: new Set(),
+      };
+      (owns ? writers.values : writers.controls).add(owns ? row.id : control);
+      byCss.set(css, writers);
     }
   }
   const shared = new Map<string, readonly string[]>();
-  for (const [css, controls] of others) {
-    const all = new Set([...(owners.get(css) ?? []), ...controls]);
-    // The catalog's own rows count as one writer: each its own value.
-    const writers = controls.size + ((owners.get(css)?.size ?? 0) > 0 ? 1 : 0);
-    if (writers > 1) {
-      shared.set(css, [...all]);
+  for (const [css, { values, controls }] of byCss) {
+    const owners =
+      values.size > 1 && !layered(values)
+        ? values.size
+        : Math.min(values.size, 1);
+    const drawnTwice = [...values].filter(
+      id => (places.get(id)?.size ?? 0) > 1
+    );
+    if (owners + controls.size > 1 || drawnTwice.length > 0) {
+      shared.set(css, [...values, ...controls]);
     }
   }
   return shared;
@@ -242,6 +280,22 @@ describe("how two writers are told from one", () => {
       row("someOtherPreset", "spacing", ["padding: 1rem"]),
     ]);
     expect([...shared.keys()]).toEqual(["padding-block-start"]);
+  });
+
+  it("finds one value drawn in two sections", () => {
+    const shared = sharedWrites([
+      row("gridTemplateColumns", "layout", ["grid-template-columns"]),
+      row("gridTemplateColumns", "size", ["grid-template-columns"]),
+    ]);
+    expect([...shared.keys()]).toEqual(["grid-template-columns"]);
+  });
+
+  it("finds two catalog values that are not layered meeting in one CSS property", () => {
+    const shared = sharedWrites([
+      row("width", "size", ["width"]),
+      row("inlineSize", "size", ["width"]),
+    ]);
+    expect([...shared.keys()]).toEqual(["width"]);
   });
 
   it("takes two catalog values layered into one CSS property as two values", () => {

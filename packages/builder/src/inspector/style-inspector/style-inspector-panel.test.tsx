@@ -705,6 +705,36 @@ describe("the shared style target", () => {
     ]);
   });
 
+  it("moves a border's four linked widths to Card together, as its one value", async () => {
+    const host = queuedHost();
+    const width = {
+      blockStart: "2px",
+      blockEnd: "2px",
+      inlineStart: "2px",
+      inlineEnd: "2px",
+    };
+    mountTarget({
+      classes: ["c-card"],
+      supports: { border: true },
+      styles: { base: { [BASE_BREAKPOINT]: { border: { width } } } },
+      writeStyles: host.writeStyles as never,
+    });
+    chooseTarget("Card");
+    openSection(/^Border/);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Border width to Card" })
+    );
+    await host.settle();
+    expect(
+      (
+        host.stored() as Record<
+          string,
+          Record<string, { border?: { width?: unknown } }>
+        >
+      ).base?.[BASE_BREAKPOINT]?.border?.width
+    ).toEqual(width);
+  });
+
   it("keeps a new value the author gives the same control while Move to is on its way", async () => {
     let store: (refused: string | undefined) => void = () => {};
     const { withStyles } = mountTarget({

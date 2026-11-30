@@ -60,9 +60,10 @@ import { StyleControlField } from "./style-field-shell";
 import {
   type StyleFieldSurroundings,
   NamedAbove,
+  StyleTargetContext,
   type ChooseForm,
 } from "./style-field-surroundings";
-import { LinkedPathsContext } from "./style-field-target";
+import { LinkedPathsContext, targetKey } from "./style-field-target";
 import type { InspectedStyleProperty } from "./style-inspector";
 import { FoldedUnion, AlignmentFlow } from "./style-value-fields";
 
@@ -315,6 +316,7 @@ function PropertyField({
   surroundings: StyleFieldSurroundings;
 }): React.JSX.Element | null {
   const { orientation, nodeId, state, breakpoint } = surroundings;
+  const target = React.useContext(StyleTargetContext);
   const many = property.controls.length > 1;
   // A border's four widths, drawn as one value with "Same on all sides".
   const linked = property.offered
@@ -358,7 +360,7 @@ function PropertyField({
   return (
     <LinkedSidesField
       // Opens afresh, as the sides read, for each block, device and state.
-      key={[nodeId, state, breakpoint].join(".")}
+      key={[targetKey(target), nodeId, state, breakpoint].join(".")}
       group={linked}
       surroundings={surroundings}
       sideLabel={labelOf}

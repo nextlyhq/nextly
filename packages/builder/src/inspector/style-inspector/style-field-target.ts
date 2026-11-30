@@ -465,6 +465,9 @@ export function useFieldTarget({
     if (first === undefined) return "unchanged";
     return writeTarget(first.value, rest, first.address);
   };
+  // The address a field's whole value is at: its own, or its linked sides'.
+  const groupAddress: StyleAddress =
+    linked === undefined ? address : { ...address, path: linked.group };
   // Paths of this field's own property: the commonest several-value write.
   const commitPaths = (writes: readonly PathWrite[]): CommitOutcome =>
     commitWrites(
@@ -504,9 +507,7 @@ export function useFieldTarget({
       quieten();
       if (linked === undefined) return writeTarget(value);
       // Linked sides: one value written to each, or all cleared together.
-      if (value === null) {
-        return writeTarget(null, [], { ...address, path: linked.group });
-      }
+      if (value === null) return writeTarget(null, [], groupAddress);
       return commitPaths(linked.paths.map(path => ({ path, value })));
     },
     // The same value at each path: the one write path's commonest case.
@@ -514,8 +515,10 @@ export function useFieldTarget({
       commitPaths(paths.map(path => ({ path, value }))),
     commitPaths,
     commitWrites,
+    // Linked sides reset and move together, as they are written: all four
+    // are the block's own while they are linked, or none are.
     resetBlock: () => {
-      writeBlock(null);
+      writeBlock(null, undefined, groupAddress);
     },
     moveTo: shared =>
       moveToSharedStyle({
@@ -523,7 +526,7 @@ export function useFieldTarget({
         live: () => liveEditor.current,
         nodeId,
         target: shared,
-        address,
+        address: groupAddress,
         policy,
         setIssue,
         report: reportFor(shared),

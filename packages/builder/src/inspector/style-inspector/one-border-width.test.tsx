@@ -300,7 +300,9 @@ describe("sides that differ", () => {
 });
 
 /** A box offering a border, drawn with its radius stored as given. */
-function mountRadius(radius?: string | Record<string, string>) {
+function mountRadius(
+  radius?: string | Record<string, string | Record<string, string>>
+) {
   registerBlocks(
     [
       {
@@ -424,6 +426,20 @@ describe("a radius's All | Corners, working as the border's toggle does", () => 
       "6",
     ]);
     expect(editor.applyAll).not.toHaveBeenCalled();
+  });
+
+  it("takes a variable as one radius, and keeps it on every corner", () => {
+    // A variable is stored as a record too; it is still one radius.
+    const token = { $token: "radius.card" };
+    const editor = mountRadius(token);
+    expect(formChecked()).toEqual(["All"]);
+    fireEvent.click(within(form()).getByRole("radio", { name: "Corners" }));
+    expect(radiusWritten(editor)).toEqual({
+      startStart: token,
+      startEnd: token,
+      endStart: token,
+      endEnd: token,
+    });
   });
 
   it("draws one radius and four equal corners the same on the page", () => {

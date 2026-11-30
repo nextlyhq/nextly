@@ -13,7 +13,11 @@
  *
  * @module linked-sides-field
  */
-import { getStyleProperty, type StyleValue } from "@nextlyhq/blocks-engine";
+import {
+  getStyleProperty,
+  isTokenRef,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import { Link2, Link2Off } from "lucide-react";
 import * as React from "react";
@@ -44,6 +48,7 @@ import {
   fieldStyles,
   LinkedPathsContext,
   type LinkedPaths,
+  targetKey,
   targetReadOnly,
   useFieldTarget,
 } from "./style-field-target";
@@ -63,20 +68,23 @@ function shownValues(
   sides: readonly StyleControl[],
   surroundings: StyleFieldSurroundings,
   styles: Parameters<typeof readStyleValue>[0]
-): (StyleValue | undefined)[] {
-  return sides.map(control => {
+): { shown: (StyleValue | undefined)[]; owned: boolean[] } {
+  const owned: boolean[] = [];
+  const shown = sides.map(control => {
     const own = readStyleValue(styles, {
       state: surroundings.state,
       breakpoint: surroundings.breakpoint,
       property: control.property,
       path: control.path,
     });
+    owned.push(own !== undefined);
     if (own !== undefined) return own;
     const provenance = surroundings.provenanceOf(control.leaf)?.provenance;
     return provenance?.kind === "inherited"
       ? provenance.entry.value
       : undefined;
   });
+  return { shown, owned };
 }
 
 export function LinkedSidesField({
@@ -98,8 +106,10 @@ export function LinkedSidesField({
   const [first] = sides;
   const label = fieldLabel(group.path[group.path.length - 1] ?? "");
   const { styles } = fieldStyles(target, editor, nodeId);
-  const values = shownValues(sides, surroundings, styles);
-  const agree = sidesAgree(values);
+  const { shown: values, owned } = shownValues(sides, surroundings, styles);
+  // One value only where all four show it and all four are set here, or
+  // none are: the one field's Reset and Move then take all four together.
+  const agree = sidesAgree(values) && owned.every(each => each === owned[0]);
   // Off by the author's choice; sides that differ are off whatever it says.
   const [split, setSplit] = React.useState(!agree);
   const linked = agree && !split;
@@ -267,7 +277,7 @@ export function useLinkedCorners(
     surroundings;
   const target = React.useContext(StyleTargetContext);
   // Split by the author, for the block, device and state it was split on.
-  const at = [nodeId, state, breakpoint].join(" ");
+  const at = [targetKey(target), nodeId, state, breakpoint].join(" ");
   const [splitAt, setSplitAt] = React.useState<string | undefined>();
   const split = splitAt === at;
   const setSplit = (on: boolean) => setSplitAt(on ? at : undefined);
@@ -280,8 +290,12 @@ export function useLinkedCorners(
   if (variant === undefined || !isAllOrCorners(variant)) return undefined;
   const stored = writes.stored;
   const order = cornersFromTopLeft(orientation);
+  // Four corners are a record of corners; a variable is one radius.
   const corners =
-    stored !== undefined && typeof stored === "object" && !Array.isArray(stored)
+    stored !== undefined &&
+    typeof stored === "object" &&
+    !Array.isArray(stored) &&
+    !isTokenRef(stored)
       ? order.map(key => (stored as Record<string, StyleValue>)[key])
       : undefined;
   const agree = corners !== undefined && sidesAgree(corners);
