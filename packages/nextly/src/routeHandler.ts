@@ -206,6 +206,7 @@ import {
   switchedOffExtensions,
   withheldFieldsOf,
 } from "./plugins/extension-switch";
+import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
 import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
 import {
   pluginRouteAuthRequired,
@@ -3167,11 +3168,15 @@ export function createDynamicHandlers(options?: {
   }
 
   const GET = async (
-    req: Request,
+    incoming: Request,
     ctx: { params: Promise<{ params?: string[] }> }
   ): Promise<Response> => {
     const resolvedParams = await ctx.params;
     const paramsList = resolvedParams.params || [];
+    // A request the Nextly Proxy rewrote here reaches this route with the
+    // visitor's own address; every verb serves it as the address the rewrite
+    // named, query included, so a route reads what the rewrite put there.
+    const req = rewrittenRequest(incoming, paramsList);
     // The admin's startup request: several of its own GETs answered at once,
     // each sent through this whole GET (security, limits, its own route and
     // checks, date formatting), exactly as the admin sending it would be.
@@ -3199,11 +3204,12 @@ export function createDynamicHandlers(options?: {
   return {
     GET,
     POST: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "POST", true),
@@ -3215,11 +3221,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PUT: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PUT", false),
@@ -3229,11 +3236,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PATCH: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PATCH", true),
@@ -3245,11 +3253,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     DELETE: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "DELETE", false),

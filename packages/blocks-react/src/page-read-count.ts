@@ -38,6 +38,19 @@
  *   again for the ids alone: one more read per batch, which the editor, who
  *   can read the field, cannot see.
  *
+ * And two where it prices links by a model of the route rather than its
+ * outcome:
+ * - a slug batch the route cannot use. On the pages route, a batch of links'
+ *   paths whose rows cannot be matched to the ids asked (an `afterRead` hook
+ *   that rewrites ids), or whose ownership check fails, answers as unusable,
+ *   and the published page then finds each of those links on its own, with
+ *   its own ownership checks. The count charges the batch as settled;
+ * - a site's own `entryPath`. The count is told how the route resolves links
+ *   (`links`), and the page builder's editor says the address store's batch.
+ *   A site that spreads `pageBuilderContent()` and passes its own `entryPath`
+ *   has each link read on its own, which the editor, holding none of the
+ *   site's route code, cannot see.
+ *
  * @module page-read-count
  * @experimental Settles with the editor's read meter.
  */
