@@ -577,11 +577,19 @@ function useSliderDrag<T>(
   moving: number | undefined;
   onPointerDown: () => void;
   onPointerUp: () => void;
+  onPointerCancel: () => void;
+  onLostPointerCapture: () => void;
   onValueChange: (values: number[]) => void;
   onValueCommit: (values: number[]) => void;
 } {
   const [moving, setMoving] = React.useState<number | undefined>(undefined);
   const dragging = React.useRef(false);
+  const endDrag = (): void => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    setMoving(undefined);
+    preview?.(null);
+  };
   return {
     moving,
     onPointerDown: () => {
@@ -591,10 +599,15 @@ function useSliderDrag<T>(
     // the preview ends and the thumb shows the stored value again. A drag
     // that moved commits after this, with nothing left to end.
     onPointerUp: () => {
-      if (!dragging.current) return;
-      dragging.current = false;
-      setMoving(undefined);
-      preview?.(null);
+      endDrag();
+    },
+    // A touch or a pen drag cancelled, or the pointer lost, sends no release:
+    // the drag ends the same way, committing nothing.
+    onPointerCancel: () => {
+      endDrag();
+    },
+    onLostPointerCapture: () => {
+      endDrag();
     },
     onValueChange: ([next]) => {
       if (!dragging.current || next === undefined) return;
@@ -641,8 +654,18 @@ function SizeSlider({
   // range: the thumb then shows it, and a step moves it by one, not to the
   // end of the range.
   const amount = size?.amount ?? 0;
-  const min = Math.min(least / per, amount);
-  const max = Math.max(most / per, amount);
+  // The widest reach this field has shown, kept while its unit stays: a size
+  // typed past the usual range, stepped in once, can be stepped back out.
+  const reach = React.useRef({ unit, min: least / per, max: most / per });
+  if (reach.current.unit !== unit) {
+    reach.current = { unit, min: least / per, max: most / per };
+  }
+  reach.current = {
+    unit,
+    min: Math.min(reach.current.min, amount),
+    max: Math.max(reach.current.max, amount),
+  };
+  const { min, max } = reach.current;
   const written = (amount: number): string =>
     `${String(Number(amount.toFixed(4)))}${unit}`;
   const drag = useSliderDrag(onPreview, onCommit, written);
@@ -659,6 +682,8 @@ function SizeSlider({
       disabled={readOnly || size === undefined || pxPer(unit) === undefined}
       onPointerDown={drag.onPointerDown}
       onPointerUp={drag.onPointerUp}
+      onPointerCancel={drag.onPointerCancel}
+      onLostPointerCapture={drag.onLostPointerCapture}
       onValueChange={drag.onValueChange}
       onValueCommit={drag.onValueCommit}
       thumbs={[
@@ -729,6 +754,8 @@ function OpacitySlider({
         aria-labelledby={`${id}-label`}
         onPointerDown={drag.onPointerDown}
         onPointerUp={drag.onPointerUp}
+        onPointerCancel={drag.onPointerCancel}
+        onLostPointerCapture={drag.onLostPointerCapture}
         onValueChange={drag.onValueChange}
         onValueCommit={drag.onValueCommit}
         thumbs={[

@@ -434,6 +434,15 @@ describe("the sliders, at their edges", () => {
     expect(onWrite).toHaveBeenLastCalledWith("0 0.3125REM 1rem #000000");
   });
 
+  it("steps a size typed beyond its reach back out after stepping it in", () => {
+    const onWrite = vi.fn();
+    render(<Host initial="0 4px 200px #000000" onWrite={onWrite} />);
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowLeft" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 199px #000000");
+    fireEvent.keyDown(thumb("Blur slider"), { key: "ArrowRight" });
+    expect(onWrite).toHaveBeenLastCalledWith("0 4px 200px #000000");
+  });
+
   it("moves a negative size", () => {
     const onWrite = vi.fn();
     render(<Host initial="-2px 4px 12px #000000" onWrite={onWrite} />);
