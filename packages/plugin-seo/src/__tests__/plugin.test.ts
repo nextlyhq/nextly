@@ -445,8 +445,8 @@ describe("seoPlugin", () => {
   });
 
   it("does not validate baseUrl when the sitemap is disabled", () => {
-    // A disabled route never consumes baseUrl, so an env-specific/invalid value
-    // must not block boot.
+    // With the sitemap off, an invalid baseUrl is left out as no baseUrl would
+    // be, so an env-specific value never blocks boot.
     expect(() =>
       seoPlugin({
         collections: ["pages"],
