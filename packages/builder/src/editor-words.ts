@@ -176,3 +176,15 @@ export const STYLE_FOLD_WORDS = {
   addImageHint: "Add a background image",
   more: "More",
 } as const;
+
+/**
+ * Design's previews of text: the Body row's sample, and what a Default text
+ * row that writes nothing says beside the size the canvas measures for it
+ * ("16 / 1.5 · site's own"), with its tooltip.
+ */
+export const TEXT_PREVIEW_WORDS = {
+  bodySample: "Body text reads like this.",
+  siteOwn: "site's own",
+  measuredTip:
+    "Not set here. Measured on the page; your site's own CSS sets it.",
+} as const;

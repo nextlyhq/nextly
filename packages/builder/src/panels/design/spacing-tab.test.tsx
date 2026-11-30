@@ -3,8 +3,9 @@
 /**
  * Design's Spacing tab: Spacing, Radius, Shadows, Content width and Other
  * values as separate groups; the built-in spacing in plain words with its
- * description in the popup; and a preview on every row: a bar at the
- * spacing, a square with the radius, a card wearing the shadow.
+ * description in the popup; and a preview on every row: a bar as long as
+ * the spacing, a corner with the radius, a card wearing the shadow, and the
+ * content width against the screen's.
  */
 import { defaultSiteTokens, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
@@ -159,30 +160,44 @@ describe("each row's preview", () => {
     return row;
   };
 
-  it("draws a spacing as a bar at its desktop value, and says a fluid one's range", () => {
+  /** A drawn part's inline width in px. */
+  const px = (row: HTMLElement, part: string): number =>
+    Number.parseFloat(
+      row.querySelector<HTMLElement>(`.nx-vars__bar-${part}`)?.style.width ?? ""
+    );
+
+  it("draws a spacing's bar solid to its smallest and faded to its largest, and says a fluid one's range", () => {
     render(<SpacingTab />);
-    // clamp(1rem, 0.875rem + 0.5vw, 1.25rem): 20px at the desktop width.
+    // clamp(1rem, 0.875rem + 0.5vw, 1.25rem): 16px, growing to 20px.
     const stack = rowOf(/^Space between blocks,/);
-    const bar = stack.querySelector<HTMLElement>(".nx-vars__bar");
-    expect(bar?.style.width).toBe("20px");
+    expect(px(stack, "solid")).toBe(16);
+    expect(px(stack, "faded")).toBe(4);
     expect(stack.textContent).toContain("Fluid · 16–20px");
-    // A fixed length: its own width, and the value said.
-    const paragraph = rowOf(/^Button padding \(sides\),/);
-    expect(
-      paragraph.querySelector<HTMLElement>(".nx-vars__bar")?.style.width
-    ).toBe("20px");
+    // A fixed length: a solid bar as long as it is.
+    expect(px(rowOf(/^Button padding \(sides\),/), "solid")).toBe(20);
   });
 
-  it("draws a radius as a square with the radius on its corners", () => {
+  it("draws a radius as a corner with that radius", () => {
     render(<SpacingTab />);
-    const square = rowOf(/^Md,/).querySelector<HTMLElement>(".nx-vars__radius");
-    expect(square?.style.borderRadius).toBe("8px");
+    const corner = rowOf(/^Md,/).querySelector<HTMLElement>(".nx-vars__corner");
+    expect(corner?.style.borderTopLeftRadius).toBe("8px");
   });
 
-  it("draws a shadow on a small card", () => {
+  it("draws a shadow as a small card wearing it", () => {
     render(<SpacingTab />);
-    const card = rowOf(/^Soft,/).querySelector<HTMLElement>(".nx-vars__shadow");
+    const card = rowOf(/^Soft,/).querySelector<HTMLElement>(
+      ".nx-vars__shadow-card"
+    );
     expect(card?.style.boxShadow).toContain("rgb(0 0 0 / 0.1)");
+  });
+
+  it("draws the content width as a bar against the screen's width", () => {
+    render(<SpacingTab />);
+    // 1152px on the desktop preview's 1280px screen.
+    const bar = rowOf(/^Content width,/).querySelector<HTMLElement>(
+      ".nx-vars__width-content"
+    );
+    expect(bar?.style.width).toBe("90%");
   });
 
   it("says the content width in px", () => {
