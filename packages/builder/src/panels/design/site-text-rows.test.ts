@@ -62,7 +62,7 @@ describe("the rows", () => {
       "Captions",
     ]);
     const h2 = rows.find(row => row.role === "h2");
-    expect(h2?.pair).toBe("28 / 1.2");
+    expect(h2?.pair).toBe("H2 · 28 / 1.2");
     expect(h2?.typeSize?.name).toBe("H2");
     for (const role of ["body", "link", "button", "caption"]) {
       expect(rows.find(row => row.role === role)?.pair).toBe("Your site's own");
@@ -110,7 +110,7 @@ describe("an edit of a row", () => {
     const set = withTypeSize(SITE, "h2", "t-display");
     const back = withSiteTextRow(set, "h2", undefined);
     expect(back.siteText).toEqual({});
-    expect(siteTextRowViews(back, "light")[2]?.pair).toBe("28 / 1.2");
+    expect(siteTextRowViews(back, "light")[2]?.pair).toBe("H2 · 28 / 1.2");
   });
 });
 

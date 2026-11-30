@@ -684,21 +684,81 @@
   min-width: 0;
 }
 
+/* A spacing's bar: one px for each px of the value, up to 72px, solid to a
+   fluid value's smallest and faded to its largest, and the longer mark at
+   the end of a value too long for the row. */
 .nx-vars__bar {
+  display: inline-flex;
   flex: none;
-  max-width: 3rem;
-  height: 6px;
-  background: var(--nx-muted-foreground);
-  opacity: 0.55;
+  align-items: center;
+  height: 8px;
 }
 
-/* A radius's preview: a square wearing that radius on its corners. */
-.nx-vars__radius {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--nx-muted-foreground);
-  border-right-color: transparent;
-  border-bottom-color: transparent;
+.nx-vars__bar-solid,
+.nx-vars__bar-faded {
+  display: block;
+  height: 8px;
+  background: var(--nx-primary);
+}
+
+.nx-vars__bar-solid {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+
+.nx-vars__bar-faded {
+  opacity: 0.35;
+}
+
+.nx-vars__bar-longer {
+  margin-inline-start: 2px;
+  font: 600 10px/1 var(--font-mono, ui-monospace, monospace);
+  color: var(--nx-primary);
+}
+
+/* A radius's preview: one corner wearing the radius, or a pill. */
+.nx-vars__corner {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-top: 2px solid var(--nx-primary);
+  border-left: 2px solid var(--nx-primary);
+}
+
+.nx-vars__corner[data-pill] {
+  width: 20px;
+  height: 12px;
+  border: 2px solid var(--nx-primary);
+  /* Round ends at any size: the admin's corner, many times over. */
+  border-radius: calc(var(--radius-sm) * 100);
+}
+
+/* A shadow's preview: a small card wearing it. */
+.nx-vars__shadow-card {
+  display: block;
+  width: 18px;
+  height: 13px;
+  border-radius: var(--radius-sm);
+  background: var(--nx-card);
+}
+
+/* The content width against the screen's: the screen as a track, and the
+   content's share of it centred in it, as a page centres its content. */
+.nx-vars__width {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 60px;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--nx-muted);
+}
+
+.nx-vars__width-content {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--nx-primary);
 }
 
 /* ☀ or ☾ before "Light" or "Dark", muted beside the words. */

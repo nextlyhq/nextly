@@ -15,6 +15,9 @@
  *   popup waits on the scan measuring a Design popup at all.
  * - A role that may read Design but not change it sees the rows and cannot
  *   change one.
+ * - At 240px, with a site font as the Headings font and a fluid H1, every
+ *   row's sample is whole, drawn in the site's font, and the heading samples
+ *   keep the order of their sizes.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -235,9 +238,10 @@ test("Undo and Redo reverse a Site text row's change", async ({ page }) => {
 
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(body).toBeUndefined();
+    // Back to writing nothing: what the canvas measures, the site's own.
     await expect(
       section.getByRole("button", { name: /^Site text: Body,/ })
-    ).toContainText("Your site's own");
+    ).toContainText(/\d+ \/ [\d.]+ · site's own/);
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(body).toEqual({
       fontSize: { $token: "font-size.small" },
@@ -414,5 +418,164 @@ test("a role that may read Design but not change it sees the rows and cannot cha
   } finally {
     await reader.context.close();
     await seed(page, before);
+  }
+});
+
+const ADD_FONT = "/admin/api/plugins/@nextlyhq/plugin-page-builder/site/fonts";
+
+/** The site's stored fonts. */
+async function storedFonts(api: APIRequestContext): Promise<unknown> {
+  const response = await api.get(SITE_STYLE);
+  expect(response.ok(), `reading the site style: ${response.status()}`).toBe(
+    true
+  );
+  const body = (await response.json()) as Record<string, unknown>;
+  const item = (body.item ?? body) as Record<string, unknown>;
+  const raw = item.fonts ?? null;
+  return typeof raw === "string" ? JSON.parse(raw) : raw;
+}
+
+/** Add a family from the stand-in catalogue, copied to the site's media. */
+async function addFromCatalogue(page: Page, id: string): Promise<void> {
+  const csrf = (await (
+    await page.request.get("/admin/api/auth/csrf")
+  ).json()) as { token: string };
+  const added = await page.request.post(ADD_FONT, {
+    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
+    data: { id, weights: [400, 700], styles: ["normal"], subsets: ["latin"] },
+  });
+  expect(added.ok(), `adding ${id}: ${added.status()}`).toBe(true);
+}
+
+test("at 240px every Default text sample is whole, in the site's Headings font, and in size order", async ({
+  page,
+}) => {
+  test.skip(
+    process.env.E2E_SERVER === "production",
+    "The stand-in catalogue is reachable from a development server only."
+  );
+  test.setTimeout(240_000);
+  await gotoAdmin(page, "/");
+  const before = await storedTokens(page.request);
+  const beforeFonts = await storedFonts(page.request);
+  try {
+    await addFromCatalogue(page, "fixture-serif");
+    const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+    await countEveryPage(page.request);
+    const written = await page.request.patch(SITE_STYLE, {
+      data: {
+        _overwrite: true,
+        fonts: await storedFonts(page.request),
+        tokens: {
+          tokens: [
+            ...DISPLAY,
+            {
+              name: "font.heading",
+              kind: "fontFamily",
+              values: { light: '"Fixture Serif", serif' },
+            },
+            // H1 fluid from 32px on a 360px screen to 48px on a 1280px one.
+            {
+              name: "font-size.h1",
+              kind: "dimension",
+              values: { light: "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)" },
+            },
+            {
+              name: "line-height.h1",
+              kind: "number",
+              values: { light: "1.17" },
+            },
+          ],
+          siteText: Object.fromEntries(
+            headings.map(level => [
+              level,
+              {
+                fontSize: { $token: `font-size.${level}` },
+                lineHeight: { $token: `line-height.${level}` },
+                fontFamily: { $token: "font.heading" },
+              },
+            ])
+          ),
+        },
+      },
+    });
+    expect(written.ok(), `writing the site style: ${written.status()}`).toBe(
+      true
+    );
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, "st-h2");
+    const section = await openType(page);
+    const panel = page.getByRole("region", { name: "Design panel" });
+    await page.getByRole("separator", { name: "Panel and canvas" }).focus();
+    await page.keyboard.press("Home");
+    await expect
+      .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+      .toBeLessThanOrEqual(240);
+
+    const h1 = section.getByRole("button", { name: /^Site text: Heading 1,/ });
+    await expect(h1).toContainText("H1 · 32 → 48 / 1.17");
+    const samples = section.locator(".nx-site-text__preview");
+    await expect(samples).toHaveCount(10);
+    // Whole: no sample is cut or scrolls, and each says all its words.
+    const cut = await samples.evaluateAll(elements =>
+      elements
+        .filter(
+          each =>
+            each.scrollWidth > each.clientWidth + 1 ||
+            getComputedStyle(each).textOverflow === "ellipsis"
+        )
+        .map(each => each.textContent)
+    );
+    expect(cut, "Default text samples cut short").toEqual([]);
+    await expect(samples.first()).toHaveText("Body text reads like this.");
+
+    // The heading samples in Fixture Serif, by its preview-only name, and
+    // the face loaded into the builder's own document.
+    const sample = (level: number) =>
+      section
+        .getByRole("button", {
+          name: new RegExp(`^Site text: Heading ${level},`),
+        })
+        .locator(".nx-site-text__preview");
+    const family = await sample(1).evaluate(
+      element => getComputedStyle(element).fontFamily
+    );
+    expect(family).toMatch(/^"?nx-panel-font-\d+"?,/);
+    const alias = family.split(",")[0]?.replace(/"/g, "").trim() ?? "";
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async name => {
+            await document.fonts.ready;
+            return [...document.fonts].some(
+              face =>
+                face.family.replace(/"/g, "") === name &&
+                face.status === "loaded"
+            );
+          }, alias),
+        { timeout: 30_000 }
+      )
+      .toBe(true);
+
+    // In the order of their sizes, the fluid H1 measured at the canvas.
+    const sizes: number[] = [];
+    for (const level of [1, 2, 3, 4, 5, 6]) {
+      sizes.push(
+        await sample(level).evaluate(element =>
+          Number.parseFloat(getComputedStyle(element).fontSize)
+        )
+      );
+    }
+    for (let at = 1; at < sizes.length; at += 1) {
+      expect(
+        sizes[at - 1],
+        `Heading ${at} over Heading ${at + 1}`
+      ).toBeGreaterThan(sizes[at] ?? Infinity);
+    }
+  } finally {
+    await countEveryPage(page.request);
+    await page.request.patch(SITE_STYLE, {
+      data: { tokens: before, fonts: beforeFonts, _overwrite: true },
+    });
   }
 });
