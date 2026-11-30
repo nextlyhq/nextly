@@ -385,6 +385,8 @@ describe("getDashboardActivity", () => {
     "Imported-User-7",
     // An id from another sign-in system: an underscore, and past 32 characters.
     "auth_user_0123456789abcdefghijklmnopqrstuvwxyz",
+    // Longer than MySQL's 191: PostgreSQL and SQLite keep any length.
+    `opaque-${"x".repeat(250)}`,
   ])("hands a person's id %s on as given, never respelled", async id => {
     const getRecentActivity = vi
       .fn()
@@ -403,7 +405,6 @@ describe("getDashboardActivity", () => {
     ["an agents value other than only", "agents=all"],
     ["an empty person", "for="],
     ["a person's id holding a NUL", "for=u1%00"],
-    ["a person longer than any user's id", `for=${"u".repeat(192)}`],
     ["a door there is none of", "door=fax"],
     ["an empty agent", "agent="],
     ["an agent name too long to be stored", `agent=${"x".repeat(192)}`],

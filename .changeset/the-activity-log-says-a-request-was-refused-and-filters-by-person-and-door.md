@@ -29,7 +29,7 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-The audit log can now record that an agent's request was refused, by whom and where: a record carries whether the approval request behind it was approved or refused. A refused request ran nothing, so it is recorded once, on the audit log, as its own decision; the activity log and Team activity list only what ran, approved requests among them ("Claude Code, for Sara Malik, approved on phone"). Records written before this hold no decision and read as approved, as before; `nextly migrate` adds the column.
+An audit record can now hold whether the approval request behind it was approved or refused, beside who decided it and where, ready for approval requests to record their decisions. A refused request ran nothing, so its decision belongs on the audit log as a record of its own; the activity log and Team activity list only what ran, approved requests among them ("Claude Code, for Sara Malik, approved on phone"). Records written before this hold no decision and read as approved, as before; `nextly migrate` adds the column.
 
 The dashboard's activity read narrows to agents only (`agents=only`), to the agents that acted for one person (`for`), and to one door (`door`), beside the agent and session filters. A session id is matched in the spelling it is stored in for every caller.
 

@@ -184,12 +184,12 @@ const AGENT_FILTER_QUERY = z.object({
       message: "Not an agent session's id.",
     }),
   agents: z.literal("only").optional(),
-  // A user's id as the users table holds it: any text up to its 191
-  // characters, since an install may bring ids from another sign-in system.
+  // A user's id as the users table holds it: any non-empty text, since an
+  // install may bring ids from another sign-in system, and PostgreSQL and
+  // SQLite keep ids of any length.
   for: z
     .string()
     .min(1, "Not a user's id.")
-    .max(191, "Not a user's id.")
     // PostgreSQL cannot hold a NUL, so one would fail the query: refused here.
     .refine(value => !holdsControlCharacter(value), "Not a user's id.")
     .optional(),
