@@ -23,14 +23,20 @@ describe("Media's loading outline", () => {
   it("draws the grid's tiles for someone who has never chosen a view", () => {
     const { container } = render(<MediaOutline />);
     expect(gridOutline(container)?.children).toHaveLength(12);
-    expect(container.querySelector("table")).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Loading media files"]')
+    ).toBeNull();
   });
 
-  it("draws the list's rows, and no tile, for someone who chose the list", () => {
+  it("draws the list's own loading rows, and no tile, for someone who chose the list", () => {
     window.localStorage.setItem(VIEW_KEY, "list");
     const { container } = render(<MediaOutline />);
     expect(gridOutline(container)).toBeNull();
-    expect(container.querySelector("table")).not.toBeNull();
+    // The rows the list itself draws while its first page loads, so the wait
+    // keeps one shape when Media takes it over.
+    expect(
+      container.querySelector('[aria-label="Loading media files"]')
+    ).not.toBeNull();
   });
 
   it("draws the grid's tiles for someone who chose the grid", () => {

@@ -49,10 +49,7 @@ import {
 } from "@admin/hooks/queries/useMedia";
 import { useCan } from "@admin/hooks/useCan";
 import { usePagination } from "@admin/hooks/usePagination";
-import {
-  usePersistedState,
-  usePersistedStringSet,
-} from "@admin/hooks/usePersistedState";
+import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
 import { copyableMediaUrl } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
@@ -73,11 +70,9 @@ import {
   useUndoMediaDelete,
 } from "./media-library-queries";
 import {
-  isMediaViewMode,
-  MEDIA_VIEW_MODE_KEY,
-  type MediaViewMode,
   setMediaLibraryView,
   useMediaLibraryView,
+  useMediaViewMode,
 } from "./media-library-view";
 import { MediaBulkActionBar } from "./MediaBulkActionBar";
 import { MediaDeleteDialog } from "./MediaDeleteDialog";
@@ -247,16 +242,9 @@ export function MediaLibrary({
     defaultSortOrder
   );
 
-  // State: UI. The grid is the default, as the agreed Media design opens;
-  // the choice persists per browser. It is read for the first render, since
-  // Media is drawn only in the browser, so a person who chose the list never
-  // sees the grid first (or the reverse).
-  const [viewMode, setViewMode] = usePersistedState<MediaViewMode>(
-    MEDIA_VIEW_MODE_KEY,
-    "grid",
-    isMediaViewMode,
-    { readOnFirstRender: true }
-  );
+  // State: UI. The grid is the default; the choice is kept per browser and
+  // drawn from the first render.
+  const [viewMode, setViewMode] = useMediaViewMode();
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
 

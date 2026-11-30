@@ -39,7 +39,6 @@ import type {
   NextlyColumn,
   RowAction,
 } from "@admin/components/ui/table/data-table";
-import { DEFAULT_MEDIA_SKELETON_COUNT } from "@admin/constants/media";
 import {
   formatFileSize,
   formatUploadedDate,
@@ -50,6 +49,8 @@ import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
 
 import { isOnFirstScreen, MediaPicture } from "../MediaCard/MediaPicture";
+
+import { MediaListLoading } from "./MediaListLoading";
 
 /**
  * A row's picture, as the grid's tiles draw theirs: it arrives as
@@ -63,14 +64,17 @@ function RowPicture({
   item: Media;
   eager: boolean;
 }): JSX.Element {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <MediaTypeIcon mimeType={item.mimeType} />;
+  const src = mediaImageSrc(item, { purpose: "tile" });
+  // The address that failed, not a flag: a replaced file comes back under a
+  // new address, which is tried afresh.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (failedSrc === src) return <MediaTypeIcon mimeType={item.mimeType} />;
   return (
     <MediaPicture
-      src={mediaImageSrc(item, { purpose: "tile" })}
+      src={src}
       alt={item.altText || item.originalFilename}
       eager={eager}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className="block max-h-full max-w-full object-contain"
     />
   );
@@ -307,30 +311,9 @@ export function MediaListView({
     };
   }, [onEdit, onCopyUrl, onDownload, onDelete]);
 
-  // Loading state
+  // Loading state: the rows Media's loading outline draws too.
   if (isLoading) {
-    return (
-      <div
-        className={cn("space-y-2", className)}
-        aria-busy="true"
-        aria-label="Loading media files"
-      >
-        {Array.from({ length: DEFAULT_MEDIA_SKELETON_COUNT }).map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-4 p-3 rounded-md  border border-border animate-pulse"
-          >
-            <div className="w-10 h-10 rounded-md bg-muted" />
-            <div className="flex-1 space-y-1.5">
-              <div className="h-3.5 w-48 bg-muted rounded-sm" />
-              <div className="h-3 w-24 bg-muted rounded-sm" />
-            </div>
-            <div className="h-3 w-16 bg-muted rounded-sm" />
-            <div className="h-3 w-20 bg-muted rounded-sm" />
-          </div>
-        ))}
-      </div>
-    );
+    return <MediaListLoading className={className} />;
   }
 
   // Error state (same as MediaGrid for consistency)

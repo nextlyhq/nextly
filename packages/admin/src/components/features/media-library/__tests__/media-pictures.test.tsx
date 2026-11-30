@@ -154,6 +154,39 @@ describe("a picture still downloading", () => {
     expect(box?.querySelector("svg")).not.toBeNull();
   });
 
+  it("tries a replaced file's picture afresh in the row after the old one failed", () => {
+    const { rerender } = render(<MediaListView media={[media(1)]} />);
+    fireEvent.error(listTable().getByRole("img", { name: "Photo 1" }));
+    expect(listTable().queryByRole("img", { name: "Photo 1" })).toBeNull();
+
+    // The same item, its file replaced: a new address.
+    rerender(
+      <MediaListView
+        media={[media(1, { thumbnailUrl: "/uploads/thumb_photo-1-v2.jpg" })]}
+      />
+    );
+    expect(listTable().getByRole("img", { name: "Photo 1" })).toHaveAttribute(
+      "src",
+      "/uploads/thumb_photo-1-v2.jpg"
+    );
+  });
+
+  it("tries a replaced file's picture afresh in the tile after the old one failed", () => {
+    const { rerender } = render(<MediaCard media={media(1)} />);
+    fireEvent.error(screen.getByRole("img", { name: "Photo 1" }));
+    expect(screen.queryByRole("img", { name: "Photo 1" })).toBeNull();
+
+    rerender(
+      <MediaCard
+        media={media(1, { thumbnailUrl: "/uploads/thumb_photo-1-v2.jpg" })}
+      />
+    );
+    expect(screen.getByRole("img", { name: "Photo 1" })).toHaveAttribute(
+      "src",
+      "/uploads/thumb_photo-1-v2.jpg"
+    );
+  });
+
   it("holds the row's 40 px box with the same backdrop as a tile", () => {
     const box = renderRow(media(1)).parentElement;
 

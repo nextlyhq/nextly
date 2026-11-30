@@ -88,7 +88,9 @@ export function MediaCard({
   eager = false,
   className = "",
 }: MediaTileProps): React.JSX.Element {
-  const [imageError, setImageError] = useState(false);
+  // The address that failed, not a flag: a replaced file comes back under a
+  // new address, which is tried afresh.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const MediaTypeIcon = getMediaTypeIcon(media.mimeType);
   const isImage = getMediaType(media.mimeType) === "image";
@@ -96,6 +98,8 @@ export function MediaCard({
   // points at; a document or a video has no alt text to miss.
   const missingAltText = isImage && !media.altText;
   const name = media.originalFilename || media.filename;
+  const src = mediaImageSrc(media, { purpose: "tile" });
+  const imageError = failedSrc === src;
 
   // Handle card click (not checkbox or actions)
   const handleCardClick = () => {
@@ -166,10 +170,10 @@ export function MediaCard({
       >
         {!imageError && media.url && isImage ? (
           <MediaPicture
-            src={mediaImageSrc(media, { purpose: "tile" })}
+            src={src}
             alt={media.altText || name}
             eager={eager}
-            onError={() => setImageError(true)}
+            onError={() => setFailedSrc(src)}
             className="h-full w-full object-contain"
           />
         ) : null}
