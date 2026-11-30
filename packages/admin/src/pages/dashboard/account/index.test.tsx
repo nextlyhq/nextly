@@ -479,10 +479,12 @@ describe("the account page", () => {
     await user.click(screen.getByRole("tab", { name: "Security" }));
 
     expect(await screen.findByText("plugin tab body")).toBeVisible();
-    for (const name of ["Profile", "Language", "Notifications"]) {
-      expect(
-        screen.getByRole("region", { name, hidden: true })
-      ).not.toBeVisible();
+    // Every section of the page's own tab is still there, hidden with it.
+    expect(sectionNames()).toEqual(["Profile", "Language", "Notifications"]);
+    for (const section of document.querySelectorAll(
+      "section[aria-labelledby]"
+    )) {
+      expect(section).not.toBeVisible();
     }
   });
 
