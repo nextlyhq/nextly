@@ -14,6 +14,10 @@
  * keyboard, with no script (`menu-dropdown.tsx`); a browser with no popover
  * lists them under their top link instead.
  *
+ * Below the screen size its author chose, its links fold into a "☰" button
+ * that opens them as a panel over the page, with no script
+ * (`menu-phone.tsx`).
+ *
  * A Menu with no link to draw draws nothing on the page a visitor is
  * served. Where an author is looking (the editor's canvas), it draws an empty
  * landmark box instead, which the editor draws its first question and its
@@ -25,7 +29,7 @@ import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
-import { outlineAreaOf } from "../outline";
+import { outlineAreaOf, outlineScreenSizesOf } from "../outline";
 
 import { INTERACTIVE } from "./categories";
 import {
@@ -41,7 +45,18 @@ import {
   menuLinksOf,
   type MenuLink,
 } from "./menu-links";
+import { MENU_LOOK_DEFAULTS, MenuLooks } from "./menu-looks";
 import { markOf, topMarkOf } from "./menu-marks";
+import {
+  MENU_PHONE_PARTS,
+  MenuRules,
+  PHONE_MENU_ALWAYS,
+  PHONE_MENU_NEVER,
+  PhoneMenu,
+  menuLandmarkAttributes,
+  phoneMenuWidthOf,
+  type PhoneMenuSetup,
+} from "./menu-phone";
 import { addressLinkFor, linksToEntry, readClaimOf, text, url } from "./props";
 
 /** The block's type, as stored on its node. */
@@ -98,6 +113,18 @@ export interface MenuProps {
   links?: readonly Readonly<Record<string, unknown>>[];
   /** Its name for screen readers, in place of "Main menu" or "Menu". */
   ariaLabel?: string;
+  /**
+   * Where "☰" shows: a screen size's id (that size and smaller), `never` or
+   * `always`. Unset, or a size the site no longer has: the first screen size
+   * below Desktop.
+   */
+  phoneMenuOn?: string;
+  /** Whether "☰" shows the word Menu beside it; on unless set false. */
+  showMenuWord?: boolean;
+  /** Where the phone panel opens: below the header (the default), or full screen. */
+  phoneMenuOpens?: "below" | "full";
+  /** How its links are laid out: across (the default), or down. */
+  direction?: "across" | "down";
 }
 
 /** An entry a link names, by reference. */
@@ -272,23 +299,76 @@ async function renderMenu({
   const name =
     text(props.ariaLabel).trim() ||
     (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
-  // What the menu's dropdowns are named by, unique on the page.
+  // What the menu's dropdowns and panel are named by, unique on the page.
   const stem = menuStemOf(node.id, ctx.itemPosition);
+  const list = (
+    <ul className={partClass("list")}>
+      {items.map((item, index) => (
+        <MenuItem
+          key={item.top.id}
+          item={item}
+          stem={stem}
+          index={index}
+          partClass={partClass}
+        />
+      ))}
+    </ul>
+  );
+  const phone = phoneSetupOf(props, ctx, stem);
   return (
-    <nav className={className} aria-label={name}>
-      <ul className={partClass("list")}>
-        {items.map((item, index) => (
-          <MenuItem
-            key={item.top.id}
-            item={item}
-            stem={stem}
-            index={index}
-            partClass={partClass}
-          />
-        ))}
-      </ul>
+    <nav
+      className={className}
+      aria-label={name}
+      {...menuLandmarkAttributes(phone, props.direction === "down")}
+    >
+      <MenuRules />
+      <MenuLooks partClass={partClass} />
+      {phone === undefined ? (
+        list
+      ) : (
+        <PhoneMenu
+          setup={phone}
+          buttonClass={partClass("menu-button")}
+          panelClass={partClass("phone-menu")}
+          closeClass={partClass("close")}
+          list={list}
+        />
+      )}
     </nav>
   );
+}
+
+/**
+ * How a menu's phone menu is drawn, or `undefined` for none: "Never", or no
+ * screen size known to show it at. The screen sizes are the ones the page's
+ * styles are compiled under, so "☰" shows where the site's sizes say.
+ */
+function phoneSetupOf(
+  props: MenuProps,
+  ctx: PageContext,
+  stem: string
+): PhoneMenuSetup | undefined {
+  const width = phoneMenuWidthOf(
+    props.phoneMenuOn,
+    outlineScreenSizesOf(ctx.outline)
+  );
+  if (width === "never") return undefined;
+  // Node ids are unique only within one part of the page, so a header's and
+  // a footer's menus may share one: the panel's id names the part too.
+  const area = outlineAreaOf(ctx.outline);
+  return {
+    width,
+    panelId: `nx-menu-${area}-${stem}-panel`,
+    // "Below the header" only where there is one above it: a menu elsewhere
+    // may sit low on the screen, with no room under it.
+    opens:
+      props.phoneMenuOpens === "full"
+        ? "full"
+        : area === "header"
+          ? "below"
+          : "top",
+    showWord: props.showMenuWord !== false,
+  };
 }
 
 /** No space a reset stylesheet would leave around a list. */
@@ -314,7 +394,7 @@ const MENU_PARTS = {
           display: "flex",
           flexWrap: "wrap",
           alignItems: "flex-start",
-          gap: "0.25rem 1rem",
+          // Its gap and alignment are the Menu's own values (`menu-looks.tsx`).
           listStyleType: "none",
           margin: NO_MARGIN,
           padding: { inlineStart: "0" },
@@ -333,7 +413,6 @@ const MENU_PARTS = {
           alignItems: "center",
           minHeight: "24px",
           minWidth: "24px",
-          color: "inherit",
           textDecoration: "none",
         },
       },
@@ -342,13 +421,14 @@ const MENU_PARTS = {
   },
   "current-link": {
     baseStyles: {
-      base: { base: { textDecoration: "underline 2px", fontWeight: 600 } },
+      base: { base: { textDecoration: "underline 2px" } },
     },
   },
   "current-area": {
     baseStyles: { base: { base: { textDecoration: "underline 1px" } } },
   },
   ...MENU_DROPDOWN_PARTS,
+  ...MENU_PHONE_PARTS,
 } as const;
 
 /** What a new Menu stores: no links, so nothing is saved as sample content. */
@@ -368,8 +448,45 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     keywords: ["menu", "nav", "navigation", "links", "header"],
   },
   parts: MENU_PARTS,
+  // Its parts' looks, as Style values on the menu itself: defaults from the
+  // site's variables.
+  baseStyles: MENU_LOOK_DEFAULTS,
   props: {
     links: MENU_LINKS_PROP,
+    phoneMenuOn: {
+      section: "Phone menu",
+      label: "Show ☰ menu on",
+      type: "select",
+      // The site's own screen sizes join these where the editor offers them;
+      // left unset, the first screen size below Desktop.
+      options: [PHONE_MENU_NEVER, PHONE_MENU_ALWAYS],
+      optionLabels: {
+        [PHONE_MENU_NEVER]: "Never",
+        [PHONE_MENU_ALWAYS]: "All screen sizes",
+      },
+    },
+    showMenuWord: {
+      section: "Phone menu",
+      label: "Show the word Menu",
+      type: "checkbox",
+      whenUnset: true,
+    },
+    phoneMenuOpens: {
+      section: "Phone menu",
+      label: "Phone menu opens",
+      type: "select",
+      options: ["below", "full"],
+      optionLabels: { below: "Below the header", full: "Full screen" },
+      whenUnset: "below",
+    },
+    direction: {
+      label: "Direction",
+      type: "select",
+      options: ["across", "down"],
+      optionLabels: { across: "Across", down: "Down" },
+      hint: "Down suits a footer or a side menu.",
+      whenUnset: "across",
+    },
     ariaLabel: {
       label: "Screen reader label",
       hint: 'Left empty, it is "Main menu" in the site header and "Menu" elsewhere.',
@@ -390,6 +507,9 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     shadow: true,
     effects: true,
     position: true,
+    // Its parts: links in each state, the current link and area, a
+    // dropdown, the ☰ button and the phone panel.
+    menu: true,
   },
   // A navigation landmark of links: flow content that is interactive.
   contentModel: () => ({ is: ["flow", "interactive"] }),
