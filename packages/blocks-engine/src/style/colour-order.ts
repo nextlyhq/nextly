@@ -67,7 +67,8 @@ export type OrderMove =
 
 /**
  * The order after one item of a list moved, or `undefined` where nothing
- * moves (past either end, onto itself, or an item the list does not hold).
+ * moves (past either end, onto itself, an item the list does not hold, or
+ * an order grown past what the site can store).
  *
  * `listed` is the list as it is shown now. The whole list is written in its
  * new order after every other entry, which keep their places: each list
@@ -100,5 +101,8 @@ export function orderWithMove(
   if (to === from) return undefined;
   const moved = [...rest.slice(0, to), identity, ...rest.slice(to)];
   const mine = new Set(listed);
-  return [...(order ?? []).filter(id => !mine.has(id)), ...moved];
+  const next = [...(order ?? []).filter(id => !mine.has(id)), ...moved];
+  // An order the site would refuse to store is no move at all: written, the
+  // save would drop every list's order with it.
+  return isColourOrder(next) ? next : undefined;
 }

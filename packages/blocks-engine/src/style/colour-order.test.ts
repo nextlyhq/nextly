@@ -109,6 +109,11 @@ describe("orderWithMove", () => {
     ).toEqual(["a", "c", "b"]);
   });
 
+  it("moves nothing rather than write an order past what the site can store", () => {
+    const full = Array.from({ length: 1000 }, (_, at) => `gone.${at}`);
+    expect(orderWithMove(full, ["a", "b"], "a", { by: 1 })).toBeUndefined();
+  });
+
   it("writes an order the site can store", () => {
     const moved = orderWithMove(["color.text"], listed, "space.md", { by: 1 });
     expect(isColourOrder(moved)).toBe(true);

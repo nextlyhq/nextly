@@ -90,6 +90,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { parseColour, toHex } from "@nextlyhq/ui/color";
 
+import { colourOrder } from "../panels/design/colour-groups";
 import {
   lengthFamilyOf,
   variableGroupOf,
@@ -418,7 +419,8 @@ function offeredTokens(
   const resolved = resolveSiteTokens(tokens);
   const built = inListedOrder(
     emittableTokens(resolved, mode).map(token => siteVariableOf(token, mode)),
-    listedOrder(resolved, mode)
+    listedOrder(resolved, mode),
+    colourOrder(resolved)
   );
   byMode.set(mode, built);
   cache.set(tokens, byMode);
@@ -435,7 +437,9 @@ function offeredTokens(
  */
 function inListedOrder(
   variables: readonly SiteVariable[],
-  order: readonly string[]
+  order: readonly string[],
+  /** The colours' own order, which every colour is ranked by. */
+  colours: readonly string[]
 ): SiteVariable[] {
   const listOf = (variable: SiteVariable): string => variableGroupOf(variable);
   const lists = new Map<string, SiteVariable[]>();
@@ -448,7 +452,11 @@ function inListedOrder(
   for (const [key, list] of lists) {
     lists.set(
       key,
-      inStoredOrder(list, variable => variable.identity, order)
+      inStoredOrder(
+        list,
+        variable => variable.identity,
+        key === "colours" ? colours : order
+      )
     );
   }
   const taken = new Map<string, number>();

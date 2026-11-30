@@ -510,6 +510,26 @@ describe("the order a picker lists variables in", () => {
     ]);
   });
 
+  it("keeps a colour in the colour order even where its code name reads like a line height", () => {
+    const odd: SiteTokenSet = {
+      tokens: [
+        dim("font-size.probe", "16px"),
+        { name: "color.accent", kind: "color", values: { light: "#123456" } },
+        {
+          name: "line-height.probe",
+          kind: "color",
+          values: { light: "#654321" },
+        },
+      ],
+      order: ["line-height.probe", "color.accent"],
+    };
+    expect(
+      variablesFor(COLOR, odd)
+        .map(token => token.name)
+        .filter(name => name === "line-height.probe" || name === "color.accent")
+    ).toEqual(["line-height.probe", "color.accent"]);
+  });
+
   it("lists an older site's values as stored when its order holds colours only", () => {
     const older: SiteTokenSet = { ...SET, order: ["color.text"] };
     expect(site(older, PADDING_START)).toEqual([
