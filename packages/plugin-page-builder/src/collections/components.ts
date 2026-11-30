@@ -61,11 +61,6 @@ export function componentsCollection(
   return defineCollection({
     slug: COMPONENTS_SLUG,
     labels: { singular: "Component", plural: "Components" },
-    // Under the list's name: its family, which every row's Reuse mark
-    // repeats. The builder glossary's words (REUSE_FAMILY_WORDS), kept here
-    // because this config is read on the server; the test holds them.
-    description:
-      "Linked: change one, and every page that uses it changes.",
     fields: [
       text({ name: "title", required: true }),
       // Kept once for every language: an identifier code and other documents

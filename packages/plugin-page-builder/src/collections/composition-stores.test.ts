@@ -12,8 +12,6 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { REUSE_FAMILY_WORDS } from "@nextlyhq/builder";
-
 import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
 import { PATTERN_GRANULARITIES } from "../library-contract";
 import { pageBuilder } from "../plugin";
@@ -23,7 +21,7 @@ import { COMPONENTS_SLUG, componentsCollection } from "./components";
 import { LAYOUTS_SLUG, layoutsCollection } from "./layouts";
 import { pagesCollection } from "./pages";
 import { PATTERNS_SLUG, patternsCollection } from "./patterns";
-import { TEMPLATES_SLUG, templatesCollection } from "./templates";
+import { TEMPLATES_SLUG } from "./templates";
 
 /** A field as the collection config carries it, before any narrowing. */
 interface DeclaredField {
@@ -420,20 +418,5 @@ describe("a Layout row names no variant", () => {
     // The control: the row does carry the fields it is supposed to, so this
     // is an assertion about `variant` rather than about an empty row.
     expect(rowFields.map(field => field.name)).toEqual(["area", "component"]);
-  });
-});
-
-describe("each library's list says its family under its name", () => {
-  it("says Linked on Components, Header & footer and Collection templates, and Copy on Saved sections", () => {
-    const description = (config: unknown) =>
-      (config as { description?: string }).description;
-    expect(description(componentsCollection())).toBe(
-      REUSE_FAMILY_WORDS.componentsLine
-    );
-    expect(description(layoutsCollection())).toBe(REUSE_FAMILY_WORDS.linkedTip);
-    expect(description(templatesCollection())).toBe(
-      REUSE_FAMILY_WORDS.linkedTip
-    );
-    expect(description(patternsCollection())).toBe(REUSE_FAMILY_WORDS.copyTip);
   });
 });

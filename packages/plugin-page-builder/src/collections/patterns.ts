@@ -69,11 +69,6 @@ export function patternsCollection(): CollectionConfig {
   return defineCollection({
     slug: PATTERNS_SLUG,
     labels: { singular: "Saved section", plural: "Saved sections" },
-    // Under the list's name: its family, which every row's Reuse mark
-    // repeats. The builder glossary's words (REUSE_FAMILY_WORDS), kept here
-    // because this config is read on the server; the test holds them.
-    description:
-      "Copy: added to a page as a copy. Changing it changes only that page.",
     fields: [
       text({ name: "title", required: true }),
       // Unique, so two patterns cannot answer to one name. Uniqueness is

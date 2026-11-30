@@ -87,11 +87,6 @@ export function templatesCollection(): CollectionConfig {
   return defineCollection({
     slug: TEMPLATES_SLUG,
     labels: { singular: "Collection template", plural: "Collection templates" },
-    // Under the list's name: its family, which every row's Reuse mark
-    // repeats. The builder glossary's words (REUSE_FAMILY_WORDS), kept here
-    // because this config is read on the server; the test holds them.
-    description:
-      "Linked: change it once, and every page that uses it changes.",
     fields: [
       // Bounded on every write path, so a long title is refused alike on every
       // dialect rather than fitting one database's column and not another's.
