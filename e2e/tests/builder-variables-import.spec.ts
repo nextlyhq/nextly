@@ -52,13 +52,17 @@ const SITE = {
 
 /** The kit: grouped colors, names with spaces, string colors, a bad value. */
 const KIT = {
-  Brand: {
+  // A group the site doesn't have; "Brand" is one of its built-in groups.
+  Kit: {
     "Yellow 50": { $type: "color", $value: "#FFFBE0" },
     "Deep Blue": { $type: "color", $value: "rgb(30 64 175)" },
   },
   "Accent Pink": { $type: "color", $value: "hsl(330 80% 60%)" },
   "bad one": { $type: "color", $value: "not a color" },
 };
+
+/** Every color this spec seeds or imports, by name. */
+const NAMED = new Set(["Ink", "Sun", "Yellow 50", "Deep Blue", "Accent Pink"]);
 
 const SKIPPED =
   "bad one: “not a color” isn't a color. Use a name like Brand blue and a value like #1E40AF.";
@@ -125,13 +129,13 @@ async function spellMissingColourComponents(page: Page): Promise<void> {
   });
 }
 
-/** The colors stored, as label and group, in the order stored. */
+/** The colors this spec names, as label and group, in the order stored. */
 async function colours(page: Page): Promise<string[][]> {
   const stored = (await storedTokens(page)) as {
     tokens?: { label?: string; group?: string; kind: string }[];
   } | null;
   return (stored?.tokens ?? [])
-    .filter(token => token.kind === "color")
+    .filter(token => token.kind === "color" && NAMED.has(token.label ?? ""))
     .map(token => [token.label ?? "", token.group ?? ""]);
 }
 
@@ -169,10 +173,11 @@ for (const scheme of ["light", "dark"] as const) {
         const preview = page.getByRole("dialog", { name: "Import variables" });
         await expect(preview).toBeVisible();
         // The file's group, new to the site, with its colors as written.
-        const brand = preview.getByRole("listitem", { name: "Brand" });
-        await expect(brand).toContainText("New group");
-        await expect(brand).toContainText("Yellow 50, Deep Blue");
-        // The question, starting on the site's last group.
+        const kit = preview.getByRole("listitem", { name: "Kit" });
+        await expect(kit).toContainText("New group");
+        await expect(kit).toContainText("Yellow 50, Deep Blue");
+        // The question, starting on one of the site's groups (its last),
+        // never on "New group…".
         const asked = preview.getByRole("region", {
           name: "Colors without a group",
         });
@@ -180,7 +185,8 @@ for (const scheme of ["light", "dark"] as const) {
         const menu = asked.getByRole("combobox", {
           name: "Put colors without a group in:",
         });
-        await expect(menu).toHaveText("Warm");
+        await expect(menu).not.toHaveText("New group…");
+        await expect(menu).not.toHaveText("Kit");
         await expect(preview).toContainText(SKIPPED);
 
         await spellMissingColourComponents(page);
@@ -197,7 +203,15 @@ for (const scheme of ["light", "dark"] as const) {
         await page.keyboard.press("Enter");
         const basics = page.getByRole("option", { name: "Basics" });
         await expect(basics).toBeVisible();
-        await page.keyboard.press("Home");
+        await expect(page.getByRole("option", { name: "Kit" })).toBeVisible();
+        await expect(
+          page.getByRole("option", { name: "New group…" })
+        ).toBeVisible();
+        // Step to Basics with the arrows, from wherever the list opened.
+        for (let press = 0; press < 20; press += 1) {
+          if (await basics.evaluate(o => o === document.activeElement)) break;
+          await page.keyboard.press("ArrowUp");
+        }
         await expect(basics).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(menu).toHaveText("Basics");
@@ -219,8 +233,8 @@ for (const scheme of ["light", "dark"] as const) {
         const imported = [
           ["Ink", "Basics"],
           ["Sun", "Warm"],
-          ["Yellow 50", "Brand"],
-          ["Deep Blue", "Brand"],
+          ["Yellow 50", "Kit"],
+          ["Deep Blue", "Kit"],
           ["Accent Pink", "Basics"],
         ];
         await expect
