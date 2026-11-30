@@ -52,12 +52,13 @@ const starOf = (classes: readonly NamedClass[], type: string) =>
   starredLooksOf(classes).get(type)?.id;
 
 describe("a new block style", () => {
-  it("is made from the block's own style while no style carries ★", () => {
+  it("starts from the block's own style: the site's edits to its base", () => {
     const plan = newBlockStylePlan(
       library,
       "core/button",
       " Ghost ",
       "Button",
+      { from: "own" },
       mint
     );
     if (!plan.ok) throw new Error(plan.reason);
@@ -73,7 +74,7 @@ describe("a new block style", () => {
     });
   });
 
-  it("is made from the own style the compiler reads, where a library holds two", () => {
+  it("starts from the own style the compiler reads, where a library holds two", () => {
     // Later in the array, first in the library's order: the one the page uses.
     const red: NamedClass = {
       ...primary,
@@ -88,42 +89,131 @@ describe("a new block style", () => {
       "core/button",
       "Ghost",
       "Button",
+      { from: "own" },
       mint
     );
     if (!plan.ok) throw new Error(plan.reason);
     expect(plan.classes.at(-1)?.styles).toEqual(values({ color: "purple" }));
   });
 
-  it("is made from the ★ style's values once one carries it", () => {
-    const starred = withDefaultBlockStyle(library, "core/button", outline.id);
+  it("starts from the style picked, a copy of its values, and takes none of its marks", () => {
+    // Outline carrying every mark a style can: ★, hidden and locked.
+    const marked = library.map(entry =>
+      entry === outline
+        ? { ...outline, hidden: true as const, locked: true as const }
+        : entry
+    );
+    const starred = withDefaultBlockStyle(marked, "core/button", outline.id);
     const plan = newBlockStylePlan(
       starred,
       "core/button",
       "Ghost",
       "Button",
+      { from: "style", id: outline.id },
       mint
     );
     if (!plan.ok) throw new Error(plan.reason);
     expect(plan.classes.at(-1)?.styles).toEqual(values({ color: "red" }));
-    // A copy, so editing the new style never edits the ★ one.
+    // A copy, so editing the new style never edits the one it started from.
     expect(plan.classes.at(-1)?.styles).not.toBe(outline.styles);
     // Never ★ itself: the ★ stays where the author put it.
     expect(starOf(plan.classes, "core/button")).toBe(outline.id);
+    for (const mark of ["starred", "hidden", "locked"]) {
+      expect(plan.classes.at(-1)).not.toHaveProperty(mark);
+    }
+  });
+
+  it("starts Blank with no values of its own, so the block's base look shows", () => {
+    const plan = newBlockStylePlan(
+      library,
+      "core/button",
+      "Plain",
+      "Button",
+      { from: "blank" },
+      mint
+    );
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(plan.classes.at(-1)).toEqual({
+      id: "new-id",
+      slug: "button-plain",
+      label: "Plain",
+      orderIndex: 3,
+      blockType: "core/button",
+      styles: {},
+    });
+  });
+
+  it("is refused a start that is gone, or that belongs to another block type", () => {
+    const gone = {
+      ok: false,
+      reason: "This block style is no longer on the site.",
+    };
+    expect(
+      newBlockStylePlan(
+        library,
+        "core/button",
+        "Ghost",
+        "Button",
+        { from: "style", id: "removed" },
+        mint
+      )
+    ).toEqual(gone);
+    const rounded: NamedClass = {
+      id: "look:core/image:rounded",
+      slug: "image-rounded",
+      label: "Rounded",
+      orderIndex: 3,
+      blockType: "core/image",
+      styles: values({ borderRadius: "12px" }),
+    };
+    expect(
+      newBlockStylePlan(
+        [...library, rounded],
+        "core/button",
+        "Ghost",
+        "Button",
+        { from: "style", id: rounded.id },
+        mint
+      )
+    ).toEqual(gone);
+    // A block's own style is started from as "own", never by its id.
+    expect(
+      newBlockStylePlan(
+        library,
+        "core/button",
+        "Ghost",
+        "Button",
+        { from: "style", id: primary.id },
+        mint
+      )
+    ).toEqual(gone);
+    // A type with no own style on the site has none to start from.
+    expect(
+      newBlockStylePlan(
+        library,
+        "core/image",
+        "Ghost",
+        "Image",
+        { from: "own" },
+        mint
+      )
+    ).toEqual(gone);
   });
 
   it("is refused a name the block type already has, or none", () => {
+    const own = { from: "own" } as const;
     expect(
-      newBlockStylePlan(library, "core/button", "outline", "Button", mint)
+      newBlockStylePlan(library, "core/button", "outline", "Button", own, mint)
     ).toEqual({
       ok: false,
       reason:
         "Button already has a style named “outline”. Choose another name.",
     });
     expect(
-      newBlockStylePlan(library, "core/button", "  ", "Button", mint)
+      newBlockStylePlan(library, "core/button", "  ", "Button", own, mint)
     ).toEqual({ ok: false, reason: "A block style needs a name." });
     expect(
-      newBlockStylePlan(library, "core/button", "!!", "Button", mint)
+      newBlockStylePlan(library, "core/button", "!!", "Button", own, mint)
     ).toEqual({
       ok: false,
       reason: "Use at least one letter or digit in the name.",
@@ -136,6 +226,7 @@ describe("a new block style", () => {
       "core/image",
       "Card",
       "Image",
+      { from: "blank" },
       mint
     );
     if (!plan.ok) throw new Error(plan.reason);
