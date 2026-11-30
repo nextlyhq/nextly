@@ -569,6 +569,33 @@ describe("the canvas frame on a page the site serves", () => {
     expect(frame.hasAttribute("src")).toBe(false);
   });
 
+  it("says again why it falls back from a new source refused for the same reason", () => {
+    const onSourceFallback =
+      vi.fn<(reason: CanvasFrameFallback | null) => void>();
+    const elsewhere = "https://elsewhere.example/canvas";
+    const { rerender } = render(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={siteSource(elsewhere)}
+        onSourceFallback={onSourceFallback}
+      />
+    );
+    expect(onSourceFallback).toHaveBeenCalledTimes(1);
+    // The host forgets the reason when it tries again; a new source that is
+    // refused just the same is said again, or the host shows nothing.
+    rerender(
+      <CanvasFrame
+        width={1280}
+        title="Home"
+        source={siteSource(elsewhere)}
+        onSourceFallback={onSourceFallback}
+      />
+    );
+    expect(onSourceFallback).toHaveBeenCalledTimes(2);
+    expect(onSourceFallback).toHaveBeenLastCalledWith("other-origin");
+  });
+
   it("tries a new route afresh after an earlier one was refused", () => {
     const onSourceFallback =
       vi.fn<(reason: CanvasFrameFallback | null) => void>();
@@ -953,7 +980,7 @@ describe("the canvas frame while the site's page is on its way", () => {
       vi.advanceTimersByTime(400);
     });
     expect(queryByText(LOADER)).not.toBeNull();
-    expect(container.querySelector("[data-testid=page]")).toBeNull();
+    expect(frameDocument(frame).querySelector("[data-testid=page]")).toBeNull();
   });
 
   it("gives way to the page once the site has hydrated it", async () => {
