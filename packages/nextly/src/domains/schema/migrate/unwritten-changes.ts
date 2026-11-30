@@ -63,6 +63,8 @@ import {
 import { pendingChanges } from "../pending/plan-pending";
 import type { Operation } from "../pipeline/diff/types";
 
+import { unaccountedHandWritten } from "./hand-written-history";
+
 /** The declared entities, as `migrate:create` generates from them. */
 export interface DeclaredEntities {
   collections: readonly MinimalConfigEntity[];
@@ -121,6 +123,13 @@ export interface UnwrittenChanges {
    * newest snapshot asks for (`besideNotRecorded`): a notice, never a change.
    */
   besideNotRecorded?: readonly BesideFile[];
+  /**
+   * The hand-written migrations that change the schema with no snapshot accounting for them
+   * (`unaccountedHandWritten`), in the order they run. Present only where there is one, and then
+   * every list above is empty: the newest snapshot is not the schema the migrations make, so no
+   * difference from it is a change no migration records.
+   */
+  unverifiable?: readonly string[];
 }
 
 /** Whether `changes` names nothing. */
@@ -509,6 +518,24 @@ export async function unwrittenChangesOf(
     components: inputs.components,
   };
   const latest = inputs.latest;
+  // While a hand-written migration changes the schema with no snapshot accounting for it, what
+  // the configuration holds beyond the newest snapshot may be what that migration makes, so
+  // nothing is listed as pending: `migrate:check` and `migrate:create` name the migration, and
+  // `nextly migrate`, the production start and `migrate:fresh` see no change to refuse.
+  const unverifiable = await unaccountedHandWritten(
+    args.migrationsDir,
+    args.dialect
+  );
+  if (unverifiable.length > 0) {
+    return {
+      tables: [],
+      beside: [],
+      settings: [],
+      permissions: [],
+      noSnapshot: latest === null,
+      unverifiable,
+    };
+  }
   // A template's older-format snapshot is read as the tables its listed
   // entities were made with (`template-start.ts`), so a collection, a Single
   // or a top-level field added or removed since is a table difference like

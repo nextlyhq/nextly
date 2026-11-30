@@ -843,6 +843,37 @@ describe("snapshot-io", () => {
       ).toThrow(/snapshot.tables to be an array/);
     });
 
+    // The hand-written migrations a snapshot's schema holds: absent on every snapshot recorded
+    // before the record existed, which accounts for none, and only a list of names when present.
+    it("reads the hand-written migrations a snapshot accounts for", () => {
+      const parsed = parseSnapshotFile(
+        JSON.stringify({
+          version: 1,
+          migrationHash: VALID_HASH,
+          snapshot: { tables: [] },
+          accountsFor: ["20261102_000000_000_add_slug"],
+        }),
+        "test.snapshot.json"
+      );
+      expect(parsed.accountsFor).toEqual(["20261102_000000_000_add_slug"]);
+    });
+
+    it("refuses an accountsFor that is not a list of migrations' names", () => {
+      for (const accountsFor of ["20261102_000000_000_add_slug", [1], null]) {
+        expect(() =>
+          parseSnapshotFile(
+            JSON.stringify({
+              version: 1,
+              migrationHash: VALID_HASH,
+              snapshot: { tables: [] },
+              accountsFor,
+            }),
+            "test.snapshot.json"
+          )
+        ).toThrow(/expected accountsFor to list migrations' names/);
+      }
+    });
+
     it("includes the filename in the error message for findability", () => {
       try {
         parseSnapshotFile(

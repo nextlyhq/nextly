@@ -132,6 +132,14 @@ export interface SnapshotFile {
    * history that was one line when it was written.
    */
   merges?: string[];
+  /**
+   * The hand-written migrations (`migrate:create --blank`, which have no snapshot of their own)
+   * whose changes this snapshot's schema holds, by base name. Only a snapshot naming one accounts
+   * for it: while a hand-written migration that changes the schema is named by none, the history
+   * is unverifiable (`hand-written-history.ts`). Absent from every snapshot recorded before
+   * snapshots named them, which accounts for none, whatever order the files sort in.
+   */
+  accountsFor?: string[];
 }
 
 /**
@@ -711,6 +719,15 @@ function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
     )
   ) {
     return `expected merges to list migrations' names when present, got ${JSON.stringify(obj.merges)}`;
+  }
+  if (
+    obj.accountsFor !== undefined &&
+    !(
+      Array.isArray(obj.accountsFor) &&
+      obj.accountsFor.every(each => typeof each === "string")
+    )
+  ) {
+    return `expected accountsFor to list migrations' names when present, got ${JSON.stringify(obj.accountsFor)}`;
   }
   if (obj.migration !== undefined && typeof obj.migration !== "string") {
     return `expected migration to be a migration's name when present, got ${JSON.stringify(obj.migration)}`;
