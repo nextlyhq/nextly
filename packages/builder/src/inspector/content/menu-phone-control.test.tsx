@@ -175,9 +175,10 @@ describe('"Show ☰ menu on"', () => {
     const { apply } = await mount({});
     phoneMenuOn().open();
     fireEvent.click(screen.getByRole("option", { name: "Mobile" }));
-    const op = apply.mock.calls.at(-1)?.[0] as {
-      patch?: { props?: Record<string, unknown> };
-    };
+    const calls = apply.mock.calls as unknown as unknown[][];
+    const op = calls.at(-1)?.[0] as
+      | { patch?: { props?: Record<string, unknown> } }
+      | undefined;
     expect(op?.patch?.props?.phoneMenuOn).toBe("mobile");
   });
 

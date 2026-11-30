@@ -18,7 +18,6 @@
  * @module inline-prop-kind
  */
 
-import { menuLinkOfLabelProp } from "@nextlyhq/blocks-react";
 import {
   isInlineItemsProp,
   isOneParagraphProp,
@@ -26,6 +25,7 @@ import {
   RICH_TEXT_PROP_TYPE,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
+import { menuLinkOfLabelProp } from "@nextlyhq/blocks-react";
 
 /**
  * How a value may be edited on the canvas, or `null` when it may not be.

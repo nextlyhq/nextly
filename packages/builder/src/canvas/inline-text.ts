@@ -26,7 +26,6 @@ import {
   type PropSchema,
   takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
-
 import { menuLinkOfLabelProp, menuLinksOf } from "@nextlyhq/blocks-react";
 
 import { editLink } from "../inspector/content/menu-link-edits";

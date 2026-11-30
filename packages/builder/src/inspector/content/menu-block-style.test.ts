@@ -40,6 +40,9 @@ const STYLED: NodeStyles = {
 
 const links = [{ id: "home", label: "Home", href: "/" }];
 
+/** A site with no screen sizes of its own: every value at every width. */
+const NO_SIZES = { viewport: [], container: [] };
+
 function page(
   first: Record<string, unknown>,
   second: Record<string, unknown> = {}
@@ -130,6 +133,7 @@ describe("a Menu's styles, saved and put on another Menu", () => {
       { id: "b", patch: { classes: ["c-header-links"] } },
     ]);
     const { css, classes } = compilePageCss(after, {
+      breakpoints: NO_SIZES,
       namedClasses: [plan.entry],
     });
     const rule = css.slice(css.indexOf(".nx-c-header-links"));
@@ -176,7 +180,10 @@ describe("every value of a Menu's own Style", () => {
     const after = applied(applied(page({ styles: styled }), plan.ops), [
       { id: "b", patch: { classes: ["c-every-part"] } },
     ]);
-    const { css } = compilePageCss(after, { namedClasses: [plan.entry] });
+    const { css } = compilePageCss(after, {
+      breakpoints: NO_SIZES,
+      namedClasses: [plan.entry],
+    });
     const rule = css.slice(css.indexOf(".nx-c-every-part"));
     for (const declaration of expected) expect(rule).toContain(declaration);
   });

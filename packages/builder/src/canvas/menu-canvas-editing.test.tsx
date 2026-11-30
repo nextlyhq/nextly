@@ -72,7 +72,7 @@ beforeAll(() => {
   ) {
     if (selector === ":popover-open") return shown.has(this);
     return matches.call(this, selector);
-  };
+  } as typeof matches;
 });
 
 beforeEach(() => {
