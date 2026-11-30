@@ -283,3 +283,49 @@ describe("an error answer stays within the cap whatever is long", () => {
     expect(textOf(result)).toContain("and none you may use is close to it");
   });
 });
+
+describe("server failures the adapter answers are logged", () => {
+  it("logs a 5xx refusal with its log JSON under the answer's request ID", () => {
+    const logged: LoggedLine[] = [];
+    answer(
+      new NextlyError({
+        code: "DATABASE_ERROR",
+        publicMessage: "An unexpected error occurred.",
+        logMessage: "insert into posts failed",
+        logContext: { table: "posts" },
+      }),
+      logged
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0]?.context).toMatchObject({
+      requestId: REQUEST_ID,
+      tool: "get_entry",
+      code: "DATABASE_ERROR",
+      logMessage: "insert into posts failed",
+      logContext: { table: "posts" },
+    });
+  });
+
+  it("keeps an expected refusal out of the log", () => {
+    const logged: LoggedLine[] = [];
+    answer(NextlyError.forbidden(), logged);
+    answer(NextlyError.notFound(), logged);
+    expect(logged).toEqual([]);
+  });
+
+  it("still answers when the logger throws", () => {
+    const result = errorAnswer(
+      new NextlyError({ code: "DATABASE_ERROR", publicMessage: "x" }),
+      {
+        requestId: REQUEST_ID,
+        tool: "get_entry",
+        logger: {
+          error: () => {
+            throw new Error("logger down");
+          },
+        },
+      }
+    );
+    expect(result.isError).toBe(true);
+  });
+});

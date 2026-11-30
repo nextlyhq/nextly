@@ -247,11 +247,39 @@ function framesOf(error: Error): string[] {
 }
 
 /**
- * `error` as a `NextlyError`: itself, or core's internal error for anything
- * else, which is logged by its kind and call frames, never its message.
+ * Logs a server-side `NextlyError` the way core's route boundary does, with
+ * its log JSON (log message, log context, cause) under the answer's request
+ * ID. The door's route never sees an error the adapter has answered, so
+ * without this the request ID the answer gives the site owner would match no
+ * log entry. Refusals below 500 are expected answers and stay quiet, as they
+ * do at core's boundary. Guarded, since a log context can hold anything and a
+ * logger that throws must not cost the caller its answer.
+ */
+function logServerFailure(
+  error: NextlyError,
+  options: ErrorAnswerOptions
+): void {
+  try {
+    options.logger.error("@nextlyhq/mcp: a tool failed on the server", {
+      tool: options.tool,
+      ...error.toLogJSON(options.requestId),
+      requestId: options.requestId,
+    });
+  } catch {
+    // Nothing to do: the answer goes out either way.
+  }
+}
+
+/**
+ * `error` as a `NextlyError`: itself (logged when it is a server failure), or
+ * core's internal error for anything else, which is logged by its kind and
+ * call frames, never its message.
  */
 function refusalFor(error: unknown, options: ErrorAnswerOptions): NextlyError {
-  if (NextlyError.is(error)) return error;
+  if (NextlyError.is(error)) {
+    if (error.statusCode >= 500) logServerFailure(error, options);
+    return error;
+  }
   options.logger.error("@nextlyhq/mcp: a tool failed", {
     requestId: options.requestId,
     tool: options.tool,
