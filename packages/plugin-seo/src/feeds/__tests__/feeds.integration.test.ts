@@ -18,15 +18,18 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, defineSingle, text, textarea } from "nextly";
+import { defineCollection, defineSingle, text, textarea, upload } from "nextly";
 import { date } from "nextly/config";
 import {
   contentPageMetadata,
   createDynamicHandlers,
   type ContentEntry,
 } from "nextly/runtime";
+import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
+
 import { JSDOM } from "jsdom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
 import { seoPlugin } from "../../plugin";
@@ -39,11 +42,31 @@ const SITE = "https://acme.example";
 /** An XML parser as a feed reader's: jsdom's, since node has none. */
 const xml = new new JSDOM().window.DOMParser();
 
+/** A 1x1 PNG, the smallest file the media library accepts as an image. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+/**
+ * Where an upload lands, and the ignore file local storage writes beside it
+ * on its first upload: both under the package this suite runs in, taken down
+ * after the suite when the suite made them.
+ */
+const UPLOADS = path.resolve("public");
+const IGNORE = path.resolve(".gitignore");
+const madeHere = { uploads: !existsSync(UPLOADS), ignore: !existsSync(IGNORE) };
+
 let current: TestNextly | undefined;
 
 afterEach(async () => {
   await current?.destroy();
   current = undefined;
+});
+
+afterAll(() => {
+  if (madeHere.uploads) rmSync(UPLOADS, { recursive: true, force: true });
+  if (madeHere.ignore) rmSync(IGNORE, { force: true });
 });
 
 const open = { read: () => true };
@@ -80,7 +103,7 @@ async function boot(
             posts: {
               type: "article",
               details: {
-                article: { datePublished: "publishedAt" },
+                article: { datePublished: "publishedAt", image: "picture" },
                 blogPosting: { datePublished: "writtenAt" },
               },
             },
@@ -112,6 +135,8 @@ async function boot(
           date({ name: "writtenAt" }),
           text({ name: "author" }),
           text({ name: "category" }),
+          // The cover structured data reads an article's image from.
+          upload({ name: "picture", relationTo: "media" }),
           // Kept from the public, and so from every feed.
           textarea({ name: "internal", access: { read: () => false } }),
         ],
@@ -179,6 +204,13 @@ function itemsOf(body: string) {
       creator: text("dc:creator"),
       categories: [...item.getElementsByTagName("category")].map(
         category => category.textContent
+      ),
+      enclosures: [...item.getElementsByTagName("enclosure")].map(
+        enclosure => ({
+          url: enclosure.getAttribute("url"),
+          length: enclosure.getAttribute("length"),
+          type: enclosure.getAttribute("type"),
+        })
       ),
     };
   });
@@ -292,6 +324,50 @@ describe.each(getConfiguredTestDialects())("RSS feeds (%s)", dialect => {
     ]);
     expect(blog.body).toContain(`href="${SITE}/blog/feed.xml"`);
     expect(blog.body).not.toContain("internal.local");
+  });
+
+  it("gives each item its page's own share image as its enclosure, and none to a page with none", async () => {
+    const t = await boot(dialect);
+    const uploaded = await t.nextly.media.upload({
+      file: {
+        data: PNG,
+        name: "feed-cover.png",
+        mimetype: "image/png",
+        size: PNG.length,
+      },
+    });
+    await post(t, "pictured", "published", {
+      publishedAt: "2026-11-25T09:00:00.000Z",
+      seo: { ogImage: String(uploaded.id) },
+    });
+    // No share image of its own, only the cover structured data maps, which
+    // the sitemap lists as its image too.
+    const cover = await t.nextly.media.upload({
+      file: {
+        data: PNG,
+        name: "feed-mapped-cover.png",
+        mimetype: "image/png",
+        size: PNG.length,
+      },
+    });
+    await post(t, "mapped", "published", {
+      publishedAt: "2026-11-24T12:00:00.000Z",
+      picture: String(cover.id),
+    });
+    await post(t, "plain", "published", {
+      publishedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const blog = await feed("/blog/feed.xml");
+    expect(rssProblems(blog.body, `${SITE}/blog/feed.xml`, xml)).toEqual([]);
+    const enclosed = (url: unknown) => [
+      { url: new URL(String(url), SITE).href, length: "0", type: "image/png" },
+    ];
+    expect(itemsOf(blog.body).map(item => item.enclosures)).toEqual([
+      enclosed(uploaded.url),
+      enclosed(cover.url),
+      [],
+    ]);
   });
 
   it("answers not found where no feed is", async () => {
