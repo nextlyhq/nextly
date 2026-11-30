@@ -9,6 +9,7 @@
  */
 import { NextlyError } from "nextly/errors";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { MAX_ANSWER_CHARACTERS } from "../answers";
 import { buildToolSet } from "../tool-set";
@@ -16,6 +17,7 @@ import { buildToolSet } from "../tool-set";
 import {
   connectedClient,
   FIND_ENTRIES,
+  GET_ENTRY,
   fencedData,
   fixtureEntries,
   FIXTURE_OPERATIONS,
@@ -425,6 +427,100 @@ describe("the leak rule on every tool", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("hunter2");
     expect(connected.logged[0]?.message).toContain("failed its output schema");
+  });
+});
+
+describe("what an answer's data is made of", () => {
+  it("answers in full when the concise cut would fail the operation's own schema", async () => {
+    const strict = {
+      ...GET_ENTRY,
+      id: "strict.get",
+      // A rule only the full result meets: the body must be there.
+      output: z
+        .object({
+          id: z.string(),
+          title: z.string(),
+          adminPath: z.string(),
+          body: z.string().optional(),
+        })
+        .strict()
+        .refine(entry => entry.body !== undefined),
+    };
+    const toolSet = buildToolSet(
+      {
+        operations: [strict],
+        toolNameOf: () => "get_strict",
+        run: async () => ({
+          result: { id: "1", title: "T", adminPath: "/a/1", body: "Kept." },
+        }),
+      },
+      { door: "chat", table: [{ name: "get_strict", operation: "strict.get" }] }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "get_strict",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ body: "Kept." });
+  });
+
+  it("carries the operation's page size, total and truncation, and says when the page is the last", async () => {
+    const source = fixtureSource();
+    const toolSet = buildToolSet(
+      {
+        ...source,
+        run: async (operation, input, caller: FixtureCaller) => {
+          const outcome = await source.run(operation, input, caller);
+          return {
+            ...outcome,
+            page: { next: null, limit: 20, total: 3, truncated: true },
+          };
+        },
+      },
+      { door: "chat", table: FIXTURE_TABLE }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "find_entries",
+      arguments: { collection: "posts" },
+    });
+    expect((result.structuredContent as { page: unknown }).page).toEqual({
+      next: null,
+      limit: 20,
+      total: 3,
+      truncated: true,
+    });
+    expect(textOf(result)).toContain("That is the last page of 3.");
+  });
+
+  it("leaves out a total and truncation the operation didn't give", async () => {
+    const source = fixtureSource();
+    const toolSet = buildToolSet(
+      {
+        ...source,
+        run: async (operation, input, caller: FixtureCaller) => {
+          const outcome = await source.run(operation, input, caller);
+          return { ...outcome, page: { next: null, limit: 20 } };
+        },
+      },
+      { door: "chat", table: FIXTURE_TABLE }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "find_entries",
+      arguments: { collection: "posts" },
+    });
+    expect((result.structuredContent as { page: unknown }).page).toEqual({
+      next: null,
+      limit: 20,
+    });
   });
 });
 

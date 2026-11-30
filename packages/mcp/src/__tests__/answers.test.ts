@@ -192,3 +192,67 @@ describe("the concise cut", () => {
     expect(text).toContain('ask for `format: "detailed"` for every field');
   });
 });
+
+describe("each kind of value in the Markdown answer", () => {
+  const lines = (data: unknown): string[] =>
+    answerText(data, {
+      title: "Get",
+      format: "detailed",
+      adminOrigin: ORIGIN,
+    }).split("\n");
+
+  it("puts scalars on their field's line, with none for null", () => {
+    const text = lines({
+      id: "1",
+      title: "T",
+      count: 3,
+      live: true,
+      note: null,
+    });
+    expect(text).toContain("- count: 3");
+    expect(text).toContain("- live: true");
+    expect(text).toContain("- note: none");
+  });
+
+  it("joins a list of things by name, and a list of scalars by value", () => {
+    const text = lines({
+      tags: ["news", "menu"],
+      empty: [],
+      people: [
+        { id: "u1", name: "Sara", adminPath: "/admin/users/u1" },
+        { id: "u2", name: "Ali" },
+      ],
+    });
+    expect(text).toContain("- tags: news, menu");
+    expect(text).toContain("- empty: none");
+    expect(text).toContain(
+      "- people: [Sara](<https://site.example/admin/users/u1>) (ID `u1`), Ali (ID `u2`)"
+    );
+  });
+
+  it("gives a list that can't share one line its own lines, with its count", () => {
+    const text = lines({
+      notes: ["one line", "two\nlines"],
+      rows: [{ a: 1 }, { a: 2 }],
+    });
+    expect(text).toContain("- notes: 2 items");
+    expect(text).toContain("  - one line");
+    expect(text).toContain("  -");
+    expect(text).toContain("    > two");
+    expect(text).toContain("- rows: 2 items");
+    expect(text).toContain("  - item");
+    expect(text).toContain("    - a: 1");
+  });
+
+  it("lists an object's fields beneath its name, one level in", () => {
+    const text = lines({ settings: { theme: "dark", size: 2 } });
+    expect(text).toContain("- settings:");
+    expect(text).toContain("  - theme: dark");
+    expect(text).toContain("  - size: 2");
+  });
+
+  it("answers a value that is not an object on one line", () => {
+    expect(lines(["news", "menu"])).toContain("Result: news, menu");
+    expect(lines(7)).toContain("Result: 7");
+  });
+});

@@ -167,33 +167,77 @@ function thingLine(
   return id;
 }
 
+/** A JSON value with no parts: a string, a number, a boolean, or none. */
+type Scalar = string | number | boolean | null | undefined;
+
+function isScalar(value: unknown): value is Scalar {
+  return (
+    value === null || (typeof value !== "object" && typeof value !== "function")
+  );
+}
+
+/** A scalar on one line, or `undefined` for text that spans lines. */
+function scalarText(value: Scalar): string | undefined {
+  if (value === null || value === undefined) return "none";
+  if (typeof value !== "string") return String(value);
+  return value.includes("\n") ? undefined : escapeInline(value);
+}
+
+/**
+ * A list on one line: things by name, or scalars joined; `undefined` when it
+ * holds anything that needs lines of its own.
+ */
+function inlineList(
+  values: readonly unknown[],
+  origin: string | undefined
+): string | undefined {
+  if (values.length === 0) return "none";
+  if (values.every(isThing))
+    return values.map(entry => thingLine(entry, origin)).join(", ");
+  const texts = values.map(entry =>
+    isScalar(entry) ? scalarText(entry) : undefined
+  );
+  return texts.every(text => text !== undefined) ? texts.join(", ") : undefined;
+}
+
 /** A value on one line, or `undefined` when it needs lines of its own. */
 function inlineValue(
   value: unknown,
   origin: string | undefined
 ): string | undefined {
-  if (value === null || value === undefined) return "none";
-  if (typeof value === "string") {
-    return value.includes("\n") ? undefined : escapeInline(value);
-  }
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value);
+  if (isScalar(value)) return scalarText(value);
   if (isThing(value)) return thingLine(value, origin);
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "none";
-    if (value.every(entry => isThing(entry))) {
-      return value.map(entry => thingLine(entry, origin)).join(", ");
-    }
-    if (value.every(entry => typeof entry !== "object" || entry === null)) {
-      return value.map(entry => inlineValue(entry, origin) ?? "").join(", ");
-    }
-  }
-  return undefined;
+  return Array.isArray(value) ? inlineList(value, origin) : undefined;
 }
 
 /** `text` as a Markdown block quote, indented by `indent`. */
 function quoted(text: string, indent: string): string[] {
   return text.split("\n").map(line => `${indent}> ${line}`.trimEnd());
+}
+
+/** "1 item" or "N items". */
+function itemCount(count: number): string {
+  return `${count} item${count === 1 ? "" : "s"}`;
+}
+
+/** A field that needs lines of its own: quoted text, a list's items, or an object's fields. */
+function blockLines(
+  label: string,
+  value: unknown,
+  origin: string | undefined,
+  indent: string
+): string[] {
+  const inner = `${indent}  `;
+  if (typeof value === "string") return [label, ...quoted(value, inner)];
+  if (Array.isArray(value)) {
+    return [
+      `${label} ${itemCount(value.length)}`,
+      ...value.flatMap(entry => itemLines(entry, origin, inner)),
+    ];
+  }
+  return isRecord(value)
+    ? [label, ...fieldLines(value, origin, inner, new Set())]
+    : [];
 }
 
 /** The fields of `record` as list lines, skipping the ones a heading line already shows. */
@@ -203,26 +247,15 @@ function fieldLines(
   indent: string,
   skip: ReadonlySet<string>
 ): string[] {
-  const lines: string[] = [];
-  for (const [key, value] of Object.entries(record)) {
-    if (skip.has(key) || value === undefined) continue;
-    const label = `${indent}- ${escapeInline(key)}:`;
-    const inline = inlineValue(value, origin);
-    if (inline !== undefined) {
-      lines.push(`${label} ${inline}`);
-    } else if (typeof value === "string") {
-      lines.push(label, ...quoted(value, `${indent}  `));
-    } else if (Array.isArray(value)) {
-      lines.push(
-        `${label} ${value.length} item${value.length === 1 ? "" : "s"}`
-      );
-      for (const entry of value)
-        lines.push(...itemLines(entry, origin, `${indent}  `));
-    } else if (isRecord(value)) {
-      lines.push(label, ...fieldLines(value, origin, `${indent}  `, new Set()));
-    }
-  }
-  return lines;
+  return Object.entries(record)
+    .filter(([key, value]) => !skip.has(key) && value !== undefined)
+    .flatMap(([key, value]) => {
+      const label = `${indent}- ${escapeInline(key)}:`;
+      const inline = inlineValue(value, origin);
+      return inline !== undefined
+        ? [`${label} ${inline}`]
+        : blockLines(label, value, origin, indent);
+    });
 }
 
 /** The fields a thing's heading line shows, so its list does not repeat them. */
@@ -262,9 +295,7 @@ function listLines(
   origin: string | undefined
 ): string[] {
   const count =
-    items.length === 0
-      ? "No items."
-      : `${items.length} item${items.length === 1 ? "" : "s"}:`;
+    items.length === 0 ? "No items." : `${itemCount(items.length)}:`;
   return [count, ...items.flatMap(item => itemLines(item, origin, ""))];
 }
 

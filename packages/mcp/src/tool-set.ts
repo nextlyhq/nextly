@@ -51,6 +51,7 @@ import type {
   AgentOperation,
   Door,
   OperationOutcome,
+  OperationPage,
   OperationSource,
   SchemaResult,
 } from "./operation";
@@ -417,37 +418,53 @@ async function outcomeIsValid(
 }
 
 /**
- * The data an answer carries: the concise cut when that format was asked for
- * (the full result whenever the cut would not pass the operation's schema),
- * with a list tool's page beside it, the page size as the operation reports
- * using it.
+ * The result in the format the call asked for: the concise cut, or the full
+ * result whenever the cut would not pass the operation's own schema, or the
+ * full result when `detailed` was asked for.
  */
+async function inFormat(
+  tool: ServedTool,
+  result: unknown,
+  format: AnswerFormat
+): Promise<unknown> {
+  if (format !== "concise") return result;
+  const cut = conciseCut(result, tool.outputSchema);
+  const checked = await tool.operation.output["~standard"].validate(cut);
+  return checked.issues ? result : cut;
+}
+
+/**
+ * The `page` a list answer carries: the operation's cursor wrapped for this
+ * tool and query, the page size the operation used, and its total and
+ * truncation when it gave them.
+ */
+function pageData(
+  tool: string,
+  page: OperationPage,
+  query: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const optional = Object.entries({
+    total: page.total,
+    truncated: page.truncated,
+  }).filter(([, value]) => value !== undefined);
+  return {
+    next: page.next === null ? null : encodeCursor(tool, query, page.next),
+    limit: page.limit,
+    ...Object.fromEntries(optional),
+  };
+}
+
+/** The data an answer carries: the result in its format, with a list tool's page beside it. */
 async function answerData(
   tool: ServedTool,
   outcome: OperationOutcome,
   prepared: PreparedCall
 ): Promise<unknown> {
-  let data: unknown = outcome.result;
-  if (prepared.format === "concise") {
-    const cut = conciseCut(outcome.result, tool.outputSchema);
-    const checked = await tool.operation.output["~standard"].validate(cut);
-    if (!checked.issues) data = cut;
-  }
+  const data = await inFormat(tool, outcome.result, prepared.format);
   // A list outcome always has its page here: `outcomeIsValid` refused any without one.
   const page = outcome.page;
   if (!tool.paged || !isRecord(data) || !page) return data;
-  return {
-    ...data,
-    [PAGE_KEY]: {
-      next:
-        page.next === null
-          ? null
-          : encodeCursor(tool.name, prepared.query, page.next),
-      limit: page.limit,
-      ...(page.total === undefined ? {} : { total: page.total }),
-      ...(page.truncated === undefined ? {} : { truncated: page.truncated }),
-    },
-  };
+  return { ...data, [PAGE_KEY]: pageData(tool.name, page, prepared.query) };
 }
 
 /** What the Markdown answer needs besides the data. */
