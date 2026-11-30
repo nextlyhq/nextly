@@ -18,6 +18,7 @@ import { renderIconSvg } from "./icon";
 import { buttonLooks } from "./looks";
 import {
   boundText,
+  canLink,
   LINK_PROPS,
   linkFor,
   oneOf,
@@ -27,6 +28,13 @@ import {
 
 /** The button's HTML behaviour when it is not a link. */
 export const BUTTON_TYPES = ["button", "submit", "reset"] as const;
+
+/**
+ * The settings a Button offers only while it has no link (its type, and
+ * Disabled): a typed address, or an entry, which is the collection and the
+ * entry together, as the renderer resolves one.
+ */
+const ONLY_WITHOUT_A_LINK = ["href", ["entryCollection", "entryId"]] as const;
 
 /** Where a button's icon sits beside its label. */
 const BUTTON_ICON_PLACES = ["before", "after"] as const;
@@ -59,6 +67,13 @@ export interface ButtonProps {
    * @experimental
    */
   iconPlace?: "before" | "after";
+  /**
+   * Visitors can't press it: drawn as a real disabled `<button>`, wearing its
+   * styles' Disabled values. Read only while it has no link, since a link
+   * can't be disabled on the web.
+   * @experimental
+   */
+  disabled?: boolean;
 }
 
 /**
@@ -104,6 +119,29 @@ function beside(
   );
 }
 
+/**
+ * What a Button set to Disabled carries: nothing unless it is, so a Button
+ * that can be pressed renders exactly as one did before the setting existed.
+ *
+ * - Only while it has no link, read as every linking block reads one
+ *   (`canLink`): an address that draws no link (spaces, a refused scheme)
+ *   is none, and an entry counts even when it can't be found today, so a
+ *   switch left on from before the link was added never draws a button
+ *   nobody can switch back on.
+ * - On the editor's canvas, `aria-disabled` instead of `disabled`: a
+ *   disabled control receives no clicks, and the canvas selects a block by
+ *   its click. It wears the same Disabled look, since the state's rule
+ *   matches either. A preview of a working draft draws `disabled`, as the
+ *   published page does.
+ */
+function disabledAttributes(
+  props: ButtonProps,
+  ctx: PageContext
+): { disabled?: true; "aria-disabled"?: "true" } {
+  if (props.disabled !== true || canLink(props)) return {};
+  return ctx.canvas === true ? { "aria-disabled": "true" } : { disabled: true };
+}
+
 export async function renderButton({
   props,
   className,
@@ -133,7 +171,11 @@ export async function renderButton({
 
   if (link === undefined) {
     return (
-      <button {...shared} type={oneOf(props.type, BUTTON_TYPES, "button")}>
+      <button
+        {...shared}
+        type={oneOf(props.type, BUTTON_TYPES, "button")}
+        {...disabledAttributes(props, ctx)}
+      >
         {content}
       </button>
     );
@@ -316,7 +358,7 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
       },
       type: "select",
       options: [...BUTTON_TYPES],
-      onlyWithout: ["href", ["entryCollection", "entryId"]],
+      onlyWithout: ONLY_WITHOUT_A_LINK,
       // An HTML-level detail, with the block's other HTML settings.
       group: "advanced",
     },
@@ -324,6 +366,14 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
       label: "Screen reader label",
       role: "content",
       type: "text",
+    },
+    // Offered only without a link, as its type is: a link can't be
+    // disabled, and an `<a>` made to look disabled still works.
+    disabled: {
+      label: "Disabled",
+      type: "checkbox",
+      hint: "Visitors can't press it.",
+      onlyWithout: ONLY_WITHOUT_A_LINK,
     },
     // The same picker the Icon block uses, and where the icon sits.
     icon: { label: "Icon", role: "content", type: "icon" },
@@ -354,6 +404,10 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     // between them, shown while the button has an icon.
     icon: true,
   },
+  // A Button without a link can be disabled, and then wears its styles'
+  // Disabled values; with one it is a link, which the `:disabled` rule
+  // never reaches.
+  mayBeDisabled: true,
   // An `<a>` or a `<button>` either way: interactive phrasing content.
   contentModel: () => ({ is: ["flow", "phrasing", "interactive"] }),
   render: renderButton,

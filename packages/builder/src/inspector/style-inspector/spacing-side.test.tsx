@@ -173,6 +173,17 @@ describe("a spacing-box side", () => {
     ).toBe(true);
   });
 
+  it("lists the presets in the order an author put the spacing in Design, and smallest first while no one has", () => {
+    // Moved in Design: Md, then Xl, then Sm.
+    mount(undefined, {
+      ...TOKENS,
+      order: ["space.md", "space.xl", "space.sm"],
+    });
+    fireEvent.click(side("Padding top"));
+    const own = radios("Presets").filter(preset => /^(Sm|Md|Xl) /.test(preset));
+    expect(own).toEqual(["Md 16px", "Xl 64px", "Sm 8px"]);
+  });
+
   it("opens a popover titled with a top side: presets, a number with its unit, and Apply to", () => {
     mount();
     fireEvent.click(side("Padding top"));

@@ -528,7 +528,10 @@ describe("a row following a text style", () => {
     render(
       <Hosted
         // Lead moved up past Display, whose orderIndex lists it first.
-        tokens={{ ...SITE, order: ["ts-lead", "ts-display"] }}
+        tokens={{
+          ...SITE,
+          order: ["text-style:ts-lead", "text-style:ts-display"],
+        }}
         groups={["type", "fonts"]}
         classes={[display, lead]}
       />

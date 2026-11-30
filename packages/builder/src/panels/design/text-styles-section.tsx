@@ -69,7 +69,11 @@ import type {
   SharedStylesAccess,
 } from "./shared-styles-types";
 import { PopupRow } from "./site-text-panel";
-import { textStyleOptions, type TextStyleOption } from "./text-style-choice";
+import {
+  textStyleOptions,
+  textStyleOrderKey,
+  type TextStyleOption,
+} from "./text-style-choice";
 import { TextStyleEditor } from "./text-style-editor";
 import { textStyleDevices } from "./text-style-parts";
 import {
@@ -298,7 +302,20 @@ function movedTextStyle(
   move: OrderMove
 ): SiteTokenSet | undefined {
   if (tokens === undefined) return undefined;
-  const order = orderWithMove(tokens.order, listed, id, move);
+  // Each text style under its own key in the order, never its bare id.
+  const order = orderWithMove(
+    tokens.order,
+    listed.map(textStyleOrderKey),
+    textStyleOrderKey(id),
+    "by" in move
+      ? move
+      : {
+          before:
+            move.before === undefined
+              ? undefined
+              : textStyleOrderKey(move.before),
+        }
+  );
   return order === undefined ? undefined : { ...tokens, order };
 }
 

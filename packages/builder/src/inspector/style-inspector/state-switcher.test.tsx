@@ -12,12 +12,18 @@
  * @module state-switcher.test
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as React from "react";
 
-import { BASE_BREAKPOINT, type NodeStyles } from "@nextlyhq/blocks-engine";
+import {
+  BASE_BREAKPOINT,
+  clearBlocks,
+  registerBlocks,
+  type NodeStyles,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import { StateSwitcher } from "./state-switcher";
+import { StateSwitcher, StyleStateField } from "./state-switcher";
 import { stateHasOwnValues } from "../../styles/style-values";
 
 afterEach(cleanup);
@@ -470,5 +476,77 @@ describe("the labels, over the stored state keys", () => {
     const selected = screen.getByRole("menuitemradio", { checked: true });
     // Exact, so "Focused" cannot pass for "Focus".
     expect(selected.textContent).toBe(label);
+  });
+});
+
+describe("Disabled, offered only where a block can be disabled", () => {
+  beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+  afterEach(() => clearBlocks());
+
+  /** The state menu's items for a block of `type`, as the Style tab mounts it. */
+  function offered(type: string | undefined): string[] {
+    render(
+      <StyleStateField
+        onSelect={vi.fn()}
+        node={type === undefined ? { styles: {} } : { styles: {}, type }}
+      />
+    );
+    open();
+    return screen.getAllByRole("menuitemradio").map(el => el.textContent ?? "");
+  }
+
+  it("offers a Button a fifth state, Disabled", () => {
+    expect(offered("core/button")).toEqual([
+      "Normal",
+      "Hover",
+      "Focus",
+      "Pressed",
+      "Disabled",
+    ]);
+  });
+
+  it.each(["core/text", "core/box"])("doesn't offer it on %s", type => {
+    expect(offered(type)).toEqual(["Normal", "Hover", "Focus", "Pressed"]);
+  });
+
+  it("doesn't offer it for a shared style, which any block may wear", () => {
+    expect(offered(undefined)).toEqual(["Normal", "Hover", "Focus", "Pressed"]);
+  });
+
+  it("goes back to Normal when what it edits doesn't offer the state", () => {
+    // Disabled chosen on a Button, then the bar's style chip picks a shared
+    // style, which any block may wear: its Disabled values would be refused.
+    const onSelect = vi.fn();
+    const view = render(
+      <StyleStateField
+        state="disabled"
+        onSelect={onSelect}
+        node={{ styles: {}, type: "core/button" }}
+      />
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+    view.rerender(
+      <StyleStateField
+        state="disabled"
+        onSelect={onSelect}
+        node={{ styles: {} }}
+      />
+    );
+    expect(onSelect).toHaveBeenCalledWith("base");
+  });
+
+  it("chooses Disabled, and says what it means", () => {
+    const onSelect = vi.fn();
+    render(
+      <StyleStateField
+        onSelect={onSelect}
+        node={{ styles: {}, type: "core/button" }}
+      />
+    );
+    open();
+    const item = screen.getByRole("menuitemradio", { name: "Disabled" });
+    expect(item.getAttribute("title")).toBe("while it can't be pressed");
+    fireEvent.click(item);
+    expect(onSelect).toHaveBeenCalledWith("disabled");
   });
 });
