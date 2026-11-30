@@ -310,10 +310,9 @@ describe("inside the component", () => {
 
 describe("a variant's Style, in the component's own view", () => {
   function mountVariants(variants: ComponentDocument["variants"]) {
+    const initialDocument: ComponentDocument = { ...CHIP, variants };
     function Host() {
-      const editor = useEditorState({
-        initialDocument: { ...CHIP, variants },
-      });
+      const editor = useEditorState({ initialDocument });
       return (
         <InspectorPanel
           editor={editor}
