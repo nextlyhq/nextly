@@ -340,6 +340,84 @@ describe("rewriteDocument", () => {
   });
 });
 
+describe("a component's block style values", () => {
+  const styled = {
+    ...lookups,
+    styleExposures: (id: string): ReadonlySet<string> =>
+      new Set(id === "c-src" ? ["look"] : []),
+  };
+
+  it("maps a copy's style to the style as the site will hold it, and leaves one the file doesn't carry", () => {
+    const page: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "a",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "c-src", overrides: { look: "k-src" } },
+        },
+        {
+          id: "b",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: {
+            componentId: "c-src",
+            overrides: { look: "k-gone", title: "Kept" },
+          },
+        },
+        {
+          id: "c",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "c-src", overrides: { look: "" } },
+        },
+      ],
+    };
+    const rewritten = rewriteDocument(page, maps, styled);
+    expect(rewritten.nodes.map(node => node.props.overrides)).toEqual([
+      { look: "k-dst" },
+      // Not carried: the copy draws its component's own style, and the import
+      // is not refused for it.
+      { title: "Kept" },
+      // The block's own look names no style.
+      { look: "" },
+    ]);
+  });
+
+  it("maps the style a component's variant chooses", () => {
+    const definition: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "chip",
+          type: "core/button",
+          version: 1,
+          props: {},
+          classes: ["k-src"],
+        },
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "chip",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+      variants: { active: { label: "Active", overrides: { look: "k-src" } } },
+    };
+    const rewritten = rewriteDocument(definition, maps, styled);
+    expect(rewritten.nodes[0]?.classes).toEqual(["k-dst"]);
+    expect(rewritten.variants).toEqual({
+      active: { label: "Active", overrides: { look: "k-dst" } },
+    });
+  });
+});
+
 describe("a file from a site with another variable prefix", () => {
   /** A file written under `--acme-`, read on a site writing `--site-`. */
   const acme: ReferenceMaps = {

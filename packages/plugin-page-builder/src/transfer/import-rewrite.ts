@@ -46,6 +46,8 @@ import {
   fallbackMediaIdOf,
   imageExposureIds,
   mediaIdOf,
+  styleExposureIds,
+  styleIdOf,
 } from "./transfer-references";
 
 /** The destination's id for each source reference, one map per kind. */
@@ -68,6 +70,8 @@ export interface RewriteLookups {
   readonly mediaProps: (type: string) => readonly string[];
   /** The image exposures of a component by its SOURCE id. */
   readonly imageExposures: (sourceComponentId: string) => ReadonlySet<string>;
+  /** The block style exposures of a component by its SOURCE id. */
+  readonly styleExposures?: (sourceComponentId: string) => ReadonlySet<string>;
 }
 
 /** A document with every reference mapped, as the docblock describes. */
@@ -98,14 +102,20 @@ export function rewriteDocument<T extends BlockDocument>(
   }
   if (document.kind === "component") {
     const definition = rewritten as ComponentDocument;
-    const images = imageExposureIds(document as ComponentDocument);
-    if (definition.variants !== undefined && images.size > 0) {
+    const own = {
+      images: imageExposureIds(document as ComponentDocument),
+      styles: styleExposureIds(document as ComponentDocument),
+    };
+    if (
+      definition.variants !== undefined &&
+      own.images.size + own.styles.size > 0
+    ) {
       definition.variants = Object.fromEntries(
         Object.entries(definition.variants).map(([key, variant]) => [
           key,
           {
             ...variant,
-            overrides: rewriteImages(variant.overrides, images, maps),
+            overrides: rewriteValues(variant.overrides, own, maps),
           },
         ])
       );
@@ -254,24 +264,46 @@ function rewritePlacement(
   const source = typeof props.componentId === "string" ? props.componentId : "";
   if (source !== "") next.componentId = mapped(maps.components, source);
   if (isRecord(props.overrides)) {
-    next.overrides = rewriteImages(
+    next.overrides = rewriteValues(
       props.overrides,
-      lookups.imageExposures(source),
+      {
+        images: lookups.imageExposures(source),
+        styles: lookups.styleExposures?.(source) ?? NO_EXPOSURES,
+      },
       maps
     );
   }
   return next;
 }
 
-/** Image values keyed by exposure, mapped; every other value as it was. */
-function rewriteImages(
+const NO_EXPOSURES: ReadonlySet<string> = new Set();
+
+/**
+ * Values keyed by exposure, with the media an image value names and the
+ * block style a style value chooses mapped; every other value as it was.
+ *
+ * A block style the file does not carry was no style on the source either
+ * (a deleted one, drawing the component's own there), so its value is left
+ * behind, as a class the file does not carry is, and the copy draws its
+ * component's own style here too. The import is never refused for one.
+ */
+function rewriteValues(
   overrides: Record<string, unknown>,
-  images: ReadonlySet<string>,
+  exposures: {
+    readonly images: ReadonlySet<string>;
+    readonly styles: ReadonlySet<string>;
+  },
   maps: ReferenceMaps
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [exposure, value] of Object.entries(overrides)) {
-    const media = images.has(exposure) ? mediaIdOf(value) : undefined;
+    const style = exposures.styles.has(exposure) ? styleIdOf(value) : undefined;
+    if (style !== undefined) {
+      const to = maps.classes.get(style);
+      if (to !== undefined) next[exposure] = to;
+      continue;
+    }
+    const media = exposures.images.has(exposure) ? mediaIdOf(value) : undefined;
     next[exposure] = media === undefined ? value : mapped(maps.media, media);
   }
   return next;
