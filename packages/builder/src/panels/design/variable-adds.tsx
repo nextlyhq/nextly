@@ -1,21 +1,47 @@
 /**
  * How a variable is added from the Design panel: the add rows each list ends
  * with ("+ Add colour", "+ Add spacing"…), each adding one kind or, for the
- * other values, offering a short menu of kinds, and an empty group's line.
- * Kept beside the variables view, which draws them.
+ * other values, offering a short menu of kinds, and an empty group's line;
+ * and the add editor the Colours tab's pinned "Add color" opens, which makes
+ * a colour in the group the author chooses as one change. Kept beside the
+ * variables view, which draws them.
  *
  * @module variable-adds
  */
+import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
 } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import type { NewVariable, VariableGroup } from "./tokens-studio";
+import {
+  ColourContrastTable,
+  contrastPartnersOf,
+} from "./colour-contrast-table";
+import { inColourGroup } from "./colour-groups";
+import {
+  addVariable,
+  labelNewVariable,
+  variableLabelIssue,
+  writeTokenValue,
+  type NewVariable,
+  type VariableGroup,
+} from "./tokens-studio";
+import { ColourValue } from "./variable-editor";
+import { swatchStyle } from "./variable-swatch";
 
 /** One add row: its words, and the kinds it adds (a menu for several). */
 export interface AddRowSpec {
@@ -85,18 +111,25 @@ export function EmptyGroup({ text }: { text: string }): React.JSX.Element {
  */
 export type OnAdd = (what: NewVariable, from: HTMLElement | null) => void;
 
-/** A group's add rows, at the end of its list. */
+/**
+ * A group's add rows, at the end of its list. Given the named group of
+ * colours it ends, each row is named for it ("Add color to Brand"), so the
+ * rows of several groups, and the tab's own "Add color", are told apart.
+ */
 export function AddRows({
   group,
   onAdd,
+  into,
 }: {
   group: VariableGroup;
   onAdd: OnAdd;
+  /** The named group of colours the rows add to. */
+  into?: string | undefined;
 }): React.JSX.Element {
   return (
     <div className="nx-vars__add-rows">
       {ADDS[group].rows.map(spec => (
-        <AddRow key={spec.label} spec={spec} onAdd={onAdd} />
+        <AddRow key={spec.label} spec={spec} onAdd={onAdd} into={into} />
       ))}
     </div>
   );
@@ -106,11 +139,15 @@ export function AddRows({
 function AddRow({
   spec,
   onAdd,
+  into,
 }: {
   spec: AddRowSpec;
   onAdd: OnAdd;
+  into?: string | undefined;
 }): React.JSX.Element {
   const trigger = React.useRef<HTMLButtonElement>(null);
+  // The words shown come first in the name, as speech input expects.
+  const named = into === undefined ? undefined : `${spec.label} to ${into}`;
   const face = (
     <>
       <Plus aria-hidden="true" size={14} />
@@ -123,6 +160,7 @@ function AddRow({
       <button
         type="button"
         className="nx-vars__add-row"
+        aria-label={named}
         onClick={event => onAdd(only[0], event.currentTarget)}
       >
         {face}
@@ -149,5 +187,191 @@ function AddRow({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A colour as the add editor holds it before it is added. */
+export interface ColourDraft {
+  readonly name: string;
+  readonly light: string;
+  /** Its own dark value, where "Different color in dark mode" is on. */
+  readonly dark?: string | undefined;
+  /** The named group of colours it joins. */
+  readonly group?: string | undefined;
+}
+
+/**
+ * The site's colours with the draft added, named, valued and placed in its
+ * group, as one change, so one undo takes it back; or why it can't be, in
+ * words. An empty name keeps the name a new colour gets.
+ */
+export function addedColour(
+  tokens: SiteTokenSet | undefined,
+  draft: ColourDraft
+):
+  | { readonly tokens: SiteTokenSet; readonly at: number }
+  | { readonly issue: string } {
+  const made = addVariable(tokens, "colour");
+  const { at } = made;
+  let next = made.tokens;
+  if (draft.name.trim() !== "") {
+    const issue = variableLabelIssue(next, at, draft.name);
+    if (issue !== undefined) return { issue };
+    next = labelNewVariable(next, at, draft.name);
+  }
+  for (const [mode, value] of [
+    ["light", draft.light],
+    ["dark", draft.dark],
+  ] as const) {
+    if (value === undefined) continue;
+    const written = writeTokenValue(next, at, mode, value);
+    if ("issue" in written) return { issue: written.issue };
+    next = written.tokens;
+  }
+  return { tokens: inColourGroup(next, at, draft.group), at };
+}
+
+/**
+ * The colour a new one starts as, before the author picks another: the
+ * value a colour added from a group's own row gets, so both agree.
+ */
+function startColour(tokens: SiteTokenSet): string {
+  const made = addVariable(tokens, "colour");
+  return made.tokens.tokens[made.at]?.values.light ?? "";
+}
+
+/**
+ * The add editor: a preview of the colour, its name, the group it joins
+ * (starting on the one handed in), its Light value and, with "Different
+ * color in dark mode" on, its Dark one, its contrast, then Cancel and "Add
+ * color". Nothing is written until "Add color".
+ */
+export function ColourAddEditor({
+  tokens,
+  suppliedOf,
+  groups,
+  startGroup,
+  onAdd,
+  onCancel,
+}: {
+  tokens: SiteTokenSet;
+  suppliedOf: (identity: string) => SiteToken | undefined;
+  /** The named groups of colours, in the site's order. */
+  groups: readonly string[];
+  /** The group the menu starts on: the one last opened or added to. */
+  startGroup: string | undefined;
+  /** Hands over the site's colours with the new one added. */
+  onAdd: (made: { readonly tokens: SiteTokenSet; readonly at: number }) => void;
+  onCancel: () => void;
+}): React.JSX.Element {
+  const id = React.useId();
+  const [name, setName] = React.useState("");
+  const [light, setLight] = React.useState(() => startColour(tokens));
+  const [dark, setDark] = React.useState<string | undefined>();
+  const [group, setGroup] = React.useState(
+    startGroup !== undefined && groups.includes(startGroup)
+      ? startGroup
+      : groups[0]
+  );
+  const [issue, setIssue] = React.useState<string | undefined>();
+  const add = (): void => {
+    const made = addedColour(tokens, { name, light, dark, group });
+    if ("issue" in made) {
+      setIssue(made.issue);
+      return;
+    }
+    onAdd(made);
+  };
+  return (
+    <div className="nx-vars-editor__body nx-colour-add" spellCheck={false}>
+      <div className="nx-colour-add__preview" aria-hidden="true">
+        <span
+          className="nx-vars__swatch nx-colour-add__swatch"
+          style={swatchStyle(light)}
+        />
+        <span className="nx-colour-add__name">
+          {name.trim() === "" ? "New color" : name}
+        </span>
+      </div>
+      <div className="nx-vars-editor__field">
+        <label className="nx-vars-editor__label" htmlFor={`${id}-name`}>
+          Name
+        </label>
+        <Input
+          id={`${id}-name`}
+          autoComplete="off"
+          placeholder="For example, Accent"
+          value={name}
+          aria-invalid={issue === undefined ? undefined : true}
+          aria-describedby={issue === undefined ? undefined : `${id}-issue`}
+          onChange={event => {
+            setName(event.currentTarget.value);
+            setIssue(undefined);
+          }}
+        />
+      </div>
+      {group === undefined ? null : (
+        <div className="nx-vars-editor__field">
+          <label className="nx-vars-editor__label" htmlFor={`${id}-group`}>
+            Group
+          </label>
+          <Select value={group} onValueChange={setGroup}>
+            <SelectTrigger id={`${id}-group`} aria-label={`Group, ${group}`}>
+              <SelectValue>{group}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {groups.map(each => (
+                <SelectItem key={each} value={each}>
+                  {each}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <ColourValue
+        label="Light"
+        value={light}
+        readOnly={false}
+        onCommit={setLight}
+        mode="light"
+      />
+      <div className="nx-colour-add__switch">
+        <Switch
+          id={`${id}-dark`}
+          // A target at least 24 by 24: the track itself is under 19px tall.
+          className="relative before:absolute before:left-1/2 before:top-1/2 before:h-6 before:w-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
+          checked={dark !== undefined}
+          onCheckedChange={on => setDark(on ? light : undefined)}
+        />
+        <Label htmlFor={`${id}-dark`}>Different color in dark mode</Label>
+      </div>
+      {dark === undefined ? null : (
+        <ColourValue
+          label="Dark"
+          value={dark}
+          readOnly={false}
+          onCommit={setDark}
+          mode="dark"
+        />
+      )}
+      <ColourContrastTable
+        colour={{ light, dark }}
+        partners={contrastPartnersOf(undefined, tokens, suppliedOf)}
+      />
+      {issue === undefined ? null : (
+        <p className="nx-vars-editor__issue" id={`${id}-issue`} role="status">
+          {issue}
+        </p>
+      )}
+      <div className="nx-colour-add__actions">
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="button" size="sm" onClick={add}>
+          Add color
+        </Button>
+      </div>
+    </div>
   );
 }

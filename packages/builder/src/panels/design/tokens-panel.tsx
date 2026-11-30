@@ -54,12 +54,12 @@ import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
   ColourGroupHead,
   ColourGroupHostContext,
-  NewGroupButton,
   useColourGroupDrop,
   useColourGroupHost,
 } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
-import { ColoursTabEnd, useColoursOfView } from "./colours-of-view";
+import { useColoursOfView } from "./colours-of-view";
+import { ColoursTabFoot } from "./colours-tab-foot";
 import {
   GroupSummary,
   GroupToggle,
@@ -341,6 +341,14 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
+  // The named group of colours last opened or added to, where the pinned
+  // "Add color" starts its Group menu.
+  const [lastGroup, setLastGroup] = React.useState<string | undefined>();
+  const folds = useNotedFolds(hosted.folds, setLastGroup);
+  const addTo: OnAddTo = (what, from, group) => {
+    if (group !== undefined) setLastGroup(group);
+    add(what, from, group);
+  };
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
   // A row just added stays shown while its editor is open, though the
@@ -424,8 +432,8 @@ function VariablesView({
         <VariableGroups
           shown={shown}
           searching={searching}
-          folds={hosted.folds}
-          onAdd={add}
+          folds={folds}
+          onAdd={addTo}
           rows={rowsHostOf({
             tokens,
             mode,
@@ -444,12 +452,25 @@ function VariablesView({
             hidden,
             marksBuiltIn,
           })}
-        />
-        <ColoursTabEnd
-          groups={groups}
-          tokens={tokens}
-          readOnly={readOnly}
-          onChange={commitFrom(BUILT_IN_COLOURS_KEY)}
+          foot={
+            <ColoursTabFoot
+              groups={groups}
+              tokens={tokens}
+              readOnly={readOnly}
+              suppliedOf={identity => suppliedFor(supplied, identity)}
+              startGroup={lastGroup ?? firstOpenGroup(tokens, folds)}
+              onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+              onAdd={added => {
+                const made = added.tokens.tokens[added.at];
+                commitFrom(PINNED_ADD_KEY)(added.tokens);
+                if (added.group !== undefined) {
+                  setLastGroup(added.group);
+                  openFold(folds, colourGroupFoldKey(added.group));
+                }
+                if (made !== undefined) focus(tokenIdentity(made));
+              }}
+            />
+          }
         />
       </ViewBody>
     </div>
@@ -604,6 +625,7 @@ function VariableGroups({
   folds,
   onAdd,
   rows,
+  foot,
 }: {
   shown: readonly {
     readonly group: VariableGroup;
@@ -614,15 +636,14 @@ function VariableGroups({
   folds: GroupFolds | undefined;
   onAdd: OnAddTo;
   rows: RowsHost;
+  /** What ends the view: the Colours tab's pinned foot, in the groups' host. */
+  foot: React.ReactNode;
 }): React.JSX.Element {
   const colours = useColourGroupHost(
     rows.tokens,
     rows.readOnly,
     rows.commitFrom(COLOUR_GROUPS_KEY)
   );
-  if (shown.length === 0) {
-    return <p className="nx-vars__note">No variables match this search.</p>;
-  }
   return (
     <ColourGroupHostContext.Provider
       value={{
@@ -631,6 +652,9 @@ function VariableGroups({
         onNamed: (from, to) => namedOpen(folds, from, to),
       }}
     >
+      {shown.length === 0 ? (
+        <p className="nx-vars__note">No variables match this search.</p>
+      ) : null}
       {shown
         .flatMap(group =>
           sectionsOf(
@@ -691,6 +715,7 @@ function VariableGroups({
             </Group>
           </React.Fragment>
         ))}
+      {foot}
     </ColourGroupHostContext.Provider>
   );
 }
@@ -735,13 +760,61 @@ const COLOUR_GROUPS_KEY = "colour-groups";
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
 
+/** What a named group of colours' fold key starts with. */
+const COLOUR_GROUP_FOLD = "colour-group:";
+
+/** The commit key of a colour added from the Colours tab's foot. */
+const PINNED_ADD_KEY = "pinned-colour-add";
+
+/** A colour group's name from its fold key, or nothing for another key. */
+function colourGroupOfFold(key: string): string | undefined {
+  return key.startsWith(COLOUR_GROUP_FOLD)
+    ? key.slice(COLOUR_GROUP_FOLD.length)
+    : undefined;
+}
+
+/**
+ * The host's folds, noting each named group of colours as it is opened, so
+ * the pinned "Add color" starts on the group last opened.
+ */
+function useNotedFolds(
+  folds: GroupFolds | undefined,
+  note: (group: string) => void
+): GroupFolds | undefined {
+  return React.useMemo(
+    () =>
+      folds === undefined
+        ? undefined
+        : {
+            folded: folds.folded,
+            onFold: (key, folded) => {
+              const group = colourGroupOfFold(key);
+              if (!folded && group !== undefined) note(group);
+              folds.onFold(key, folded);
+            },
+          },
+    [folds, note]
+  );
+}
+
+/** The first named group of colours left open, else the first of all. */
+function firstOpenGroup(
+  tokens: SiteTokenSet,
+  folds: GroupFolds | undefined
+): string | undefined {
+  const names = colourGroups(tokens).map(group => group.name);
+  return (
+    names.find(name => !folds?.folded.has(colourGroupFoldKey(name))) ?? names[0]
+  );
+}
+
 /** One section of the list: a group, or one named group of colours. */
 interface ListSection {
   readonly key: string;
   readonly group: VariableGroup;
   readonly heading: string;
   readonly entries: readonly VariableEntry[];
-  readonly named?: { readonly name: string; readonly last: boolean };
+  readonly named?: { readonly name: string };
 }
 
 /**
@@ -787,12 +860,12 @@ function sectionsOf(
         ? []
         : pending.map(name => ({ name, identities: [], entries: [] }))
     );
-  return named.map((colourGroup, at) => ({
+  return named.map(colourGroup => ({
     key: colourGroupFoldKey(colourGroup.name),
     group: group.group,
     heading: colourGroup.name,
     entries: colourGroup.entries,
-    named: { name: colourGroup.name, last: at === named.length - 1 },
+    named: { name: colourGroup.name },
   }));
 }
 
@@ -813,7 +886,7 @@ function ColourGroupHeadIf({
 
 /** What a named group of colours keeps its fold under. */
 function colourGroupFoldKey(name: string): string {
-  return `colour-group:${name}`;
+  return `${COLOUR_GROUP_FOLD}${name}`;
 }
 
 /**
@@ -1089,9 +1162,9 @@ function Group({
   heading: string;
   /**
    * A named group of colours within the Colours group: its name, which keys
-   * its fold, and whether it ends the list and so holds the add row.
+   * its fold and names its add row.
    */
-  named?: { readonly name: string; readonly last: boolean } | undefined;
+  named?: { readonly name: string } | undefined;
   entries: readonly VariableEntry[];
   searching: boolean;
   /** Present: the heading folds the group, and shows how many it holds. */
@@ -1226,8 +1299,8 @@ function GroupHead({
 
 /**
  * What ends an open group's list, so a new row is added where it is: its
- * add row, and under the last named group of colours, "+ New group". A named
- * group before the last ends with neither.
+ * add row, every named group of colours its own. A folded group ends with
+ * nothing; the Colours tab's foot adds to any group, folded or not.
  */
 function GroupEnd({
   group,
@@ -1236,22 +1309,13 @@ function GroupEnd({
   onAdd,
 }: {
   group: VariableGroup;
-  named: { readonly name: string; readonly last: boolean } | undefined;
-  /** Folded, a group ends with nothing, but for the colours' last. */
+  named: { readonly name: string } | undefined;
+  /** Folded, a group ends with nothing. */
   folded: boolean;
   onAdd: OnAdd;
 }): React.JSX.Element | null {
-  if (named?.last === false) return null;
-  // "Add color" and "+ New group" end the colours whether the last group is
-  // open or not: folded with it, they would be out of reach. Adding opens
-  // the group, so the new colour's row is drawn.
-  if (folded && named === undefined) return null;
-  return (
-    <>
-      <AddRows group={group} onAdd={onAdd} />
-      {named === undefined ? null : <NewGroupButton />}
-    </>
-  );
+  if (folded) return null;
+  return <AddRows group={group} onAdd={onAdd} into={named?.name} />;
 }
 
 /** A group's name, or, where the group folds, the button that folds it. */

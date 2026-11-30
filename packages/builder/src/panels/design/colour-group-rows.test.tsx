@@ -386,12 +386,23 @@ describe("a group's fold, kept by its name", () => {
     expect(expanded("Neutrals")).toBe("false");
   });
 
-  it("keeps Add color under a folded last group, and opens it for the new colour", async () => {
+  it("starts the foot's Add color on the group last opened, and opens it, folded, for the new colour", async () => {
     render(<OpenListHost />);
+    // Opened, then folded again: still the group last opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
     expect(expanded("Text and surfaces")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Add color" }));
-    // Read by its element: the new colour's editor hides the rest from the
-    // accessibility tree.
+    const editor = await screen.findByRole("dialog", { name: "Add a color" });
+    expect(
+      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
+    ).toBe("Text and surfaces");
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    // Read by its element: focus moved to the new row.
     await waitFor(() =>
       expect(
         document
@@ -597,7 +608,9 @@ describe("a new group's Add color", () => {
     const field = await screen.findByRole("textbox", { name: "Group name" });
     fireEvent.change(field, { target: { value: "Accents" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add color to Accents" })
+    );
     await screen.findByRole("dialog", { name: "Edit New colour" });
     expect(listed()).toEqual([
       "Brand: Brand, Accent",

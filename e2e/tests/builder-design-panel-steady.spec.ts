@@ -164,7 +164,10 @@ test("a colour added to a long list opens its editor fully on screen", async ({
     await page.locator(".nx-vars__body").evaluate(body => {
       body.scrollTop = 0;
     });
-    await page.getByRole("button", { name: "Add color" }).click();
+    await page
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
     const editor = page.getByRole("dialog", { name: "Edit New colour" });
     await expect(editor).toBeVisible();
     const box = await editor.boundingBox();
