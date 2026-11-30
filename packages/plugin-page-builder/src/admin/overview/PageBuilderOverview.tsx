@@ -275,18 +275,14 @@ function Family({
 }
 
 /**
- * The two families side by side on a wide screen, the linked three taking
- * three parts of four and the copies one; one above the other on a narrow one.
+ * The two families side by side once the content area is wide enough, the
+ * linked three taking three parts of four and the copies one; one above the
+ * other on a narrow one. Laid out by the editor stylesheet, which the
+ * overview loads (`styles/editor.css`).
  */
-const FAMILIES_ROW = "grid grid-cols-1 gap-5 @6xl/content:grid-cols-[3fr_1fr]";
-
-/** The linked libraries' cards: one column on a phone, up to three. */
-const LINKED_GRID =
-  "grid grid-cols-1 gap-3 @xl/content:grid-cols-2 @6xl/content:grid-cols-3";
-
-/** The copies' cards: one column, or two on a mid-width screen. */
-const COPIES_GRID =
-  "grid grid-cols-1 gap-3 @xl/content:grid-cols-2 @6xl/content:grid-cols-1";
+const FAMILIES_ROW = "nx-pb-overview-families";
+const LINKED_GRID = "nx-pb-overview-linked";
+const COPIES_GRID = "nx-pb-overview-copies";
 
 /**
  * The libraries the reader may read, under "Linked" and "Copies", or a line

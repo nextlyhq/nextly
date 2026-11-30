@@ -67,6 +67,7 @@ import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
+import { registerReuseColumnPlace } from "./reuse-column-place";
 import type {
   CopyMarkCell as CopyMarkCellPart,
   LinkedMarkCell as LinkedMarkCellPart,
@@ -291,6 +292,9 @@ registerExportActions();
 
 // The Design column on the lists of collections that have a template.
 registerEntryDesignColumn();
+
+// The libraries' Reuse column, right after each row's name.
+registerReuseColumnPlace();
 
 // Opened straight at the builder's address: its code and its start-up read
 // are asked for now, as the admin loads, rather than once it is drawn.
