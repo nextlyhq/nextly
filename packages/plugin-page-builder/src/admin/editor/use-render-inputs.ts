@@ -49,6 +49,7 @@ import {
   pageStyleTrace,
   previewWidth,
   selectionIsInspectable,
+  stateOfferedAt,
   useCanvasDrag,
   useFormsShownAgain,
   type CanvasDrag,
@@ -123,7 +124,7 @@ import { canvasConditionsFor } from "./visitor-lists";
  * clicking back to one block restores the state they were editing. Writing
  * `base` into the state instead would silently discard it.
  */
-function shownStyleStateFor(
+export function shownStyleStateFor(
   editing: StyleState,
   document: BlockDocument,
   selectedIds: readonly string[],
@@ -131,7 +132,13 @@ function shownStyleStateFor(
 ): StyleState {
   const switcherIsOnScreen =
     selectedIds.length <= 1 && selectionIsInspectable(document, selectedId);
-  return switcherIsOnScreen ? editing : "base";
+  // Shown as Normal, too, on a block that doesn't offer the state (Disabled,
+  // chosen on a Button, then a Box selected): its values there would never
+  // match, and saving refuses them. Kept, not reset, as above, so selecting
+  // a Button again brings Disabled back.
+  return switcherIsOnScreen && stateOfferedAt(document, selectedId, editing)
+    ? editing
+    : "base";
 }
 
 /**
