@@ -72,10 +72,11 @@ export const en = {
   "nextly.places.tabWithBadge": "{tab} ({badge})",
   // A tab's count past what is drawn in full.
   "nextly.places.tabBadgeOverflow": "{count}+",
-  "nextly.places.account.profile": "Profile",
+  // The page's own tab, beside a plugin's: every section of Account settings.
+  "nextly.places.account.content": "General",
   "nextly.account.title": "Account settings",
   "nextly.account.description":
-    "Your name and picture, as others see them in the admin.",
+    "Your profile, and how the admin works for you.",
   "nextly.account.name": "Name",
   "nextly.account.nameRequired": "Enter your name.",
   "nextly.account.nameTooLong": "Keep your name to {max} characters.",

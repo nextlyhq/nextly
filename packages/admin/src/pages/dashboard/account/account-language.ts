@@ -5,8 +5,12 @@
  * @module pages/dashboard/account/account-language
  */
 
-/** The radio value standing for "no choice stored": follow the browser. */
-export const FOLLOW_BROWSER = "";
+/**
+ * The list's value standing for "no choice stored": follow the browser. Not
+ * empty, which the list refuses, and not a language tag: a tag's first part
+ * is two or three letters, never six.
+ */
+export const FOLLOW_BROWSER = "follow-browser";
 
 /** What the Language section draws, or that it draws nothing. */
 export interface InterfaceLanguageChoices {

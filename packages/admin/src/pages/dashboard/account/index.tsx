@@ -98,12 +98,12 @@ export default function AccountPage(): ReactElement {
         }
       />
 
-      {/* The page's own card is the `profile` built-in: plugins' blocks draw
-          around it and their tabs beside it, in the order sent. */}
+      {/* The Profile section is the `profile` built-in: plugins' blocks draw
+          around it, in the order sent, and their tabs beside the page's own. */}
       <PlaceTabs
         place="account"
         context={placeContext}
-        contentLabel={t("nextly.places.account.profile")}
+        contentLabel={t("nextly.places.account.content")}
       >
         <TargetSlot
           place="account"
@@ -197,16 +197,18 @@ export default function AccountPage(): ReactElement {
             ),
           }}
         />
+        {/* The page's other sections are part of its own tab: a plugin's tab
+            shows in their place, not above them. */}
+        <HeldSection
+          label={t("nextly.account.password")}
+          content={ACCOUNT_HELD_SECTIONS.password}
+        />
+        <AccountLanguageSection />
+        <HeldSection
+          label={t("nextly.account.notifications")}
+          content={ACCOUNT_HELD_SECTIONS.notifications}
+        />
       </PlaceTabs>
-      <HeldSection
-        label={t("nextly.account.password")}
-        content={ACCOUNT_HELD_SECTIONS.password}
-      />
-      <AccountLanguageSection />
-      <HeldSection
-        label={t("nextly.account.notifications")}
-        content={ACCOUNT_HELD_SECTIONS.notifications}
-      />
     </PageContainer>
   );
 }

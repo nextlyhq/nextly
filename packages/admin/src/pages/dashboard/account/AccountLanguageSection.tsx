@@ -8,8 +8,16 @@
  *
  * @module pages/dashboard/account/AccountLanguageSection
  */
-import { FormSection, Label, RadioGroup, RadioGroupItem } from "@nextlyhq/ui";
-import { useId, type ReactElement } from "react";
+import {
+  FieldShell,
+  FormSection,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@nextlyhq/ui";
+import type { ReactElement } from "react";
 
 import {
   useInterfaceLanguageSave,
@@ -22,7 +30,6 @@ import { FOLLOW_BROWSER, interfaceLanguageChoices } from "./account-language";
 
 export function AccountLanguageSection(): ReactElement | null {
   const t = useT();
-  const idPrefix = useId();
   const languages = useInterfaceLanguages();
   const stored = useStoredInterfaceLanguage(true);
   const save = useInterfaceLanguageSave();
@@ -33,63 +40,52 @@ export function AccountLanguageSection(): ReactElement | null {
   // than the one stored before it; a save that fails falls back to what is
   // stored, and says so.
   const chosen = save.isPending ? save.variables : stored;
-  const options = [
-    ...(unavailable === null
-      ? []
-      : [
-          {
-            value: unavailable,
-            label: t("nextly.userMenu.unavailable", {
-              language: languageName(unavailable),
-            }),
-          },
-        ]),
-    ...languages.map(language => ({
-      value: language,
-      label: languageName(language),
-    })),
-  ];
 
+  // A list that opens, rather than a row of radios: a radio group selects the
+  // item an arrow key moves to, so walking down the languages would save, and
+  // switch the admin into, each one passed on the way.
   return (
-    <FormSection
-      label={t("nextly.account.language")}
-      description={t("nextly.account.languageHint")}
-    >
-      <RadioGroup
-        aria-label={t("nextly.userMenu.interfaceLanguage")}
-        value={chosen ?? FOLLOW_BROWSER}
-        onValueChange={value =>
-          save.mutate(value === FOLLOW_BROWSER ? null : value)
-        }
-        className="gap-3"
+    <FormSection label={t("nextly.account.language")}>
+      <FieldShell
+        label={t("nextly.userMenu.interfaceLanguage")}
+        description={t("nextly.account.languageHint")}
       >
-        <div className="flex items-center gap-2">
-          <RadioGroupItem id={`${idPrefix}-browser`} value={FOLLOW_BROWSER} />
-          <Label htmlFor={`${idPrefix}-browser`}>
-            {t("nextly.userMenu.followBrowser")}
-          </Label>
-        </div>
-        {options.map(option => (
-          <div key={option.value} className="flex items-center gap-2">
-            <RadioGroupItem
-              id={`${idPrefix}-${option.value}`}
-              value={option.value}
-            />
-            <Label
-              htmlFor={`${idPrefix}-${option.value}`}
-              // Each language named in itself, and read out in itself.
-              lang={option.value}
-              className={
-                option.value === unavailable
-                  ? "text-muted-foreground"
-                  : undefined
-              }
-            >
-              {option.label}
-            </Label>
-          </div>
-        ))}
-      </RadioGroup>
+        {({ id, describedBy }) => (
+          <Select
+            value={chosen ?? FOLLOW_BROWSER}
+            onValueChange={value =>
+              save.mutate(value === FOLLOW_BROWSER ? null : value)
+            }
+          >
+            <SelectTrigger id={id} aria-describedby={describedBy}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={FOLLOW_BROWSER}>
+                {t("nextly.userMenu.followBrowser")}
+              </SelectItem>
+              {unavailable !== null && (
+                // No `lang` on it: the words around the language's name
+                // are the admin's own.
+                <SelectItem
+                  value={unavailable}
+                  className="text-muted-foreground"
+                >
+                  {t("nextly.userMenu.unavailable", {
+                    language: languageName(unavailable),
+                  })}
+                </SelectItem>
+              )}
+              {languages.map(language => (
+                // Each language named in itself, and read out in itself.
+                <SelectItem key={language} value={language} lang={language}>
+                  {languageName(language)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </FieldShell>
     </FormSection>
   );
 }

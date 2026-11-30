@@ -10,7 +10,7 @@
  *
  * @module tests/account-settings.spec
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { waitForShellAnswers } from "./support/shell-geometry";
@@ -21,32 +21,58 @@ function litRailItems(page: Page) {
   return page.locator('aside nav [data-active="true"]');
 }
 
+/** Give a workspace answer's first plugin French strings, or add a plugin. */
+function withFrench(workspace: unknown): void {
+  const answer = workspace as { plugins?: Array<Record<string, unknown>> };
+  const french = {
+    translations: { fr: { "nextly.account.title": "Paramètres du compte" } },
+  };
+  const plugins = answer.plugins ?? [];
+  if (plugins.length === 0) plugins.push({ name: "@e2e/french", ...french });
+  else plugins[0] = { ...plugins[0], ...french };
+  answer.plugins = plugins;
+}
+
 /**
- * Give the admin a French catalog, as an installed plugin's would: the
- * workspace answer's first plugin gains French strings for one key the page
- * shows, so the page's title tells which language the admin speaks.
+ * Give the admin a French catalog, as an installed plugin's would, for one
+ * key the page shows, so its title tells which language the admin speaks.
+ *
+ * The admin reads its workspace answer inside its one startup request, and on
+ * its own afterwards, so both are answered with the catalog added.
  */
 async function addFrenchCatalog(page: Page): Promise<void> {
-  await page.route("**/admin-meta/workspace*", async route => {
-    const response = await route.fetch();
-    const body = (await response.json()) as Record<string, unknown>;
-    const holder = (
-      Array.isArray(body.plugins) ? body : (body.item ?? body.data)
-    ) as { plugins?: Array<Record<string, unknown>> } | undefined;
-    const plugins = holder?.plugins;
-    if (!plugins) throw new Error("the workspace answer lists no plugins");
-    const french = {
-      translations: {
-        fr: { "nextly.account.title": "Paramètres du compte" },
-      },
-    };
-    if (plugins.length === 0) {
-      plugins.push({ name: "@e2e/french", ...french });
-    } else {
-      plugins[0] = { ...plugins[0], ...french };
+  await page.route(
+    url =>
+      url.pathname.endsWith("/admin-meta/workspace") ||
+      (url.pathname.endsWith("/startup") &&
+        url.searchParams
+          .getAll("path")
+          .some(path => path.includes("/admin-meta/workspace"))),
+    async (route: Route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      // Aborted rather than thrown when the read is given up: a throw out of
+      // the handler prints the request, session cookie included.
+      let response: Awaited<ReturnType<Route["fetch"]>>;
+      try {
+        response = await route.fetch();
+      } catch {
+        await route.abort().catch(() => {});
+        return;
+      }
+      const body = (await response.json()) as {
+        parts?: Array<{ path: string; body: unknown }>;
+      };
+      if (Array.isArray(body.parts)) {
+        for (const part of body.parts) {
+          if (part.path.includes("/admin-meta/workspace"))
+            withFrench(part.body);
+        }
+      } else {
+        withFrench(body);
+      }
+      await route.fulfill({ response, json: body }).catch(() => {});
     }
-    await route.fulfill({ response, json: body });
-  });
+  );
 }
 
 test.describe("Account settings", () => {
@@ -94,7 +120,10 @@ test.describe("Account settings' Language", () => {
 
     const language = page.getByRole("region", { name: "Language" });
     await expect(language).toBeVisible();
-    await language.getByRole("radio", { name: "Français" }).click();
+    await language
+      .getByRole("combobox", { name: "Interface language" })
+      .click();
+    await page.getByRole("option", { name: "Français" }).click();
 
     await expect(
       page.getByRole("heading", { level: 1, name: "Paramètres du compte" })

@@ -31,8 +31,11 @@ const state = vi.hoisted(() => ({
     name: string;
     translations: Record<string, Record<string, string>>;
   }>,
-  /** The next save fails with this, as a network or server error would. */
-  failNext: null as Error | null,
+  /**
+   * The next save waits on this before it answers, and fails as it fails,
+   * as a slow or lost connection would.
+   */
+  hold: null as Promise<void> | null,
   /** What the page's held places hold. */
   sections: { password: null, notifications: null } as AccountHeldSections,
 }));
@@ -60,10 +63,10 @@ vi.mock("@admin/hooks/useApi", () => ({
             interfaceLanguage?: string | null;
           }
         ) => {
-          if (state.failNext) {
-            const failure = state.failNext;
-            state.failNext = null;
-            throw failure;
+          if (state.hold) {
+            const hold = state.hold;
+            state.hold = null;
+            await hold;
           }
           state.written.push([path, body]);
           state.me = {
@@ -158,7 +161,7 @@ afterEach(() => {
   state.contributions = undefined;
   state.held = ["read-media"];
   state.plugins = [];
-  state.failNext = null;
+  state.hold = null;
   state.sections = { password: null, notifications: null };
   toast.error.mockReset();
   vi.restoreAllMocks();
@@ -185,15 +188,34 @@ function sectionNames(): string[] {
   );
 }
 
-/** The Language section's choices, top to bottom. */
-function languageChoices(): string[] {
-  const group = screen.getByRole("radiogroup", { name: "Interface language" });
-  return within(group)
-    .getAllByRole("radio")
-    .map(
-      radio =>
-        document.querySelector(`label[for="${radio.id}"]`)?.textContent ?? ""
-    );
+/** The Language section's list of interface languages. */
+function languageField(): HTMLElement {
+  return screen.getByRole("combobox", { name: "Interface language" });
+}
+
+/** Open the list, and read its choices top to bottom with the one chosen. */
+async function openLanguages(
+  user: ReturnType<typeof userEvent.setup>
+): Promise<{ names: string[]; chosen: string[] }> {
+  await user.click(languageField());
+  const options = await screen.findAllByRole("option");
+  return {
+    names: options.map(option => option.textContent ?? ""),
+    chosen: options
+      .filter(option => option.getAttribute("aria-selected") === "true")
+      .map(option => option.textContent ?? ""),
+  };
+}
+
+/** A save the test lets finish, or fail, when it chooses. */
+function heldSave(): { release: () => void; fail: (error: Error) => void } {
+  let release = () => {};
+  let fail: (error: Error) => void = () => {};
+  state.hold = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    fail = reject;
+  });
+  return { release, fail };
 }
 
 describe("Account settings", () => {
@@ -220,7 +242,7 @@ describe("Account settings", () => {
     };
     renderPage();
     await profileForm();
-    await screen.findByRole("radiogroup", { name: "Interface language" });
+    await screen.findByRole("combobox", { name: "Interface language" });
 
     expect(sectionNames()).toEqual([
       "Profile",
@@ -250,7 +272,7 @@ describe("Account settings", () => {
     state.plugins = [FRENCH_PLUGIN];
     renderPage();
     await profileForm();
-    await screen.findByRole("radiogroup", { name: "Interface language" });
+    await screen.findByRole("combobox", { name: "Interface language" });
 
     expect(sectionNames()).toEqual(["Profile", "Language"]);
     expect(screen.queryByText("Password")).toBeNull();
@@ -275,7 +297,7 @@ describe("Account settings' Language", () => {
     await profileForm();
     // The page has settled: the stored language was read with the profile.
     await waitFor(() => expect(sectionNames()).toEqual(["Profile"]));
-    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText("Language")).toBeNull();
   });
 
@@ -290,66 +312,53 @@ describe("Account settings' Language", () => {
     // Its plugin removed, say: the admin falls back, and the page still shows
     // what is stored, chosen and marked, which returns if the catalog does.
     state.me = { ...state.me, interfaceLanguage: "de" };
+    const user = userEvent.setup();
     renderPage();
+    await screen.findByRole("combobox", { name: "Interface language" });
 
-    const stored = await screen.findByRole("radio", {
-      name: "Deutsch (not available)",
+    expect(languageField().textContent).toBe("Deutsch (not available)");
+    expect(await openLanguages(user)).toEqual({
+      names: ["Follow the browser", "Deutsch (not available)", "English"],
+      chosen: ["Deutsch (not available)"],
     });
-    expect(stored.getAttribute("aria-checked")).toBe("true");
-    expect(languageChoices()).toEqual([
-      "Follow the browser",
-      "Deutsch (not available)",
-      "English",
-    ]);
-    expect(
-      screen
-        .getAllByRole("radio")
-        .filter(radio => radio.getAttribute("aria-checked") === "true")
-    ).toHaveLength(1);
   });
 
   it("offers Follow the browser first, then every catalog's language, each named in itself", async () => {
     state.plugins = [FRENCH_PLUGIN];
+    const user = userEvent.setup();
     renderPage();
+    await screen.findByRole("combobox", { name: "Interface language" });
 
-    await screen.findByRole("radiogroup", { name: "Interface language" });
-    expect(languageChoices()).toEqual([
-      "Follow the browser",
-      "English",
-      "Français",
-    ]);
+    expect(languageField().textContent).toBe("Follow the browser");
+    expect(await openLanguages(user)).toEqual({
+      names: ["Follow the browser", "English", "Français"],
+      chosen: ["Follow the browser"],
+    });
     expect(
-      screen
-        .getByRole("radio", { name: "Follow the browser" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    expect(
-      document
-        .querySelector(
-          `label[for="${screen.getByRole("radio", { name: "Français" }).id}"]`
-        )
-        ?.getAttribute("lang")
+      screen.getByRole("option", { name: "Français" }).getAttribute("lang")
     ).toBe("fr");
   });
 
-  it("saves the choice through /me, and then shows it chosen", async () => {
+  it("saves the choice through /me, showing it chosen while it saves", async () => {
     state.plugins = [FRENCH_PLUGIN];
+    const save = heldSave();
     const user = userEvent.setup();
     renderPage();
+    await screen.findByRole("combobox", { name: "Interface language" });
 
-    await user.click(await screen.findByRole("radio", { name: "Français" }));
+    await openLanguages(user);
+    await user.click(screen.getByRole("option", { name: "Français" }));
 
+    // Under way: the choice made shows, not the one stored before it.
+    await waitFor(() => expect(languageField().textContent).toBe("Français"));
+    expect(state.me.interfaceLanguage).toBeNull();
+    save.release();
     await waitFor(() =>
       expect(state.written).toEqual([["/me", { interfaceLanguage: "fr" }]])
     );
     // Read back from the server: the stored language is the one chosen.
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("radio", { name: "Français" })
-          .getAttribute("aria-checked")
-      ).toBe("true")
-    );
+    await waitFor(() => expect(state.me.interfaceLanguage).toBe("fr"));
+    expect(languageField().textContent).toBe("Français");
   });
 
   it("following the browser again clears the stored language", async () => {
@@ -357,9 +366,11 @@ describe("Account settings' Language", () => {
     state.me = { ...state.me, interfaceLanguage: "fr" };
     const user = userEvent.setup();
     renderPage();
+    await screen.findByRole("combobox", { name: "Interface language" });
 
+    await openLanguages(user);
     await user.click(
-      await screen.findByRole("radio", { name: "Follow the browser" })
+      screen.getByRole("option", { name: "Follow the browser" })
     );
 
     await waitFor(() =>
@@ -367,13 +378,17 @@ describe("Account settings' Language", () => {
     );
   });
 
-  it("tells the person when the choice could not be saved, and shows what is stored", async () => {
+  it("tells the person when the choice could not be saved, and goes back to what is stored", async () => {
     state.plugins = [FRENCH_PLUGIN];
-    state.failNext = new Error("The connection was lost.");
+    const save = heldSave();
     const user = userEvent.setup();
     renderPage();
+    await screen.findByRole("combobox", { name: "Interface language" });
 
-    await user.click(await screen.findByRole("radio", { name: "Français" }));
+    await openLanguages(user);
+    await user.click(screen.getByRole("option", { name: "Français" }));
+    await waitFor(() => expect(languageField().textContent).toBe("Français"));
+    save.fail(new Error("The connection was lost."));
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -383,11 +398,7 @@ describe("Account settings' Language", () => {
     );
     expect(state.written).toEqual([]);
     await waitFor(() =>
-      expect(
-        screen
-          .getByRole("radio", { name: "Follow the browser" })
-          .getAttribute("aria-checked")
-      ).toBe("true")
+      expect(languageField().textContent).toBe("Follow the browser")
     );
   });
 });
@@ -436,7 +447,43 @@ describe("the account page", () => {
     const tabs = within(screen.getByRole("tablist"))
       .getAllByRole("tab")
       .map(tab => tab.textContent);
-    expect(tabs).toEqual(["Profile", "Security"]);
+    expect(tabs).toEqual(["General", "Security"]);
+  });
+
+  it("a plugin's tab shows in place of every section of the page's own tab", async () => {
+    state.plugins = [FRENCH_PLUGIN];
+    state.sections = {
+      password: null,
+      notifications: () => <p>notification settings</p>,
+    };
+    state.contributions = {
+      account: {
+        tab: [
+          {
+            plugin: "@acme/a",
+            id: "acme-a.account-tab",
+            kind: "tab",
+            label: "Security",
+            component: TAB,
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    renderPage();
+    await profileForm();
+    const language = await screen.findByRole("region", { name: "Language" });
+    // The positive control: on the page's own tab, its sections show.
+    expect(language).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Security" }));
+
+    expect(await screen.findByText("plugin tab body")).toBeVisible();
+    for (const name of ["Profile", "Language", "Notifications"]) {
+      expect(
+        screen.getByRole("region", { name, hidden: true })
+      ).not.toBeVisible();
+    }
   });
 
   it("shows the email for reading only", async () => {
