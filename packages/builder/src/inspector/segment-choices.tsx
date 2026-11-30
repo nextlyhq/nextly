@@ -55,6 +55,7 @@ export function SegmentChoices<T extends string>({
   labelId,
   onChoose,
   writes,
+  summaries,
 }: {
   options: readonly T[];
   /** The chosen one, or none while what is stored is no choice's value. */
@@ -64,13 +65,23 @@ export function SegmentChoices<T extends string>({
   onChoose: (on: T) => void;
   /** What each choice writes, for its tooltip, where the caller knows. */
   writes?: Readonly<Record<T, string>> | undefined;
+  /**
+   * What each choice does, in words, said in its tooltip above the code: a
+   * choice's explanation lives there, and under the row only right after
+   * the author makes it.
+   */
+  summaries?: Readonly<Partial<Record<T, string>>> | undefined;
 }): React.JSX.Element {
   const allowed = options.map(() => true);
   const stop = on === undefined ? options[0] : on;
   return (
     <div role="radiogroup" aria-labelledby={labelId} className="nx-segment">
       {options.map((option, index) => (
-        <CssHint key={option} writes={writes?.[option]}>
+        <CssHint
+          key={option}
+          writes={writes?.[option]}
+          summary={summaries?.[option]}
+        >
           <button
             type="button"
             role="radio"
