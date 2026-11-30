@@ -69,13 +69,11 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeFields } from "./fluid-popover";
+import { FluidRangeBox } from "./fluid-range-box";
 import { ShowMore, withOpenRow } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
-  fluidRangeOf,
-  setFluidRange,
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
@@ -494,9 +492,9 @@ function TypeTabSiteText({
 }
 
 /**
- * The site's fluid range, where the view lists the type scale: the Type
- * tab, or a view of every group. Changing it remakes every size made with
- * "Fluid…", in the same edit, so it saves and undoes as one.
+ * "Screen sizes for fluid text", where the view lists the type scale: the
+ * Text tab, or a view of every group. Changing a width remakes every size
+ * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */
 function TypeTabRange({
   groups,
@@ -511,11 +509,7 @@ function TypeTabRange({
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeFields
-      range={fluidRangeOf(tokens)}
-      onRange={range => onChange(setFluidRange(tokens, range))}
-      readOnly={readOnly}
-    />
+    <FluidRangeBox tokens={tokens} onChange={onChange} readOnly={readOnly} />
   );
 }
 
