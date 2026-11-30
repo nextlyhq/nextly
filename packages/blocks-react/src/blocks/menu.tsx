@@ -315,12 +315,10 @@ async function renderMenu({
     </ul>
   );
   const phone = phoneSetupOf(props, ctx, stem);
-  const anchor = `--nx-menu-${stem}`;
   return (
     <nav
       className={className}
       aria-label={name}
-      style={{ anchorName: anchor }}
       {...menuLandmarkAttributes(phone, props.direction === "down")}
     >
       <MenuRules />
@@ -361,9 +359,14 @@ function phoneSetupOf(
   return {
     width,
     panelId: `nx-menu-${area}-${stem}-panel`,
-    anchor: `--nx-menu-${stem}`,
-    inHeader: area === "header",
-    opens: props.phoneMenuOpens === "full" ? "full" : "below",
+    // "Below the header" only where there is one above it: a menu elsewhere
+    // may sit low on the screen, with no room under it.
+    opens:
+      props.phoneMenuOpens === "full"
+        ? "full"
+        : area === "header"
+          ? "below"
+          : "top",
     showWord: props.showMenuWord !== false,
   };
 }

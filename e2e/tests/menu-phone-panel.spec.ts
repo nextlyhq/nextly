@@ -392,6 +392,12 @@ for (const engine of ENGINES) {
         await expect(
           panel.getByRole("link", { name: "Repairs" })
         ).toBeVisible();
+        // On a row of its own, under its toggle, not beside it.
+        const fold = (await folds.first().boundingBox())!;
+        const repairs = (await panel
+          .getByRole("link", { name: "Repairs" })
+          .boundingBox())!;
+        expect(repairs.y).toBeGreaterThanOrEqual(fold.y + fold.height - 1);
         expect(await open(panel)).toBe(true);
         // Below the header, where the browser has anchor positioning.
         const header = (await page.locator("header").boundingBox())!;

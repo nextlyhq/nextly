@@ -22,9 +22,10 @@
  * nothing in a browser with no popover (Firefox ESR 115). Only a
  * `@supports selector(:popover-open)` block turns the list into the panel.
  *
- * "Below the header" places the panel under the site header (under the menu
- * itself outside the header) with CSS anchor positioning. A browser without
- * it (Safari 18) opens the panel from the window's top, over the header.
+ * "Below the header" places the panel under the site header with CSS anchor
+ * positioning, for a menu in it. A menu elsewhere, which may sit anywhere
+ * down the screen, and a browser without anchor positioning (Safari 18),
+ * open the panel from the window's top.
  *
  * @module blocks/menu-phone
  */
@@ -149,7 +150,7 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
         `${panel} ul a,${panel} summary{min-height:44px}`,
         `${sub}>[data-nx-menu-toggle]{display:none}`,
         `${fold}{display:block}`,
-        `${fold}+[data-nx-menu-dropdown]{display:none;position:static;inset:auto;margin-block:0 .5rem;margin-inline:1rem 0;width:auto;min-width:0;max-height:none;overflow:visible;box-shadow:none;border:0;padding:0;background:none;opacity:1;transform:none;transition:none}`,
+        `${fold}+[data-nx-menu-dropdown]{display:none;flex-basis:100%;position:static;inset:auto;margin-block:0 .5rem;margin-inline:1rem 0;width:auto;min-width:0;max-height:none;overflow:visible;box-shadow:none;border:0;padding:0;background:none;opacity:1;transform:none;transition:none}`,
         `${fold}[open]+[data-nx-menu-dropdown]{display:block}`,
         `html:has(${panel}:popover-open){overflow:hidden}`,
         `@media (prefers-reduced-motion:reduce){${panel}{transition:none}@starting-style{${panel}:popover-open{opacity:1;transform:none}}}`,
@@ -164,11 +165,11 @@ export interface PhoneMenuSetup {
   readonly width: Exclude<PhoneMenuWidth, "never">;
   /** The panel's id, unique on the page. */
   readonly panelId: string;
-  /** The menu's own anchor name, which a menu outside the header opens under. */
-  readonly anchor: string;
-  /** Whether the menu is in the site header, whose bottom the panel opens at. */
-  readonly inHeader: boolean;
-  readonly opens: "below" | "full";
+  /**
+   * Where the panel opens: under the site header (a menu in it, "Below the
+   * header"), from the window's top (a menu elsewhere), or full screen.
+   */
+  readonly opens: "below" | "top" | "full";
   /** Whether "☰" shows the word Menu beside it. */
   readonly showWord: boolean;
 }
@@ -225,9 +226,9 @@ export function PhoneMenu({
         id={setup.panelId}
         popover="auto"
         className={panelClass}
-        style={{
-          positionAnchor: setup.inHeader ? HEADER_ANCHOR : setup.anchor,
-        }}
+        {...(setup.opens === "below"
+          ? { style: { positionAnchor: HEADER_ANCHOR } }
+          : {})}
         {...{ [PANEL]: "" }}
       >
         <button

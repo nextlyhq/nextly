@@ -178,6 +178,12 @@ describe("core/menu's phone menu on the published page", () => {
     expect(button.textContent).toBe("");
   });
 
+  it("lists an unfolded dropdown's sub-links on a row of their own in the panel", async () => {
+    expect(phoneRules(await drawn(documentOf()))).toMatch(
+      /\[data-nx-menu-fold\]\+\[data-nx-menu-dropdown\]\{display:none;flex-basis:100%;position:static/
+    );
+  });
+
   it("folds each dropdown's sub-links under a toggle inside the panel", async () => {
     const body = await drawn(documentOf());
     const panel = panelOf(menuButton(body));
@@ -231,27 +237,24 @@ describe("core/menu's phone menu on the published page", () => {
     expect(nav.querySelector(":scope > ul")).not.toBeNull();
   });
 
-  it('opens below the header by default, and over the whole screen with "Full screen"', async () => {
-    const below = await drawn(documentOf());
-    const belowNav = below.querySelector("nav")!;
-    expect(belowNav.getAttribute("data-nx-menu-opens")).toBe("below");
+  it('opens over the whole screen with "Full screen"', async () => {
     const full = await drawn(documentOf({ phoneMenuOpens: "full" }));
     expect(full.querySelector("nav")!.getAttribute("data-nx-menu-opens")).toBe(
       "full"
     );
-    const css = phoneRules(full);
-    expect(css).toContain('[data-nx-menu-opens="full"]');
-    expect(css).toContain('[data-nx-menu-opens="below"]');
+    expect(phoneRules(full)).toContain('[data-nx-menu-opens="full"]');
   });
 
-  it("places the panel under the menu itself on a page, and under the site header in the header", async () => {
+  it("opens from the window's top for a menu outside the site header, with no anchor that could sit low on the screen", async () => {
     const body = await drawn(documentOf());
     const nav = body.querySelector("nav")!;
+    expect(nav.getAttribute("data-nx-menu-opens")).toBe("top");
+    expect(nav.style.getPropertyValue("anchor-name")).toBe("");
     const panel = panelOf(menuButton(body));
-    const own = nav.style.getPropertyValue("anchor-name");
-    expect(own).toMatch(/^--nx-menu-/);
-    expect(panel.style.getPropertyValue("position-anchor")).toBe(own);
+    expect(panel.style.getPropertyValue("position-anchor")).toBe("");
+  });
 
+  it("opens below the site header, by default, for a menu in it", async () => {
     const shared = {
       context: createStandaloneContext({}),
       blocks,
@@ -281,12 +284,17 @@ describe("core/menu's phone menu on the published page", () => {
     const inHeader = panelOf(
       header.querySelector<HTMLElement>("[data-nx-menu-open]")!
     );
+    expect(
+      header.querySelector("nav")!.getAttribute("data-nx-menu-opens")
+    ).toBe("below");
     expect(inHeader.style.getPropertyValue("position-anchor")).toBe(
       "--nx-site-header"
     );
-    expect(phoneRules(header)).toContain(
+    const css = phoneRules(header);
+    expect(css).toContain(
       '[data-nextly-region="header"]{anchor-name:--nx-site-header}'
     );
+    expect(css).toContain('[data-nx-menu-opens="below"]');
   });
 
   it("keeps the page still, every link and fold 44px tall, and no movement for reduced motion while the panel is open", async () => {
