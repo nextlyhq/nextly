@@ -15,11 +15,10 @@
  * origin and runs the admin on another.
  *
  * So the public one wins when it is set, and the app's own origin is used when
- * it is not. That second step matters more than it looks: the generated `.env`
- * sets `NEXT_PUBLIC_APP_URL`, so without it a project that configured the only
- * URL it was given would still publish `localhost` canonicals and OG tags to
- * production — silently, because nothing about a wrong absolute URL fails at
- * build time.
+ * it is not. That second step matters more than it looks: a deployment that
+ * sets only `NEXT_PUBLIC_APP_URL` (Nextly needs it in production) would
+ * otherwise still publish `localhost` canonicals and OG tags to production —
+ * silently, because nothing about a wrong absolute URL fails at build time.
  *
  * ## The development fallback reads the port it is actually served on
  *
@@ -37,10 +36,25 @@
  */
 const DEV_PORT = process.env.PORT ?? "3000";
 
+/**
+ * ## On Vercel, the production address Vercel gives the project
+ *
+ * With neither variable set, a deployment on Vercel uses the project's
+ * production domain, which Vercel sets for every build and run as
+ * `VERCEL_PROJECT_PRODUCTION_URL` (a host, no scheme) and also exposes to the
+ * browser as `NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL`. Canonicals and Open
+ * Graph tags point at the live site, not at a deployment's own address.
+ */
+const VERCEL_PRODUCTION_HOST =
+  process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL ??
+  process.env.VERCEL_PROJECT_PRODUCTION_URL;
+
 export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ??
   process.env.NEXT_PUBLIC_APP_URL ??
-  `http://localhost:${DEV_PORT}`;
+  (VERCEL_PRODUCTION_HOST
+    ? `https://${VERCEL_PRODUCTION_HOST}`
+    : `http://localhost:${DEV_PORT}`);
 
 /**
  * Join a path onto {@link SITE_URL} without duplicating slashes.
