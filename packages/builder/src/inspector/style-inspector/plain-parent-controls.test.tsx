@@ -173,13 +173,36 @@ function stored(): Record<string, unknown> {
 }
 
 describe("Inside its parent", () => {
-  it("says what each Width choice does", () => {
+  it("says what a Width choice does only once the author makes it", () => {
     mount({ display: "flex" });
+    // Selected, the choice in force is not explained under the row.
+    expect(fields().textContent).not.toContain("As wide as its content.");
+    choose("Width", "Fit");
     expect(fields().textContent).toContain("As wide as its content.");
     choose("Width", "Fill");
     expect(fields().textContent).toContain("Takes the space it's given.");
+    expect(fields().textContent).not.toContain("As wide as its content.");
     choose("Width", "Fixed");
     expect(fields().textContent).toContain("A width you set.");
+  });
+
+  it("drops the line when another block is selected, and keeps it off on return", () => {
+    mount({ display: "flex" });
+    choose("Width", "Fit");
+    expect(fields().textContent).toContain("As wide as its content.");
+    act(() => editor().select("box"));
+    act(() => editor().select("button"));
+    expect(fields().textContent).not.toContain("As wide as its content.");
+  });
+
+  it("keeps each choice's words in its tooltip", async () => {
+    mount({ display: "flex" });
+    const fit = within(
+      within(fields()).getByRole("radiogroup", { name: "Width" })
+    ).getByRole("radio", { name: "Fit" });
+    fireEvent.pointerMove(fit);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("As wide as its content.");
   });
 
   it("holds Width only, Height being Size's in a Row, a Grid and a Stack", () => {

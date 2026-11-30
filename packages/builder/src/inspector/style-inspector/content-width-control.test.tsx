@@ -194,9 +194,19 @@ describe("the line under the buttons", () => {
     }
   );
 
-  it("says the content runs edge to edge while Full width", () => {
+  it("says the content runs edge to edge once Full width is chosen", () => {
     mount([node("b", "core/box", { contained: false })], "b");
+    // Selected, Full width in force is not explained under the buttons.
+    expect(line()).toBe("");
+    fireEvent.click(screen.getByRole("radio", { name: "Full width" }));
     expect(line()).toBe("Content runs edge to edge.");
+  });
+
+  it("keeps Full width's words in its tooltip", async () => {
+    mount([node("b", "core/box", { contained: false })], "b");
+    fireEvent.pointerMove(screen.getByRole("radio", { name: "Full width" }));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("Content runs edge to edge.");
   });
 
   it("says a width of the container's own, with the way back", () => {
