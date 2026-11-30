@@ -220,6 +220,8 @@ export interface LinkedCorners {
   readonly active: number;
   /** Choose a form, keeping the value: see {@link useLinkedCorners}. */
   readonly choose: (arm: number) => void;
+  /** Why the last switch could not be written, said beside the choice. */
+  readonly issue: string | null;
   /**
    * Where All is drawn over four equal corners: the one-value control, and
    * the corners its value is read from and written to.
@@ -334,6 +336,7 @@ export function useLinkedCorners(
       return {
         active: 0,
         choose,
+        issue: writes.issue,
         allOverCorners: {
           control: all,
           linked: {
@@ -345,5 +348,5 @@ export function useLinkedCorners(
       };
     }
   }
-  return { active: variant.active, choose };
+  return { active: variant.active, choose, issue: writes.issue };
 }

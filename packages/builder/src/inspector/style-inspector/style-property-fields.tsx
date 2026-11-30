@@ -590,6 +590,12 @@ function FormChoice({
           );
         })}
       </div>
+      {/* A radius's switch writes its value across; a refusal is said here. */}
+      {corners?.issue == null ? null : (
+        <p className="nx-inspector__error" role="alert">
+          {corners.issue}
+        </p>
+      )}
     </div>
   );
 }

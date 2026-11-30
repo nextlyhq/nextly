@@ -442,6 +442,17 @@ describe("a radius's All | Corners, working as the border's toggle does", () => 
     });
   });
 
+  it("says beside All | Corners when the switch could not be written", () => {
+    // The page refuses the edit (at its size limit): the form stays, and
+    // the reason is said where the author pressed.
+    const editor = mountRadius("4px");
+    editor.applyAll.mockImplementation(() => null);
+    fireEvent.click(within(form()).getByRole("radio", { name: "Corners" }));
+    expect(within(radiusRow()).getByRole("alert").textContent).toBe(
+      "This edit could not be applied to the document."
+    );
+  });
+
   it("draws one radius and four equal corners the same on the page", () => {
     const drawn = (radius: unknown) =>
       compileStyleValues({ borderRadius: radius }, "").declarations;

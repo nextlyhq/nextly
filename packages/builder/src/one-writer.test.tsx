@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 /**
  * One control writes each stored value, on every core block: read from the
  * settings index, which lists what each tab draws for the selected block and
@@ -7,9 +9,12 @@
  * reads and writes the very value its owner does, and reads back "Custom"
  * when that value is set another way, so the two can never disagree.
  *
- * The index is the panel's own reading (`inspector-panel.tsx` builds it the
- * same way for "Find a setting"), so a second row the panel starts to draw
- * for a value it already draws is found here without this file naming it.
+ * The rows are the panel's own: each block is placed in a real parent on the
+ * page and its Style tab drawn, and the index is built from what that tab
+ * reports it draws (its sections, the parent it read, where it draws Width,
+ * whether Arrange reads the layout), as `inspector-panel.tsx` builds it for
+ * "Find a setting". So a second row the panel draws for a value it already
+ * draws is found here without this file naming it.
  */
 import {
   BASE_BREAKPOINT,
@@ -23,20 +28,52 @@ import {
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import * as React from "react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
+import type { EditorState } from "./editor-state";
 import { inspectSelection } from "./inspector/inspector";
 import {
   advancedEntries,
   contentEntries,
   styleEntries,
 } from "./inspector/settings-entries";
+import {
+  SettingsFilterProvider,
+  StyleReportContext,
+  type ReportedStyle,
+} from "./inspector/settings-filter";
 import type { SettingEntry } from "./inspector/settings-index";
-import { inspectStyle } from "./inspector/style-inspector/style-inspector";
+import { StyleInspectorPanel } from "./inspector/style-inspector/style-inspector-panel";
 import type { ParentArrangement } from "./styles/plain-layout";
 
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
-afterEach(() => clearBlocks());
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+});
 
 /** A site with a phone tier, so the rows drawn only where one exists are. */
 const BREAKPOINTS = {
@@ -44,38 +81,170 @@ const BREAKPOINTS = {
   container: [],
 } as unknown as BreakpointSet;
 
-/** A page holding one newly added block of a type. */
-function pageWith(type: string): BlockDocument {
+/** The parent's own styles that arrange its children each way. */
+const ARRANGED: Readonly<Record<ParentArrangement, Record<string, string>>> = {
+  flow: { display: "block" },
+  column: { display: "flex", flexDirection: "column" },
+  row: { display: "flex", flexDirection: "row" },
+  grid: { display: "grid" },
+};
+
+/** A page holding a Box arranged one way, and in it a new block of a type. */
+function pageWith(type: string, parent: ParentArrangement): BlockDocument {
   const block = coreBlocks.find(each => each.name === type);
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",
     nodes: [
-      { id: "a", type, version: block?.version ?? 1, props: {} } as BlockNode,
+      {
+        id: "p",
+        type: "core/box",
+        version: 1,
+        props: { as: "div" },
+        styles: { base: { [BASE_BREAKPOINT]: ARRANGED[parent] } },
+        slots: {
+          children: [
+            { id: "a", type, version: block?.version ?? 1, props: {} },
+          ],
+        },
+      } as unknown as BlockNode,
     ],
   };
 }
 
+/**
+ * What the Style tab reports it draws for the block, as the panel hears it,
+ * and the catalog rows it really draws, by section (`size:width`): every
+ * section opened and its fields read, so a row the report lists but the tab
+ * leaves out (one Fill / Fit / Fixed draws for it) is not taken as drawn.
+ */
+function reportedStyle(document: BlockDocument): {
+  reported: ReportedStyle;
+  drawn: ReadonlySet<string>;
+} {
+  let reported: ReportedStyle | undefined;
+  const editor = {
+    document,
+    selectedId: "a",
+    selection: { ids: ["a"], primary: "a" },
+    applyAll: vi.fn(() => document),
+    apply: vi.fn(() => document),
+    select: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    canUndo: false,
+    canRedo: false,
+    undoDepth: 0,
+    lockRefusalFor: () => undefined,
+    composed: () => undefined,
+  } as unknown as EditorState;
+  render(
+    // Filtered, as the panel is while it builds its index.
+    <SettingsFilterProvider initial={{ query: "a" }}>
+      <StyleReportContext.Provider
+        value={each => {
+          if (each !== undefined) reported = each;
+        }}
+      >
+        <StyleInspectorPanel editor={editor} breakpoints={BREAKPOINTS} />
+      </StyleReportContext.Provider>
+    </SettingsFilterProvider>
+  );
+  for (const header of window.document.querySelectorAll<HTMLElement>(
+    '[data-section] [data-slot="accordion-trigger"][aria-expanded="false"]'
+  )) {
+    fireEvent.click(header);
+  }
+  const drawn = new Set<string>();
+  for (const section of window.document.querySelectorAll<HTMLElement>(
+    "[data-section]"
+  )) {
+    for (const field of section.querySelectorAll("[data-property]")) {
+      drawn.add(
+        `${section.dataset.section ?? ""}:${field.getAttribute("data-property") ?? ""}`
+      );
+    }
+  }
+  cleanup();
+  if (reported === undefined) throw new Error("the Style tab reported nothing");
+  return { reported, drawn };
+}
+
+/** The CSS properties a catalog value's controls write, each once. */
+function writtenBy(shape: unknown): string[] {
+  if (typeof shape !== "object" || shape === null) return [];
+  const node = shape as Record<string, unknown>;
+  if (typeof node.cssProperty === "string") return [node.cssProperty];
+  const children = [node.sides, node.corners, node.fields]
+    .filter(each => typeof each === "object" && each !== null)
+    .flatMap(each => Object.values(each as Record<string, unknown>));
+  const arms = Array.isArray(node.of) ? (node.of as unknown[]) : [];
+  return [...new Set([...children, ...arms].flatMap(writtenBy))];
+}
+
+/** A catalog row the tab draws in a section, as the index would list it. */
+function drawnRow(section: string, id: string): SettingEntry {
+  return {
+    tab: "style",
+    section,
+    sectionLabel: section,
+    id,
+    label: id,
+    options: [],
+    css: writtenBy(getStyleProperty(id)?.shape),
+    set: false,
+  };
+}
+
 /** Every row a block's tabs draw, in a parent of one kind. */
-function drawnRows(type: string, parent: ParentArrangement): SettingEntry[] {
-  const document = pageWith(type);
+function drawnRows(
+  type: string,
+  parent: ParentArrangement
+): {
+  rows: SettingEntry[];
+  reported: ReportedStyle;
+  drawn: ReadonlySet<string>;
+} {
+  const document = pageWith(type, parent);
   const node = findNode(document.nodes, "a");
   const inspection = inspectSelection(document, "a");
-  const style = inspectStyle(document, "a");
-  if (inspection === null || style === null) {
-    throw new Error(`${type} is not inspectable`);
-  }
-  return [
+  if (inspection === null) throw new Error(`${type} is not inspectable`);
+  const { reported, drawn } = reportedStyle(document);
+  const rows = [
     ...contentEntries(inspection, node, BREAKPOINTS),
     ...styleEntries(
-      style.sections,
+      reported.sections,
       inspection,
-      { node, at: { state: "base", breakpoint: BASE_BREAKPOINT } },
-      parent
+      reported.shared
+        ? undefined
+        : { node, at: { state: "base", breakpoint: BASE_BREAKPOINT } },
+      reported.parent,
+      undefined,
+      reported.arranges,
+      { added: reported.added, kept: reported.kept },
+      reported.widthPlace
     ),
     ...advancedEntries(inspection, node),
+  ]
     // A row "Add CSS property" offers is not drawn until it is added.
-  ].filter(entry => entry.addable !== true);
+    .filter(entry => entry.addable !== true)
+    // A catalog row only where the tab draws it.
+    .filter(
+      entry =>
+        entry.tab !== "style" ||
+        getStyleProperty(entry.id) === undefined ||
+        drawn.has(`${entry.section}:${entry.id}`)
+    );
+  // And every catalog row the tab draws, listed or not: the tab, not the
+  // index, says what is on screen.
+  const listed = new Set(rows.map(row => `${row.section}:${row.id}`));
+  const unlisted = [...drawn]
+    .filter(place => !listed.has(place))
+    .map(place => {
+      const [section = "", id = ""] = place.split(":");
+      return drawnRow(section, id);
+    });
+  return { rows: [...rows, ...unlisted], reported, drawn };
 }
 
 /**
@@ -119,11 +288,21 @@ const SHORTCUTS: Readonly<Record<string, readonly string[]>> = {
   // stacks in (columns-layout-field.test.tsx).
   stackOn: ["flex-direction"],
   reverseStacked: ["flex-direction"],
-  // "Inside its parent"'s Width, Fill / Fit / Fixed and Align, writes the
-  // min width and inline margins their own rows own, through the one
-  // mapping table, and reads back "Custom" when they are set another way
-  // (plain-parent-controls.test.tsx, one-width.test.tsx).
-  "child:width": ["min-width", "margin-inline-start", "margin-inline-end"],
+  // "Inside its parent"'s Width, Fill / Fit / Fixed and Align, and Size's
+  // Height choices write the share (Grow, Shrink, Basis, drawn as their own
+  // rows under a Row), the min size and the inline margins their own rows
+  // own, through the one mapping table, and read back "Custom" when those
+  // are set another way (plain-parent-controls.test.tsx, one-width.test.tsx,
+  // one-height.test.tsx).
+  "child:width": [
+    "flex-grow",
+    "flex-shrink",
+    "flex-basis",
+    "min-width",
+    "margin-inline-start",
+    "margin-inline-end",
+  ],
+  "child:height": ["flex-grow", "flex-shrink", "flex-basis", "min-height"],
 };
 
 /**
@@ -316,7 +495,13 @@ describe("one control per stored value", () => {
     it(`${block.name}: no value has two independent controls`, () => {
       const found: Record<string, Record<string, readonly string[]>> = {};
       for (const parent of PARENTS) {
-        const shared = sharedWrites(drawnRows(block.name, parent));
+        const { rows, reported, drawn } = drawnRows(block.name, parent);
+        // The tab read the parent it sits in, so its rows are that parent's,
+        // and its fields were read (every block draws its Advanced-free
+        // Style rows somewhere).
+        expect(reported.parent).toBe(parent);
+        expect(drawn.size).toBeGreaterThan(0);
+        const shared = sharedWrites(rows);
         if (shared.size > 0) found[parent] = Object.fromEntries(shared);
       }
       expect(found).toEqual({});
