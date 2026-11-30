@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { NO_RAIL_SECTION } from "@admin/constants/nav-sections";
 import { ROUTES } from "@admin/constants/routes";
 import type { ApiCollection } from "@admin/types/entities";
 
@@ -7,6 +8,7 @@ import {
   resolveActiveSection,
   type ActiveSectionContext,
 } from "../lib/resolve-section";
+import { railItemOf } from "../lib/content-rail";
 
 /**
  * A collection carrying only the fields section resolution reads. The rest of
@@ -193,6 +195,19 @@ describe("resolveActiveSection", () => {
       [ROUTES.DASHBOARD, "dashboard"],
     ])("%s resolves to %s", (pathname, expected) => {
       expect(resolveActiveSection(context({ pathname }))).toBe(expected);
+    });
+  });
+
+  describe("a page that belongs to no rail entry", () => {
+    it("the person's own account page resolves to no rail section, not Settings or Dashboard", () => {
+      // It sits on its own: neither Settings, where it used to land, nor the
+      // Dashboard a path no route serves would fall to.
+      const section = resolveActiveSection(context({ pathname: ROUTES.ACCOUNT }));
+      expect(section).toBe(NO_RAIL_SECTION);
+      expect(railItemOf(section!)).not.toBe("settings");
+      expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
+        railItemOf(section!)
+      );
     });
   });
 
