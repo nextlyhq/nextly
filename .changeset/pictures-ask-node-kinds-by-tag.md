@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Page builder: the small pictures of a header, footer or saved section ask what kind of element each node is the way the rest of the editor does, by its tag and namespace, rather than with `instanceof` against the window's own constructors. What they draw is unchanged.
+Page builder: the small pictures of a header & footer row and of a saved section draw a list, a field, a checkbox, a closed disclosure, a frame and a video the same way wherever the page part's elements were made, including inside a frame's document, as the rest of the editor's canvas code does. Today's pictures look exactly as before.
