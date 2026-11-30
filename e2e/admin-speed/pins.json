@@ -86,7 +86,7 @@
       "mediaGrid": {
         "requests": 5,
         "rounds": 2,
-        "statements": 21,
+        "statements": 17,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -108,7 +108,7 @@
       "mediaFolder": {
         "requests": 3,
         "rounds": 1,
-        "statements": 17,
+        "statements": 13,
         "kinds": {
           "GET /admin/api/media/folders/:id/contents": 1,
           "GET /admin/api/media/folders": 1,
@@ -126,7 +126,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 26,
+        "statements": 22,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -234,7 +234,7 @@
       "mediaGrid": {
         "requests": 5,
         "rounds": 2,
-        "statements": 19,
+        "statements": 15,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -256,7 +256,7 @@
       "mediaFolder": {
         "requests": 3,
         "rounds": 1,
-        "statements": 15,
+        "statements": 11,
         "kinds": {
           "GET /admin/api/media/folders/:id/contents": 1,
           "GET /admin/api/media/folders": 1,
@@ -274,7 +274,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 24,
+        "statements": 20,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -382,7 +382,7 @@
       "mediaGrid": {
         "requests": 5,
         "rounds": 2,
-        "statements": 19,
+        "statements": 15,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -404,7 +404,7 @@
       "mediaFolder": {
         "requests": 3,
         "rounds": 1,
-        "statements": 15,
+        "statements": 11,
         "kinds": {
           "GET /admin/api/media/folders/:id/contents": 1,
           "GET /admin/api/media/folders": 1,
@@ -422,7 +422,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 24,
+        "statements": 20,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
