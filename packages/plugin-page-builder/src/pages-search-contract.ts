@@ -136,6 +136,13 @@ export interface PageItem {
    */
   readonly path?: string;
   readonly title: string;
+  /**
+   * Present where the page has no readable title of its own, and `title` is
+   * the neutral {@link PAGES_UNTITLED}: a menu link to it shows no words.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly untitled?: true;
   /** Present only when the collection has the Draft/Published lifecycle. */
   readonly status?: PageStatus;
   /**

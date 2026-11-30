@@ -83,6 +83,8 @@ describe("findSitePages", () => {
           status: "draft",
         },
         { id: "l", collection: "landing", title: "Offer" },
+        // A page with no title of its own, which the list labels for people.
+        { id: "u", collection: "pages", title: "Untitled", untitled: true },
       ],
       meta: { nextBefore: "next-cursor" },
     });
@@ -104,6 +106,8 @@ describe("findSitePages", () => {
         },
         // No lifecycle, so always live.
         { id: "l", collection: "landing", title: "Offer", published: true },
+        // Read as having no title, as the published menu reads it.
+        { id: "u", collection: "pages", title: "", published: true },
       ],
       next: "next-cursor",
     });

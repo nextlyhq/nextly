@@ -43,6 +43,8 @@ export interface SitePageRead {
   readonly collection: string;
   readonly title: string;
   readonly path?: string;
+  /** Its collection's plural name, the heading the link control lists it under. */
+  readonly group?: string;
   readonly published: boolean;
 }
 
@@ -60,6 +62,17 @@ function published(item: PageItem): boolean {
   return item.status !== "draft";
 }
 
+/**
+ * The heading a page is listed under, as the link control heads it: its
+ * collection's plural name, else its name.
+ */
+function groupOf(fields: Partial<PageItem>): { group?: string } {
+  const group = [fields.collectionPluralLabel, fields.collectionLabel].find(
+    (label): label is string => typeof label === "string" && label !== ""
+  );
+  return group === undefined ? {} : { group };
+}
+
 /** One item as a page, or `undefined` where it lacks what the contract promises. */
 function pageOf(item: unknown): SitePageRead | undefined {
   if (typeof item !== "object" || item === null) return undefined;
@@ -74,10 +87,13 @@ function pageOf(item: unknown): SitePageRead | undefined {
   return {
     id: fields.id,
     collection: fields.collection,
-    title: fields.title,
+    // A page with no title of its own reads as having none, as a menu's
+    // published link reads it, not by the list's label for people.
+    title: fields.untitled === true ? "" : fields.title,
     ...(typeof fields.path === "string" && fields.path !== ""
       ? { path: fields.path }
       : {}),
+    ...groupOf(fields),
     published: published(fields as PageItem),
   };
 }

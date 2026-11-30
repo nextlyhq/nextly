@@ -24,7 +24,17 @@ import { MENU_EMPTY_WORDS, MenuEmptyStates } from "./menu-empty-states";
 
 afterEach(() => cleanup());
 
-const DOCUMENT: BlockDocument = { formatVersion: 1, kind: "page", nodes: [] };
+/** The page's own Menus, which the canvas draws plates over. */
+const DOCUMENT: BlockDocument = {
+  formatVersion: 1,
+  kind: "page",
+  nodes: ["empty", "hidden", "full"].map(id => ({
+    id,
+    type: "core/menu",
+    version: 1,
+    props: {},
+  })),
+};
 
 function editor() {
   return {
@@ -46,6 +56,14 @@ function Host({
     <div className={CANVAS_ROOT_CLASS}>
       <nav data-nx-node="empty" data-nx-menu-empty="none" />
       <nav data-nx-node="hidden" data-nx-menu-empty="hidden" />
+      {/* A Menu a placed component draws, its node not the page's. */}
+      <nav
+        data-nx-node="drawn-by-component"
+        data-nx-instance="placement"
+        data-nx-menu-empty="none"
+      />
+      {/* A box for a node the page doesn't hold. */}
+      <nav data-nx-node="elsewhere" data-nx-menu-empty="none" />
       <nav data-nx-node="full">
         <a href="/a">A</a>
       </nav>

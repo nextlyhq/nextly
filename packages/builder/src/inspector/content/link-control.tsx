@@ -470,7 +470,8 @@ function TriggerContent({
  */
 function useChipWords(
   find: FindLinkTargets | undefined,
-  value: LinkValue
+  value: LinkValue,
+  known: LinkTarget | undefined
 ): {
   words: ChipWords | undefined;
   remember: (key: string | undefined, target: LinkTarget) => void;
@@ -482,10 +483,14 @@ function useChipWords(
   } | null>(null);
   // Only a page or an entry has a key; a typed address is shown as itself.
   const key = linkKey(value);
+  // The last row chosen here, else what the caller already knows of the
+  // stored entry (a Menu reads its pages itself), else a lookup.
   const pickedHere =
     picked !== null && picked.key !== undefined && picked.key === key
       ? picked.target
-      : undefined;
+      : known !== undefined && key === linkKey({ kind: "entry", ...known })
+        ? known
+        : undefined;
   const { lookup, retry } = useStoredTarget(
     pickedHere === undefined ? find : undefined,
     value
@@ -521,6 +526,8 @@ interface LinkControlProps {
   readonly describedBy?: string | undefined;
   /** Whether a page is linked by reference even where it has an address. */
   readonly byReference?: boolean | undefined;
+  /** The stored entry as the caller already read it, named without a lookup. */
+  readonly known?: LinkTarget | undefined;
 }
 
 /** The link combobox: an empty trigger or the chosen link's chip, and the list. */
@@ -536,10 +543,11 @@ function LinkControl({
   clearable,
   describedBy,
   byReference = false,
+  known,
 }: LinkControlProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [typed, setTyped] = React.useState("");
-  const { words, remember, retry } = useChipWords(find, value);
+  const { words, remember, retry } = useChipWords(find, value, known);
 
   const openWith = (next: boolean): void => {
     // Opened on a typed address, the field starts from it, so a typo is
@@ -1131,6 +1139,12 @@ export interface LinkGroupFieldProps {
   readonly nodeId?: string | undefined;
   /** Whether a page is linked by reference even where it has an address. */
   readonly byReference?: boolean | undefined;
+  /**
+   * The stored entry as the caller already read it (a Menu reads every page
+   * it picks in one batch), so its chip names it without a lookup, which
+   * searches only the first pages and would call one past them unreachable.
+   */
+  readonly known?: LinkTarget | undefined;
 }
 
 /**
@@ -1251,6 +1265,7 @@ export function LinkGroupField({
   document,
   nodeId,
   byReference,
+  known,
 }: LinkGroupFieldProps): React.JSX.Element {
   const id = React.useId();
   const tabId = React.useId();
@@ -1300,6 +1315,7 @@ export function LinkGroupField({
               clearable={clearable}
               describedBy={hintId}
               byReference={byReference}
+              known={known}
               onPick={pick => {
                 const changes = pickChanges(group, pick);
                 if (changes !== undefined && destinationWritable) {

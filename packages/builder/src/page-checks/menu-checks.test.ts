@@ -123,6 +123,16 @@ describe("a menu's links", () => {
     ]);
   });
 
+  it("lists a picked page with no title of its own and a link with no label, whatever the list calls the page", () => {
+    // The site's pages read with no title of their own as an empty one.
+    const untitled = facts({ nameless: { title: "", published: true } });
+    expect(
+      found([menu("m", [page("nameless")])], { linkedPages: untitled }).map(
+        each => each.what
+      )
+    ).toEqual(["Menu link has no label"]);
+  });
+
   it("judges no picked page without the read of where they stand", () => {
     expect(found([menu("m", [page("gone"), page("parts")])])).toEqual([]);
   });

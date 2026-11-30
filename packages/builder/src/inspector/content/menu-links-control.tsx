@@ -577,6 +577,17 @@ function LinkEditor({
           reasonId={labelId}
           services={services}
           byReference
+          {...(page === null || page === undefined
+            ? {}
+            : {
+                known: {
+                  id: page.id,
+                  collection: page.collection,
+                  group: page.group ?? page.collection,
+                  title: page.title,
+                  ...(page.path === undefined ? {} : { path: page.path }),
+                },
+              })}
           onCommitMany={changes => write(editLink(latest(), link.id, changes))}
         />
       )}

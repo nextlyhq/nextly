@@ -669,6 +669,13 @@ describe("the merged answer", () => {
       ["p2", PAGES_UNTITLED],
       ["p3", "Kept"],
     ]);
+    // And says which have no title of their own, so a reader that must not
+    // show the neutral label (a menu's link) can tell them apart.
+    expect(answer.items.map(item => item.untitled === true)).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("never ranks a row the database cut above one it kept", async () => {

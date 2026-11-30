@@ -16,7 +16,9 @@
  *
  * @module canvas/menu-empty-states
  */
+import { findNode, type BlockDocument } from "@nextlyhq/blocks-engine";
 import {
+  INSTANCE_ATTRIBUTE,
   MENU_EMPTY_ATTRIBUTE,
   NODE_ID_ATTRIBUTE,
 } from "@nextlyhq/blocks-react";
@@ -30,6 +32,7 @@ import { ADD_LINK_ITEM } from "../inspector/content/menu-links-control";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { sameRect, shownRectOf } from "./block-shown-rect";
+import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { overlaySpaceOf } from "./geometry-dom";
 
@@ -49,8 +52,16 @@ interface EmptyMenu {
   readonly rect: Rect | null;
 }
 
-/** Every empty Menu the canvas draws, measured in the layer's space. */
-function emptyMenusIn(layer: HTMLElement): EmptyMenu[] {
+/**
+ * Every empty Menu of this page the canvas draws, measured in the layer's
+ * space. One a placed component draws is left out, as an empty Embed is:
+ * its node is the component's, not the page's, so nothing here could select
+ * or fill it, and a press on it selects the placement as before.
+ */
+function emptyMenusIn(
+  layer: HTMLElement,
+  document: BlockDocument
+): EmptyMenu[] {
   const root = overlaySpaceOf(layer, CANVAS_ROOT_CLASS)?.root;
   if (root === undefined) return [];
   return [
@@ -58,8 +69,9 @@ function emptyMenusIn(layer: HTMLElement): EmptyMenu[] {
       `[${MENU_EMPTY_ATTRIBUTE}][${NODE_ID_ATTRIBUTE}]`
     ),
   ].flatMap(box => {
+    if (box.hasAttribute(INSTANCE_ATTRIBUTE)) return [];
     const nodeId = box.getAttribute(NODE_ID_ATTRIBUTE) ?? "";
-    if (nodeId === "") return [];
+    if (findNode(document.nodes, nodeId)?.type !== "core/menu") return [];
     const why =
       box.getAttribute(MENU_EMPTY_ATTRIBUTE) === "hidden" ? "hidden" : "none";
     return [{ nodeId, why, rect: shownRectOf(layer, nodeId)?.rect ?? null }];
@@ -98,17 +110,24 @@ export function MenuEmptyStates({
 }: MenuEmptyStatesProps): React.JSX.Element {
   const layer = React.useRef<HTMLDivElement | null>(null);
   const [menus, setMenus] = React.useState<readonly EmptyMenu[]>([]);
+  // Read by the measure, which outlives the render that made it.
+  const latestDocument = React.useRef(editor.document);
+  latestDocument.current = editor.document;
   const measure = React.useCallback(() => {
     const element = layer.current;
-    const next = element === null ? [] : emptyMenusIn(element);
+    const next =
+      element === null ? [] : emptyMenusIn(element, latestDocument.current);
     setMenus(current => (sameMenus(current, next) ? current : next));
   }, []);
+  // Measured again when the canvas's frame or zoom changes, as the
+  // first-add chooser is: the plates are placed in the host's pixels.
+  const canvasFrame = useCanvasFrame();
   React.useLayoutEffect(() => {
     measure();
-  }, [measure, editor.document]);
+  }, [measure, editor.document, canvasFrame]);
   React.useEffect(
     () => watchCanvasFor(() => layer.current, measure),
-    [measure]
+    [measure, canvasFrame]
   );
 
   const { select, askSetting } = editor;

@@ -534,6 +534,42 @@ describe("reordering", () => {
   });
 });
 
+describe("a link's own Link field", () => {
+  it("names a picked page past the link search's first answer by the menu's own read of it", async () => {
+    const { findSitePages } = sitePages(
+      SITE.map(each =>
+        each.id === "contact" ? { ...each, group: "Pages" } : each
+      )
+    );
+    render(
+      <Host
+        initial={[page("contact")]}
+        services={{
+          findSitePages,
+          // The search's first answer holds other pages only, as on a site
+          // with more pages than one answer.
+          findLinkTargets: async () => [
+            {
+              id: "home",
+              collection: "pages",
+              group: "Pages",
+              title: "Home",
+              path: "/",
+            },
+          ],
+        }}
+      />
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Contact/, expanded: false })
+    );
+    const chip = await screen.findByRole("button", {
+      name: /^Link: Contact, Pages\. Change$/,
+    });
+    expect(chip.textContent).not.toMatch(/can't open/);
+  });
+});
+
 describe("a link's label", () => {
   it("shows the page's title in its place while empty, keeps a typed one, and goes back to the title when cleared", async () => {
     const { findSitePages } = sitePages(SITE);

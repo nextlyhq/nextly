@@ -137,6 +137,8 @@ export interface SitePage {
   readonly title: string;
   /** Where it is served on the site (`/services`), when the host knows. */
   readonly path?: string;
+  /** The heading it is listed under: its collection's name ("Pages"). */
+  readonly group?: string;
   /** Whether visitors can read it: published, or in no draft lifecycle. */
   readonly published: boolean;
 }
