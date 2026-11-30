@@ -58,6 +58,7 @@ import {
   patternEntriesFrom,
   registrySlotSource,
   slotsShowingEmpty,
+  startingForPlace,
   type BlockInsertEntry,
   type ComponentInsertEntry,
   type EntryPlacement,
@@ -341,11 +342,16 @@ export function useInsertOffers({
     // `expandSlotDefaults`, which derives the rules from these same
     // definitions — the only source that can see a supplied block's `parent`
     // and its slots' `allow`.
-    // A Question added to an Accordion takes the next number there.
-    const node = numberedForPlace(
-      withEntryContentField(
-        nodeForEntry(entry, blockSource, nesting),
-        firstBlocksField
+    // A Question added to an Accordion takes the next number there, and a
+    // Box added inside a row starts as Fill there.
+    const node = startingForPlace(
+      numberedForPlace(
+        withEntryContentField(
+          nodeForEntry(entry, blockSource, nesting),
+          firstBlocksField
+        ),
+        at,
+        editor.document
       ),
       at,
       editor.document
