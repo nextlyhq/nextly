@@ -413,7 +413,12 @@ export function LookTiles({
   const choose = (tile: LookTile, from: ChosenFrom): void => {
     if (held !== undefined) return;
     const choice = lookChoice(node.classes, removable, tile.id);
-    if (choice.kind === "unchanged") return;
+    if (choice.kind === "unchanged") {
+      // A click on the tile already worn is a deliberate choice too: it
+      // ends the run, so the next key starts one from this style.
+      if (from === "pointer") endRun(keyRun);
+      return;
+    }
     // A refused choice leaves the radio where it was: said, so the click does
     // not read as ignored, in the panel's words for what a block wears.
     if (choice.kind === "full") {

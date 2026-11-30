@@ -716,6 +716,26 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Secondary").getAttribute("aria-checked")).toBe("true");
   });
 
+  it("starts a new run from a style confirmed by a click on its tile", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    // A click on the tile already worn confirms it.
+    fireEvent.click(tile("Secondary"), { detail: 1 });
+    expect(notice().textContent).toBe("");
+    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: { classes: [lookId("core/button", "secondary")] },
+      },
+    ]);
+  });
+
   it("leaves a style changed elsewhere since, when the run is still going", () => {
     // Undo puts back only the change it named: once the block wears another
     // style by any other way, the newer one is kept.
