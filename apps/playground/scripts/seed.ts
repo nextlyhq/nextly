@@ -391,10 +391,17 @@ interface UserFieldStore {
 async function seedUserFields(nextly: UserFieldStore): Promise<void> {
   const found = await nextly.userFields.find();
   const fields = Array.isArray(found) ? found : (found.items ?? []);
-  if (fields.some(field => field.name === "jobTitle")) return;
-  await nextly.userFields.create({
-    data: { name: "jobTitle", label: "Job title", type: "text" },
-  });
+  if (!fields.some(field => field.name === "jobTitle")) {
+    try {
+      await nextly.userFields.create({
+        data: { name: "jobTitle", label: "Job title", type: "text" },
+      });
+    } catch (error) {
+      // A seed run beside this one made it first: the field is there, which
+      // is what this run wanted, and its column is made below all the same.
+      if (!isDuplicateRefusal(error)) throw error;
+    }
+  }
   // The column, as the admin's save makes it after the definition.
   const schema = getService("userExtSchemaService");
   await schema.reloadMergedFields();
