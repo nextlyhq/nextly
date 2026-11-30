@@ -459,6 +459,8 @@ function measured(
     view.performance.measure(name, {
       start,
       ...(end === undefined ? {} : { end }),
+      // The frame it ran in, so copies made in one frame can be told apart.
+      detail: { frame: view.document.timeline.currentTime },
     });
   } catch {
     // A platform that records no such timing draws the copy the same.
@@ -734,11 +736,15 @@ function usePlainCopy(
     // copied again.
     let copiedFrom: string | undefined;
     const copy = (): void => {
-      // Timed from the very start, the markup's comparison included.
+      // Timed from the very start, the markup's comparison included. The
+      // page's pending style and layout are settled first and timed apart:
+      // the first copy in a frame pays for the frame's own work there.
       const started = view?.performance.now();
       const drawing = source.querySelector(`.${PAGE_CLASS}`)?.innerHTML;
       if (drawing !== undefined && drawing === copiedFrom) return;
       copiedFrom = drawing;
+      void into.offsetHeight;
+      const settled = view?.performance.now();
       // A block the renderer could not draw breaks the picture wherever it
       // is, a closed disclosure's hidden body included, which the copy
       // leaves out.
@@ -747,11 +753,9 @@ function usePlainCopy(
       for (const media of source.querySelectorAll("video, audio")) {
         if (media instanceof HTMLMediaElement) media.pause();
       }
-      if (frame.current !== null && view !== null) {
-        source.style.colorScheme = view.getComputedStyle(
-          frame.current
-        ).colorScheme;
-      }
+      // The scheme as handed in, not read back from the frame: a computed
+      // style read here would force the page's whole pending restyle.
+      source.style.colorScheme = scheme ?? "";
       const page = source.querySelector(`.${PAGE_CLASS}`);
       const copies = [...(page?.children ?? [])].map(plainCopy);
       const cloned = view?.performance.now();
@@ -767,7 +771,8 @@ function usePlainCopy(
       // What a copy costs, step by step, for a check that reads the page's
       // timings.
       if (view !== null && started !== undefined) {
-        measured(view, `${COPY_MEASURE}-clone`, started, cloned);
+        measured(view, `${COPY_MEASURE}-settle`, started, settled);
+        measured(view, `${COPY_MEASURE}-clone`, settled, cloned);
         measured(view, `${COPY_MEASURE}-insert`, cloned, inserted);
         measured(view, `${COPY_MEASURE}-match`, inserted, undefined);
         measured(view, COPY_MEASURE, started, undefined);

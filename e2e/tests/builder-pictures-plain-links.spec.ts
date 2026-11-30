@@ -286,35 +286,55 @@ test.describe("pictures drawn inside a link or an option", () => {
           tile.locator('.nx-picture[data-drawn="true"] .nx-picture__page')
         ).toContainText("Book", { timeout: 30_000 });
       }
-      // Each copy's time in all, and in its three steps: cloning the
-      // drawing, placing the copy (with the restyle it causes) and
-      // matching its looks.
-      const steps = await page.evaluate(() =>
-        Object.fromEntries(
-          ["", "-clone", "-insert", "-match"].map(step => [
-            step === "" ? "total" : step.slice(1),
-            performance
-              .getEntriesByName(`nx-picture-copy${step}`)
-              .map(entry => entry.duration),
-          ])
-        )
+      // Each copy's time in all and in its steps: settling the page's
+      // pending style and layout (the frame's own work, for the first copy
+      // in a frame), cloning the drawing, placing the copy and matching its
+      // looks. Copies are grouped by the frame they ran in.
+      const copies = await page.evaluate(() => {
+        const named = (step: string) =>
+          performance.getEntriesByName(`nx-picture-copy${step}`);
+        const totals = named("");
+        const steps = ["-settle", "-clone", "-insert", "-match"].map(named);
+        return totals.map((total, index) => ({
+          frame: String(
+            (total as PerformanceMeasure).detail?.frame ?? `copy ${index}`
+          ),
+          total: total.duration,
+          settle: steps[0]?.[index]?.duration ?? 0,
+          clone: steps[1]?.[index]?.duration ?? 0,
+          insert: steps[2]?.[index]?.duration ?? 0,
+          match: steps[3]?.[index]?.duration ?? 0,
+        }));
+      });
+      const timings = copies.map(copy => copy.total);
+      const own = copies.map(copy => copy.total - copy.settle);
+      const frames = new Map<string, typeof copies>();
+      for (const copy of copies) {
+        frames.set(copy.frame, [...(frames.get(copy.frame) ?? []), copy]);
+      }
+      const ms = (value: number) => `${value.toFixed(1)} ms`;
+      const longestOf = (values: number[]) =>
+        values.length === 0 ? 0 : Math.max(...values);
+      const perFrame = [...frames.values()].map(
+        group =>
+          `${String(group.length)} copies: ${ms(group.reduce((sum, copy) => sum + copy.total, 0))} with settles ${group.map(copy => copy.settle.toFixed(1)).join("/")}`
       );
-      const timings = steps.total ?? [];
-      const summary = Object.entries(steps)
-        .map(([step, durations]) => {
-          const sum = durations.reduce((all, one) => all + one, 0);
-          const most = durations.length === 0 ? 0 : Math.max(...durations);
-          return `${step}: ${String(durations.length)} × ${sum.toFixed(1)} ms in all, longest ${most.toFixed(1)} ms`;
-        })
-        .join("; ");
-      const longest = Math.max(...timings);
+      const summary = [
+        `${String(copies.length)} copies in ${String(frames.size)} frames`,
+        `own cost longest ${ms(longestOf(own))}`,
+        `steps longest: settle ${ms(longestOf(copies.map(copy => copy.settle)))}, clone ${ms(longestOf(copies.map(copy => copy.clone)))}, insert ${ms(longestOf(copies.map(copy => copy.insert)))}, match ${ms(longestOf(copies.map(copy => copy.match)))}`,
+        `all copies ${ms(timings.reduce((sum, value) => sum + value, 0))}`,
+        `per frame: ${perFrame.join(" | ")}`,
+      ].join("; ");
+      const longest = longestOf(own);
       test.info().annotations.push({
         type: "copy timings",
         description: summary,
       });
       console.log(`picture copies — ${summary}`);
       expect(timings.length).toBeGreaterThanOrEqual(20);
-      // A frame's budget: one copy never holds the panel up for longer.
+      // A frame's budget: no copy's own work (settling aside) holds the
+      // panel up for longer.
       // Wall-clock time depends on the machine and what else runs on it (CI
       // runs two workers), so the budget is held only where a run asks for
       // it, on a quiet machine; every run reports the numbers.

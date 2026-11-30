@@ -847,6 +847,28 @@ describe("a picture drawn with its links as plain text", () => {
     await waitFor(() => expect(page?.firstElementChild).not.toBe(shown));
   });
 
+  it("gives its drawing the previewed scheme without reading the frame's computed style", () => {
+    // A computed style read while a panel has just been drawn makes the
+    // browser restyle the whole page then and there.
+    const read = vi.spyOn(window, "getComputedStyle");
+    const { container } = render(
+      <DocumentMiniature
+        documents={[LINKS]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        mode="dark"
+        linksAsText
+      />
+    );
+    const frame = container.querySelector(".nx-picture");
+    expect(read.mock.calls.some(([element]) => element === frame)).toBe(false);
+    const source = document.body.querySelector<HTMLElement>(
+      '[data-slot="picture-source"]'
+    );
+    expect(source?.style.colorScheme).toBe("dark");
+    read.mockRestore();
+  });
+
   it("is not copied again when nothing in its drawing changed", async () => {
     // An image arriving fires `load` in the drawing but changes no markup:
     // the copy the row shows is kept, not rebuilt.
