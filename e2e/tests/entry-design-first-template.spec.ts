@@ -183,7 +183,7 @@ test("from the Pages panel, a first template previews the most recent post", asy
     await pagesItem.click();
   }
   await page.getByRole("button", { name: "New collection template" }).click();
-  await page.getByRole("menuitem", { name: "Posts" }).click();
+  await page.getByRole("menuitem", { name: "Posts", exact: true }).click();
 
   const dialog = dialogOf(page);
   await expect(dialog).toBeVisible();
