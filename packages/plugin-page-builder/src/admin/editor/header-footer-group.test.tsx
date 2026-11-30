@@ -237,6 +237,25 @@ describe("the Header & footer group", () => {
     ]);
   });
 
+  it("marks every header & footer Linked, said after its name", () => {
+    render(<HeaderFooterGroup folds={folds} />);
+    const links = screen
+      .getAllByRole("link")
+      .filter(link => link.closest("li")?.querySelector(".nx-reuse-mark"));
+    expect(links).toHaveLength(5);
+    for (const link of links) {
+      expect(link.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+      expect(
+        document.getElementById(link.getAttribute("aria-describedby") ?? "")
+          ?.textContent
+      ).toBe("Linked");
+    }
+    // The name is still the header & footer's own, with no mark in it.
+    expect(
+      screen.getByRole("link", { name: /^Site default.*11 pages$/ })
+    ).toBeTruthy();
+  });
+
   it("draws each set's picture, from its regions", () => {
     render(<HeaderFooterGroup folds={folds} />);
     expect(
@@ -251,7 +270,9 @@ describe("the Header & footer group", () => {
       "/admin/collections/pages/home/builder?section=s1"
     );
     render(<HeaderFooterGroup folds={folds} here="Home" />);
-    const landing = screen.getByRole("link", { name: /^Header & footer: Landing/ });
+    const landing = screen.getByRole("link", {
+      name: /^Header & footer: Landing/,
+    });
     const href = landing.getAttribute("href") ?? "";
     expect(href.split("?")[0]).toBe(
       "/admin/collections/layouts/landing/in-builder"
@@ -272,7 +293,9 @@ describe("the Header & footer group", () => {
         .getAttribute("aria-current")
     ).toBe("page");
     expect(
-      screen.getByRole("link", { name: /^Site default/ }).getAttribute("aria-current")
+      screen
+        .getByRole("link", { name: /^Site default/ })
+        .getAttribute("aria-current")
     ).toBeNull();
   });
 
@@ -407,8 +430,12 @@ describe("a set's menu", () => {
     expect(setWrites.renameLayout).toHaveBeenCalledWith("landing", "Launch");
     await vi.waitFor(() => expect(refetch).toHaveBeenCalled());
     // The list still reads the live name; the row shows the saved one.
-    expect(screen.getByRole("link", { name: /^Header & footer: Launch/ })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /^Header & footer: Landing/ })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: /^Header & footer: Launch/ })
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: /^Header & footer: Landing/ })
+    ).toBeNull();
   });
 
   it("offers Rename to an author whose rule lets them update some sets", async () => {
@@ -431,7 +458,9 @@ describe("a set's menu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     expect(setWrites.duplicateLayout).toHaveBeenCalledWith("landing");
     await vi.waitFor(() =>
-      expect(toasts.success).toHaveBeenCalledWith("Header & footer: Copy of Landing was made.")
+      expect(toasts.success).toHaveBeenCalledWith(
+        "Header & footer: Copy of Landing was made."
+      )
     );
     expect(refetch).toHaveBeenCalled();
   });
