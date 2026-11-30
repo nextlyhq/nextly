@@ -632,19 +632,38 @@ function typeInstead(kind: TokenKind): string {
  * be a design system would be a set most sites delete.
  */
 /**
+ * The names a built-in token was shown under before its current one, by its
+ * name. A site that gave one its own value stored the whole token, the name
+ * of the day with it; a name listed here was the code's, never the site's.
+ */
+const FORMER_DEFAULT_LABELS: Readonly<Record<string, readonly string[]>> = {
+  "space.stack": ["Space between blocks"],
+  "space.columns": ["Space between columns"],
+};
+
+/**
  * A site's own token over the one it replaces, keeping the replaced token's
  * group and label where the site's says neither: a built-in colour the site
  * gave its own value to before colours had groups and these names is still
- * listed where, and as, the built-in one is. Display only, as both are.
+ * listed where, and as, the built-in one is. A label the code gave the
+ * built-in before reads as the one it gives it now; a label the site typed
+ * is kept. Display only, as both are: the name and every key stay as stored.
  */
 function withDefaultWords(
   token: SiteToken,
   replaced: SiteToken | undefined
 ): SiteToken {
   const group = token.group ?? replaced?.group;
-  const label = token.label ?? replaced?.label;
+  const former =
+    replaced !== undefined &&
+    token.label !== undefined &&
+    (FORMER_DEFAULT_LABELS[replaced.name]?.includes(token.label) ?? false);
+  // A former name is left out, not carried, so the built-in's name of now
+  // (its own label, or the plain name the display derives) is what shows.
+  const { label: _stored, ...rest } = token;
+  const label = (former ? undefined : token.label) ?? replaced?.label;
   return {
-    ...token,
+    ...rest,
     ...(group === undefined ? {} : { group }),
     ...(label === undefined ? {} : { label }),
   };

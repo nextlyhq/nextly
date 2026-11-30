@@ -2010,4 +2010,58 @@ describe("the built-in gap variables' names", () => {
     expect(labelOf("space.columns")).toBe("Gap between columns");
     expect(labelOf("space.paragraph")).toBe("Space between paragraphs");
   });
+
+  it("are the names a site that changed their values reads, though it stored the names they had then", () => {
+    // A site's own value of a built-in is stored whole, its name with it: one
+    // stored before the gap variables had these names holds the earlier ones.
+    const resolved = resolveSiteTokens({
+      tokens: [
+        {
+          name: "space.stack",
+          kind: "dimension",
+          label: "Space between blocks",
+          values: { light: "2rem" },
+        },
+        {
+          name: "space.columns",
+          kind: "dimension",
+          label: "Space between columns",
+          values: { light: "3rem" },
+        },
+      ],
+    });
+    const of = (name: string) =>
+      resolved.tokens.find(token => token.name === name);
+    const shown = (name: string) => {
+      const token = of(name);
+      return token && tokenDisplayLabel(token);
+    };
+    // Shown under the names the Design panel gives them now.
+    expect(shown("space.stack")).toBe("Default gap");
+    expect(shown("space.columns")).toBe("Gap between columns");
+    // With the site's own values, under the names they always had.
+    expect(of("space.stack")).toMatchObject({
+      name: "space.stack",
+      values: { light: "2rem" },
+    });
+    expect(of("space.columns")).toMatchObject({
+      name: "space.columns",
+      values: { light: "3rem" },
+    });
+  });
+
+  it("CONTROL: leave a name the site gave a gap variable itself", () => {
+    const resolved = resolveSiteTokens({
+      tokens: [
+        {
+          name: "space.stack",
+          kind: "dimension",
+          label: "Breathing room",
+          values: { light: "2rem" },
+        },
+      ],
+    });
+    const token = resolved.tokens.find(each => each.name === "space.stack");
+    expect(token && tokenDisplayLabel(token)).toBe("Breathing room");
+  });
 });
