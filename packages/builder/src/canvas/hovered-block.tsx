@@ -32,6 +32,17 @@ export type HoveredBlock = ValueHolder<string>;
 const HoveredBlockContext = React.createContext<HoveredBlock>(nowhereHolder());
 
 /**
+ * The block the canvas is offering "Use light text" for, while it is the one
+ * selected: the block card marks it with the contrast warning, so the panel
+ * and the canvas say the same thing about it. Shared beside the hovered block,
+ * as both are canvas facts the panels read.
+ */
+export type LightTextWarning = ValueHolder<string>;
+
+const LightTextWarningContext =
+  React.createContext<LightTextWarning>(nowhereHolder());
+
+/**
  * Shares one hovered block with everything under it: the panels and the
  * canvas of one editor. A host with two editors gives each its own.
  */
@@ -41,9 +52,12 @@ export function HoveredBlockProvider({
   children: React.ReactNode;
 }): React.JSX.Element {
   const [hovered] = React.useState(() => createValueHolder<string>());
+  const [warning] = React.useState(() => createValueHolder<string>());
   return (
     <HoveredBlockContext.Provider value={hovered}>
-      {children}
+      <LightTextWarningContext.Provider value={warning}>
+        {children}
+      </LightTextWarningContext.Provider>
     </HoveredBlockContext.Provider>
   );
 }
@@ -57,4 +71,15 @@ export function useHoveredBlockSetter(): HoveredBlock["set"] {
 export function useHoveredBlock(): string | null {
   const hovered = React.useContext(HoveredBlockContext);
   return React.useSyncExternalStore(hovered.subscribe, hovered.get, () => null);
+}
+
+/** The holder, for the canvas to say which block it offers light text for. */
+export function useLightTextWarningSetter(): LightTextWarning["set"] {
+  return React.useContext(LightTextWarningContext).set;
+}
+
+/** The block offered light text, re-rendering when it changes. */
+export function useLightTextWarning(): string | null {
+  const warning = React.useContext(LightTextWarningContext);
+  return React.useSyncExternalStore(warning.subscribe, warning.get, () => null);
 }

@@ -343,9 +343,15 @@ export type { CompiledDeclarations, Declaration } from "../style/declarations";
 export { cssTextProperties, remapTokenReferences } from "../style/token-remap";
 export type { TokenRemap } from "../style/token-remap";
 
-// What a colour order the site can store is: the stored site style and a
-// design token file's reader ask the same rule.
-export { isColourOrder } from "../style/colour-order";
+// What an order the site can store is: the stored site style and a design
+// token file's reader ask the same rule; and how a list reads it and how a
+// move writes it, which the Design panel and every picker share.
+export {
+  inStoredOrder,
+  isColourOrder,
+  orderWithMove,
+} from "../style/colour-order";
+export type { OrderMove } from "../style/colour-order";
 /**
  * A background overlay's two custom properties, for an editor drawing their
  * controls.

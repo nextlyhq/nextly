@@ -5,16 +5,17 @@
  * over an image or a gradient is skipped and said to be. Called over stored
  * documents with no DOM.
  */
-import type {
-  AnyBlockDefinition,
-  BlockDocument,
-  BlockNode,
-  NamedClass,
-  SiteTokenSet,
+import {
+  getBlock,
+  type AnyBlockDefinition,
+  type BlockDocument,
+  type BlockNode,
+  type NamedClass,
+  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { CONTRAST_CHECK } from "./contrast-check";
+import { contrastAt, CONTRAST_CHECK } from "./contrast-check";
 import { runPageChecks } from "./page-checks";
 
 /** A site whose text and background swap in dark mode. */
@@ -611,5 +612,121 @@ describe("the contrast check", () => {
     expect(
       findings([block("d", "core/divider", { color: "#ffffff" })])
     ).toEqual([]);
+  });
+});
+
+describe("one block judged by the page check's own rule", () => {
+  /** The page as the check reads it, from the stored blocks. */
+  function pageOf(nodes: BlockNode[], tokens: SiteTokenSet = LIGHT_ONLY) {
+    return {
+      drawn: nodes,
+      blocks: (type: string) => getBlock(type),
+      siteLooks: {},
+      tokens,
+    };
+  }
+
+  /** A finding as the check words it, without what Page checks adds to it. */
+  const verdict = (
+    finding:
+      | {
+          readonly nodeId?: string;
+          readonly part?: string;
+          readonly what: string;
+          readonly todo: string;
+        }
+      | undefined
+  ) =>
+    finding === undefined
+      ? undefined
+      : {
+          nodeId: finding.nodeId,
+          part: finding.part,
+          what: finding.what,
+          todo: finding.todo,
+        };
+
+  const darkSection = (children: BlockNode[]) =>
+    block("hero", "core/section", { backgroundColor: "#111827" }, children);
+
+  it("says whether it could read a block's colors at all", () => {
+    const styled = block("box", "core/box", undefined, [text("a")], {
+      cssClasses: "pale-card",
+    });
+    expect(contrastAt(pageOf([darkSection([styled])]), "a")?.judged).toBe(
+      false
+    );
+    expect(
+      contrastAt(pageOf([darkSection([text("b", { color: "#1f2937" })])]), "b")
+        ?.judged
+    ).toBe(true);
+  });
+
+  it("gives the finding Page checks gives, and the container that paints the background", () => {
+    const nodes = [darkSection([text("a", { color: "#1f2937" })])];
+    const at = contrastAt(pageOf(nodes), "a");
+    expect(at?.painter).toBe("hero");
+    expect(verdict(at?.finding)).toEqual(
+      verdict(findings(nodes).find(finding => finding.nodeId === "a"))
+    );
+    expect(at?.finding?.what).toMatch(/^Text contrast is too low/);
+  });
+
+  it("judges a just-landed empty block by its colors only when asked", () => {
+    // A new Text starts empty: Page checks has no words to judge yet, and
+    // only the hint asks for the colors it will draw words in.
+    const empty = block("a", "core/text", undefined, undefined, {
+      props: { text: "" },
+    });
+    const nodes = [darkSection([empty])];
+    expect(findings(nodes)).toEqual([]);
+    expect(contrastAt(pageOf(nodes), "a")?.finding).toBeUndefined();
+    expect(
+      contrastAt(pageOf(nodes), "a", { wordless: true })?.finding?.what
+    ).toMatch(/^Text contrast is too low/);
+  });
+
+  it("agrees with Page checks on every block, judged or not", () => {
+    // Text over an image, a gradient, opacity and a filter is not judged by
+    // either; readable text passes in both; low contrast fails in both.
+    const nodes = [
+      darkSection([
+        text("low", { color: "#1f2937" }),
+        text("fine", { color: "#ffffff" }),
+        text("faded", { color: "#ffffff", opacity: 0.5 }),
+        text("blurred", { color: "#ffffff", filter: "blur(1px)" }),
+      ]),
+      block("pic", "core/section", { background: { image: "/a.jpg" } }, [
+        text("over-image", { color: "#111827" }),
+      ]),
+      text("over-gradient", {
+        color: "#111827",
+        backgroundGradient: "linear-gradient(red, blue)",
+      }),
+    ];
+    const page = pageOf(nodes);
+    const fromChecks = findings(nodes);
+    for (const id of [
+      "low",
+      "fine",
+      "faded",
+      "blurred",
+      "over-image",
+      "over-gradient",
+    ]) {
+      expect(verdict(contrastAt(page, id)?.finding), id).toEqual(
+        verdict(fromChecks.find(finding => finding.nodeId === id))
+      );
+    }
+  });
+
+  it("names no painter where only the site's own background lies behind", () => {
+    const at = contrastAt(pageOf([text("a", { color: "#e5e7eb" })]), "a");
+    expect(at?.finding).toBeDefined();
+    expect(at?.painter).toBeUndefined();
+  });
+
+  it("answers nothing for a block that isn't on the page", () => {
+    expect(contrastAt(pageOf([text("a")]), "gone")).toBeUndefined();
   });
 });

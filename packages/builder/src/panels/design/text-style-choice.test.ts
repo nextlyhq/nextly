@@ -107,6 +107,25 @@ describe("the site's text styles, as the picker lists them", () => {
     ).toEqual(["Display", "Eyebrow"]);
   });
 
+  it("lists them in the site's stored order once an author moved one, reading only their ids from it", () => {
+    const ids = textStyleOptions(library, tokens, "light").map(o => o.id);
+    const moved: SiteTokenSet = {
+      ...tokens,
+      order: ["color.brand", ...[...ids].reverse(), "space.card"],
+    };
+    expect(
+      textStyleOptions(library, moved, "light").map(option => option.name)
+    ).toEqual(["Eyebrow", "Display"]);
+    // An order naming no text style, as every older site's, changes nothing.
+    expect(
+      textStyleOptions(
+        library,
+        { ...tokens, order: ["color.brand", "space.card"] },
+        "light"
+      ).map(option => option.name)
+    ).toEqual(["Display", "Eyebrow"]);
+  });
+
   it("says each one's size and line height, read through its variables", () => {
     const [first, second] = textStyleOptions(library, tokens, "light");
     expect(first?.pair).toBe("40");
