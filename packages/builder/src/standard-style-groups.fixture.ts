@@ -63,6 +63,9 @@ export const CORE_BLOCK_FAMILIES: Readonly<Record<string, StandardFamily>> = {
   "core/icon": "controls",
   "core/collection-loop": "containers",
   "core/entry-content": "containers",
+  // Links styled as text: no Layout group of its own, Text, Background and
+  // a box with Border and Shadow, as the text family has.
+  "core/menu": "text",
 };
 
 /** One group as a block shows it. */

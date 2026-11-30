@@ -115,8 +115,8 @@ function rowsOf(groups: readonly ShownGroup[]): string[] {
 describe("the standard Style groups of the core blocks", () => {
   beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 
-  it("cover all 23 core blocks, each given a family", () => {
-    expect(coreBlocks).toHaveLength(23);
+  it("cover all 24 core blocks, each given a family", () => {
+    expect(coreBlocks).toHaveLength(24);
     expect(coreBlocks.map(block => block.name)).toEqual(
       Object.keys(CORE_BLOCK_FAMILIES)
     );
@@ -171,7 +171,7 @@ describe("the standard Style groups of the core blocks", () => {
       .filter(name => CORE_BLOCK_FAMILIES[name] !== "divider")
       .filter(name => rowsOf(onCanvas(name)).includes("border"));
     // Every block but the Divider and the Spacer has a Border.
-    expect(boxes).toHaveLength(21);
+    expect(boxes).toHaveLength(22);
     const withoutShadow = boxes.filter(
       name => !rowsOf(onCanvas(name)).includes("boxShadow")
     );
