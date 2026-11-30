@@ -85,17 +85,25 @@ export interface ToolSchemas {
   readonly paged: boolean;
 }
 
-/** A frozen copy, so a schema handed to every request can't be changed by one. */
+/**
+ * A frozen copy, so a schema handed to every request can't be changed by one.
+ * Built from entries rather than by assignment, as every copy here is, so a
+ * property named `__proto__` stays a property instead of setting the copy's
+ * prototype.
+ */
 function frozen<T>(value: T): T {
   if (Array.isArray(value)) {
     return Object.freeze(value.map(entry => frozen<unknown>(entry))) as T;
   }
   if (typeof value === "object" && value !== null) {
-    const copy: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      copy[key] = frozen<unknown>(entry);
-    }
-    return Object.freeze(copy) as T;
+    return Object.freeze(
+      Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [
+          key,
+          frozen<unknown>(entry),
+        ])
+      )
+    ) as T;
   }
   return value;
 }
@@ -116,11 +124,12 @@ export function propertiesOf(
 ): Readonly<Record<string, PropertySchema>> | undefined {
   const properties = schema.properties;
   if (!isRecord(properties)) return undefined;
-  const out: Record<string, PropertySchema> = {};
-  for (const [key, entry] of Object.entries(properties)) {
-    if (isRecord(entry) || typeof entry === "boolean") out[key] = entry;
-  }
-  return out;
+  return Object.fromEntries(
+    Object.entries(properties).filter(
+      (entry): entry is [string, PropertySchema] =>
+        isRecord(entry[1]) || typeof entry[1] === "boolean"
+    )
+  );
 }
 
 /** A property schema as an object to read keywords from: `{}` for `true` or `false`. */
@@ -148,6 +157,172 @@ function describedSide(
   } catch {
     return `${label}: its ${side} schema failed to convert to JSON Schema`;
   }
+}
+
+/** Where a schema keeps definitions a reference can name: 2020-12's and draft-07's. */
+const DEFINITION_KEYS: readonly string[] = ["$defs", "definitions"];
+
+/** Keywords that may sit beside a root reference: they only describe it. */
+const ROOT_REFERENCE_COMPANIONS: ReadonlySet<string> = new Set([
+  "$schema",
+  "$comment",
+  "title",
+  "description",
+  ...DEFINITION_KEYS,
+]);
+
+/** The definition the operation's own root is kept under when its references point at it. */
+const OPERATION_ROOT = "nextlyMcpOperationRoot";
+
+/** Keywords whose values are data, never schemas: a `$ref` inside one is a value. */
+const DATA_KEYWORDS: ReadonlySet<string> = new Set([
+  "const",
+  "enum",
+  "default",
+  "examples",
+]);
+
+/** The definition `ref` names in `schema` (`#/$defs/Name`), if it names one. */
+function definitionAt(
+  schema: JsonSchema,
+  ref: unknown
+): JsonSchema | undefined {
+  if (typeof ref !== "string") return undefined;
+  const match = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(ref);
+  if (!match) return undefined;
+  const [, where = "", escaped = ""] = match;
+  const definitions = schema[where];
+  // A JSON Pointer writes `~` as `~0` and `/` as `~1`.
+  const name = escaped.replace(/~1/g, "/").replace(/~0/g, "~");
+  if (!isRecord(definitions) || !Object.hasOwn(definitions, name)) {
+    return undefined;
+  }
+  const target = definitions[name];
+  return isRecord(target) ? target : undefined;
+}
+
+/**
+ * `schema` with a root reference read in place: a schema declared with an ID
+ * (Zod's `.meta({ id })`) describes itself as `{ $ref: "#/$defs/Id", $defs }`,
+ * and the adapter reads and extends the root's own keywords, so it takes the
+ * definition's. Its definitions stay where they are, so every other reference
+ * still finds them. A root reference to anything else, or with keywords that
+ * do more than describe beside it, is a problem, and the door doesn't start.
+ */
+function rootInPlace(schema: JsonSchema, problem: string): JsonSchema | string {
+  if (!Object.hasOwn(schema, "$ref")) return schema;
+  const target = definitionAt(schema, schema.$ref);
+  const others = Object.keys(schema).filter(
+    key => key !== "$ref" && !ROOT_REFERENCE_COMPANIONS.has(key)
+  );
+  if (!target || Object.hasOwn(target, "$ref") || others.length > 0) {
+    return problem;
+  }
+  const { $ref: _ref, ...companions } = schema;
+  return { ...target, ...companions };
+}
+
+/** Whether `ref` points into the schema's root rather than at one of its definitions. */
+function pointsAtRoot(ref: unknown): ref is string {
+  return (
+    typeof ref === "string" &&
+    (ref === "#" ||
+      (ref.startsWith("#/") &&
+        !DEFINITION_KEYS.some(key => ref.startsWith(`#/${key}/`))))
+  );
+}
+
+/** Whether any reference inside `value` points into the root. */
+function refersToRoot(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(refersToRoot);
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(([key, entry]) =>
+    key === "$ref"
+      ? pointsAtRoot(entry)
+      : !DATA_KEYWORDS.has(key) && refersToRoot(entry)
+  );
+}
+
+/** `value` with every reference into the root pointed at the kept copy of it instead. */
+function rehomed(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(rehomed);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => {
+      if (key === "$ref" && pointsAtRoot(entry)) {
+        return [key, `#/$defs/${OPERATION_ROOT}${entry.slice(1)}`];
+      }
+      return [key, DATA_KEYWORDS.has(key) ? entry : rehomed(entry)];
+    })
+  );
+}
+
+/**
+ * `schema` ready to extend. The adapter adds properties at the root (`format`,
+ * and `page` on a list's answer), so a reference into the root (`"#"`, which a
+ * recursive schema without an ID uses) would take them in too: every nested
+ * child of a list would have to carry `page`. So when one does, the root as the
+ * operation declared it is kept as a definition of its own, and those
+ * references point there instead.
+ */
+function readyToExtend(
+  schema: JsonSchema,
+  problems: { readonly rootReference: string; readonly taken: string }
+): JsonSchema | string {
+  const root = rootInPlace(schema, problems.rootReference);
+  if (typeof root === "string" || !refersToRoot(root)) return root;
+  const { $defs, ...own } = root;
+  const definitions = isRecord($defs) ? $defs : {};
+  if (Object.hasOwn(definitions, OPERATION_ROOT)) return problems.taken;
+  const home = rehomed(own) as JsonSchema;
+  const kept = Object.fromEntries(
+    Object.entries(home).filter(
+      ([key]) => key !== "$schema" && !DEFINITION_KEYS.includes(key)
+    )
+  );
+  return {
+    ...home,
+    $defs: { ...(rehomed(definitions) as JsonSchema), [OPERATION_ROOT]: kept },
+  };
+}
+
+/**
+ * What an object schema's limits on its keys become once the adapter adds
+ * `added` beside the operation's own: `maxProperties` counts them, and
+ * `propertyNames` lets their names through. They are no part of what the
+ * operation counted or named, so without this a call or an answer carrying
+ * them would break the operation's own limits.
+ */
+function keyLimitsWith(
+  schema: JsonSchema,
+  added: readonly string[]
+): JsonSchema {
+  return {
+    ...(typeof schema.maxProperties === "number"
+      ? { maxProperties: schema.maxProperties + added.length }
+      : {}),
+    ...(Object.hasOwn(schema, "propertyNames")
+      ? {
+          propertyNames: {
+            anyOf: [schema.propertyNames, { enum: [...added] }],
+          },
+        }
+      : {}),
+  };
+}
+
+/** One side of an operation's schema as JSON Schema ready to extend, or the problem with it. */
+function extendableSide(
+  operation: AgentOperation,
+  side: "input" | "output",
+  label: string
+): JsonSchema | string {
+  const described = describedSide(operation, side, label);
+  if (typeof described === "string") return described;
+  return readyToExtend(described, {
+    rootReference: `${label}: its ${side} schema's root is a reference the adapter can't read in place; only a reference to one of the schema's own definitions, with nothing beside it but descriptions, can be`,
+    taken: `${label}: its ${side} schema already has a definition called "${OPERATION_ROOT}", which the adapter keeps the schema's root under`,
+  });
 }
 
 /** What stops a list tool's output carrying `page`, if anything. */
@@ -190,6 +365,7 @@ function toolInputSchema(
     type: "object",
     ...(toolRequired === undefined ? {} : { required: toolRequired }),
     properties: { ...properties, ...paging, [FORMAT_KEY]: FORMAT_PROPERTY },
+    ...keyLimitsWith(input, [FORMAT_KEY]),
   });
 }
 
@@ -204,6 +380,7 @@ function toolOutputSchema(output: JsonSchema, paged: boolean): JsonSchema {
     type: "object",
     properties: { ...propertiesOf(output), [PAGE_KEY]: PAGE_PROPERTY },
     required: [...required, PAGE_KEY],
+    ...keyLimitsWith(output, [PAGE_KEY]),
   });
 }
 
@@ -216,8 +393,8 @@ export function toolSchemas(
   operation: AgentOperation
 ): ToolSchemas | { readonly problems: readonly string[] } {
   const label = `The tool "${name}" (operation "${operation.id}")`;
-  const input = describedSide(operation, "input", label);
-  const output = describedSide(operation, "output", label);
+  const input = extendableSide(operation, "input", label);
+  const output = extendableSide(operation, "output", label);
   if (typeof input === "string" || typeof output === "string") {
     return {
       problems: [input, output].filter(

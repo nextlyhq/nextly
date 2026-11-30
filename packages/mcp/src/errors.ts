@@ -27,11 +27,31 @@ import {
   type NextlyErrorResponseJSON,
 } from "nextly/errors";
 
-import { MAX_ANSWER_CHARACTERS } from "./answers";
+import { MAX_ANSWER_CHARACTERS, oneLine } from "./answers";
 
 /** Where a tool's unexpected failures are written. */
 export interface ToolLogger {
   error(message: string, context: Record<string, unknown>): void;
+}
+
+/**
+ * Writes one line to `logger`, never throwing. A door's logger is outside the
+ * adapter's control, and one that throws mid-answer would otherwise reach the
+ * protocol library, which answers with the thrown message: that message would
+ * go to the agent, and a tool that changed something would lose its advice not
+ * to run again. Every log call in the adapter goes through here, so none can
+ * change what the agent is answered.
+ */
+export function logSafely(
+  logger: ToolLogger,
+  message: string,
+  context: Record<string, unknown>
+): void {
+  try {
+    logger.error(message, context);
+  } catch {
+    // Nothing to do: the answer goes out either way.
+  }
 }
 
 /** What to do next, for the codes whose advice is more exact than their status's. */
@@ -197,16 +217,16 @@ function unknownNameOf(data: unknown): UnknownNameData["unknown"] | undefined {
 const MAX_NAME_CHARACTERS = 200;
 
 /**
- * A name as inline code, with backticks it holds made harmless, cut to
- * {@link MAX_NAME_CHARACTERS}: a caller can send a name of any length, and the
- * answer's text repeats it.
+ * A name as inline code, on one line and with backticks it holds made
+ * harmless, cut to {@link MAX_NAME_CHARACTERS}: a caller can send a name of any
+ * length, and the answer's text repeats it.
  */
 function code(name: string): string {
   const shown =
     name.length > MAX_NAME_CHARACTERS
       ? `${name.slice(0, MAX_NAME_CHARACTERS)}…`
       : name;
-  return `\`${shown.replace(/`/g, "'")}\``;
+  return `\`${oneLine(shown).replace(/`/g, "'")}\``;
 }
 
 /** What the error answer carries in structured content. */
@@ -252,22 +272,24 @@ function framesOf(error: Error): string[] {
  * ID. The door's route never sees an error the adapter has answered, so
  * without this the request ID the answer gives the site owner would match no
  * log entry. Refusals below 500 are expected answers and stay quiet, as they
- * do at core's boundary. Guarded, since a log context can hold anything and a
- * logger that throws must not cost the caller its answer.
+ * do at core's boundary. Building the log JSON is guarded as well as writing
+ * it, since a log context can hold anything.
  */
 function logServerFailure(
   error: NextlyError,
   options: ErrorAnswerOptions
 ): void {
+  let logJson: Record<string, unknown>;
   try {
-    options.logger.error("@nextlyhq/mcp: a tool failed on the server", {
-      tool: options.tool,
-      ...error.toLogJSON(options.requestId),
-      requestId: options.requestId,
-    });
+    logJson = { ...error.toLogJSON(options.requestId) };
   } catch {
-    // Nothing to do: the answer goes out either way.
+    logJson = { code: error.code };
   }
+  logSafely(options.logger, "@nextlyhq/mcp: a tool failed on the server", {
+    tool: options.tool,
+    ...logJson,
+    requestId: options.requestId,
+  });
 }
 
 /**
@@ -280,15 +302,28 @@ function refusalFor(error: unknown, options: ErrorAnswerOptions): NextlyError {
     if (error.statusCode >= 500) logServerFailure(error, options);
     return error;
   }
-  options.logger.error("@nextlyhq/mcp: a tool failed", {
+  logSafely(options.logger, "@nextlyhq/mcp: a tool failed", {
     requestId: options.requestId,
     tool: options.tool,
-    error:
-      error instanceof Error
-        ? { name: error.name, frames: framesOf(error) }
-        : { type: typeof error },
+    error: failureOf(error),
   });
   return NextlyError.internal();
+}
+
+/**
+ * What the log says about a thrown value that is not a `NextlyError`: an
+ * error's name and call frames, or the value's type. An error's `name` and
+ * `stack` can be getters that throw themselves, so reading them is guarded
+ * too: answering a failure must not fail.
+ */
+function failureOf(error: unknown): Record<string, unknown> {
+  try {
+    return error instanceof Error
+      ? { name: String(error.name), frames: framesOf(error) }
+      : { type: typeof error };
+  } catch {
+    return { type: typeof error };
+  }
 }
 
 /** The answer's line about close names, or none when it has none to name. */
