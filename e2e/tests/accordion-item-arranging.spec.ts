@@ -53,7 +53,9 @@ function question(n: number, styles?: unknown, firstStyles?: unknown) {
         type: "core/text",
         version: 2,
         props: { text: words(`Answer ${n}.${k}`) },
-        ...(k === 1 && firstStyles !== undefined ? { styles: firstStyles } : {}),
+        ...(k === 1 && firstStyles !== undefined
+          ? { styles: firstStyles }
+          : {}),
       })),
     },
   };
@@ -147,8 +149,7 @@ async function measure(page: Page, n: number): Promise<Measured> {
           .toJSON() as DOMRect,
         question: details.getBoundingClientRect().toJSON() as DOMRect,
         inset: {
-          top:
-            parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+          top: parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
           left:
             parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
         },

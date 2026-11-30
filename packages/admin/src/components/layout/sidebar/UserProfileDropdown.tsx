@@ -28,6 +28,7 @@ import {
 import { ThemeChoice } from "@admin/components/shared/theme-toggle";
 import { ROUTES } from "@admin/constants/routes";
 import {
+  unavailableInterfaceLanguage,
   useSetInterfaceLanguage,
   useStoredInterfaceLanguage,
 } from "@admin/hooks/useInterfaceLanguage";
@@ -141,8 +142,7 @@ function InterfaceLanguageChoice(): JSX.Element {
   // A stored language the admin has no catalog for (its plugin removed, say)
   // is still shown, chosen and marked, so the person sees what is stored
   // while the admin falls back, and that it returns with its catalog.
-  const unavailable =
-    stored != null && !languages.includes(stored) ? stored : null;
+  const unavailable = unavailableInterfaceLanguage(languages, stored);
   return (
     <>
       <DropdownMenuLabel className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
