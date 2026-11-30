@@ -609,7 +609,7 @@ function runInProgress(
     endWithError(
       options,
       logger,
-      `A migration is in progress: ${holder}`,
+      `A migration is in progress: ${holder} Run this check again when it finishes.`,
       migrationInProgress(holder)
     );
   }

@@ -31,6 +31,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  lockTakingAmong,
   recordStatements,
   writesAmong,
 } from "../../../__tests__/helpers/record-statements";
@@ -331,6 +332,9 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     // that saw nothing.
     expect(recorder.calls.length).toBeGreaterThan(0);
     expect(writesAmong(recorder.calls)).toEqual([]);
+    // The lock is free here, so a check that took it would not have to wait to: only the
+    // statements show it.
+    expect(lockTakingAmong(recorder.calls)).toEqual([]);
     expect(checked.code).toBe(2);
   });
 

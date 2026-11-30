@@ -425,11 +425,18 @@ function endWithFindings(
  * migration records together (`history-line.ts`).
  */
 async function unrecordedMergeFinding(
-  migrationsDir: string
+  migrationsDir: string,
+  logger: CommandContext["logger"]
 ): Promise<CheckFinding | undefined> {
   // A history whose line cannot be read (a migration whose files state different places) is
-  // refused by a throw, ended in the error shape by the command's own catch.
-  const forked = forkedHistoryError(await unrecordedMerges(migrationsDir));
+  // refused by a throw: a finding too, reported with the others, as `nextly migrate` refuses it.
+  let merges: Awaited<ReturnType<typeof unrecordedMerges>>;
+  try {
+    merges = await unrecordedMerges(migrationsDir);
+  } catch (error) {
+    return findingOrExit(error, logger);
+  }
+  const forked = forkedHistoryError(merges);
   return forked === undefined ? undefined : { error: forked };
 }
 
@@ -617,7 +624,7 @@ export async function runChecks(args: {
   // writers at once or on two branches merged since, fail the check with
   // each named until a migration records the merge, as `nextly migrate`
   // refuses them.
-  const forked = await unrecordedMergeFinding(migrationsDir);
+  const forked = await unrecordedMergeFinding(migrationsDir, logger);
   if (forked !== undefined) findings.push(forked);
 
   // Statements a run would refuse, judged by the check the run makes, so CI

@@ -186,19 +186,24 @@ describe("could not run", () => {
     expect(ran.said.join("\n")).not.toContain("migrate:check OK");
   });
 
-  it("a migrations folder that cannot be read: exit 1, nothing reported as pending", async () => {
-    expect((await create(project("title"))).code).toBeUndefined();
-    chmodSync(join(dir, "migrations"), 0o000);
+  // Root reads a folder whatever its mode, so there the folder cannot be made unreadable.
+  it.skipIf(process.getuid?.() === 0)(
+    "a migrations folder that cannot be read: exit 1, nothing reported as pending",
+    async () => {
+      expect((await create(project("title"))).code).toBeUndefined();
+      chmodSync(join(dir, "migrations"), 0o000);
 
-    const ran = await check(project("title"));
-    const said = ran.said.join("\n");
+      const ran = await check(project("title"));
+      const said = ran.said.join("\n");
 
-    expect(ran.code).toBe(1);
-    // Named as unreadable, never taken as an empty history whose every table is pending.
-    expect(said).toContain("migrations");
-    expect(said).not.toContain("dc_posts.title");
-    expect(said).not.toContain("migrate:check OK");
-  });
+      expect(ran.code).toBe(1);
+      // Named as unreadable, never taken as an empty history whose every table is pending.
+      expect(said).toContain("(MIGRATIONS_FOLDER_UNREADABLE)");
+      expect(said).toContain("migrations");
+      expect(said).not.toContain("dc_posts.title");
+      expect(said).not.toContain("migrate:check OK");
+    }
+  );
 
   it("a migrations path that is a file, not a folder: exit 1, nothing reported as pending", async () => {
     writeFileSync(join(dir, "migrations"), "");
@@ -207,6 +212,7 @@ describe("could not run", () => {
     const said = ran.said.join("\n");
 
     expect(ran.code).toBe(1);
+    expect(said).toContain("(MIGRATIONS_FOLDER_UNREADABLE)");
     expect(said).toContain("migrations");
     expect(said).not.toContain("dc_posts.title");
     expect(said).not.toContain("migrate:check OK");
