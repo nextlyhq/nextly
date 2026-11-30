@@ -274,7 +274,13 @@ export function buildContentRoute(
         });
     return new Map(ids.map(id => [id, served[id] ?? null]));
   };
-  const entryPaths = config.entryPaths;
+  // The batch, beside the `entryPath` it answers as: a site that replaced
+  // the `entryPath` a batch names has each link asked of its own.
+  const entryPaths =
+    config.entryPaths?.batchOf === undefined ||
+    config.entryPaths.batchOf === entryPath
+      ? config.entryPaths
+      : undefined;
   /** The route's link resolver: an entry the public may read, at its address. */
   const resolveThroughStore = (
     held: NonNullable<typeof entryPath>
