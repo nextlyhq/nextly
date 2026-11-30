@@ -36,7 +36,11 @@ const publishButton = () => screen.getByRole("button", { name: "Publish" });
 
 describe("the question before a template's publish", () => {
   it("on a first publish, says how many published posts get pages, where, with an example", () => {
-    const dialog = show({ kind: "reach", title: "Post template", reach: REACH });
+    const dialog = show({
+      kind: "reach",
+      title: "Post template",
+      reach: REACH,
+    });
     expect(screen.getByText("Publish the Post template?")).toBeTruthy();
     expect(
       screen.getByText("37 published posts get pages at /blog/…")

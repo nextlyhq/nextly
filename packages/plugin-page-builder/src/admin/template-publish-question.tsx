@@ -46,7 +46,7 @@ import {
 } from "./entry-designs-client";
 
 /** The words the question says. "post" stands for the collection's own name. */
-export const TEMPLATE_PUBLISH_WORDS = {
+const TEMPLATE_PUBLISH_WORDS = {
   /** "Publish the Post template?" */
   title: (template: string): string =>
     `Publish ${templateNamed(template.trim() === "" ? "" : template)}?`,

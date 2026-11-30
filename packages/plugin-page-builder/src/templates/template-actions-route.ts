@@ -99,6 +99,11 @@ import {
   type TemplateGuardSetup,
 } from "./template-guard";
 import {
+  publishReachOf,
+  reachedEntries,
+  type PublishReachReads,
+} from "./template-publish-reach";
+import {
   addressRefusal,
   heldAddressMessage,
   servedAddressOf,
@@ -107,11 +112,6 @@ import {
   TEMPLATE_ADDRESS_FIELD,
   TEMPLATE_ROUTING_ASK,
 } from "./template-routing";
-import {
-  publishReachOf,
-  reachedEntries,
-  type PublishReachReads,
-} from "./template-publish-reach";
 
 /**
  * The request around the action. The action itself is parsed by the
