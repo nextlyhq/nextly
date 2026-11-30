@@ -8,6 +8,7 @@
  * content against the output schema it listed, so an added property the
  * listed schema forbids fails the call.
  */
+import { fromJsonSchema } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -92,6 +93,29 @@ describe("a schema whose root is a reference", () => {
     });
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toEqual({ id: "1", title: "Spring menu" });
+  });
+
+  it("reads a URI-escaped root reference to a definition in place", () => {
+    const input = described(
+      {
+        $ref: "#/%24defs/Get%20input",
+        $defs: {
+          "Get input": {
+            type: "object",
+            properties: { collection: { type: "string" } },
+          },
+        },
+      },
+      value => ({ value })
+    );
+    const toolSet = oneToolDoor(
+      "get_escaped",
+      { ...GET_ENTRY, id: "escaped.get", input },
+      { result: {} }
+    );
+    expect(Object.keys(toolSet.tools[0]?.inputSchema.properties ?? {})).toEqual(
+      ["collection", "format"]
+    );
   });
 
   it("stops the door when an input's reference leads anywhere but the schema's own definitions", () => {
@@ -267,6 +291,68 @@ describe("references into the root, wherever they sit", () => {
   });
 });
 
+describe("what the walk leaves alone, and what it reads as a pointer", () => {
+  /** A list tool's listed output schema for `properties`. */
+  function listedOutput(properties: Record<string, unknown>) {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "walked.find",
+      input: LIST_INPUT,
+      output: described(
+        {
+          type: "object",
+          properties,
+          required: ["name"],
+          $defs: {
+            Child: { type: "object", properties: { name: { type: "string" } } },
+          },
+          default: { $ref: "#" },
+          "x-ui": { $ref: "#" },
+        },
+        value => ({ value })
+      ),
+    };
+    return oneToolDoor("find_walked", operation, {
+      result: { name: "menus" },
+      page: LAST_PAGE,
+    }).tools[0]?.outputSchema as Record<string, unknown> & {
+      properties: Record<string, unknown>;
+    };
+  }
+
+  it("keeps data and unknown keywords as they are, `$ref`-shaped or not", () => {
+    // Only data and an extension keyword look like references into the root.
+    const alone = listedOutput({ name: { type: "string" } });
+    expect(alone.default).toEqual({ $ref: "#" });
+    expect(alone["x-ui"]).toEqual({ $ref: "#" });
+    expect(Object.hasOwn(alone.$defs as object, "nextlyMcpOperationRoot")).toBe(
+      false
+    );
+    // Beside a real reference into the root, which is re-homed.
+    const beside = listedOutput({
+      name: { type: "string" },
+      again: { $ref: "#" },
+    });
+    expect(beside.properties.again).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot",
+    });
+    expect(beside.default).toEqual({ $ref: "#" });
+    expect(beside["x-ui"]).toEqual({ $ref: "#" });
+  });
+
+  it("reads a URI-escaped pointer into the definitions as one", () => {
+    const output = listedOutput({
+      name: { type: "string" },
+      kid: { $ref: "#/%24defs/Child" },
+      again: { $ref: "#" },
+    });
+    expect(output.properties.kid).toEqual({ $ref: "#/%24defs/Child" });
+    expect(output.properties.again).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot",
+    });
+  });
+});
+
 describe("root references and names the adapter can't extend safely", () => {
   it("stops the door when the root refers to a definition that is a resource of its own", () => {
     const input = described(
@@ -390,17 +476,42 @@ describe("a recursive list answer", () => {
 });
 
 describe("limits on an object's keys", () => {
-  it("counts `format` in the input's most keys", () => {
+  it("counts `format` in the input's most keys only when a call sends it", async () => {
     const operation: AgentOperation = {
       ...GET_ENTRY,
       id: "counted.get",
       input: z
-        .object({ collection: z.string(), id: z.string() })
+        .object({
+          collection: z.string().optional(),
+          id: z.string().optional(),
+          status: z.string().optional(),
+        })
         .strict()
         .meta({ maxProperties: 2 }),
     };
     const toolSet = oneToolDoor("get_counted", operation, { result: {} });
-    expect(toolSet.tools[0]?.inputSchema.maxProperties).toBe(3);
+    // The listed schema, checked by the protocol library's own validator.
+    const listed = fromJsonSchema(
+      toolSet.tools[0]?.inputSchema as Parameters<typeof fromJsonSchema>[0]
+    );
+    const accepts = async (call: Record<string, unknown>) =>
+      !(await listed["~standard"].validate(call)).issues;
+    expect(await accepts({ collection: "posts", id: "1" })).toBe(true);
+    expect(
+      await accepts({ collection: "posts", id: "1", format: "detailed" })
+    ).toBe(true);
+    // Without `format`, the operation's own limit holds, as its check does.
+    expect(
+      await accepts({ collection: "posts", id: "1", status: "draft" })
+    ).toBe(false);
+    expect(
+      await accepts({
+        collection: "posts",
+        id: "1",
+        status: "draft",
+        format: "detailed",
+      })
+    ).toBe(false);
   });
 
   it("lets `format` through the input's key names", () => {

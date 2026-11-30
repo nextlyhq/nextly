@@ -174,12 +174,29 @@ const ROOT_REFERENCE_COMPANIONS: ReadonlySet<string> = new Set([
 /** The definition the operation's own root is kept under when its references point at it. */
 const OPERATION_ROOT = "nextlyMcpOperationRoot";
 
-/** Keywords whose values are data, never schemas: a `$ref` inside one is a value. */
-const DATA_KEYWORDS: ReadonlySet<string> = new Set([
-  "const",
-  "enum",
-  "default",
-  "examples",
+/** Keywords whose value is one schema. */
+const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
+  "items",
+  "additionalItems",
+  "contains",
+  "additionalProperties",
+  "propertyNames",
+  "not",
+  "if",
+  "then",
+  "else",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "contentSchema",
+]);
+
+/** Keywords whose value is a list of schemas (`items` is one in draft-07). */
+const SCHEMA_LIST_KEYWORDS: ReadonlySet<string> = new Set([
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "prefixItems",
+  "items",
 ]);
 
 /**
@@ -218,13 +235,28 @@ function declaresRootName(root: JsonSchema): boolean {
   );
 }
 
+/**
+ * A reference's fragment as a JSON Pointer reads it, its URI escapes decoded
+ * (`#/%24defs/Child` is `#/$defs/Child`), or `undefined` for a reference that
+ * isn't text or has a malformed escape.
+ */
+function decodedRef(ref: unknown): string | undefined {
+  if (typeof ref !== "string") return undefined;
+  try {
+    return decodeURIComponent(ref);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The definition `ref` names in `schema` (`#/$defs/Name`), if it names one. */
 function definitionAt(
   schema: JsonSchema,
   ref: unknown
 ): JsonSchema | undefined {
-  if (typeof ref !== "string") return undefined;
-  const match = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(ref);
+  const decoded = decodedRef(ref);
+  if (decoded === undefined) return undefined;
+  const match = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(decoded);
   if (!match) return undefined;
   const [, where = "", escaped = ""] = match;
   const definitions = schema[where];
@@ -266,13 +298,17 @@ function rootInPlace(schema: JsonSchema): JsonSchema | undefined {
   return { ...target, ...companions };
 }
 
-/** Whether `ref` points into the schema's root rather than at one of its definitions. */
+/**
+ * Whether `ref` points into the schema's root rather than at one of its
+ * definitions, read as a JSON Pointer with its URI escapes decoded.
+ */
 function pointsAtRoot(ref: unknown): ref is string {
+  const decoded = decodedRef(ref);
   return (
-    typeof ref === "string" &&
-    (ref === "#" ||
-      (ref.startsWith("#/") &&
-        !DEFINITION_KEYS.some(key => ref.startsWith(`#/${key}/`))))
+    decoded !== undefined &&
+    (decoded === "#" ||
+      (decoded.startsWith("#/") &&
+        !DEFINITION_KEYS.some(key => decoded.startsWith(`#/${key}/`))))
   );
 }
 
@@ -280,18 +316,20 @@ function pointsAtRoot(ref: unknown): ref is string {
  * A subschema with every reference into the document's root pointed at the
  * kept copy of it instead. A subschema with an `$id` is a resource of its own:
  * `#` inside it is that resource, not the document's root, so it is left as
- * it is.
+ * it is. Anything that isn't a schema object (`true`, `false`) has nothing to
+ * re-home.
  */
 function rehomed(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(rehomed);
   if (!isRecord(schema) || Object.hasOwn(schema, "$id")) return schema;
   return rehomedKeywords(schema);
 }
 
 /**
  * `schema`'s keywords with their references into the root re-homed. Walked by
- * position, as a schema is read: a keyword's value is a schema, data, or a
- * map of names to schemas, whatever the key is called.
+ * position, as a schema is read: only the keywords JSON Schema defines as
+ * holding schemas are walked into. Every other keyword's value is data or an
+ * annotation (`default`, `examples`, an `x-` extension), kept as it is even
+ * when it holds something shaped like a `$ref`.
  */
 function rehomedKeywords(schema: JsonSchema): JsonSchema {
   return Object.fromEntries(
@@ -309,13 +347,15 @@ function rehomedKeyword(key: string, value: unknown): unknown {
       ? `#/$defs/${OPERATION_ROOT}${value.slice(1)}`
       : value;
   }
-  if (DATA_KEYWORDS.has(key)) return value;
   if (SCHEMA_MAPS.has(key) && isRecord(value)) {
     return Object.fromEntries(
       Object.entries(value).map(([name, entry]) => [name, rehomed(entry)])
     );
   }
-  return rehomed(value);
+  if (SCHEMA_LIST_KEYWORDS.has(key) && Array.isArray(value)) {
+    return value.map(rehomed);
+  }
+  return SCHEMA_KEYWORDS.has(key) ? rehomed(value) : value;
 }
 
 /**
@@ -387,24 +427,45 @@ function readyToExtend(
 }
 
 /**
- * What an object schema's limits on its keys become once the adapter adds
- * `added` beside the operation's own: `maxProperties` counts them, and
- * `propertyNames` lets their names through. They are no part of what the
- * operation counted or named, so without this a call or an answer carrying
- * them would break the operation's own limits.
+ * What an object schema's limits on its keys become once the adapter adds the
+ * property `added` beside the operation's own: `maxProperties` counts it, and
+ * `propertyNames` lets its name through. It is no part of what the operation
+ * counted or named, so without this a call or an answer carrying it would
+ * break the operation's own limits.
+ *
+ * Only a property that is there earns the extra count. One that is always
+ * there (`page` on a list's answer) raises the limit outright. An optional one
+ * (`format` on a call) raises it only when present, so a call without it is
+ * held to the operation's own limit, as the operation's own check holds it.
  */
 function keyLimitsWith(
   schema: JsonSchema,
-  added: readonly string[]
+  added: string,
+  alwaysPresent: boolean
 ): JsonSchema {
+  const max = schema.maxProperties;
+  const ownAllOf = Array.isArray(schema.allOf) ? schema.allOf : [];
+  const counted =
+    typeof max !== "number"
+      ? {}
+      : alwaysPresent
+        ? { maxProperties: max + 1 }
+        : {
+            maxProperties: max + 1,
+            allOf: [
+              ...ownAllOf,
+              {
+                if: { not: { required: [added] } },
+                then: { maxProperties: max },
+              },
+            ],
+          };
   return {
-    ...(typeof schema.maxProperties === "number"
-      ? { maxProperties: schema.maxProperties + added.length }
-      : {}),
+    ...counted,
     ...(Object.hasOwn(schema, "propertyNames")
       ? {
           propertyNames: {
-            anyOf: [schema.propertyNames, { enum: [...added] }],
+            anyOf: [schema.propertyNames, { enum: [added] }],
           },
         }
       : {}),
@@ -451,7 +512,8 @@ function toolInputSchema(
     type: "object",
     ...(toolRequired === undefined ? {} : { required: toolRequired }),
     properties: { ...properties, ...paging, [FORMAT_KEY]: FORMAT_PROPERTY },
-    ...keyLimitsWith(input, [FORMAT_KEY]),
+    // `format` is optional on a call.
+    ...keyLimitsWith(input, FORMAT_KEY, false),
   });
 }
 
@@ -466,7 +528,8 @@ function toolOutputSchema(output: JsonSchema, paged: boolean): JsonSchema {
     type: "object",
     properties: { ...propertiesOf(output), [PAGE_KEY]: PAGE_PROPERTY },
     required: [...required, PAGE_KEY],
-    ...keyLimitsWith(output, [PAGE_KEY]),
+    // `page` is on every list answer: one without it is refused.
+    ...keyLimitsWith(output, PAGE_KEY, true),
   });
 }
 
