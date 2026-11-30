@@ -21,7 +21,13 @@
  *
  * # Show verbose output with error details
  * nextly migrate:status --verbose
+ *
+ * # Deploy gate: exit 0 in step, 2 out of step, 1 could not tell
+ * nextly migrate:status --check
  * ```
+ *
+ * It only reads: SQLite's file is opened read-only and never made, and the
+ * schema lock is read, never waited for or taken.
  */
 
 import { resolve } from "node:path";
@@ -71,6 +77,11 @@ import {
   resolveDeclaredSchema,
 } from "../../domains/schema/migrate/resolved-schema";
 import { marksNoTransaction } from "../../domains/schema/migrate/split-sql";
+import {
+  describeHolder,
+  readSchemaLockState,
+  type SchemaLockReading,
+} from "../../domains/schema/pipeline/schema-lock";
 import { describeError } from "../../errors/index";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type {
@@ -78,10 +89,12 @@ import type {
   MigrationRecordStatus,
 } from "../../schemas/dynamic-collections/types";
 import { databaseEnvError, exitWithError, exitWithJsonError } from "../errors";
+import { connectionFailure } from "../errors/areas/database";
+import { migrationInProgress } from "../errors/areas/migrations";
 import type { CommandContext } from "../program";
 import {
   cameAfterConnecting,
-  createCliAdapter,
+  openDryRunAdapter,
   validateDatabaseEnv,
   getDialectDisplayName,
   type CLIDatabaseAdapter,
@@ -116,6 +129,11 @@ export interface MigrateStatusCommandOptions {
    * List <name>'s migration rows instead of the app's
    */
   plugin?: string;
+  /**
+   * End with the deploy gate's exit code: 0 where every migration is applied and none changed
+   * since, 2 where the database and the folder are out of step, 1 where it could not tell.
+   */
+  check?: boolean;
 }
 
 /**
@@ -240,6 +258,8 @@ interface MigrateStatusResult {
   registryError?: string;
   /** The old Schema Builder files in the folder, which every reader ignores. */
   ignoredOldBuilderFiles: string[];
+  /** With `--check`: each migration out of step here, and why; none when in step. */
+  outOfStep?: OutOfStep[];
   summary: {
     applied: number;
     pending: number;
@@ -336,19 +356,31 @@ export async function runMigrateStatus(
 
   logger.debug(`Connecting to ${getDialectDisplayName(dialect)}...`);
 
+  // Opened read-only: a report changes nothing, so a SQLite file that is not there is not made
+  // (an empty database there would read as "nothing applied"), and nothing is set on the file.
   let adapter: CLIDatabaseAdapter;
   try {
-    adapter = await createCliAdapter({
+    const opened = await openDryRunAdapter({
       dialect: dbValidation.dialect,
       databaseUrl: dbValidation.databaseUrl,
       logger: options.verbose ? logger : undefined,
     });
+    if ("missing" in opened) {
+      throw connectionFailure(dialect, opened.missing);
+    }
+    adapter = opened;
     logger.debug("Database connected");
   } catch (error) {
     endWithError(options, logger, openFailureText(error), error);
   }
 
   try {
+    // Read before the ledger, and again after it: a run holding the lock may have written part of
+    // its record, so what the ledger says cannot be trusted while it does.
+    const lockReading = () =>
+      readSchemaLockState(adapter as unknown as DrizzleAdapter);
+    const heldAtStart = runInProgress(await lockReading(), options, logger);
+
     const cwd = options.cwd ?? process.cwd();
     const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
 
@@ -405,6 +437,10 @@ export async function runMigrateStatus(
       ledger.rollbacks
     );
 
+    if (heldAtStart === undefined) {
+      runInProgress(await lockReading(), options, logger);
+    }
+
     const pendingCollections = await getCollectionsWithPendingChanges(
       adapter as unknown as DrizzleAdapter,
       dialect
@@ -437,6 +473,9 @@ export async function runMigrateStatus(
       collectionsWithPendingChanges: pendingCollections.length,
     };
 
+    const outOfStep =
+      options.check === true ? outOfStepMigrations(migrationStatuses) : [];
+
     if (options.json) {
       const result: MigrateStatusResult = {
         migrations: migrationStatuses,
@@ -445,6 +484,7 @@ export async function runMigrateStatus(
         registry,
         ...(registryError !== undefined ? { registryError } : {}),
         ignoredOldBuilderFiles,
+        ...(options.check === true ? { outOfStep } : {}),
         summary,
       };
       console.log(JSON.stringify(result, null, 2));
@@ -452,10 +492,114 @@ export async function runMigrateStatus(
       displayStatus(migrationStatuses, pendingCollections, summary, context);
       displayFailedRollbacks(failedRollbacks, context);
       displayRegistryDisagreements(registry, registryError, context);
+      if (options.check === true) displayVerdict(outOfStep, logger);
     }
+    // The gate's verdict, once the report is printed: out of step is 2, in step leaves 0.
+    if (outOfStep.length > 0) process.exitCode = 2;
   } finally {
     await adapter.disconnect();
   }
+}
+
+/** A migration out of step here, and why, in the words `--check` reports it with. */
+interface OutOfStep {
+  filename: string;
+  reason:
+    | "not applied here"
+    | "failed"
+    | "failed: its last attempt recorded no outcome"
+    | "applied here but missing from the folder"
+    | "edited since it was applied (checksum differs)";
+}
+
+/**
+ * The migrations `--check` finds out of step, read from the statuses the listing shows: one in
+ * the folder not applied here, one whose run failed or stopped with no outcome, one applied here
+ * whose file the folder lacks, and one whose file changed since it ran. A file removed on purpose
+ * (`migrate:resolve --removed`) is in step, as `nextly migrate` takes it.
+ */
+function outOfStepMigrations(
+  statuses: readonly MigrationStatus[]
+): OutOfStep[] {
+  const reasons: Record<MigrationStatus["status"], OutOfStep["reason"] | null> =
+    {
+      applied: null,
+      "applied (file removed)": null,
+      pending: "not applied here",
+      failed: "failed",
+      unfinished: "failed: its last attempt recorded no outcome",
+      "applied (file missing)": "applied here but missing from the folder",
+      "applied (modified)": "edited since it was applied (checksum differs)",
+    };
+  return statuses.flatMap(({ filename, status }) => {
+    const reason = reasons[status];
+    return reason === null ? [] : [{ filename, reason }];
+  });
+}
+
+/** `--check`'s verdict under the listing: in step, or each migration out of step with its reason. */
+function displayVerdict(
+  outOfStep: readonly OutOfStep[],
+  logger: CommandContext["logger"]
+): void {
+  logger.newline();
+  if (outOfStep.length === 0) {
+    logger.success(
+      "Every migration in the folder is applied here, and none changed since."
+    );
+    return;
+  }
+  for (const { filename, reason } of outOfStep) {
+    logger.error(`${filename}: ${reason}`);
+  }
+}
+
+/**
+ * What a status run does with the schema lock as it read it, returning the holder where it is
+ * held. With `--check` a held lock ends the run as could-not-run (exit 1): a migration is in
+ * progress, so the ledger may be part-written, and "out of step" read from it would be wrong.
+ * Without it the listing goes on under a warning naming the holder. A lock that could not be read
+ * is warned about; the ledger is still the best answer there is.
+ */
+function runInProgress(
+  reading: SchemaLockReading,
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"]
+): string | undefined {
+  if (reading.state === "unknown") {
+    statusNotice(
+      options,
+      logger,
+      `Could not tell whether a migration is in progress: ${reading.reason}.`
+    );
+    return undefined;
+  }
+  if (reading.state !== "held") return undefined;
+  const holder = describeHolder(reading.holder);
+  if (options.check === true) {
+    endWithError(
+      options,
+      logger,
+      `A migration is in progress: ${holder}`,
+      migrationInProgress(holder)
+    );
+  }
+  statusNotice(
+    options,
+    logger,
+    `A migration is in progress: ${holder} The listing below may change when it finishes.`
+  );
+  return holder;
+}
+
+/** A warning: on standard error under `--json`, so standard output holds only the document. */
+function statusNotice(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  line: string
+): void {
+  if (options.json === true) process.stderr.write(`${line}\n`);
+  else logger.warn(line);
 }
 
 /**

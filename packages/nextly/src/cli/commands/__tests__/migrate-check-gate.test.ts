@@ -126,20 +126,42 @@ describe("pending changes", () => {
 describe("every check runs", () => {
   it("a missing snapshot and pending changes are both reported", async () => {
     expect((await create(project("title"))).code).toBeUndefined();
+    expect((await create(project("title", "summary"))).code).toBeUndefined();
     const meta = join(dir, "migrations", "meta");
-    const snapshots = readdirSync(meta).filter(name =>
-      name.endsWith(".snapshot.json")
-    );
-    expect(snapshots).toHaveLength(1);
+    const snapshots = readdirSync(meta)
+      .filter(name => name.endsWith(".snapshot.json"))
+      .sort();
+    expect(snapshots).toHaveLength(2);
+    // The older one, so the newest is still there to compare the configuration with.
     rmSync(join(meta, snapshots[0]));
 
-    const ran = await check(project("title", "summary"));
+    const ran = await check(project("title", "summary", "body"));
     const said = ran.said.join("\n");
 
     expect(ran.code).toBe(2);
     // The integrity finding, and the pending change the check went on to compare.
     expect(said).toContain("(MISSING_SNAPSHOT)");
-    expect(said).toContain("dc_posts.summary");
+    expect(said).toContain("dc_posts.body");
+  });
+
+  it("a newest snapshot that cannot be read: exit 2, named once, and no pending list read from nothing", async () => {
+    expect((await create(project("title"))).code).toBeUndefined();
+    const meta = join(dir, "migrations", "meta");
+    const [snapshot] = readdirSync(meta).filter(name =>
+      name.endsWith(".snapshot.json")
+    );
+    writeFileSync(join(meta, snapshot), "{ not json");
+
+    const ran = await check(project("title", "summary"));
+    const said = ran.said.join("\n");
+
+    expect(ran.code).toBe(2);
+    // Met by the hash check and by the read of the newest, and named once.
+    expect(said.match(/\(INVALID_SNAPSHOT\)/g)).toHaveLength(1);
+    // Compared with nothing, every table would read as pending: said withheld instead.
+    expect(said).toContain("The changes not yet in a migration are not listed");
+    expect(said).not.toContain("(SCHEMA_DRIFT)");
+    expect(said).not.toContain("dc_posts.title");
   });
 });
 

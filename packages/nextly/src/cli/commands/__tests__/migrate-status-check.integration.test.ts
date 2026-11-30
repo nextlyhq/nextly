@@ -268,10 +268,13 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
   });
 
   it("an applied migration that failed: exit 2, naming it", async () => {
-    // A statement every dialect refuses, so the run records a failure.
+    // A statement every dialect refuses, in a file run outside a transaction, so the run records
+    // its attempt before the first statement and the failure after it on every dialect. In a
+    // transaction on PostgreSQL and SQLite, a failure takes its ledger row with it, and the file
+    // reads as not applied, which the case above covers.
     writeFileSync(
       join(migrationsDir, "20261127_000001_broken.sql"),
-      `-- Migration: 20261127_000001_broken\n\n-- UP\nCREATE TABLE ${P}_missing_parent_child (id INTEGER PRIMARY KEY REFERENCES ${P}_missing_parent(id) ON DELETE CASCADE ON BOGUS);\n\n-- DOWN\nSELECT 1;\n`,
+      `-- nextly:no-transaction\n-- Migration: 20261127_000001_broken\n\n-- UP\nCREATE TABLE ${P}_missing_parent_child (id INTEGER PRIMARY KEY REFERENCES ${P}_missing_parent(id) ON DELETE CASCADE ON BOGUS);\n\n-- DOWN\nSELECT 1;\n`,
       "utf8"
     );
     await expect(migrate()).rejects.toThrow();
