@@ -69,7 +69,7 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 | Status     | Alpha. The block model, the registries, the render pipeline and the editor can all still change |
 | Permission | Editing a page requires update access to the collection holding it                              |
 
-Its collections (pages, header & footer sets, saved sections, components, templates and its
+Its collections (pages, headers & footers, saved sections, components, templates and its
 own records) are open to the built-in Admin, Editor, Author and Viewer roles, each by its own
 rule (an Author does not publish or delete, a Viewer reads);
 [`presetGrants`](/docs/permissions#the-preset-roles-reach-a-collection-only-once-it-is-opened-to-them)
@@ -823,7 +823,7 @@ One list on a page can be split into pages, so the page's address names one list
 The save is refused, naming the reason, for a second list split into pages on the same
 page, a list split into pages inside another list (it repeats once per outer entry, with no
 address of its own), a list of related entries (they have no count of pages), and a list in
-a component or a header & footer set region (each shows on many pages). A list on a Single's page shows
+a component or a header & footer region (each shows on many pages). A list on a Single's page shows
 its first page only, since a Single's route serves no later pages.
 
 The loop reads through the route's **public reader**, which every blocks route binds to each

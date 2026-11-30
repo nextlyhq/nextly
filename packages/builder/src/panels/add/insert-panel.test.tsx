@@ -1151,11 +1151,12 @@ describe("the panel's frame", () => {
         .getAttribute("placeholder")
     ).toBe("Search blocks and components");
 
-    // The Saved sections tab searches saved sections, and says so.
+    // The Saved sections tab searches saved sections, and says so, by the
+    // name its list is reached by: "Add a saved section".
     openTab("Saved sections");
     expect(
       screen
-        .getByRole("combobox", { name: "Insert a block" })
+        .getByRole("combobox", { name: "Add a saved section" })
         .getAttribute("placeholder")
     ).toBe("Search saved sections");
     // An empty tab says so once, in the tab's own name.
@@ -2698,7 +2699,7 @@ describe("the panel answering an add control", () => {
   });
 
   it("opens the Saved sections tab a press asks for, with its search ready", () => {
-    // "Insert a saved section" on an empty page: the panel goes to the tab
+    // "Add a saved section" on an empty page: the panel goes to the tab
     // that holds saved sections, and its search takes focus.
     registerBlocks(
       [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,

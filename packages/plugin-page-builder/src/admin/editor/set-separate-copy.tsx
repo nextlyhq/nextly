@@ -11,6 +11,7 @@
  * @module admin/editor/set-separate-copy
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
+import { headerAndFooterLabel } from "@nextlyhq/builder";
 import { Button, toast } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
@@ -19,12 +20,14 @@ import { useDuplicate } from "../component-actions-client";
 
 /**
  * The other sets whose published header or footer is `componentId`, by
- * title, as the choices read lists them: every set but `setId`.
+ * the name a list shows them under ("Site default", "Header & footer:
+ * Landing"), as the choices read lists them: every set but `setId`.
  */
 export function otherSetsUsing(
   sets: readonly LayoutChoice[],
   setId: string,
-  componentId: string | undefined
+  componentId: string | undefined,
+  defaultId: string | null = null
 ): string[] {
   if (componentId === undefined) return [];
   return sets
@@ -33,20 +36,23 @@ export function otherSetsUsing(
         set.id !== setId &&
         set.regions.some(region => region.componentId === componentId)
     )
-    .map(set => set.title);
+    .map(set => headerAndFooterLabel(set.title, set.id === defaultId));
 }
 
-/** "Also used by Landing", "Also used by Landing and Promo", and so on. */
+/**
+ * "Also used by Site default", "Also used by Header & footer: Landing and
+ * Header & footer: Promo", and so on.
+ */
 export function alsoUsedByWords(titles: readonly string[]): string {
   const [first, ...rest] = titles;
   if (rest.length === 0) return `Also used by ${first ?? ""}`;
   if (rest.length === 1) return `Also used by ${first} and ${rest[0]}`;
-  return `Also used by ${first} and ${String(rest.length)} other sets`;
+  return `Also used by ${first} and ${String(rest.length)} other headers & footers`;
 }
 
 /** What is said where a cut list of sets names no other set using it. */
 function mayBeSharedWords(area: RegionArea): string {
-  return `Other sets may use this ${area} too.`;
+  return `Other headers & footers may use this ${area} too.`;
 }
 
 export function SeparateCopy({
@@ -87,7 +93,7 @@ export function SeparateCopy({
       }
       onCopied(made.component);
       toast.success(
-        `${made.component.title} is this set's own ${area} now. Save or publish the set to keep it.`
+        `${made.component.title} is this header & footer's own ${area} now. Save or publish the header & footer to keep it.`
       );
     } finally {
       setBusy(false);

@@ -58,12 +58,14 @@ import type { SetBuilderView as SetBuilderViewPart } from "./editor/set-builder-
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
+import type { LayoutAreasField as LayoutAreasFieldPart } from "./layout-areas-field";
 import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
+import type { SavedSectionSizeField as SavedSectionSizeFieldPart } from "./saved-section-size-field";
 import type { ShownOnSection as ShownOnSectionPart } from "./shown-on/ShownOnSection";
 import type { TemplateAddressField as TemplateAddressFieldPart } from "./TemplateAddressField";
 import type { TemplateCollectionField as TemplateCollectionFieldPart } from "./TemplateCollectionField";
@@ -142,6 +144,15 @@ const SetBuilderView: typeof SetBuilderViewPart = lazyPart(() =>
 const RemoveLayoutToolbarSlot: typeof RemoveLayoutToolbarSlotPart = lazyPart(
   () => import("./RemoveLayoutAction").then(m => m.RemoveLayoutToolbarSlot)
 );
+// The pickers draw the builder's picture menu, so its stylesheet comes too.
+const LayoutAreasField: typeof LayoutAreasFieldPart = lazyPart(() =>
+  withEditorStylesheet(import("./layout-areas-field")).then(
+    m => m.LayoutAreasField
+  )
+);
+const SavedSectionSizeField: typeof SavedSectionSizeFieldPart = lazyPart(() =>
+  import("./saved-section-size-field").then(m => m.SavedSectionSizeField)
+);
 const TemplateAddressField: typeof TemplateAddressFieldPart = lazyPart(() =>
   import("./TemplateAddressField").then(m => m.TemplateAddressField)
 );
@@ -179,6 +190,21 @@ const BLOCKS_FIELD_PATH = "@nextlyhq/plugin-page-builder/admin#BlocksField";
  */
 const TEMPLATE_ADDRESS_FIELD_PATH =
   "@nextlyhq/plugin-page-builder/admin#TemplateAddressField";
+
+/**
+ * A header & footer form's Header and Footer pickers. Must match
+ * `LAYOUT_AREAS_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH` gives.
+ */
+const LAYOUT_AREAS_FIELD_PATH =
+  "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
+
+/**
+ * A saved section's size in its admin form. Must match
+ * `SAVED_SECTION_SIZE_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH`
+ * gives.
+ */
+const SAVED_SECTION_SIZE_FIELD_PATH =
+  "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
 
 /**
  * The template form's collection control. Must match
@@ -229,6 +255,10 @@ const COMPONENTS = {
   [TEMPLATE_DELETE_COMPONENT]: TemplateDeleteAction,
   // The template's address, editable under the routing permission.
   [TEMPLATE_ADDRESS_FIELD_PATH]: TemplateAddressField,
+  // A header & footer's Header and Footer pickers, over its stored rows.
+  [LAYOUT_AREAS_FIELD_PATH]: LayoutAreasField,
+  // A saved section's size, by the save dialog's names.
+  [SAVED_SECTION_SIZE_FIELD_PATH]: SavedSectionSizeField,
   // The template's collection, by its name.
   [TEMPLATE_COLLECTION_FIELD_PATH]: TemplateCollectionField,
 };
@@ -264,11 +294,13 @@ export {
   DeleteComponentReplacement,
   EntryDesignSection,
   FontsPage,
+  LayoutAreasField,
   LayoutListTools,
   NewPageCreateDialog,
   PageBuilderOverview,
   PageBuilderView,
   RemoveLayoutToolbarSlot,
+  SavedSectionSizeField,
   SetBuilderView,
   ShownOnSection,
   TemplateAddressField,
