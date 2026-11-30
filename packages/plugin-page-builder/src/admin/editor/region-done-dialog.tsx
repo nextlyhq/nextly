@@ -42,9 +42,12 @@ import {
   DISCARD,
   doneQuestion,
   KEEP_EDITING,
+  liveMatchesWords,
   publishLabel,
   publishQuestion,
   publishToLabel,
+  PUBLISHED,
+  PUBLISHING,
   SAVE_AS_DRAFT,
   type RegionReach,
 } from "./region-editing-words";
@@ -203,12 +206,6 @@ export interface RegionBar {
   readonly publish: () => void;
 }
 
-/** What Publish says while a publish of the region is under way. */
-export const PUBLISHING = "Publishing…";
-
-/** What Publish says once the live region matches what is stored. */
-export const PUBLISHED = "Published";
-
 /**
  * Save's state, by the rule a document's own Save follows (first match
  * wins: saving, a failed save, unsaved work, saved), so the region's Save
@@ -318,7 +315,6 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
   const publish = regionPublishView(bar);
   const publishActs = publish.kind === "publish" && !bar.busy;
   const publishQuiet = publish.kind === "published";
-  const word = bar.area === "header" ? "header" : "footer";
   return (
     <div
       className="flex items-center gap-1.5"
@@ -353,11 +349,7 @@ export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
         </WithTooltip>
       ) : null}
       {bar.mayPublish ? (
-        <WithTooltip
-          tooltip={
-            publishQuiet ? `The live ${word} matches this version` : null
-          }
-        >
+        <WithTooltip tooltip={publishQuiet ? liveMatchesWords(bar.area) : null}>
           <Button
             type="button"
             size="sm"

@@ -12,10 +12,13 @@ import {
   doneQuestion,
   editingWords,
   KEEP_EDITING,
+  liveMatchesWords,
   lockedBy,
   publishLabel,
   publishQuestion,
   publishToLabel,
+  PUBLISHED,
+  PUBLISHING,
   SAVE_AS_DRAFT,
   saveLabel,
   TRY_AGAIN,
@@ -92,6 +95,19 @@ describe("the words of editing a header in place", () => {
     );
     expect(lockedBy("header", null)).toBe(
       "Someone is editing this header. Try again when they're done."
+    );
+  });
+});
+
+describe("what the region's Publish says of where it stands", () => {
+  it("says Publishing… while publishing, and a quiet Published once the live region matches", () => {
+    expect(PUBLISHING).toBe("Publishing…");
+    expect(PUBLISHED).toBe("Published");
+    expect(liveMatchesWords("header")).toBe(
+      "The live header matches this version"
+    );
+    expect(liveMatchesWords("footer")).toBe(
+      "The live footer matches this version"
     );
   });
 });

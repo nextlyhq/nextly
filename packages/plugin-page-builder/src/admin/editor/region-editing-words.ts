@@ -166,6 +166,17 @@ export function storedWords(
     : `The ${areaWord(area)} is saved as a draft.`;
 }
 
+/** What Publish says while a publish of the region is under way. */
+export const PUBLISHING = "Publishing…";
+
+/** What Publish says, quietly, once the live region matches what is stored. */
+export const PUBLISHED = "Published";
+
+/** Published's tooltip: the live region matches the version edited. */
+export function liveMatchesWords(area: RegionArea): string {
+  return `The live ${areaWord(area)} matches this version`;
+}
+
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
