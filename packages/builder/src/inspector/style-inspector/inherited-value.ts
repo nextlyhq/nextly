@@ -3,7 +3,20 @@
  *
  * @module inherited-value
  */
+import type {
+  BreakpointId,
+  NodeStyles,
+  StyleState,
+  StyleTraceEntry,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
+
+import {
+  propertiesWriting,
+  type StyleProvenance,
+} from "../../styles/style-provenance";
+
+import type { ProvenanceOf } from "./style-field-surroundings";
 
 /**
  * The value reaching a style control from another tier, as it was written
@@ -42,4 +55,78 @@ export const InheritedName: React.Context<string | undefined> =
  */
 export function useUnsetHint(fallback: string): string {
   return React.useContext(InheritedValue) ?? fallback;
+}
+
+/** Where a type's own style is edited: its stand-in, at a state and device. */
+export interface OwnStyleAddress {
+  readonly nodeId: string;
+  readonly state: StyleState;
+  readonly breakpoint: BreakpointId;
+}
+
+/**
+ * The provenance of a type's own style, edited over a stand-in of its type.
+ *
+ * The page's compile lays an own style's values over the type's defaults,
+ * in the defaults' own tier, so a value the defaults set in Hover still
+ * wins over the style's Normal one in Hover, as on every block of the type.
+ * The ranking is the compile's and is not touched here. Only the words
+ * are: a declaration of the defaults' tier the style itself writes, at its
+ * state and device, is the style's own: "Set here" at the position being
+ * edited, and its state or device ("Normal") elsewhere, as a block's own
+ * value reads.
+ */
+export function ownStyleProvenance(
+  block: ProvenanceOf,
+  styles: NodeStyles | undefined,
+  editing: OwnStyleAddress
+): ProvenanceOf {
+  return leaf => {
+    const answer = block(leaf);
+    if (answer === undefined) return answer;
+    const provenance = asOwnStyle(
+      answer.provenance,
+      styles,
+      editing,
+      leaf.descendant
+    );
+    return provenance === answer.provenance
+      ? answer
+      : { ...answer, provenance };
+  };
+}
+
+function asOwnStyle(
+  provenance: StyleProvenance,
+  styles: NodeStyles | undefined,
+  editing: OwnStyleAddress,
+  descendant: string | undefined
+): StyleProvenance {
+  if (provenance.kind !== "inherited") return provenance;
+  const { entry, from } = provenance;
+  if (from.kind !== "blockType" || from.part !== undefined) return provenance;
+  if (!writesIt(styles, entry)) return provenance;
+  const here =
+    entry.state === editing.state &&
+    entry.breakpoint === editing.breakpoint &&
+    (entry.descendant ?? "").trim() === (descendant ?? "").trim();
+  return here
+    ? { kind: "authored", entry }
+    : { kind: "inherited", entry, from: { kind: "node", id: editing.nodeId } };
+}
+
+/** Whether a style sets the declaration's property at its state and device. */
+function writesIt(
+  styles: NodeStyles | undefined,
+  entry: StyleTraceEntry
+): boolean {
+  const values = (
+    styles as
+      | Record<string, Record<string, Record<string, unknown>>>
+      | undefined
+  )?.[entry.state]?.[entry.breakpoint];
+  if (values === undefined) return false;
+  return propertiesWriting(entry.property, entry.descendant).some(
+    property => values[property] !== undefined
+  );
 }

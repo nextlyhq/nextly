@@ -41,6 +41,7 @@ import {
   lockViewOf,
 } from "../inspector";
 
+import { ownStyleProvenance, type OwnStyleAddress } from "./inherited-value";
 import {
   type ProvenanceOf,
   StyleTargetContext,
@@ -239,12 +240,15 @@ export function sharedStyleNamer(
  */
 export function targetProvenance(
   target: StyleTarget,
-  block: ProvenanceOf
+  block: ProvenanceOf,
+  editing: OwnStyleAddress
 ): ProvenanceOf {
-  // A style edited over a stand-in carrying its values: the stand-in's
-  // provenance is the style's own.
-  return target.kind === "shared" && target.standIn !== true
-    ? () => undefined
+  if (target.kind !== "shared") return block;
+  if (target.standIn === undefined) return () => undefined;
+  // A style edited over a stand-in: the stand-in's provenance is the
+  // style's, the type's own style's values read as its own.
+  return target.standIn === "own"
+    ? ownStyleProvenance(block, target.style.styles, editing)
     : block;
 }
 

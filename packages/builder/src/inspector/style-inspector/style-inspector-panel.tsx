@@ -572,7 +572,11 @@ function StyleInspectorBody({
    * a shared target's values are the style's, which say where they come
    * from in their own line (set on this block, Move to) instead.
    */
-  const provenanceOf = targetProvenance(target, blockProvenance);
+  const provenanceOf = targetProvenance(target, blockProvenance, {
+    nodeId: inspected.nodeId,
+    state: inspected.state,
+    breakpoint: inspected.breakpoint,
+  });
 
   /*
    * Why the design is read-only, read from the document's own locks: the
@@ -681,7 +685,7 @@ function StyleInspectorBody({
  * in its base state"); else the block's, the default.
  */
 function ownNameOf(target: StyleTarget): { ownName?: string } {
-  return target.kind === "shared" && target.standIn === true
+  return target.kind === "shared" && target.standIn !== undefined
     ? { ownName: "this style" }
     : {};
 }

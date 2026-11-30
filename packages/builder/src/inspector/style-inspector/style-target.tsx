@@ -110,11 +110,14 @@ export type StyleTarget =
       readonly readOnly: string | undefined;
       /**
        * Set while the style is edited on its own and the panel's cascade is
-       * a stand-in block carrying the style's values as its own, compiled
-       * as the page is: the block's provenance is then the style's, so an
-       * empty field shows what it inherits and from where.
+       * the page's compile of a stand-in block of its type: the block's
+       * provenance is then the style's, so an empty field shows what it
+       * inherits and from where. "worn" for a style a block wears, whose
+       * values the stand-in carries as its own; "own" for the type's own
+       * style, whose values the compile lays over the type's defaults, as
+       * it does for every block of the type.
        */
-      readonly standIn?: true;
+      readonly standIn?: "own" | "worn";
       /** Apply a change to its styles and store it; resolves to the refusal, or nothing. */
       readonly write: (
         change: SharedStyleChange

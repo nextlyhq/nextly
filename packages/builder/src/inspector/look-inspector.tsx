@@ -136,13 +136,13 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
 }
 
 /**
- * One block of a look's type carrying the look's working values as its own,
- * for the host to compile as it compiles the page: what a block wearing the
- * look draws, read where the values are the edited ones. Its own, rather
- * than worn as a class, so a value set here reads as set here, and one set
- * in another state as that state ("Normal"), by the rules a block's own
- * values are read by. It wears no look, and its props are the type's own
- * example, as a new block's are.
+ * One block of a look's type for the host to compile as it compiles the
+ * page: what a block wearing the look draws. A worn look's working values
+ * are its own, rather than worn as a class, so a value set here reads as
+ * set here, and one set in another state as that state ("Normal"), by the
+ * rules a block's own values are read by; a class and a block's own values
+ * outrank the type's defaults alike. It wears no look, and its props are
+ * the type's own example, as a new block's are.
  */
 function standInDocument(
   page: Pick<BlockDocument, "formatVersion" | "kind">,
@@ -201,16 +201,38 @@ function useStandInCascade(
 }
 
 /**
+ * The values the stand-in carries as its own: a worn look's working values.
+ * The type's own look carries none: the page's compile lays it over the
+ * type's defaults, in their tier, as it does for every block of the type,
+ * and the values it would carry would outrank the defaults it is laid in.
+ * `undefined` while the look can't be read.
+ */
+function standInStyles(
+  look: BlockLookRow,
+  target: StyleTarget | undefined
+): NodeStyles | undefined {
+  if (target?.kind !== "shared") return undefined;
+  return look.own ? NO_STYLES : target.style.styles;
+}
+
+/** No values, as one value rather than a fresh object each render. */
+const NO_STYLES: NodeStyles = Object.freeze({});
+
+/**
  * What the look's controls edit and read: the look, read over the stand-in
  * carrying its values while the host compiles one, so the stand-in's
  * provenance is the look's; else the look alone, with the page's cascade.
  */
 function overStandIn(
   target: StyleTarget,
-  standIn: PageStyleCascade | undefined
+  standIn: PageStyleCascade | undefined,
+  own: boolean
 ): { target: StyleTarget; cascade?: PageStyleCascade } {
   if (standIn === undefined || target.kind !== "shared") return { target };
-  return { target: { ...target, standIn: true }, cascade: standIn };
+  return {
+    target: { ...target, standIn: own ? "own" : "worn" },
+    cascade: standIn,
+  };
 }
 
 /**
@@ -357,7 +379,7 @@ export function LookInspector({
     trace,
     editor.document,
     look.blockType,
-    target?.kind === "shared" ? target.style.styles : undefined
+    standInStyles(look, target)
   );
   // The site's direction names the look's sides, as a block's box names its
   // own. Re-read on the signals that can restyle the page.
@@ -405,7 +427,7 @@ export function LookInspector({
             {...style}
             state={state}
             editor={stand}
-            {...overStandIn(target, standIn)}
+            {...overStandIn(target, standIn, look.own)}
             sideOrientation={sideOrientation}
           />
         </StateTint>
