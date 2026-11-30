@@ -274,7 +274,6 @@
     "{…}. Bound text shows its fallback until there is one."
   ],
   "packages/plugin-page-builder/src/admin/overview/PageBuilderOverview.tsx": [
-    "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
     "binding",
     "bindings",
     "{…} A field changed after these blocks were bound to it."

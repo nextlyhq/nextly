@@ -85,8 +85,10 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
+import { ReuseMark } from "../block-icon";
 import type { EditorState } from "../editor-state";
 import type { Rect } from "../geometry";
+import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import {
   layersLockChangeable,
   lockOp,
@@ -977,6 +979,15 @@ export function BlockToolbar({
             action.reason === undefined
               ? undefined
               : `nx-toolbar-reason-${action.id}`;
+          // What the verb makes, a copy or a linked component, said after
+          // its name in the tooltip and to a screen reader, where a button
+          // has no room for its mark.
+          const family =
+            action.family === undefined
+              ? undefined
+              : REUSE_FAMILY_WORDS[action.family];
+          const familyId =
+            family === undefined ? undefined : `nx-toolbar-family-${action.id}`;
           return (
             <button
               key={action.id}
@@ -987,7 +998,11 @@ export function BlockToolbar({
               // stop matching the button called Delete.
               aria-label={action.label}
               aria-disabled={action.enabled ? undefined : true}
-              aria-describedby={describedBy}
+              aria-describedby={
+                [describedBy, familyId]
+                  .filter(id => id !== undefined)
+                  .join(" ") || undefined
+              }
               /*
                * The description twice over: `title` for a pointer, and a hidden
                * span for anything that reads the accessible description. `title`
@@ -1007,7 +1022,12 @@ export function BlockToolbar({
                * the keystroke registrations, so a hint here needs those joined
                * without writing a third list that can disagree with both.
                */
-              title={action.reason ?? action.label}
+              title={
+                action.reason ??
+                (family === undefined
+                  ? action.label
+                  : `${action.label} · ${family}`)
+              }
               tabIndex={lead + index === stop ? 0 : -1}
               onFocus={() => setActiveIndex(lead + index)}
               onClick={() => run(action)}
@@ -1016,6 +1036,11 @@ export function BlockToolbar({
               {describedBy === undefined ? null : (
                 <span id={describedBy} className="nx-sr-only">
                   {action.reason}
+                </span>
+              )}
+              {familyId === undefined ? null : (
+                <span id={familyId} className="nx-sr-only">
+                  {family}
                 </span>
               )}
             </button>
@@ -1182,6 +1207,7 @@ function MoreMenuItems({
     () => asked.filter(action => shown.some(each => each.id === action.id)),
     [asked, shown]
   );
+  const familyId = React.useId();
   return (
     <>
       {items.map((action, index) => {
@@ -1200,6 +1226,12 @@ function MoreMenuItems({
               disabled={!action.enabled}
               className="nx-block-toolbar__menu-item"
               onSelect={() => run(action)}
+              // What the verb makes, said after its name.
+              aria-describedby={
+                action.family === undefined
+                  ? undefined
+                  : `${familyId}-${action.id}`
+              }
             >
               <Icon size={16} aria-hidden="true" />
               <span className="nx-block-toolbar__menu-text">
@@ -1208,6 +1240,17 @@ function MoreMenuItems({
                   <span className="nx-block-toolbar__menu-reason">{said}</span>
                 )}
               </span>
+              {action.family === undefined ? null : (
+                <span
+                  aria-hidden="true"
+                  className="nx-block-toolbar__menu-mark"
+                >
+                  <ReuseMark
+                    family={action.family}
+                    id={`${familyId}-${action.id}`}
+                  />
+                </span>
+              )}
             </DropdownMenuItem>
           </React.Fragment>
         );
