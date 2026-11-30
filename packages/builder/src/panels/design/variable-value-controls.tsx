@@ -426,10 +426,7 @@ export function SizeValue(props: ValueFieldProps): React.JSX.Element {
 type SizeMode = "fixed" | "fluid" | "custom";
 
 /** Which of the three a stored size is. */
-function sizeModeOf(
-  value: string,
-  sizes: FluidSizes | undefined
-): SizeMode {
+function sizeModeOf(value: string, sizes: FluidSizes | undefined): SizeMode {
   if (sizes !== undefined) return "fluid";
   return /^\s*clamp\(/i.test(value) ? "custom" : "fixed";
 }
@@ -462,10 +459,12 @@ const SIZE_CHOICES = ["fixed", "fluid"] as const;
  * no editor made reads "Custom fluid size" with its smallest and largest
  * sizes, never its code, and neither choice is on until one is picked.
  *
- * A choice is written at once. Fluid starts from the size as it is, the same
- * at both ends, so nothing on the page moves until a size is changed; a
- * custom value becomes its nearest two sizes. Fixed keeps the size on small
- * screens, in px.
+ * A choice is written at once. Fluid starts from a length as it is, the
+ * same at both ends, so nothing on the page moves until a size is changed;
+ * a custom value becomes its nearest two sizes; a value no fluid size can
+ * grow from (a zero, a negative, a percentage) starts at 16px, the sizes
+ * then on screen to change. Fixed keeps the size on small screens, in px,
+ * the unit the two sizes are in.
  */
 export function SizeModes({
   heading,
@@ -499,7 +498,13 @@ export function SizeModes({
         </span>
         {/* Read-only, the switch still says what the size is, and can't
             be pressed. */}
-        <fieldset className="nx-size-modes__switch" disabled={field.readOnly}>
+        <fieldset
+          className="nx-size-modes__switch"
+          // Only for disabling the two buttons at once: the radio group
+          // inside is the one named group.
+          role="presentation"
+          disabled={field.readOnly}
+        >
           <SegmentChoices
             options={SIZE_CHOICES}
             on={mode === "custom" ? undefined : mode}

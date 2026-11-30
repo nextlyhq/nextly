@@ -442,6 +442,93 @@ describe("a fluid value no editor made", () => {
   });
 });
 
+describe("a fluid value no editor made, growing past the screen sizes", () => {
+  // 2vw is 7.2px at 360px, held to 16px, and 25.6px at 1280px; it reaches
+  // its largest, 48px, only at 2400px.
+  const wide: SiteTokenSet = {
+    tokens: [
+      {
+        name: "space.wide",
+        kind: "dimension",
+        values: { light: "clamp(1rem, 2vw, 3rem)" },
+      },
+    ],
+  };
+
+  it("says its own smallest and largest sizes", async () => {
+    render(<Hosted tokens={wide} />);
+    const editor = await openEditor(/^Wide/);
+    expect(editor.textContent).toContain("16px to 48px");
+  });
+
+  it("switched to Fluid, becomes what it is at the two screen sizes", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={wide} onChange={onChange} />);
+    const editor = await openEditor(/^Wide/);
+    fireEvent.click(choice(editor, "Fluid"));
+    expect(savedSet(onChange).tokens[0]?.fluid).toEqual({
+      small: 16,
+      large: 26,
+    });
+  });
+});
+
+describe("switching a fixed size to Fluid", () => {
+  it("starts from the exact size, unrounded", async () => {
+    const onChange = vi.fn();
+    const exact: SiteTokenSet = {
+      tokens: [
+        { name: "space.fine", kind: "dimension", values: { light: "14.4px" } },
+      ],
+    };
+    render(<Hosted tokens={exact} onChange={onChange} />);
+    const editor = await openEditor(/^Fine/);
+    fireEvent.click(choice(editor, "Fluid"));
+    expect(savedSet(onChange).tokens[0]?.fluid).toEqual({
+      small: 14.4,
+      large: 14.4,
+    });
+  });
+
+  it.each(["0px", "-8px", "50%"])(
+    "from %s, which no fluid size grows from, starts at 16px and writes a size the site keeps",
+    async light => {
+      const onChange = vi.fn();
+      const odd: SiteTokenSet = {
+        tokens: [{ name: "space.odd", kind: "dimension", values: { light } }],
+      };
+      render(<Hosted tokens={odd} onChange={onChange} />);
+      const editor = await openEditor(/^Odd/);
+      fireEvent.click(choice(editor, "Fluid"));
+      const saved = savedSet(onChange);
+      expect(saved.tokens[0]?.fluid).toEqual({ small: 16, large: 16 });
+      expect(emitTokenBlocks(saved, ":root").issues).toEqual([]);
+    }
+  );
+});
+
+describe("a size that still holds a dark value", () => {
+  it("keeps its Light and Dark labels, so the two stay told apart", async () => {
+    const held: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.gap",
+          kind: "dimension",
+          values: { light: "16px", dark: "12px" },
+        },
+      ],
+    };
+    render(<Hosted tokens={held} />);
+    const editor = await openEditor(/^Gap/);
+    const drawn = (text: RegExp): HTMLElement[] =>
+      within(editor)
+        .queryAllByText(text)
+        .filter(label => !label.classList.contains("nx-sr-only"));
+    expect(drawn(/^Light$/).length).toBe(1);
+    expect(drawn(/^Dark$/).length).toBe(1);
+  });
+});
+
 describe("a radius", () => {
   it("stored fluid, opens on Fluid with its two sizes", async () => {
     render(<Hosted tokens={SIZES} />);

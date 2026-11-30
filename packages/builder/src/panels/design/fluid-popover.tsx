@@ -51,15 +51,21 @@ export interface FluidHook {
 }
 
 /**
- * The sizes to start from: the stored ones, else the value's nearest, else
- * 16px at both ends for a value with no size a fluid one can grow from (a
- * zero or a negative, a `calc()` with a percentage).
+ * The sizes to start from: the stored ones; else a plain length's own size
+ * at both ends; else what the value comes to at the range's two ends; else
+ * 16px at both ends, for a value no fluid size can grow from (a zero, a
+ * negative, a percentage).
  */
 export function startingSizes(
   hook: Pick<FluidHook, "sizes" | "value">,
   range: FluidRangeWidths
 ): FluidSizes {
   if (hook.sizes !== undefined) return hook.sizes;
+  // A plain length grows from exactly its size, unrounded.
+  const fixed = lengthInPx(hook.value);
+  if (fixed !== undefined && isFluidSize(fixed)) {
+    return { small: fixed, large: fixed };
+  }
   const nearest = nearestFluidSizes(hook.value, range);
   if (
     nearest !== undefined &&
@@ -68,10 +74,7 @@ export function startingSizes(
   ) {
     return nearest;
   }
-  const fixed = lengthInPx(hook.value);
-  return fixed === undefined || !isFluidSize(fixed)
-    ? { small: 16, large: 16 }
-    : { small: fixed, large: fixed };
+  return { small: 16, large: 16 };
 }
 
 /**
