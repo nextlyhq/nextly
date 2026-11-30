@@ -83,7 +83,7 @@ describe("IconInput focus", () => {
     screen.getByRole("textbox", { name: "Title" }).focus();
     act(() => form().setFocus("badge"));
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Badge: none chosen" })
+      screen.getByRole("button", { name: "Badge: Choose an icon" })
     );
   });
 
@@ -93,7 +93,9 @@ describe("IconInput focus", () => {
     await act(async () => {
       await form().handleSubmit(() => {})();
     });
-    const button = screen.getByRole("button", { name: "Badge: none chosen" });
+    const button = screen.getByRole("button", {
+      name: "Badge: Choose an icon",
+    });
     // Refused for the icon, so landing on it is the refusal's doing.
     expect(button.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(button);
@@ -123,7 +125,9 @@ describe("IconInput leaving", () => {
   it("is marked touched and validated when tabbed away from", async () => {
     const user = userEvent.setup();
     render(<LeaveHarness />);
-    const button = screen.getByRole("button", { name: "Badge: none chosen" });
+    const button = screen.getByRole("button", {
+      name: "Badge: Choose an icon",
+    });
     const touched = screen.getByRole("status", { name: "Badge touched" });
     await user.tab();
     expect(document.activeElement).toBe(button);
