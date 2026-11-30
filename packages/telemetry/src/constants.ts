@@ -14,10 +14,14 @@ export const POSTHOG_TOKEN = "phc_Bt3mRoQE9ztCyb6etyvnaGb7hoCYZvhxydaWk9PxGmcX";
 // property shape of any event.
 export const TELEMETRY_SCHEMA_VERSION = 1;
 
-// Name of the conf package "projectName"; resolves config to
-// ~/.config/nextly/config.json (Linux),
-// ~/Library/Preferences/nextly-nodejs/config.json (macOS), etc.
+// The env-paths name and suffix `nextlySettingsFolder()` builds the person's
+// Nextly settings folder from: the folder `conf` picks for projectName
+// "nextly" with its default "nodejs" suffix, where the consent file has always
+// lived. The suffix is stated so the folder can't move with a conf release.
+// ~/.config/nextly-nodejs (Linux), ~/Library/Preferences/nextly-nodejs
+// (macOS), %APPDATA%\nextly-nodejs\Config (Windows).
 export const CONF_PROJECT_NAME = "nextly";
+export const CONF_PROJECT_SUFFIX = "nodejs";
 
 // Hard cap for shutdown flush in ms. A degraded network should never hang the CLI.
 export const SHUTDOWN_TIMEOUT_MS = 2000;
