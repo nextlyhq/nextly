@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * The questions header editing asks: Done's four answers, three for someone
- * who may not publish components, "Keep editing" taking the first focus; a
+ * The questions header editing asks: Done's three answers, "Publish to N
+ * pages" the main one, "Save draft" and a quiet "Discard" (two, "Save
+ * draft" the main one, for someone who may not publish components), with
+ * its close button keeping on editing and taking the first focus; a
  * publish's question, which names how far it reaches; and the top bar's
  * Save and Publish for the header and the footer, each saying where the
  * region stands as a page's buttons do.
@@ -28,17 +30,21 @@ afterEach(cleanup);
 
 const ELEVEN = { count: 11, complete: true };
 
+/** Each answer's words and weight, in the dialog's order. */
 function answers(): string[] {
   return screen
     .getByRole("alertdialog")
-    .querySelectorAll("button")
+    .querySelectorAll("button[data-answer]")
     .values()
-    .map(button => button.textContent ?? "")
+    .map(
+      button =>
+        `${button.textContent ?? ""} (${button.getAttribute("data-answer") ?? ""})`
+    )
     .toArray();
 }
 
 describe("Done's question", () => {
-  it("offers all four answers to someone who may publish", () => {
+  it('offers "Publish to N pages" as the main answer, "Save draft" and a quiet "Discard"', () => {
     const onAnswer = vi.fn();
     render(
       <RegionDoneDialog
@@ -55,16 +61,23 @@ describe("Done's question", () => {
     expect(
       screen.getByRole("alertdialog", { name: "Publish your header changes?" })
     ).toBeTruthy();
-    expect(answers().sort()).toEqual(
-      ["Discard", "Keep editing", "Publish to 11 pages", "Save as draft"].sort()
-    );
-    // Nothing goes live, is saved or is thrown away by a key pressed unread.
-    expect(document.activeElement?.textContent).toBe("Keep editing");
+    expect(answers()).toEqual([
+      "Discard (quiet)",
+      "Save draft (secondary)",
+      "Publish to 11 pages (main)",
+    ]);
+    // No "Keep editing" answer: the close button keeps on editing, and takes
+    // the first focus, so nothing goes live, is saved or is thrown away by a
+    // key pressed unread.
+    expect(screen.queryByRole("button", { name: "Save as draft" })).toBeNull();
+    const close = screen.getByRole("button", { name: "Keep editing" });
+    expect(close.textContent).toBe("");
+    expect(document.activeElement).toBe(close);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Publish to 11 pages" })
     );
-    fireEvent.click(screen.getByRole("button", { name: "Save as draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(onAnswer.mock.calls.map(call => call[0])).toEqual([
       "publish",
@@ -73,7 +86,7 @@ describe("Done's question", () => {
     ]);
   });
 
-  it("offers no publish to someone who may not publish components", () => {
+  it('makes "Save draft" the main answer for someone who may not publish components', () => {
     render(
       <RegionDoneDialog
         open
@@ -86,12 +99,10 @@ describe("Done's question", () => {
       />
     );
 
-    expect(answers().sort()).toEqual(
-      ["Discard", "Keep editing", "Save as draft"].sort()
-    );
+    expect(answers()).toEqual(["Discard (quiet)", "Save draft (main)"]);
   });
 
-  it("answers Keep editing when closed with Escape", () => {
+  it("keeps on editing when closed with Escape", () => {
     const onAnswer = vi.fn();
     render(
       <RegionDoneDialog
@@ -107,6 +118,25 @@ describe("Done's question", () => {
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
 
     expect(onAnswer).toHaveBeenCalledWith("keep");
+  });
+
+  it("keeps on editing when closed with its close button", () => {
+    const onAnswer = vi.fn();
+    render(
+      <RegionDoneDialog
+        open
+        area="header"
+        reach={ELEVEN}
+        busy={false}
+        mayPublish
+        draftable
+        onAnswer={onAnswer}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+
+    expect(onAnswer).toHaveBeenCalledWith("keep");
+    expect(onAnswer).toHaveBeenCalledTimes(1);
   });
 });
 

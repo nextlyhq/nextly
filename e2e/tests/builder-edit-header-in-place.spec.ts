@@ -392,7 +392,7 @@ test("undo inside the header steps through its edits only, and after Done never 
   await expect(await block(page, "intro")).toContainText("Welcome aboard");
 });
 
-test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves a draft not live", async ({
+test("Done asks about unsaved changes: its close button keeps editing, Save draft leaves a draft not live", async ({
   page,
 }) => {
   await openBuilder(page, await pageFor(page, "done"));
@@ -403,17 +403,21 @@ test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves 
   const ask = page.getByRole("alertdialog", {
     name: "Publish your header changes?",
   });
-  await expect(ask.getByRole("button")).toHaveText([
-    "Keep editing",
+  // The main answer last, "Discard" quiet; keeping on editing is the
+  // dialog's close button.
+  await expect(ask.locator("button[data-answer]")).toHaveText([
     "Discard",
-    "Save as draft",
+    "Save draft",
     /^Publish to (at least )?\d+ pages?$/,
   ]);
+  await expect(ask.locator('button[data-answer="main"]')).toHaveText(
+    /^Publish to /
+  );
   await ask.getByRole("button", { name: "Keep editing" }).click();
   await expect(bar(page)).toContainText(BAR);
 
   await done(page).click();
-  await ask.getByRole("button", { name: "Save as draft" }).click();
+  await ask.getByRole("button", { name: "Save draft" }).click();
   await expect(bar(page)).toHaveCount(0);
   // The published header is drawn again, and the card says a draft waits.
   await expect(await region(page, "header")).not.toContainText(
@@ -436,6 +440,131 @@ test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves 
   // Discard throws the header's changes away and leaves.
   await renameBrand(page, "Thrown away");
   await done(page).click();
+  await ask.getByRole("button", { name: "Discard" }).click();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+/**
+ * Tokens resolved where the editor defines them, as the browser's own rgb()
+ * strings: a probe inside the editor's token scope takes each as its text
+ * colour. Read there, not inside the canvas frame, so a token the frame was
+ * never handed can't resolve to the same fallback as the ring it judges.
+ */
+async function editorColours(
+  page: Page,
+  tokens: readonly string[]
+): Promise<string[]> {
+  return page
+    .locator(".nx-builder-tokens")
+    .first()
+    .evaluate((scope, names) => {
+      return names.map(name => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${name})`;
+        scope.appendChild(probe);
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+      });
+    }, tokens);
+}
+
+/** The box shadow a ring is drawn with: an element's, or its `::after`'s. */
+async function ringShadow(
+  ring: Locator,
+  pseudo: "::after" | null
+): Promise<string> {
+  return ring.evaluate((element, after) => {
+    const view = element.ownerDocument.defaultView ?? window;
+    return view.getComputedStyle(element, after).boxShadow;
+  }, pseudo);
+}
+
+test("the header's outline is the component purple while selected, amber while edited, and purple again after Done", async ({
+  page,
+}) => {
+  await openBuilder(page, await pageFor(page, "outline"));
+  const [purple, blue, amber] = await editorColours(page, [
+    "--nx-builder-component-on-light",
+    "--nx-builder-select-on-light",
+    "--nx-builder-warning",
+  ]);
+  expect(new Set([purple, blue, amber]).size).toBe(3);
+
+  const header = await region(page, "header");
+  await header.click();
+  await expect(header).toHaveAttribute("data-selected", /.*/);
+  expect(await ringShadow(header, "::after")).toContain(purple);
+
+  await card(page, "Site header")
+    .getByRole("button", { name: "Edit header" })
+    .click();
+  const ring = page.locator(
+    '.nx-region-scrim__ring[data-nx-region-ring="header"]'
+  );
+  await expect(ring).toBeVisible();
+  expect(await ringShadow(ring, null)).toContain(amber);
+
+  await done(page).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(ring).toHaveCount(0);
+  await header.click();
+  await expect(header).toHaveAttribute("data-selected", /.*/);
+  expect(await ringShadow(header, "::after")).toContain(purple);
+});
+
+test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openBuilder(page, await pageFor(page, "fit"));
+  await editFromCard(page);
+  await renameBrand(page, `Fit brand ${STAMP}`);
+  await done(page).click();
+  const ask = page.getByRole("alertdialog", {
+    name: "Publish your header changes?",
+  });
+  await expect(ask).toBeVisible();
+
+  /** Every button's box against the dialog's, at the width shown. */
+  const inside = async (): Promise<string[]> => {
+    const dialog = await ask.boundingBox();
+    expect(dialog).not.toBeNull();
+    const outside: string[] = [];
+    for (const button of await ask.getByRole("button").all()) {
+      const box = await button.boundingBox();
+      const name =
+        (await button.getAttribute("aria-label")) ??
+        (await button.textContent()) ??
+        "";
+      if (
+        box === null ||
+        dialog === null ||
+        box.x < dialog.x ||
+        box.y < dialog.y ||
+        box.x + box.width > dialog.x + dialog.width + 0.5 ||
+        box.y + box.height > dialog.y + dialog.height + 0.5
+      ) {
+        outside.push(name);
+      }
+    }
+    return outside;
+  };
+  await expect(ask.getByRole("button")).toHaveCount(4);
+  expect(await inside()).toEqual([]);
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(ask).toBeVisible();
+  expect(await inside()).toEqual([]);
+  // Stacked where the three don't fit in one row: each on a row of its own.
+  const tops = await Promise.all(
+    (await ask.locator("button[data-answer]").all()).map(
+      async button => (await button.boundingBox())?.y ?? 0
+    )
+  );
+  expect(new Set(tops).size).toBe(tops.length);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
   await ask.getByRole("button", { name: "Discard" }).click();
   await expect(bar(page)).toHaveCount(0);
 });
@@ -596,11 +725,13 @@ test.describe("with a second session or fewer rights", () => {
     const ask = authorPage.getByRole("alertdialog", {
       name: "Publish your header changes?",
     });
-    await expect(ask.getByRole("button")).toHaveText([
-      "Keep editing",
+    await expect(ask.locator("button[data-answer]")).toHaveText([
       "Discard",
-      "Save as draft",
+      "Save draft",
     ]);
+    await expect(ask.locator('button[data-answer="main"]')).toHaveText(
+      "Save draft"
+    );
     await ask.getByRole("button", { name: "Discard" }).click();
     await authorPage.close();
   });
