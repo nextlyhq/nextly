@@ -166,3 +166,15 @@ export type {
   CssClassNameProblem,
   RefusedCssClassName,
 } from "../css-class-names";
+// A component's block style property: the one rule a page's composition, a
+// save's check and the editor's style tiles read a stored style value by.
+export {
+  blockStyleIndex,
+  OWN_BLOCK_STYLE,
+  STYLE_PROP_PATH,
+  styleValueRefusal,
+} from "../style/component-style";
+export type {
+  BlockStyleIndex,
+  StyleValueState,
+} from "../style/component-style";

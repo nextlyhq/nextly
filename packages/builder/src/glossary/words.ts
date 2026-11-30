@@ -103,6 +103,33 @@ export function letEachPageChange(propertyName: string): string {
   return `Let each page change ${propertyName}`;
 }
 
+/**
+ * A component's block style property: a copy wearing another of its block's
+ * styles. A component varies a block's look through its block style only.
+ */
+export const STYLE_PROPERTY_WORDS = {
+  // The property's name, as "Let each page change Style" and the copy's
+  // panel say it.
+  style: "Style",
+  // In the component's own view, beside the toggle.
+  sameOnEveryPage: "Same on every page",
+  eachUseChooses: "Each use chooses",
+  turnOnTip:
+    "Turn this on to let each use of the component, on any page, choose its own block style.",
+  turnOffTip:
+    "Each use can choose its block style. Turn off to use the component’s style everywhere.",
+  // On a copy's panel, for people who may edit the component.
+  noVariants: "No variants yet · Add one in the component",
+} as const;
+
+/**
+ * What a copy's Style says when the style it names is gone, or isn't one of
+ * its block's: it shows the component's own.
+ */
+export function styleNoLongerOffered(componentStyle: string): string {
+  return `This style no longer exists for this block, so it shows the component’s style, ${componentStyle}.`;
+}
+
 /** A block's value read from a content field. */
 export const CONNECT_WORDS = {
   connect: "Connect to a field",

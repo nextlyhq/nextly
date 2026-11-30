@@ -24,6 +24,7 @@
 
 import {
   bindablePropKind,
+  blockStyleIndex,
   boundSettingId,
   DOCUMENT_FORMAT_VERSION,
   findNode,
@@ -43,6 +44,8 @@ import {
   type ComponentLookup,
   type ExposedPropertyType,
   type ExposedValueSource,
+  type NamedClass,
+  OWN_BLOCK_STYLE,
   type OverrideValue,
   type PropSchema,
   type ResolvedBlockNode,
@@ -50,12 +53,14 @@ import {
 
 import { composedHolds, composedHoldWording } from "../canvas/component-holds";
 import type { RefusalWording } from "../canvas/drag-refusal";
+import { styleNoLongerOffered } from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import type { SavedComponent } from "../panels/add/inserter";
 import { instanceProps, storedComponentId } from "../placement-props";
 
 import { lockSourceOf, type BlockIdentity, type LockView } from "./inspector";
+import { lookTiles, ownLookName } from "./style-inspector/look-tiles";
 
 /**
  * The exposed types this inspector can draw a control for.
@@ -77,6 +82,7 @@ export const EDITABLE_EXPOSED_TYPES = [
   "visibility",
   "image",
   "richText",
+  "style",
 ] as const;
 
 /** One exposed property, with everything a row needs to draw itself. */
@@ -364,11 +370,83 @@ function heldRows(
     const target = targets.get(row.id);
     if (target === undefined) return undefined;
     const prop = target.path.split(".")[0] ?? target.path;
-    const hold = holds(target.node, prop, row.type === "visibility");
+    // Showing a block and its block style are its design, never content.
+    const hold = holds(
+      target.node,
+      prop,
+      row.type === "visibility" || row.type === "style"
+    );
     return hold === undefined
       ? undefined
       : composedHoldWording(hold, componentName, target.node.type);
   };
+}
+
+/**
+ * A copy's Style: the block styles its block's type offers, the one in force,
+ * and the sentence for a stored style the block can't wear, which shows the
+ * component's own instead, as the page draws it.
+ *
+ * @experimental Settles with the component style property.
+ */
+export interface StyleChoice {
+  /** The type's styles, its own look first ("" as its value). */
+  readonly options: readonly { readonly value: string; readonly label: string }[];
+  /** The value in force: a style's id, or "" for the block's own look. */
+  readonly shown: string;
+  /** Why a stored style isn't worn, when it isn't. */
+  readonly gone?: string;
+}
+
+/**
+ * The Style a copy shows for one style row, read against the site's styles
+ * by the engine's rule the page is drawn by, or `undefined` where the row
+ * is not a style or its block is gone.
+ *
+ * @experimental Settles with the component style property.
+ */
+export function styleChoiceOf(
+  row: Pick<ExposedRow, "id" | "type" | "value" | "cleared" | "source">,
+  definition: ComponentDocument | undefined,
+  library: readonly NamedClass[]
+): StyleChoice | undefined {
+  if (row.type !== "style" || definition === undefined) return undefined;
+  const exposed: unknown = definition.exposed;
+  const property = Array.isArray(exposed)
+    ? (exposed as unknown[]).find(
+        entry => isPlainRecord(entry) && entry.id === row.id
+      )
+    : undefined;
+  if (!isPlainRecord(property) || typeof property.nodeId !== "string") {
+    return undefined;
+  }
+  const node = findNode(definition.nodes, property.nodeId);
+  if (node === undefined) return undefined;
+  const styles = blockStyleIndex(library);
+  // The component's own style: what the block wears in the component.
+  const own = styles.worn(node.classes, node.type) ?? OWN_BLOCK_STYLE;
+  const stored = row.cleared
+    ? OWN_BLOCK_STYLE
+    : row.source === "definition"
+      ? own
+      : row.value;
+  const state = styles.state(node.type, stored);
+  const wearable = state.kind === "own" || state.kind === "style";
+  const shown = wearable ? (stored as string) : own;
+  const tiles = lookTiles(
+    library,
+    node.type,
+    ownLookName(node.type),
+    shown === OWN_BLOCK_STYLE ? null : shown
+  );
+  const options = tiles.map(tile => ({
+    value: tile.id ?? OWN_BLOCK_STYLE,
+    label: tile.name,
+  }));
+  if (wearable) return { options, shown };
+  const ownName =
+    options.find(option => option.value === own)?.label ?? own;
+  return { options, shown, gone: styleNoLongerOffered(ownName) };
 }
 
 /** The composed nodes a placement contributed, in document order. */

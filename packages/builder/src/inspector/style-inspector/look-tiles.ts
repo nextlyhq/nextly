@@ -12,7 +12,8 @@
 
 import {
   MAX_CLASSES_PER_NODE,
-  isLook,
+  blockStyleIndex,
+  getBlock,
   isPlainRecord,
   isTokenRef,
   resolveSiteTokens,
@@ -31,6 +32,7 @@ import {
   classDeclarations,
   usableSiteClasses,
 } from "../../styles/class-library";
+import { variationLabel } from "../../panels/add/inserter";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 /** One tile: a look of the block's type, or the block's own (`id: null`). */
@@ -47,37 +49,35 @@ export interface LookTile {
 /**
  * The looks a block of this type may wear, in library order: those the
  * compiler renders, read from the same view the class picker reads, so a
- * look whose name a site's own style holds is not offered.
+ * look whose name a site's own style holds is not offered. The engine's
+ * rule, which a component's style property is resolved by too.
  */
 export function looksOfType(
   library: readonly NamedClass[],
   blockType: string
 ): NamedClass[] {
-  return usableSiteClasses(library).filter(
-    entry => isLook(entry) && entry.blockType === blockType
-  );
+  return [...blockStyleIndex(library).offered(blockType)];
 }
 
 /**
  * Every look bound to this block type, offered or not: what choosing a tile
  * takes off, so a look a site's style hides now cannot return beside the
- * chosen one when that style goes.
+ * chosen one when that style goes. An id a rendering shared style holds is
+ * that style's, never taken off. The engine's rule, as {@link looksOfType}.
  */
 export function boundLooksOf(
   library: readonly NamedClass[],
   blockType: string
 ): NamedClass[] {
-  // An id a rendering shared style holds is that style's, as the engine gives
-  // it: never taken off as though it were the look that lost it.
-  const styles = new Set(
-    usableSiteClasses(library)
-      .filter(entry => !isLook(entry))
-      .map(entry => entry.id)
+  return [...blockStyleIndex(library).bound(blockType)];
+}
+
+/** The block's own look's name, as its definition names it. */
+export function ownLookName(blockType: string): string | undefined {
+  const own = getBlock(blockType)?.editor?.variations?.find(
+    each => each.isDefault === true
   );
-  return library.filter(
-    entry =>
-      isLook(entry) && entry.blockType === blockType && !styles.has(entry.id)
-  );
+  return own === undefined ? undefined : variationLabel(own);
 }
 
 /**

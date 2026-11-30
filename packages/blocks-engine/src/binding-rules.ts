@@ -100,7 +100,7 @@ export function bindPathFits(source: unknown, path: unknown): path is string {
  * @experimental Settles with the editor's binding controls.
  */
 export type BindablePropKind =
-  | Exclude<ExposedPropertyType, "visibility">
+  | Exclude<ExposedPropertyType, "visibility" | "style">
   | "number"
   | "boolean"
   | "date"

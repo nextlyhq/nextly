@@ -15,6 +15,7 @@ import type {
   WorkAllowance,
 } from "./resolve-instances-contract";
 import { boundedOwnKeys, ownEntry } from "./safe-record";
+import type { BlockStyleIndex } from "./style/component-style";
 
 // ---------------------------------------------------------------------------
 // The run
@@ -33,6 +34,12 @@ export interface ResolveRun {
   maxComposedDepth: number;
   /** Whether composed nodes record the exposures that feed them. */
   exposures: boolean;
+  /**
+   * The site's block styles, when the caller gave them: what a component's
+   * style property is worn against. Absent, every block keeps the style its
+   * component gave it.
+   */
+  blockStyles: BlockStyleIndex | undefined;
   /** Whether an instance carrying conditions is expanded, carrying them. */
   carryConditions: boolean;
   /** Nodes this resolution may still produce, across every instance. */
