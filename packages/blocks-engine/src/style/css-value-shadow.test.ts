@@ -9,6 +9,7 @@ import {
   shadowColourOpacity,
   writeShadowColourOpacity,
 } from "./css-value-shadow";
+import { emitTokenBlocks, type SiteTokenSet } from "./site-tokens";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
 
 /** Each layer's parts as `kind:text`, the shape a reader compares. */
@@ -160,5 +161,47 @@ describe("a layer colour at an opacity", () => {
       "length",
       "colour",
     ]);
+  });
+});
+
+describe("a shadow coloured by a variable at an opacity, compiled", () => {
+  const set: SiteTokenSet = {
+    tokens: [
+      {
+        name: "color.ink",
+        kind: "color",
+        values: { light: "#111111", dark: "#eeeeee" },
+      },
+      {
+        name: "shadow.soft",
+        kind: "shadow",
+        values: {
+          light: `0 4px 12px ${writeShadowColourOpacity("var(--site-color-ink)", 10)}`,
+        },
+      },
+    ],
+  };
+  const SOFT =
+    "--site-shadow-soft:0 4px 12px color-mix(in srgb, var(--site-color-ink) 10%, transparent)";
+
+  /** Each block's selector and its declarations, as the sheet lists them. */
+  function blocksOf(css: string): { selector: string; body: string }[] {
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => ({
+      selector: (match[1] ?? "").replace(/^@media[^{]*\{/, "").trim(),
+      body: match[2] ?? "",
+    }));
+  }
+
+  it("is declared again in every mode's block, beside the colour's value there, so it draws the colour's dark value in dark mode", () => {
+    const blocks = blocksOf(emitTokenBlocks(set, ":root").css);
+    // Light, device-dark, dark, and the light marker.
+    expect(blocks).toHaveLength(4);
+    for (const block of blocks) {
+      expect(block.body, block.selector).toContain(SOFT);
+    }
+    // Where the shadow is declared in dark, the colour it mixes is dark.
+    expect(blocks[1]?.body).toContain("--site-color-ink:#eeeeee");
+    expect(blocks[2]?.body).toContain("--site-color-ink:#eeeeee");
+    expect(blocks[0]?.body).toContain("--site-color-ink:#111111");
   });
 });
