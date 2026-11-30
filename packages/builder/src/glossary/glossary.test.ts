@@ -21,6 +21,7 @@ import {
   INDUSTRY_KEYWORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -37,6 +38,9 @@ import {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderDeleteUnfinished,
+  ownHeaderKeptInUse,
+  ownHeaderMade,
   propertiesCount,
   propertyCount,
   savedACopy,
@@ -58,6 +62,7 @@ const GROUPS = {
   IMAGE_FIT_WORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -290,6 +295,26 @@ describe("the glossary", () => {
     });
     expect(contentThisPageLoads(430, 500)).toBe(
       "Content this page loads: 430 of 500"
+    );
+  });
+
+  it("says a one-header site's words as decided", () => {
+    expect(ONE_HEADER_WORDS).toEqual({
+      siteHeaderAndFooter: "Site header & footer",
+      sameOnEveryPage: "The same on every page",
+      noneOnThisPage: "No header or footer on this page",
+      differentHeader: "Use a different header on this page",
+      startsAsCopy: "Starts as a copy of the site header",
+      notSavedYet: "Not saved yet",
+    });
+    expect(ownHeaderMade("Pricing")).toBe(
+      "Pricing now has its own header, a copy of the site header."
+    );
+    expect(ownHeaderKeptInUse("Pricing")).toBe(
+      "The Pricing header stays in Components because another page uses it now."
+    );
+    expect(ownHeaderDeleteUnfinished("Pricing")).toBe(
+      "The Pricing header's delete stopped part-way. Delete it from Components to finish."
     );
   });
 
