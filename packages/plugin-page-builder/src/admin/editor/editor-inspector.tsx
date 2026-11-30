@@ -78,6 +78,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
     classes,
     stylePolicy,
     styleCascade,
+    traceDocument,
     canvasRender,
     chooseDevice,
     editedBreakpoint,
@@ -153,6 +154,9 @@ export function editorInspector<TFieldValues extends FieldValues>(
             lookEditing: {
               look: view.lookEditing.look,
               onExit: view.lookEditing.exit,
+              // The page's compile, asked of a block carrying the look, so
+              // its empty fields show what they inherit.
+              trace: traceDocument,
             },
           })}
       policy={stylePolicy}

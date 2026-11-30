@@ -825,6 +825,11 @@ function useCanvasWiring({
 type StyleReadings = {
   spacingScrub: SpacingScrubContext;
   styleCascade: PageStyleCascade | undefined;
+  /**
+   * The same compile asked of another document, for a style edited on its
+   * own: what its empty fields inherit, read from one block carrying it.
+   */
+  traceDocument: (document: BlockDocument) => PageStyleCascade | undefined;
   /** The blocks on the page as stored that carry each class, for Shared styles. */
   pageClassBlocks: PageClassBlocks;
 };
@@ -950,8 +955,21 @@ function useStyleReadings({
     ]
   );
   const traced = useDeferredValue(traceInputs);
-  const styleCascade = useMemo(
-    () =>
+  /*
+   * The page's own compile, asked of any document: the same context, site,
+   * fetch policy, components and caps the canvas is drawn with, withheld on
+   * the same states. The cascade below is it asked of the page; a style
+   * edited on its own asks it of one block carrying the style's values, so
+   * what the style's empty fields inherit is read from the compile the page
+   * has, not from a second assembly of it.
+   */
+  const { canvasRender: tracedRender } = traced;
+  const tracedSiteStyle = traced.canvasSiteStyle;
+  const tracedPatterns = traced.remotePatterns;
+  const tracedPending = traced.siteStylePending;
+  const tracedError = traced.siteStyleError;
+  const traceDocument = useCallback(
+    (document: BlockDocument): PageStyleCascade | undefined =>
       /*
        * Withheld on exactly the states the CANVAS is withheld on, and for the
        * same reason one level over. While the stored tier is unread
@@ -972,26 +990,30 @@ function useStyleReadings({
        * withheld the trace unconditionally, which meant no provenance dot ever
        * appeared. The same test the canvas below uses.
        */
-      traced.siteStylePending || traced.siteStyleError !== null
+      tracedPending || tracedError !== null
         ? undefined
         : pageStyleTrace(
-            traced.document,
-            traced.canvasRender.styleContext,
-            siteSheet(traced.canvasSiteStyle),
+            document,
+            tracedRender.styleContext,
+            siteSheet(tracedSiteStyle),
             {
-              ...(traced.remotePatterns === undefined
+              ...(tracedPatterns === undefined
                 ? {}
-                : { remotePatterns: traced.remotePatterns }),
+                : { remotePatterns: tracedPatterns }),
               // The SAME map the canvas resolves against, under the SAME
               // caps, so the cascade the inspector reads describes the
               // composed tree on screen: neither one with every instance
               // left unresolved, nor one composed past a cap the canvas
               // stopped at.
-              definitions: traced.canvasRender.definitions,
-              limits: traced.canvasRender.limits,
+              definitions: tracedRender.definitions,
+              limits: tracedRender.limits,
             }
           ),
-    [traced]
+    [tracedRender, tracedSiteStyle, tracedPatterns, tracedPending, tracedError]
+  );
+  const styleCascade = useMemo(
+    () => traceDocument(traced.document),
+    [traceDocument, traced.document]
   );
 
   /*
@@ -1005,7 +1027,7 @@ function useStyleReadings({
     return { counts: usage.blocks, complete: usage.complete };
   }, [editor.document, documentLimits]);
 
-  return { spacingScrub, styleCascade, pageClassBlocks };
+  return { spacingScrub, styleCascade, traceDocument, pageClassBlocks };
 }
 
 /**
