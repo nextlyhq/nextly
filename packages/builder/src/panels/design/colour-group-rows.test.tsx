@@ -386,6 +386,44 @@ describe("a group's fold, kept by its name", () => {
     expect(expanded("Neutrals")).toBe("false");
   });
 
+  it("starts the foot's Add color on the first open group once the group last added to is renamed while folded", async () => {
+    render(<OpenListHost />);
+    // A third group, so the first open one isn't simply the first.
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    const made = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(made, { target: { value: "Accents" } });
+    fireEvent.keyDown(made, { key: "Enter" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    // Added to last: the group the foot would start on.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add color to Accents" })
+    );
+    const added = await screen.findByRole("dialog", {
+      name: "Edit New colour",
+    });
+    fireEvent.keyDown(added, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^Accents, \d+$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Brand, \d+$/ }));
+    // Renamed while folded: nothing reopens it under its new name.
+    fireEvent.click(
+      within(await openGroupMenu("Accents")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Highlights" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    const editor = await screen.findByRole("dialog", { name: "Add a color" });
+    // Not the old name's fallback, the first group, but the open one.
+    expect(
+      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
+    ).toBe("Text and surfaces");
+  });
+
   it("starts the foot's Add color on the group last opened, and opens it, folded, for the new colour", async () => {
     render(<OpenListHost />);
     // Opened, then folded again: still the group last opened.

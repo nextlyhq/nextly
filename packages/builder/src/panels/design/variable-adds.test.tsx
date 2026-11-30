@@ -551,6 +551,26 @@ describe("the Colours tab's pinned Add color", () => {
     expect(added?.values.light).toBe("#ff0000");
   });
 
+  it("starts the dark value from the light value shown, though not yet committed", async () => {
+    const onChange = vi.fn();
+    render(<Spied onChange={onChange} />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Light"), {
+      target: { value: "#ff0000" },
+    });
+    fireEvent.click(
+      within(editor).getByRole("switch", {
+        name: "Different color in dark mode",
+      })
+    );
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    const added = saved.tokens.find(
+      token => !GROUPED.tokens.some(each => each.name === token.name)
+    );
+    expect(added?.values).toEqual({ light: "#ff0000", dark: "#ff0000" });
+  });
+
   it("keeps a refused colour's reason while another field changes", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();

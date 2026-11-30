@@ -381,7 +381,8 @@ export function ColourAddEditor({
           className="relative before:absolute before:left-1/2 before:top-1/2 before:h-6 before:w-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
           checked={dark !== undefined}
           onCheckedChange={on => {
-            setDark(on ? light : undefined);
+            // From the light value as shown, a picked one included.
+            setDark(on ? (shown.current.light ?? light) : undefined);
             shown.current.dark = null;
             clear("dark");
           }}

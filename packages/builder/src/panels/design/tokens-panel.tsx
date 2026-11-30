@@ -460,7 +460,7 @@ function VariablesView({
               readOnly={readOnly}
               searching={searching}
               suppliedOf={identity => suppliedFor(supplied, identity)}
-              startGroup={lastGroup ?? firstOpenGroup(tokens, folds)}
+              startGroup={startGroupOf(lastGroup, tokens, folds)}
               onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
               onAdd={added => {
                 commitFrom(PINNED_ADD_KEY)(added.tokens);
@@ -796,6 +796,19 @@ function useNotedFolds(
           },
     [folds, note]
   );
+}
+
+/**
+ * Where the pinned "Add color" starts its Group menu: the group last opened
+ * or added to while it still exists under that name, else the first open.
+ */
+function startGroupOf(
+  last: string | undefined,
+  tokens: SiteTokenSet,
+  folds: GroupFolds | undefined
+): string | undefined {
+  const named = colourGroups(tokens).some(group => group.name === last);
+  return named ? last : firstOpenGroup(tokens, folds);
 }
 
 /** The first named group of colours left open, else the first of all. */
