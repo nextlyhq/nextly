@@ -187,6 +187,11 @@ const usageSchema = z.object({
   estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
 });
 
+/** The provider's status: for each role it names, whether it has a model. */
+const providerStatusSchema = z.object({
+  roles: z.record(z.string(), z.boolean()),
+});
+
 /** A finished run's answer: the output, checked by the task's own shape later, and its usage. */
 const runOutcomeSchema = z.object({ output: z.unknown(), usage: usageSchema });
 
@@ -203,6 +208,21 @@ function unreadableAnswer(issues: unknown): NextlyError {
       "The AI provider's answer could not be read, so the run was stopped.",
     logContext: { reason: "ai-provider-answer-unreadable", issues },
   });
+}
+
+/**
+ * One step of a provider's stream, checked: an iterator result whose text,
+ * while the stream has not ended, is a string.
+ */
+function readStep(step: unknown): IteratorResult<string> {
+  if (typeof step === "object" && step !== null) {
+    const { done, value } = step as { done?: unknown; value?: unknown };
+    if (done === true) return { done: true, value: undefined };
+    if ((done === false || done === undefined) && typeof value === "string") {
+      return { done: false, value };
+    }
+  }
+  throw unreadableAnswer([{ message: "a stream step that is not text" }]);
 }
 
 /**
@@ -247,6 +267,39 @@ function slugOf(permission: AIPermissionRef | undefined): string | undefined {
   return permission === undefined
     ? undefined
     : `${permission.action}-${permission.resource}`;
+}
+
+/** The errors that are core's own answers to an admission, not failures. */
+const REFUSAL_CODES = new Set([
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "AUTH_REQUIRED",
+  "SERVICE_UNAVAILABLE",
+]);
+
+/**
+ * How an admission that threw ended the run: refused when core's checks
+ * answered no, failed when the provider failed or a check could not be
+ * answered at all (a database that is down is not a refusal).
+ */
+function admissionResult(admission: Admission, error: unknown): AIRunResult {
+  if (admission.providerFailed) return "failed";
+  return NextlyError.is(error) && REFUSAL_CODES.has(error.code)
+    ? "refused"
+    : "failed";
+}
+
+/**
+ * A run's arguments with its own copy of the target, taken once: the target
+ * the checks admit is then the one the provider is handed, whatever the
+ * caller does to its object while the run is admitted.
+ */
+function fixedArgs(args: AIRunArgs): AIRunArgs {
+  const target =
+    args.target === undefined || args.target === null
+      ? null
+      : Object.freeze({ ...args.target });
+  return { ...args, target };
 }
 
 /** What the provider is handed for one admitted task run. */
@@ -330,7 +383,10 @@ export function createAIService(deps: AIServiceDeps): AIService {
   async function rolesWithModels(
     provider: AIProvider
   ): Promise<Record<AIModelRole, boolean>> {
-    const { roles } = await provider.status();
+    // Read at the boundary like every provider answer: a role marked
+    // anything but yes or no, or no roles at all, is the provider failing,
+    // not a role without a model.
+    const { roles } = readAnswer(providerStatusSchema, await provider.status());
     const answer = noRoles();
     for (const role of AI_MODEL_ROLES) answer[role] = roles[role] === true;
     return answer;
@@ -424,7 +480,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
       task: task === null ? null : { owner: task.owner, name: task.name },
       ...usage,
       personId: caller?.userId ?? null,
-      agent: agent ?? null,
+      // Only what an agent is declared to carry, whatever object was passed.
+      agent:
+        agent === null || agent === undefined
+          ? null
+          : agent.name === undefined
+            ? { id: agent.id }
+            : { id: agent.id, name: agent.name },
       result,
       endedAt: deps.now(),
     });
@@ -449,8 +511,14 @@ export function createAIService(deps: AIServiceDeps): AIService {
     try {
       admitted = await admit(admission);
     } catch (error) {
-      const result = admission.providerFailed ? "failed" : "refused";
-      await emitEnd(kind, caller, task, agent, NO_USAGE, result);
+      await emitEnd(
+        kind,
+        caller,
+        task,
+        agent,
+        NO_USAGE,
+        admissionResult(admission, error)
+      );
       throw error;
     }
     let outcome: T;
@@ -532,8 +600,15 @@ export function createAIService(deps: AIServiceDeps): AIService {
         }
         let step: IteratorResult<string>;
         try {
-          step = await source.next();
+          step = readStep(await source.next());
         } catch (error) {
+          // A step that is not text is the provider failing too: told to
+          // stop, best effort, as a reader stopping would.
+          if (NextlyError.isCode(error, "EXTERNAL_SERVICE_ERROR")) {
+            void Promise.resolve()
+              .then(() => source.return?.())
+              .catch(() => undefined);
+          }
           await end("failed", () => usageWithin(usageOrNone));
           throw error;
         }
@@ -544,6 +619,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
         }
         if (!step.done) return { done: false, value: step.value };
         const reported = await usage;
+        // A stop may have claimed the end while this read waited on usage.
+        const stoppedMeanwhile = claimed();
+        if (stoppedMeanwhile) {
+          await stoppedMeanwhile;
+          return finished;
+        }
         if (!reported.ok) {
           await end("failed", () => NO_USAGE);
           throw reported.error;
@@ -640,7 +721,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
       };
     },
 
-    run(caller, args) {
+    run(caller, given) {
+      const args = fixedArgs(given);
       return withUsageEvent(
         "run",
         caller,
@@ -655,7 +737,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
       );
     },
 
-    async stream(caller, args) {
+    async stream(caller, given) {
+      const args = fixedArgs(given);
       const admission: Admission = { providerFailed: false };
       let admitted: { provider: AIProvider; task: AITaskRef };
       try {
@@ -667,7 +750,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
           args.task,
           args.agent,
           NO_USAGE,
-          admission.providerFailed ? "failed" : "refused"
+          admissionResult(admission, error)
         );
         throw error;
       }
