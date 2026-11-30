@@ -11,6 +11,7 @@ import type { RegionArea } from "@nextlyhq/blocks-engine";
 import { blockNameOf } from "@nextlyhq/builder";
 import {
   AccordionAddQuestion,
+  LightTextHint,
   BlockContextMenu,
   BlockToolbar,
   Canvas,
@@ -460,6 +461,11 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   editor={editor}
                   hidden={dragging}
                   onEditText={view.preview.onEditText}
+                />
+                <LightTextHint
+                  editor={editor}
+                  hidden={dragging}
+                  site={siteSheet(canvasSiteStyle)}
                 />
               </>
             }
