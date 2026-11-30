@@ -73,7 +73,9 @@ function reads(
   /** The entries the caller may read; every one when absent. */
   readable?: readonly string[],
   /** Where the site declares the entries are shown; nowhere when absent. */
-  site: { readonly address: string | null } | null = null
+  site: { readonly address: string | null } | null = null,
+  /** The entries with a published version; every one when absent. */
+  published?: readonly string[]
 ) {
   const templates = vi.fn<EntryDesignsReads["templates"]>(args =>
     Promise.resolve({
@@ -83,10 +85,16 @@ function reads(
     })
   );
   const readableEntries = vi.fn<EntryDesignsReads["readableEntries"]>(
-    (_collection, ids) =>
+    (_collection, ids, lifecycle) =>
       Promise.resolve(
         new Set(
-          ids.filter(id => readable === undefined || readable.includes(id))
+          ids.filter(
+            id =>
+              (readable === undefined || readable.includes(id)) &&
+              (lifecycle === undefined ||
+                published === undefined ||
+                published.includes(id))
+          )
         )
       )
   );
@@ -418,6 +426,35 @@ describe("readEntryDesigns", () => {
     );
     expect(answer.meta.entryPage).toBeNull();
     expect(entryAddress).not.toHaveBeenCalled();
+  });
+
+  it("names no page for an entry with no published version, so it never links to a page the site does not serve", async () => {
+    const site = { address: "/blog/hello" };
+    const draft = reads(ALL_RIGHTS, {}, undefined, site, ["p2"]);
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      draft.injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+    expect(draft.entryAddress).not.toHaveBeenCalled();
+    // Asked of the caller's own read, published versions only.
+    expect(draft.readableEntries).toHaveBeenCalledWith(
+      "posts",
+      ["p1"],
+      "published"
+    );
+
+    const live = reads(ALL_RIGHTS, {}, undefined, site, ["p1"]);
+    expect(
+      (
+        await readEntryDesigns(
+          { collection: "posts", entry: "p1" },
+          guard(POSTS, new Map([["posts", "/blog"]])).setup,
+          live.injected
+        )
+      ).meta.entryPage
+    ).toBe("/blog/hello");
   });
 
   it("names no page without an address, or without one entry asked about", async () => {

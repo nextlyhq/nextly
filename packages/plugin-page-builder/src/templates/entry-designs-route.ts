@@ -226,10 +226,15 @@ export interface EntryDesignsReads {
     /** Which page of `limit` rows, from 1; the first when absent. */
     page?: number;
   }): Promise<{ rows: Record<string, unknown>[]; hasNext: boolean }>;
-  /** Which of `ids` the caller may read in `collection`, in one read. */
+  /**
+   * Which of `ids` the caller may read in `collection`, in one read; with
+   * `"published"`, only those with a published version (core's lifecycle
+   * filter, which a collection without drafts ignores).
+   */
   readableEntries(
     collection: string,
-    ids: readonly string[]
+    ids: readonly string[],
+    lifecycle?: "published"
   ): Promise<ReadonlySet<string>>;
   /**
    * Core's list of the site's types with no public address
@@ -588,15 +593,16 @@ export async function readEntryDesigns(
 /**
  * Where one entry is shown, by core's one answer, filled as the caller reads
  * the entry; null for an entry the caller may not read, so a page is never
- * named for a document its reader cannot open.
+ * named for a document its reader cannot open, and for one with no published
+ * version, whose page the site does not serve yet.
  */
 async function entryPageOf(
   collection: string,
   entry: string,
   reads: EntryDesignsReads
 ): Promise<string | null> {
-  const readable = await reads.readableEntries(collection, [entry]);
-  return readable.has(entry) ? reads.entryAddress(collection, entry) : null;
+  const live = await reads.readableEntries(collection, [entry], "published");
+  return live.has(entry) ? reads.entryAddress(collection, entry) : null;
 }
 
 /** Whether `value` is a row: an object, not an array. */
@@ -672,7 +678,7 @@ function directEntryDesignsReads(
       ),
     // The collection's own read, as the caller: its read rule, a filter
     // included, decides which of the entries come back.
-    readableEntries: async (collection, ids) => {
+    readableEntries: async (collection, ids, lifecycle) => {
       if (ids.length === 0) return new Set<string>();
       const { rows } = rowsOf(
         await readOrNull(async () =>
@@ -682,7 +688,7 @@ function directEntryDesignsReads(
             limit: ids.length,
             select: { id: true },
             ...(await readingAsUser(ctx)),
-            status: "all",
+            status: lifecycle ?? "all",
             depth: 0,
           })
         )

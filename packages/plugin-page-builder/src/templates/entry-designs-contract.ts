@@ -125,8 +125,9 @@ export interface EntryDesignsMeta extends PaginationMeta {
   /**
    * The asked entry's own page where the page builder serves the entries
    * (`address` is set): its path, read as the caller, so only for an entry
-   * the caller may read, and null where it has none yet, where no single
-   * entry was asked about, or where the collection has no address.
+   * the caller may read, and only once it has a published version; null
+   * where it has none yet, where no single entry was asked about, or where
+   * the collection has no address.
    *
    * @experimental Settles when collection templates ship.
    */
