@@ -14,6 +14,7 @@ import {
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
+import { POSITION_WORDS } from "../../glossary/words";
 import { radioGroupStep } from "../../roving-radios";
 import { batchStyleClearOps } from "../../styles/batch-style";
 import type { SideOrientation } from "../../styles/side-orientation";
@@ -40,6 +41,11 @@ import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
 import { propertyWordsFor, wordedProperty } from "./block-style-words";
+import {
+  PositionExtras,
+  PositionFrame,
+  type FrameNote,
+} from "./position-controls";
 import { SideBoxFrame } from "./spacing-box-fields";
 import { flowOf } from "./style-alignment-icons";
 import { StyleControlField } from "./style-field-shell";
@@ -73,6 +79,7 @@ export function StylePropertyFields({
   provenanceOf,
   editing,
   onChooseForm,
+  breakpoints,
   namesSection,
 }: {
   property: InspectedStyleProperty;
@@ -125,7 +132,10 @@ export function StylePropertyFields({
       onChooseForm={onChooseForm}
     />
   );
-  return (
+  // Position draws, under its scheme, what the scheme does and "Pin to",
+  // and its scheme field says which parent an edit made the block's frame.
+  const position = property.property === "position";
+  const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
       data-property={property.property}
@@ -157,6 +167,14 @@ export function StylePropertyFields({
       {words?.hint === undefined ? null : (
         <p className="nx-inspector__note">{words.hint}</p>
       )}
+      {/* Overlap order, the z-index drawn on a row of its own, says which
+          way its numbers go. */}
+      {position &&
+      property.controls.every(control => control.path[0] === "zIndex") ? (
+        <p className="nx-inspector__note" data-overlap-hint="">
+          {POSITION_WORDS.overlapOrderHint}
+        </p>
+      ) : null}
       {above.map(toggle)}
       {property.offered ? null : (
         <p className="nx-inspector__note" data-not-offered={property.property}>
@@ -228,12 +246,32 @@ export function StylePropertyFields({
                     editing={editing}
                   />
                 </NamedAbove.Provider>
+                {position && control.path.join(".") === "type" ? (
+                  <PositionExtras
+                    nodeId={nodeId}
+                    state={state}
+                    breakpoint={breakpoint}
+                    breakpoints={breakpoints}
+                    editor={editor}
+                    policy={policy}
+                    orientation={orientation}
+                    offered={property.offered}
+                    framed={framed}
+                  />
+                ) : null}
               </React.Fragment>
             ))}
           </SideBoxFrame>
         </FoldedUnion.Provider>
       </AlignmentFlow.Provider>
     </div>
+  );
+  return position ? (
+    <PositionFrame nodeId={nodeId} document={editor.document}>
+      {drawn}
+    </PositionFrame>
+  ) : (
+    drawn(undefined)
   );
 }
 

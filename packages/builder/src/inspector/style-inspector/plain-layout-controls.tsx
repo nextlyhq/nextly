@@ -12,7 +12,6 @@
  */
 import {
   BASE_BREAKPOINT,
-  breakpointContexts,
   findNode,
   type BreakpointSet,
   type NodeStyles,
@@ -26,6 +25,7 @@ import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
 import type { EditorState } from "../../editor-state";
 import { GAP_WORDS } from "../../glossary/words";
+import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
   LAYOUT_CSS_NAMES,
   LAYOUT_PROPERTIES,
@@ -88,17 +88,6 @@ import type { StyleTarget } from "./style-target";
  */
 function deviceOrder(breakpoints: BreakpointSet | undefined): string[] {
   return [BASE_BREAKPOINT, ...offeredTiers(breakpoints).map(tier => tier.id)];
-}
-
-/**
- * Every viewport tier the page's styles are written for, in their order, as
- * the engine answers it: a target's own values are read through all of them,
- * though the switcher offers one tier of each width.
- */
-function compiledOrder(breakpoints: BreakpointSet | undefined): string[] {
-  return breakpointContexts(breakpoints)
-    .filter(context => context.axis === "viewport")
-    .map(context => context.id);
 }
 
 /** The edited target's styles: the block's, or the shared style's. */
@@ -164,16 +153,20 @@ function layoutTiers(
   const inForce =
     block && cascade.applied !== undefined
       ? appliedInForce(cascade.applied)
-      : ownCascade(compiledOrder(surroundings.breakpoints), own, normal);
+      : ownCascade(
+          compiledViewportOrder(surroundings.breakpoints),
+          own,
+          normal
+        );
   const beneath = beneathOf({
-    order: compiledOrder(surroundings.breakpoints),
+    order: compiledViewportOrder(surroundings.breakpoints),
     normal,
     atState: surroundings.state !== "base",
     cascade: block ? cascade.beneath : undefined,
   });
   return {
     order,
-    cascadeOrder: compiledOrder(surroundings.breakpoints),
+    cascadeOrder: compiledViewportOrder(surroundings.breakpoints),
     own,
     inForce,
     ...(beneath === undefined ? {} : { beneath }),

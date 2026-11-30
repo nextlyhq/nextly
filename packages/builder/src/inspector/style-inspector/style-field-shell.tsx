@@ -36,6 +36,7 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 import { FieldPathWrites } from "./field-path-writes";
 import { InheritedSource, InheritedValue } from "./inherited-value";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
+import { useFrameFor } from "./position-controls";
 import {
   RENDERED_TEXT_SIZES,
   RenderedLengths,
@@ -286,6 +287,7 @@ export function StyleControlField({
     property: control.property,
     path: control.path,
   };
+  const frameFor = useFrameFor(editor, nodeId, address);
   const writes = useFieldTarget({
     editor,
     nodeId,
@@ -293,6 +295,8 @@ export function StyleControlField({
     policy,
     // A type size picked here brings its line height where the block has none.
     pairFor: lineHeightPairFor(address, tokens),
+    // A block made Absolute here takes its parent as its frame, in one step.
+    frameFor,
   });
   const { target, nodeStyles, styles, stored, issue } = writes;
   const pairedColour = partnerColour(control.leaf, styles, address);
