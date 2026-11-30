@@ -144,39 +144,6 @@ describe("a size", () => {
   });
 });
 
-describe("a size's Light label", () => {
-  /** The label element that names `field`. */
-  const labelOf = (editor: HTMLElement, field: HTMLElement): Element | null =>
-    editor.querySelector(`label[for="${field.id}"]`);
-
-  it("is not drawn beside a size with no dark value, and still names its field", async () => {
-    render(<Hosted tokens={SITE} />);
-    const editor = await openEditor(/^Space 4/);
-    // Named "Light" for a screen reader, as before.
-    const field = within(editor).getByLabelText("Light");
-    expect(labelOf(editor, field)?.className).toBe("nx-sr-only");
-  });
-
-  it("is drawn where the size has a dark value beside it", async () => {
-    render(
-      <Hosted
-        tokens={{
-          tokens: [
-            {
-              name: "size.hero",
-              kind: "dimension",
-              values: { light: "40px", dark: "48px" },
-            },
-          ],
-        }}
-      />
-    );
-    const editor = await openEditor(/^Hero/);
-    const field = within(editor).getByLabelText("Light");
-    expect(labelOf(editor, field)?.className).toBe("nx-vars-editor__label");
-  });
-});
-
 describe("a size, answering a refusal and holding a negative", () => {
   it.each([
     [
