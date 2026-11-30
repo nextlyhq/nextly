@@ -97,6 +97,9 @@ export { pickedForm } from "./blocks/form";
 // page checks to read and write the same links, ids and one level of
 // dropdowns. `@experimental`.
 export { menuLinksOf, type MenuLink } from "./blocks/menu-links";
+// What marks an empty Menu's box on the editor's canvas, and why it is
+// empty, which the editor draws its empty state over. `@experimental`.
+export { MENU_EMPTY_ATTRIBUTE } from "./blocks/menu";
 // Binding sources read on a server, carried to the editor's canvas and read
 // back there. `@experimental` with the editor's binding sources.
 export {

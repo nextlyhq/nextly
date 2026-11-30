@@ -97,7 +97,7 @@ test("lists the empty blocks and the page's data, and opens each fix", async ({
   await expect(link).toBeFocused();
   await link.click();
   const search = page.getByRole("combobox", {
-    name: "Search pages or paste a URL for link",
+    name: "Search pages or paste a link for link",
   });
   await search.fill("/signup");
   await search.press("Enter");

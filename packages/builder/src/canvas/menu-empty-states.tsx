@@ -5,6 +5,9 @@
  * empty box the block draws where an author is looking. "Add link" selects
  * the Menu and opens the site's link picker from its Content › Links, the
  * one place links are added, so the canvas never holds a second picker.
+ * A Menu whose links are all left out of the page (each to a page that is
+ * gone or not published) says so instead, "Its links are hidden on the site
+ * · Edit links", which opens its Content › Links, where each row says why.
  *
  * Drawn in the first-add layer, like the chooser, at each box's measured
  * rectangle and kept current by `watchCanvasFor`; the Menu asking its first
@@ -13,7 +16,10 @@
  *
  * @module canvas/menu-empty-states
  */
-import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
+import {
+  MENU_EMPTY_ATTRIBUTE,
+  NODE_ID_ATTRIBUTE,
+} from "@nextlyhq/blocks-react";
 import { Button } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
@@ -27,18 +33,19 @@ import { sameRect, shownRectOf } from "./block-shown-rect";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { overlaySpaceOf } from "./geometry-dom";
 
-/** What marks an empty Menu's box, as the Menu block draws it. */
-const MENU_EMPTY_ATTRIBUTE = "data-nx-menu-empty";
-
 /** The words the empty state says. */
 export const MENU_EMPTY_WORDS = {
   empty: "No links yet",
   addLink: "Add link",
+  hidden: "Its links are hidden on the site",
+  editLinks: "Edit links",
 } as const;
 
 /** One empty Menu on the canvas, where it is drawn; `null` until laid out. */
 interface EmptyMenu {
   readonly nodeId: string;
+  /** Why: no links at all, or every link left out of the page. */
+  readonly why: "none" | "hidden";
   readonly rect: Rect | null;
 }
 
@@ -53,7 +60,9 @@ function emptyMenusIn(layer: HTMLElement): EmptyMenu[] {
   ].flatMap(box => {
     const nodeId = box.getAttribute(NODE_ID_ATTRIBUTE) ?? "";
     if (nodeId === "") return [];
-    return [{ nodeId, rect: shownRectOf(layer, nodeId)?.rect ?? null }];
+    const why =
+      box.getAttribute(MENU_EMPTY_ATTRIBUTE) === "hidden" ? "hidden" : "none";
+    return [{ nodeId, why, rect: shownRectOf(layer, nodeId)?.rect ?? null }];
   });
 }
 
@@ -66,6 +75,7 @@ function sameMenus(a: readonly EmptyMenu[], b: readonly EmptyMenu[]): boolean {
       return (
         other !== undefined &&
         other.nodeId === menu.nodeId &&
+        other.why === menu.why &&
         sameRect(other.rect, menu.rect)
       );
     })
@@ -102,13 +112,18 @@ export function MenuEmptyStates({
   );
 
   const { select, askSetting } = editor;
-  const addLink = (nodeId: string): void => {
+  const act = (menu: EmptyMenu): void => {
     if (askSetting === undefined) {
-      select(nodeId);
+      select(menu.nodeId);
       return;
     }
-    // Selects the Menu, and opens "Add link" in its Content › Links.
-    askSetting(nodeId, { tab: "content", id: "links", item: ADD_LINK_ITEM });
+    // Selects the Menu, and opens "Add link" in its Content › Links, or for
+    // one whose links are hidden, its Links, where each row says why.
+    askSetting(menu.nodeId, {
+      tab: "content",
+      id: "links",
+      ...(menu.why === "none" ? { item: ADD_LINK_ITEM } : {}),
+    });
   };
 
   return (
@@ -143,7 +158,9 @@ export function MenuEmptyStates({
                 onPointerDown={event => event.stopPropagation()}
               >
                 <span className="nx-menu-empty__words">
-                  {MENU_EMPTY_WORDS.empty}
+                  {menu.why === "none"
+                    ? MENU_EMPTY_WORDS.empty
+                    : MENU_EMPTY_WORDS.hidden}
                 </span>
                 <span className="nx-menu-empty__dot" aria-hidden="true">
                   ·
@@ -155,11 +172,17 @@ export function MenuEmptyStates({
                   className="nx-menu-empty__add"
                   onClick={event => {
                     event.stopPropagation();
-                    addLink(menu.nodeId);
+                    act(menu);
                   }}
                 >
-                  <Plus aria-hidden="true" />
-                  {MENU_EMPTY_WORDS.addLink}
+                  {menu.why === "none" ? (
+                    <>
+                      <Plus aria-hidden="true" />
+                      {MENU_EMPTY_WORDS.addLink}
+                    </>
+                  ) : (
+                    MENU_EMPTY_WORDS.editLinks
+                  )}
                 </Button>
               </div>
             ))}

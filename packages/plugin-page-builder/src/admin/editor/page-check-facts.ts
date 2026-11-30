@@ -72,6 +72,11 @@ export interface PageCheckFactsInputs {
   }[];
   /** The language being edited, which pages are read in. */
   readonly locale?: string | undefined;
+  /**
+   * The definitions the page's own component placements are drawn from, so
+   * a Menu inside a component the page places is read as the checks read it.
+   */
+  readonly definitions?: DefinitionsById | undefined;
 }
 
 /** The Menu block's type, as stored on its node. */
@@ -254,10 +259,14 @@ export function usePageCheckFacts(inputs: PageCheckFactsInputs): PageFacts {
   );
   const { document, applied, regionCards, areaOf, currentPage, pageData } =
     inputs;
-  const { regions, locale } = inputs;
+  const { regions, locale, definitions } = inputs;
   const picks = useMemo(
-    () => menuPicksOf([{ document }, ...(regions ?? [])]),
-    [document, regions]
+    () =>
+      menuPicksOf([
+        { document, ...(definitions === undefined ? {} : { definitions }) },
+        ...(regions ?? []),
+      ]),
+    [document, definitions, regions]
   );
   const linkedPages = useLinkedPages(picks, locale);
   // Read again only when what it is read from changes.

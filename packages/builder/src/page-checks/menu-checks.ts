@@ -15,6 +15,8 @@
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
+import { refKey } from "../inspector/content/menu-link-edits";
+
 import type {
   PageCheck,
   PageCheckResult,
@@ -28,11 +30,6 @@ const MENU_TYPE = "core/menu";
 /** What a Menu is called where the author named it nothing. */
 const HEADER_NAME = "Main menu";
 const OTHER_NAME = "Menu";
-
-/** One picked page's key in the fact, by collection and id. */
-export function linkedPageKey(collection: string, id: string): string {
-  return `${collection}\u0000${id}`;
-}
 
 /** A menu where it is drawn: on the page, or in the site's header or footer. */
 interface PlacedMenu {
@@ -89,9 +86,7 @@ function linkFinding(
   const where = whereOf(menu);
   const picked =
     link.entryCollection !== undefined && link.entryId !== undefined
-      ? page.facts.linkedPages?.get(
-          linkedPageKey(link.entryCollection, link.entryId)
-        )
+      ? page.facts.linkedPages?.get(refKey(link.entryCollection, link.entryId))
       : undefined;
   if (picked === null) {
     return {

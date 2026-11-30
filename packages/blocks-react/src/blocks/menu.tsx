@@ -56,9 +56,12 @@ const MENU_NAME = "Menu";
 
 /**
  * What marks an empty Menu's box on the canvas, which the editor finds to
- * draw "No links yet" over. Never drawn on a page a visitor is served.
+ * draw its empty state over, by why it is empty: `none` for a Menu with no
+ * links, `hidden` for one whose every link is left out of the page (each to
+ * a page that is gone or not published, or with nothing to name it by).
+ * Never drawn on a page a visitor is served. @experimental
  */
-const MENU_EMPTY_ATTRIBUTE = "data-nx-menu-empty";
+export const MENU_EMPTY_ATTRIBUTE = "data-nx-menu-empty";
 
 /**
  * The empty box's height before any rule reaches it: the block's own rules
@@ -72,14 +75,18 @@ const EMPTY_BOX_HEIGHT = "2.75rem";
  * page, and an empty landmark box where an author is looking, in the
  * block's own classes, holding no link and no sample words.
  */
-function emptyMenu(ctx: PageContext, className: string): ReactElement | null {
+function emptyMenu(
+  ctx: PageContext,
+  className: string,
+  why: "none" | "hidden"
+): ReactElement | null {
   if (ctx.diagnostics !== true) return null;
   return (
     <nav
       className={className}
       aria-label={MENU_NAME}
       style={{ minBlockSize: EMPTY_BOX_HEIGHT }}
-      {...{ [MENU_EMPTY_ATTRIBUTE]: "" }}
+      {...{ [MENU_EMPTY_ATTRIBUTE]: why }}
     />
   );
 }
@@ -278,7 +285,7 @@ async function renderMenu({
   const links = menuLinksOf(props.links);
   // An empty menu draws nothing on the page: no empty landmark, and no
   // sample link stands in. The canvas gets its box.
-  if (links.length === 0) return emptyMenu(ctx, className);
+  if (links.length === 0) return emptyMenu(ctx, className, "none");
   const pageRef = pageRefOf(ctx);
   // Every picked entry and the page's own, in one ask: the page's address
   // is what a typed link and the "Current area" look compare with.
@@ -305,7 +312,7 @@ async function renderMenu({
     )
   );
   // Every link gone (each to a deleted or hidden page): nothing, as empty.
-  if (items.length === 0) return emptyMenu(ctx, className);
+  if (items.length === 0) return emptyMenu(ctx, className, "hidden");
   const name =
     text(props.ariaLabel).trim() ||
     (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);

@@ -153,6 +153,10 @@ export function publishedFirst(pages: readonly SitePage[]): SitePage[] {
 /** How many answers "Add its sub-pages" reads at most, before it stops. */
 const SUB_PAGES_READS_MAX = 10;
 
+/** How many pages "Add its sub-pages" looks through at most. */
+export const SUB_PAGES_LOOKED_THROUGH: number =
+  SUB_PAGES_READS_MAX * SITE_PAGES_MAX;
+
 /** The site's pages, read on answer by answer, for "Add its sub-pages". */
 export interface SitePagesWalk {
   readonly pages: readonly SitePage[];

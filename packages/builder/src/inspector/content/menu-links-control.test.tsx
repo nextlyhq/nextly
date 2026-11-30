@@ -400,6 +400,69 @@ describe("each row's ⋯ menu", () => {
     expect(shapeOf(log.all[0])).toEqual(["home", "about"]);
   });
 
+  it.each([
+    ["Edit", ["home", "about"]],
+    ["Move into dropdown above", ["home", ".about"]],
+    ["Duplicate", ["home", "about", "copy"]],
+    ["Remove", ["home"]],
+  ] as const)(
+    "chooses %s from the keyboard alone: the ⋯ opened with Enter, the item taken with Enter",
+    async (item, shape) => {
+      const log = writes();
+      render(
+        <Host initial={[named("home"), named("about")]} onWrite={log.onWrite} />
+      );
+      const menu = await openMenu("about");
+      const choice = within(menu).getByRole("menuitem", { name: item });
+      choice.focus();
+      fireEvent.keyDown(choice, { key: "Enter" });
+      if (item === "Edit") {
+        expect(await screen.findByLabelText("Label")).toBeTruthy();
+        expect(log.all).toHaveLength(0);
+        return;
+      }
+      await waitFor(() => expect(log.all).toHaveLength(1));
+      const stored = shapeOf(log.all[0]);
+      // A duplicate's id is new; its place is what is checked.
+      expect(
+        stored.map(id => (shape.includes(id as never) ? id : "copy"))
+      ).toEqual(shape);
+    }
+  );
+
+  it("chooses Add sub-link from the keyboard, and the picker it opens adds one", async () => {
+    const log = writes();
+    render(<Host initial={[named("home")]} onWrite={log.onWrite} />);
+    const menu = await openMenu("home");
+    const choice = within(menu).getByRole("menuitem", { name: "Add sub-link" });
+    choice.focus();
+    fireEvent.keyDown(choice, { key: "Enter" });
+    const search = await screen.findByRole("combobox");
+    fireEvent.change(search, { target: { value: "https://example.com/x" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(linksOf(log.all[0])[0]?.children[0]?.href).toBe(
+      "https://example.com/x"
+    );
+  });
+
+  it("chooses Move out of dropdown from the keyboard", async () => {
+    const log = writes();
+    render(
+      <Host
+        initial={[{ ...named("home"), children: [named("about")] }]}
+        onWrite={log.onWrite}
+      />
+    );
+    const menu = await openMenu("about");
+    const choice = within(menu).getByRole("menuitem", {
+      name: "Move out of dropdown",
+    });
+    choice.focus();
+    fireEvent.keyDown(choice, { key: "Enter" });
+    await waitFor(() => expect(log.all).toHaveLength(1));
+    expect(shapeOf(log.all[0])).toEqual(["home", "about"]);
+  });
+
   it("faded at rest by the panel's one row-action rule, which its row's head is named in", () => {
     render(<Host initial={[named("home")]} />);
     const more = screen.getByRole("button", { name: "More actions for home" });

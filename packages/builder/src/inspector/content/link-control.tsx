@@ -418,7 +418,7 @@ function pickKey(pick: LinkPick): string | undefined {
 function triggerLabel(label: string, words: ChipWords | undefined): string {
   // The placeholder's own words, so someone who says what they see
   // reaches it; the search field it opens says it in full.
-  if (words === undefined) return `${label}: search or paste a URL`;
+  if (words === undefined) return `${label}: search or paste a link`;
   const detail = words.detail === undefined ? "" : `, ${words.detail}`;
   return `${label}: ${words.title}${detail}. Change`;
 }
@@ -437,9 +437,9 @@ function TriggerContent({
           className="nx-link-pick__placeholder"
           // Short enough for the control column; the search field it opens
           // says it in full.
-          title="Search pages or paste a URL"
+          title="Search pages or paste a link"
         >
-          Search or paste a URL
+          Search or paste a link
         </span>
       </>
     );
@@ -639,6 +639,8 @@ export function LinkPicker({
   find,
   byReference = false,
   onPick,
+  asTrigger = false,
+  returnFocusTo,
   children,
 }: {
   readonly open: boolean;
@@ -649,7 +651,17 @@ export function LinkPicker({
   /** Whether a page is linked by reference even where it has an address. */
   readonly byReference?: boolean;
   readonly onPick: (pick: LinkPick) => void;
-  /** What the picker opens beside: the button that opened it. */
+  /**
+   * Whether `children` is the button that opens and closes the picker, to
+   * which focus goes back as it closes.
+   */
+  readonly asTrigger?: boolean;
+  /**
+   * Where focus goes as the picker closes, for one opened from elsewhere
+   * (a row's ⋯ menu) beside `children`, which takes no focus itself.
+   */
+  readonly returnFocusTo?: () => HTMLElement | null | undefined;
+  /** What the picker opens beside. */
   readonly children: React.ReactElement;
 }): React.JSX.Element {
   const [typed, setTyped] = React.useState("");
@@ -662,11 +674,21 @@ export function LinkPicker({
       }}
       modal={false}
     >
-      <PopoverAnchor asChild>{children}</PopoverAnchor>
+      {asTrigger ? (
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+      ) : (
+        <PopoverAnchor asChild>{children}</PopoverAnchor>
+      )}
       <BuilderPopoverContent
         align="start"
         sideOffset={4}
         className="nx-link-pick__popover"
+        onCloseAutoFocus={event => {
+          const back = returnFocusTo?.();
+          if (back === null || back === undefined) return;
+          event.preventDefault();
+          back.focus();
+        }}
       >
         <LinkList
           label={label}
@@ -886,7 +908,7 @@ function LinkList({
         <Input
           type="text"
           role="combobox"
-          aria-label={`Search pages or paste a URL for ${label.toLowerCase()}`}
+          aria-label={`Search pages or paste a link for ${label.toLowerCase()}`}
           aria-controls={listId}
           aria-expanded="true"
           aria-autocomplete="list"
@@ -894,7 +916,7 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? "Paste a URL" : "Search pages or paste a URL"
+            find === undefined ? "Paste a link" : "Search pages or paste a link"
           }
           autoComplete="off"
           spellCheck={false}

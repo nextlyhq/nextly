@@ -7,12 +7,17 @@
  *
  * @module admin/editor/site-pages-client.test
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  COMPONENT_INSTANCE_TYPE,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const readPluginRoute = vi.hoisted(() => vi.fn());
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({ readPluginRoute }));
+
+import { SITE_PAGES_MAX } from "@nextlyhq/builder/shell";
 
 import { PAGES_SEARCH_LIMIT_MAX } from "../../pages-search-contract";
 import { menuPicksOf, useLinkedPages } from "./page-check-facts";
@@ -28,6 +33,12 @@ function queryOf(path: string): Record<string, string> {
 }
 
 describe("findSitePages", () => {
+  it("answers as many pages as the builder reads by reference in one ask", () => {
+    // A read by reference names up to SITE_PAGES_MAX pages; a search that
+    // took fewer would refuse every read of a large menu's pages.
+    expect(PAGES_SEARCH_LIMIT_MAX).toBe(SITE_PAGES_MAX);
+  });
+
   it("asks one answer of the pages search, in collection order, at its most", async () => {
     readPluginRoute.mockResolvedValue({ items: [], meta: {} });
     await findSitePagesIn("fr")({ search: " serv ", after: "cursor" });
@@ -134,6 +145,34 @@ describe("the pages a page's menus pick", () => {
     ).toEqual([
       { collection: "pages", id: "a" },
       { collection: "pages", id: "b" },
+    ]);
+  });
+  it("reads a Menu inside a component the page places, through its definition", () => {
+    const placed: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "c",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "nav" },
+        },
+      ],
+    };
+    const definitions = new Map([
+      [
+        "nav",
+        {
+          ...menuDoc([
+            { id: "1", entryCollection: "pages", entryId: "inside" },
+          ]),
+          kind: "component",
+        } as BlockDocument,
+      ],
+    ]);
+    expect(menuPicksOf([{ document: placed, definitions }])).toEqual([
+      { collection: "pages", id: "inside" },
     ]);
   });
 });

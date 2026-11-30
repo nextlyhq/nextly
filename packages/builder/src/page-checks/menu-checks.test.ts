@@ -7,11 +7,9 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { describe, expect, it } from "vitest";
 
 import { CORE_PAGE_CHECKS } from "./core-checks";
-import {
-  linkedPageKey,
-  MENU_LINKS_CHECK,
-  MENU_NAMES_CHECK,
-} from "./menu-checks";
+import { refKey as linkedPageKey } from "../inspector/content/menu-link-edits";
+
+import { MENU_LINKS_CHECK, MENU_NAMES_CHECK } from "./menu-checks";
 import type { LinkedPageFact } from "./page-facts";
 import { runPageChecks, type PageRegionDocument } from "./page-checks";
 

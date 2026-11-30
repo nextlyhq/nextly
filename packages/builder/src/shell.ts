@@ -562,6 +562,13 @@ export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
  * @experimental
  */
 export { readPickedPages } from "./inspector/content/menu-pages";
+/**
+ * The most pages one `findSitePages` answer holds, and so one read by
+ * reference names: a host's pages read must take at least this many.
+ *
+ * @experimental
+ */
+export { SITE_PAGES_MAX } from "./inspector/content/content-services";
 export type { PickedPages, PickedRef } from "./inspector/content/menu-pages";
 /**
  * "+ Add a question" under a selected Accordion's last question, drawn over

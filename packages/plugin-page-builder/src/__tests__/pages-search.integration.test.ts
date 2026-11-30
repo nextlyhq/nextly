@@ -467,6 +467,24 @@ describe.each(getConfiguredTestDialects())(
         expect(answer.meta.total).toBe(1);
       });
 
+      it("gets none of its pages when it names them by reference, and counts none", async () => {
+        const answer = await search(
+          {
+            refs: [
+              `${PAGES}:${alphaPageId}`,
+              `${ARTICLES}:${alphaArticleId}`,
+            ].join(","),
+            limit: "20",
+          },
+          outsider
+        );
+
+        // The article reads as gone, as a deleted page does: nothing says it
+        // exists.
+        expect(answer.items.map(item => item.id)).toEqual([alphaPageId]);
+        expect(answer.meta.total).toBe(1);
+      });
+
       it("is refused before any of it when not signed in at all", async () => {
         expect((await ask({ q: "alpha" })).status).toBe(401);
       });

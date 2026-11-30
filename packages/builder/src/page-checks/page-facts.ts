@@ -61,7 +61,8 @@ export type LinkedPageFact = {
 /** The facts, each where the caller knows it. */
 export interface PageFacts {
   /**
-   * The pages the page's menus pick, by `<collection>` NUL `<id>`, from one
+   * The pages the page's menus pick, by the key `readPickedPages` answers
+   * them under (`<collection>` NUL `<id>`), from one
    * read for the whole page; absent while unread or where it failed, and a
    * picked page it doesn't name is then not judged.
    */

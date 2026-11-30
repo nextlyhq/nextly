@@ -27,6 +27,7 @@ import * as embedModule from "./blocks/embed";
 import * as embedProvidersModule from "./blocks/embed-providers";
 import * as blocksEntry from "./blocks/index";
 import * as listReadModule from "./blocks/list-read";
+import * as menuModule from "./blocks/menu";
 import * as menuLinksModule from "./blocks/menu-links";
 import * as blockPropsModule from "./blocks/props";
 import * as typographyDefaultsModule from "./blocks/typography-defaults";
@@ -234,6 +235,13 @@ const SOURCE_MODULES: ReadonlyArray<{
       "EMPTY_DEFINITIONS",
       "MAX_DISCOVERED_COMPONENTS",
     ],
+  },
+  {
+    name: "blocks/menu",
+    module: menuModule,
+    // `MENU_EMPTY_ATTRIBUTE` is public, for the editor's canvas to find an
+    // empty Menu's box. The block itself is published from `./blocks`.
+    internal: ["menu"],
   },
   {
     name: "blocks/menu-links",
@@ -696,6 +704,9 @@ describe("the root entry", () => {
       // The log reference that note's copy button carries, public for the same
       // reason: the canvas copies the value the renderer wrote.
       "LIST_REF_ATTRIBUTE",
+      // Added deliberately: what marks an empty Menu's box on the canvas, so
+      // the editor finds it by the same string the block writes.
+      "MENU_EMPTY_ATTRIBUTE",
       "NODE_ID_ATTRIBUTE",
       // The container names a preview compile aims its breakpoints at. Public
       // because the surface doing the previewing must put the same identifier

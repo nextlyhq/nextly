@@ -82,6 +82,8 @@ describe("core/menu with no links", () => {
     const body = await drawn(menuDocument([]), true);
     const box = body.querySelector("[data-nx-menu-empty]");
     expect(box).not.toBeNull();
+    // Empty because it holds no links.
+    expect(box?.getAttribute("data-nx-menu-empty")).toBe("none");
     expect(box?.tagName).toBe("NAV");
     // The editor finds the box by the node it draws.
     expect(box?.getAttribute("data-nx-node")).toBe("menu");
@@ -97,7 +99,12 @@ describe("core/menu with no links", () => {
       menuDocument([{ id: "a", entryCollection: "pages", entryId: "gone" }]),
       true
     );
-    expect(body.querySelector("[data-nx-menu-empty]")).not.toBeNull();
+    // Empty because its links are left out of the page, not for want of any.
+    expect(
+      body
+        .querySelector("[data-nx-menu-empty]")
+        ?.getAttribute("data-nx-menu-empty")
+    ).toBe("hidden");
   });
 
   it("draws nothing on the published page: no landmark, no box", async () => {

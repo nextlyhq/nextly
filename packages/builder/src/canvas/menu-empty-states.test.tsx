@@ -44,7 +44,8 @@ function Host({
 }): React.JSX.Element {
   return (
     <div className={CANVAS_ROOT_CLASS}>
-      <nav data-nx-node="empty" data-nx-menu-empty="" />
+      <nav data-nx-node="empty" data-nx-menu-empty="none" />
+      <nav data-nx-node="hidden" data-nx-menu-empty="hidden" />
       <nav data-nx-node="full">
         <a href="/a">A</a>
       </nav>
@@ -73,7 +74,10 @@ describe("an empty Menu on the canvas", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(plates().map(plate => plate.dataset.menuEmpty)).toEqual(["empty"]);
+    expect(plates().map(plate => plate.dataset.menuEmpty)).toEqual([
+      "empty",
+      "hidden",
+    ]);
     expect(plates()[0]?.textContent).toContain(MENU_EMPTY_WORDS.empty);
     expect(addButton()).toBeTruthy();
   });
@@ -92,11 +96,29 @@ describe("an empty Menu on the canvas", () => {
     });
   });
 
+  it("says a Menu whose links are all hidden on the site is not empty, and opens its Links", async () => {
+    const host = editor();
+    render(<Host host={host} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const plate = plates()[1];
+    expect(plate?.textContent).toContain(MENU_EMPTY_WORDS.hidden);
+    expect(plate?.textContent).not.toContain(MENU_EMPTY_WORDS.empty);
+    const edit = plate?.querySelector("button");
+    expect(edit?.textContent).toBe(MENU_EMPTY_WORDS.editLinks);
+    if (edit !== null && edit !== undefined) fireEvent.click(edit);
+    expect(host.askSetting).toHaveBeenCalledWith("hidden", {
+      tab: "content",
+      id: "links",
+    });
+  });
+
   it("leaves the Menu asking its first question to the question", async () => {
     render(<Host host={editor()} asking="empty" />);
     await act(async () => {
       await Promise.resolve();
     });
-    expect(plates()).toEqual([]);
+    expect(plates().map(plate => plate.dataset.menuEmpty)).toEqual(["hidden"]);
   });
 });

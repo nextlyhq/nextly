@@ -71,6 +71,7 @@ import {
   type MenuLinkFields,
 } from "./menu-link-edits";
 import {
+  SUB_PAGES_LOOKED_THROUGH,
   usePickedPages,
   walkSitePages,
   type PickedPagesState,
@@ -345,6 +346,8 @@ function LinkRow({
           label="Sub-link"
           find={shared.services?.findLinkTargets}
           byReference
+          // Opened from the row's ⋯, so focus goes back to the row.
+          returnFocusTo={() => shared.grips.current.get(link.id)}
           onPick={pick => {
             write(addSubLinks(latest(), link.id, [fieldsOfPick(pick)]));
             say("Sub-link added.");
@@ -473,6 +476,28 @@ function Standing({
   );
 }
 
+/**
+ * What "Add its sub-pages" says it did: how many it added, that every one
+ * was already there, or that there are none; and, where the site has more
+ * pages than were looked through, that only the first were.
+ */
+function subPagesSaid(
+  added: number,
+  path: string,
+  under: number,
+  cut: boolean
+): string {
+  const done =
+    added > 0
+      ? `Added ${String(added)} ${added === 1 ? "page" : "pages"} under ${path}.`
+      : under > 0
+        ? `Every page under ${path} is already here.`
+        : `No pages under ${path}.`;
+  return cut
+    ? `${done} Only the site's first ${String(SUB_PAGES_LOOKED_THROUGH)} pages were looked through.`
+    : done;
+}
+
 /** An open row: its Label, its Link, and "Add its sub-pages". */
 function LinkEditor({
   link,
@@ -519,11 +544,7 @@ function LinkEditor({
       const count = added - had;
       if (count > 0) write(next);
       say(
-        count > 0
-          ? `Added ${String(count)} ${count === 1 ? "page" : "pages"} under ${path}.`
-          : subPagesOf(path, walk.pages).length > 0
-            ? `Every page under ${path} is already here.`
-            : `No pages under ${path}.`
+        subPagesSaid(count, path, subPagesOf(path, walk.pages).length, walk.cut)
       );
     } catch {
       say("The site's pages couldn't be read. Try again.");
@@ -679,6 +700,8 @@ export function MenuLinksControl({
           label="Link"
           find={services?.findLinkTargets}
           byReference
+          // The button opens and closes it, and takes focus back.
+          asTrigger
           onPick={pick => {
             write(addLinks(latest(), [fieldsOfPick(pick)]));
             setSaid("Link added.");
@@ -690,12 +713,6 @@ export function MenuLinksControl({
             variant="ghost"
             className="nx-form-fields__add"
             disabled={disabled}
-            aria-expanded={picking === ADD_LINK_ITEM}
-            onClick={() =>
-              setPicking(current =>
-                current === ADD_LINK_ITEM ? null : ADD_LINK_ITEM
-              )
-            }
           >
             <Plus aria-hidden="true" />
             {MENU_LINKS_WORDS.addLink}
