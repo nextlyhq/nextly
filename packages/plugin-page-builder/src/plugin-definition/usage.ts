@@ -18,6 +18,7 @@ import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { componentUsageCount, componentUsageIndex } from "../component-usage";
 import type { SharedStyleUsageKind } from "../library-contract";
+import type { ComponentUsageOf } from "../library-route";
 import { overviewRoute } from "../overview/route";
 import {
   joinedCount,
@@ -31,7 +32,11 @@ import { type UncoveredPages, uncoveredPagesFrom } from "../uncovered-pages";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 import { backfillSurvey } from "../usage-backfill-wiring";
 import { usageBookkeeping } from "../usage-bookkeeping";
-import { listDocumentsUsingEach, type UsageCount } from "../usage-count";
+import {
+  documentCountOf,
+  listDocumentsUsingEach,
+  type UsageCount,
+} from "../usage-count";
 import type { countThePages } from "../usage-count-after-migrate";
 import { usageHealthService } from "../usage-health-service";
 import type { UsageIndex, UsageSubject } from "../usage-index";
@@ -60,6 +65,11 @@ export interface UsageParts {
     jobs: UsageCountJobs
   ) => SharedStyleUsageSource;
   readonly countPlacements: () => (id: string) => Promise<UsageCount>;
+  /**
+   * How many documents place each component, and whether each count is
+   * whole, for the component library's rows: one bounded read for every id.
+   */
+  readonly componentUsagesOf: () => ComponentUsageOf;
 }
 
 /** The usage readers over the definition's installed context. */
@@ -158,7 +168,36 @@ export function usageParts(def: Definition): UsageParts {
       health: await health.read(componentUsageIndex),
     });
   };
-  return { pagesCountOf, uncoveredPagesOf, usageSourceOf, countPlacements };
+  /**
+   * The same count as `countPlacements`, for a whole library at once: every
+   * component asked in one bounded read of the index, as a page of shared
+   * styles is counted, never one read per component.
+   */
+  const componentUsagesOf = (): ComponentUsageOf => async ids => {
+    const health = usageHealthService(requireInstalled);
+    const found = await listDocumentsUsingEach({
+      index: componentUsageIndex,
+      rows: usageTableRows(
+        requireInstalled().db,
+        usageTableOf(componentUsageIndex)
+      ),
+      referenceIds: ids,
+      health: await health.read(componentUsageIndex),
+    });
+    return new Map(
+      [...found].map(([id, using]) => [
+        id,
+        { count: documentCountOf(using), complete: using.complete },
+      ])
+    );
+  };
+  return {
+    pagesCountOf,
+    uncoveredPagesOf,
+    usageSourceOf,
+    countPlacements,
+    componentUsagesOf,
+  };
 }
 
 /**

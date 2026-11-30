@@ -1298,3 +1298,77 @@ describe("the component tier", () => {
     expect(library.meta).toEqual({ count: 0, truncated: false });
   });
 });
+
+describe("how widely each component is used", () => {
+  const row = (id: string) => ({
+    id,
+    title: `Component ${id}`,
+    content: { formatVersion: 1, kind: "component", nodes: [] },
+  });
+  /** A library of `ids`, each found by its by-id read. */
+  const library = (ids: readonly string[]) =>
+    componentContext({
+      pages: [ids.map(row)],
+      byId: Object.fromEntries(ids.map(id => [id, row(id)])),
+    });
+
+  it("says the pages using each component, asking for every component at once", async () => {
+    const { ctx } = library(["hero", "card", "footer"]);
+    const usageOf = vi.fn(async (ids: readonly string[]) => {
+      void ids;
+      return new Map([
+        ["hero", { count: 4, complete: true }],
+        ["card", { count: 0, complete: true }],
+        ["footer", { count: 1, complete: true }],
+      ]);
+    });
+
+    const read = await readComponentLibrary({ ...ctx, usageOf });
+
+    expect(usageOf).toHaveBeenCalledTimes(1);
+    expect([...(usageOf.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
+      "card",
+      "footer",
+      "hero",
+    ]);
+    expect(
+      Object.fromEntries(read.items.map(item => [item.id, item.usedOn]))
+    ).toEqual({ hero: 4, card: 0, footer: 1 });
+  });
+
+  it("says nothing for a count that is only a floor, rather than a number too small", async () => {
+    const { ctx } = library(["hero", "card"]);
+    const read = await readComponentLibrary({
+      ...ctx,
+      usageOf: async () =>
+        new Map([
+          ["hero", { count: 200, complete: false }],
+          ["card", { count: 2, complete: true }],
+        ]),
+    });
+    const hero = read.items.find(item => item.id === "hero");
+    expect(hero !== undefined && "usedOn" in hero).toBe(false);
+    expect(read.items.find(item => item.id === "card")?.usedOn).toBe(2);
+  });
+
+  it("leaves every row as it was where the count can't be read, or none is offered", async () => {
+    const { ctx } = library(["hero"]);
+    const failed = await readComponentLibrary({
+      ...ctx,
+      usageOf: async () => {
+        throw new Error("index unavailable");
+      },
+    });
+    expect(failed.items).toEqual([
+      {
+        id: "hero",
+        title: "Component hero",
+        document: { formatVersion: 1, kind: "component", nodes: [] },
+      },
+    ]);
+    const none = await readComponentLibrary(ctx);
+    expect(none.items[0] !== undefined && "usedOn" in none.items[0]).toBe(
+      false
+    );
+  });
+});

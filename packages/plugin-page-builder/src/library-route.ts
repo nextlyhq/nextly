@@ -295,7 +295,22 @@ export interface ComponentLibraryContext extends LibraryCaller {
   components: ComponentReads;
   /** Where the definitions live: the store the plugin was told, or its own. */
   store: ComponentStore;
+  /**
+   * How many pages place each component, from the usage index, asked once for
+   * every component read. Absent, no row says how widely it is used.
+   */
+  usageOf?: ComponentUsageOf | undefined;
 }
+
+/**
+ * How many documents place each of `ids`, and whether each count is whole:
+ * one read for the whole library, never one per component.
+ */
+export type ComponentUsageOf = (
+  ids: readonly string[]
+) => Promise<
+  ReadonlyMap<string, { readonly count: number; readonly complete: boolean }>
+>;
 
 /**
  * Where component definitions are read from.
@@ -531,13 +546,38 @@ export async function readComponentLibrary(
     ctx.store.collection ??
     ctx.self.collections[COMPONENTS_SLUG] ??
     COMPONENTS_SLUG;
-  return envelope(
-    await readTier(
-      page => ctx.components.list(slug, page),
-      row => completeComponent(ctx, slug, row),
-      COMPONENT_LIST_PAGE_SIZE
-    )
+  const tier = await readTier(
+    page => ctx.components.list(slug, page),
+    row => completeComponent(ctx, slug, row),
+    COMPONENT_LIST_PAGE_SIZE
   );
+  return envelope({ ...tier, items: await withUsage(tier.items, ctx.usageOf) });
+}
+
+/**
+ * The components, each with the pages using it where that count is whole. A
+ * count that is a floor is left out rather than said as a number: "Used on
+ * 200 pages" for a component used on thousands reads as barely used, so the
+ * panel says it isn't counted yet instead. A lookup that fails leaves every
+ * row without one, as it was before any count was offered.
+ */
+async function withUsage(
+  components: readonly LibraryComponent[],
+  usageOf: ComponentUsageOf | undefined
+): Promise<LibraryComponent[]> {
+  if (usageOf === undefined || components.length === 0) return [...components];
+  let counts: Awaited<ReturnType<ComponentUsageOf>>;
+  try {
+    counts = await usageOf(components.map(component => component.id));
+  } catch {
+    return [...components];
+  }
+  return components.map(component => {
+    const counted = counts.get(component.id);
+    return counted === undefined || !counted.complete
+      ? component
+      : { ...component, usedOn: counted.count };
+  });
 }
 
 /**
@@ -1126,7 +1166,9 @@ export function patternLibraryRoute(): LibraryRoute {
  * have drawn as a placeholder.
  */
 export function componentLibraryRoute(
-  store: ComponentStore = DEFAULT_COMPONENT_STORE
+  store: ComponentStore = DEFAULT_COMPONENT_STORE,
+  /** How many pages place each component; absent, no row says. */
+  usageOf?: ComponentUsageOf
 ): LibraryRoute {
   return {
     method: "GET",
@@ -1140,6 +1182,7 @@ export function componentLibraryRoute(
           ...ctx,
           components: directComponentReads(ctx, requestedLocale(req)),
           store,
+          usageOf,
         })
       ),
   };
