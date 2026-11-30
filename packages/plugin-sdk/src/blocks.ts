@@ -103,6 +103,12 @@ export interface BlockSupportKeys {
   list: never;
   /** The icon a block's disclosure children show, and which side it sits on. */
   disclosure: never;
+  /**
+   * The size of an icon drawn beside a block's text, and the space between
+   * them (a Button's).
+   * @experimental
+   */
+  icon: never;
   /** Author-written CSS on this block. Gates a capability, not a style group. */
   customCss: never;
 }
