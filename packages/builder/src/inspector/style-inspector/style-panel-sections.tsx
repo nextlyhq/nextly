@@ -513,12 +513,22 @@ function useSectionRows(
   return { shown: shownProperties(listed), arrange: arranged.arrange };
 }
 
-/** "Inside its parent"'s rows, less those its Fill / Fit / Fixed draw. */
+/**
+ * "Inside its parent"'s rows, less those its Fill / Fit / Fixed draw, and
+ * Size's, less the Width that Inside its parent's Width draws: a block's
+ * width is set in one place. Size keeps its other rows (Min width among
+ * them, which a Row's Fill also writes).
+ */
 function withoutDrawn(
   key: InspectorSectionKey,
   listed: readonly InspectedStyleProperty[],
   drawn: ReadonlySet<string>
 ): readonly InspectedStyleProperty[] {
+  if (key === "size") {
+    return listed.filter(
+      property => property.property !== "width" || !drawn.has("width")
+    );
+  }
   if (key !== "inside-parent") return listed;
   return listed.filter(property => !drawn.has(property.property));
 }

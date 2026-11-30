@@ -1,0 +1,529 @@
+// @vitest-environment jsdom
+
+/**
+ * A block's width is set in one place: Width under "Inside its parent". Its
+ * Fixed number is drawn there, starting at the width the canvas draws the
+ * block at; Size keeps Min width and Max width and draws no Width of its own,
+ * except where "Inside its parent" isn't drawn (a style edited on its own).
+ * A Button's Full width is Width's Fill, read and written as one value.
+ */
+import {
+  BASE_BREAKPOINT,
+  clearBlocks,
+  DOCUMENT_FORMAT_VERSION,
+  findNode,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+  type BreakpointSet,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import * as React from "react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { useEditorState, type EditorState } from "../../editor-state";
+import {
+  planChildWidth,
+  type ChildFit,
+  type LayoutTiers,
+  type LayoutValues,
+  type ParentArrangement,
+} from "../../styles/plain-layout";
+import { InspectorPanel } from "../inspector-panel";
+
+import { StyleInspectorPanel } from "./style-inspector-panel";
+
+beforeAll(() => {
+  const element = window.Element.prototype as unknown as Record<
+    string,
+    unknown
+  >;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => {};
+  (window as unknown as Record<string, unknown>).ResizeObserver =
+    class ResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+});
+
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => {
+  cleanup();
+  clearBlocks();
+  vi.restoreAllMocks();
+});
+
+const BREAKPOINTS: BreakpointSet = {
+  viewport: [
+    { id: BASE_BREAKPOINT, label: "Desktop" },
+    { id: "md", label: "Tablet", maxWidth: 1024 },
+  ],
+  container: [],
+} as BreakpointSet;
+
+const STACK = {};
+const ROW = { display: "flex" };
+const GRID = { display: "grid" };
+
+function versionOf(type: string): number {
+  return coreBlocks.find(each => each.name === type)?.version ?? 1;
+}
+
+/** The props a block is placed with, which a Box and a Button need. */
+const CHILD_PROPS: Readonly<Record<string, Record<string, unknown>>> = {
+  "core/box": { as: "div" },
+  "core/button": { label: "Go", type: "button" },
+  "core/text": { text: "Hello" },
+};
+
+/** A Box arranged as given, holding one block of the given type. */
+function pageOf(
+  parentStyles: Record<string, string>,
+  childType: string,
+  childStyles?: Record<string, unknown>
+): BlockDocument {
+  return {
+    formatVersion: DOCUMENT_FORMAT_VERSION,
+    kind: "page",
+    nodes: [
+      {
+        id: "box",
+        type: "core/box",
+        version: versionOf("core/box"),
+        props: { as: "div" },
+        styles: { base: { base: parentStyles } },
+        slots: {
+          children: [
+            {
+              id: "child",
+              type: childType,
+              version: versionOf(childType),
+              props: CHILD_PROPS[childType] ?? {},
+              ...(childStyles === undefined
+                ? {}
+                : { styles: { base: { base: childStyles } } }),
+            } as BlockNode,
+          ],
+        },
+      } as BlockNode,
+    ],
+  } as BlockDocument;
+}
+
+let editorRef: EditorState | null = null;
+const editor = (): EditorState => editorRef!;
+
+function Host({
+  page,
+  canvasRoot,
+}: {
+  page: BlockDocument;
+  canvasRoot?: HTMLElement;
+}): React.JSX.Element {
+  const state = useEditorState({ initialDocument: page });
+  editorRef = state;
+  return (
+    <InspectorPanel
+      editor={state}
+      breakpoints={BREAKPOINTS}
+      breakpoint={BASE_BREAKPOINT}
+      canvasRoot={canvasRoot}
+    />
+  );
+}
+
+/** Opens a Style section by its key, if it is drawn and closed. */
+function openSection(key: string): void {
+  const header = document.querySelector<HTMLElement>(
+    `[data-section="${key}"] [data-slot="accordion-trigger"]`
+  );
+  if (header !== null && header.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(header);
+  }
+}
+
+/** The block of a page selected, Inside its parent and Size open. */
+function mountPage(page: BlockDocument, canvasRoot?: HTMLElement): void {
+  render(<Host page={page} canvasRoot={canvasRoot} />);
+  act(() => editor().select("child"));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+  openSection("inside-parent");
+  openSection("size");
+}
+
+function fields(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(
+    '[data-control="inside-parent"]'
+  );
+  if (found === null) throw new Error("no Inside its parent");
+  return found;
+}
+
+function section(key: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`[data-section="${key}"]`);
+  if (found === null) throw new Error(`no ${key} section`);
+  return found;
+}
+
+/** The raw rows a section draws, by property. */
+function rowsOf(key: string): string[] {
+  return [...section(key).querySelectorAll("[data-property]")].map(
+    row => row.getAttribute("data-property") ?? ""
+  );
+}
+
+function choose(axis: string, choice: string): void {
+  fireEvent.click(
+    within(within(fields()).getByRole("radiogroup", { name: axis })).getByRole(
+      "radio",
+      { name: choice }
+    )
+  );
+}
+
+function chosen(axis: string): string | undefined {
+  const group = within(fields()).getByRole("radiogroup", { name: axis });
+  return within(group)
+    .getAllByRole("radio")
+    .find(radio => radio.getAttribute("aria-checked") === "true")
+    ?.textContent?.trim();
+}
+
+function stored(): Record<string, unknown> {
+  const node = findNode(editor().document.nodes, "child");
+  const styles = node?.styles as
+    | Record<string, Record<string, Record<string, unknown>>>
+    | undefined;
+  return styles?.base?.base ?? {};
+}
+
+describe("one Width, under Inside its parent", () => {
+  const blocks = ["core/text", "core/image", "core/box", "core/button"];
+  const parents = [
+    ["a Stack", STACK],
+    ["a Row", ROW],
+    ["a Grid", GRID],
+  ] as const;
+
+  for (const type of blocks) {
+    for (const [name, parent] of parents) {
+      it(`is the one Width for ${type} in ${name}, its Fixed number there`, () => {
+        mountPage(pageOf(parent, type));
+        expect(
+          within(fields()).getAllByRole("radiogroup", { name: "Width" })
+        ).toHaveLength(1);
+        // Size keeps the limits and draws no Width of its own.
+        expect(rowsOf("size")).not.toContain("width");
+        expect(rowsOf("size")).toEqual(
+          expect.arrayContaining(["minWidth", "maxWidth"])
+        );
+        choose("Width", "Fixed");
+        expect(within(fields()).getByLabelText("Width set")).toBeDefined();
+        // A width of its own now, still not drawn a second time in Size.
+        expect(stored().width).toBeDefined();
+        expect(rowsOf("size")).not.toContain("width");
+        expect(rowsOf("size")).toEqual(
+          expect.arrayContaining(["minWidth", "maxWidth"])
+        );
+      });
+    }
+  }
+
+  it("gives Size its Width back while the width reads Custom, so the value set is never hidden", () => {
+    // A grow of 3 is no choice of Width's: it reads Custom.
+    mountPage(pageOf(ROW, "core/text", { flexGrow: "3", width: "40%" }));
+    expect(chosen("Width")).toBeUndefined();
+    expect(rowsOf("size")).toContain("width");
+  });
+});
+
+describe("Fixed, starting at the width the block is drawn at", () => {
+  /** A canvas drawing the Box and its Image, the Image at a measured width. */
+  function canvasDrawing(width: string): HTMLElement {
+    const canvasRoot = document.createElement("div");
+    canvasRoot.innerHTML =
+      '<div data-nx-node="box"><img data-nx-node="child" alt=""></div>';
+    document.body.append(canvasRoot);
+    const image = canvasRoot.querySelector('[data-nx-node="child"]');
+    const real = window.getComputedStyle.bind(window);
+    // jsdom lays nothing out, so the drawn width is given.
+    vi.spyOn(window, "getComputedStyle").mockImplementation(((
+      element: Element,
+      pseudo?: string | null
+    ) => {
+      if (element === image) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: "ltr",
+          display: "block",
+          width,
+        } as unknown as CSSStyleDeclaration;
+      }
+      return real(element, pseudo);
+    }) as typeof window.getComputedStyle);
+    return canvasRoot;
+  }
+
+  it("starts a 580px image at 580, rounded as people say it", () => {
+    const canvasRoot = canvasDrawing("579.6px");
+    try {
+      mountPage(pageOf(STACK, "core/image"), canvasRoot);
+      choose("Width", "Fixed");
+      expect(stored().width).toBe("580px");
+      expect(
+        (within(fields()).getByLabelText("Width set") as HTMLInputElement).value
+      ).toBe("580px");
+    } finally {
+      canvasRoot.remove();
+    }
+  });
+
+  it("starts from the drawn width again after Fill, not from a width cleared", () => {
+    const canvasRoot = canvasDrawing("580px");
+    try {
+      mountPage(pageOf(STACK, "core/image", { width: "12rem" }), canvasRoot);
+      choose("Width", "Fill");
+      choose("Width", "Fixed");
+      expect(stored().width).toBe("580px");
+    } finally {
+      canvasRoot.remove();
+    }
+  });
+});
+
+describe("the child rows in a Row", () => {
+  it("keeps Grow, Shrink, Starting size and Order in view, whatever Width reads", () => {
+    for (const choice of ["Fill", "Fit", "Fixed"]) {
+      mountPage(pageOf(ROW, "core/text"));
+      choose("Width", choice);
+      expect(rowsOf("inside-parent")).toEqual(
+        expect.arrayContaining(["flexGrow", "flexShrink", "flexBasis", "order"])
+      );
+      // No fold holds them.
+      expect(section("inside-parent").textContent).not.toMatch(/More/);
+      cleanup();
+    }
+  });
+});
+
+describe("a Button's Full width", () => {
+  // The display the Button's own styles draw it with, which the canvas's
+  // cascade gives the panel in the app: an inline-block, as wide as its
+  // label until given a width.
+  const BUTTON = { display: "inline-block" };
+  const button = (parent: Record<string, string>) =>
+    pageOf(parent, "core/button", BUTTON);
+  const fullWidth = () =>
+    within(section("size")).getByRole("switch", { name: "Full width" });
+  const on = () => fullWidth().getAttribute("aria-checked") === "true";
+
+  it("reads Fill when turned on, and turns off when Width is Fit", () => {
+    for (const parent of [STACK, ROW, GRID]) {
+      mountPage(button(parent));
+      // From Fit: a Grid's cell stretches an untouched Button, which reads
+      // Fill there already.
+      choose("Width", "Fit");
+      expect(on()).toBe(false);
+      fireEvent.click(fullWidth());
+      expect(on()).toBe(true);
+      expect(chosen("Width")).toBe("Fill");
+      choose("Width", "Fit");
+      expect(on()).toBe(false);
+      choose("Width", "Fill");
+      expect(on()).toBe(true);
+      fireEvent.click(fullWidth());
+      expect(chosen("Width")).toBe("Fit");
+      cleanup();
+    }
+  });
+
+  it("reads a Grid's stretched Button as Full width, as Width reads it Fill", () => {
+    mountPage(button(GRID));
+    expect(chosen("Width")).toBe("Fill");
+    expect(on()).toBe(true);
+  });
+
+  it("writes nothing on an untouched Button", () => {
+    for (const parent of [STACK, ROW]) {
+      mountPage(button(parent));
+      expect(on()).toBe(false);
+      expect(chosen("Width")).toBe("Fit");
+      expect(stored()).toEqual(BUTTON);
+      cleanup();
+    }
+  });
+
+  it("turned on and off again, leaves a Row's Button as it was", () => {
+    mountPage(button(ROW));
+    fireEvent.click(fullWidth());
+    expect(on()).toBe(true);
+    fireEvent.click(fullWidth());
+    expect(stored()).toEqual(BUTTON);
+    expect(chosen("Width")).toBe("Fit");
+  });
+
+  it("turned on and off again, leaves a Stack's Button as wide as its label", () => {
+    mountPage(button(STACK));
+    fireEvent.click(fullWidth());
+    expect(on()).toBe(true);
+    fireEvent.click(fullWidth());
+    // Fit's own width: an inline-block Button's automatic width is its
+    // content's, so the two draw the same.
+    expect(stored()).toEqual({ ...BUTTON, width: "fit-content" });
+    expect(chosen("Width")).toBe("Fit");
+  });
+});
+
+describe("a Button style, edited on its own", () => {
+  it("draws Width in its Size group, where no parent is known", () => {
+    const document = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [
+        {
+          id: "child",
+          type: "core/button",
+          version: versionOf("core/button"),
+          props: CHILD_PROPS["core/button"],
+        },
+      ],
+    } as unknown as BlockDocument;
+    const stand = {
+      document,
+      selectedId: "child",
+      selection: { ids: ["child"], primary: "child" },
+      applyAll: vi.fn(() => document),
+      apply: vi.fn(() => document),
+      select: vi.fn(),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      canUndo: false,
+      canRedo: false,
+      undoDepth: 0,
+      lockRefusalFor: () => undefined,
+      composed: () => undefined,
+    } as unknown as EditorState;
+    render(
+      <StyleInspectorPanel
+        editor={stand}
+        target={{
+          kind: "shared",
+          worn: [],
+          style: { id: "cls-1", name: "Primary", styles: {} } as never,
+          readOnly: undefined,
+          write: async () => undefined,
+        }}
+      />
+    );
+    openSection("size");
+    expect(document.nodes).toHaveLength(1);
+    expect(
+      globalThis.document.querySelector('[data-control="inside-parent"]')
+    ).toBeNull();
+    expect(rowsOf("size")).toEqual(
+      expect.arrayContaining(["width", "minWidth", "maxWidth"])
+    );
+  });
+});
+
+describe("what Fill, Fit and Fixed write", () => {
+  /** A block with no values of its own, laid out as given. */
+  function tiersOf(values: LayoutValues = {}): LayoutTiers {
+    return {
+      order: ["base"],
+      own: () => values,
+      inForce: () => values,
+    };
+  }
+  const writesOf = (
+    parent: ParentArrangement,
+    choice: ChildFit,
+    values?: LayoutValues
+  ) =>
+    Object.fromEntries(
+      planChildWidth(tiersOf(values), "base", parent, choice, "300px").map(
+        write => [write.property, write.value]
+      )
+    );
+
+  it("writes what each choice wrote before, so stored blocks render the same", () => {
+    expect({
+      flow: [
+        writesOf("flow", "fill"),
+        writesOf("flow", "fit"),
+        writesOf("flow", "fixed"),
+      ],
+      inlineFlow: [writesOf("flow", "fill", { display: "inline-block" })],
+      column: [
+        writesOf("column", "fill"),
+        writesOf("column", "fit"),
+        writesOf("column", "fixed"),
+      ],
+      row: [
+        writesOf("row", "fill"),
+        writesOf("row", "fit"),
+        writesOf("row", "fixed"),
+      ],
+      grid: [
+        writesOf("grid", "fill"),
+        writesOf("grid", "fit"),
+        writesOf("grid", "fixed"),
+      ],
+    }).toEqual({
+      flow: [{ width: null }, { width: "fit-content" }, { width: "300px" }],
+      inlineFlow: [{ width: "100%" }],
+      column: [
+        { width: null, alignSelf: "stretch" },
+        { width: "fit-content", alignSelf: null },
+        { width: "300px", alignSelf: null },
+      ],
+      row: [
+        {
+          flexGrow: "1",
+          flexShrink: "1",
+          flexBasis: "0",
+          minWidth: "0",
+          width: null,
+        },
+        {
+          flexGrow: null,
+          flexShrink: null,
+          flexBasis: null,
+          minWidth: null,
+          width: null,
+        },
+        {
+          width: "300px",
+          flexShrink: "0",
+          flexGrow: null,
+          flexBasis: null,
+          minWidth: null,
+        },
+      ],
+      grid: [
+        { justifySelf: "stretch", width: null },
+        { width: "fit-content", justifySelf: null },
+        { width: "300px", justifySelf: null },
+      ],
+    });
+  });
+});

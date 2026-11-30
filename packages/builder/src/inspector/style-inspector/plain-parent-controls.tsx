@@ -7,6 +7,10 @@
  * hover. A Fit or Fixed block also gets Align: where the parent puts its
  * blocks, or this block's own Left, Center or Right.
  *
+ * A block's width is set here alone: Fixed draws its number under Width,
+ * starting at the width the block is drawn at, and Size draws no Width
+ * while this one reads a choice. A Button's Full width is Width's Fill.
+ *
  * Read and written through `plain-layout` by the parent's arrangement at the
  * device being edited: a Row stacked here is a column, and offers no Height.
  *
@@ -39,6 +43,7 @@ import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
 import { DraftInput, useApply, useLayoutTiers } from "./plain-layout-controls";
+import { RenderedLengths } from "./rendered-lengths";
 import {
   StyleTargetContext,
   type StyleFieldSurroundings,
@@ -117,8 +122,25 @@ const HEIGHT_LINES: Readonly<Record<ChildFit | "custom", string>> = {
   custom: "Custom: set another way, in Size.",
 };
 
-/** The size a Fixed choice starts from where none is set yet. */
+/**
+ * The size a Fixed choice starts from where none is set yet and the canvas
+ * hasn't said how wide the block is drawn.
+ */
 const STARTING_SIZE = { width: "320px", height: "200px" } as const;
+
+/**
+ * The width a Fixed choice starts from: the block's width as the canvas
+ * draws it, in whole pixels as people say a size, so choosing Fixed keeps
+ * the block where it is. The fallback where it isn't drawn, or draws no
+ * width of its own (an inline box reads `auto`).
+ */
+function startingWidth(drawn: string | undefined): string {
+  const pixels =
+    drawn?.endsWith("px") === true ? Number.parseFloat(drawn) : NaN;
+  return Number.isFinite(pixels) && pixels > 0
+    ? `${Math.round(pixels)}px`
+    : STARTING_SIZE.width;
+}
 
 /** What one axis offers: its choices' writes, and how a choice is planned. */
 interface Axis {
@@ -142,10 +164,11 @@ export function InsideParentFields({
   const sizing = useParentSizing(surroundings);
   const target = React.useContext(StyleTargetContext);
   const apply = useApply(surroundings, target);
+  const drawn = React.useContext(RenderedLengths).width;
   if (sizing === undefined) return null;
   const { parent, tiers, items, parentName } = sizing;
   const editing = surroundings.breakpoint;
-  const width = axisOf(tiers, editing, parent, "width", items);
+  const width = axisOf(tiers, editing, parent, "width", items, drawn);
   // Where a Fit or Fixed block sits: none while it fills, or under a Row,
   // whose Spread places its blocks.
   const place = offersChildPlace(parent, tiers.flow)
@@ -186,14 +209,15 @@ function axisOf(
   editing: string,
   parent: ParentArrangement,
   axis: ChildAxis,
-  items: ParentItems
+  items: ParentItems,
+  drawnWidth?: string
 ): Axis {
   const width = axis === "width";
   return {
     name: width ? "Width" : "Height",
     lines: width ? WIDTH_LINES : HEIGHT_LINES,
     size: readChildSize(tiers, editing, parent, axis, items),
-    start: width ? STARTING_SIZE.width : STARTING_SIZE.height,
+    start: width ? startingWidth(drawnWidth) : STARTING_SIZE.height,
     plan: (choice, size) =>
       planChildSize(tiers, editing, parent, axis, choice, size),
   };
@@ -311,9 +335,24 @@ function PlaceRow({
 }
 
 /**
- * The rows of "Inside its parent" that Width and Height draw in plain words
- * while each reads as a choice: they leave the raw rows, as Arrange's do,
- * and come back while that axis reads Custom. None where neither is drawn.
+ * The rows a block's share of a flex line is set by. Width's choices write
+ * them in a Row, and they stay in view under "Inside its parent" all the
+ * same: Grow, Shrink and Starting size say how the share is made, and a
+ * value typed there that no choice writes reads Width as Custom.
+ */
+const SHARE_ROWS: ReadonlySet<string> = new Set([
+  "flexGrow",
+  "flexShrink",
+  "flexBasis",
+]);
+
+/**
+ * The rows Width and Height draw in plain words while each reads as a
+ * choice: they leave the raw rows, as Arrange's do, and come back while that
+ * axis reads Custom. Width's own `width` among them, which Size then draws
+ * no row for, so a block's width is set in one place; its share of a Row
+ * stays in view ({@link SHARE_ROWS}). None where neither is drawn, as in a
+ * style edited on its own, whose Size keeps its Width.
  */
 export function useDrawnChildRows(
   surroundings: StyleFieldSurroundings
@@ -330,9 +369,46 @@ export function useDrawnChildRows(
     ) {
       continue;
     }
-    for (const row of childAxisRows(parent, axis, tiers.flow)) drawn.add(row);
+    const width = axis === "width";
+    if (width) drawn.add(axis);
+    for (const row of childAxisRows(parent, axis, tiers.flow)) {
+      if (!width || !SHARE_ROWS.has(row)) drawn.add(row);
+    }
   }
   return drawn;
+}
+
+/**
+ * A Button's Full width as Width's Fill: on while Width reads Fill, turned
+ * on by choosing Fill and off by choosing Fit, the block's own width, so the
+ * switch and Width always agree. `undefined` where Width isn't drawn (a
+ * style edited on its own), whose Full width sets the width itself.
+ */
+export function useFullWidth(
+  surroundings: StyleFieldSurroundings
+): FullWidth | undefined {
+  const sizing = useParentSizing(surroundings);
+  const target = React.useContext(StyleTargetContext);
+  const apply = useApply(surroundings, target);
+  if (sizing === undefined) return undefined;
+  const { parent, tiers, items } = sizing;
+  const editing = surroundings.breakpoint;
+  const width = axisOf(tiers, editing, parent, "width", items);
+  return {
+    on: width.size.choice === "fill",
+    writes: layoutWritesText(width.plan("fill")),
+    turn: on => apply(width.plan(on ? "fill" : "fit")),
+  };
+}
+
+/** Full width, read and written as Width's Fill. */
+export interface FullWidth {
+  /** Whether Width reads Fill. */
+  readonly on: boolean;
+  /** The CSS Fill writes in this parent, for the switch's hover hint. */
+  readonly writes: string;
+  /** Fill when turned on, Fit when off. */
+  readonly turn: (on: boolean) => void;
 }
 
 const NONE: ReadonlySet<string> = new Set();

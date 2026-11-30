@@ -490,6 +490,21 @@ function childSizeRows(
   }
 }
 
+/**
+ * Whether a Size row is the Width that "Inside its parent" draws instead:
+ * wherever the parent is known, a search for a width finds that one Width,
+ * which says how the block takes its place, and Size lists none of its own.
+ */
+function widthDrawnAbove(
+  key: StyleSection["key"],
+  property: { readonly property: string },
+  parent: ParentArrangement | undefined
+): boolean {
+  return (
+    key === "size" && property.property === "width" && parent !== undefined
+  );
+}
+
 /** Layout properties by their CSS names, as a search spells them. */
 function cssNamesOf(properties: readonly string[]): string[] {
   return properties.map(property => LAYOUT_CSS_NAMES[property] ?? property);
@@ -578,6 +593,7 @@ export function styleEntries(
         ...drawnRows(own, new Set()).map(withDrawnChoices),
         ...section.properties
           .filter(property => property.common)
+          .filter(property => !widthDrawnAbove(section.key, property, parent))
           .map(property => ({
             id: property.property,
             label: property.label,
