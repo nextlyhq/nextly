@@ -145,6 +145,11 @@ describe("relativeTime", () => {
     expect(relativeTime(now + 20_000, now)).toBe("in under a minute");
     expect(relativeTime(now - 20_000, now)).toBe("just now");
   });
+
+  it("says the moment itself in the past tense: at its time a release has run", () => {
+    expect(relativeTime(now, now)).toBe("just now");
+    expect(relativeTime(now + 1, now)).toBe("in under a minute");
+  });
 });
 
 describe("releaseTimeOfDay", () => {
