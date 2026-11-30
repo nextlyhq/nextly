@@ -394,7 +394,7 @@ test.describe("the editing bar", () => {
       await expect(bar(page).locator("[data-edit-state]")).toHaveText("Hover");
       await expect(
         inspector(page).locator("[data-editing-state-line]")
-      ).toHaveText("You are editing the Hover look. Normal stays as it is.");
+      ).toHaveText("You are editing Hover. Normal stays as it is.");
       expect(await ground(), "the sections are tinted").not.toBe(normal);
       // The state chip is drawn in the state's colour, unlike the device.
       const [state, device] = await Promise.all([
