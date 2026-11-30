@@ -277,6 +277,16 @@ test.describe("pictures drawn inside a link or an option", () => {
         timeout: 60_000,
       });
       await openPanel(page, "Add");
+      // The browser's own record of long frames, from here on: a measure
+      // that exists whether the pictures are copies or not, so a run without
+      // them can be compared.
+      await page.evaluate(() => {
+        const frames: number[] = [];
+        Object.assign(window, { nxLongFrames: frames });
+        new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) frames.push(entry.duration);
+        }).observe({ type: "long-animation-frame" });
+      });
       await page.getByRole("tab", { name: "Saved sections" }).click();
       await page.evaluate(() => performance.clearMeasures());
       for (const title of titles) {
@@ -319,7 +329,12 @@ test.describe("pictures drawn inside a link or an option", () => {
         group =>
           `${String(group.length)} copies: ${ms(group.reduce((sum, copy) => sum + copy.total, 0))} with settles ${group.map(copy => copy.settle.toFixed(1)).join("/")}`
       );
+      const longFrames = await page.evaluate(
+        () =>
+          (window as unknown as { nxLongFrames?: number[] }).nxLongFrames ?? []
+      );
       const summary = [
+        `long frames ${String(longFrames.length)}, longest ${(longFrames.length === 0 ? 0 : Math.max(...longFrames)).toFixed(1)} ms, all ${longFrames.reduce((sum, value) => sum + value, 0).toFixed(1)} ms`,
         `${String(copies.length)} copies in ${String(frames.size)} frames`,
         `own cost longest ${ms(longestOf(own))}`,
         `steps longest: settle ${ms(longestOf(copies.map(copy => copy.settle)))}, clone ${ms(longestOf(copies.map(copy => copy.clone)))}, insert ${ms(longestOf(copies.map(copy => copy.insert)))}, match ${ms(longestOf(copies.map(copy => copy.match)))}`,
@@ -332,6 +347,9 @@ test.describe("pictures drawn inside a link or an option", () => {
         description: summary,
       });
       console.log(`picture copies — ${summary}`);
+      // A baseline run draws the pictures as the renderer does, with no
+      // copies to count: it only reports the panel's long frames.
+      if (process.env.NEXTLY_E2E_PICTURE_BASELINE === "1") return;
       expect(timings.length).toBeGreaterThanOrEqual(20);
       // A frame's budget: no copy's own work (settling aside) holds the
       // panel up for longer.
