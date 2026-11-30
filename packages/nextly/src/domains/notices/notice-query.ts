@@ -38,6 +38,7 @@ import {
 
 import { NextlyError } from "../../errors";
 import { noticesTables } from "../../schemas/notices";
+import { affectedRowCount } from "../../shared/lib/affected-row-count";
 
 import type { NoticeIntent } from "./notice-kinds";
 
@@ -117,6 +118,11 @@ export interface NoticeQueryDb {
 
 interface DrizzleSelect {
   select(fields: Record<string, unknown>): { from(table: unknown): QueryChain };
+  update(table: unknown): {
+    set(values: Record<string, unknown>): {
+      where(condition: SQL | undefined): Promise<unknown>;
+    };
+  };
 }
 
 /** Each row's group key with its kind: a group never spans two kinds. */
@@ -185,6 +191,22 @@ export class NoticeQuery {
       .where(this.shown());
     // A driver may answer an aggregate as a string; the number is the same.
     return Number(row?.n ?? 0);
+  }
+
+  /**
+   * Set `values` on every row the filter matches, in one statement: for a
+   * write that covers whole groups anyway, such as "Mark all read".
+   *
+   * @returns how many rows changed
+   */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async update(values: Record<string, unknown>): Promise<number> {
+    const result = await this.drizzle()
+      .update(this.table)
+      .set(values)
+      .where(this.matches(this.table));
+    return affectedRowCount(result, this.db.dialect);
   }
 
   /**

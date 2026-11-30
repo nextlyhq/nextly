@@ -85,6 +85,19 @@ const failed = defineNoticeKind({
   group: data => data.address,
 });
 
+/** An alert whose check cannot answer now: its store is unreachable. */
+const unreachable = defineNoticeKind({
+  key: "test.unreachable",
+  intent: "operational",
+  label: "Unreachable",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: `${data.title} is unreachable` }),
+  resolve: async () => {
+    throw new Error("store unavailable");
+  },
+});
+
 /** What a person did that involves the reader. */
 const assigned = defineNoticeKind({
   key: "test.assigned",
@@ -113,6 +126,7 @@ beforeEach(() => {
   registerNoticeKind(failed);
   registerNoticeKind(assigned);
   registerNoticeKind(postsDown);
+  registerNoticeKind(unreachable);
 });
 
 const POSTS = defineCollection({
@@ -595,6 +609,75 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       }
     );
     expect(fixed?.readAt).toBeNull();
+  });
+
+  it("keeps open an alert re-reported with new content while the check asked, even within the same second", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const input = {
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+    };
+    await notices.record({ ...input, data: { title: "Email" } });
+    fixedNow = new Set(["s1"]);
+    // The same occurrence reported again, changed, as the check asks.
+    duringCheck = async () => {
+      await notices.record({ ...input, data: { title: "Mail" } });
+    };
+
+    expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
+  });
+
+  it("keeps groups whose keys differ only in case apart, on every dialect", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const [subjectId, address] of [
+      ["d1", "Orders.example.com"],
+      ["d2", "orders.example.com"],
+    ] as const) {
+      await notices.record({
+        kind: failed,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { address },
+      });
+    }
+    const page = await notices.find({
+      userId: alice,
+      tab: "alerts",
+      open: true,
+    });
+    expect(page.total).toBe(2);
+    expect(page.rows.map(row => row.group?.count)).toEqual([1, 1]);
+  });
+
+  it("leaves a kind's alerts open when its check fails, and still settles the others", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    await notices.record({
+      kind: unreachable,
+      userId: alice,
+      subjectId: "u1",
+      occurrence: "1",
+      data: { title: "Store" },
+    });
+    await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    fixedNow = new Set(["s1"]);
+
+    expect(await notices.counts(alice)).toMatchObject({ alerts: 1 });
+    const [open] = (
+      await notices.find({ userId: alice, tab: "alerts", open: true })
+    ).rows;
+    expect(open?.kind).toBe("test.unreachable");
   });
 
   it("refuses Done whole when the row named stands for a group with an alert still open", async () => {

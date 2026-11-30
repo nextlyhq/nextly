@@ -85,7 +85,7 @@ describe.each(availableDialects())(
           );
           const row = (id: string, userId = "u1", digest = "same-digest") =>
             "INSERT INTO nextly_notices (id, user_id, kind, subject_type, subject_id, occurrence, dedupe_key, created_at, updated_at) " +
-            `VALUES ('${id}', '${userId}', 'test.kind', 'thing', 't1', '1', '${digest}', ${at}, ${at})`;
+            `VALUES ('${id}', '${userId}', 'test.kind', 'thing', 't1', '1', '${digest}', ${at}, ${fresh.dialect === "sqlite" ? `${at}000` : at})`;
           // The digest is unique on the upgraded table too: a second row with
           // the same digest is refused by the database itself.
           await fresh.exec(row("a"));

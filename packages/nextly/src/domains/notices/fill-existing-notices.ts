@@ -21,7 +21,7 @@
  * @module domains/notices/fill-existing-notices
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, count, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 
 import { noticesTables } from "../../schemas/notices";
 
@@ -70,6 +70,9 @@ export async function fillExistingNotices(
     .update(t)
     .set({ intent: "operational", critical: true })
     .where(notYetAlerts);
-  await handle.update(t).set({ updatedAt: t.createdAt }).where(unordered);
+  // SQLite keeps `created_at` in seconds and `updated_at` in milliseconds.
+  const createdAt =
+    dialect === "sqlite" ? sql`${t.createdAt} * 1000` : t.createdAt;
+  await handle.update(t).set({ updatedAt: createdAt }).where(unordered);
   return Number(carried?.rows ?? 0);
 }

@@ -101,7 +101,8 @@ Each notice has its `title` and optional `body`, its `kind`, and its `subject`: 
 a `link` into the admin, and `gone: true` once the subject no longer exists. It also has its
 `intent` (`activity` for For you, `operational` for an alert), `critical`, `createdAt` and
 `updatedAt` (when it was last replaced), `readAt`, `resolvedAt` (when an alert was fixed), `doneAt`,
-and `group` (`{ key, count }` for a row that stands for a group, otherwise `null`).
+and `group` (`{ key, count }` for a row that stands for a group, otherwise `null`; `key` is an
+opaque identifier of the group, the same for every row of it).
 
 From server code, the Direct API does the same for a person you name:
 

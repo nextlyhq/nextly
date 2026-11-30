@@ -152,7 +152,8 @@ async function tellAsThePassWould(
   expect(session.ok(), await session.text()).toBe(true);
   const { user } = (await session.json()) as { user?: { id?: string } };
   expect(user?.id).toBeTruthy();
-  const now = Math.floor(Date.now() / 1000);
+  // `created_at` in seconds, `updated_at` in milliseconds, as SQLite keeps them.
+  const now = Date.now();
   const db = new DatabaseSync(E2E_DB);
   // The dev server holds the same file and may be writing: wait for its lock.
   db.exec("PRAGMA busy_timeout = 5000");
@@ -175,7 +176,7 @@ async function tellAsThePassWould(
           timezone: "UTC",
           ranAt: null,
         }),
-        now,
+        Math.floor(now / 1000),
         now
       );
     }

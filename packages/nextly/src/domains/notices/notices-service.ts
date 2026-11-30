@@ -674,17 +674,20 @@ export class NoticesService {
     // reads only the open members it stood for, and "Mark all read" only
     // the open alerts, never fixed ones that have left that view unseen.
     const open = input.open === true ? { open: true } : {};
+    if (!("ids" in input)) {
+      // Every unread one of the tab: one filtered statement, since every
+      // member of every group is covered anyway.
+      const reads = await this.queryFor(input.userId, {
+        unread: true,
+        tab: input.tab,
+        ...open,
+      });
+      return reads === null ? 0 : reads.query.update({ readAt: new Date() });
+    }
     // Named rows are looked up read or not: an open alert already read still
     // heads its group in Alerts, and opening it reads the members under it.
     // The write marks only those still unread.
-    const ids =
-      "ids" in input
-        ? await this.idsCovered(input.userId, open, input.ids)
-        : await this.idsCovered(
-            input.userId,
-            { unread: true, tab: input.tab, ...open },
-            undefined
-          );
+    const ids = await this.idsCovered(input.userId, open, input.ids);
     return this.updateByIds(ids, { readAt: new Date() }, [
       { column: "readAt", op: "IS NULL" },
     ]);
@@ -848,7 +851,10 @@ export class NoticesService {
       if (kind?.intent !== "operational") continue;
       const ids = [...subjects.keys()];
       for (let at = 0; at < ids.length; at += ID_CHUNK) {
-        const fixed = await subjectsFixed(kind, ids.slice(at, at + ID_CHUNK));
+        const fixed = await this.subjectsFixedOrNone(
+          kind,
+          ids.slice(at, at + ID_CHUNK)
+        );
         await this.closeFixed(
           kind,
           [...fixed].map(subjectId => ({
@@ -858,6 +864,30 @@ export class NoticesService {
           checkedAt
         );
       }
+    }
+  }
+
+  /**
+   * {@link subjectsFixed}, or none when the kind cannot answer now (its store
+   * unreachable, say): its alerts stay open, as an undecided check leaves
+   * them, and the other kinds are still asked, so one unhealthy kind never
+   * takes the Inbox down with it.
+   */
+  private async subjectsFixedOrNone<TData>(
+    kind: OperationalNoticeKind<TData>,
+    ids: readonly string[]
+  ): Promise<ReadonlySet<string>> {
+    try {
+      return await subjectsFixed(kind, ids);
+    } catch (error) {
+      this.deps.logger?.warn(
+        `Could not check whether "${kind.key}" alerts are fixed; they stay open.`,
+        {
+          kind: kind.key,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+      return new Set();
     }
   }
 
@@ -1094,16 +1124,10 @@ function groupKeyOf<TData>(
 ): string | null {
   const key = kind.group?.(data) ?? null;
   if (key === null) return null;
-  if (key.length > NOTICE_REFERENCE_MAX) {
-    throw NextlyError.internal({
-      logContext: {
-        detail: `A notice's group key must be at most ${NOTICE_REFERENCE_MAX} characters.`,
-        reason: "notice-group-too-long",
-        kind: kind.key,
-      },
-    });
-  }
-  return key;
+  // Stored as its digest: fixed in length, and compared exactly on every
+  // dialect, where MySQL's usual collation would fold "Team-A" and "team-a"
+  // into one group that PostgreSQL and SQLite keep apart.
+  return createHash("sha256").update(key).digest("hex");
 }
 
 /**

@@ -2,6 +2,8 @@
  * Whether a recording created its notice is told by the row that stands, and
  * never by an id the call generated but did not store.
  */
+import { createHash } from "node:crypto";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -47,6 +49,11 @@ const notice = {
   occurrence: "1",
   data: { n: 1 },
 };
+
+/** How a group key is stored: its SHA-256 digest, compared exactly everywhere. */
+function digestOf(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
+}
 
 describe("recording a notice", () => {
   it("does not report a notice created when the kept row vanished before its read-back", async () => {
@@ -158,7 +165,7 @@ describe("a repeat of a notice already recorded", () => {
     ];
     expect(written).toMatchObject({
       data: { n: 2, word: "b" },
-      groupKey: "b",
+      groupKey: digestOf("b"),
       readAt: null,
       doneAt: null,
       resolvedAt: null,
@@ -205,7 +212,7 @@ describe("who a notice is written for", () => {
     expect(upsert.mock.calls[0]?.[1]).toMatchObject({
       intent: "activity",
       critical: false,
-      groupKey: "w",
+      groupKey: digestOf("w"),
       readAt: null,
       resolvedAt: null,
       doneAt: null,

@@ -8,11 +8,12 @@
  *
  * The holders are found the way review work finds them (`rolesHolding`): the
  * roles granted the permission, the super-admin role, and every role
- * inheriting one of those. Each person holding one of those roles is then
- * asked the one access question (`hasPermission`), so an expired role or any
- * rule the access decision applies counts here exactly as it counts
- * everywhere else; a deactivated account is passed over. The same question decides, at read
- * time, whether a person still sees the kind's items.
+ * inheriting one of those. The people holding one of those roles are then
+ * answered all at once as review work answers them (`holderAnswers`): the
+ * roles in force each holds, read a statement per 500, so an expired role
+ * counts for nothing and a deactivated account is passed over, without a
+ * round trip per person. At read time, whether a person still sees the
+ * kind's items is the one access question (`hasPermission`).
  *
  * Read on the pool, never on a transaction: a caller asks before it opens
  * the transaction its writes go in.
@@ -22,7 +23,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { hasPermission } from "../../services/lib/permissions";
-import { rolesHolding } from "../workflows/holders";
+import { holderAnswers, holderKey, rolesHolding } from "../workflows/holders";
 
 import type { NoticeAudience } from "./notice-kinds";
 
@@ -59,36 +60,13 @@ export async function audienceHolders(
     });
     for (const row of rows) candidates.add(String(row.userId));
   }
-  const holders: string[] = [];
-  for (const userId of await activePeople(adapter, [...candidates])) {
-    if (await holdsAudience(userId, audience)) holders.push(userId);
-  }
-  return holders;
-}
-
-/**
- * Those of `ids` whose accounts exist and are active: a deactivated account
- * keeps its roles, but nobody signs in to read what it is sent.
- */
-async function activePeople(
-  adapter: DrizzleAdapter,
-  ids: readonly string[]
-): Promise<string[]> {
-  const active: string[] = [];
-  for (let at = 0; at < ids.length; at += ID_CHUNK) {
-    const rows = await adapter.select<{ id: unknown; isActive: unknown }>(
-      "users",
-      {
-        columns: ["id", "isActive"],
-        where: {
-          and: [
-            { column: "id", op: "IN", value: ids.slice(at, at + ID_CHUNK) },
-          ],
-        },
-      }
-    );
-    // SQLite stores a boolean as 0 or 1.
-    for (const row of rows) if (row.isActive) active.push(String(row.id));
-  }
-  return active;
+  const answers = await holderAnswers(
+    adapter,
+    [...candidates].map(id => ({ kind: "user" as const, id })),
+    audience.action,
+    audience.resource
+  );
+  return [...candidates].filter(
+    id => answers.get(holderKey({ kind: "user", id })) === "holds"
+  );
 }
