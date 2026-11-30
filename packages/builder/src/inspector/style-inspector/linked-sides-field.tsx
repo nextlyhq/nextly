@@ -161,10 +161,13 @@ export function LinkedSidesField({
     <div className="nx-linked-sides" data-linked="false">
       <div className="nx-inspector__field nx-linked-sides__head">
         <span className="nx-inspector__field-name">{label}</span>
-        <span className="nx-linked-sides__differ">
-          {agree ? "" : SIDE_LINK_WORDS.sidesDiffer}
+        {/* The row's control: what the sides do, and the toggle at its end. */}
+        <span className="nx-linked-sides__state">
+          <span className="nx-linked-sides__differ">
+            {agree ? "" : SIDE_LINK_WORDS.sidesDiffer}
+          </span>
+          {toggle}
         </span>
-        {toggle}
       </div>
       {sides.map(control => (
         <React.Fragment key={control.path.join(".")}>

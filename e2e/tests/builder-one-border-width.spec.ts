@@ -155,7 +155,8 @@ test.describe("one border width, and Custom on a shortcut", () => {
     const same = border.getByRole("button", { name: "Same on all sides" });
     await expect(same).toHaveAttribute("aria-pressed", "true");
 
-    const width = border.getByLabel("Width", { exact: true });
+    // A field's name is its label, then where its value comes from.
+    const width = border.getByRole("textbox", { name: /^Width\b/ });
     await width.fill("2");
     await width.press("Enter");
     await expect
@@ -167,7 +168,7 @@ test.describe("one border width, and Custom on a shortcut", () => {
     await expect(
       border.locator(".nx-style-inspector__field-label-text")
     ).toHaveText(["Top", "Right", "Bottom", "Left", "Style", "Color"]);
-    const top = border.getByLabel("Top", { exact: true });
+    const top = border.getByRole("textbox", { name: /^Top\b/ });
     await top.fill("4");
     await top.press("Enter");
     await expect
