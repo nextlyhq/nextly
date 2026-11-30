@@ -541,34 +541,10 @@ function keyLimitsWith(
   added: string,
   alwaysPresent: boolean
 ): JsonSchema {
-  const max = schema.maxProperties;
-  const min = schema.minProperties;
-  const ownAllOf = Array.isArray(schema.allOf) ? schema.allOf : [];
-  // Only the optional property needs conditions: one held to the operation's
-  // own most keys when it isn't sent, and one counting it towards the
-  // operation's least keys only when it is, so it can't stand in for one of
-  // the operation's own.
-  const conditions = alwaysPresent
-    ? []
-    : [
-        ...(typeof max === "number"
-          ? [
-              {
-                if: { not: { required: [added] } },
-                then: { maxProperties: max },
-              },
-            ]
-          : []),
-        ...(typeof min === "number"
-          ? [{ if: { required: [added] }, then: { minProperties: min + 1 } }]
-          : []),
-      ];
   return {
-    ...(typeof max === "number" ? { maxProperties: max + 1 } : {}),
-    ...(typeof min === "number" && alwaysPresent
-      ? { minProperties: min + 1 }
-      : {}),
-    ...(conditions.length > 0 ? { allOf: [...ownAllOf, ...conditions] } : {}),
+    ...(alwaysPresent
+      ? countsWithAlways(schema)
+      : countsWithWhenSent(schema, added)),
     ...(Object.hasOwn(schema, "propertyNames")
       ? {
           propertyNames: {
@@ -576,6 +552,48 @@ function keyLimitsWith(
           },
         }
       : {}),
+  };
+}
+
+/** A schema's own count of keys, when it states one. */
+function countOf(schema: JsonSchema, keyword: string): number | undefined {
+  const count = schema[keyword];
+  return typeof count === "number" ? count : undefined;
+}
+
+/** The key counts with one more property that is always there: both one higher. */
+function countsWithAlways(schema: JsonSchema): JsonSchema {
+  const max = countOf(schema, "maxProperties");
+  const min = countOf(schema, "minProperties");
+  return {
+    ...(max === undefined ? {} : { maxProperties: max + 1 }),
+    ...(min === undefined ? {} : { minProperties: min + 1 }),
+  };
+}
+
+/**
+ * The key counts with one more property, `added`, that is there only when
+ * sent. The most keys rise by one, and fall back to the operation's own when
+ * it isn't sent. The least keys rise by one only when it is, so it can't stand
+ * in for one of the operation's own. Both conditions join the operation's own
+ * `allOf`.
+ */
+function countsWithWhenSent(schema: JsonSchema, added: string): JsonSchema {
+  const max = countOf(schema, "maxProperties");
+  const min = countOf(schema, "minProperties");
+  const conditions = [
+    ...(max === undefined
+      ? []
+      : [{ if: { not: { required: [added] } }, then: { maxProperties: max } }]),
+    ...(min === undefined
+      ? []
+      : [{ if: { required: [added] }, then: { minProperties: min + 1 } }]),
+  ];
+  if (conditions.length === 0) return {};
+  const ownAllOf = Array.isArray(schema.allOf) ? schema.allOf : [];
+  return {
+    ...(max === undefined ? {} : { maxProperties: max + 1 }),
+    allOf: [...ownAllOf, ...conditions],
   };
 }
 
