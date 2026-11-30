@@ -81,6 +81,8 @@ import {
   type TierContext,
 } from "../inspector-sections";
 
+import { iconChosen } from "./icon-chosen";
+
 /** Which state × breakpoint the panel reads and writes, and what the site is. */
 export interface StyleInspectionOptions extends StyleControlOptions {
   /**
@@ -319,6 +321,7 @@ export function inspectStyle(
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
+    iconChosen: iconChosen(node),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which
@@ -818,6 +821,9 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   // author does not already see.
   disclosureIcon: "Icon",
   disclosurePosition: "Icon position",
+  // In a Button's own Icon section, where "Icon" already says whose they are.
+  iconSize: "Size",
+  iconGap: "Gap",
   // In the Background section, where "Background" already says whose it is;
   // the whole name was cut to "Background gradi…".
   backgroundGradient: "Gradient",

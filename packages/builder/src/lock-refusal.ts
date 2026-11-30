@@ -248,11 +248,18 @@ export function layersLockRefusalFor(
  * for one: the toolbar, the menus, the keyboard, a drag and the inspector.
  */
 function layersLockWording(found: LayersLockRefusalFacts): RefusalWording {
+  // Unlocked here but still locked on the saved page, which is what the
+  // server checks a change against: saving is the way forward, said short.
   if (found.code === "layers-locked-when-saved") {
-    return {
-      headline: `Save first: ${found.relation === "self" ? "this block" : found.label} is still locked on the saved page.`,
-      remedy: `Save, then ${found.verb} it.`,
-    };
+    return found.relation === "self"
+      ? {
+          headline: `Save first to ${found.verb} this unlocked block.`,
+          remedy: null,
+        }
+      : {
+          headline: `Save first to ${found.verb} this block.`,
+          remedy: `${found.label} is unlocked but not saved.`,
+        };
   }
   switch (found.relation) {
     case "self":
@@ -326,7 +333,9 @@ export function lockedBlockSentence(
   verb: LockedVerb
 ): string {
   const wording = lockedBlockWording(locked, subjectId, verb);
-  return `${wording.headline} ${wording.remedy}`;
+  return wording.remedy === null
+    ? wording.headline
+    : `${wording.headline} ${wording.remedy}`;
 }
 
 /**

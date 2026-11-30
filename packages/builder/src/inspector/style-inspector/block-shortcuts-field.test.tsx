@@ -53,7 +53,10 @@ function mount(
   type: string,
   styles?: BlockNode["styles"],
   target?: React.ComponentProps<typeof StyleInspectorPanel>["target"],
-  entries?: readonly unknown[]
+  entries?: readonly unknown[],
+  // A component's top block goes wherever the component is placed, so its
+  // parent is not known; a page's sits in the page.
+  kind: "page" | "component" = "page"
 ) {
   const block = (name: string, extra: Record<string, unknown>) => ({
     name,
@@ -83,7 +86,7 @@ function mount(
   );
   const document = {
     formatVersion: 1,
-    kind: "page",
+    kind,
     nodes: [
       {
         id: "n",
@@ -227,10 +230,46 @@ describe("a Button's Size and Full width", () => {
     expect(screen.getByText(/^Custom:/)).toBeDefined();
   });
 
-  it("writes a width of 100% for Full width", () => {
+  it("is Width's Fill in a known parent: on, it writes what Fill writes there", () => {
+    // An inline-block Button in the page's flow: Fill gives it the line's
+    // width, as Inside its parent's Fill writes it.
+    const editor = mount("core/button", {
+      base: { [BASE_BREAKPOINT]: { display: "inline-block" } },
+    });
+    open("Size");
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(fullWidth);
+    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
+      '"width":"100%"'
+    );
+  });
+
+  it("reads a block-level Button that fills its line as Full width, and turns it off to Fit", () => {
+    // Fill for a block-level box in flow is its automatic width, which
+    // writes no width; off is Fit's own width.
     const editor = mount("core/button");
     open("Size");
-    fireEvent.click(screen.getByRole("switch", { name: "Full width" }));
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(fullWidth);
+    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
+      '"width":"fit-content"'
+    );
+  });
+
+  it("writes a width of 100% for Full width where the parent is not known", () => {
+    const editor = mount(
+      "core/button",
+      undefined,
+      undefined,
+      undefined,
+      "component"
+    );
+    open("Size");
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(fullWidth);
     expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
       '"width":"100%"'
     );

@@ -116,6 +116,8 @@ describe("which tier shows without being asked", () => {
       // answer to whether it applies.
       "content",
       "focus-state",
+      // A Button's icon size and gap: only while it has an icon to size.
+      "icon-chosen",
       "icon-drawn",
       "more",
       "state",
@@ -190,5 +192,21 @@ describe("which tier shows without being asked", () => {
     expect(tierShows("focus-state", plain)).toBe(false);
     expect(tierShows("focus-state", { ...plain, state: "hover" })).toBe(false);
     expect(tierShows("focus-state", { ...plain, state: "focus" })).toBe(true);
+  });
+
+  it("shows a button's icon size and gap only while it has an icon", () => {
+    expect(placementOf("iconSize", "icon")).toMatchObject({
+      section: "icon",
+      tier: "icon-chosen",
+    });
+    expect(placementOf("iconGap", "icon")).toMatchObject({
+      section: "icon",
+      tier: "icon-chosen",
+    });
+    expect(tierShows("icon-chosen", plain)).toBe(false);
+    expect(tierShows("icon-chosen", { ...plain, iconChosen: false })).toBe(
+      false
+    );
+    expect(tierShows("icon-chosen", { ...plain, iconChosen: true })).toBe(true);
   });
 });

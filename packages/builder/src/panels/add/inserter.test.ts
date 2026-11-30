@@ -263,9 +263,12 @@ describe("catalogFrom", () => {
     expect(placed("core/list")).toEqual({ kind: "unordered", items: [""] });
     // The citation stays empty too.
     expect(placed("core/quote")).toEqual({ text: "" });
+    // Its icon's place is stored as its default, After, as its type is; no
+    // icon is chosen, so it draws as a plain button.
     expect(placed("core/button")).toEqual({
       label: "Get started",
       type: "button",
+      iconPlace: "after",
     });
   });
 
