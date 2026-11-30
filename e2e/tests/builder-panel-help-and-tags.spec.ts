@@ -195,13 +195,12 @@ async function chooseStyle(inspector: Locator): Promise<void> {
 /** Open every section of the tab shown, by its header alone. */
 async function openSections(inspector: Locator): Promise<void> {
   const closed = inspector.locator(
-    ".nx-style-inspector__section-trigger[aria-expanded=false]"
+    '[role=tabpanel][data-state=active] [data-section] [data-slot="accordion-trigger"][aria-expanded="false"]'
   );
   for (let open = 0; open < 30 && (await closed.count()) > 0; open++) {
-    const header = closed.first();
-    if (!(await header.isVisible())) break;
-    await header.click();
+    await closed.first().click();
   }
+  await expect(closed).toHaveCount(0);
 }
 
 /**
@@ -241,11 +240,14 @@ async function setInspectorWidth(
  * cut short where the control took their room. A label above its control,
  * and a spacing-box side, whose position names it, are not beside one.
  */
-async function crashedLabels(inspector: Locator): Promise<string[]> {
+async function crashedLabels(
+  inspector: Locator
+): Promise<{ crashes: string[]; measured: number }> {
   return inspector.evaluate(root => {
     const panel = root.querySelector("[role=tabpanel][data-state=active]");
-    if (panel === null) return ["no tab shown"];
+    if (panel === null) return { crashes: ["no tab shown"], measured: 0 };
     const found: string[] = [];
+    let measured = 0;
     for (const field of panel.querySelectorAll<HTMLElement>(
       ".nx-inspector__field"
     )) {
@@ -273,6 +275,7 @@ async function crashedLabels(inspector: Locator): Promise<string[]> {
       const box = control.getBoundingClientRect();
       const beside = box.top < said.bottom - 1 && box.bottom > said.top + 1;
       if (!beside) continue;
+      measured += 1;
       const gap = box.left - said.right;
       const cut = words.scrollWidth > words.clientWidth + 1;
       if (gap < 2 || cut) {
@@ -281,7 +284,7 @@ async function crashedLabels(inspector: Locator): Promise<string[]> {
         );
       }
     }
-    return found;
+    return { crashes: found, measured };
   });
 }
 
@@ -299,6 +302,9 @@ test.describe("the block panel's rows", () => {
       );
       const inspector = await openBuilder(page, id);
       const crashes: string[] = [];
+      // How many rows were measured beside their control: a run that opened
+      // no group would find no crash and prove nothing.
+      let measured = 0;
       for (const [index, block] of BLOCKS.entries()) {
         await select(
           page,
@@ -313,11 +319,14 @@ test.describe("the block panel's rows", () => {
             Math.abs(reached - width),
             `${block.type}: the panel at ${width}px`
           ).toBeLessThanOrEqual(1);
-          for (const crash of await crashedLabels(inspector)) {
+          const found = await crashedLabels(inspector);
+          measured += found.measured;
+          for (const crash of found.crashes) {
             crashes.push(`${block.type} at ${width}px: ${crash}`);
           }
         }
       }
+      expect(measured).toBeGreaterThan(BLOCKS.length * WIDTHS.length * 5);
       expect(crashes).toEqual([]);
     });
   });
@@ -402,12 +411,18 @@ test.describe("the block panel's rows", () => {
                   group.getBoundingClientRect().top
               );
         });
+      // Its Text group, where Color is, opened by its own header.
+      const text = inspector.getByRole("button", { name: /^Text(\b|$)/ });
+      if ((await text.first().getAttribute("aria-expanded")) !== "true") {
+        await text.first().click();
+      }
       const before = await below();
       expect(before).toBeGreaterThan(0);
-      const field = inspector.getByRole("textbox", {
-        name: "Color",
-        exact: true,
-      });
+      // The text's own Color, by the property its row holds: Background and
+      // Border name their colour rows "Color" too.
+      const field = inspector.locator(
+        '.nx-style-inspector__property[data-property="color"] input[data-slot="input"]'
+      );
       await field.fill("#1d2b6b");
       await field.press("Enter");
       await expect(
