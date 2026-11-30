@@ -899,6 +899,68 @@ describe("what the editor reads before anyone asks for it", () => {
     ]);
   });
 
+  it("offers the latest refused heading link, when a second is refused before the first notice is closed", () => {
+    openEditor();
+    const onPlacementRefused = editorOptions?.onPlacementRefused as (
+      r: unknown,
+      edit: unknown
+    ) => void;
+    /** A link typed on the heading inside the linked card, refused. */
+    const refuse = (href: string, applyInstead: () => null) => {
+      const props = { text: "Plans", href };
+      act(() => {
+        onPlacementRefused(
+          {
+            id: "h",
+            verdict: {
+              allowed: false,
+              reason: "content-model",
+              blockType: "core/heading",
+              kind: "linked-heading",
+              refusedBy: { kind: "linked-heading", type: "core/card", id: "k" },
+            },
+          },
+          {
+            ops: [{ kind: "update", id: "h", patch: { props } }],
+            result: {
+              formatVersion: 1,
+              kind: "page",
+              nodes: [
+                {
+                  id: "k",
+                  type: "core/card",
+                  version: 1,
+                  props: { link: "/pricing" },
+                  slots: {
+                    children: [
+                      { id: "h", type: "core/heading", version: 1, props },
+                    ],
+                  },
+                },
+              ],
+            },
+            applyInstead,
+          }
+        );
+      });
+    };
+    const first = vi.fn(() => null);
+    const latest = vi.fn(() => null);
+    refuse("/plans", first);
+    refuse("/offers", latest);
+    const buttons = document.querySelectorAll<HTMLButtonElement>(
+      '[data-recorder="notice-action"]'
+    );
+    expect(buttons).toHaveLength(1);
+    act(() => buttons[0]?.click());
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { kind: "update", id: "k", patch: { props: { link: "/offers" } } },
+      ])
+    );
+  });
+
   it("builds the editor under the same caps the canvas draws under, so an apply agrees with the preflight", () => {
     // The insert preflight and the canvas both judge under the site's caps;
     // an editor built under the engine's defaults refuses, silently, an edit

@@ -350,6 +350,27 @@ describe("the link's name", () => {
     expect(names).toEqual(["Post 1", "Post 2"]);
   });
 
+  it("names nothing by a heading an entry fills where the render has no pass to fill it", () => {
+    const card = node("k", "core/card", { link: "/blog" }, [
+      {
+        ...heading("h", "Template title"),
+        bindings: { text: { $bind: "title", source: "item" } },
+      },
+    ]);
+    expect(
+      stretchedLinkName({
+        node: card,
+        label: "",
+        title: undefined,
+        address: "/blog",
+        // An entry being drawn, with no item binding pass on the context.
+        reading: headingReadingOf(
+          createStandaloneContext({ item: { id: "1", title: "Post 1" } })
+        ),
+      })
+    ).toBe("/blog");
+  });
+
   it("passes over a heading the entry's conditions hide, for the next one shown", () => {
     const fieldShapes: BlocksFieldShapes = {
       fieldsOf: ref =>

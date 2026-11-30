@@ -730,12 +730,14 @@ function placementSentence(refusal: LocatedPlacementBreak): string {
  * What a placement refusal offers beside its sentence, where it offers
  * anything: a heading's link used for the linked box around it, applied in
  * place of the refused edit, as one edit an Undo reverses. The notice stays
- * until it is pressed or dismissed, so a keyboard reaches it.
+ * until it is pressed or dismissed, so a keyboard reaches it. Keyed, so a
+ * later refusal of the same kind takes its place, and its button acts on
+ * the latest edit refused rather than an earlier one.
  */
 function placementOffer(
   refusal: LocatedPlacementBreak,
   edit: RefusedEdit | undefined
-): { action?: { label: string; run: () => void } } {
+): { action?: { label: string; run: () => void }; key?: string } {
   const offer =
     edit === undefined
       ? undefined
@@ -748,8 +750,12 @@ function placementOffer(
         edit.applyInstead(offer.ops);
       },
     },
+    key: PLACEMENT_OFFER_KEY,
   };
 }
+
+/** The kind of news a placement refusal's offer is, newest first. */
+const PLACEMENT_OFFER_KEY = "placement-offer";
 
 /**
  * What the canvas's inline editing and the inspector share:

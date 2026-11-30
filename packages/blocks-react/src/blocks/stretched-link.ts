@@ -107,8 +107,15 @@ const HEADING_BLOCK = "core/heading";
  * page's bindings are already filled and its hidden blocks already gone.
  */
 export interface HeadingReading {
-  readonly fill: (node: BlockNode) => BlockNode["props"];
+  /** Its props as drawn, or `undefined` where its words can't be known. */
+  readonly fill: (node: BlockNode) => BlockNode["props"] | undefined;
   readonly shown: (node: BlockNode) => boolean;
+}
+
+/** Whether a block's words are filled by the list entry it is drawn for. */
+function filledByEntry(node: BlockNode): boolean {
+  const binding = node.bindings?.text as { source?: unknown } | undefined;
+  return binding?.source === "item";
 }
 
 /** How a container drawn in `ctx` reads the blocks inside it. */
@@ -117,8 +124,13 @@ export function headingReadingOf(ctx: PageContext): HeadingReading | undefined {
   if (ctx.item === undefined) return undefined;
   const held = ctx.heldConditions;
   return {
-    fill: node =>
-      run === undefined ? node.props : fillItemBindings(node, ctx, run).props,
+    // With no pass to fill them (a render the route did not prepare), words
+    // the entry fills are not known here: such a heading names nothing,
+    // rather than by the template's words the visitor never sees.
+    fill: node => {
+      if (run !== undefined) return fillItemBindings(node, ctx, run).props;
+      return filledByEntry(node) ? undefined : node.props;
+    },
     shown: node =>
       conditionAllows(node, ctx, held === undefined ? {} : { held }),
   };
@@ -154,7 +166,7 @@ function headingWordsIn(
   if (node.type === COLLECTION_LIST_TYPE) return undefined;
   if (node.type === HEADING_BLOCK) {
     const props = reading === undefined ? node.props : reading.fill(node);
-    const words = asOneLine(text(props.text));
+    const words = asOneLine(text(props?.text));
     if (words !== "") return words;
   }
   return firstHeadingWords(Object.values(node.slots ?? {}).flat(), reading);
