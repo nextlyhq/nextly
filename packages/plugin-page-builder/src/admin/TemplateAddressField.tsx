@@ -37,6 +37,7 @@ import {
   TEMPLATE_ROUTING_ROUTE_PATH,
   type TemplateRoutingAccess,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 export interface TemplateAddressFieldProps<
   TFieldValues extends FieldValues = FieldValues,
@@ -99,7 +100,7 @@ export function addressFieldView(
         ? { editable: true, note: null, locked: false }
         : {
             editable: false,
-            note: "Only someone allowed to manage template routing can set or change this address.",
+            note: TEMPLATE_ROUTING_WORDS.onlyTheyCanSetThis,
             locked: true,
           };
   }

@@ -318,6 +318,20 @@ export function fluidExampleParts(
 }
 
 /**
+ * The import preview's words for a file's colors: the groups it adds, the
+ * question where its colors without a group go, and the panel's message
+ * about what an import skipped, which stays until dismissed.
+ */
+export const IMPORT_COLOR_WORDS = {
+  newGroup: "New group",
+  withoutGroup: "Colors without a group",
+  putInto: "Put colors without a group in:",
+  newGroupOption: "New group…",
+  groupName: "Group name",
+  dismiss: "Dismiss",
+} as const;
+
+/**
  * A style editor's sample: the style drawn on its block in each state, under
  * a header naming the device and the page's mode it is drawn at.
  */

@@ -45,8 +45,11 @@ export function identityOfKey(key: string): string | undefined {
 const ZERO = /^[+-]?0*(?:\.0*)?(?:[a-z%]+)?$/i;
 
 /**
- * The site's spacing variables, smallest first, the order a scale is read
- * in. One with no single size (fluid, or through a function) goes last.
+ * The site's spacing variables in the order an author put them in Design,
+ * and smallest first, the order a scale is read in, for any the site's order
+ * doesn't name (all of them, on a site where no one ordered the spacing).
+ * One with no single size (fluid, or through a function) goes last among
+ * those.
  */
 export function spacingPresets(
   control: StyleControl,
@@ -55,12 +58,17 @@ export function spacingPresets(
 ): readonly SiteVariable[] {
   const size = (variable: SiteVariable): number =>
     lengthInPx(variable.value) ?? Number.POSITIVE_INFINITY;
-  return variablesFor(control.leaf, tokens, mode)
-    .filter(
-      variable =>
-        variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
-    )
+  // As Design lists them: `variablesFor` keeps the site's stored order.
+  const listed = variablesFor(control.leaf, tokens, mode).filter(
+    variable =>
+      variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
+  );
+  const named = new Set(tokens?.order ?? []);
+  const ordered = listed.filter(variable => named.has(variable.identity));
+  const rest = listed
+    .filter(variable => !named.has(variable.identity))
     .sort((a, b) => size(a) - size(b));
+  return [...ordered, ...rest];
 }
 
 /**

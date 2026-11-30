@@ -1627,7 +1627,7 @@ describe("an unbind that can't be applied as planned", () => {
     );
     await openUnbind();
     expect((await screen.findByRole("status")).textContent).toBe(
-      "The unbind could not be planned. Try again."
+      "Couldn't disconnect it. Try again."
     );
     expect(vi.mocked(editor.apply)).not.toHaveBeenCalled();
   });
@@ -1656,8 +1656,8 @@ describe("an unbind that can't be applied as planned", () => {
         answer: { kept: "visitor", value: "Spring sale", reason: "" },
       });
     });
-    expect((await screen.findByRole("status")).textContent).toMatch(
-      /binding changed/
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "This connection changed. Try disconnecting again."
     );
     expect(vi.mocked(editor.apply)).not.toHaveBeenCalled();
   });

@@ -54,7 +54,11 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
-import { PROPERTY_WORDS, propertyCount } from "../glossary/words";
+import {
+  MESSAGE_WORDS,
+  PROPERTY_WORDS,
+  propertyCount,
+} from "../glossary/words";
 import {
   editedComponent,
   EXPOSURE_TYPE_LABEL,
@@ -778,8 +782,8 @@ function ExposedSlotRow({
       <span
         className="nx-component-field__type"
         role="img"
-        aria-label="Blocks each use adds"
-        title="Blocks each use adds"
+        aria-label={MESSAGE_WORDS.slotWhereEachPageAdds}
+        title={MESSAGE_WORDS.slotWhereEachPageAdds}
       >
         <SquareDashed size={15} aria-hidden="true" />
       </span>

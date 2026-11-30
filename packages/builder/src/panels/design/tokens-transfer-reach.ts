@@ -27,6 +27,7 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
+import { EDITOR_WORDS } from "../../editor-words";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import type { ImportExtras } from "./tokens-transfer-extras";
@@ -109,7 +110,7 @@ function rowsThatReach(
   for (const [role, reason] of why) {
     delete rows[role];
     refused.push(
-      `Site text: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because ${reason}.`
+      `${EDITOR_WORDS.siteText}: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because ${reason}.`
     );
   }
   const { siteText: _all, ...rest } = site;
