@@ -105,7 +105,7 @@ function repeatText(activity: Activity): string {
 
 /**
  * The width from which a row's title says the whole phrase: Tailwind's `xl`. Below it the title
- * keeps who acted and what they did ("Claude Code saved Doc 1"), and what stood behind them
+ * keeps who acted and what they did ("Docs Agent saved Doc 1"), and what stood behind them
  * (for Sara, from the command line, approved on phone) moves to the meta line, so the
  * sentence's verb is not pushed past what the row shows.
  */
@@ -156,8 +156,8 @@ function activitySubject(activity: Activity, settings: boolean): string {
 
 /**
  * What a row's title says: who did what to which document, and how many times. Wide, the actor
- * with who stood behind them ("Claude Code, for Ana, approved on phone,") is the sentence's
- * subject; `narrow`, only its lead ("Claude Code"), the clauses going to the meta line.
+ * with who stood behind them ("Docs Agent, for Ana, approved on phone,") is the sentence's
+ * subject; `narrow`, only its lead ("Docs Agent"), the clauses going to the meta line.
  */
 function activityTitle(row: ActivityRow, narrow: boolean): string {
   const { activity, settings } = row;

@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-On screens narrower than 80rem, a Team activity row says who did what in its title ("Claude Code saved Spring launch announcement") and puts what stood behind it on the line beneath ("for Sara Malik · approved on phone · Posts"), so the verb is no longer cut off. A screen reader still hears the whole sentence, and wider screens are unchanged.
+On screens narrower than 80rem, a Team activity row says who did what in its title ("Docs Agent saved Spring launch announcement") and puts what stood behind it on the line beneath ("for Sara Malik · approved on phone · Posts"), so the verb is no longer cut off. A screen reader still hears the whole sentence, and wider screens are unchanged.
