@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 Type sizes, spacing, radius, shadows and text styles can be put in any order in the Design panel, as colors are: drag a row, choose "Move up" or "Move down" in its ⋯ menu, or press Alt+Up and Alt+Down on it. Undo takes a move back. Every author sees the same order, and the pickers in a block's Style tab list values and text styles in it. A move changes no code name and no value, and doesn't change the site's CSS.

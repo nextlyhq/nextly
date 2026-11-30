@@ -42,7 +42,7 @@ import {
 import { Lock } from "lucide-react";
 import * as React from "react";
 
-import { DESIGN_ORDER_WORDS, EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../editor-words";
 import {
   useQueuedStyles,
   type SharedStylesHost,
