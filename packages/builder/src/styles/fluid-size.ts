@@ -104,7 +104,8 @@ export const SAMPLE_CURVE: PreviewCurve = { ceiling: 40, half: 24, floor: 11 };
 export const SPECIMEN_CURVE: PreviewCurve = {
   ceiling: 24,
   half: 16,
-  floor: 11,
+  // Low enough that ordinary small sizes (12px, 13px) stay apart.
+  floor: 8,
 };
 
 /**

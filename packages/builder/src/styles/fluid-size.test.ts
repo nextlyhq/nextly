@@ -110,6 +110,15 @@ describe("a text preview's size", () => {
     expect(Math.max(...drawn)).toBeLessThanOrEqual(SAMPLE_CURVE.ceiling);
   });
 
+  it("keeps small type sizes apart in the specimen", () => {
+    const drawn = [12, 13, 14, 16].map(
+      px => previewTextPx(`${String(px)}px`, 1280, SPECIMEN_CURVE) ?? 0
+    );
+    for (let at = 1; at < drawn.length; at += 1) {
+      expect(drawn[at] ?? 0).toBeGreaterThan(drawn[at - 1] ?? Infinity);
+    }
+  });
+
   it("is nothing for a value it cannot measure", () => {
     expect(previewTextPx("var(--x)", 1280, SAMPLE_CURVE)).toBeUndefined();
   });

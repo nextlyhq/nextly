@@ -127,10 +127,15 @@ function previewPx(
   measured: MeasuredText | undefined,
   width: number
 ): number {
+  // A row following a text style draws the style's size at the canvas's
+  // width, which only the canvas can say; its base size is the fallback.
+  const fromCanvas =
+    row.follows !== undefined && measured !== undefined
+      ? `${String(measured.px)}px`
+      : undefined;
+  const size = fromCanvas ?? row.size;
   const written =
-    row.size === undefined
-      ? undefined
-      : previewTextPx(row.size, width, SAMPLE_CURVE);
+    size === undefined ? undefined : previewTextPx(size, width, SAMPLE_CURVE);
   const fallback = `${String(measured?.px ?? 16)}px`;
   return (
     written ??

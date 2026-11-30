@@ -389,6 +389,33 @@ describe("a row following a text style", () => {
     styles: { base: { base: { fontSize: "56px", lineHeight: 1.05 } } },
   };
 
+  it("previews at the size the canvas measures once measured, not the style's base size", async () => {
+    // The style writes 56px at its base; the canvas draws Body at 24px
+    // (the style's size at this width, say).
+    const page = document.createElement("div");
+    page.className = "nx-pb-page";
+    page.style.fontSize = "24px";
+    document.body.append(page);
+    try {
+      render(
+        <Hosted
+          tokens={{ ...SITE, siteText: { body: { textStyle: display.id } } }}
+          groups={["type", "fonts"]}
+          classes={[display]}
+        />
+      );
+      const sample = (): number =>
+        Number.parseFloat(
+          siteRow(/^Body/).querySelector<HTMLElement>(".nx-site-text__preview")
+            ?.style.fontSize ?? ""
+        );
+      // 24px on the samples' curve: 40 × 24 / (24 + 24).
+      await waitFor(() => expect(sample()).toBe(20));
+    } finally {
+      page.remove();
+    }
+  });
+
   it("is chosen in its popup, keeping the row's own values, and says so", async () => {
     const onChange = vi.fn();
     render(
