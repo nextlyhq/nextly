@@ -309,3 +309,67 @@ describe("a shadow in the design-token file", () => {
     );
   });
 });
+
+describe("a shadow whose colour is drawn at an opacity", () => {
+  const soft = shadow(
+    "shadow.soft",
+    "0 4px 12px color-mix(in srgb, var(--site-color-brand) 10%, transparent)"
+  );
+
+  it("writes a colour variable at 10% as its colour, with the opacity in its alpha", () => {
+    const { document, issues } = tokensToDtcg({ tokens: [brand, soft] });
+    expect(issues).toEqual([]);
+    const written = at(document, "shadow.soft");
+    expect(written?.$type).toBe("shadow");
+    expect(written?.$value).toMatchObject({
+      color: {
+        colorSpace: "srgb",
+        components: [0.2, 0.4, 0.6],
+        hex: "#336699",
+        alpha: 0.1,
+      },
+      offsetY: px(4),
+      blur: px(12),
+    });
+    // Typed, so not carried apart; the exact CSS travels beside its value.
+    expect(carried(document)).toEqual([]);
+    expect(
+      ((written?.$extensions as DtcgNode)[NEXTLY_EXTENSION] as DtcgNode).css
+    ).toEqual({ light: soft.values.light });
+  });
+
+  it("comes back exactly, the variable and its opacity included", () => {
+    const { document } = tokensToDtcg({ tokens: [brand, soft] });
+    const { tokens } = dtcgToTokens(document);
+    expect(tokens.find(token => token.name === "shadow.soft")?.values).toEqual(
+      soft.values
+    );
+  });
+
+  it("writes a colour of its own at an opacity with that alpha too", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.ink",
+          "0 2px 6px color-mix(in srgb, rgb(0 0 0 / 0.5) 40%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.ink")?.$value).toMatchObject({
+      color: { hex: "#000000", alpha: 0.2 },
+    });
+  });
+
+  it("is kept apart, as before, where its variable is no colour the file names", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.lost",
+          "0 4px 12px color-mix(in srgb, var(--site-color-gone) 10%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.lost")).toBe(undefined);
+    expect(carried(document)).toEqual(["shadow.lost"]);
+  });
+});
