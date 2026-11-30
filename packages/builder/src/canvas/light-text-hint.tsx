@@ -97,7 +97,10 @@ const NONE: readonly string[] = [];
 function useLandedBlock(
   editor: EditorState,
   site: LightTextSite
-): readonly [readonly string[], (ids: readonly string[]) => void] {
+): readonly [
+  readonly string[],
+  React.Dispatch<React.SetStateAction<readonly string[]>>,
+] {
   const seen = React.useRef({
     document: editor.document,
     depth: editor.undoDepth,
@@ -114,10 +117,17 @@ function useLandedBlock(
       return;
     }
     if (editor.undoDepth <= before.depth) return;
-    const helped = landedTextBlocks(before.document, editor.document).filter(
-      id => lightTextFix(editor.document, id, site) !== undefined
-    );
-    if (helped.length > 0) setLanded(helped);
+    // Kept whole and judged lazily: one that can be helped is enough to
+    // keep them, and the hint asks each in turn as it goes, stopping at the
+    // first, so a large paste isn't judged block by block up front.
+    const landedNow = landedTextBlocks(before.document, editor.document);
+    if (
+      landedNow.some(
+        id => lightTextFix(editor.document, id, site) !== undefined
+      )
+    ) {
+      setLanded(landedNow);
+    }
   }, [editor.document, editor.undoDepth, site]);
   // Kept while what is selected is the block or a container holding it (a
   // pasted section is selected whole); gone once anything else is.
@@ -347,7 +357,10 @@ export function LightTextHint({
           if (op === null || now.apply(op) === null) return;
           // The dark text is back, and so is the hint, on its block.
           now.select(offered.nodeId);
-          setLanded([offered.nodeId]);
+          // Back in the queue, ahead of the rest of what landed with it.
+          setLanded(queue =>
+            queue.includes(offered.nodeId) ? queue : [offered.nodeId, ...queue]
+          );
         },
       },
     });

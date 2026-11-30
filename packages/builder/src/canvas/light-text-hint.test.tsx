@@ -26,6 +26,18 @@ import { HoveredBlockProvider, useLightTextWarning } from "./hovered-block";
 import { LightTextHint } from "./light-text-hint";
 
 const toastSuccess = vi.hoisted(() => vi.fn());
+// Counts how often the hint asks for a fix, passing each ask through.
+const fixAsks = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./light-text-fix", async original => {
+  const real = await original<typeof import("./light-text-fix")>();
+  return {
+    ...real,
+    lightTextFix: (...args: Parameters<typeof real.lightTextFix>) => {
+      fixAsks.count += 1;
+      return real.lightTextFix(...args);
+    },
+  };
+});
 vi.mock("@nextlyhq/ui", async original => ({
   ...(await original<typeof import("@nextlyhq/ui")>()),
   toast: { success: toastSuccess, dismiss: vi.fn() },
@@ -516,6 +528,56 @@ describe("the Use light text hint", () => {
       ?.value as BlockDocument;
     view.rerender(<Canvas editor={editorAt(fixed, 2, "hero")} />);
     expect(shown()).toBe("t");
+  });
+
+  it("keeps the other pasted texts when the first fix's toast Undo is pressed", () => {
+    const pasted = page(
+      section("hero", "#111827", [
+        section("light", "#1f2937", [text("m", "Inner")]),
+        text("t", "Outer"),
+      ])
+    );
+    const { view, editor } = landOn(page(), pasted, "hero");
+    const shown = () =>
+      document
+        .querySelector("[data-light-text-hint]")
+        ?.getAttribute("data-light-text-hint");
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const [, options] = toastSuccess.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    const lit = vi.mocked(editor.apply).mock.results[0]?.value as BlockDocument;
+    const now = editorAt(lit, 2, "hero");
+    view.rerender(<Canvas editor={now} />);
+    // Undo the first fix from its toast: the inner text is offered again.
+    options.action.onClick();
+    const undone = vi.mocked(now.apply).mock.results[0]?.value as BlockDocument;
+    const back = editorAt(undone, 3, "m");
+    view.rerender(<Canvas editor={back} />);
+    expect(shown()).toBe("m");
+    // Fixed again, the outer text still comes next.
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const again = vi.mocked(back.apply).mock.results[0]?.value as BlockDocument;
+    view.rerender(<Canvas editor={editorAt(again, 4, "hero")} />);
+    expect(shown()).toBe("t");
+  });
+
+  it("asks for a fix lazily, not once per text in a large paste", () => {
+    const many = Array.from({ length: 30 }, (_, at) => text(`p${at}`, "Words"));
+    fixAsks.count = 0;
+    landOn(
+      page(),
+      page(section("hero", "#111827", [text("t", "First"), ...many])),
+      "hero"
+    );
+    expect(hint()).not.toBeNull();
+    // The first text can be helped, so a handful of asks, not one per text.
+    expect(fixAsks.count).toBeLessThan(10);
   });
 
   it("clears a showing hint when the editor switches to another document", () => {

@@ -228,6 +228,16 @@ describe("the edit that makes a just-landed block readable", () => {
     expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
   });
 
+  it("offers nothing where an empty text in a pale card would turn light on light once typed in", () => {
+    // The card's Text has no words yet: judged as it will read once typed,
+    // it reads dark on the pale card today and would not with light text.
+    const card = node("card", "core/box", {}, { backgroundColor: "#f9fafb" }, [
+      newText("c"),
+    ]);
+    const document = page([hero("#111827", [newText("t"), card])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
+  });
+
   it("offers nothing where other text in the container sits over a picture, whose reading isn't known", () => {
     // Dark words over a pale picture inside the dark section: not measured,
     // so the section-wide light text could make them unreadable unseen.

@@ -294,11 +294,14 @@ function passesAfter(
   const before = contrastPageOf(document, site);
   // Only text already failing a measured check is exempt: text whose
   // reading isn't known (over a picture) must not have its color changed.
+  // Each is judged as it will read once typed in, so an empty Text in a
+  // pale card is kept readable too.
+  const judged = { wordless: true };
   return textInside(document, painter).every(id => {
     if (id === nodeId) return true;
-    const was = contrastAt(before, id)?.finding;
+    const was = contrastAt(before, id, judged)?.finding;
     if (was !== undefined && was.part === undefined) return true;
-    return contrastAt(page, id)?.finding === undefined;
+    return contrastAt(page, id, judged)?.finding === undefined;
   });
 }
 
