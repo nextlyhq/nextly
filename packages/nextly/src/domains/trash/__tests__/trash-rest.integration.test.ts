@@ -145,7 +145,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       body: { id },
     });
     expect(restored.status).toBe(200);
-    expect(restored.body).toMatchObject({ restored: true, id });
+    expect(restored.body).toMatchObject({
+      message: expect.any(String),
+      item: { restored: true, id },
+    });
     expect(
       (await t.nextly.findByID({ collection: POSTS, id })) as unknown
     ).toMatchObject({ id, title: "By REST" });
@@ -155,7 +158,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       body: { collection: POSTS },
     });
     expect(emptied.status).toBe(200);
-    expect(emptied.body).toMatchObject({ removed: 1 });
+    expect(emptied.body).toMatchObject({
+      message: expect.any(String),
+      item: { removed: [expect.objectContaining({ itemId: id })] },
+    });
     const after = await rest("GET", ["trash"]);
     expect(after.body.items).toEqual([]);
   });

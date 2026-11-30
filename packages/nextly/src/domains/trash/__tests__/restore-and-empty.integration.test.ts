@@ -323,6 +323,29 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(after).toEqual(before);
   });
 
+  it("answers a committed restore as restored, though work after its commit fails", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "after-commit");
+    await t.nextly.delete({ collection: POSTS, id });
+    const entries = (
+      t.getService("collectionsHandler" as never) as {
+        getEntryService(): {
+          offerPostCommitTxMaintenance(...args: unknown[]): Promise<unknown>;
+        };
+      }
+    ).getEntryService();
+    const offer = vi
+      .spyOn(entries, "offerPostCommitTxMaintenance")
+      .mockRejectedValue(new Error("the maintenance is away"));
+
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true, id });
+    } finally {
+      offer.mockRestore();
+    }
+    expect(await stored(t, id)).toMatchObject({ slug: "after-commit" });
+  });
+
   it("invalidates the pages cached under the restored entry's slug", async () => {
     const t = await boot(dialect);
     const id = await post(t, "cached");
@@ -549,6 +572,35 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // Trusted code still sees it.
     const all = await t.nextly.trash.list({ collection: POSTS });
     expect(all.items.map(item => item.itemId)).toEqual([id]);
+  });
+
+  it("judges a trusted call's new value by the field rules it keeps enforced", async () => {
+    const t = await boot(dialect);
+    const editor = await withPreset(t, "editor");
+    const made = await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Kept rules", slug: "kept-rules", code: "k-1" },
+    });
+    const id = String(made.item.id);
+    await t.nextly.delete({ collection: POSTS, id });
+    await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Took it", slug: "took-k", code: "k-1" },
+    });
+
+    const refused = await restoreOf(t, {
+      id,
+      values: { code: "k-2" },
+      overrideAccess: true,
+      enforceFieldAccess: true,
+      fieldAccessUser: { id: editor },
+    } as never).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
+    expect(await trashed(t, id)).toBe(1);
   });
 
   it("the preset Editor restores and empties; the preset Author is refused both", async () => {

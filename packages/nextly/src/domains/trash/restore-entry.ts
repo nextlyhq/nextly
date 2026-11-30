@@ -284,6 +284,7 @@ interface GroupLink {
 
 /** A field group's table and fields, as the registry holds them now. */
 interface RestoreFieldGroup {
+  slug: string;
   tableName: string;
   fields: readonly RestoreField[];
 }
@@ -424,9 +425,6 @@ function pathOfChain(chain: readonly GroupLink[]): string {
   return chain.map(link => link.field).join(".");
 }
 
-/** How many groups deep a chain is followed. */
-const MAX_GROUP_DEPTH = 8;
-
 /**
  * Each kept field-group row's chain of groups from the entry down to it,
  * followed through its parent rows: a group inside another group is named
@@ -452,12 +450,12 @@ function groupChains(
   }
   return rowId => {
     const chain: GroupLink[] = [];
+    // Up to the entity's own row, however deep the groups go; a row seen
+    // twice ends the walk, so a malformed chain cannot loop.
+    const seen = new Set<string>();
     let at: string | undefined = rowId;
-    for (
-      let depth = 0;
-      at !== undefined && depth < MAX_GROUP_DEPTH;
-      depth += 1
-    ) {
+    while (at !== undefined && !seen.has(at)) {
+      seen.add(at);
       const step = parents.get(at);
       if (step === undefined) break;
       chain.unshift({ field: step.field, rowId: at });
@@ -688,9 +686,31 @@ function refuseOneValueForManyRows(
   });
 }
 
-/** Every field name in `fields`, inside unnamed containers too. */
-function fieldNamesIn(fields: readonly RestoreField[]): Set<string> {
-  const names = new Set<string>();
+/** The field groups one field holds: its group, or a dynamic zone's groups. */
+function groupSlugsOf(field: {
+  type?: unknown;
+  component?: unknown;
+  components?: unknown;
+}): Set<string> {
+  const slugs = new Set<string>();
+  if (field.type !== STORAGE_FORMAT.fieldType) return slugs;
+  if (typeof field.component === "string") slugs.add(field.component);
+  if (Array.isArray(field.components)) {
+    for (const each of field.components) {
+      if (typeof each === "string") slugs.add(each);
+    }
+  }
+  return slugs;
+}
+
+/**
+ * The field groups each field in `fields` holds, by field name, inside
+ * unnamed containers too; a field that holds no group holds none.
+ */
+function groupsHeldIn(
+  fields: readonly RestoreField[]
+): Map<string, Set<string>> {
+  const held = new Map<string, Set<string>>();
   const walk = (list: readonly unknown[]) => {
     for (const field of list) {
       if (typeof field !== "object" || field === null) continue;
@@ -698,20 +718,21 @@ function fieldNamesIn(fields: readonly RestoreField[]): Set<string> {
         name?: unknown;
         fields?: unknown;
       };
-      if (typeof name === "string") names.add(name);
+      if (typeof name === "string") held.set(name, groupSlugsOf(field));
       if (Array.isArray(nested)) walk(nested);
     }
   };
   walk(fields);
-  return names;
+  return held;
 }
 
 /**
  * Refuses, writing nothing, a restore whose field-group rows were written
- * under a field their parent no longer has: one renamed or removed since
- * the delete. Put back, such a row would sit where nothing reads it, and
- * the entry would come back without that group's values. The entry stays
- * in the trash; a later change follows the rename.
+ * under a field their parent no longer has holding that group: one renamed,
+ * removed, or turned into another kind of field or another group since the
+ * delete. Put back, such a row would sit where nothing reads it, and the
+ * entry would come back without that group's values. The entry stays in the
+ * trash; a later change follows the rename.
  */
 function refuseGroupRowsPlacedElsewhere(
   record: TrashRecord,
@@ -723,19 +744,21 @@ function refuseGroupRowsPlacedElsewhere(
     groups.map(group => [group.tableName, group.fields])
   );
   fieldsOf.set(collection.tableName, collection.fields);
-  const known = new Map<string, Set<string>>();
+  const slugOf = new Map(groups.map(group => [group.tableName, group.slug]));
+  const held = new Map<string, Map<string, Set<string>>>();
   for (const kept of record.stored.tables) {
-    if (!groups.some(group => group.tableName === kept.table)) continue;
+    const slug = slugOf.get(kept.table);
+    if (slug === undefined) continue;
     for (const row of kept.rows) {
       const parent = textOf(keptColumn(row, "_parent_table"));
       const field = textOf(keptColumn(row, "_parent_field"));
       const fields = fieldsOf.get(parent);
-      if (fields !== undefined && !known.has(parent)) {
-        known.set(parent, fieldNamesIn(fields));
+      if (fields !== undefined && !held.has(parent)) {
+        held.set(parent, groupsHeldIn(fields));
       }
-      if (known.get(parent)?.has(field) === true) continue;
+      if (held.get(parent)?.get(field)?.has(slug) === true) continue;
       throw NextlyError.conflict({
-        message: `A field group of this entry was kept under "${field}", which its collection no longer has under that name (renamed or removed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+        message: `A field group of this entry was kept under "${field}", which no longer holds that group (renamed, removed or changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
         logContext: {
           trashId,
           table: kept.table,
@@ -1035,7 +1058,18 @@ async function putBackRow(
     if (!isUnregisteredTable(error)) throw error;
     // The refusal comes before any statement, so the transaction is still
     // usable to ask.
-    if (!(await deps.adapter.tableExistsThrough(tx, table))) return false;
+    if (!(await deps.adapter.tableExistsThrough(tx, table))) {
+      // A record of Nextly's own about the entry is optional where its table
+      // is gone. The entry's own rows, its rows per language and its field
+      // groups are not: a table dropped since (translations turned off, a
+      // field group removed) would leave those values out for good.
+      if (table.startsWith("nextly_")) return false;
+      throw NextlyError.conflict({
+        message:
+          "This entry's collection no longer stores some of what the entry kept (a table it held rows in is gone since the delete), so it cannot be restored as it was. It stays in the trash.",
+        logContext: { table, reason: "restore-fields-changed" },
+      });
+    }
     throw NextlyError.internal({
       logContext: { reason: "restore-table-not-loaded", table },
       cause: error instanceof Error ? error : undefined,

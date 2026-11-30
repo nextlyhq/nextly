@@ -185,3 +185,17 @@ export async function noteTrashedEntryDeletion(
     { and: [{ column: "id", op: "=", value: trashId }] }
   );
 }
+
+/**
+ * Takes back the trash copy a delete made, on the delete's own transaction,
+ * where the delete then removed nothing: the entry was not deleted, so it
+ * is not in the trash either.
+ */
+export async function withdrawTrashCopy(
+  tx: TransactionContext,
+  trashId: string
+): Promise<void> {
+  await tx.delete(TRASH_TABLE, {
+    and: [{ column: "id", op: "=", value: trashId }],
+  });
+}

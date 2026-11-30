@@ -351,6 +351,7 @@ import {
 import {
   moveEntryToTrash,
   noteTrashedEntryDeletion,
+  withdrawTrashCopy,
 } from "../../trash/move-to-trash";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
@@ -23047,8 +23048,12 @@ export class CollectionMutationService extends BaseService {
           );
           // With the lock held a found row always deletes; the guard still covers
           // the lock-less dialects and keeps a racing delete from recording a
-          // duplicate `entry.deleted` for a row it did not remove.
-          if (deletedCount === 0) return;
+          // duplicate `entry.deleted` for a row it did not remove. Its copy in
+          // the trash goes too: the entry was not deleted here.
+          if (deletedCount === 0) {
+            if (trashed !== undefined) await withdrawTrashCopy(tx, trashed);
+            return;
+          }
           deletedRow = true;
 
           // Remove EVERY locale's pending working-draft sidecar for the deleted
@@ -26261,6 +26266,10 @@ export class CollectionMutationService extends BaseService {
     // recorded — a later failure (e.g. an afterDelete hook) is a per-item
     // side-effect issue, not an eventless delete, and must NOT roll the batch back.
     let deleteNeedsRollback = false;
+    // The entry's copy in the trash, once written: a soft failure before the
+    // row is removed takes it back, so the entry is never both live and in
+    // the trash.
+    let trashedCopy: string | undefined;
     // Set once the event is appended to the shared transaction; the batch caller
     // reads it back and applies it only after the transaction commits.
     let eventRecorded = false;
@@ -26442,7 +26451,8 @@ export class CollectionMutationService extends BaseService {
       );
 
       // Every row the entry stores is copied to the trash before the removal
-      // below, which then goes on as before.
+      // below, which then goes on as before. Kept for the catch: a soft
+      // failure before the row is removed withdraws the copy.
       const trashed = await this.moveDeletedEntryToTrash(tx, {
         collectionName: params.collectionName,
         tableName,
@@ -26454,6 +26464,7 @@ export class CollectionMutationService extends BaseService {
         actorName: params.user?.name ?? null,
         collection,
       });
+      trashedCopy = trashed;
 
       // Cascade delete component data before deleting the main entry
       if (this.fieldGroupDataService) {
@@ -26472,6 +26483,7 @@ export class CollectionMutationService extends BaseService {
       rowWritten = deletedCount > 0;
 
       if (deletedCount === 0) {
+        if (trashed !== undefined) await withdrawTrashCopy(tx, trashed);
         return {
           success: false,
           statusCode: 404,
@@ -26647,6 +26659,12 @@ export class CollectionMutationService extends BaseService {
       // afterDelete hook) stay soft: the row is either untouched or already
       // consistent with its event, so a returned failure is safe.
       if (deleteNeedsRollback) throw caught;
+      // The row is untouched: its copy in the trash is taken back, where the
+      // transaction still takes statements (one aborted by the failure rolls
+      // back with it anyway).
+      if (trashedCopy !== undefined && !rowWritten) {
+        await withdrawTrashCopy(tx, trashedCopy).catch(() => undefined);
+      }
       // A delete the database is not migrated for answers as such, judged from
       // the row read before the failed statement.
       const error = await asNotMigrated(

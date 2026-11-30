@@ -40,8 +40,8 @@ import { resolveRoleSlugs } from "../../services/lib/permissions";
 import { readJsonBody } from "../read-json-body";
 import {
   privateToSession,
-  respondAction,
   respondList,
+  respondMutation,
 } from "../response-shapes";
 import { requireRouteAuthentication } from "../route-auth";
 import { withErrorHandler } from "../with-error-handler";
@@ -147,23 +147,17 @@ export const restoreFromTrashRoute = privateToSession(
     const caller = await callerOf(request, true);
     const body = parsed(RestoreBody, await bodyOf(request));
     const result = await restoreFor(caller, trashItemRefOf(body), body.values);
+    // The canonical mutation envelope, with the item the Direct API answers:
+    // the restored entry, or the values taken since.
     if (!result.restored) {
-      return respondAction(
+      return respondMutation(
         "A value this entry held has been taken by another entry since it was deleted. Choose a new one and restore it again.",
-        { restored: false, conflicts: result.conflicts }
+        result
       );
     }
-    return respondAction(
+    return respondMutation(
       "Restored from the trash, as a draft where it had been published.",
-      {
-        restored: true,
-        collection: result.collection,
-        id: result.id,
-        // What could not come back as it was, where anything could not.
-        ...(result.notPutBack === undefined
-          ? {}
-          : { notPutBack: result.notPutBack }),
-      }
+      result
     );
   })
 );
@@ -173,11 +167,11 @@ export const emptyTrashRoute = privateToSession(
     const caller = await callerOf(request, true);
     const body = parsed(EmptyBody, await bodyOf(request));
     const removed = await emptyTrashFor(caller, body);
-    return respondAction(
+    return respondMutation(
       removed.length === 1
         ? "1 entry removed for good."
         : `${removed.length} entries removed for good.`,
-      { removed: removed.length, ids: removed.map(item => item.id) }
+      { removed }
     );
   })
 );

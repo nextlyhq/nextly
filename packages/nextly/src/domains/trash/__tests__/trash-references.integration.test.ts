@@ -425,6 +425,34 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect((await trashed(t, second)).label).toBe("Two");
   });
 
+  it("takes back the trash copy where a batch delete's item fails before its row goes", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Stays",
+      slug: "stays",
+      meta: { note: "n" },
+    });
+    const admin = await superAdminUser(t, `fail-${randomUUID().slice(0, 8)}`);
+    // The item fails after its copy is in the trash, before its row is removed.
+    const groups = t.getService("fieldGroupDataService" as never) as {
+      deleteComponentDataInTransaction(...args: unknown[]): Promise<unknown>;
+    };
+    vi.spyOn(groups, "deleteComponentDataInTransaction").mockRejectedValueOnce(
+      new Error("the field groups are away")
+    );
+
+    await (t.getService("collectionsHandler" as never) as CollectionsHandler)
+      .getEntryService()
+      .deleteEntries({ collectionName: PAGES, user: { id: admin } }, [id]);
+
+    expect(await read(t, PAGES, id)).toMatchObject({ title: "Stays" });
+    expect(
+      await t.adapter.select(TRASH_TABLE, {
+        where: { and: [{ column: "itemId", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+  });
+
   it("erasing a staff account clears its id and name from what it trashed, and only its own", async () => {
     const t = await boot(dialect);
     const leaving = await superAdminUser(
@@ -1214,6 +1242,52 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 
+  it("refuses, writing nothing, a field group kept under a field that holds no such group now", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Grouped",
+      slug: "now-text",
+      meta: { note: "kept" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    // The group's field turned into a text field of that name since.
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          tables: stored.tables.map(kept => ({
+            ...kept,
+            rows: kept.rows.map(kept_row =>
+              "_parent_field" in kept_row
+                ? {
+                    ...kept_row,
+                    _parent_field: { t: "value", v: "slug" },
+                  }
+                : kept_row
+            ),
+          })),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+
+    const refused = await restoreOf(t, { id }).then(
+      () => undefined,
+      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+    );
+
+    expect(refused).toBe(409);
+    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
+  });
+
   it("counts a listed relation's target deleted since as not put back", async () => {
     const t = await boot(dialect);
     const tag = await make(t, TAGS, { title: "Listed" });
@@ -1301,6 +1375,75 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       e => e.restoredFrom === "trash"
     );
     expect(JSON.stringify(event)).not.toContain("now-hidden");
+  });
+
+  it("refuses, writing nothing, a restore whose rows per language have no table now", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Translated",
+      slug: "translated",
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    // What turning translations off leaves: the table of rows per language
+    // the entry was kept from is gone.
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          tables: stored.tables.map(kept =>
+            kept.table === `dc_${PAGES}_locales`
+              ? { ...kept, table: `dc_${PAGES}_gone_locales` }
+              : kept
+          ),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+
+    const refused = await restoreOf(t, { id }).then(
+      () => undefined,
+      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+    );
+
+    expect(refused).toBe(409);
+    expect(
+      await t.adapter.select(`dc_${PAGES}`, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+    expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
+  });
+
+  it("refuses a new value named by a key that reaches a prototype, changing nothing", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(t, `proto-${randomUUID().slice(0, 8)}`);
+    const id = await make(t, PAGES, { title: "Proto", slug: "proto" });
+    await t.nextly.delete({ collection: PAGES, id });
+
+    const refused = await restoreOf(t, {
+      id,
+      values: { "__proto__.polluted": "yes" },
+      user: { id: admin },
+      overrideAccess: false,
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused) && refused.statusCode).toBe(400);
+    // Refused by its key, before any path is walked.
+    expect(
+      JSON.stringify(NextlyError.is(refused) && refused.publicData)
+    ).toContain("invalid_key");
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
   it("never shows a title or a taken value behind a field read rule", async () => {

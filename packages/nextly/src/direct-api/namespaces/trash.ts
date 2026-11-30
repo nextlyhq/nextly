@@ -106,6 +106,13 @@ function callerOf(
     ...(access.authenticatedScope === undefined
       ? {}
       : { authenticatedScope: access.authenticatedScope }),
+    // Field rules a trusted call keeps, as a collection write keeps them.
+    ...(access.enforceFieldAccess === undefined
+      ? {}
+      : { enforceFieldAccess: access.enforceFieldAccess }),
+    ...(access.fieldAccessUser === undefined
+      ? {}
+      : { fieldAccessUser: access.fieldAccessUser }),
   };
 }
 

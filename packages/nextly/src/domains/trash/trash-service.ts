@@ -42,6 +42,7 @@ import {
 } from "../../schemas/trash";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
+import { fieldTrustOf } from "../collections/services/collection-query-service";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
@@ -77,6 +78,13 @@ export interface TrashCaller {
   authenticatedScope?: AuthenticatedScope;
   /** Who acts, as the history and the site's events record them. */
   actor?: RequestActor;
+  /**
+   * Field write rules kept for a trusted call (`overrideAccess`), as a
+   * collection write keeps them: a new value is judged as `fieldAccessUser`
+   * (else `user`).
+   */
+  enforceFieldAccess?: boolean;
+  fieldAccessUser?: UserContext;
 }
 
 /** A page of the trash. */
@@ -244,6 +252,22 @@ async function collectionOf(
  * nothing): a restore replaces a taken value, such as a slug, and an object
  * would be written to its column unchecked.
  */
+/** Names a path may not hold: each reaches an object's prototype. */
+const PROTOTYPE_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "prototype",
+  "constructor",
+]);
+
+/** Whether `key` is a field name, or a path of them: `meta.badge.code`. */
+function isFieldPath(key: string): boolean {
+  return key
+    .split(".")
+    .every(
+      part => /^[A-Za-z_$][\w$]*$/.test(part) && !PROTOTYPE_KEYS.has(part)
+    );
+}
+
 function refuseNonPlainValues(
   values: Readonly<Record<string, unknown>> | undefined
 ): void {
@@ -252,13 +276,29 @@ function refuseNonPlainValues(
     typeof value === "string" ||
     typeof value === "number" ||
     typeof value === "boolean";
-  const errors = Object.entries(values ?? {})
-    .filter(([, value]) => !plain(value))
-    .map(([field]) => ({
-      path: `values.${field}`,
-      code: "invalid_type",
-      message: "A new value is text, a number, a boolean or null.",
-    }));
+  const errors = Object.entries(values ?? {}).flatMap(([field, value]) => {
+    // A field's name, or a field-group field's path of names: never a key
+    // that reaches an object's prototype when the path is walked.
+    if (!isFieldPath(field)) {
+      return [
+        {
+          path: "values",
+          code: "invalid_key",
+          message:
+            "A new value is named by a field, or a field-group field's path of names.",
+        },
+      ];
+    }
+    return plain(value)
+      ? []
+      : [
+          {
+            path: `values.${field}`,
+            code: "invalid_type",
+            message: "A new value is text, a number, a boolean or null.",
+          },
+        ];
+  });
   if (errors.length > 0) throw NextlyError.validation({ errors });
 }
 
@@ -339,9 +379,6 @@ interface TouchedSource {
   ids: string[];
 }
 
-/** How many field-group levels a row is walked up to find its entry. */
-const MAX_GROUP_DEPTH = 8;
-
 /**
  * The entry a field-group row of `table` belongs to: its parent row, walked
  * up through any enclosing group to the collection's or Single's own table.
@@ -352,14 +389,21 @@ async function entriesHoldingGroupRows(
   owners: ReadonlyMap<string, { kind: "collection" | "single"; slug: string }>
 ): Promise<TouchedSource[]> {
   const found: TouchedSource[] = [];
+  // Up to the entity's own row, however deep the groups go; a row seen
+  // twice ends the walk, so a malformed chain cannot loop.
+  const seen = new Set<string>();
   let level = [{ table, ids: [...ids] }];
-  for (let depth = 0; depth < MAX_GROUP_DEPTH && level.length > 0; depth += 1) {
+  while (level.length > 0) {
     const next: { table: string; ids: string[] }[] = [];
     for (const parent of await parentsOf(level)) {
+      const key = `${parent.table}\u0000${parent.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const owner = owners.get(parent.table);
       if (owner !== undefined) found.push({ ...owner, ids: [parent.id] });
-      else if (parent.table !== "")
+      else if (parent.table !== "") {
         next.push({ table: parent.table, ids: [parent.id] });
+      }
     }
     level = next;
   }
@@ -683,7 +727,10 @@ export async function restoreFor(
     }
   );
   if (result.restored) {
-    await afterRestore(result.collection, result.id);
+    // The restore has committed: what follows is best-effort, and a failure
+    // of it never turns a committed restore into an error its caller could
+    // not retry.
+    await afterRestore(result.collection, result.id).catch(() => undefined);
     await announceRestored(result.collection, result.id, caller.user);
     await invalidateTouchedSources(kept?.stored.incoming ?? []);
   }
@@ -705,7 +752,9 @@ function putAtPath(
     data[head] = value;
     return;
   }
-  const next = data[head];
+  const next = Object.prototype.hasOwnProperty.call(data, head)
+    ? data[head]
+    : undefined;
   if (Array.isArray(next)) {
     for (const row of next) {
       if (typeof row === "object" && row !== null) {
@@ -728,7 +777,9 @@ function holdsAtPath(
   path: readonly string[]
 ): boolean {
   const [head, ...rest] = path;
-  if (head === undefined || !(head in data)) return false;
+  if (head === undefined || !Object.prototype.hasOwnProperty.call(data, head)) {
+    return false;
+  }
   if (rest.length === 0) return true;
   const next = data[head];
   if (Array.isArray(next)) {
@@ -762,7 +813,10 @@ async function refuseValuesNotWritable(
   values: Readonly<Record<string, unknown>> | undefined,
   document: Record<string, unknown>
 ): Promise<void> {
-  if (caller.overrideAccess === true || values === undefined) return;
+  // Trusted work is not asked unless it keeps field rules enforced, as a
+  // collection write's are (`fieldTrustOf`), judged then as the user named.
+  if (fieldTrustOf(caller) || values === undefined) return;
+  const user = caller.fieldAccessUser ?? caller.user;
   const probe = structuredClone(document);
   for (const [key, value] of Object.entries(values)) {
     putAtPath(probe, key.split("."), structuredClone(value));
@@ -772,7 +826,7 @@ async function refuseValuesNotWritable(
     slug: record.scopeSlug,
     data: probe,
     operation: "update",
-    user: caller.user,
+    user,
     authenticatedScope: caller.authenticatedScope,
     overrideAccess: false,
     id: record.itemId,
@@ -791,7 +845,7 @@ async function refuseValuesNotWritable(
     fieldGroupFields: { get: slug => groupFields.get(slug) },
     access: {
       overrideAccess: false,
-      user: caller.user,
+      user,
       authenticatedScope: caller.authenticatedScope,
     },
     live: structuredClone(document),
