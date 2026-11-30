@@ -703,12 +703,13 @@ function useShownSource(
   React.useEffect(() => {
     latest.current = onSourceFallback;
   }, [onSourceFallback]);
-  const asked = "src" in source;
   React.useEffect(() => {
     // Only a site's page can be fallen back from; the blank page is the
-    // fallback, so a host given that has nothing to be told.
-    if (asked) latest.current?.(reason);
-  }, [asked, reason]);
+    // fallback, so a host given that has nothing to be told. Said again for
+    // each new source, even for the reason the last one had: a host that
+    // tries the page again forgets the reason meanwhile.
+    if ("src" in source) latest.current?.(reason);
+  }, [source, reason]);
   return {
     shown: reason === null ? source : SRCDOC_FRAME_SOURCE,
     pending,
