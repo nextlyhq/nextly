@@ -387,6 +387,12 @@ export function inspectStyle(
     ) {
       return [];
     }
+    // A Menu's part rows are written in Normal alone (a state on the Menu
+    // is the whole menu hovered), so another state neither draws nor adds
+    // one, but for a value it already holds, drawn so it can be cleared.
+    if (placement.tier === "normal-state" && state !== "base" && !row.set) {
+      return [];
+    }
     const has = judged.applies(property);
     const folded = familyFold(family, property);
     const shows = showsUnasked(property, placement, {
@@ -1009,6 +1015,35 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   // In a Button's own Icon section, where "Icon" already says whose they are.
   iconSize: "Size",
   iconGap: "Gap",
+  // In a Menu's own sections ("Links", "Dropdown"…), which say whose they
+  // are; a link's states as their own rows, named for the state.
+  menuGap: GAP_WORDS.gap,
+  menuAlign: "Align",
+  menuLinkColor: "Color",
+  menuLinkBackground: "Background",
+  menuLinkHoverColor: "Hover color",
+  menuLinkHoverBackground: "Hover background",
+  menuLinkFocusColor: "Focus color",
+  menuLinkFocusBackground: "Focus background",
+  menuLinkPressedColor: "Press color",
+  menuLinkPressedBackground: "Press background",
+  menuFocusRing: "Focus ring",
+  menuCurrentColor: "Color",
+  menuCurrentBackground: "Background",
+  menuCurrentWeight: "Weight",
+  menuAreaColor: "Color",
+  menuAreaBackground: "Background",
+  menuDropdownBackground: "Background",
+  menuDropdownCorners: "Corners",
+  menuDropdownShadow: "Shadow",
+  menuDropdownPadding: "Padding",
+  menuButtonColor: "Color",
+  menuButtonBackground: "Background",
+  menuButtonCorners: "Corners",
+  menuButtonPadding: "Padding",
+  menuPanelColor: "Color",
+  menuPanelBackground: "Background",
+  menuPanelPadding: "Padding",
   // In the Background section, where "Background" already says whose it is;
   // the whole name was cut to "Background gradi…".
   backgroundGradient: "Gradient",
