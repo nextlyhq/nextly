@@ -4,8 +4,8 @@
  * Single by whether they may update it, Drafts linked to the list's Draft filter, zeros and
  * empty collections muted, the table at the medium and large tiers and narrowed on a narrow
  * medium card, the stacked form at the small tier, its "Number of entries" of rows whatever its
- * size, the subtitle counting the collections and Singles, and no footer, since the admin has no page
- * listing the collections.
+ * size, only the types the Content lists hold, the subtitle counting the collections and Singles
+ * those lists hold, and no footer, since the admin has no page listing the collections.
  */
 import type { SizeTier } from "@nextlyhq/ui/format";
 import type { CoreListWidgetData } from "nextly/core-widget-data";
@@ -19,6 +19,32 @@ import {
 } from "@admin/components/features/widgets/frame/tier";
 
 import { ContentTable, type ContentTableProps } from "./ContentTable";
+
+// The lists the Content panel and the Content page draw, which decide the types the card shows
+// and counts. By default every row a test draws is listed; a test names them to leave one out.
+const lists = vi.hoisted(() => ({
+  collections: [] as string[],
+  singles: [] as string[],
+  arrived: true,
+}));
+vi.mock("@admin/hooks/useSidebarContentLists", () => ({
+  useEveryListedCollection: () => ({
+    items: lists.collections.map(name => ({ name })),
+    isLoading: !lists.arrived,
+    error: null,
+    retry: () => undefined,
+  }),
+  useSidebarSingleList: () => ({
+    items: lists.singles.map(slug => ({ slug })),
+    isLoading: !lists.arrived,
+    isComplete: lists.arrived,
+    hasArrived: lists.arrived,
+    error: null,
+    retry: () => undefined,
+    isPinned: () => false,
+    togglePin: () => undefined,
+  }),
+}));
 
 // What the admin's one "open this document" rule reads for a Single's row:
 // every Single's fields, the published views, and whether the reader may
@@ -134,14 +160,27 @@ function draw(
     totalByKind,
     h,
     settings = {},
+    listed,
+    arrived = true,
   }: {
     tier?: SizeTier;
     total?: number;
     totalByKind?: Record<string, number>;
     h?: number;
     settings?: Record<string, unknown>;
+    /** The slugs the Content lists hold; every row drawn when left out. */
+    listed?: { collections: string[]; singles: string[] };
+    /** Whether the Content lists have arrived yet. */
+    arrived?: boolean;
   } = {}
 ) {
+  const slugsOf = (kind: string) =>
+    items.flatMap(item =>
+      item.kind === kind && typeof item.slug === "string" ? [item.slug] : []
+    );
+  lists.collections = listed?.collections ?? slugsOf("collection");
+  lists.singles = listed?.singles ?? slugsOf("single");
+  lists.arrived = arrived;
   const props: ContentTableProps = {
     widgetId: "core/content-table",
     placementId: "core/content-table",
@@ -183,6 +222,14 @@ function bodyWidth(width: number) {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+/** Lists holding `collections` collections and `singles` Singles, by made-up slugs. */
+function listedOf(collections: number, singles: number) {
+  return {
+    collections: Array.from({ length: collections }, (_, i) => `c${i}`),
+    singles: Array.from({ length: singles }, (_, i) => `s${i}`),
+  };
+}
 
 const rows = () => screen.getAllByTestId("content-table-row");
 const rowOf = (label: string) =>
@@ -412,7 +459,7 @@ describe("the Content table", () => {
   it("says in its subtitle how many collections and Singles the reader may see", () => {
     draw([collectionRow("posts"), HOME], {
       total: 13,
-      totalByKind: { collection: 8, single: 5 },
+      listed: listedOf(8, 5),
     });
     expect(screen.getByTestId("widget-card-subtitle")).toHaveTextContent(
       /^8 collections · 5 Singles$/
@@ -422,12 +469,32 @@ describe("the Content table", () => {
   it.each([
     [{ collection: 1, single: 0 }, "1 collection"],
     [{ collection: 0, single: 1 }, "1 Single"],
-    [{ collection: 3 }, "3 collections"],
-  ])("writes %o as %s", (totalByKind, said) => {
-    draw([collectionRow("posts")], { totalByKind });
+    [{ collection: 3, single: 0 }, "3 collections"],
+  ])("writes %o as %s", (counts, said) => {
+    draw([collectionRow("posts")], {
+      listed: listedOf(counts.collection, counts.single),
+    });
     expect(screen.getByTestId("widget-card-subtitle")).toHaveTextContent(
       new RegExp(`^${said}$`)
     );
+  });
+
+  it("draws and counts only the types the Content lists hold, never a plugin's internal collection", () => {
+    draw([collectionRow("posts"), collectionRow("form-uploads"), HOME], {
+      listed: { collections: ["posts"], singles: [String(HOME.slug)] },
+    });
+    expect(rowOf("Posts")).toBeInTheDocument();
+    expect(screen.queryByText("Form-uploads")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByTestId("widget-card-subtitle")).toHaveTextContent(
+      /^1 collection · 1 Single$/
+    );
+  });
+
+  it("draws its loading state, not its rows or its empty state, until the Content lists have arrived", () => {
+    draw([collectionRow("posts")], { arrived: false });
+    expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
+    expect(screen.queryByText("No content to show")).toBeNull();
   });
 
   it("draws five rows until its reader sets a number, and nothing under them: no footer, no count, no link to all", () => {
@@ -435,7 +502,6 @@ describe("the Content table", () => {
       tier: "medium",
       h: 4,
       total: 14,
-      totalByKind: { collection: 13, single: 1 },
     });
     // 🔴 Rows past its number are cut, with nothing said under them.
     expect(rows()).toHaveLength(5);

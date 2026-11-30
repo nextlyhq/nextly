@@ -20,8 +20,10 @@
  *   one click away on the row;
  * - a small card stacks each row, the name on its own line and the counts and Updated under it.
  *
- * The header's subtitle says how many collections and Singles the reader may see in all ("8
- * collections · 5 Singles"). The rows come in the server's order (latest update first, collections
+ * Which types it shows, and the header's subtitle saying how many collections and Singles the
+ * reader may see in all ("8 collections · 5 Singles"), follow the lists the Content panel and the
+ * Content page draw (`useSidebarContentLists`), so no two places disagree and a type they leave
+ * out, such as a plugin's internal collection, never appears here. The rows come in the server's order (latest update first, collections
  * holding no entries last), and the card draws as many as its body holds, by the rule its `load`
  * asked them by at its size, with no footer: the admin has no page listing the collections to link to
  * (`/admin/collections` only redirects to one collection's entries), and the subtitle already
@@ -64,6 +66,10 @@ import { useMeasuredWidth } from "@admin/components/shared/preview/useMeasuredWi
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
+import {
+  useEveryListedCollection,
+  useSidebarSingleList,
+} from "@admin/hooks/useSidebarContentLists";
 import { countWord, plural } from "@admin/lib/count-words";
 import {
   describeActivityActor,
@@ -647,12 +653,37 @@ export function ContentTable({
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const bodyRef = useMemo(() => ({ current: body }), [body]);
   const bodyWidth = useMeasuredWidth(bodyRef);
-  useCardSubtitle(contentSubtitle(data.totalByKind));
-  // A row this build cannot read is left out rather than drawn from guesses.
+  // Which types the card shows, and how many it says there are, come from the lists the
+  // Content panel and the Content page draw, so the card never shows or counts a type they leave
+  // out (a plugin's internal collection among them). The answer's rows still carry each type's
+  // own counts and last change.
+  const collections = useEveryListedCollection();
+  const singles = useSidebarSingleList();
+  const listed = useMemo(
+    () => ({
+      collection: new Set(collections.items.map(collection => collection.name)),
+      single: new Set(singles.items.map(single => single.slug)),
+    }),
+    [collections.items, singles.items]
+  );
+  const arrived = !collections.isLoading && singles.isComplete;
+  useCardSubtitle(
+    arrived
+      ? contentSubtitle({
+          collection: listed.collection.size,
+          single: listed.single.size,
+        })
+      : undefined
+  );
+  // A row this build cannot read is left out rather than drawn from guesses, and so is a type
+  // the lists leave out.
   const rows = data.items.flatMap(item => {
     const row = contentRowOf(item);
-    return row === undefined ? [] : [row];
+    return row === undefined || !listed[row.kind].has(row.slug) ? [] : [row];
   });
+  if (!arrived) {
+    return <FrameState state={{ kind: "loading" }} />;
+  }
   if (rows.length === 0) {
     return (
       <FrameState
