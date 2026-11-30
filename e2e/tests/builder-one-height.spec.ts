@@ -26,6 +26,12 @@ const ENTRIES = "/admin/api/collections/pages/entries";
 const SECTION = "00000000-0000-4000-8000-00000000f291";
 const BOX = "00000000-0000-4000-8000-00000000f29a";
 const HERO = "look:core/section:hero";
+const BOX_PADDING = {
+  blockStart: "1rem",
+  blockEnd: "1rem",
+  inlineStart: "1rem",
+  inlineEnd: "2rem",
+};
 
 /** A page holding one Section, as given, with a Box holding some words. */
 async function createPage(
@@ -57,6 +63,9 @@ async function createPage(
                   type: "core/box",
                   version: 1,
                   props: { as: "div" },
+                  // Room at its side, where a click selects the Box rather
+                  // than the words inside it.
+                  styles: { base: { base: { padding: BOX_PADDING } } },
                   slots: {
                     children: [
                       {
@@ -171,7 +180,13 @@ test.describe("one Height, in Size", () => {
     await expect(field).toHaveValue("200");
     await field.fill("120px");
     await field.press("Enter");
-    await expect.poll(() => layoutHeight(page, BOX)).toBe(120);
+    await expect
+      .poll(() =>
+        canvasBlock(page, BOX)
+          .first()
+          .evaluate(node => getComputedStyle(node).height)
+      )
+      .toBe("120px");
   });
 
   test("a Box in a Stack has a plain Height field", async ({ page }) => {
