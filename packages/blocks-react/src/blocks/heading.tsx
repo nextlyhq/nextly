@@ -20,8 +20,9 @@ import {
   type BlockDefinition,
   defineBlock,
   LINE_BREAKS_OPTION,
+  textLines,
 } from "@nextlyhq/blocks-engine";
-import { createElement, Fragment } from "react";
+import { createElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
@@ -139,26 +140,25 @@ function drawHeading(
 }
 
 /**
- * A line break in stored text, however it was written: `\n`, or `\r\n` or
- * `\r` from text written through the API, as a paragraph's lines are split.
- */
-const LINE_BREAK = /\r\n|\r|\n/;
-
-/**
  * A heading's words with each newline drawn as a line break: a heading holds
  * a break as a newline in its one string of text (Shift+Enter as it is
  * typed). Words with no newline are drawn as they are, so a heading stored
  * without breaks is published exactly as before.
  */
 function withBreaks(label: string): ReactNode {
-  if (!LINE_BREAK.test(label)) return label;
-  const lines = label.split(LINE_BREAK);
-  return createElement(
-    Fragment,
-    null,
-    ...lines.flatMap((line, at) =>
-      at === 0 ? [line] : [createElement("br", { key: at }), line]
-    )
+  const lines = textLines(label);
+  if (lines.length === 1) return label;
+  // Drawn by a component of their own, so the block returns one element
+  // however many lines its text holds: the block's output is inspected only
+  // so far, and spread into one call, its lines could pass how many
+  // arguments a call takes.
+  return createElement(HeadingLines, { lines });
+}
+
+/** A heading's lines with a line break between each two. */
+function HeadingLines({ lines }: { lines: readonly string[] }): ReactNode {
+  return lines.flatMap((line, at) =>
+    at === 0 ? [line] : [createElement("br", { key: at }), line]
   );
 }
 

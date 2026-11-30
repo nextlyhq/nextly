@@ -151,6 +151,7 @@ export {
   richTextToPlainText,
   takesLineBreaks,
   TEXT_FORMAT,
+  textLines,
   toOneParagraph,
   type OneParagraph,
   type RichTextNode,

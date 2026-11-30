@@ -458,4 +458,14 @@ describe("a heading's line breaks, turned", () => {
     );
     expect(plan.op.node.props).toMatchObject({ text: BROKEN });
   });
+
+  it("Rich text → Heading keeps a tab between words as a space", () => {
+    const plan = turn(
+      block(RICH_TEXT_BLOCK, {
+        content: root(para(words("YOUR"), { type: "tab" }, words("WORKING"))),
+      }),
+      HEADING_BLOCK
+    );
+    expect(plan.op.node.props).toMatchObject({ text: "YOUR WORKING" });
+  });
 });

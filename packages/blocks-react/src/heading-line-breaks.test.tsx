@@ -67,6 +67,16 @@ describe("a heading with a line break, published", () => {
     }
   });
 
+  it("draws a heading of very many lines", async () => {
+    // Each line a child of the heading: as many as a stored document's size
+    // allows must not run past how many arguments a call can take.
+    const text = Array.from({ length: 70_000 }, () => "x").join("\n");
+    const html = await markup(
+      page(block("title", "core/heading", { text, level: "h2" }))
+    );
+    expect(firstHeading(html).split("<br/>")).toHaveLength(70_000);
+  });
+
   it("draws the break inside the heading's link", async () => {
     const html = await markup(
       page(

@@ -217,6 +217,19 @@ const richTextToText: BlockConverter<RichTextBlockProps> = {
   },
 };
 
+/**
+ * A node with each tab in it read as the space it shows: a heading keeps a
+ * line's words and breaks, and a tab between two words would otherwise be
+ * dropped with the formatting, joining them.
+ */
+function tabsAsSpaces(node: RichTextNode): RichTextNode {
+  if (node.type === "tab") return { type: "text", text: " ", format: 0 };
+  const children = node.children;
+  return Array.isArray(children)
+    ? { ...node, children: children.map(tabsAsSpaces) }
+    : node;
+}
+
 /** Rich text → Heading: its one block's words, a heading's level kept. */
 const richTextToHeading: BlockConverter<RichTextBlockProps> = {
   carries: { content: "text" },
@@ -232,7 +245,9 @@ const richTextToHeading: BlockConverter<RichTextBlockProps> = {
     // Its lines as one paragraph's, so a line break is kept as the heading's.
     return asHeading(
       block.children ?? [],
-      oneParagraphLines(rooted([{ ...block, type: "paragraph" }])),
+      oneParagraphLines(
+        rooted([tabsAsSpaces({ ...block, type: "paragraph" })])
+      ),
       typeof tag === "string" && LEVEL.test(tag) ? tag : DEFAULT_LEVEL
     );
   },

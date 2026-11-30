@@ -39,7 +39,11 @@
  * @module use-inline-text
  */
 
-import { itemOfPropName, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  itemOfPropName,
+  textLines,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -221,7 +225,7 @@ export function elementWords(element: Node): string {
  * break would be lost.
  */
 function showWords(element: HTMLElement, words: string): void {
-  const lines = words.split("\n");
+  const lines = textLines(words);
   const owner = element.ownerDocument;
   element.replaceChildren(
     ...lines.flatMap((line, at) =>
@@ -778,7 +782,9 @@ export function useInlineText(
     // it goes on in the new page's element rather than being lost with it.
     // Read and written as words, so a line break typed there comes too.
     if (held !== null && held !== element) {
-      showWords(element, elementWords(held));
+      // Read as the edit reads its words, so an emptied list item's
+      // placeholder `<br>` is not carried as a line break.
+      showWords(element, editedWords(held, editing));
     }
     elementRef.current = element;
     if (session.current.openedFor !== editing) {

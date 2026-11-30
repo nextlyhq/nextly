@@ -541,10 +541,20 @@ interface RestrictWalk {
   wrote: boolean;
 }
 
+/**
+ * Plain text's lines, however each break was written: `\n`, or `\r\n` or
+ * `\r` from text written through the API. One reading for a paragraph's
+ * lines, a heading's drawn breaks and the editor's, so none of them reads a
+ * break another draws as a space.
+ */
+export function textLines(text: string): string[] {
+  return text.split(/\r\n|\r|\n/);
+}
+
 /** A text leaf's words as pieces: its runs, with `\n` read as line breaks. */
 function textPieces(text: string, format: number): ParagraphPiece[] {
   const pieces: ParagraphPiece[] = [];
-  const lines = text.split(/\r\n|\r|\n/);
+  const lines = textLines(text);
   lines.forEach((line, index) => {
     if (index > 0) pieces.push({ kind: "break" });
     if (line !== "") pieces.push({ kind: "text", text: line, format });

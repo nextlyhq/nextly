@@ -7,6 +7,7 @@
  */
 import {
   clearBlocks,
+  itemPropName,
   LINE_BREAKS_OPTION,
   registerBlocks,
   type BlockDocument,
@@ -34,6 +35,14 @@ beforeEach(() => {
           text: { type: "text", inline: true, [LINE_BREAKS_OPTION]: true },
           kicker: { type: "text", inline: true },
         },
+        render: () => null,
+      },
+      {
+        name: "acme/list",
+        version: 1,
+        description: "A list.",
+        example: { props: {} },
+        props: { items: { type: "array", of: "text", inline: true } },
         render: () => null,
       },
     ] as never,
@@ -140,6 +149,21 @@ describe("a break typed on the canvas", () => {
     expect(storedText()).toBe("YOUR WORKING\nPARTNER.");
   });
 
+  it("is drawn again as a break when the edit is cancelled, whichever newline it was stored as", () => {
+    for (const stored of [
+      "YOUR WORKING\rPARTNER.",
+      "YOUR WORKING\r\nPARTNER.",
+    ]) {
+      const element = open("text", stored);
+      element.replaceChildren("Typed, then cancelled");
+      act(() => {
+        inline?.cancel();
+      });
+      expect(element.innerHTML).toBe("YOUR WORKING<br>PARTNER.");
+      cleanup();
+    }
+  });
+
   it("is drawn again as a break when the edit is cancelled", () => {
     const element = open("text", "YOUR WORKING\nPARTNER.");
     element.replaceChildren("Typed, then cancelled");
@@ -154,16 +178,21 @@ describe("a break typed on the canvas", () => {
 });
 
 describe("a break typed on a canvas in a frame, when the frame replaces its page", () => {
-  /** A frame holding the heading, marked the way the renderer marks it. */
-  function framedPage(): { frame: HTMLIFrameElement; inside: Document } {
+  const HEADING_PAGE = `
+      <div class="nx-canvas">
+        <div data-nx-node="t"><h2 data-nx-prop="text">YOUR WORKING</h2></div>
+      </div>`;
+
+  /** A frame holding a page, marked the way the renderer marks it. */
+  function framedPage(html: string = HEADING_PAGE): {
+    frame: HTMLIFrameElement;
+    inside: Document;
+  } {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const inside = frame.contentDocument;
     if (inside === null) throw new Error("no frame document");
-    inside.body.innerHTML = `
-      <div class="nx-canvas">
-        <div data-nx-node="t"><h2 data-nx-prop="text">YOUR WORKING</h2></div>
-      </div>`;
+    inside.body.innerHTML = html;
     return { frame, inside };
   }
 
@@ -216,5 +245,50 @@ describe("a break typed on a canvas in a frame, when the frame replaces its page
     const redrawn = second.inside.querySelector('[data-nx-prop="text"]');
     expect(redrawn?.getAttribute("contenteditable")).toBe("plaintext-only");
     expect(redrawn?.innerHTML).toBe("YOUR WORKING<br>PARTNER.");
+  });
+
+  it("carries an emptied list item as empty, not as the browser's placeholder", () => {
+    const item = itemPropName("items", 0);
+    const LIST_PAGE = `
+      <div class="nx-canvas">
+        <div data-nx-node="l"><ul><li data-nx-prop="${item}">One</li></ul></div>
+      </div>`;
+    const state = {
+      document: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          { id: "l", type: "acme/list", version: 1, props: { items: ["One"] } },
+        ],
+      },
+      selectedId: "l",
+      apply: vi.fn(() => null),
+    } as unknown as EditorState;
+    const first = framedPage(LIST_PAGE);
+    let frame = first.frame;
+    function Wrapper({ children }: { children?: React.ReactNode }) {
+      return (
+        <CanvasFrameProvider frame={frame}>{children}</CanvasFrameProvider>
+      );
+    }
+    const { result, rerender } = renderHook(() => useInlineText(state), {
+      wrapper: Wrapper,
+    });
+    const pressed = first.inside.querySelector(`[data-nx-prop="${item}"]`);
+    act(() => {
+      result.current.onDoubleClick({ target: pressed });
+    });
+    expect(pressed?.getAttribute("contenteditable")).toBe("plaintext-only");
+    // Emptied: the browser holds the line open with a <br>, which is not a
+    // break in a list item.
+    pressed?.replaceChildren(first.inside.createElement("br"));
+
+    const second = framedPage(LIST_PAGE);
+    frame = second.frame;
+    rerender();
+
+    const redrawn = second.inside.querySelector(`[data-nx-prop="${item}"]`);
+    expect(redrawn?.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(redrawn?.innerHTML).toBe("");
   });
 });
