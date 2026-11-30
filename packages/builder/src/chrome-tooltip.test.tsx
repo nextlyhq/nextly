@@ -311,12 +311,24 @@ describe("a control under the chrome's tooltip", () => {
 
   /** One control's look alone, and under a tooltip, found by role and name. */
   function alongside(control: React.ReactElement, role: string, name: string) {
-    const bare = render(control);
+    // A radio item is drawn in its group, which stays outside the tooltip
+    // so the item itself is what the tooltip's trigger hands its props.
+    const inGroup = (inner: React.ReactElement) =>
+      role === "radio" && control.type === RadioGroupItem ? (
+        <RadioGroup value="a" aria-label="Pick">
+          {inner}
+        </RadioGroup>
+      ) : (
+        inner
+      );
+    const bare = render(inGroup(control));
     const alone = drawn(bare.getByRole(role, { name }));
     bare.unmount();
     const tipped = render(
       <TooltipProvider delayDuration={300}>
-        <ChromeTooltip content="flex-wrap: wrap">{control}</ChromeTooltip>
+        {inGroup(
+          <ChromeTooltip content="flex-wrap: wrap">{control}</ChromeTooltip>
+        )}
       </TooltipProvider>
     );
     const underTip = drawn(tipped.getByRole(role, { name }));
@@ -345,9 +357,7 @@ describe("a control under the chrome's tooltip", () => {
     ],
     [
       "a radio that is chosen",
-      <RadioGroup key="r" value="a" aria-label="Pick">
-        <RadioGroupItem value="a" aria-label="First" />
-      </RadioGroup>,
+      <RadioGroupItem key="r" value="a" aria-label="First" />,
       "radio",
       "First",
     ],
@@ -370,5 +380,48 @@ describe("a control under the chrome's tooltip", () => {
   ] as const)("keeps the drawn state of %s", (_, control, role, name) => {
     const { alone, underTip } = alongside(control, role, name);
     expect(underTip).toEqual(alone);
+  });
+});
+
+describe("a control's own ref under the chrome's tooltip", () => {
+  it("calls the clean-up its callback ref returns when the control goes", () => {
+    const attached: (HTMLElement | null)[] = [];
+    const cleanup = vi.fn();
+    const { unmount } = render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content="flex-wrap: wrap">
+          <button
+            type="button"
+            ref={element => {
+              attached.push(element);
+              return cleanup;
+            }}
+          >
+            wrap
+          </button>
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    expect(attached.at(-1)).toBeInstanceOf(HTMLButtonElement);
+    unmount();
+    expect(cleanup).toHaveBeenCalled();
+    // Cleaned up, not called again with nothing in its place.
+    expect(attached).not.toContain(null);
+  });
+
+  it("still empties an object ref when the control goes", () => {
+    const ref = React.createRef<HTMLButtonElement>();
+    const { unmount } = render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content="flex-wrap: wrap">
+          <button type="button" ref={ref}>
+            wrap
+          </button>
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    expect(ref.current).toBeInstanceOf(HTMLButtonElement);
+    unmount();
+    expect(ref.current).toBeNull();
   });
 });

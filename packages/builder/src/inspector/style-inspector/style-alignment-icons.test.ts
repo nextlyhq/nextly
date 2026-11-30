@@ -396,6 +396,14 @@ describe("a Row's Spread icons", () => {
     expect(spreadIcon("between", "y")).toBe("AlignVerticalSpaceBetween");
   });
 
+  it("draws Packed at the side of the screen the blocks pack to", () => {
+    expect(spreadIcon("packed", "x", "center")).toBe(
+      "AlignHorizontalJustifyCenter"
+    );
+    expect(spreadIcon("packed", "x", "end")).toBe("AlignHorizontalJustifyEnd");
+    expect(spreadIcon("packed", "y", "end")).toBe("AlignVerticalJustifyEnd");
+  });
+
   it("draws Spread out as justify-content's own space-between", () => {
     const between = alignmentGroupFor(
       "justify-content",

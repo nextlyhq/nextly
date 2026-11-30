@@ -486,6 +486,23 @@ describe("a Row's Wrap and Spread, as drawn", () => {
     expect(rowNames()).toContain("Space between");
   });
 
+  it("points Packed where the blocks pack: at Align's place, or the row's own start", () => {
+    const packedIcon = () =>
+      within(group("Spread"))
+        .getByRole("radio", { name: "Packed" })
+        .getAttribute("data-icon");
+    mount(ROW);
+    expect(packedIcon()).toBe("AlignHorizontalJustifyStart");
+    choose("Align", "Top center");
+    expect(packedIcon()).toBe("AlignHorizontalJustifyCenter");
+    cleanup();
+    // Reversed, the row starts at its right edge, where Packed puts them.
+    mount({
+      base: { base: { display: "flex", flexDirection: "row-reverse" } },
+    });
+    expect(packedIcon()).toBe("AlignHorizontalJustifyEnd");
+  });
+
   it("moves and chooses with the arrow keys, marking the chosen one", () => {
     mount(ROW);
     const packed = within(group("Spread")).getByRole("radio", {

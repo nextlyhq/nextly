@@ -140,20 +140,23 @@ test.describe("a Row's Wrap and Spread", () => {
   test("Wrap looks like Reverse order, off and on", async ({ page }) => {
     const id = await createPage(page.request);
     await openRow(page, id);
-    expect(await switchLook(page, "Wrap onto new lines")).toEqual(
-      await switchLook(page, "Reverse order")
-    );
+    const off = await switchLook(page, "Reverse order");
+    expect(await switchLook(page, "Wrap onto new lines")).toEqual(off);
     await arrange(page)
       .getByRole("switch", { name: "Wrap onto new lines", exact: true })
       .click();
     await arrange(page)
       .getByRole("switch", { name: "Reverse order", exact: true })
       .click();
+    // On is drawn: unlike off, and like Reverse order's on.
     await expect
       .poll(async () => {
         const wrap = await switchLook(page, "Wrap onto new lines");
         const reverse = await switchLook(page, "Reverse order");
-        return JSON.stringify(wrap) === JSON.stringify(reverse);
+        return (
+          JSON.stringify(wrap) === JSON.stringify(reverse) &&
+          JSON.stringify(wrap) !== JSON.stringify(off)
+        );
       })
       .toBe(true);
     await expect(
@@ -175,13 +178,20 @@ test.describe("a Row's Wrap and Spread", () => {
     });
     await separator.focus();
     const inspector = page.getByTestId("inspector");
-    let width = Number.POSITIVE_INFINITY;
+    const widthOf = async () => (await inspector.boundingBox())?.width ?? 0;
+    const initial = await widthOf();
+    let width = initial;
     for (let step = 0; step < 80; step += 1) {
       await separator.press("ArrowRight");
-      const now = (await inspector.boundingBox())?.width ?? 0;
+      const now = await widthOf();
       if (now >= width) break;
       width = now;
     }
+    // The panel did narrow, and stopped at its own minimum: one more step
+    // leaves it as it is.
+    expect(width).toBeLessThan(initial - 40);
+    await separator.press("ArrowRight");
+    expect(await widthOf()).toBeCloseTo(width, 0);
     expect(await spreadReads(page)).toEqual(whole);
   });
 });

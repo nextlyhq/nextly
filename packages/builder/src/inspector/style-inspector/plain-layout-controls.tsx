@@ -590,6 +590,11 @@ function ModeRows({
       <SpreadRow
         spread={arrange.spread}
         axis={spreadAxis(arrange.stacked, tiers.flow)}
+        packedAt={packedSide(
+          arrange,
+          spreadAxis(arrange.stacked, tiers.flow),
+          tiers.flow
+        )}
         writes={
           Object.fromEntries(
             SPREADS.map(each => [
@@ -732,6 +737,31 @@ const SPREAD_LABELS = {
 } as const;
 
 /**
+ * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
+ * there, else at the row's own start, which a right-to-left line or Reverse
+ * order puts at the right (or, stacked, Reverse order at the bottom).
+ * `start` is the left or top.
+ */
+function packedSide(
+  arrange: {
+    readonly align: AlignPoint | undefined;
+    readonly reverse: boolean;
+  },
+  axis: "x" | "y",
+  flow: PlainFlow | undefined
+): "start" | "center" | "end" {
+  const point = arrange.align;
+  if (point !== undefined) {
+    const at = axis === "x" ? point.x : point.y;
+    if (at === "center" || at === "middle") return "center";
+    return at === "left" || at === "top" ? "start" : "end";
+  }
+  const far =
+    axis === "x" ? (flow?.rtl ?? false) !== arrange.reverse : arrange.reverse;
+  return far ? "end" : "start";
+}
+
+/**
  * A Row's Spread along its main axis: four icons, each named and hinted by
  * what it writes, so the row's label reads in full at the panel's narrowest,
  * where four choices in words squeezed it to a letter.
@@ -739,12 +769,15 @@ const SPREAD_LABELS = {
 function SpreadRow({
   spread,
   axis,
+  packedAt,
   writes,
   onChoose,
 }: {
   spread: Spread;
   /** The axis Spread takes on screen, which way its icons point. */
   axis: "x" | "y";
+  /** Where Packed puts the blocks on screen, which its icon shows. */
+  packedAt: "start" | "center" | "end";
   writes: Readonly<Record<Spread, string>>;
   onChoose: (spread: Spread) => void;
 }): React.JSX.Element {
@@ -758,7 +791,7 @@ function SpreadRow({
         options={SPREADS.map(each => ({
           value: each,
           label: SPREAD_LABELS[each],
-          icon: spreadIcon(each, axis),
+          icon: spreadIcon(each, axis, packedAt),
         }))}
         on={spread}
         labelledBy={labelId}

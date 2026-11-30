@@ -138,18 +138,41 @@ interface TriggerProps {
   readonly [prop: string]: unknown;
 }
 
-/** Both refs set to the element, the trigger's and the control's own. */
+/**
+ * Both refs set to the element, the trigger's and the control's own, and
+ * cleared when it goes: a callback ref's own clean-up is called (React 19
+ * lets a callback ref return one, called in place of a call with `null`),
+ * any other callback is called with `null`, and an object ref is emptied.
+ */
 function bothRefs(
   first: unknown,
   second: unknown
 ): React.RefCallback<HTMLElement> {
   return element => {
+    const cleanups: (() => void)[] = [];
     for (const ref of [first, second]) {
-      if (typeof ref === "function") ref(element);
-      else if (ref !== null && typeof ref === "object" && "current" in ref) {
-        (ref as React.RefObject<HTMLElement | null>).current = element;
+      if (typeof ref === "function") {
+        const cleanup: unknown = ref(element);
+        cleanups.push(
+          typeof cleanup === "function"
+            ? () => {
+                cleanup();
+              }
+            : () => {
+                ref(null);
+              }
+        );
+      } else if (ref !== null && typeof ref === "object" && "current" in ref) {
+        const target = ref as React.RefObject<HTMLElement | null>;
+        target.current = element;
+        cleanups.push(() => {
+          target.current = null;
+        });
       }
     }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   };
 }
 
