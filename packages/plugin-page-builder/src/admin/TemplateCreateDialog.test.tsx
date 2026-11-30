@@ -288,13 +288,44 @@ describe("the address", () => {
     const input = within(dialog).getByRole("textbox");
     fireEvent.change(input, { target: { value: "news" } });
     await waitFor(() => expect(dryRuns).toHaveLength(2));
-    fireEvent.change(input, { target: { value: "events" } });
+    fireEvent.change(input, { target: { value: "launches" } });
     await waitFor(() => expect(dryRuns).toHaveLength(3));
+    expect(dryRuns[2]?.action).toMatchObject({ address: "/launches" });
     // The newest is accepted first; the older refusal lands after it.
     dryRuns[2]?.answer({ refusals: [], start: "article" });
     dryRuns[1]?.answer({ refusals: ["News is taken."], start: "article" });
     await createEnabled(dialog);
     expect(within(dialog).queryByText("News is taken.")).toBeNull();
+  });
+
+  it("says a refusal of the create itself, and a check that failed, where the address is set in code", async () => {
+    answerDryRuns = () => ({
+      refusals: [
+        'The collection "posts" already has a template: "Post template".',
+      ],
+      start: "article",
+    });
+    const { dialog } = show(POSTS);
+    expect(
+      await within(dialog).findByText(
+        'The collection "posts" already has a template: "Post template".'
+      )
+    ).toBeTruthy();
+    expect(createButton(dialog).hasAttribute("disabled")).toBe(true);
+    cleanup();
+
+    answerDryRuns = null;
+    const again = show(POSTS).dialog;
+    await waitFor(() => expect(dryRuns.length).toBeGreaterThan(0));
+    // The first check answers nothing usable, so it failed; Retry asks
+    // again, and its yes lets Create be pressed.
+    const first = dryRuns.at(-1);
+    answerDryRuns = accepting();
+    first?.answer({ refusals: [] });
+    fireEvent.click(
+      await within(again).findByRole("button", { name: "Retry" })
+    );
+    await createEnabled(again);
   });
 });
 

@@ -358,6 +358,9 @@ function CreateForm({
 
   // Nothing changes while the template is made, or once it is.
   const frozen = creating || made !== null;
+  // The address line says the site's answer only for an address typed.
+  const saidAtAddress =
+    mode === "edit" && typedAddress !== "" && typedAddress !== null;
   const blocked =
     mode === "pending" ||
     typedAddress === null ||
@@ -388,6 +391,15 @@ function CreateForm({
         onChoose={setChosen}
         frozen={frozen}
       />
+      {/* What the site says of the create where the address line does not
+          say it: a refusal of anything but a typed address (the collection
+          has a template by now, say), or a check that could not be made. */}
+      {saidAtAddress ? null : (
+        <JudgementAlert
+          judgement={judgement}
+          onRetry={() => setAttempt(attempt + 1)}
+        />
+      )}
       {refusal === null ? null : (
         <p role="alert" className="m-0 text-sm text-destructive">
           {refusal}
@@ -603,6 +615,36 @@ function AddressNote({
           <span className="sr-only"> {WORDS.checking}</span>
         ) : null}
       </span>
+    </p>
+  );
+}
+
+/** The site's refusal of the create, or a check that failed, with Retry. */
+function JudgementAlert({
+  judgement,
+  onRetry,
+}: {
+  judgement: CreateJudgement;
+  onRetry: () => void;
+}): JSX.Element | null {
+  if (judgement.kind === "judged" && judgement.refusals.length > 0) {
+    return (
+      <p role="alert" className="m-0 text-sm text-destructive">
+        {judgement.refusals.join(" ")}
+      </p>
+    );
+  }
+  if (judgement.kind !== "failed") return null;
+  return (
+    <p role="alert" className="m-0 text-sm text-destructive">
+      {judgement.message}{" "}
+      <button
+        type="button"
+        className="underline underline-offset-2"
+        onClick={onRetry}
+      >
+        {WORDS.retry}
+      </button>
     </p>
   );
 }

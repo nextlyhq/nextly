@@ -58,7 +58,10 @@ import {
 } from "../entry-designs-client";
 import { useDocumentPictures } from "../header-footer-pictures";
 import { useRefreshOnReturn } from "../refresh-on-return";
-import { TemplateCreateDialog } from "../TemplateCreateDialog";
+import {
+  TemplateCreateDialog,
+  type TemplateCreateFacts,
+} from "../TemplateCreateDialog";
 import { TemplateIntro } from "../TemplateIntro";
 
 /** The group's key in the panel's fold memory. */
@@ -177,30 +180,35 @@ function GroupRows({
   without: readonly TemplateCollectionChoice[];
 }): React.JSX.Element {
   const { items, meta } = data;
-  // The collection whose first template is being asked for, by slug.
-  const [asking, setAsking] = React.useState<string | null>(null);
   const paged = new Map(
     meta.withPages.map(entry => [entry.collection, entry] as const)
   );
-  const choice = without.find(each => each.slug === asking);
+  // The dialog's facts, taken as the collection is chosen, so a refresh of
+  // the panel while it is open (the template it made now listed) keeps it.
+  const [asking, setAsking] = React.useState<TemplateCreateFacts | null>(null);
+  const ask = (slug: string): void => {
+    const choice = without.find(each => each.slug === slug);
+    if (choice === undefined) return;
+    setAsking({
+      collection: choice.slug,
+      singular: choice.singular,
+      plural: choice.label,
+      // With no template yet, the address the page builder has for a
+      // collection with pages is the one its code sets.
+      declaredAddress: paged.get(choice.slug)?.address ?? null,
+      templatesCollection: meta.templatesCollection,
+      // From the panel, the builder previews the most recent entry.
+      previewEntry: null,
+    });
+  };
   const dialog =
-    choice === undefined ? null : (
+    asking === null ? null : (
       <TemplateCreateDialog
         open
         onOpenChange={next => {
           if (!next) setAsking(null);
         }}
-        facts={{
-          collection: choice.slug,
-          singular: choice.singular,
-          plural: choice.label,
-          // With no template yet, the address the page builder has for a
-          // collection with pages is the one its code sets.
-          declaredAddress: paged.get(choice.slug)?.address ?? null,
-          templatesCollection: meta.templatesCollection,
-          // From the panel, the builder previews the most recent entry.
-          previewEntry: null,
-        }}
+        facts={asking}
       />
     );
   // Offered to an author who may create a template, for the collections
@@ -210,7 +218,7 @@ function GroupRows({
       <NewTemplateMenu
         withPages={without.filter(each => paged.has(each.slug))}
         others={without.filter(each => !paged.has(each.slug))}
-        onChoose={setAsking}
+        onChoose={ask}
       />
     );
   if (items.length === 0) {
@@ -224,7 +232,7 @@ function GroupRows({
               ? meta.withPages.filter(entry => offerable.has(entry.collection))
               : []
           }
-          onChoose={setAsking}
+          onChoose={ask}
           add={add}
         />
         {dialog}

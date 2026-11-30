@@ -221,7 +221,7 @@ describe("the Collection templates group", () => {
   });
 
   it("offers a new template only for collections with none, asked for in the dialog, and opens it once made", async () => {
-    render(<CollectionTemplatesGroup folds={folds} />);
+    const { rerender } = render(<CollectionTemplatesGroup folds={folds} />);
     await userEvent.click(
       screen.getByRole("button", { name: /New collection template/ })
     );
@@ -248,6 +248,23 @@ describe("the Collection templates group", () => {
         "/admin/collections/templates/new-products/builder",
       ])
     );
+    // The builder did not open, and the panel's reads come back with the
+    // template listed: the dialog stays, offering the template it made.
+    choices = {
+      data: {
+        items: [
+          { slug: "events", label: "Events", singular: "Event" },
+          { slug: "posts", label: "Blog posts", singular: "Blog post" },
+        ],
+        meta: {},
+      },
+    };
+    rerender(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Design how each product looks" })
+      ).getByRole("button", { name: "Open the x template" })
+    ).toBeTruthy();
   });
 
   it("offers no new template to an author who may not make one, or when every collection has one", () => {
