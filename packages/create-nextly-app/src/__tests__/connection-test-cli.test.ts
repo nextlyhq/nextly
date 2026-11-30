@@ -131,6 +131,36 @@ describe("the connection test before anything is written", () => {
     );
   });
 
+  it("keeps that folder too when a later step refuses before anything is written", async () => {
+    const target = path.join(work, "my-app");
+    await mkdir(target);
+    await writeFile(path.join(target, "keep.txt"), "the person's file");
+    ui.answers.select = "remove";
+    // SQLite, so no connection test: the template that cannot be found is
+    // the refusal, and it comes after the conflict was answered.
+    const code = await runCli(
+      [
+        "my-app",
+        "-t",
+        "blog",
+        "--approach",
+        "code-first",
+        "-d",
+        "sqlite",
+        "--yes",
+        "--no-skills",
+        "--local-template",
+        path.join(dir, "no-templates-here"),
+      ],
+      { cwd: work, tty: true }
+    );
+    expect(code).not.toBe(0);
+    expect(ui.asked.join("\n")).toContain("is not empty");
+    expect(await readFile(path.join(target, "keep.txt"), "utf8")).toBe(
+      "the person's file"
+    );
+  });
+
   it("without a terminal and no --database-url, reads DATABASE_URL and tests it", async () => {
     vi.stubEnv("DATABASE_URL", UNREACHABLE);
     const code = await runCli(

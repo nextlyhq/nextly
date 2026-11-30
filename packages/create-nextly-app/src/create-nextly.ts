@@ -674,11 +674,6 @@ export async function createNextly(
     }
   }
 
-  // The answer to the directory conflict, carried out now that nothing left
-  // can refuse the scaffold: after the connection test, so a failed test
-  // leaves the folder as it was.
-  if (clearTargetDir) await emptyDirectory(clearTargetDir);
-
   // --- Step 7: Skills for coding agents ---
   //
   // Asked for an app, new or existing; a plugin is a library and the skills
@@ -758,6 +753,13 @@ export async function createNextly(
       } else {
         s.start("Scaffolding project...");
       }
+
+      // The answer to the directory conflict, carried out now that nothing
+      // left can refuse the scaffold: the connection test, the skills question
+      // and the template have all answered, so a refusal or a cancel before
+      // here leaves the folder as it was. Before the package manager is read
+      // from the folder, which then holds nothing of what was there.
+      if (clearTargetDir) await emptyDirectory(clearTargetDir);
 
       // Decides whether the scaffold gets a `.npmrc`. Resolved from the user
       // agent of the command that invoked this CLI, which is the package
