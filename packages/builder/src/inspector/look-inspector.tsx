@@ -46,6 +46,7 @@ import {
   type LookKey,
 } from "../panels/design/block-look-rows";
 import { deviceLabel } from "../shell/breakpoint-switcher";
+import { StyleSample } from "../specimen/style-sample";
 
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
@@ -128,7 +129,7 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
 function lookChangeWords(look: BlockLookRow, title: string): string {
   return look.own
     ? `Changes every ${title} on every page. Where another look, a shared style or the block's own values set something, they win.`
-    : `Changes every ${title} using ${look.name} on every page`;
+    : `Changes every ${title} using ${look.name}, on every page`;
 }
 
 /**
@@ -283,6 +284,21 @@ export function LookInspector({
           />
         }
       />
+      {/* Under the bar, the look drawn on its block in each state, from the
+          values being edited, before the controls that change them. */}
+      {target?.kind !== "shared" ? null : (
+        <StyleSample
+          name={look.name}
+          blockType={look.blockType}
+          styles={target.style.styles}
+          state={state}
+          breakpoints={style.breakpoints}
+          breakpoint={style.breakpoint}
+          device={editedDevice(style.breakpoints, style.breakpoint)}
+          tokenPrefix={style.tokens?.prefix}
+          canvasRoot={canvasRoot}
+        />
+      )}
       {target === undefined ? (
         <p className="nx-inspector__note">
           {

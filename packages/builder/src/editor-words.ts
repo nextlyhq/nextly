@@ -258,3 +258,14 @@ export const SIDE_LINK_WORDS = {
   sameOnAllSides: "Same on all sides",
   sidesDiffer: "Sides differ",
 } as const;
+
+/**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
+} as const;
