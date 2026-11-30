@@ -227,17 +227,15 @@ test.describe("a block locked in Layers", () => {
       "Locked by Hero"
     );
     await expect(textField(page)).toBeDisabled();
-    // A segmented choice is held too: a click on another level changes
-    // nothing, on screen or stored.
+    // A choice is held too: the Level dropdown is disabled, and a click on
+    // it opens nothing and changes nothing.
     const level = page
       .getByRole("tabpanel", { name: "Content" })
-      .getByRole("radiogroup", { name: "Level" });
-    await expect(level.getByRole("radio", { name: "H1" })).toBeDisabled();
-    await level.getByRole("radio", { name: "H1" }).click({ force: true });
-    await expect(level.getByRole("radio", { name: "H2" })).toHaveAttribute(
-      "aria-checked",
-      "true"
-    );
+      .getByRole("combobox", { name: "Level" });
+    await expect(level).toBeDisabled();
+    await level.click({ force: true });
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(level).toHaveText("Heading 2");
 
     // The canvas drag: the reason drawn over the block, and nothing moves.
     const from = await boxOf(page, TITLE);
