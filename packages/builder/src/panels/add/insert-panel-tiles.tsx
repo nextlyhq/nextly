@@ -19,7 +19,10 @@ import * as React from "react";
 import { BlockIconMark, ReuseMark } from "../../block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { withEntryContentField } from "../../canvas/entry-content-rules";
-import { usePublishInsertionPreview } from "../../canvas/insertion-preview";
+import {
+  usePublishInsertionPreview,
+  type InsertionPreview,
+} from "../../canvas/insertion-preview";
 import {
   propertiesCount,
   REUSE_FAMILY_WORDS,
@@ -28,10 +31,15 @@ import {
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { exposedFields, exposedSlotIds } from "../components/component-fields";
 
-import type { EntryOffer } from "./insert-panel-offers";
+import {
+  offerFor,
+  type EntryOffer,
+  type PlaceSwitchFacts,
+} from "./insert-panel-offers";
 import { cardAnchor, NOWHERE, type Measurable } from "./insert-panel-summon";
 import type { InsertPanelProps } from "./insert-panel-types";
 import {
+  PlaceSwitch,
   placementSentence,
   placementWords,
   placeWords,
@@ -43,6 +51,7 @@ import {
   type InsertionCandidate,
   type InsertEntry,
 } from "./inserter";
+import { choiceOf, otherPlace, type PlaceChoice } from "./insertion-candidates";
 
 /**
  * How many tiles sit in a row: two, each a mark in a soft square beside a
@@ -337,6 +346,11 @@ function howToAdd(entry: InsertEntry): string {
  * While a tile is highlighted the line names it, "Heading goes inside Hero,
  * at the end", and hands that place and those words to the canvas, which
  * draws its insertion line there (`insertion-preview`).
+ *
+ * With a block that holds blocks selected, the line is the Inside / After
+ * switch instead ({@link PlaceSwitch}), pressed where the highlighted tile
+ * (or at rest, a content block) goes, or where the author flipped it. The
+ * canvas line follows the same half, and the other one while Alt is held.
  */
 export function PlacementLine({
   document,
@@ -346,6 +360,10 @@ export function PlacementLine({
   groups,
   tokens,
   offers,
+  switchable,
+  choice,
+  altHeld,
+  onChoose,
 }: {
   document: BlockDocument;
   /** The canvas press the panel answered, while its line is highlighted. */
@@ -355,32 +373,214 @@ export function PlacementLine({
   groups: readonly InsertGroup<InsertEntry>[];
   tokens: ReadonlyMap<string, string>;
   offers: ReadonlyMap<string, EntryOffer>;
+  /** What the switch is drawn from, while the selection offers a choice. */
+  switchable: PlaceSwitchFacts | undefined;
+  /** The half the author flipped the switch to, for the next add. */
+  choice: PlaceChoice | undefined;
+  /** Whether Alt (Option on a Mac) is held: the next click adds to the other half. */
+  altHeld: boolean;
+  onChoose: (choice: PlaceChoice) => void;
 }): React.JSX.Element {
   const highlighted = useCommandHighlight();
   const entry = shown
     ? highlightedEntry(groups, tokens, highlighted)
     : undefined;
-  const own = entry === undefined ? undefined : offers.get(entry.id)?.place;
-  const place = own ?? first;
-  // Named only where it has a place of its own: a tile refused here leaves
-  // the line at the resting place, which it does not take.
-  const lead =
-    entry === undefined || own === undefined ? "Adding" : `${entry.label} goes`;
-  usePublishInsertionPreview(
-    own === undefined || entry === undefined
-      ? null
-      : { at: own.at, words: `${lead} ${placeWords(document, own)}` }
+  const raw = entry === undefined ? undefined : offers.get(entry.id);
+  const pressed = shownChoiceOf(raw, choice, switchable);
+  const { own, lead, preview } = linePlace(
+    document,
+    entry,
+    raw,
+    clickChoice(pressed, choice, altHeld)
   );
+  usePublishInsertionPreview(preview);
+  if (switchable !== undefined && pressed !== undefined) {
+    return (
+      <PlaceSwitch
+        document={document}
+        selectedId={switchable.selectedId}
+        shown={pressed}
+        refusals={halfRefusals(raw, switchable)}
+        status={restStatus(document, switchable, choice, first)}
+        flash={flash}
+        onChoose={onChoose}
+      />
+    );
+  }
+  return (
+    <PlaceWords
+      flash={flash}
+      following={entry !== undefined}
+      words={placementWords(lead, document, own ?? first)}
+    />
+  );
+}
+
+/** The place line as words, for a selection that offers no choice. */
+function PlaceWords({
+  flash,
+  following,
+  words,
+}: {
+  flash: number | undefined;
+  /** Whether it follows a highlighted tile, which says its place itself. */
+  following: boolean;
+  words: React.ReactNode;
+}): React.JSX.Element {
   return (
     <p
       className="nx-insert-panel__placement"
       data-flash={flash === undefined ? undefined : ""}
-      aria-live={entry === undefined ? "polite" : "off"}
+      aria-live={following ? "off" : "polite"}
     >
       <CornerDownRight aria-hidden="true" size={14} />
-      <span>{placementWords(lead, document, place)}</span>
+      <span>{words}</span>
     </p>
   );
+}
+
+/**
+ * The highlighted tile's own place at the half a click would use, and the
+ * line's lead. Named only where it has a place of its own: a tile refused
+ * here leaves the line at the resting place, which it does not take.
+ */
+function linePlace(
+  document: BlockDocument,
+  entry: InsertEntry | undefined,
+  offer: EntryOffer | undefined,
+  used: PlaceChoice | undefined
+): {
+  own: InsertionCandidate | undefined;
+  lead: string;
+  /** What the canvas draws: the tile's own place, in the line's words. */
+  preview: InsertionPreview | null;
+} {
+  const own = entry === undefined ? undefined : offerFor(offer, used)?.place;
+  if (entry === undefined || own === undefined) {
+    return { own, lead: "Adding", preview: null };
+  }
+  const lead = `${entry.label} goes`;
+  return {
+    own,
+    lead,
+    preview: { at: own.at, words: `${lead} ${placeWords(document, own)}` },
+  };
+}
+
+/**
+ * Why each half of the switch can't take the pointed tile, or, with none
+ * pointed, can't take a content block.
+ */
+function halfRefusals(
+  offer: EntryOffer | undefined,
+  switchable: PlaceSwitchFacts
+): Readonly<Partial<Record<PlaceChoice, string>>> {
+  const alternatives = offer?.alternatives;
+  if (alternatives === undefined) return switchable.refusals;
+  const refusals: Partial<Record<PlaceChoice, string>> = {};
+  for (const half of ["inside", "after"] as const) {
+    const refusal = alternatives[half].refusal;
+    if (refusal !== undefined) refusals[half] = refusal;
+  }
+  return refusals;
+}
+
+/**
+ * What the switch's live region says: the place a content block takes at the
+ * half the switch rests on (flipped, or its default). It speaks of the
+ * switch's own state, never of each tile, whose description says that.
+ */
+function restStatus(
+  document: BlockDocument,
+  switchable: PlaceSwitchFacts,
+  choice: PlaceChoice | undefined,
+  first: InsertionCandidate
+): string {
+  const place = switchable.places[choice ?? switchable.rest] ?? first;
+  return `Adding ${placeWords(document, place)}`;
+}
+
+/**
+ * The half of the switch shown for an entry: the one the author flipped it
+ * to, else the half the entry's own place is (or, with no entry or no place
+ * for it, the half a content block takes at rest). Nothing while the
+ * selection offers no choice.
+ */
+export function shownChoiceOf(
+  offer: EntryOffer | undefined,
+  choice: PlaceChoice | undefined,
+  switchable: PlaceSwitchFacts | undefined
+): PlaceChoice | undefined {
+  if (switchable === undefined) return undefined;
+  if (choice !== undefined) return choice;
+  return offer?.place === undefined
+    ? switchable.rest
+    : choiceOf(offer.place, switchable.selectedId);
+}
+
+/**
+ * The half a click uses: with Alt (Option on a Mac) the other half from the
+ * one the switch shows, else the half the author flipped it to, if any. Alt
+ * changes nothing while the selection offers no choice.
+ */
+export function clickChoice(
+  pressed: PlaceChoice | undefined,
+  choice: PlaceChoice | undefined,
+  alt: boolean
+): PlaceChoice | undefined {
+  return alt && pressed !== undefined ? otherPlace(pressed) : choice;
+}
+
+/**
+ * Alt (Option on a Mac) with a tile's click or Enter: whether it is held now,
+ * for the canvas line, and whether the click or Enter being chosen had it,
+ * read once by the add it starts.
+ *
+ * The tile's click is the command primitives', which hand the add no event,
+ * so the key is noted as the press arrives (a capture handler on the tile,
+ * a key handler on the palette) and taken by the add that follows.
+ */
+export function useAltAdds(root: React.RefObject<HTMLElement | null>): {
+  readonly held: boolean;
+  readonly onTileClickCapture: (event: React.MouseEvent) => void;
+  readonly onPaletteKeyDown: (event: React.KeyboardEvent) => void;
+  readonly take: () => boolean;
+} {
+  const [held, setHeld] = React.useState(false);
+  const next = React.useRef(false);
+  React.useEffect(() => {
+    const view = root.current?.ownerDocument.defaultView;
+    if (view === null || view === undefined) return undefined;
+    const read = (event: KeyboardEvent | PointerEvent): void => {
+      setHeld(event.altKey);
+    };
+    // A window left with Alt down never hears it come up.
+    const drop = (): void => setHeld(false);
+    view.addEventListener("keydown", read);
+    view.addEventListener("keyup", read);
+    view.addEventListener("pointermove", read);
+    view.addEventListener("blur", drop);
+    return () => {
+      view.removeEventListener("keydown", read);
+      view.removeEventListener("keyup", read);
+      view.removeEventListener("pointermove", read);
+      view.removeEventListener("blur", drop);
+    };
+  }, [root]);
+  return {
+    held,
+    onTileClickCapture: event => {
+      next.current = event.altKey;
+    },
+    onPaletteKeyDown: event => {
+      if (event.key === "Enter") next.current = event.altKey;
+    },
+    take: () => {
+      const alt = next.current;
+      next.current = false;
+      return alt;
+    },
+  };
 }
 
 /**
