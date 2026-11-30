@@ -5,8 +5,8 @@
  * with on the site, a Preview of it beside the form, and the way to give it a
  * design of its own, edit that design or take it away.
  *
- * Declared as a side panel section at the `collection.edit` place, before
- * Status, and above the form on a phone (`narrow: "above-form"`), where the
+ * Declared as a side panel section at the `collection.edit` place, after
+ * Status and Publishing, and above the form on a phone (`narrow: "above-form"`), where the
  * panel opens only from the document's menu. It is offered on every
  * collection's entries, including a
  * collection the Schema Builder adds later, which no list of slugs could
@@ -19,13 +19,13 @@
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: "Design: <template>", that every entry of the
- *   collection uses it, Preview, and an offer to give the entry its own
- *   design, a copy of the published template.
+ * - **Uses the template**: one line, "Design: <template> · Preview", with
+ *   its ⋯ menu holding the offer to give the entry its own design (a copy of
+ *   the published template, said under the offer) and the template to open.
  * - **No address**: the template is published, but the page builder serves
  *   the collection nowhere (no address in code nor on the template) and the
  *   site declares no page of its own, so no entry is a page yet. The card
- *   says so instead of "every entry uses it", with "Set the address", which
+ *   says so under its line, with "Set the address", which
  *   opens the template's form, to someone who may manage template routing,
  *   and who can set it to anyone else. An own design says the same.
  * - **Own design, not published**: visitors still see the template, said
