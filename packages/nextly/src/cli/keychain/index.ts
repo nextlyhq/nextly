@@ -17,17 +17,10 @@
  *
  * @module cli/keychain
  */
-import {
-  chmod,
-  mkdir,
-  readFile,
-  rename,
-  stat,
-  writeFile,
-} from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { readPrivateFile, writePrivateFile } from "../local-settings";
 
 /** One site's sign-in, as the command line keeps it. */
 export interface StoredSignIn {
@@ -151,26 +144,15 @@ function isStoredSignIn(value: unknown): value is StoredSignIn {
 }
 
 /**
- * The fallback: one file, a map of issuer to sign-in, readable and writable
- * by the person alone. Written whole to a new file beside it and renamed
- * over, so a crash mid-write leaves the previous file, never half of one.
+ * The fallback: one file, a map of issuer to sign-in, kept as a private
+ * file of the person's settings folder (`cli/local-settings`), which owns
+ * how such a file is made private and written whole.
  */
 function fileStore(folder: string): SignInStore {
   const file = join(folder, FALLBACK_FILE);
-  const isPosix = process.platform !== "win32";
-
   async function readAll(): Promise<Record<string, StoredSignIn>> {
-    let text: string;
-    try {
-      if (isPosix && ((await stat(file)).mode & 0o077) !== 0) {
-        // Someone else could read it: take that away before using it.
-        await chmod(file, 0o600);
-      }
-      text = await readFile(file, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw error;
-    }
+    const text = await readPrivateFile(file);
+    if (text === null) return {};
     const parsed: unknown = JSON.parse(text);
     const all: Record<string, StoredSignIn> = {};
     if (typeof parsed === "object" && parsed !== null) {
@@ -182,15 +164,7 @@ function fileStore(folder: string): SignInStore {
   }
 
   async function writeAll(all: Record<string, StoredSignIn>): Promise<void> {
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    if (isPosix) await chmod(folder, 0o700);
-    const next = `${file}.${process.pid}.next`;
-    await writeFile(next, JSON.stringify(all), { mode: 0o600, flag: "w" });
-    // `mode` applies only when the file is created; one left behind by a
-    // write that stopped keeps its own, so set it before the file replaces
-    // the sign-ins.
-    if (isPosix) await chmod(next, 0o600);
-    await rename(next, file);
+    await writePrivateFile(file, JSON.stringify(all));
   }
 
   return {
