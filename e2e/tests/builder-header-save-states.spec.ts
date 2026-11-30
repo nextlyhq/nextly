@@ -222,7 +222,9 @@ for (const [area, id] of [
     await save.click();
     await expect(save).toHaveText("Saving…");
     release();
-    await page.unroute(STORE);
+    // Removed once each request it holds has gone on: a removal that left
+    // one waiting would hand it on first, and its own continue would fail.
+    await page.unrouteAll({ behavior: "wait" });
     await expect(save).toHaveText("Saved", { timeout: 30_000 });
     await expect(
       page
