@@ -45,6 +45,7 @@ import {
 import { APPEAR_REPLAY_RULES } from "./appear-replay";
 import { DEVICE_HIDDEN_ATTRIBUTE } from "./canvas-device-hidden";
 import {
+  EMPTY_CONTAINER_MIN_WIDTH,
   EMPTY_CONTAINER_SELECTOR,
   EMPTY_DISCLOSURE_SELECTOR,
   EMPTY_TEXT_SELECTOR,
@@ -249,8 +250,18 @@ ${EMPTY_TEXT_SELECTOR} { min-height: 1lh; }
    unfilled: an outline takes no room and paints over no property the author
    styles, so the block's own background, border and corners show exactly as
    they are set, edge to edge. In the page's own text colour, so it reads on
-   a light page and a dark section alike. */
-:where(${EMPTY_CONTAINER_SELECTOR}) { min-height: 2.75rem; }
+   a light page and a dark section alike.
+   It has a width to aim at as well: a container whose width is its content's
+   (a Box in a Row, a Fit box in a centred Stack or a Grid) is otherwise 0px
+   wide with nothing in it, its outline and "+" squeezed to a sliver. The
+   width is enough for the outline and "+ Add a block", never wider than what
+   holds it; a box already wider (a block filling its line) is unchanged.
+   Same terms as the height: no specificity, so a minimum the block sets
+   wins, and editor only, so the published page draws no width here. */
+:where(${EMPTY_CONTAINER_SELECTOR}) {
+  min-height: 2.75rem;
+  min-width: min(100%, ${EMPTY_CONTAINER_MIN_WIDTH});
+}
 /* An empty Gallery is the room its "Add images" plate is drawn in, its two
    buttons and its drop hint with it (\`image-states.tsx\`): a third of its
    width tall, as a row of pictures would be, so the plate keeps its words

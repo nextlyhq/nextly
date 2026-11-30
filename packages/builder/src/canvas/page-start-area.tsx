@@ -6,9 +6,12 @@
  * size whatever the zoom.
  *
  * It holds a heading ("Start building About us" on a page, "Add the first
- * block" elsewhere), a primary "＋ Add a block", a secondary "Insert a saved
- * section" where the host offers one, the line "or drag a block here", and a
- * row of starter pages under "or start from a page" when the host passes any.
+ * block" elsewhere), a primary "＋ Add a block", a secondary "Add a saved
+ * section" where the host offers one, and the line "or drag a block here".
+ * Starter pages the host passes are whole ready-made pages, not sections, so
+ * they fold behind one line, "Or start from a ready-made page (N)", which
+ * opens them in place and reads "Hide ready-made pages" while they are open.
+ * The area opens folded each time it is drawn: nothing remembers the fold.
  *
  * ## In the body, holding it open
  *
@@ -28,7 +31,7 @@
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import * as React from "react";
 
 import type { Point } from "../geometry";
@@ -153,7 +156,7 @@ interface StartAreaProps {
   readonly dragging: boolean;
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
-  /** "Insert a saved section" was pressed; absent, the button is too. */
+  /** "Add a saved section" was pressed; absent, the button is too. */
   readonly onSavedSection?: (() => void) | undefined;
   /** Starter pages to begin from; absent or empty, no row is drawn. */
   readonly starters?: readonly StarterPage[] | undefined;
@@ -161,35 +164,55 @@ interface StartAreaProps {
   readonly onStarter?: ((id: string) => void) | undefined;
 }
 
-/** The row of starter pages, under its heading. */
+/**
+ * The starter pages, folded behind one line that says how many there are.
+ * Pressed, the line opens the tiles in place under it and reads "Hide
+ * ready-made pages", which folds them again. It is a disclosure button: its
+ * state is `aria-expanded`, and it names the tiles it controls.
+ */
 function StarterRow({
-  heading,
+  show,
+  hide,
   notAvailable,
   starters,
   onStarter,
 }: {
-  readonly heading: string;
+  readonly show: string;
+  readonly hide: string;
   /** What a starter the site can't use says above its reason. */
   readonly notAvailable: string;
   readonly starters: readonly StarterPage[];
   readonly onStarter: ((id: string) => void) | undefined;
 }): React.JSX.Element {
   const id = React.useId();
+  const [open, setOpen] = React.useState(false);
+  const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <div className="nx-page-start__starters">
-      <p className="nx-page-start__line">{heading}</p>
-      <ul className="nx-page-start__tiles">
-        {starters.map((starter, index) => (
-          <li key={starter.id}>
-            <StarterTile
-              id={`${id}-${String(index)}`}
-              starter={starter}
-              notAvailable={notAvailable}
-              onStarter={onStarter}
-            />
-          </li>
-        ))}
-      </ul>
+      <button
+        type="button"
+        className="nx-page-start__more"
+        aria-expanded={open}
+        aria-controls={`${id}-tiles`}
+        onClick={() => setOpen(was => !was)}
+      >
+        {open ? hide : show}
+        <Chevron size={14} aria-hidden="true" />
+      </button>
+      {open ? (
+        <ul id={`${id}-tiles`} className="nx-page-start__tiles">
+          {starters.map((starter, index) => (
+            <li key={starter.id}>
+              <StarterTile
+                id={`${id}-${String(index)}`}
+                starter={starter}
+                notAvailable={notAvailable}
+                onStarter={onStarter}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -334,7 +357,8 @@ export function StartArea({
       <p className="nx-page-start__line">{words.drag}</p>
       {starters.length === 0 ? null : (
         <StarterRow
-          heading={words.starters}
+          show={words.showStarters(starters.length)}
+          hide={words.hideStarters}
           notAvailable={words.notAvailable}
           starters={starters}
           onStarter={onStarter}

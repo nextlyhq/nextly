@@ -208,7 +208,44 @@
 
 .nx-page-start__starters {
   display: grid;
+  justify-items: center;
   gap: 0.5rem;
+}
+
+/*
+ * The one line the starter pages fold behind: a quiet text button with a
+ * chevron that says it opens, in the select blue, which keeps its contrast
+ * as small text on the panel in light and dark (the accent is a fill a brand
+ * may set too light to read).
+ */
+.nx-page-start__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--nx-builder-select);
+  font:
+    500 0.8125rem/1 var(--font-sans, system-ui),
+    sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.nx-page-start__more:hover {
+  text-decoration: underline;
+}
+
+.nx-page-start__more:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+.nx-page-start__more > svg {
+  flex: none;
 }
 
 /*
@@ -374,6 +411,9 @@
 @media (forced-colors: active) {
   .nx-page-start__add {
     border-color: ButtonText;
+  }
+  .nx-page-start__more {
+    color: LinkText;
   }
   .nx-page-start[data-drop-target] {
     outline-color: Highlight;

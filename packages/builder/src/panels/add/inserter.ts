@@ -32,6 +32,7 @@
 
 import {
   expandSlotDefaults,
+  findNode,
   makeNode,
   placementTypesOf,
   canPlace,
@@ -52,6 +53,15 @@ import {
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 
+import type { OpPosition } from "../../op-vocabulary";
+import {
+  layoutAddress,
+  planChildWidth,
+  readArrange,
+  type LayoutTiers,
+  type LayoutValues,
+  type LayoutWrite,
+} from "../../styles/plain-layout";
 import type {
   BlockInsertEntry,
   InsertEntry,
@@ -362,6 +372,82 @@ export function nodeForEntry(
     // declared rather than chosen.
     expandSlotDefaults(entry.blockName, definitions, nesting)
   );
+}
+
+/** The block a new box is: the one generic container. */
+const BOX_TYPE = "core/box";
+
+/** The widest device, where a page's own values are written first. */
+const BASE = "base";
+
+/**
+ * A new block, as it starts where it lands: a Box added inside a container
+ * that lays its blocks out in a row starts as "Fill" under "Inside its
+ * parent", so boxes added side by side share the row evenly rather than each
+ * being as wide as its content, which is nothing.
+ *
+ * Its starting values are the ones the Style panel's own Fill writes
+ * ({@link planChildWidth}), read through the parent's Arrange as the panel
+ * reads it ({@link readArrange}), so the panel then shows "Fill" and a later
+ * choice there replaces it whole. Asked of the parent's own stored values at
+ * the widest device: a row a shared style makes is not seen here. Any other
+ * block, or a Box landing anywhere else, is returned as it was made. A new
+ * node is returned, never the made one changed.
+ *
+ * @param node - the block just made for this insert
+ * @param at - where it lands
+ * @param document - the document it lands in
+ */
+export function startingForPlace(
+  node: BlockNode,
+  at: OpPosition,
+  document: BlockDocument
+): BlockNode {
+  if (node.type !== BOX_TYPE || at.parentId === undefined) return node;
+  const parent = findNode(document.nodes, at.parentId);
+  if (parent === undefined) return node;
+  if (readArrange(storedTiers(parent), BASE).mode !== "row") return node;
+  return withWrites(node, planChildWidth(storedTiers(node), BASE, "row", "fill"));
+}
+
+/** A node's own values at the widest device, as the layout layer reads them. */
+function storedTiers(node: BlockNode): LayoutTiers {
+  const values = (node.styles?.base?.base ?? {}) as LayoutValues;
+  return {
+    order: [BASE],
+    own: () => values,
+    inForce: () => values,
+    beneath: () => ({}),
+  };
+}
+
+/** The node with these writes made to its own values at the widest device. */
+function withWrites(node: BlockNode, writes: readonly LayoutWrite[]): BlockNode {
+  const values: Record<string, unknown> = { ...node.styles?.base?.base };
+  for (const write of writes) {
+    if (write.device !== BASE) continue;
+    const { property, path } = layoutAddress(write.property);
+    if (path.length === 0) {
+      if (write.value === null) delete values[property];
+      else values[property] = write.value;
+      continue;
+    }
+    // A side of a shorthand (a margin's), stored inside it.
+    const held = values[property];
+    const sides: Record<string, unknown> =
+      typeof held === "object" && held !== null ? { ...held } : {};
+    const side = path.join(".");
+    if (write.value === null) delete sides[side];
+    else sides[side] = write.value;
+    values[property] = sides;
+  }
+  return {
+    ...node,
+    styles: {
+      ...node.styles,
+      base: { ...node.styles?.base, base: values as never },
+    },
+  };
 }
 
 /**
