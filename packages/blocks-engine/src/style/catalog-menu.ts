@@ -206,6 +206,7 @@ export const MENU_STYLE_PROPERTIES: readonly StyleProperty[] = [
     length("button-padding", 4),
     "The space inside the ☰ button."
   ),
+  entry("menuPanelColor", color("panel-color"), "The phone menu's text color."),
   entry(
     "menuPanelBackground",
     color("panel-background"),

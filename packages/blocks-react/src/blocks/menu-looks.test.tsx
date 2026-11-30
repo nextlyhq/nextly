@@ -184,6 +184,25 @@ describe("a Menu's looks take the site's variables", () => {
 });
 
 describe("each of a Menu's style values reaches the element it is for", () => {
+  it("leaves the menu's own text colour to its links on wide screens: the panel's colour is read only once it is a panel", async () => {
+    // The panel's wrapper is drawn in place there (display: contents), and
+    // still passes on what it sets: a text colour on it would recolour the
+    // menu's row.
+    const panel = menu.parts?.["phone-menu"]?.baseStyles?.base?.base ?? {};
+    expect(Object.keys(panel)).not.toContain("color");
+    const css = await pageCss();
+    expect(css).toContain("--nx-pb-menu-panel-color:var(--site-color-text)");
+    const panelRule =
+      '[data-nx-menu-phone="1024"]>[data-nx-menu-panel]{color:var(--nx-pb-menu-panel-color)';
+    expect(css).toContain(panelRule);
+    // Only where it is a panel: under the width, where popover is.
+    expect(css.indexOf(panelRule)).toBeGreaterThan(
+      css.indexOf(
+        "@supports selector(:popover-open){@media (max-width:1024px){"
+      )
+    );
+  });
+
   it("keeps the current link's and area's own look in a state the author left unset", async () => {
     const css = await pageCss();
     expect(ruleFor(css, `${part("current-link")}:hover`)).toContain(

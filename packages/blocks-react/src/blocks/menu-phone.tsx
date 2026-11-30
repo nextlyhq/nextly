@@ -87,7 +87,9 @@ const HEADER_ANCHOR = "--nx-site-header";
 /**
  * The rules every menu shares, hoisted once per page:
  * - everywhere: "☰" and "Close" hidden, the wrapper drawn in place
- *   (`display: contents`, so the list lays out as the landmark's own row);
+ *   (`display: contents`, so the list lays out as the landmark's own row),
+ *   passing on the menu's own text colour, not the one a browser gives a
+ *   popover;
  *   Direction's "Down" lays the links in a column;
  * - with popover, the site header named as the anchor "Below the header"
  *   places the panel under. The rules that make the wrapper a panel at all
@@ -95,7 +97,7 @@ const HEADER_ANCHOR = "--nx-site-header";
  */
 const MENU_PHONE_CSS: string = [
   `[${OPEN}],[${CLOSE}]{display:none;cursor:pointer}`,
-  `[${PANEL}]{display:contents}`,
+  `[${PANEL}]{display:contents;color:inherit}`,
   `[${DOWN}] ul:not([popover]){flex-direction:column;align-items:flex-start}`,
   `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
   `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
@@ -141,7 +143,7 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
         // On the panel's own background its links take its text, not the
         // Links colours chosen for the menu's row (a light text on a dark
         // header would vanish): unset here, they fall back to inherit.
-        `${panel}{--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial}`,
+        `${panel}{color:var(--nx-pb-menu-panel-color);--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial}`,
         `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
         `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;height:100dvh;max-height:none}`,
         `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);bottom:0;height:auto;max-height:none}}`,
@@ -302,9 +304,10 @@ export const MENU_PHONE_PARTS: Readonly<
     baseStyles: {
       base: {
         base: {
-          // The site's text on the Menu's Phone menu background.
+          // The Menu's Phone menu background; its text colour is set only
+          // once it is a panel (the width's rules), since on wide screens the
+          // wrapper is drawn in place and would recolour the menu's row.
           backgroundColor: "var(--nx-pb-menu-panel-background)",
-          color: { $token: "color.text" },
           border: {
             width: { blockEnd: "1px" },
             style: "solid",

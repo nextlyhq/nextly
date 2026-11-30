@@ -651,6 +651,33 @@ for (const engine of ENGINES) {
         await phone.context().close();
       });
 
+      test("the menu's row keeps the header's text colour on wide screens, and the panel uses the site's text", async () => {
+        // A header that sets its own text colour, as a dark header would.
+        const coloured = pages.plain!.replace(
+          "header[data-nextly-region]{",
+          "header[data-nextly-region]{color:rgb(190, 18, 60);"
+        );
+        const wide = await pageWith(coloured, {
+          viewport: { width: 1440, height: 800 },
+        });
+        const home = parts(wide).nav.getByRole("link", { name: "Home" });
+        expect(
+          await home.evaluate(element => getComputedStyle(element).color)
+        ).toBe("rgb(190, 18, 60)");
+        await wide.context().close();
+
+        const narrow = await pageWith(coloured);
+        const { menuButton, panel } = parts(narrow);
+        await menuButton.click();
+        await settled(panel);
+        expect(
+          await panel
+            .getByRole("link", { name: "Home" })
+            .evaluate(element => getComputedStyle(element).color)
+        ).toBe("rgb(17, 24, 39)");
+        await narrow.context().close();
+      });
+
       test("a new menu's dropdown and panel take the site's page colour, in light and dark", async () => {
         for (const [colorScheme, colour] of [
           ["light", "rgb(255, 255, 255)"],

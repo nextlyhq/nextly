@@ -41,6 +41,7 @@ const MENU_PROPERTIES: Readonly<Record<string, string>> = {
   menuButtonBackground: "--nx-pb-menu-button-background",
   menuButtonCorners: "--nx-pb-menu-button-radius",
   menuButtonPadding: "--nx-pb-menu-button-padding",
+  menuPanelColor: "--nx-pb-menu-panel-color",
   menuPanelBackground: "--nx-pb-menu-panel-background",
   menuPanelPadding: "--nx-pb-menu-panel-padding",
 };

@@ -184,7 +184,10 @@ const MENU_GROUPS: readonly ShownGroup[] = [
       "menuButtonPadding",
     ],
   },
-  { group: "Phone menu", rows: ["menuPanelBackground", "menuPanelPadding"] },
+  {
+    group: "Phone menu",
+    rows: ["menuPanelColor", "menuPanelBackground", "menuPanelPadding"],
+  },
 ];
 
 /** The agreed groups of each family, in the panel's order. */

@@ -850,6 +850,7 @@ describe("a menu's Menu section", () => {
       "☰ button › Background",
       "☰ button › Corners",
       "☰ button › Padding",
+      "Phone menu › Color",
       "Phone menu › Background",
       "Phone menu › Padding",
     ]);

@@ -883,6 +883,7 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   menuButtonBackground: "Background",
   menuButtonCorners: "Corners",
   menuButtonPadding: "Padding",
+  menuPanelColor: "Color",
   menuPanelBackground: "Background",
   menuPanelPadding: "Padding",
   // In the Background section, where "Background" already says whose it is;

@@ -346,10 +346,21 @@ describe("core/menu's focus rings", () => {
 });
 
 describe("core/menu's panel on its own background", () => {
+  it("draws the panel's wrapper in place on wide screens, passing on the menu's own text colour rather than a popover's", async () => {
+    // A browser's own popover rule gives the wrapper its canvas text colour,
+    // which the menu's links would then take on wide screens.
+    const css = [...(await drawn(documentOf())).querySelectorAll("style")]
+      .map(style => style.textContent ?? "")
+      .join("\n");
+    expect(css).toContain(
+      "[data-nx-menu-panel]{display:contents;color:inherit}"
+    );
+  });
+
   it("unsets the Links colours inside the open panel, so its links take the panel's text", async () => {
     const css = phoneRules(await drawn(documentOf()));
     expect(css).toMatch(
-      /\[data-nx-menu-phone="1024"\]>\[data-nx-menu-panel\]\{--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial\}/
+      /\[data-nx-menu-phone="1024"\]>\[data-nx-menu-panel\]\{color:var\(--nx-pb-menu-panel-color\);--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial\}/
     );
   });
 

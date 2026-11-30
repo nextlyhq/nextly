@@ -385,5 +385,6 @@ from the site's variables.
 | `menuButtonBackground`      |      | color                                              | color              | `--nx-pb-menu-button-background`       | always       |
 | `menuButtonCorners`         |      | dimension                                          | dimension          | `--nx-pb-menu-button-radius`           | always       |
 | `menuButtonPadding`         |      | one to four dimensions                             | dimension          | `--nx-pb-menu-button-padding`          | always       |
+| `menuPanelColor`            |      | color                                              | color              | `--nx-pb-menu-panel-color`             | always       |
 | `menuPanelBackground`       |      | color                                              | color              | `--nx-pb-menu-panel-background`        | always       |
 | `menuPanelPadding`          |      | one to four dimensions                             | dimension          | `--nx-pb-menu-panel-padding`           | always       |

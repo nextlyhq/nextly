@@ -46,6 +46,7 @@ export const MENU_LOOK_DEFAULTS: NodeStyles = {
       menuDropdownPadding: "0.375rem",
       menuButtonCorners: "8px",
       menuButtonPadding: "0.25rem 0.5rem",
+      menuPanelColor: { $token: "color.text" },
       menuPanelBackground: { $token: "color.background" },
       menuPanelPadding: "0.75rem 1rem 1.5rem",
     },

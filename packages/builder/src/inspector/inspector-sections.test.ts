@@ -237,7 +237,11 @@ describe("which tier shows without being asked", () => {
         "menuButtonCorners",
         "menuButtonPadding",
       ],
-      "menu-panel": ["menuPanelBackground", "menuPanelPadding"],
+      "menu-panel": [
+        "menuPanelColor",
+        "menuPanelBackground",
+        "menuPanelPadding",
+      ],
     };
     for (const [section, properties] of Object.entries(sections)) {
       expect(

@@ -337,6 +337,7 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     key: "menu-panel",
     label: "Phone menu",
     properties: [
+      ["menuPanelColor", "normal-state"],
       ["menuPanelBackground", "normal-state"],
       ["menuPanelPadding", "normal-state"],
     ],
