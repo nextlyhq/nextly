@@ -273,19 +273,21 @@ export const RENAMED: AgentOperation = simpleOperation({
   ],
 });
 
-/** Operations no chat door serves: one not marked for agents, one not on the chat door. */
+/** Operations the chat door never serves: one on it but not marked for agents, one marked but not on it. */
 export const NOT_SERVED: readonly AgentOperation[] = [
   simpleOperation({
     id: "secret.get",
     level: "read",
+    // On the chat door, but not marked for agents.
     chatExposed: false,
-    doors: ["local"],
+    doors: ["chat", "local"],
   }),
   simpleOperation({
     id: "local.only",
     level: "read",
-    chatExposed: false,
-    doors: ["local", "chat"],
+    // Marked for agents, but not on the chat door.
+    chatExposed: true,
+    doors: ["local"],
   }),
 ];
 

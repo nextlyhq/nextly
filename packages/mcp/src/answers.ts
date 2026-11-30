@@ -26,7 +26,7 @@
  * @module answers
  * @experimental
  */
-import { propertiesOf, type AnswerFormat } from "./schemas";
+import { propertiesOf, schemaObject, type AnswerFormat } from "./schemas";
 
 /** The most characters an answer's text may hold. */
 export const MAX_ANSWER_CHARACTERS = 50_000;
@@ -83,7 +83,7 @@ export function conciseCut(value: unknown, schema: JsonSchema): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
     if (!required.has(key) && !IDENTIFYING_KEYS.has(key)) continue;
-    out[key] = conciseCut(entry, properties[key] ?? {});
+    out[key] = conciseCut(entry, schemaObject(properties[key]));
   }
   return out;
 }
@@ -93,6 +93,12 @@ export interface AnswerContext {
   /** The tool's title: the answer's heading. */
   readonly title: string;
   readonly format: AnswerFormat;
+  /**
+   * Whether the tool pages: only then is a `page` field the adapter's own
+   * paging data, left out of the body and read for the next-page line. Off
+   * unless set.
+   */
+  readonly paged?: boolean;
   /** The site's address, such as `https://example.com`; links need it. */
   readonly adminOrigin?: string;
   /** For a call made under an old name: the current one, and when the old one may go. */
@@ -127,6 +133,9 @@ export function adminLink(
   }
   // An address carrying a user name or password makes no link: the link would
   // repeat them in every answer. The link is built on the origin alone.
+  // Only a web address has an origin to link on; an address with a user
+  // name or password makes no link either, as the link would repeat them.
+  if (base.protocol !== "https:" && base.protocol !== "http:") return undefined;
   if (base.username !== "" || base.password !== "") return undefined;
   const link = new URL(adminPath, base.origin);
   // The path rule above already keeps every link on the site; this second
@@ -180,7 +189,7 @@ function isScalar(value: unknown): value is Scalar {
 function scalarText(value: Scalar): string | undefined {
   if (value === null || value === undefined) return "none";
   if (typeof value !== "string") return String(value);
-  return value.includes("\n") ? undefined : escapeInline(value);
+  return LINE_BREAK.test(value) ? undefined : escapeInline(value);
 }
 
 /**
@@ -210,9 +219,12 @@ function inlineValue(
   return Array.isArray(value) ? inlineList(value, origin) : undefined;
 }
 
-/** `text` as a Markdown block quote, indented by `indent`. */
+/** Any line ending Markdown reads as one: CRLF, CR or LF. */
+const LINE_BREAK = /\r\n|\r|\n/;
+
+/** `text` as a Markdown block quote, indented by `indent`, every line inside it. */
 function quoted(text: string, indent: string): string[] {
-  return text.split("\n").map(line => `${indent}> ${line}`.trimEnd());
+  return text.split(LINE_BREAK).map(line => `${indent}> ${line}`.trimEnd());
 }
 
 /** "1 item" or "N items". */
@@ -299,17 +311,31 @@ function listLines(
   return [count, ...items.flatMap(item => itemLines(item, origin, ""))];
 }
 
-/** The Markdown body for `data`, without the heading or the data block. */
-function bodyLines(data: unknown, origin: string | undefined): string[] {
-  if (!isRecord(data)) {
-    const inline = inlineValue(data, origin);
-    return inline !== undefined
-      ? [`Result: ${inline}`]
-      : ["Result:", ...quoted(String(data), "")];
-  }
+/** The answer body for a result that is not an object: a list's items, or the value. */
+function valueLines(data: unknown, origin: string | undefined): string[] {
+  if (Array.isArray(data) && !data.every(isScalar))
+    return listLines(data, origin);
+  const inline = inlineValue(data, origin);
+  return inline !== undefined
+    ? [`Result: ${inline}`]
+    : ["Result:", ...quoted(String(data), "")];
+}
+
+/**
+ * The Markdown body for `data`, without the heading or the data block. A
+ * list tool's `page` is the adapter's paging data, so it is left out of the
+ * body; any other tool's `page` field is shown like every other field.
+ */
+function bodyLines(
+  data: unknown,
+  origin: string | undefined,
+  paged: boolean
+): string[] {
+  if (!isRecord(data)) return valueLines(data, origin);
   const thing = isThing(data);
   const items = Array.isArray(data.items) ? data.items : undefined;
-  const skip = new Set<string>([...(thing ? SHOWN_IN_HEADING : []), "page"]);
+  const skip = new Set<string>(thing ? SHOWN_IN_HEADING : []);
+  if (paged) skip.add("page");
   if (items) skip.add("items");
   const lines = [
     ...(thing ? [thingLine(data, origin), ""] : []),
@@ -323,9 +349,9 @@ function bodyLines(data: unknown, origin: string | undefined): string[] {
   ];
 }
 
-/** The page line of a list's answer. */
-function pageLines(data: unknown): string[] {
-  if (!isRecord(data) || !isRecord(data.page)) return [];
+/** The page line of a list tool's answer, and nothing for any other tool. */
+function pageLines(data: unknown, paged: boolean): string[] {
+  if (!paged || !isRecord(data) || !isRecord(data.page)) return [];
   const page = data.page;
   const total = typeof page.total === "number" ? ` of ${page.total}` : "";
   if (typeof page.next === "string") {
@@ -360,7 +386,10 @@ export function answerText(data: unknown, context: AnswerContext): string {
       ""
     );
   }
-  lines.push(...bodyLines(data, context.adminOrigin), ...pageLines(data));
+  lines.push(
+    ...bodyLines(data, context.adminOrigin, context.paged === true),
+    ...pageLines(data, context.paged === true)
+  );
   if (context.format === "concise") {
     lines.push(
       "",

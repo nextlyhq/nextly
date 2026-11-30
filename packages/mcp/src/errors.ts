@@ -118,12 +118,23 @@ export function nearestNames(
 ): string[] {
   const wanted = name.toLowerCase();
   const reach = Math.max(2, Math.floor(wanted.length / 3));
+  // A choice longer than any real name is never suggested.
   return [...new Set(choices)]
+    .filter(choice => choice.length <= MAX_NAME_CHARACTERS)
     .map(choice => {
       const lower = choice.toLowerCase();
       const contains =
         wanted.length > 2 && (lower.includes(wanted) || wanted.includes(lower));
-      return { choice, distance: contains ? 0.5 : editDistance(wanted, lower) };
+      // Edit distance is at least the difference in length, so a choice that
+      // differs by more than the reach is out without measuring it: a very
+      // long name costs no more than its length.
+      const tooFar = Math.abs(lower.length - wanted.length) > reach;
+      const distance = contains
+        ? 0.5
+        : tooFar
+          ? Infinity
+          : editDistance(wanted, lower);
+      return { choice, distance };
     })
     .filter(({ choice, distance }) => choice !== name && distance <= reach)
     .sort((a, b) => a.distance - b.distance || (a.choice < b.choice ? -1 : 1))
@@ -182,9 +193,20 @@ function unknownNameOf(data: unknown): UnknownNameData["unknown"] | undefined {
   return { kind, name, choices: names };
 }
 
-/** A name as inline code, with backticks it holds made harmless. */
+/** The longest name an answer repeats; longer ones are cut, marked with "…". */
+const MAX_NAME_CHARACTERS = 200;
+
+/**
+ * A name as inline code, with backticks it holds made harmless, cut to
+ * {@link MAX_NAME_CHARACTERS}: a caller can send a name of any length, and the
+ * answer's text repeats it.
+ */
 function code(name: string): string {
-  return `\`${name.replace(/`/g, "'")}\``;
+  const shown =
+    name.length > MAX_NAME_CHARACTERS
+      ? `${name.slice(0, MAX_NAME_CHARACTERS)}…`
+      : name;
+  return `\`${shown.replace(/`/g, "'")}\``;
 }
 
 /** What the error answer carries in structured content. */
@@ -257,22 +279,42 @@ function suggestionLine(
     : `${missing}, and none you may use is close to it.`;
 }
 
+/** Whether `data`'s JSON fits the answer cap. */
+function fits(data: ErrorAnswerData): boolean {
+  return JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS;
+}
+
 /**
- * `data` as the answer sends it: whole when its JSON fits the answer cap,
- * otherwise without the refusal's details (`data`), which then say so. A call
- * that sends thousands of bad inputs is refused in a few lines, as a large
- * result would be.
+ * `data` as the answer sends it, never over the answer cap: whole when it
+ * fits; otherwise without the refusal's details (`data`), which then say so;
+ * and if even that is too long (a public message, a code or a suggestion of
+ * that size), as the code, the next step and the request ID alone, with
+ * constant words in place of the rest. A refusal is never a way to send more
+ * than an answer may.
  */
 function withinCap(data: ErrorAnswerData): ErrorAnswerData {
-  if (JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS) return data;
+  if (fits(data)) return data;
   const { data: _details, ...rest } = data.error;
+  const withoutDetails: ErrorAnswerData = {
+    error: { ...rest, detailsLeftOut: DETAILS_LEFT_OUT },
+  };
+  if (fits(withoutDetails)) return withoutDetails;
   return {
     error: {
-      ...rest,
-      detailsLeftOut: `The details of this refusal were longer than ${MAX_ANSWER_CHARACTERS} characters, so they were left out. Fix the first problems you can find and call again, or send less in one call.`,
+      code: rest.code.slice(0, MAX_CODE_CHARACTERS),
+      message: "The refusal was too long to send.",
+      requestId: rest.requestId,
+      next: rest.next,
+      detailsLeftOut: DETAILS_LEFT_OUT,
     },
   };
 }
+
+/** What a refusal says when its details were left out for length. */
+const DETAILS_LEFT_OUT = `The details of this refusal were longer than ${MAX_ANSWER_CHARACTERS} characters, so they were left out. Fix the first problems you can find and call again, or send less in one call.`;
+
+/** The longest error code an answer repeats. Core's are under 50 characters. */
+const MAX_CODE_CHARACTERS = 100;
 
 /** The tool error answering `error`. */
 export function errorAnswer(

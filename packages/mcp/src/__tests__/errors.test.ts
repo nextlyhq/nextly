@@ -73,6 +73,41 @@ describe("the error answer for each core error code", () => {
     }
   );
 
+  it.each([
+    ["AUTH_REQUIRED", "connect this app again"],
+    ["TOKEN_EXPIRED", "connect this app again"],
+    ["FORBIDDEN", "ask a site owner"],
+    ["NOT_FOUND", "list or find tool"],
+    ["STALE_VERSION", "Read it again"],
+    ["RATE_LIMITED", "Wait"],
+    ["PAYLOAD_TOO_LARGE", "fewer fields"],
+    ["VALIDATION_ERROR", "input schema"],
+    ["DATABASE_BUSY", "Try again in a moment"],
+    ["INTERNAL_ERROR", "Try again in a moment"],
+  ])("%s says what to do about it: %j", (code, advice) => {
+    const error = new NextlyError({ code, publicMessage: "A public message." });
+    expect(nextStepFor(code, error.statusCode)).toContain(advice);
+  });
+
+  it("gives different advice for different kinds of refusal", () => {
+    const advice = [
+      "AUTH_REQUIRED",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "STALE_VERSION",
+      "RATE_LIMITED",
+      "PAYLOAD_TOO_LARGE",
+      "VALIDATION_ERROR",
+      "INTERNAL_ERROR",
+    ].map(code =>
+      nextStepFor(
+        code,
+        new NextlyError({ code, publicMessage: "x" }).statusCode
+      )
+    );
+    expect(new Set(advice).size).toBe(advice.length);
+  });
+
   it("keeps the public message out of the answer's text", () => {
     const text = textOf(
       answer(
@@ -138,6 +173,14 @@ describe("a name that doesn't exist", () => {
     expect(text).not.toContain("is called");
     expect(text).not.toContain("`posts`");
     expect(text).toContain("**Refused: `NOT_FOUND`**");
+  });
+
+  it("measures no name whose length alone puts it out of reach", () => {
+    const started = performance.now();
+    expect(
+      nearestNames("x".repeat(200_000), ["posts", "pages", "get_entry"])
+    ).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   it("ranks close names nearest first, at most three", () => {
@@ -207,5 +250,30 @@ describe("the size of an error answer", () => {
       errors: [{ path: "title", code: "INVALID", message: "Required." }],
     });
     expect(data.detailsLeftOut).toBeUndefined();
+  });
+});
+
+describe("an error answer stays within the cap whatever is long", () => {
+  it("answers a refusal with a huge public message in a few lines", () => {
+    const result = answer(
+      new NextlyError({ code: "CONFLICT", publicMessage: "x".repeat(80_000) })
+    );
+    expect(JSON.stringify(result).length).toBeLessThan(50_000);
+    const data = (result.structuredContent as unknown as ErrorAnswerData).error;
+    expect(data.code).toBe("CONFLICT");
+    expect(data.requestId).toBe(REQUEST_ID);
+    expect(data.message).toBe("The refusal was too long to send.");
+  });
+
+  it("cuts a huge name the caller sent, and never suggests a huge choice", () => {
+    const result = answer(
+      unknownNameError("NOT_FOUND", {
+        kind: "collection",
+        name: "p".repeat(100_000),
+        choices: ["posts", "p".repeat(100_001)],
+      })
+    );
+    expect(JSON.stringify(result).length).toBeLessThan(50_000);
+    expect(textOf(result)).toContain(`\`${"p".repeat(200)}…\``);
   });
 });

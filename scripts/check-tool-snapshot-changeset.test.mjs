@@ -112,6 +112,12 @@ describe("the check run on a repository", () => {
     expect(result.out).toContain("::error title=Tool-list snapshot::");
   });
 
+  it("fails on a snapshot whose name git would quote", () => {
+    const result = run(repository({ 'packages/mcp/src/__snapshots__/we"ird\tname.json': '{"tools":[]}\n' }));
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('we"ird');
+  });
+
   it("passes the same change with a changeset that lists the package", () => {
     const result = run(
       repository({ [SNAPSHOT]: '{"tools":["get_entry"]}\n', ".changeset/tool.md": COVERING })

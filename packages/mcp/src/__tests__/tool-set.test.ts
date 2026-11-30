@@ -4,20 +4,24 @@
  * door refuses.
  *
  * The client checks every answer's structured content against the output
- * schema it listed, so a call that returns here has already been validated by
- * the protocol library itself.
+ * schema it listed for the name it called, so a call under a listed name has
+ * already been validated by the protocol library itself. An old name is
+ * unlisted, so its calls rest on the adapter's own check of each result
+ * against the operation's schema, tested below.
  */
 import { NextlyError } from "nextly/errors";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { MAX_ANSWER_CHARACTERS } from "../answers";
+import type { DescribedSchema, SchemaResult } from "../operation";
 import { buildToolSet } from "../tool-set";
 
 import {
   connectedClient,
   FIND_ENTRIES,
   GET_ENTRY,
+  KIND_OPERATIONS,
   fencedData,
   fixtureEntries,
   FIXTURE_OPERATIONS,
@@ -91,6 +95,16 @@ describe("tools/list", () => {
       "items",
       "page",
     ]);
+  });
+
+  it("says a list's page is always there", async () => {
+    const { client } = await connect();
+    const find = (await client.listTools()).tools.find(
+      tool => tool.name === "find_entries"
+    );
+    expect(find?.outputSchema?.required).toEqual(
+      expect.arrayContaining(["collection", "items", "page"])
+    );
   });
 
   it("never lists an old name", async () => {
@@ -386,9 +400,17 @@ describe("the leak rule on every tool", () => {
       expect(whole).not.toContain("hunter2");
       expect(whole).not.toContain("/srv/app");
       expect(textOf(result)).toContain("`INTERNAL_ERROR`");
-      expect(JSON.stringify(logged satisfies LoggedLine[])).not.toContain(
-        "hunter2"
+      // The failure was logged, for this call: an empty log would pass the
+      // check below without proving anything.
+      const requestId = (
+        result.structuredContent as { error: { requestId: string } }
+      ).error.requestId;
+      const entry = (logged satisfies LoggedLine[]).find(
+        line => line.context.requestId === requestId
       );
+      expect(entry?.context.tool).toBe(name);
+      expect(entry?.context.error).toMatchObject({ name: "Error" });
+      expect(JSON.stringify(logged)).not.toContain("hunter2");
     }
   );
 
@@ -465,6 +487,8 @@ describe("what an answer's data is made of", () => {
     });
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toMatchObject({ body: "Kept." });
+    // The full result was sent, so the answer doesn't call itself concise.
+    expect(textOf(result)).not.toContain("This is the concise answer");
   });
 
   it("runs the operation on the input as its schema parsed it, transformed or not", async () => {
@@ -600,6 +624,88 @@ describe("results that are not objects, and lists without a page", () => {
   });
 });
 
+describe("values the caller sends and the operation answers", () => {
+  it("refuses an explicit null format or page size rather than taking the default", async () => {
+    const { client } = await connect();
+    const format = await client.callTool({
+      name: "get_entry",
+      arguments: { collection: "posts", id: "1", format: null },
+    });
+    expect(format.isError).toBe(true);
+    expect(JSON.stringify(format.structuredContent)).toContain(
+      'Must be \\"concise\\" or \\"detailed\\".'
+    );
+    const limit = await client.callTool({
+      name: "find_entries",
+      arguments: { collection: "posts", limit: null },
+    });
+    expect(limit.isError).toBe(true);
+    expect(JSON.stringify(limit.structuredContent)).toContain(
+      "Must be a whole number from 1 to 100."
+    );
+  });
+
+  it("answers with the result as the operation's output schema parsed it", async () => {
+    const defaulted = {
+      ...GET_ENTRY,
+      id: "defaulted.get",
+      output: z
+        .object({ id: z.string(), status: z.string().default("draft") })
+        .strict(),
+    };
+    const toolSet = buildToolSet(
+      {
+        operations: [defaulted],
+        toolNameOf: () => "get_defaulted",
+        run: async () => ({ result: { id: "1" } }),
+      },
+      {
+        door: "chat",
+        table: [{ name: "get_defaulted", operation: "defaulted.get" }],
+      }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "get_defaulted",
+      arguments: { collection: "posts", id: "1", format: "detailed" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ id: "1", status: "draft" });
+  });
+
+  it("tells the caller a write over the cap already ran, rather than to call again", async () => {
+    const write = {
+      ...KIND_OPERATIONS.create_draft!,
+      id: "big.create",
+      output: z.object({ id: z.string(), notes: z.string() }).strict(),
+    };
+    const toolSet = buildToolSet(
+      {
+        operations: [write],
+        toolNameOf: () => "create_big",
+        run: async () => ({ result: { id: "1", notes: "x".repeat(60_000) } }),
+      },
+      { door: "chat", table: [{ name: "create_big", operation: "big.create" }] }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "create_big",
+      arguments: { id: "1", format: "detailed" },
+    });
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).toContain("The action already ran, so don't call it again");
+    expect(text).not.toContain("then call again");
+    expect(JSON.stringify(result.structuredContent)).toContain(
+      "The action ran, but its answer"
+    );
+  });
+});
+
 describe("a renamed tool", () => {
   it("answers under its old name, unlisted, and names the new one", async () => {
     const { client } = await connect();
@@ -612,6 +718,105 @@ describe("a renamed tool", () => {
       "This tool is now called `get_renamed`; the name `get_old_name` may stop working from release 1.3.0."
     );
     expect(result.structuredContent).toEqual({ id: "7", done: true });
+  });
+});
+
+describe("schemas from other libraries", () => {
+  /** A Standard Schema with a hand-written JSON Schema, as a non-Zod library makes one. */
+  function described(
+    json: Record<string, unknown>,
+    validate: (value: unknown) => SchemaResult
+  ): DescribedSchema {
+    return {
+      "~standard": {
+        version: 1,
+        vendor: "fixture",
+        validate,
+        jsonSchema: { input: () => json, output: () => json },
+      },
+    };
+  }
+
+  it("keeps a property whose schema is `true`, and accepts it in a call", async () => {
+    const input = described(
+      {
+        type: "object",
+        properties: { payload: true },
+        required: ["payload"],
+        additionalProperties: false,
+      },
+      value => ({ value })
+    );
+    const output = described(
+      { type: "object", properties: { ok: { type: "boolean" } } },
+      value => ({ value })
+    );
+    const operation = { ...GET_ENTRY, id: "raw.get", input, output };
+    const toolSet = buildToolSet(
+      {
+        operations: [operation],
+        toolNameOf: () => "get_raw",
+        run: async () => ({ result: { ok: true } }),
+      },
+      { door: "chat", table: [{ name: "get_raw", operation: "raw.get" }] }
+    );
+    expect(toolSet.tools[0]?.inputSchema.properties).toMatchObject({
+      payload: true,
+    });
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "get_raw",
+      arguments: { payload: { any: "thing" } },
+    });
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("logs an output problem's keyed path by its key", async () => {
+    const output = described(
+      { type: "object", properties: { title: { type: "string" } } },
+      () => ({
+        issues: [{ message: "Expected a string", path: [{ key: "title" }] }],
+      })
+    );
+    const operation = { ...GET_ENTRY, id: "keyed.get", output };
+    const toolSet = buildToolSet(
+      {
+        operations: [operation],
+        toolNameOf: () => "get_keyed",
+        run: async () => ({ result: { title: 1 } }),
+      },
+      { door: "chat", table: [{ name: "get_keyed", operation: "keyed.get" }] }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    await connected.client.callTool({
+      name: "get_keyed",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(connected.logged[0]?.context.paths).toEqual(["title"]);
+  });
+});
+
+describe("a call under an old name is checked like any other", () => {
+  it("answers a result outside the operation's schema as an internal error", async () => {
+    const source = fixtureSource();
+    const toolSet = buildToolSet(
+      { ...source, run: async () => ({ result: { id: "7", done: "yes" } }) },
+      { door: "chat", table: FIXTURE_TABLE }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "get_old_name",
+      arguments: { id: "7" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("`INTERNAL_ERROR`");
+    expect(connected.logged[0]?.message).toContain("failed its output schema");
   });
 });
 

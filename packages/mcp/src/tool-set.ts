@@ -198,15 +198,20 @@ function inputRefusal(path: string, message: string): NextlyError {
   });
 }
 
+/** An issue's path as dotted text, a keyed segment (`{ key }`) by its key. */
+function issuePath(path: Issue["path"]): string {
+  return (path ?? [])
+    .map(part => String(typeof part === "object" ? part.key : part))
+    .join(".");
+}
+
 /** Standard Schema issues as core's validation refusal. */
-function issuesRefusal(
-  issues: Extract<SchemaResult, { issues: unknown }>["issues"]
-): NextlyError {
+type Issue = Extract<SchemaResult, { issues: unknown }>["issues"][number];
+
+function issuesRefusal(issues: readonly Issue[]): NextlyError {
   return NextlyError.validation({
     errors: issues.map(issue => ({
-      path: (issue.path ?? [])
-        .map(part => String(typeof part === "object" ? part.key : part))
-        .join("."),
+      path: issuePath(issue.path),
       code: "INVALID",
       message: issue.message.endsWith(".")
         ? issue.message
@@ -288,7 +293,8 @@ function unknownKeyRefusal(
 function formatOf(
   raw: Readonly<Record<string, unknown>>
 ): AnswerFormat | RefusedCall {
-  const format = raw[FORMAT_KEY] ?? FORMATS[0];
+  // Only a missing value takes the default: an explicit null is refused.
+  const format = raw[FORMAT_KEY] === undefined ? FORMATS[0] : raw[FORMAT_KEY];
   return format === "concise" || format === "detailed"
     ? format
     : { refused: inputRefusal(FORMAT_KEY, 'Must be "concise" or "detailed".') };
@@ -298,7 +304,9 @@ function formatOf(
 function limitOf(
   input: Readonly<Record<string, unknown>>
 ): number | RefusedCall {
-  const asked = input[LIMIT_KEY] ?? DEFAULT_PAGE_SIZE;
+  // Only a missing value takes the default: an explicit null is refused.
+  const asked =
+    input[LIMIT_KEY] === undefined ? DEFAULT_PAGE_SIZE : input[LIMIT_KEY];
   const valid =
     typeof asked === "number" &&
     Number.isInteger(asked) &&
@@ -384,57 +392,59 @@ async function prepareCall(
 }
 
 /**
- * Whether an outcome keeps the operation's contract: its result meets the
- * operation's own output schema, and a list tool's outcome says where the
- * list stands. One that doesn't is a defect: logged by what was wrong, never
- * by its values, and answered as an internal error rather than sent on. A
- * list answered with no page would otherwise read as complete, hiding every
- * row after the first page.
+ * The result as the operation's own output schema parsed it, when the outcome
+ * keeps the operation's contract: its result meets that schema, and a list
+ * tool's outcome says where the list stands. One that doesn't is a defect:
+ * logged by what was wrong, never by its values, and answered as an internal
+ * error rather than sent on. A list answered with no page would otherwise read
+ * as complete, hiding every row after the first page. The parsed value is what
+ * the answer carries, so a schema that fills in a default sends it.
  */
-async function outcomeIsValid(
+async function validResult(
   tool: ServedTool,
   outcome: OperationOutcome,
   logger: ToolLogger,
   requestId: string
-): Promise<boolean> {
+): Promise<{ readonly result: unknown } | undefined> {
   const context = { requestId, tool: tool.name, operation: tool.operation.id };
   if (tool.paged && outcome.page === undefined) {
     logger.error(
       "@nextlyhq/mcp: a list operation answered without its page",
       context
     );
-    return false;
+    return undefined;
   }
   const checked = await tool.operation.output["~standard"].validate(
     outcome.result
   );
-  if (!checked.issues) return true;
+  if (!checked.issues) return { result: checked.value };
   logger.error(
     "@nextlyhq/mcp: an operation's result failed its output schema",
     {
       ...context,
-      paths: checked.issues.map(issue =>
-        (issue.path ?? []).map(String).join(".")
-      ),
+      paths: checked.issues.map(issue => issuePath(issue.path)),
     }
   );
-  return false;
+  return undefined;
 }
 
 /**
- * The result in the format the call asked for: the concise cut, or the full
- * result whenever the cut would not pass the operation's own schema, or the
- * full result when `detailed` was asked for.
+ * The result in the format the call asked for, and the format it is in: the
+ * concise cut, or the full result (so `detailed`) whenever the cut would not
+ * pass the operation's own schema, or the full result when `detailed` was
+ * asked for. The answer's words follow the format the data is in.
  */
 async function inFormat(
   tool: ServedTool,
   result: unknown,
   format: AnswerFormat
-): Promise<unknown> {
-  if (format !== "concise") return result;
+): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
+  if (format !== "concise") return { data: result, format };
   const cut = conciseCut(result, tool.outputSchema);
   const checked = await tool.operation.output["~standard"].validate(cut);
-  return checked.issues ? result : cut;
+  return checked.issues
+    ? { data: result, format: "detailed" }
+    : { data: cut, format };
 }
 
 /**
@@ -458,17 +468,23 @@ function pageData(
   };
 }
 
-/** The data an answer carries: the result in its format, with a list tool's page beside it. */
+/** The data an answer carries, and its format: the result in its format, with a list tool's page beside it. */
 async function answerData(
   tool: ServedTool,
-  outcome: OperationOutcome,
+  result: unknown,
+  page: OperationPage | undefined,
   prepared: PreparedCall
-): Promise<unknown> {
-  const data = await inFormat(tool, outcome.result, prepared.format);
-  // A list outcome always has its page here: `outcomeIsValid` refused any without one.
-  const page = outcome.page;
-  if (!tool.paged || !isRecord(data) || !page) return data;
-  return { ...data, [PAGE_KEY]: pageData(tool.name, page, prepared.query) };
+): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
+  const formatted = await inFormat(tool, result, prepared.format);
+  // A list outcome always has its page here: `validResult` refused any without one.
+  if (!tool.paged || !isRecord(formatted.data) || !page) return formatted;
+  return {
+    data: {
+      ...formatted.data,
+      [PAGE_KEY]: pageData(tool.name, page, prepared.query),
+    },
+    format: formatted.format,
+  };
 }
 
 /** What the Markdown answer needs besides the data. */
@@ -489,16 +505,34 @@ function answerContext(
   return {
     title: tool.title,
     format,
+    paged: tool.paged,
     ...(adminOrigin === undefined ? {} : { adminOrigin }),
     ...(renamed ? { renamed } : {}),
   };
 }
 
-/** The refusal for an answer over the cap, which says how to ask for less. */
-const ANSWER_TOO_LARGE = {
-  publicMessage: `The answer would be longer than ${MAX_ANSWER_CHARACTERS} characters, so none of it was sent.`,
-  next: `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`,
-};
+/**
+ * The refusal for an answer over the cap. A read says how to ask for less. A
+ * tool that changes something has already run when its answer is measured, so
+ * it says so, and points to checking what changed rather than calling again,
+ * which would make the change twice.
+ */
+function answerTooLarge(tool: ServedTool): NextlyError {
+  const limit = `${MAX_ANSWER_CHARACTERS} characters`;
+  return new NextlyError({
+    code: "PAYLOAD_TOO_LARGE",
+    publicMessage: tool.annotations.readOnlyHint
+      ? `The answer would be longer than ${limit}, so none of it was sent.`
+      : `The action ran, but its answer would be longer than ${limit}, so none of it was sent.`,
+  });
+}
+
+/** What to do after an answer over the cap, for a read and for a tool that changes something. */
+function answerTooLargeNext(tool: ServedTool): string {
+  return tool.annotations.readOnlyHint
+    ? `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
+    : "The action already ran, so don't call it again to see the answer: check what changed with a read tool instead.";
+}
 
 /**
  * Builds a door's tools from `source`, once. Throws (`INVALID_INPUT`) with
@@ -563,22 +597,20 @@ export function buildToolSet<Caller>(
         prepared.input,
         binding.caller
       );
-      if (!(await outcomeIsValid(tool, outcome, binding.logger, requestId))) {
-        return refuse(NextlyError.internal());
-      }
-      const data = await answerData(tool, outcome, prepared);
+      const valid = await validResult(tool, outcome, binding.logger, requestId);
+      if (!valid) return refuse(NextlyError.internal());
+      const { data, format } = await answerData(
+        tool,
+        valid.result,
+        outcome.page,
+        prepared
+      );
       const text = answerText(
         data,
-        answerContext(tool, prepared.format, binding.adminOrigin, resolved)
+        answerContext(tool, format, binding.adminOrigin, resolved)
       );
       if (text.length > MAX_ANSWER_CHARACTERS) {
-        return refuse(
-          new NextlyError({
-            code: "PAYLOAD_TOO_LARGE",
-            publicMessage: ANSWER_TOO_LARGE.publicMessage,
-          }),
-          { next: ANSWER_TOO_LARGE.next }
-        );
+        return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
       }
       return server.projectCallToolResult(
         {

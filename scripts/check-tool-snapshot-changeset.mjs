@@ -61,19 +61,27 @@ export function snapshotChangesetProblem(changes, readAtHead) {
   );
 }
 
-/** The changed files between `base` and `head`, as git reports them. */
+/**
+ * The changed files between `base` and `head`, as git reports them, read with
+ * `-z` so a path is never quoted: a quoted path would not start with the
+ * snapshot folder and would slip past the check.
+ */
 export function changedFiles(base, head, cwd = process.cwd()) {
-  const out = execFileSync("git", ["diff", "--name-status", "-M", `${base}...${head}`], {
+  const out = execFileSync("git", ["diff", "--name-status", "-z", "-M", `${base}...${head}`], {
     cwd,
     encoding: "utf8",
   });
-  return out
-    .split("\n")
-    .filter(Boolean)
-    .map(line => {
-      const [status, ...paths] = line.split("\t");
-      return { status: status.charAt(0), paths };
-    });
+  const fields = out.split("\0");
+  const changes = [];
+  for (let index = 0; index < fields.length; ) {
+    const status = fields[index] ?? "";
+    if (status === "") break;
+    // A rename or a copy names two paths; every other status names one.
+    const count = /^[RC]/.test(status) ? 2 : 1;
+    changes.push({ status: status.charAt(0), paths: fields.slice(index + 1, index + 1 + count) });
+    index += 1 + count;
+  }
+  return changes;
 }
 
 /** The range this run judges, from its arguments or from the CI event. */

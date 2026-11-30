@@ -256,3 +256,66 @@ describe("each kind of value in the Markdown answer", () => {
     expect(lines(7)).toContain("Result: 7");
   });
 });
+
+describe("addresses, line endings, lists and pages", () => {
+  it("makes no link on an address that isn't a web address, and still answers", () => {
+    for (const origin of [
+      "data:,example",
+      "ftp://site.example",
+      "file:///srv/site",
+    ]) {
+      expect(adminLink("/admin/media/m1", origin)).toBeUndefined();
+      expect(() =>
+        answerText(ENTRY, {
+          title: "Get",
+          format: "detailed",
+          adminOrigin: origin,
+        })
+      ).not.toThrow();
+    }
+  });
+
+  it("keeps every line of quoted text inside the quote, whatever its line endings", () => {
+    const text = answerText(
+      { id: "1", body: "first\r\rsecond\r\nthird\nfourth" },
+      { title: "Get", format: "detailed" }
+    );
+    expect(text).toContain(
+      [
+        "- body:",
+        "  > first",
+        "  >",
+        "  > second",
+        "  > third",
+        "  > fourth",
+      ].join("\n")
+    );
+  });
+
+  it("answers a list of things, as a whole result, item by item", () => {
+    const text = answerText([{ id: "1", title: "First" }], {
+      title: "List",
+      format: "detailed",
+    });
+    expect(text).toContain("1 item:");
+    expect(text).toContain("- First (ID `1`)");
+    expect(text).not.toContain("[object Object]");
+    expect(answerText([], { title: "List", format: "detailed" })).toContain(
+      "Result: none"
+    );
+  });
+
+  it("treats `page` as paging data only for a list tool", () => {
+    const data = { id: "1", title: "Book", page: { next: "chapter-2" } };
+    const plain = answerText(data, { title: "Get", format: "detailed" });
+    expect(plain).toContain("- page:");
+    expect(plain).toContain("  - next: chapter-2");
+    expect(plain).not.toContain("call again with `after`");
+    const listed = answerText(
+      { items: [], page: { next: "abc", limit: 20 } },
+      { title: "Find", format: "detailed", paged: true }
+    );
+    expect(listed).toContain("call again with `after`");
+    expect(listed).not.toContain("- page:");
+  });
+});

@@ -98,4 +98,23 @@ describe("hints from the risk level", () => {
       "change"
     );
   });
+
+  it("marks a read idempotent even when the operation doesn't say so", () => {
+    expect(
+      hintsFor({
+        level: "read",
+        effects: {
+          destroys: false,
+          idempotent: false,
+          outside: false,
+          spendsAi: false,
+        },
+      })
+    ).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+  });
 });

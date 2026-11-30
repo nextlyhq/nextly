@@ -104,17 +104,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * A property's schema: an object, or `true` or `false` (a property that takes
+ * anything, or nothing), which JSON Schema allows and which keep their meaning.
+ */
+export type PropertySchema = JsonSchema | boolean;
+
 /** The properties of an object schema, or `undefined` when it has none to read. */
 export function propertiesOf(
   schema: JsonSchema
-): Readonly<Record<string, JsonSchema>> | undefined {
+): Readonly<Record<string, PropertySchema>> | undefined {
   const properties = schema.properties;
   if (!isRecord(properties)) return undefined;
-  const out: Record<string, JsonSchema> = {};
+  const out: Record<string, PropertySchema> = {};
   for (const [key, entry] of Object.entries(properties)) {
-    if (isRecord(entry)) out[key] = entry;
+    if (isRecord(entry) || typeof entry === "boolean") out[key] = entry;
   }
   return out;
+}
+
+/** A property schema as an object to read keywords from: `{}` for `true` or `false`. */
+export function schemaObject(schema: PropertySchema | undefined): JsonSchema {
+  return isRecord(schema) ? schema : {};
 }
 
 /** Whether `schema` describes an object (by its `type`, or with no type at all). */
@@ -153,13 +164,19 @@ function pageProblem(output: JsonSchema, label: string): string | undefined {
 /** The tool's input schema: the operation's, with paging stated and `format` added. */
 function toolInputSchema(
   input: JsonSchema,
-  properties: Readonly<Record<string, JsonSchema>>,
+  properties: Readonly<Record<string, PropertySchema>>,
   paged: boolean
 ): JsonSchema {
   const paging = paged
     ? {
-        [LIMIT_KEY]: { ...properties[LIMIT_KEY], ...LIMIT_PROPERTY },
-        [AFTER_KEY]: { ...properties[AFTER_KEY], ...AFTER_PROPERTY },
+        [LIMIT_KEY]: {
+          ...schemaObject(properties[LIMIT_KEY]),
+          ...LIMIT_PROPERTY,
+        },
+        [AFTER_KEY]: {
+          ...schemaObject(properties[AFTER_KEY]),
+          ...AFTER_PROPERTY,
+        },
       }
     : {};
   return frozen({
@@ -172,10 +189,14 @@ function toolInputSchema(
 /** The tool's output schema: the operation's, with `page` added for a list. */
 function toolOutputSchema(output: JsonSchema, paged: boolean): JsonSchema {
   if (!paged) return frozen({ ...output });
+  // `page` is always there on a list's answer (one without it is refused), so
+  // the schema says so, beside the keys the operation already requires.
+  const required = Array.isArray(output.required) ? output.required : [];
   return frozen({
     ...output,
     type: "object",
     properties: { ...propertiesOf(output), [PAGE_KEY]: PAGE_PROPERTY },
+    required: [...required, PAGE_KEY],
   });
 }
 

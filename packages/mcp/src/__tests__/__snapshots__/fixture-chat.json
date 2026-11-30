@@ -221,7 +221,7 @@
             "additionalProperties": false
           }
         },
-        "required": ["collection", "items"],
+        "required": ["collection", "items", "page"],
         "additionalProperties": false
       },
       "oldNames": []
