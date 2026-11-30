@@ -5,6 +5,7 @@
  * section's row says Copy, each with the builder's mark and its tip.
  */
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -42,7 +43,7 @@ describe("where the admin draws the mark", () => {
     // The mark's look is the builder sheet's: a part that drew it without
     // the sheet would show a bare word with no colour.
     const entry = readFileSync(
-      fileURLToPath(new URL("./index.ts", import.meta.url)),
+      join(dirname(fileURLToPath(import.meta.url)), "index.ts"),
       "utf8"
     );
     for (const part of ["./reuse-mark-cell", "./overview/PageBuilderOverview"]) {
