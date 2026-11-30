@@ -24,6 +24,7 @@ import {
   APPEAR_START_PROPERTY,
   APPEAR_STARTS,
 } from "./appear";
+import { MENU_STYLE_PROPERTIES } from "./catalog-menu";
 import type {
   ColorLeaf,
   CssValueLeaf,
@@ -1218,6 +1219,9 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     ]),
     summary: "Opt the element in as a query container for its descendants.",
   },
+
+  // --- menu: a Menu's parts, kept in their own module.
+  ...MENU_STYLE_PROPERTIES,
 ];
 
 // --- Lookups ----------------------------------------------------------------
