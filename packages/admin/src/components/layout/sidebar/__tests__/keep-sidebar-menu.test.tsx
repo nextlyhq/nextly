@@ -94,7 +94,9 @@ describe("the kept Content panel", () => {
       {
         slug: "products",
         label: "Products",
-        group: { slug: "Online shop", label: "Online shop" },
+        // Kept by the group's key, its name with case ignored, so the fold
+        // remembered for it holds whichever spelling is shown.
+        group: { slug: "online shop", label: "Online shop" },
       },
       { slug: "posts", label: "Posts" },
     ]);

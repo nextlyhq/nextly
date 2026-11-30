@@ -141,6 +141,24 @@ describe("contentMenuGroupNotes", () => {
   });
 });
 
+describe("contentMenuGroupNotes, when the two settings differ only in case", () => {
+  it("calls them one group, as the Content menu lists them", () => {
+    const notes = contentMenuGroupNotes(
+      [
+        {
+          kind: "collection",
+          slug: "posts",
+          admin: { group: "blog & news", sidebarGroup: "blog" },
+        },
+      ],
+      customGroups
+    );
+    // Only the deprecation note: "blog & news" and "Blog & News" are one group.
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("is deprecated in favor of admin.group");
+  });
+});
+
 describe("warnAboutContentMenuGroups", () => {
   // Each test starts in a process that has said nothing yet.
   beforeEach(() => {

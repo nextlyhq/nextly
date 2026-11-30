@@ -30,7 +30,7 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-A collection's or Single's `admin.group` is now its Content menu group, written as the group's name is shown (`admin: { group: "Blog" }`). The admin's Content panel lists a collection under that heading, with every collection naming the same group; Singles are still listed together under Singles. A plugin's collections keep using `admin.group` for the headings inside the plugin's own panel.
+A collection's or Single's `admin.group` is now its Content menu group, written as the group's name is shown (`admin: { group: "Blog" }`). The admin's Content panel lists a collection under that heading, with every collection naming the same group (case ignored, shown by the first spelling with a capital letter); Singles are still listed together under Singles. A plugin's collections keep using `admin.group` for the headings inside the plugin's own panel.
 
 `admin.sidebarGroup` is deprecated in favor of `group`. It keeps working: when `group` is not set, its slug is read as the group and shown by the name the site's custom groups give it, as before. A development start says once which collections and Singles in the site's code still set it, and names each one whose `group` and `sidebarGroup` name different groups; there `group` wins. Nothing stored is rewritten.
 

@@ -360,6 +360,25 @@ describe("ContentPanel", () => {
     ]);
   });
 
+  it("lists every spelling of one group under one heading, with its collections", () => {
+    // An older save stored "blog"; a newer one stores "Blog".
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts", admin: { group: "blog" } },
+      { id: "c2", name: "authors", label: "Authors", admin: { group: "Blog" } },
+    ];
+    renderPanel();
+
+    expect(outline()).toEqual([
+      "Collections 2",
+      "Blog",
+      "Authors",
+      "Posts",
+      "Singles 2",
+      "Footer",
+      "Homepage",
+    ]);
+  });
+
   it("never groups by a sidebarGroup slug itself: only the group the server answers", () => {
     // A slug the server did not answer as a group (as for a built-in section)
     // leaves the collection ungrouped, whatever the site's custom groups say.

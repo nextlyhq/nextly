@@ -146,7 +146,11 @@ export function contentMenuGroupNotes(
     const group = said(owner.admin?.group);
     if (group === undefined) continue;
     const alias = aliasGroupName(owner.admin?.sidebarGroup, customGroups);
-    if (alias === undefined || alias === group) continue;
+    // The Content menu groups by name with case ignored, so two settings
+    // that differ only in case name one group and are no conflict.
+    if (alias === undefined || alias.toLowerCase() === group.toLowerCase()) {
+      continue;
+    }
     notes.push(
       `The ${nameOf(owner)} sets admin.group "${group}" and admin.sidebarGroup ` +
         `"${String(owner.admin?.sidebarGroup)}", which name different groups. ` +
