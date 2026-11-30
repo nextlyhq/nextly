@@ -258,7 +258,10 @@ test.describe("the start area of an empty page", () => {
       await expect(
         page.getByRole("tab", { name: "Saved sections" })
       ).toHaveAttribute("aria-selected", "true");
-      const search = page.getByRole("combobox", { name: "Insert a block" });
+      // The Saved sections tab names its search for what it adds.
+      const search = page.getByRole("combobox", {
+        name: "Add a saved section",
+      });
       await expect(search).toBeFocused();
       await search.fill(name);
       await page.getByRole("option", { name: new RegExp(name) }).click();

@@ -1,20 +1,22 @@
 /**
  * The Styles tab's Block styles section, in the builder, as an author uses it.
  *
- * - "+ New button style" asks for a name, makes "Ghost" from the ★ style's
- *   values and opens it in the style editor; a button can then wear it.
+ * - "+ New button style" asks for a name and what to start from, makes
+ *   "Ghost" from the default style and opens it in the style editor; a
+ *   button can then wear it. "Start from:" itself is
+ *   `builder-block-style-start-from.spec.ts`.
  * - A style the site made is renamed, duplicated and removed; one in use is
  *   refused, saying where: the panel names this page's blocks, and the route
  *   names the document.
  * - A built-in style (Button "Text") is hidden: the block panel stops
  *   offering it, a button already wearing it keeps it and says "Hidden", and
  *   it is shown again.
- * - "Set as default ★" moves the ★ between styles of one type.
+ * - "Set as default" moves the ★ between styles of one type.
  * - Every action is reached from the keyboard, Escape closing the innermost
  *   thing and never the canvas selection.
- * - At the panel's narrowest, rows don't scroll sideways and a row's ⋯ menu
- *   opens inside the window; the section passes the accessibility scan in
- *   light and dark.
+ * - At the panel's narrowest, cards don't scroll sideways, no card's name is
+ *   cut, and a card's ⋯ menu opens inside the window; the section passes the
+ *   accessibility scan in light and dark.
  * - A role that may not change Design sees the section with no action, and
  *   its writes are refused.
  * - Undo and Redo reverse a block style's rename.
@@ -218,16 +220,16 @@ test.describe("block styles in the Styles tab", () => {
     await openStyles(page);
     await expect(
       blockStyles(page).getByText(
-        "Saved looks for one kind of block. ★ is the look a block has until you pick another."
+        "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
       )
     ).toBeVisible();
     const shared = page.getByRole("region", { name: "Shared styles" });
     await expect(
       shared.getByText("Your own styles for any block.")
     ).toBeVisible();
-    // Each type ends with its own + New row, Button's among them.
+    // Each type ends with its own New card, Button's among them.
     await expect(
-      blockStyles(page).getByRole("button", { name: "+ New button style" })
+      blockStyles(page).getByRole("button", { name: "New button style" })
     ).toBeVisible();
     const text = await page
       .getByRole("region", { name: "Design panel" })
@@ -235,17 +237,17 @@ test.describe("block styles in the Styles tab", () => {
     expect(text).not.toMatch(/\bclass(es)?\b/i);
   });
 
-  test('makes "Ghost" for Button from the ★ style, opens it, and a button wears it', async ({
+  test('makes "Ghost" for Button from the default style, opens it, and a button wears it', async ({
     page,
   }) => {
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     await blockStyles(page)
-      .getByRole("button", { name: "+ New button style" })
+      .getByRole("button", { name: "New button style" })
       .click();
-    const name = blockStyles(page).getByRole("textbox", {
-      name: "New button style name",
-    });
+    const name = page
+      .getByRole("dialog", { name: "New button style" })
+      .getByRole("textbox", { name: "Name" });
     await expect(name).toBeFocused();
     const saved = styleWrite(page);
     await name.fill("Ghost");
@@ -396,7 +398,7 @@ test.describe("block styles in the Styles tab", () => {
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Edit",
-      "Set as default ★",
+      "Set as default",
       "Rename. Built-in styles keep their name",
       "Duplicate",
       "Hide",
@@ -438,9 +440,7 @@ test.describe("block styles in the Styles tab", () => {
     );
   });
 
-  test('"Set as default ★" moves the ★, one style per type', async ({
-    page,
-  }) => {
+  test('"Set as default" moves the ★, one style per type', async ({ page }) => {
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     // The block's own style carries ★ until another does.
@@ -448,12 +448,14 @@ test.describe("block styles in the Styles tab", () => {
       /^Primary, default/
     );
     const moved = styleWrite(page);
-    await chooseFromMenu(page, "Outline", "Set as default ★");
+    await chooseFromMenu(page, "Outline", "Set as default");
     await moved;
     await expect(styleRow(page, "Outline")).toHaveAccessibleName(
       /^Outline, default/
     );
-    await expect(styleRow(page, "Primary")).toHaveAccessibleName("Primary");
+    await expect(styleRow(page, "Primary")).toHaveAccessibleName(
+      "Primary, Every button starts from this style"
+    );
     expect(
       (await storedClasses(page.request))
         .filter(entry => entry.starred === true)
@@ -462,7 +464,7 @@ test.describe("block styles in the Styles tab", () => {
 
     // Given back to the block's own style, nothing is starred.
     const back = styleWrite(page);
-    await chooseFromMenu(page, "Primary", "Set as default ★");
+    await chooseFromMenu(page, "Primary", "Set as default");
     await back;
     expect(
       (await storedClasses(page.request)).filter(
@@ -500,8 +502,8 @@ test.describe("block styles in the Styles tab", () => {
       throw new Error(`[e2e] Tab never reached ${String(name)}`);
     };
 
-    // Make one: Enter on "+ New button style", a name, Enter.
-    await tabTo(/^\+ New button style$/);
+    // Make one: Enter on "New button style", a name, Enter.
+    await tabTo(/^New button style$/);
     await page.keyboard.press("Enter");
     const made = styleWrite(page);
     await page.keyboard.type("Keys");
@@ -555,10 +557,17 @@ test.describe("block styles in the Styles tab", () => {
       .toBe(false);
   });
 
-  test("at the panel's narrowest, rows fit and a row's ⋯ menu opens inside the window", async ({
+  test("at the panel's narrowest, cards fit, names are whole, and a card's ⋯ menu opens inside the window", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
+    await storeClasses(page.request, [
+      siteButtonStyle(
+        "e2e-long",
+        "QA Primary outline for the sale",
+        "button-qa-long"
+      ),
+    ]);
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     const divider = page.getByRole("separator", { name: "Panel and canvas" });
@@ -568,7 +577,25 @@ test.describe("block styles in the Styles tab", () => {
     await expect
       .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
       .toBeLessThanOrEqual(240);
-    // No row, and no body, scrolls sideways.
+    // A long name wraps in full rather than being cut.
+    const cut = await blockStyles(page)
+      .locator(".nx-block-styles__name")
+      .evaluateAll(names =>
+        names
+          .filter(
+            name =>
+              name.scrollWidth > name.clientWidth + 1 ||
+              name.scrollHeight > name.clientHeight + 1
+          )
+          .map(name => name.textContent)
+      );
+    expect(cut).toEqual([]);
+    await expect(
+      blockStyles(page).getByText("QA Primary outline for the sale", {
+        exact: true,
+      })
+    ).toBeVisible();
+    // No card, and no body, scrolls sideways.
     const overflowing = await blockStyles(page)
       .locator(".nx-block-styles__item, .nx-block-styles__add")
       .evaluateAll(rows =>
@@ -583,7 +610,7 @@ test.describe("block styles in the Styles tab", () => {
       .evaluate(element => element.scrollWidth <= element.clientWidth + 1);
     expect(body).toBe(true);
 
-    // The last block style row's menu, inside the 1280×720 window.
+    // The last block style card's menu, inside the 1280×720 window.
     const more = blockStyles(page)
       .getByRole("button", { name: /^More actions for / })
       .last();
@@ -713,7 +740,7 @@ test("a role that may read Design but not change it sees block styles with no ac
     await openStyles(view);
     await expect(styleRow(view, "Ghost")).toBeVisible();
     await expect(
-      blockStyles(view).getByRole("button", { name: /^\+ New / })
+      blockStyles(view).getByRole("button", { name: /^New .* style$/ })
     ).toHaveCount(0);
     await expect(
       blockStyles(view).getByRole("button", { name: /^More actions for / })

@@ -176,7 +176,9 @@ test.describe("a block inside its parent", () => {
     // The first Button is 160px wide at Desktop.
     await select(page, FIRST, "inside-parent");
     await width(page).getByRole("radio", { name: "Fixed" }).click();
-    const size = page.getByTestId("inspector").getByLabel("Width set");
+    const size = page
+      .getByTestId("inspector")
+      .locator('[data-control="inside-parent"] [data-property="width"] input');
     await size.fill("160px");
     await size.press("Enter");
     await expect
