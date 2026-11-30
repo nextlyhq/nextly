@@ -127,3 +127,15 @@ export const COMPONENT_STORE_DELETE_HOST_COMPONENT =
  */
 export const DELETE_COMPONENT_REPLACEMENT_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#DeleteComponentReplacement";
+
+/**
+ * The mark each row of a linked library's admin list carries (Components,
+ * Header & footer, Collection templates), in its "Reuse" column. Declared
+ * here for the same reason.
+ */
+export const LINKED_MARK_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#LinkedMarkCell";
+
+/** The mark each row of the Saved sections list carries, the same way. */
+export const COPY_MARK_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";

@@ -26,6 +26,7 @@ import {
   type ComponentDocument,
   type ComponentLookup,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import {
   UNCATEGORISED,
@@ -55,6 +56,7 @@ import {
   type SavedComponent,
   type SavedPattern,
 } from "./inserter";
+import { asksForSlider } from "./inserter-palette";
 import { applyOp, type BuilderOp } from "../../ops";
 
 const base = {
@@ -190,6 +192,80 @@ describe("catalogFrom", () => {
       text: "A section title",
       // From the defaults: the example says nothing about it, so it survives.
       level: "h2",
+    });
+  });
+
+  it("places a prop that names a placeholder empty, and keeps the rest of the example", () => {
+    const entries = catalog([
+      {
+        ...base,
+        name: "acme/teaser",
+        props: {
+          title: { type: "text", placeholder: "Type a title…" },
+          cta: { type: "text" },
+        },
+        defaultProps: { title: "", cta: "", tone: "plain" },
+        example: { props: { title: "A worked title", cta: "Read more" } },
+        editor: { variations: [{ name: "loud", props: { tone: "shout" } }] },
+      },
+    ]);
+
+    // The example's words for the placeholder's prop are never placed; its
+    // other values are, so the block still starts visible.
+    expect(entry(entries, "acme/teaser").props).toEqual({
+      title: "",
+      cta: "Read more",
+      tone: "plain",
+    });
+    // A variation places the same starting words.
+    expect(entry(entries, "acme/teaser#loud").props).toEqual({
+      title: "",
+      cta: "Read more",
+      tone: "shout",
+    });
+  });
+
+  it("places a list of words that names a placeholder with one empty item", () => {
+    const entries = catalog([
+      {
+        ...base,
+        name: "acme/steps",
+        props: {
+          steps: {
+            type: "array",
+            of: "text",
+            inline: true,
+            placeholder: "A step",
+          },
+        },
+        defaultProps: { steps: [] },
+        example: { props: { steps: ["One", "Two"] } },
+      },
+    ]);
+
+    expect(entry(entries, "acme/steps").props).toEqual({ steps: [""] });
+  });
+
+  it("places new core Text, Heading, List and Quote blocks with no words, and a Button with its label and no link", () => {
+    const entries = catalogFrom(coreBlocks);
+    const placed = (name: string) => entry(entries, name).props;
+
+    expect(placed("core/text")).toEqual({
+      text: {
+        root: {
+          type: "root",
+          children: [{ type: "paragraph", children: [] }],
+        },
+      },
+    });
+    expect(placed("core/heading")).toEqual({ text: "", level: "h2" });
+    // One empty item to type into.
+    expect(placed("core/list")).toEqual({ kind: "unordered", items: [""] });
+    // The citation stays empty too.
+    expect(placed("core/quote")).toEqual({ text: "" });
+    expect(placed("core/button")).toEqual({
+      label: "Get started",
+      type: "button",
     });
   });
 
@@ -557,7 +633,8 @@ describe("paletteGroups and categoryHeading", () => {
 
   it("names the library's categories as an author reads them, and leaves a plugin's as written", () => {
     expect(categoryHeading("layout")).toBe("Layout");
-    expect(categoryHeading("content")).toBe("Text");
+    expect(categoryHeading("content")).toBe("Text & lists");
+    expect(categoryHeading("collections")).toBe("Collections");
     expect(categoryHeading("media")).toBe("Media");
     expect(categoryHeading("interactive")).toBe("Interactive");
     expect(categoryHeading(COMPONENT_CATEGORY)).toBe("Your components");
@@ -2309,5 +2386,45 @@ describe("the component tier", () => {
     expect(node.slots).toBeUndefined();
     // And a fresh id each time, so two placements are two nodes.
     expect(nodeForComponentEntry(component!).id).not.toBe(node.id);
+  });
+});
+
+/*
+ * Which searches ask for a slider: the words themselves, singular or plural,
+ * anywhere in the query, and not a longer word that only begins like one.
+ */
+describe("asksForSlider", () => {
+  it.each(["slider", "carousel", "Sliders", "carousels", "hero slider"])(
+    "hears %s as a slider search",
+    query => {
+      expect(asksForSlider(query)).toBe(true);
+    }
+  );
+
+  it.each(["sliderule", "carouselling", "slide", "gallery"])(
+    "does not hear %s as one",
+    query => {
+      expect(asksForSlider(query)).toBe(false);
+    }
+  );
+});
+
+/*
+ * Gallery through the search the panel runs, over the real core catalog:
+ * whatever its words say, a search for a slider does not find it, and a
+ * search for what it is still does.
+ */
+describe("Gallery in the core catalog's search", () => {
+  const gallery = (query: string) =>
+    filterEntries(catalogFrom(coreBlocks), query).filter(
+      found => found.blockName === "core/gallery"
+    );
+
+  it.each(["carousel", "slider"])("is not found by %s", query => {
+    expect(gallery(query)).toEqual([]);
+  });
+
+  it("is found by grid, the word for what it is", () => {
+    expect(gallery("grid").length).toBeGreaterThan(0);
   });
 });

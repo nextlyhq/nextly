@@ -52,6 +52,7 @@ import {
 
 import { CONVERSION_WORDS } from "../editor-words";
 import type { Rect } from "../geometry";
+import type { ReuseFamily } from "../glossary/words";
 import { placedComponentId } from "../inspector/instance-inspector";
 import {
   lockedBlockWording,
@@ -183,6 +184,12 @@ export interface ToolbarAction {
    * reason is.
    */
   readonly note?: string;
+  /**
+   * What the verb makes, for a verb that makes a reusable thing: a saved
+   * section is a copy, a component stays linked. The menus draw its mark
+   * beside the verb, dimmed or not.
+   */
+  readonly family?: ReuseFamily;
 }
 
 /**
@@ -329,6 +336,7 @@ function componentActions(
     label: CONVERSION_WORDS.turnIntoComponent,
     enabled: true,
     inMenu: true,
+    family: "linked",
   };
   if (!offer.mayCreate) {
     return [{ ...turn, enabled: false, reason: MAKE_COMPONENT_GRANT_REFUSAL }];
@@ -696,17 +704,19 @@ function saveAction(
   // is true of the next selection too. Asked first so an author who cannot
   // save is told that, rather than told why these particular blocks are
   // unsuitable for a thing they could not have saved either way.
+  const family = "copy";
   if (!mayCreate)
     return {
       id: "save-as-pattern",
       label,
+      family,
       enabled: false,
       reason: SAVE_PATTERN_GRANT_REFUSAL,
     };
   const reason = patternRefusal(document, ids, nesting, planned);
   if (reason === undefined)
-    return { id: "save-as-pattern", label, enabled: true };
-  return { id: "save-as-pattern", label, enabled: false, reason };
+    return { id: "save-as-pattern", label, family, enabled: true };
+  return { id: "save-as-pattern", label, family, enabled: false, reason };
 }
 
 /**

@@ -21,7 +21,14 @@ import {
   CommandItem,
   CommandList,
 } from "@nextlyhq/ui";
-import { useMemo, useRef, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import {
   MAX_SET_AREA_CHOICES,
@@ -45,6 +52,19 @@ const PART_APART = "mt-1 border-t pt-1";
 /** More choices than this, and the menu offers a search above them. */
 const SEARCH_ABOVE = 10;
 
+/** How long typing pauses before the server is searched. */
+const SEARCH_PAUSE_MS = 200;
+
+/** `typed`, trimmed, once typing has paused. */
+function useSettled(typed: string): string {
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(typed.trim()), SEARCH_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  return settled;
+}
+
 /** What the area is called in the panel and in its rows. */
 const AREA_LABELS: Readonly<Record<RegionArea, string>> = {
   header: "Header",
@@ -67,6 +87,11 @@ export interface SetAreaPickerProps {
    * then chosen. Absent, the row is not offered.
    */
   readonly onCreate?: () => void;
+  /**
+   * The id of a refusal said under the picker, which the trigger is then
+   * described by and marked invalid with. Absent, there is none.
+   */
+  readonly errorId?: string;
 }
 
 /** The regions a choice draws in its picture: one instance, or none. */
@@ -88,6 +113,69 @@ function groupsOf(items: readonly SetAreaChoice[]): {
   };
 }
 
+/**
+ * What a picker lists: the first components by name, and past them, once the
+ * list is cut, the server's matches for what is typed, which match every
+ * published component's title.
+ */
+function usePickerChoices(
+  area: RegionArea,
+  value: string | undefined,
+  open: boolean,
+  typed: string
+) {
+  // The current choice's name and picture, without the list's pictures.
+  const current = useSetAreaChoices(area, { selected: value });
+  const listed = useSetAreaChoices(area, {
+    selected: value,
+    pictures: true,
+    enabled: open,
+  });
+  const cut = listed.data?.meta.more === true;
+  const search = useSettled(typed);
+  const searching = cut && typed.trim() !== "";
+  const found = useSetAreaChoices(area, {
+    selected: value,
+    pictures: true,
+    enabled: open && cut && search !== "",
+    search,
+  });
+  const answer = listed.data ?? current.data;
+  // The server's matches for exactly what is typed, or nothing until they
+  // arrive, so no row claims a match it was not.
+  const matches = search === typed.trim() ? found.data : undefined;
+  return {
+    answer,
+    shown: searching ? matches : answer,
+    cut,
+    // A search above the list: always once it is cut, else past a few rows.
+    searchable: cut || (answer?.items.length ?? 0) > SEARCH_ABOVE,
+    searching,
+    failed: (searching ? found.error : listed.error) !== null,
+    definitions: {
+      ...current.data?.meta.definitions,
+      ...listed.data?.meta.definitions,
+      ...found.data?.meta.definitions,
+    },
+    listedYet: listed.data !== undefined,
+  };
+}
+
+/** The trigger's facts: described by, and marked invalid with, a refusal. */
+function triggerOf(
+  id: string,
+  disabled: boolean,
+  controls: string,
+  errorId: string | undefined
+) {
+  return {
+    id,
+    disabled,
+    controls,
+    ...(errorId === undefined ? {} : { describedBy: errorId, invalid: true }),
+  };
+}
+
 export function SetAreaPicker({
   area,
   id,
@@ -96,25 +184,31 @@ export function SetAreaPicker({
   disabled,
   usedByOf,
   onCreate,
+  errorId,
 }: SetAreaPickerProps): JSX.Element {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenOnly] = useState(false);
+  const [typed, setTyped] = useState("");
+  // A search lasts as long as the menu is open.
+  const setOpen = (next: boolean) => {
+    setOpenOnly(next);
+    if (!next) setTyped("");
+  };
   const listRoot = useRef<HTMLDivElement>(null);
-  // The current choice's name and picture, without the list's pictures.
-  const current = useSetAreaChoices(area, { selected: value });
-  const listed = useSetAreaChoices(area, {
-    selected: value,
-    pictures: true,
-    enabled: open,
-  });
-  const answer = listed.data ?? current.data;
-  const picture = useSetPictures(
-    { ...current.data?.meta.definitions, ...listed.data?.meta.definitions },
-    listed.data !== undefined
-  );
+  const {
+    answer,
+    shown,
+    cut,
+    searchable,
+    searching,
+    failed,
+    definitions,
+    listedYet,
+  } = usePickerChoices(area, value, open, typed);
+  const picture = useSetPictures(definitions, listedYet);
   const chosen = answer?.items.find(item => item.id === value);
   const listId = `${id}-list`;
   const label = AREA_LABELS[area];
-  const groups = useMemo(() => groupsOf(answer?.items ?? []), [answer]);
+  const groups = useMemo(() => groupsOf(shown?.items ?? []), [shown]);
   const choose = (next: string) => {
     setOpen(false);
     const component = next === NONE_VALUE ? null : next;
@@ -125,7 +219,7 @@ export function SetAreaPicker({
       open={open}
       onOpenChange={setOpen}
       listRoot={listRoot}
-      trigger={{ id, disabled, controls: listId }}
+      trigger={triggerOf(id, disabled, listId, errorId)}
       face={
         <>
           <span className="nx-pb-hf-picture" aria-hidden="true">
@@ -142,13 +236,19 @@ export function SetAreaPicker({
         label={`Components to use as the ${area}`}
         defaultValue={chosen === undefined ? NONE_VALUE : rowValue(chosen)}
         className="rounded-md"
-        // Filtered by name, which is what each row's value says.
-        filter={(rowValue, search) =>
-          rowValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0
+        // A cut list is filtered by the server; a whole one here, by name,
+        // which is what each row's value says.
+        shouldFilter={!cut}
+        filter={(rowValue, query) =>
+          rowValue.toLowerCase().includes(query.toLowerCase()) ? 1 : 0
         }
       >
-        {(answer?.items.length ?? 0) > SEARCH_ABOVE ? (
-          <CommandInput placeholder={`Search ${area}s and components`} />
+        {searchable ? (
+          <CommandInput
+            placeholder={`Search ${area}s and components`}
+            value={typed}
+            onValueChange={setTyped}
+          />
         ) : null}
         <CommandList
           id={listId}
@@ -170,7 +270,12 @@ export function SetAreaPicker({
             close={() => setOpen(false)}
           />
         </CommandList>
-        <ListNote area={label} answer={answer} failed={listed.error !== null} />
+        <ListNote
+          area={label}
+          answer={searching ? shown : answer}
+          failed={failed}
+          searching={searching}
+        />
       </Command>
     </PictureMenuPopover>
   );
@@ -265,7 +370,7 @@ function ChoiceGroups({
           option={{
             value: NONE_VALUE,
             label: "None",
-            note: `No ${area} in this set`,
+            note: `No ${area} in this header & footer`,
             picture: [],
           }}
           current={value === undefined}
@@ -339,6 +444,7 @@ function ListNote({
   area,
   answer,
   failed,
+  searching,
 }: {
   area: string;
   answer:
@@ -348,12 +454,25 @@ function ListNote({
       }
     | undefined;
   failed: boolean;
+  /** Whether what is typed is asked of the server. */
+  searching: boolean;
 }): JSX.Element | null {
-  const note = listNote(area, answer, failed);
+  const note = searching
+    ? searchNote(answer, failed)
+    : listNote(area, answer, failed);
   if (note === null) return null;
   return (
     <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>
   );
+}
+
+/** What a search of the server says while it is on its way, or fails. */
+function searchNote(
+  answer: { readonly items: readonly SetAreaChoice[] } | undefined,
+  failed: boolean
+): string | null {
+  if (failed) return "Couldn't search the components. Type again to retry.";
+  return answer === undefined ? "Searching…" : null;
 }
 
 /** The words of {@link ListNote}, or none. */

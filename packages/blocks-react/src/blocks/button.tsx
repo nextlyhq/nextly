@@ -206,7 +206,11 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     // resolves one.
     type: {
       label: "Button type",
-      optionLabels: { button: "Button", submit: "Send form", reset: "Clear form" },
+      optionLabels: {
+        button: "Button",
+        submit: "Send form",
+        reset: "Clear form",
+      },
       type: "select",
       options: [...BUTTON_TYPES],
       onlyWithout: ["href", ["entryCollection", "entryId"]],
@@ -220,7 +224,10 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     },
   },
   defaultProps: { label: "", type: "button" },
-  example: { props: { label: "Get started", href: "/signup" } },
+  // A label so a new Button is visible, and no link: an address made up here
+  // would be saved as the author's own and point at a page that may not
+  // exist. Page checks lists a Button with no link until one is chosen.
+  example: { props: { label: "Get started" } },
   supports: {
     typography: true,
     color: true,

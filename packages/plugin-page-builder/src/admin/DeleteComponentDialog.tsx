@@ -644,13 +644,13 @@ function refusedFace(
         {layoutCount > 0 ? (
           <>
             {layoutCount === 1
-              ? "A header & footer set uses "
-              : `${String(layoutCount)} header & footer sets use `}
+              ? "A header & footer uses "
+              : `${String(layoutCount)} headers & footers use `}
             <Named name={name} />
             {". Choose a different component in "}
             {layoutCount === 1
-              ? "that header & footer set"
-              : "those header & footer sets"}
+              ? "that header & footer"
+              : "those headers & footers"}
             {" first."}
           </>
         ) : (
@@ -666,7 +666,7 @@ function refusedFace(
     body: (
       <div className="space-y-3">
         {layouts !== undefined && layoutCount > 0 ? (
-          <DocumentLinks list={layouts} label="Header & footer sets" />
+          <DocumentLinks list={layouts} label="Headers & footers" />
         ) : null}
         <LeftDocuments
           left={left}

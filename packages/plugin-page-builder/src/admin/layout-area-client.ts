@@ -78,7 +78,9 @@ export async function putComponentInArea(
     body: { component } satisfies PutInAreaBody,
   });
   if (answer?.item === undefined) {
-    throw new Error("The set route answered without what it wrote.");
+    throw new Error(
+      "The header & footer could not be saved: the answer held nothing it wrote."
+    );
   }
   return { message: answer.message ?? "", item: answer.item };
 }

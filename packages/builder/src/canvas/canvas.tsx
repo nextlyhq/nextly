@@ -342,6 +342,7 @@ export function Canvas({
     applied: conditionsApplied,
     addressed: regionUse.editingRegion === undefined,
     placeholder: regionUse.placeholder,
+    region: regionUse.editingRegion,
   });
 
   /*

@@ -676,8 +676,8 @@ describe("the Style tab's drags", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }
@@ -706,8 +706,8 @@ describe("the Style tab's drags", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }

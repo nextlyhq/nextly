@@ -244,8 +244,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/**
+ * Open every folded group of the tab, as an author opens the one they are
+ * after: a first visit opens only the first.
+ */
+function openGroups(): void {
+  for (const toggle of screen.queryAllByRole("button", { expanded: false })) {
+    if (!toggle.classList.contains("nx-vars__group-toggle")) continue;
+    act(() => {
+      fireEvent.click(toggle);
+    });
+  }
+}
+
 /** Open Brand's editor and answer its Light field. */
 function openBrand(): HTMLElement {
+  openGroups();
   act(() => {
     // The row, not the "Brand" group's heading, which reads "Brand, <count>".
     fireEvent.click(screen.getByRole("button", { name: /^Brand, (?!\d+$)/ }));

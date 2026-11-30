@@ -31,7 +31,10 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
   "Question 3", each with a Text answer to write over. While the accordion or one of its
   questions is selected, **+ Add a question** under the last one adds the next numbered
   question, opens it and puts the cursor in its title, which you type on the canvas. A
-  question's answer holds any blocks: a picture, a button, a list. In its Content tab,
+  question's answer holds any blocks: a picture, a button, a list. Its **Arrange** (Style
+  → Layout) lays them out as a container's does: set to **Row**, they sit side by side
+  under the title. They're held in the question's body, `.nx-bp-core--accordion-item--body`,
+  which a stylesheet of your own reaches them through. In its Content tab,
   Behaviour has **Open** (**One at a time**, the default, where opening one question
   closes the others, or **Many**), **First open** (on by default) and **Titles as**
   (plain text or a heading from level 2 to 6, Heading 3 by default), and **Icon** picks
@@ -69,7 +72,7 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 | Status     | Alpha. The block model, the registries, the render pipeline and the editor can all still change |
 | Permission | Editing a page requires update access to the collection holding it                              |
 
-Its collections (pages, header & footer sets, saved sections, components, templates and its
+Its collections (pages, headers & footers, saved sections, components, templates and its
 own records) are open to the built-in Admin, Editor, Author and Viewer roles, each by its own
 rule (an Author does not publish or delete, a Viewer reads);
 [`presetGrants`](/docs/permissions#the-preset-roles-reach-a-collection-only-once-it-is-opened-to-them)
@@ -425,7 +428,7 @@ breakpoint is named **Desktop**. The width the canvas lays the page out at is sh
 the buttons: Desktop at 1280px (or one pixel past your widest breakpoint, if that is
 wider), and every other breakpoint at its own `maxWidth`, so "1024px" for a Tablet at
 1024px. Each button's tooltip names its device with that width and the widths it styles. The Style
-tab edits the values for that breakpoint. The breakpoint manager beside the buttons adds,
+tab edits the values for that breakpoint. The screen size editor beside the buttons adds,
 changes and removes the site's breakpoints.
 
 The device is your choice alone. Opening or closing a panel, or a narrower window, changes
@@ -437,7 +440,7 @@ rather than for the browser. If you remove the breakpoint you are styling, the e
 the next wider breakpoint that remains, or to Desktop when none is wider. A breakpoint removed
 while you were away is replaced by Desktop when you come back. If someone else removes a
 breakpoint while you still have the editor open, a save that adds styles or hiding at it is
-refused with "That breakpoint was removed from the site. Reload to keep editing.", since the
+refused with "That screen size was removed from the site. Reload to keep editing.", since the
 published page would never show them. Styles a page already held there still save.
 
 ### Limits
@@ -823,7 +826,7 @@ One list on a page can be split into pages, so the page's address names one list
 The save is refused, naming the reason, for a second list split into pages on the same
 page, a list split into pages inside another list (it repeats once per outer entry, with no
 address of its own), a list of related entries (they have no count of pages), and a list in
-a component or a header & footer set region (each shows on many pages). A list on a Single's page shows
+a component or a header & footer region (each shows on many pages). A list on a Single's page shows
 its first page only, since a Single's route serves no later pages.
 
 The loop reads through the route's **public reader**, which every blocks route binds to each
