@@ -17,7 +17,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { blocksOf } from "@nextlyhq/plugin-page-builder";
-import { getNextly } from "nextly";
+import { getNextly, getService } from "nextly";
 import { seedPermissions, seedSuperAdmin } from "nextly/database/seeders";
 
 import { isCliEntry } from "../../../scripts/cli-entry.mjs";
@@ -369,6 +369,38 @@ async function seedForms(
   });
 }
 
+/** The Direct API's user fields, as the seed uses them. */
+interface UserFieldStore {
+  userFields: {
+    find(): Promise<
+      Array<{ name: string }> | { items?: Array<{ name: string }> }
+    >;
+    create(args: {
+      data: { name: string; label: string; type: string };
+    }): Promise<unknown>;
+  };
+}
+
+/**
+ * One custom user field, Department, made as the user fields page makes one
+ * in development: its definition, then its column in the users' extension
+ * table. A fresh database gets it, so a production build of the playground
+ * has a field made before it was deployed, whose values its user forms save
+ * while the field itself can no longer be changed there.
+ */
+async function seedUserFields(nextly: UserFieldStore): Promise<void> {
+  const found = await nextly.userFields.find();
+  const fields = Array.isArray(found) ? found : (found.items ?? []);
+  if (fields.some(field => field.name === "department")) return;
+  await nextly.userFields.create({
+    data: { name: "department", label: "Department", type: "text" },
+  });
+  // The column, as the admin's save makes it after the definition.
+  const schema = getService("userExtSchemaService");
+  await schema.reloadMergedFields();
+  await schema.ensureUserExtSchema(getService("adapter").getDrizzle());
+}
+
 export async function seedForce(): Promise<SeedResult> {
   const nextly = await getNextly({ config });
   const data = await loadSeedData();
@@ -377,6 +409,8 @@ export async function seedForce(): Promise<SeedResult> {
 
   const adminResult = await ensureSuperAdmin(nextly);
   result.usersCreated = adminResult.created;
+
+  await seedUserFields(nextly);
 
   const cats = await seedCategories(nextly, data);
   result.categoriesCreated = cats.created;
