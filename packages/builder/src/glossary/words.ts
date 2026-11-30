@@ -131,6 +131,15 @@ export function styleNoLongerOffered(componentStyle: string): string {
 }
 
 /**
+ * The one line under a copy's Style row when the style it holds isn't
+ * worn; why, in `styleNoLongerOffered` or `styleCannotBeWornHere`, is its
+ * detail.
+ */
+export function styleShownInstead(componentStyle: string): string {
+  return `Shows the component’s style, ${componentStyle}.`;
+}
+
+/**
  * What a copy's Style says when the style it names can't be added: the
  * block already wears as many styles as a block can.
  */

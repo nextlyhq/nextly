@@ -54,6 +54,7 @@ import {
   STYLE_PROPERTY_WORDS,
   styleCannotBeWornHere,
   styleNoLongerOffered,
+  styleShownInstead,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -99,6 +100,7 @@ function glossaryTexts(): string[] {
     parentOffersNoPosition("Section"),
     styleNoLongerOffered("Dark"),
     styleCannotBeWornHere("Yellow", "Dark"),
+    styleShownInstead("Dark"),
   ];
 }
 
@@ -206,6 +208,10 @@ describe("the glossary", () => {
     );
     expect(styleNoLongerOffered("Dark")).toBe(
       "This style no longer exists for this block, so it shows the component’s style, Dark."
+    );
+    // The line under the row; the sentence above is its detail.
+    expect(styleShownInstead("Dark")).toBe(
+      "Shows the component’s style, Dark."
     );
   });
 

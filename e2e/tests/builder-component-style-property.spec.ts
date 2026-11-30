@@ -348,4 +348,22 @@ test("a deleted style draws the component's own, and the copy's panel says so", 
   await expect(inspector).toContainText(
     "This style no longer exists for this block, so it shows the component’s style, Secondary."
   );
+  // One line under the row, across its whole width: below the menu, and
+  // starting where the row's label starts rather than beside it.
+  const style = inspector.getByRole("combobox", { name: "Style" });
+  const note = inspector.getByText("Shows the component’s style, Secondary.");
+  await expect(note).toBeVisible();
+  const row = inspector.locator(".nx-inspector__field--exposed", {
+    has: style,
+  });
+  const [rowBox, menuBox, noteBox] = await Promise.all([
+    row.boundingBox(),
+    style.boundingBox(),
+    note.boundingBox(),
+  ]);
+  expect(noteBox?.y ?? 0).toBeGreaterThanOrEqual(
+    (menuBox?.y ?? 0) + (menuBox?.height ?? 0)
+  );
+  expect(Math.abs((noteBox?.x ?? 0) - (rowBox?.x ?? 0))).toBeLessThan(2);
+  expect(noteBox?.height ?? 0).toBeLessThan(24);
 });

@@ -278,13 +278,36 @@ describe("a copy's Style row", () => {
     mountCopy(CHIP, { overrides: { style: "chip-deleted" } });
     const select = screen.getByRole("combobox", { name: "Style" });
     expect(select.textContent).toContain("Dark");
-    const note = screen
-      .getAllByRole("status")
-      .find(node => node.textContent?.includes("no longer exists"));
-    expect(note?.textContent).toBe(
-      "This style no longer exists for this block, so it shows the component’s style, Dark."
+    const note = document.getElementById(
+      select.getAttribute("aria-describedby") ?? ""
     );
-    expect(select.getAttribute("aria-describedby")).toBe(note?.id);
+    // One line under the row, its detail in its tooltip and, for a screen
+    // reader reading on, after it.
+    expect(note?.className).toBe("nx-inspector__note");
+    expect(note?.textContent).toBe(
+      "Shows the component’s style, Dark. This style no longer exists for this block, so it shows the component’s style, Dark."
+    );
+    // In the room the row keeps for its notes, across the row's whole
+    // width as a colour's notes sit, not wrapped beside the label.
+    const room = note?.parentElement;
+    expect(room?.className).toBe("nx-style-inspector__colour-notes");
+    expect(room?.getAttribute("data-reserve")).toBe("1");
+    expect(room?.getAttribute("role")).toBe("status");
+    expect(room?.parentElement?.className).toContain(
+      "nx-inspector__field--exposed"
+    );
+  });
+
+  it("keeps the room for its note while there is nothing to say", () => {
+    mountCopy(CHIP);
+    const select = screen.getByRole("combobox", { name: "Style" });
+    expect(select.getAttribute("aria-describedby")).toBeNull();
+    const row = select.closest(".nx-inspector__field--exposed");
+    const room = row?.querySelector(
+      ":scope > .nx-style-inspector__colour-notes"
+    );
+    expect(room?.getAttribute("data-reserve")).toBe("1");
+    expect(room?.childElementCount).toBe(0);
   });
 });
 

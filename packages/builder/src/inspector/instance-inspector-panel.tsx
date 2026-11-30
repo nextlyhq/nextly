@@ -55,9 +55,9 @@ import {
   SelectValue,
   Switch,
   Textarea,
+  TooltipProvider,
 } from "@nextlyhq/ui";
 import {
-  CircleAlert,
   CircleSlash,
   Layers,
   Link2,
@@ -75,6 +75,7 @@ import { unbindOp } from "../bindings/binding-ops";
 import type { UnbindPlanAnswer } from "../bindings/binding-services";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
+import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
 import { propertyCount } from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
@@ -536,6 +537,56 @@ function ExposedField({
           </Button>
         ) : null}
       </span>
+      {row.type === "style" ? <StyleNotes id={id} row={row} /> : null}
+    </div>
+  );
+}
+
+/** The id of a Style row's warning, which its menu is described by. */
+function styleGoneId(id: string): string {
+  return `${id}-gone`;
+}
+
+/** The Style a row shows, read from the panel's component and site styles. */
+function useStyleChoice(row: ExposedRow): ReturnType<typeof styleChoiceOf> {
+  const source = React.useContext(StyleRowSource);
+  return source === undefined
+    ? undefined
+    : styleChoiceOf(row, source.definition, source.library);
+}
+
+/**
+ * A Style row's notes, as a colour's notes sit: in room kept for them under
+ * the row across its whole width, so a note that appears after a choice
+ * moves nothing below, and a sentence is not wrapped into a tall, narrow
+ * block beside the label. The note is one line saying which style is
+ * shown, why in its tooltip and, for a screen reader reading on, after it.
+ */
+function StyleNotes({
+  id,
+  row,
+}: {
+  id: string;
+  row: ExposedRow;
+}): React.JSX.Element | null {
+  const choice = useStyleChoice(row);
+  if (choice === undefined) return null;
+  return (
+    <div
+      className="nx-style-inspector__colour-notes"
+      data-reserve="1"
+      role="status"
+    >
+      {choice.gone === undefined ? null : (
+        <p id={styleGoneId(id)} className="nx-inspector__note">
+          <TooltipProvider delayDuration={300}>
+            <ChromeTooltip content={choice.gone}>
+              <span>{choice.goneNote}</span>
+            </ChromeTooltip>
+          </TooltipProvider>
+          <span className="nx-sr-only"> {choice.gone}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -760,45 +811,31 @@ function ExposedStyleField({
   row: ExposedRow;
   onSet: SetExposed;
 }): React.JSX.Element {
-  const source = React.useContext(StyleRowSource);
-  const choice =
-    source === undefined
-      ? undefined
-      : styleChoiceOf(row, source.definition, source.library);
+  const choice = useStyleChoice(row);
   if (choice === undefined) {
     return <NotEditable row={row} />;
   }
-  const goneId = `${id}-gone`;
   return (
-    <>
-      <Select
-        value={encodeOption(choice.shown)}
-        onValueChange={next => onSet(row.id, decodeOption(next))}
+    <Select
+      value={encodeOption(choice.shown)}
+      onValueChange={next => onSet(row.id, decodeOption(next))}
+    >
+      <SelectTrigger
+        id={id}
+        aria-describedby={
+          choice.gone === undefined ? undefined : styleGoneId(id)
+        }
       >
-        <SelectTrigger
-          id={id}
-          aria-describedby={choice.gone === undefined ? undefined : goneId}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {choice.options.map(option => (
-            <SelectItem key={option.value} value={encodeOption(option.value)}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {choice.gone === undefined ? null : (
-        <p id={goneId} className="nx-inspector__style-gone" role="status">
-          <CircleAlert
-            aria-hidden="true"
-            className="nx-inspector__source-icon"
-          />
-          <span>{choice.gone}</span>
-        </p>
-      )}
-    </>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {choice.options.map(option => (
+          <SelectItem key={option.value} value={encodeOption(option.value)}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
