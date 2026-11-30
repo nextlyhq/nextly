@@ -32,6 +32,7 @@ import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import { Images, Search, X } from "lucide-react";
 import * as React from "react";
 
+import { graphemesOf } from "../graphemes";
 import {
   useMediaSummary,
   type ContentServices,
@@ -500,16 +501,6 @@ function LibraryFallback({
 const KEPT_BEFORE_EXTENSION = 3;
 /** The longest ending read as an extension (".webp" and its dot is 5). */
 const LONGEST_EXTENSION = 6;
-
-/**
- * A text's graphemes, as the platform segments them; by code point where it
- * has no segmenter, which at least never splits a character in two.
- */
-function graphemesOf(text: string): string[] {
-  if (typeof Intl.Segmenter !== "function") return Array.from(text);
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  return Array.from(segments.segment(text), part => part.segment);
-}
 
 /**
  * A file name split into the start that may be cut and the end kept whole:
