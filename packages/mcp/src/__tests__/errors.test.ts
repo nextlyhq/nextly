@@ -159,6 +159,21 @@ describe("a refusal whose details have no JSON", () => {
       expect(Object.hasOwn(data, "data")).toBe(false);
     }
   });
+
+  it("carries details exactly as JSON would, a function in them left behind", () => {
+    const error = new NextlyError({
+      code: "VALIDATION_ERROR",
+      publicMessage: "The call was refused.",
+      publicData: {
+        field: "title",
+        check: () => "never sent",
+      } as unknown as PublicData,
+    });
+    const data = (answer(error).structuredContent as unknown as ErrorAnswerData)
+      .error;
+    expect(data.data).toEqual({ field: "title" });
+    expect(Object.hasOwn(data.data ?? {}, "check")).toBe(false);
+  });
 });
 
 describe("a door's logger that throws", () => {

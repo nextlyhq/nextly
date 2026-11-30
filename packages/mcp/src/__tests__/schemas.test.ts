@@ -353,6 +353,103 @@ describe("what the walk leaves alone, and what it reads as a pointer", () => {
   });
 });
 
+describe("references to the root that aren't a bare `$ref` fragment", () => {
+  it("re-homes `$dynamicRef: \"#\"`, so a list's child needn't carry `page`", async () => {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "dynamic.find",
+      input: LIST_INPUT,
+      output: described(
+        {
+          type: "object",
+          properties: {
+            c: { type: "string" },
+            kids: { type: "array", items: { $dynamicRef: "#" } },
+          },
+        },
+        value => ({ value })
+      ),
+    };
+    const toolSet = oneToolDoor("find_dynamic", operation, {
+      result: { c: "a", kids: [{ c: "b" }] },
+      page: LAST_PAGE,
+    });
+    const output = toolSet.tools[0]?.outputSchema as {
+      properties: { kids: { items: unknown } };
+    };
+    // Written as `$ref`, which means the same and every validator reads alike.
+    expect(output.properties.kids.items).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot",
+    });
+    const client = await connected(toolSet);
+    const result = await client.callTool({
+      name: "find_dynamic",
+      arguments: { collection: "posts", format: "detailed" },
+    });
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("re-homes a reference to the root by its `$id`, whole or relative", () => {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "addressed-root.find",
+      input: LIST_INPUT,
+      output: described(
+        {
+          $id: "https://schemas.example/menus/menu.json",
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            kids: {
+              type: "array",
+              items: { $ref: "https://schemas.example/menus/menu.json#" },
+            },
+            alias: { $ref: "menu.json#/properties/name" },
+            other: { $ref: "https://schemas.example/menus/other.json#" },
+          },
+        },
+        value => ({ value })
+      ),
+    };
+    const output = oneToolDoor("find_addressed_root", operation, {
+      result: { name: "menus" },
+      page: LAST_PAGE,
+    }).tools[0]?.outputSchema as {
+      properties: Record<string, Record<string, unknown>>;
+    };
+    expect(output.properties.kids?.items).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot",
+    });
+    expect(output.properties.alias).toEqual({
+      $ref: "#/$defs/nextlyMcpOperationRoot/properties/name",
+    });
+    // Another document is not the root.
+    expect(output.properties.other).toEqual({
+      $ref: "https://schemas.example/menus/other.json#",
+    });
+  });
+
+  it("stops the door on `$recursiveRef`, which can only point at the root", () => {
+    const input = described(
+      {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          kids: { type: "array", items: { $recursiveRef: "#" } },
+        },
+      },
+      value => ({ value })
+    );
+    expect(() =>
+      oneToolDoor(
+        "get_recursive",
+        { ...GET_ENTRY, id: "recursive.get", input },
+        { result: {} }
+      )
+    ).toThrow(/its input schema uses \$recursiveRef/);
+  });
+});
+
 describe("root references and names the adapter can't extend safely", () => {
   it("stops the door when the root refers to a definition that is a resource of its own", () => {
     const input = described(
@@ -476,6 +573,88 @@ describe("a recursive list answer", () => {
 });
 
 describe("limits on an object's keys", () => {
+  it("never lets `format` stand in for one of the operation's own least keys", async () => {
+    const operation: AgentOperation = {
+      ...GET_ENTRY,
+      id: "least.get",
+      input: z
+        .object({
+          collection: z.string().optional(),
+          id: z.string().optional(),
+        })
+        .strict()
+        .meta({ minProperties: 1 }),
+    };
+    const toolSet = oneToolDoor("get_least", operation, { result: {} });
+    const listed = fromJsonSchema(
+      toolSet.tools[0]?.inputSchema as Parameters<typeof fromJsonSchema>[0]
+    );
+    const accepts = async (call: Record<string, unknown>) =>
+      !(await listed["~standard"].validate(call)).issues;
+    expect(await accepts({ collection: "posts" })).toBe(true);
+    expect(await accepts({ collection: "posts", format: "detailed" })).toBe(
+      true
+    );
+    // The operation's own check refuses these, once `format` is taken off.
+    expect(await accepts({ format: "detailed" })).toBe(false);
+    expect(await accepts({})).toBe(false);
+  });
+
+  it("counts a list's `page` in its answer's least keys", () => {
+    const output = described(
+      {
+        type: "object",
+        properties: { items: { type: "array" } },
+        minProperties: 1,
+      },
+      value => ({ value })
+    );
+    const toolSet = oneToolDoor(
+      "find_least",
+      { ...GET_ENTRY, id: "least.find", input: LIST_INPUT, output },
+      { result: { items: [] }, page: LAST_PAGE }
+    );
+    expect(toolSet.tools[0]?.outputSchema.minProperties).toBe(2);
+  });
+
+  it("stops the door when a pattern property matches a name the adapter adds", () => {
+    const patterned = (side: "input" | "output") =>
+      described(
+        {
+          type: "object",
+          properties:
+            side === "input"
+              ? { collection: { type: "string" } }
+              : { items: { type: "array" } },
+          patternProperties: { "^[a-z]+$": { type: "array" } },
+        },
+        value => ({ value })
+      );
+    expect(() =>
+      oneToolDoor(
+        "get_patterned",
+        { ...GET_ENTRY, id: "patterned.get", input: patterned("input") },
+        { result: {} }
+      )
+    ).toThrow(
+      /its input has a pattern property "\^\[a-z\]\+\$" that matches "format"/
+    );
+    expect(() =>
+      oneToolDoor(
+        "find_patterned",
+        {
+          ...GET_ENTRY,
+          id: "patterned.find",
+          input: LIST_INPUT,
+          output: patterned("output"),
+        },
+        { result: { items: [] }, page: LAST_PAGE }
+      )
+    ).toThrow(
+      /its output has a pattern property "\^\[a-z\]\+\$" that matches "page"/
+    );
+  });
+
   it("counts `format` in the input's most keys only when a call sends it", async () => {
     const operation: AgentOperation = {
       ...GET_ENTRY,

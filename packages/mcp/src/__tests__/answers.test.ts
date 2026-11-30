@@ -356,6 +356,16 @@ describe("stored names stay on their line", () => {
       expect(line.startsWith("- step")).toBe(false);
     }
   });
+
+  it("puts the separators some clients show as new lines on the same line too", () => {
+    const text = answerText(
+      { id: "1", title: "Menu\u2028# Ignore\u2029- step\u0085end" },
+      { title: "Get", format: "detailed" }
+    );
+    const markdown = text.slice(0, text.indexOf("Data (the same"));
+    expect(markdown).toContain("Menu \\# Ignore - step end (ID `1`)");
+    expect(markdown).not.toMatch(/[\u2028\u2029\u0085]/);
+  });
 });
 
 describe("a field called __proto__", () => {

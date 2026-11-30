@@ -360,15 +360,20 @@ function suggestionLine(
 }
 
 /**
- * Whether `data`'s JSON fits the answer cap. Data with no JSON (a refusal's
- * details holding a BigInt or a cycle) can't be sent either, so it doesn't
- * fit, and the details are left out like any others too long to send.
+ * `data` as JSON carries it, when that fits the answer cap: a copy through
+ * JSON, so the answer holds exactly what the wire would (a function or a
+ * symbol in a refusal's details is dropped here rather than later). Data with
+ * no JSON (a BigInt or a cycle) can't be sent either: `undefined`, as for data
+ * too long to send.
  */
-function fits(data: ErrorAnswerData): boolean {
+function sendable(data: ErrorAnswerData): ErrorAnswerData | undefined {
   try {
-    return JSON.stringify(data).length <= MAX_ANSWER_CHARACTERS;
+    const text = JSON.stringify(data);
+    return text.length <= MAX_ANSWER_CHARACTERS
+      ? (JSON.parse(text) as ErrorAnswerData)
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -381,12 +386,13 @@ function fits(data: ErrorAnswerData): boolean {
  * than an answer may.
  */
 function withinCap(data: ErrorAnswerData): ErrorAnswerData {
-  if (fits(data)) return data;
+  const whole = sendable(data);
+  if (whole) return whole;
   const { data: _details, ...rest } = data.error;
-  const withoutDetails: ErrorAnswerData = {
+  const withoutDetails = sendable({
     error: { ...rest, detailsLeftOut: DETAILS_LEFT_OUT },
-  };
-  if (fits(withoutDetails)) return withoutDetails;
+  });
+  if (withoutDetails) return withoutDetails;
   return {
     error: {
       code: rest.code.slice(0, MAX_CODE_CHARACTERS),

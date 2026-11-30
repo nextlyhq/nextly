@@ -237,8 +237,13 @@ function inlineValue(
   return Array.isArray(value) ? inlineList(value, origin) : undefined;
 }
 
-/** Any line ending Markdown reads as one: CRLF, CR or LF. */
-const LINE_BREAK = /\r\n|\r|\n/;
+/**
+ * Any line ending Markdown reads as one (CRLF, CR or LF), and the line and
+ * paragraph separators and next-line character, which Markdown doesn't but
+ * some clients show as a new line: a name can't look to a reader like a line
+ * of its own either.
+ */
+const LINE_BREAK = /\r\n|\r|\n|\u2028|\u2029|\u0085/;
 
 /** `text` as a Markdown block quote, indented by `indent`, every line inside it. */
 function quoted(text: string, indent: string): string[] {
