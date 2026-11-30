@@ -73,6 +73,29 @@ export function terminalAsker(terminal: FlowTerminal = {}): Asker {
   };
 }
 
+/** What the shared path needs from a clack prompt. */
+interface FlowPrompt {
+  state: string;
+  error: string;
+  prompt(): Promise<unknown>;
+  on(
+    event: "key",
+    listener: (
+      char: string | undefined,
+      key: { name?: string; shift?: boolean }
+    ) => void
+  ): void;
+}
+
+/** A question's clack prompt, how to read its answer, and when Skip may leave. */
+interface Built {
+  prompt: FlowPrompt;
+  read: () => FlowValue;
+  canLeave: () => string | undefined;
+}
+
+type Frame = (view: PromptView, value: FlowValue, state: FrameState) => string;
+
 function askQuestion(
   question: FlowQuestion,
   context: AskContext,
@@ -81,7 +104,7 @@ function askQuestion(
 ): Promise<QuestionOutcome> {
   let action: "back" | "skip" | undefined;
 
-  const frame = (view: PromptView, value: FlowValue, state: FrameState) => {
+  const frame: Frame = (view, value, state) => {
     if (view.state === "submit") {
       return action
         ? ""
@@ -98,12 +121,10 @@ function askQuestion(
     });
   };
 
-  /** Back and Skip to review: end the prompt with the answer as it stands. */
-  const onKey = (
-    prompt: { state: string; error: string },
-    key: { name?: string; shift?: boolean },
-    canLeave: () => string | undefined
-  ) => {
+  const { prompt, read, canLeave } = build(question, context, terminal, frame);
+
+  // Back and Skip to review end the prompt with the answer as it stands.
+  prompt.on("key", (_char, key) => {
     const wanted = flowActionOf(key);
     if (!wanted) return;
     if (wanted === "back" && context.first && !BACK_ON_FIRST_QUESTION) return;
@@ -115,10 +136,26 @@ function askQuestion(
     }
     action = wanted;
     prompt.state = "submit";
-  };
+  });
 
+  return prompt
+    .prompt()
+    .then(result =>
+      isCancel(result)
+        ? { action: "cancel" }
+        : { action: action ?? "continue", value: read() }
+    );
+}
+
+/** The clack prompt for one question, drawn with the flow's frame. */
+function build(
+  question: FlowQuestion,
+  context: AskContext,
+  terminal: FlowTerminal,
+  frame: Frame
+): Built {
   const io = { input: terminal.input, output: terminal.output };
-
+  const always = () => undefined;
   switch (question.kind) {
     case "select": {
       const prompt = new SelectPrompt({
@@ -130,14 +167,7 @@ function askQuestion(
           return frame(this, value, { value });
         },
       });
-      prompt.on("key", (_char, key) => onKey(prompt, key, () => undefined));
-      return prompt
-        .prompt()
-        .then(result =>
-          isCancel(result)
-            ? { action: "cancel" }
-            : { action: action ?? "continue", value: prompt.value as string }
-        );
+      return { prompt, read: () => prompt.value as string, canLeave: always };
     }
     case "multiselect": {
       const prompt = new MultiSelectPrompt({
@@ -147,21 +177,14 @@ function askQuestion(
         required: false,
         render() {
           const value = this.value ?? [];
-          return frame(this, value, {
-            value,
-            cursor: this.cursor,
-          });
+          return frame(this, value, { value, cursor: this.cursor });
         },
       });
-      prompt.on("key", (_char, key) => onKey(prompt, key, () => undefined));
-      return prompt.prompt().then(result =>
-        isCancel(result)
-          ? { action: "cancel" }
-          : {
-              action: action ?? "continue",
-              value: [...(prompt.value ?? [])],
-            }
-      );
+      return {
+        prompt,
+        read: () => [...(prompt.value ?? [])],
+        canLeave: always,
+      };
     }
     case "text": {
       const validate = question.validate;
@@ -183,16 +206,11 @@ function askQuestion(
           });
         },
       });
-      prompt.on("key", (_char, key) =>
-        onKey(prompt, key, () => validate?.(prompt.userInput))
-      );
-      return prompt
-        .prompt()
-        .then(result =>
-          isCancel(result)
-            ? { action: "cancel" }
-            : { action: action ?? "continue", value: prompt.userInput }
-        );
+      return {
+        prompt,
+        read: () => prompt.userInput,
+        canLeave: () => validate?.(prompt.userInput),
+      };
     }
   }
 }

@@ -66,7 +66,7 @@ export function firstUnusable(
 }
 
 /** The sections that have at least one shown question, in asking order. */
-export function shownSections(shown: readonly FlowQuestion[]): FlowSection[] {
+function shownSections(shown: readonly FlowQuestion[]): FlowSection[] {
   return FLOW_SECTIONS.filter(section =>
     shown.some(question => question.section === section)
   );

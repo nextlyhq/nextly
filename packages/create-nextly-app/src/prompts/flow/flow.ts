@@ -88,6 +88,50 @@ export interface PromptFlow {
   cancel(place: CancelPlace): { status: "cancelled" };
 }
 
+/** Where a run starts: the named question when shown, else the first. */
+function startIndex(
+  questions: readonly FlowQuestion[],
+  given: FlowAnswers,
+  startAt: string | undefined
+): number {
+  const { shown } = resolveFlow(questions, given);
+  return Math.max(
+    0,
+    shown.findIndex(question => question.id === startAt)
+  );
+}
+
+/**
+ * Keeps the answer the person moved away with. An answer left on its
+ * default isn't kept, so that default keeps following the answers before
+ * it if one of them changes after Back.
+ */
+function keepAnswer(
+  given: Record<string, FlowValue>,
+  id: string,
+  value: FlowValue,
+  defaultValue: FlowValue | undefined
+): void {
+  if (sameAnswer(value, defaultValue)) delete given[id];
+  else given[id] = value;
+}
+
+/**
+ * Skip to review: the review with every shown answer, defaults filled in,
+ * unless a typed answer can't be used; then the question to go back to.
+ */
+function skipToReview(
+  questions: readonly FlowQuestion[],
+  given: FlowAnswers
+):
+  | Extract<PromptFlowResult, { status: "review" }>
+  | { status: "fix"; index: number; error: string } {
+  const { shown, answers } = resolveFlow(questions, given);
+  const unusable = firstUnusable(shown, answers);
+  if (unusable) return { status: "fix", ...unusable };
+  return { status: "review", answers, shown, skipped: true };
+}
+
 export function createPromptFlow(
   questions: readonly FlowQuestion[],
   options: { ask: Asker; hooks?: PromptFlowHooks }
@@ -105,17 +149,26 @@ export function createPromptFlow(
     return { status: "cancelled" };
   };
 
+  /** Reports the question's section when this answer finished it, once. */
+  const reportIfFinished = (
+    question: FlowQuestion,
+    index: number,
+    given: FlowAnswers
+  ) => {
+    const { shown, answers } = resolveFlow(questions, given);
+    const next = shown[index + 1];
+    if (next?.section === question.section || reported.has(question.section)) {
+      return;
+    }
+    reported.add(question.section);
+    hooks.onSectionAnswered?.(question.section, answers);
+  };
+
   const run = async (
     runOptions: { given?: FlowAnswers; startAt?: string } = {}
   ): Promise<PromptFlowResult> => {
     const given: Record<string, FlowValue> = { ...runOptions.given };
-    let index = Math.max(
-      0,
-      resolveFlow(questions, given).shown.findIndex(
-        question => question.id === runOptions.startAt
-      )
-    );
-
+    let index = startIndex(questions, given, runOptions.startAt);
     // Set when Skip to review found an answer that can't be used.
     let error: string | undefined;
 
@@ -142,50 +195,18 @@ export function createPromptFlow(
           section: question.section,
         });
       }
-
-      // Whatever the person moved away with, the answer is kept. An answer
-      // left on its default isn't, so that default keeps following the
-      // answers before it if one of them changes after Back.
-      if (sameAnswer(outcome.value, defaults[question.id])) {
-        delete given[question.id];
-      } else {
-        given[question.id] = outcome.value;
-      }
+      keepAnswer(given, question.id, outcome.value, defaults[question.id]);
 
       if (outcome.action === "skip") {
-        const { shown: filledShown, answers: filled } = resolveFlow(
-          questions,
-          given
-        );
-        const unusable = firstUnusable(filledShown, filled);
-        if (unusable) {
-          index = unusable.index;
-          error = unusable.error;
-          continue;
-        }
-        return {
-          status: "review",
-          answers: filled,
-          shown: filledShown,
-          skipped: true,
-        };
-      }
-
-      if (outcome.action === "back") {
+        const skipped = skipToReview(questions, given);
+        if (skipped.status === "review") return skipped;
+        ({ index, error } = skipped);
+      } else if (outcome.action === "back") {
         index = Math.max(0, index - 1);
-        continue;
+      } else {
+        reportIfFinished(question, index, given);
+        index += 1;
       }
-
-      const after = resolveFlow(questions, given);
-      const next = after.shown[index + 1];
-      if (
-        (!next || next.section !== question.section) &&
-        !reported.has(question.section)
-      ) {
-        reported.add(question.section);
-        hooks.onSectionAnswered?.(question.section, after.answers);
-      }
-      index += 1;
     }
   };
 

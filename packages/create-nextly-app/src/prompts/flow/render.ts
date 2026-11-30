@@ -17,8 +17,8 @@ import { BACK_ON_FIRST_QUESTION, FLOW_KEYS } from "./keys";
 import { fromAnswers } from "./progress";
 import type { FlowAnswers, FlowOption, FlowQuestion, FlowValue } from "./types";
 
-export const SYMBOL_ACTIVE = "◆";
-export const SYMBOL_ANSWERED = "◇";
+const SYMBOL_ACTIVE = "◆";
+const SYMBOL_ANSWERED = "◇";
 export const SYMBOL_CANCELLED = "■";
 
 /** The state of the question being asked. */
@@ -44,7 +44,7 @@ function labelOf(options: readonly FlowOption[], value: string): string {
 }
 
 /** How an answer reads in its answered line and in the review. */
-export function answerText(
+function answerText(
   question: FlowQuestion,
   value: FlowValue,
   answers: FlowAnswers
@@ -99,7 +99,7 @@ export function answeredLine(
 }
 
 /** The actions named under each question; Back is left off the first. */
-export function actionsLine(first: boolean): string {
+function actionsLine(first: boolean): string {
   const actions = [`${FLOW_KEYS.continue.label} Continue`];
   if (!first || BACK_ON_FIRST_QUESTION) {
     actions.push(`${FLOW_KEYS.back.label} Back`);
