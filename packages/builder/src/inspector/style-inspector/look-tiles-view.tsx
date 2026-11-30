@@ -21,9 +21,11 @@ import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
+import { styleChangedTo } from "../../glossary/words";
 import { variationLabel } from "../../panels/add/inserter";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
 import { radioGroupStep } from "../../roving-radios";
+import { useNoticeSink } from "../../shell/builder-notices";
 import { PanelSections } from "../panel-section";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
@@ -301,6 +303,55 @@ export function blockStyleTilesOf(
   return tiles.length === 0 ? undefined : { node, worn, tiles };
 }
 
+/**
+ * A run of keyboard changes to one block's style, what it wore before, and
+ * the signal that withdraws the run's notice when the run ends.
+ */
+interface KeyRun {
+  readonly nodeId: string;
+  readonly before: string | null;
+  readonly ends: AbortController;
+}
+
+/** End the run going, if any, withdrawing its notice. */
+function endRun(keyRun: React.MutableRefObject<KeyRun | null>): void {
+  keyRun.current?.ends.abort();
+  keyRun.current = null;
+}
+
+/**
+ * Put back the style a block wore before a run of keyboard changes, while it
+ * still wears the one the notice named; once anything else has changed its
+ * style, that is the author's newer choice and is kept. Only the block style
+ * is swapped: its shared style and other classes stay.
+ */
+function undoStyleChange(
+  now: {
+    readonly editor: EditorState;
+    readonly library: readonly NamedClass[] | undefined;
+  },
+  run: KeyRun,
+  named: string | null
+): void {
+  const { editor, library } = now;
+  const node = findNode(editor.document.nodes, run.nodeId);
+  if (node === undefined || library === undefined) return;
+  if (wornLook(node.classes, looksOfType(library, node.type)) !== named) return;
+  const choice = lookChoice(
+    node.classes,
+    boundLooksOf(library, node.type),
+    run.before
+  );
+  if (choice.kind !== "apply") return;
+  editor.applyAll([lookOp(node.id, choice.classes)]);
+}
+
+/** How a tile was chosen: a click is deliberate, a key may not be. */
+type ChosenFrom = "pointer" | "keyboard";
+
+/** The key of the notice a keyboard change of style raises, one at a time. */
+const BLOCK_STYLE_NOTICE = "block-style-changed";
+
 /** The section's key in the Style tab, which the panel's filter keeps it by. */
 const BLOCK_STYLE_KEY = "block-style";
 
@@ -341,16 +392,33 @@ export function LookTiles({
   // What the canvas draws of the selected block: an Image's tiles draw its
   // picture in each shape, a Quote's its words in each style.
   const rendered = React.useContext(RenderedSample);
+  const notify = useNoticeSink();
+  // The newest editor and library, which a notice's Undo reads when it is
+  // pressed, after later renders.
+  const latest = React.useRef({ editor, library });
+  latest.current = { editor, library };
+  // The style a block wore before a run of keyboard changes to it, which
+  // Undo goes back to: holding an arrow steps through several styles.
+  const keyRun = React.useRef<KeyRun | null>(null);
+  // The run ends when the tiles go (another tab, another block): the
+  // notice's Undo reads the block through them, so it goes with them rather
+  // than acting on what they last saw.
+  React.useEffect(() => () => endRun(keyRun), []);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
   // Every look of the type comes off when another is chosen, those the
   // library no longer offers included, so none is left to return later.
   const removable = boundLooksOf(library, node.type);
-  const choose = (tile: LookTile): void => {
+  const choose = (tile: LookTile, from: ChosenFrom): void => {
     if (held !== undefined) return;
     const choice = lookChoice(node.classes, removable, tile.id);
-    if (choice.kind === "unchanged") return;
+    if (choice.kind === "unchanged") {
+      // A click on the tile already worn is a deliberate choice too: it
+      // ends the run, so the next key starts one from this style.
+      if (from === "pointer") endRun(keyRun);
+      return;
+    }
     // A refused choice leaves the radio where it was: said, so the click does
     // not read as ignored, in the panel's words for what a block wears.
     if (choice.kind === "full") {
@@ -363,7 +431,40 @@ export function LookTiles({
       onRefused(
         `${tile.name} could not be applied to this block: the page could not take the change.`
       );
+      return;
     }
+    // A click on a tile is meant. A key may not be: Space or an arrow on a
+    // tile that had focus while the author typed elsewhere changes the
+    // block's style, so the change is said, with the way back.
+    // A deliberate choice ends the run: its notice goes, so its Undo can
+    // never overwrite the newer choice.
+    if (from === "pointer") {
+      endRun(keyRun);
+      return;
+    }
+    if (keyRun.current?.nodeId !== node.id) {
+      endRun(keyRun);
+      keyRun.current = {
+        nodeId: node.id,
+        before: worn,
+        ends: new AbortController(),
+      };
+    }
+    const run = keyRun.current;
+    notify(styleChangedTo(tile.name), {
+      key: BLOCK_STYLE_NOTICE,
+      signal: run.ends.signal,
+      action: {
+        label: "Undo",
+        run: () => {
+          // Only the run still going: one ended is no longer the author's
+          // last word on the style.
+          if (keyRun.current !== run) return;
+          endRun(keyRun);
+          undoStyleChange(latest.current, run, tile.id);
+        },
+      },
+    });
   };
   return (
     // A panel section as every other in the tab, so it folds and is
@@ -435,7 +536,7 @@ function TileGrid({
   readonly sample: BlockSample;
   readonly tokens: SiteTokenSet | undefined;
   readonly mode: TokenMode;
-  readonly onChoose: (tile: LookTile) => void;
+  readonly onChoose: (tile: LookTile, from: ChosenFrom) => void;
 }): React.JSX.Element {
   return (
     <div
@@ -451,7 +552,7 @@ function TileGrid({
         const at = tiles.findIndex(tile => tile.id === worn);
         const next = tiles[(at + step + tiles.length) % tiles.length];
         if (next === undefined) return;
-        onChoose(next);
+        onChoose(next, "keyboard");
         // Focus follows the choice, as a radio group's does.
         const group = event.currentTarget;
         requestAnimationFrame(() => {
@@ -472,7 +573,11 @@ function TileGrid({
             tabIndex={checked ? 0 : -1}
             className="nx-look-tile"
             title={held}
-            onClick={() => onChoose(tile)}
+            // Space or Enter on a focused tile clicks it with no pointer
+            // press behind it, which the click's count of 0 says.
+            onClick={event =>
+              onChoose(tile, event.detail === 0 ? "keyboard" : "pointer")
+            }
           >
             {/* The choice said without colour as well as with the ring:
                 aria-checked for a reader, a mark for the eye. */}

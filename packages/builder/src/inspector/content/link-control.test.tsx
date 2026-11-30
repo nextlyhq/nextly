@@ -786,3 +786,49 @@ describe("what the group reads of the block", () => {
     ).toBe("true");
   });
 });
+
+describe("typing that starts on the link before its search has focus", () => {
+  it("starts the search with every letter, rather than losing one", () => {
+    // Typing the moment the field is clicked can land before the list's
+    // search has focus; those letters belonged in the search.
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      trigger().dispatchEvent(slash);
+    });
+    // Taken here, so no shortcut on the page acts on it as well.
+    expect(slash.defaultPrevented).toBe(true);
+    const field = search() as HTMLInputElement;
+    // The search has focus with the caret after the letter, not the letter
+    // selected for the next one to replace.
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 1]);
+    // A letter still landing on the trigger, as the list opens, is added.
+    fireEvent.keyDown(trigger(), { key: "p" });
+    expect(field.value).toBe("/p");
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
+  });
+
+  it("takes a character typed with Option or AltGr, not a Cmd or Ctrl shortcut", () => {
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: "c", metaKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.keyDown(trigger(), { key: "@", ctrlKey: true, altKey: true });
+    expect((search() as HTMLInputElement).value).toBe("@");
+  });
+
+  it("leaves Space and a modified key to the trigger and the page", () => {
+    mount("acme/button", {}, { findLinkTargets: targetsService() });
+    trigger().focus();
+    fireEvent.keyDown(trigger(), { key: " " });
+    fireEvent.keyDown(trigger(), { key: "a", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});

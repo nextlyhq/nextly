@@ -348,6 +348,14 @@ export function turnedIntoComponent(name: string): string {
   return `Turned “${name}” into a component. It stays linked: edit it once and every page updates.`;
 }
 
+/**
+ * "Style changed to Hero": said when a block style changes from the keyboard,
+ * beside an Undo, so a key pressed on a style tile by mistake is seen.
+ */
+export function styleChangedTo(name: string): string {
+  return `Style changed to ${name}`;
+}
+
 /** The plain names for choices whose CSS names say nothing to an author. */
 export const CHOICE_WORDS = {
   // background-attachment: fixed
