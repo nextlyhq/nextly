@@ -71,6 +71,22 @@ function namesOf(entry: PluginCatalogueEntry): string[] {
 }
 
 /**
+ * A run of words as it may be read: as it is, and with "plugin" or
+ * "plugins" taken off either end (`pluginseo`, `seoplugin`), each way, so
+ * the "s" of a name that follows (`seo`) is not taken for a plural.
+ */
+function readings(run: string): string[] {
+  const affixes = ["plugins", "plugin"];
+  return [
+    run,
+    ...affixes.flatMap(affix => [
+      run.startsWith(affix) ? run.slice(affix.length) : run,
+      run.endsWith(affix) ? run.slice(0, -affix.length) : run,
+    ]),
+  ];
+}
+
+/**
  * The catalogue plugin whose name appears among `words`, as one word or a run
  * of them (`page`, `builder`), or nothing. The longest run wins, so a name
  * that copies two plugins' names names the one it copies most of.
@@ -82,8 +98,10 @@ function copiedPlugin(
   let copied: { entry: PluginCatalogueEntry; length: number } | undefined;
   for (let start = 0; start < words.length; start++) {
     for (let end = start + 1; end <= words.length; end++) {
-      const run = words.slice(start, end).join("");
-      const entry = catalogue.find(listed => namesOf(listed).includes(run));
+      const runs = readings(words.slice(start, end).join(""));
+      const entry = catalogue.find(listed =>
+        namesOf(listed).some(name => runs.includes(name))
+      );
       if (entry !== undefined && end - start > (copied?.length ?? 0)) {
         copied = { entry, length: end - start };
       }

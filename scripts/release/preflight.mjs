@@ -15,6 +15,26 @@ import {
 import { checkCommand as checkPluginCatalogue } from "../build-plugin-catalogue.mjs";
 import { skillsVersionMismatches } from "./skills-version.mjs";
 
+/**
+ * Whether the plugin catalogue blocks the release, printing why when it does.
+ * `nextly` ships the catalogue of its own plugins, and the CLI and the admin
+ * trust it to describe them; a catalogue that differs from the plugins'
+ * package.json files (a hand edit, or a declaration changed without a
+ * rebuild) would ship a description of plugins this release does not have.
+ * The check's own report is printed, so CI and the release say the same.
+ */
+function pluginCatalogueBlocks() {
+  const report = [];
+  const exit = checkPluginCatalogue(undefined, {
+    log: () => {},
+    error: line => report.push(line),
+  });
+  if (exit === 0) return false;
+  console.error("\nBlocked: the plugin catalogue does not match its packages");
+  for (const line of report) console.error(`  ${line}`);
+  return true;
+}
+
 async function main() {
   const manifest = getReleaseManifest();
   if (manifest.length === 0) {
@@ -84,21 +104,7 @@ async function main() {
     }
   }
 
-  // `nextly` ships the catalogue of its own plugins, and the CLI and the admin
-  // trust it to describe them. A catalogue that differs from the plugins'
-  // package.json files (a hand edit, or a declaration changed without a
-  // rebuild) would ship a description of plugins this release does not have.
-  // The check's own report is printed, so CI and the release say the same.
-  const catalogueReport = [];
-  const catalogueExit = checkPluginCatalogue(undefined, {
-    log: () => {},
-    error: line => catalogueReport.push(line),
-  });
-  if (catalogueExit !== 0) {
-    blocked = true;
-    console.error("\nBlocked: the plugin catalogue does not match its packages");
-    for (const line of catalogueReport) console.error(`  ${line}`);
-  }
+  if (pluginCatalogueBlocks()) blocked = true;
 
   // Blocking here is deliberate and cannot be waived from CI. npm requires a
   // package to exist before a trusted publisher can be attached to it, and OIDC

@@ -97,6 +97,31 @@ export function buildPluginCatalogue(base = root) {
 /** A value as one line of JSON, to show what differs. */
 const shown = value => (value === undefined ? "nothing" : JSON.stringify(value));
 
+/** The catalogue on disk, parsed, or why it cannot be read. */
+function readHeldCatalogue(base) {
+  try {
+    return { held: JSON.parse(readFileSync(join(base, CATALOGUE_PATH), "utf8")) };
+  } catch (error) {
+    return { unreadable: `${CATALOGUE_PATH}: cannot be read (${error.message})` };
+  }
+}
+
+/** How one entry on disk differs from the one its sources make: each field, or that it is missing. */
+function entryDifferences(entry, heldEntry) {
+  if (heldEntry === undefined) return [`${entry.package}: missing from the catalogue`];
+  return [...new Set([...Object.keys(entry), ...Object.keys(heldEntry)])]
+    .filter(key => !isDeepStrictEqual(entry[key], heldEntry[key]))
+    .map(key => `${entry.package}: ${key} is ${shown(heldEntry[key])} in the catalogue, but its sources say ${shown(entry[key])}`);
+}
+
+/** The entries on disk that the source list does not name. */
+function extraEntries(heldEntries, catalogue) {
+  const built = new Set(catalogue.plugins.map(entry => entry.package));
+  return [...heldEntries.keys()]
+    .filter(name => !built.has(name))
+    .map(name => `${shown(name)}: in the catalogue, but not in ${SOURCES_PATH}`);
+}
+
 /**
  * Every way the catalogue on disk differs from the one the source list and
  * the packages make, or none. Values are compared as data, so a formatter
@@ -105,39 +130,23 @@ const shown = value => (value === undefined ? "nothing" : JSON.stringify(value))
 export function pluginCatalogueDifferences(base = root) {
   const { catalogue, problems } = buildPluginCatalogue(base);
   if (problems.length > 0) return problems;
+  const { held, unreadable } = readHeldCatalogue(base);
+  if (unreadable !== undefined) return [unreadable];
 
-  let held;
-  try {
-    held = JSON.parse(readFileSync(join(base, CATALOGUE_PATH), "utf8"));
-  } catch (error) {
-    return [`${CATALOGUE_PATH}: cannot be read (${error.message})`];
-  }
-
-  const differences = [];
-  if (held?.format !== catalogue.format) {
-    differences.push(`format: the catalogue says ${shown(held?.format)}, this script writes ${catalogue.format}`);
-  }
+  const format =
+    held?.format === catalogue.format
+      ? []
+      : [`format: the catalogue says ${shown(held?.format)}, this script writes ${catalogue.format}`];
   const heldEntries = new Map((Array.isArray(held?.plugins) ? held.plugins : []).map(entry => [entry?.package, entry]));
-  for (const entry of catalogue.plugins) {
-    const heldEntry = heldEntries.get(entry.package);
-    if (heldEntry === undefined) {
-      differences.push(`${entry.package}: missing from the catalogue`);
-      continue;
-    }
-    for (const key of new Set([...Object.keys(entry), ...Object.keys(heldEntry)])) {
-      if (!isDeepStrictEqual(entry[key], heldEntry[key])) {
-        differences.push(`${entry.package}: ${key} is ${shown(heldEntry[key])} in the catalogue, but its sources say ${shown(entry[key])}`);
-      }
-    }
-  }
-  const built = new Set(catalogue.plugins.map(entry => entry.package));
-  for (const name of heldEntries.keys()) {
-    if (!built.has(name)) differences.push(`${shown(name)}: in the catalogue, but not in ${SOURCES_PATH}`);
-  }
+  const differences = [
+    ...format,
+    ...catalogue.plugins.flatMap(entry => entryDifferences(entry, heldEntries.get(entry.package))),
+    ...extraEntries(heldEntries, catalogue),
+  ];
   // Whatever the entry-by-entry reading cannot name (the order, a key beside
   // `plugins`) still differs from what `write` makes.
   if (differences.length === 0 && !isDeepStrictEqual(held, catalogue)) {
-    differences.push(`${CATALOGUE_PATH}: differs from what this script writes (the order of its entries, or a field beside them)`);
+    return [`${CATALOGUE_PATH}: differs from what this script writes (the order of its entries, or a field beside them)`];
   }
   return differences;
 }

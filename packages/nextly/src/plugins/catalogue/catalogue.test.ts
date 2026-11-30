@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { PLUGIN_CATALOGUE } from "./catalogue";
+import { NextlyError } from "../../errors/nextly-error";
+
+import { PLUGIN_CATALOGUE, readPluginCatalogue } from "./catalogue";
 import { readPluginName, resolvePluginName } from "./resolve";
 
 /** The `nextly` package's folder, three above this file's (`src/plugins/catalogue`). */
@@ -19,6 +21,36 @@ const PACKAGE_ROOT = join(
   "..",
   ".."
 );
+
+describe("reading the catalogue file", () => {
+  const record = {
+    package: "@nextlyhq/plugin-seo",
+    shortName: "seo",
+    description: "SEO for Nextly",
+  };
+
+  it("reads a file in the format this Nextly reads", () => {
+    expect(
+      readPluginCatalogue({ format: 1, plugins: [record] }).map(
+        entry => entry.package
+      )
+    ).toEqual(["@nextlyhq/plugin-seo"]);
+  });
+
+  it("refuses a file in another format rather than reading it as this one", () => {
+    let thrown: unknown;
+    try {
+      readPluginCatalogue({ format: 2, plugins: [record] });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(NextlyError);
+    expect((thrown as NextlyError).logContext).toMatchObject({
+      format: 2,
+      reads: 1,
+    });
+  });
+});
 
 describe("the plugin catalogue", () => {
   it("holds Nextly's four plugins, each by its short name", () => {

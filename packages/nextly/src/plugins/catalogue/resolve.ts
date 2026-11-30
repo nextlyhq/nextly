@@ -19,6 +19,9 @@ import { PACKAGE_NAME } from "./tier";
  */
 const COMMUNITY_PREFIX = "nextly-plugin-";
 
+/** A packed package's file name, as npm tells one from a package name. */
+const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
+
 /**
  * @experimental A name given for a plugin, read: a short name, a package on
  * the registry (each with the version or tag given after `@`, if any), or a
@@ -45,6 +48,9 @@ export type PluginNameReading =
  * name alone.
  */
 export function readPluginName(given: string): PluginNameReading {
+  // A tarball is a file to install, as npm reads one, even with no folder
+  // before its name (`plugin.tgz`).
+  if (TARBALL.test(given)) return { kind: "location", location: given };
   const at = given.indexOf("@", given.startsWith("@") ? 1 : 0);
   const name = at === -1 ? given : given.slice(0, at);
   const version = at === -1 ? undefined : given.slice(at + 1);

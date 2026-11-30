@@ -101,6 +101,10 @@ describe("reading a name given for a plugin", () => {
     "git+https://github.com/acme/nextly-seo.git",
     "git+ssh://git@github.com/acme/nextly-seo.git",
     "https://example.com/seo.tgz",
+    // A tarball in the current folder, as npm installs it, with no path before it.
+    "plugin.tgz",
+    "plugin.tar.gz",
+    "Plugin.TAR",
     // Not a name npm accepts, so not one to look up anywhere.
     "seo@",
     "@acme",

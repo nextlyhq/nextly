@@ -19,6 +19,10 @@ describe("a community package named like a Nextly plugin", () => {
     ["nextly-forms-builder", "@nextlyhq/plugin-form-builder"],
     ["best-nextly-page-builder-blocks", "@nextlyhq/plugin-page-builder"],
     ["nextlyseo", "@nextlyhq/plugin-seo"],
+    // "plugin" run into the copied name, before or after it.
+    ["nextlypluginseo", "@nextlyhq/plugin-seo"],
+    ["nextly-seoplugin", "@nextlyhq/plugin-seo"],
+    ["nextly-pluginsmcp", "@nextlyhq/plugin-mcp"],
   ])("calls out %s as named like %s", (name, official) => {
     expect(pluginLookAlike(name)).toEqual({
       kind: "package",

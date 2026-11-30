@@ -21,6 +21,7 @@
  *
  * @module plugins/catalogue/catalogue
  */
+import { NextlyError } from "../../errors/nextly-error";
 import {
   readPluginPackageDeclaration,
   type PluginPackageDeclarationReading,
@@ -61,19 +62,43 @@ export interface PluginCatalogueEntry {
   readonly declaration: PluginPackageDeclarationReading;
 }
 
+/** The catalogue file format this Nextly reads. */
+const PLUGIN_CATALOGUE_FORMAT = 1;
+
+/**
+ * @experimental The plugins a catalogue file holds, in its order. A file in
+ * another format is refused rather than read as this one, since a new format
+ * number means its fields mean something else.
+ */
+export function readPluginCatalogue(
+  file: CatalogueFile
+): readonly PluginCatalogueEntry[] {
+  if (file.format !== PLUGIN_CATALOGUE_FORMAT) {
+    throw NextlyError.internal({
+      logContext: {
+        what: "plugin catalogue",
+        format: file.format,
+        reads: PLUGIN_CATALOGUE_FORMAT,
+      },
+    });
+  }
+  return Object.freeze(
+    file.plugins.map(record =>
+      Object.freeze({
+        package: record.package,
+        shortName: record.shortName,
+        tier: pluginTierOf(record.package),
+        description: record.description,
+        declaration: readPluginPackageDeclaration({ nextly: record.nextly }),
+      })
+    )
+  );
+}
+
 // Typed by assignment rather than a cast, so a data file whose shape this
 // module does not read fails the type check instead of being trusted.
-const file: CatalogueFile = catalogueFile;
+const shipped: CatalogueFile = catalogueFile;
 
 /** @experimental Nextly's own plugins, in the order the catalogue lists them. */
-export const PLUGIN_CATALOGUE: readonly PluginCatalogueEntry[] = Object.freeze(
-  file.plugins.map(record =>
-    Object.freeze({
-      package: record.package,
-      shortName: record.shortName,
-      tier: pluginTierOf(record.package),
-      description: record.description,
-      declaration: readPluginPackageDeclaration({ nextly: record.nextly }),
-    })
-  )
-);
+export const PLUGIN_CATALOGUE: readonly PluginCatalogueEntry[] =
+  readPluginCatalogue(shipped);
