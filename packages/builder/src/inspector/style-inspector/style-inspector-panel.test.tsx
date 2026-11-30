@@ -6413,6 +6413,33 @@ describe("which elements count as media for the fit controls", () => {
     expect(fitShown("div")).toBe(false);
   });
 
+  it("names the fit Image fit on an image, and plainly Fit on a frame or a video", () => {
+    const fitName = (renderedTag: string) => {
+      register({ dimensions: true });
+      const editor = editorFor(documentOf());
+      const { unmount } = render(
+        <StyleInspectorPanel
+          editor={editor}
+          renderedTag={renderedTag}
+          cascade={{ nodes: editor.document.nodes, entries: [] } as never}
+        />
+      );
+      openSection(/^Size/);
+      // The fit's choices, by the name an assistive reader hears.
+      const name = ["Image fit", "Fit"].find(
+        each => screen.queryByRole("radiogroup", { name: each }) !== null
+      );
+      unmount();
+      clearBlocks();
+      return name;
+    };
+    // An Embed draws a frame, which may hold a video, a map or a page.
+    expect(fitName("iframe")).toBe("Fit");
+    expect(fitName("video")).toBe("Fit");
+    // The control: a picture keeps its own word.
+    expect(fitName("img")).toBe("Image fit");
+  });
+
   it("shows them before the canvas has said what the block draws", () => {
     register({ dimensions: true });
     render(<StyleInspectorPanel editor={editorFor(documentOf())} />);

@@ -261,6 +261,26 @@ describe("the block the line names", () => {
     expect(line()).toBe(`Boxed to 1400px · this ${name} · Use site default`);
   });
 
+  it("says block on a container another plugin gives, whose name may be a plural", () => {
+    // A plugin's Tiles is a Box under another name: "this tiles" is no
+    // sentence, and the editor can't tell a plural name from a singular one.
+    const box = coreBlocks.find(block => block.name === "core/box");
+    registerBlocks(
+      [
+        {
+          ...box,
+          name: "acme/tiles",
+          editor: { ...box?.editor, label: "Tiles" },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    mount([node("t", "acme/tiles", { contained: true })], "t");
+    expect(line()).toBe(
+      "Boxed to 1152px · site default · Change for this block"
+    );
+  });
+
   it("still says section on a Section", () => {
     mount([node("s", "core/section", { contained: true })], "s");
     expect(line()).toBe(

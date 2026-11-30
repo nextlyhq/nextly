@@ -123,6 +123,12 @@ export interface StyleInspectionOptions extends StyleControlOptions {
    */
   readonly media?: boolean;
   /**
+   * Whether that media is a picture (an image, or a picture element the block
+   * draws), which names its fit "Image fit". `false` names it plainly "Fit",
+   * as on an Embed's frame or a video; unknown keeps the picture's word.
+   */
+  readonly picture?: boolean;
+  /**
    * The styles the controls read, when they are not the node's own: a shared
    * style the block wears, chosen as the target. The node's own otherwise.
    */
@@ -931,7 +937,11 @@ function inspectProperty(
     // told only the path would answer for whichever asked first.
     variantAt: path => options.variantAt?.(property, path),
   });
-  const short = SHORT_LABELS[property];
+  // The fit is named for a picture only where the block draws one.
+  const short =
+    property === "objectFit" && options.picture === false
+      ? IMAGE_FIT_WORDS.mediaFit
+      : SHORT_LABELS[property];
   return {
     property,
     label: short ?? fieldLabel(property),

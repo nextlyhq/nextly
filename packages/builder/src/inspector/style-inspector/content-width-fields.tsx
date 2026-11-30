@@ -43,8 +43,13 @@ const ONE_OF_PLURAL: Readonly<Record<string, string>> = {
   "core/columns": "Columns block",
 };
 
-/** A block's name as the content width line says "this …" of it. */
+/**
+ * A block's name as the content width line says "this …" of it. Only a core
+ * block's own name: another plugin's container may be named by a plural
+ * ("Tiles"), which no rule here can tell from a singular, so it is a block.
+ */
 function oneBlockName(type: string): string {
+  if (!type.startsWith("core/")) return "Block";
   return ONE_OF_PLURAL[type] ?? blockLabel(type);
 }
 

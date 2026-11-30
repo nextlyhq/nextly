@@ -119,7 +119,11 @@ import {
   cascadeFor,
   provenanceReader,
 } from "./style-panel-reading";
-import { StyleSections, rendersMedia } from "./style-panel-sections";
+import {
+  StyleSections,
+  drawsPicture,
+  rendersMedia,
+} from "./style-panel-sections";
 import { breakpointLabel } from "./style-provenance-indicators";
 import type { StyleTarget } from "./style-target";
 import { TextStyleLibrary } from "./text-style-picker";
@@ -504,6 +508,7 @@ function StyleInspectorBody({
     breakpoint,
     variantAt: (property, path) => chosenForms[formKey(property, path)],
     media: rendersMedia(renderedTag, renderedPicture),
+    picture: drawsPicture(renderedTag, renderedPicture),
     breakpoints,
     cascade: targetCascade(target, cascadeFor(cascade, subject)),
     // A shared target's values are the style's own, so the controls show

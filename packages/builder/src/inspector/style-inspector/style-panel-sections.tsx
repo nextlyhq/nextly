@@ -266,6 +266,19 @@ export function rendersMedia(
   return renderedTag !== undefined && REPLACED_ELEMENTS.has(renderedTag);
 }
 
+/**
+ * Whether the media the block renders is a picture: an image, or a picture
+ * of its own inside a link or a figure. `undefined` until the canvas has said
+ * what the block draws.
+ */
+export function drawsPicture(
+  renderedTag: string | undefined,
+  renderedPicture?: string
+): boolean | undefined {
+  if (renderedPicture !== undefined) return true;
+  return renderedTag === undefined ? undefined : renderedTag === "img";
+}
+
 /** The props one section is drawn from. */
 type StyleSectionItemProps = {
   section: StyleSection;
