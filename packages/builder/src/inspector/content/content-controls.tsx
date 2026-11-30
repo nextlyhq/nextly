@@ -73,6 +73,7 @@ import type { ContentControl, ContentControlProps } from "./content-services";
 import { EntryFieldControl } from "./entry-field-control";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
+import { MenuLinksControl } from "./menu-links-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
@@ -571,6 +572,18 @@ function ArrayControl({
   // Items past the engine's bound are not drawn, so nothing is offered that
   // the readers bounded the same way (a relation search) would refuse.
   if (depth >= ITEM_SCHEMA_MAX_DEPTH) return <UnsupportedField prop={prop} />;
+  // A Menu's links, which its block asks to be drawn as its rows.
+  if (prop.schema.display === "menu-links") {
+    return (
+      <MenuLinksControl
+        id={id}
+        prop={prop}
+        disabled={disabled}
+        onCommit={onCommit}
+        services={services}
+      />
+    );
+  }
   return (
     <ArrayItems
       id={id}

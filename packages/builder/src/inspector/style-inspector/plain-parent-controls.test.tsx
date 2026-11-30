@@ -214,7 +214,10 @@ describe("Inside its parent", () => {
   it("shows a width field for Fixed, and writes what is typed", () => {
     mount({});
     choose("Width", "Fixed");
-    const field = within(fields()).getByLabelText("Width set");
+    // Size's own Width field, drawn under Width.
+    const field = fields().querySelector<HTMLInputElement>(
+      '[data-property="width"] input'
+    )!;
     fireEvent.change(field, { target: { value: "18rem" } });
     fireEvent.blur(field);
     expect(stored().width).toBe("18rem");

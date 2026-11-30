@@ -319,6 +319,12 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:docs-claims
 
+      # The telemetry page lists what Nextly may send, generated from the usage catalog's
+      # source. It reads that source through tsx, so it needs no build and fits this job.
+      - name: Telemetry page matches the usage catalog
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm check:telemetry-docs
+
       # Agent instructions name commands and files, and those rot silently as
       # scripts are renamed and files move. Measured when this landed: the
       # integration-test skill and rule both told the reader to start the test

@@ -292,6 +292,19 @@ describe("Show CSS names", () => {
         .getAttribute("aria-checked")
     ).toBe("false");
   });
+
+  it("is the menu's one switch for code: there is no For developers switch", () => {
+    mount();
+    const options = screen.getByRole("button", { name: "Panel options" });
+    fireEvent.keyDown(options, { key: "Enter" });
+    const menu = screen.getByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitemcheckbox")
+        .map(item => item.textContent)
+    ).toEqual(["Show CSS names"]);
+    expect(within(menu).queryByText(/developer/i)).toBeNull();
+  });
 });
 
 describe("keyboard navigation, noted in the control's own document", () => {

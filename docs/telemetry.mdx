@@ -1,116 +1,322 @@
 ---
 title: Telemetry
-description: What Nextly's CLI collects, why, and how to opt out.
+description: What Nextly sends as anonymous usage data, from the installer, the CLI and a running site, and how to turn it off.
 ---
 
-Nextly collects usage data under a random ID from its CLI tools (`create-nextly-app` and `nextly`) to understand which features are used, catch regressions, and make data-driven product decisions during alpha.
+{/* The parts between telemetry-catalog markers are generated from the usage catalog in packages/telemetry/src/usage. Change them there, then run pnpm check:telemetry-docs --write. CI fails when they disagree. */}
 
-Telemetry never includes your name, project contents, file paths or secrets. It is **opt-out**, automatically disabled in CI, Docker, production, and non-interactive shells, and can be disabled permanently with one command or one environment variable. The random ID lasts between runs, and the `nextly` CLI also sends a hashed project ID with each event, so one install's events can be linked to each other, though never to an account or an email address.
+Nextly sends anonymous usage data so the team can see which features are used, where installs fail, and which versions are still running. This page lists everything that can be sent. The lists under "Still to come" are generated from the code that decides what may be sent, so this page and the code cannot disagree.
 
-## How to opt out
+Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
 
-Any of these is enough. The first one you set wins.
+{/* releases-up-to-now start (1 of 2). */}
+
+Releases up to now have one exception: when a `nextly` command fails, they send the first word typed after `nextly`, and that word can be an option with its value, such as a folder path given as `--cwd=…`.
+
+{/* releases-up-to-now end (1 of 2) */}
+
+A random ID is made on first run and kept on your machine. Neither it nor any other ID on this page is linked to an account or an email.
+
+## How to turn it off
+
+Any one of these is enough:
 
 ```bash
-# Option 1: one-time command, persists in ~/.config/nextly/config.json
+# Turn it off on this machine, for the installer and the CLI, until you turn it on again
 nextly telemetry disable
 
-# Option 2: environment variable, per command (telemetry is sent only by the
-# `nextly` and `create-nextly-app` CLIs, never by your running app)
+# Turn it off for one command, or for a whole shell when exported
 NEXTLY_TELEMETRY_DISABLED=1 nextly migrate
 
-# Option 3: community standard (also respected by other tools)
+# The community standard, also respected by other tools
 DO_NOT_TRACK=1 nextly migrate
 ```
 
-## What we collect
+Set either variable to `1`. `nextly telemetry enable` turns usage data back on. `nextly telemetry reset` makes a new random ID, turns usage data back on, and shows the notice again. Each of the three commands takes `--dry-run`, which names the settings it would change and changes nothing.
 
-Every event includes this base context:
+Still to come, with the release that adds the new usage data:
 
-| Field | Example | Description |
-|---|---|---|
-| `cli_name` | `"nextly"` | Which CLI emitted the event |
-| `cli_version` | `"0.1.3"` | Version of the CLI |
-| `node_version` | `"22.11.0"` | Node.js runtime version |
-| `os` | `"darwin"` | `darwin / linux / win32 / freebsd / other` |
-| `arch` | `"arm64"` | `arm64 / x64 / other` |
-| `package_manager` | `"pnpm"` | From `npm_config_user_agent` |
-| `is_ci` / `is_docker` | `false` | Always false in practice (telemetry is off in CI and Docker) |
-| `schema_version` | `1` | Version of this event schema |
-| `project_id` | `"a1b2c3d4e5f6"` | 12-char one-way hash of your cwd plus a per-machine salt; lets us count distinct projects without knowing their paths. Only present for `nextly` commands, not `create-nextly-app`. |
+- `true` works as well as `1` for either variable.
+- `create-nextly-app --no-telemetry` sends nothing for that install, and turns usage data off on the machine, as `nextly telemetry disable` does.
+- A running site has a "Share anonymous usage data" switch, on the first admin screen and in Settings. Setting `NEXTLY_TELEMETRY_DISABLED` or `DO_NOT_TRACK` on the site's server turns it off and locks the switch.
 
-### `create-nextly-app` events
+{/* releases-up-to-now start (2 of 2). This section and the sentence marked 1 of 2 describe the installer and the CLI as released today. Both go when they move to the list under "Still to come". */}
 
-| Event | Extra properties |
-|---|---|
-| `scaffold_started` | Flag presence booleans (`yes`, `skipInstall`, `useYalc`) |
-| `template_selected` | `template`, `approach` |
-| `database_selected` | `database` |
-| `install_started` | (none) |
-| `install_completed` | `duration_ms` |
-| `install_failed` | `duration_ms`, `error_code` |
-| `scaffold_completed` | `total_duration_ms`, `template`, `database`, `approach` |
-| `scaffold_failed` | `stage`, `error_code`, `duration_ms` |
+## What releases up to now send
 
-### `nextly` command events
+This is what the installer and the `nextly` CLI send in every release so far.
 
-| Event | Extra properties |
-|---|---|
-| `command_started` | `command`, `flags_count` (the number of flags passed, never their names or values) |
-| `command_completed` | `command`, `duration_ms` |
-| `command_failed` | `command`, `duration_ms`, `error_code` |
+Installer and CLI usage data:
 
-### `error_code` taxonomy
+- When an install starts: whether `--yes`, `--skip-install` or `--use-yalc` was used.
+- The template chosen (`blank`, `blog` or `plugin`), the approach (`code-first`, `visual` or `both`, or empty for the `plugin` template, which has none) and the database (`sqlite`, `postgresql` or `mysql`).
+- How long the install and its dependency step took, and, when one failed, the stage it stopped at and a fixed error code.
+- For each `nextly` command: the command, recorded as `nextly` when it starts and finishes, and as the first word typed after `nextly` when it fails. That word can be an option with its value, so a failing run started as `nextly --cwd=/path/to/project migrate` sends that folder path.
+- Also for each command: how many options it ran with, counting the CLI's own defaults, never their names or values; how long it took when it finished; and a fixed error code when it failed.
+- On every event: the tool's name and version, the Node.js version, the operating system and processor type, the package manager, whether it ran in CI or Docker, a random ID for that one run, the version of the list of events, the time, and the name and version of PostHog's own library that sent it.
+- On `nextly` events only: a one-way hash of the path of the folder you ran the command from (not a `--cwd` folder), salted with a random value that never leaves your machine.
+- PostHog, the service that receives them, is told not to work out a location from the request.
 
-Errors map to a fixed enum. Raw error messages and stack traces never leave your machine.
+The fixed error codes are `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict` and `unknown`.
 
-- `install_failed`, `install_network`, `install_permission`, `install_disk_full`
-- `template_download_failed`, `template_parse_failed`
-- `config_generation_failed`
-- `db_connection_failed`, `migration_conflict`
-- `unknown`
-
-## What we never collect
-
-- Project name, directory name, or any file path.
-- Git remote URL, username, email, or hostname.
-- IP address. We set `disableGeoip: true` on PostHog so the server does not derive one either.
-- File contents, schema names, collection names, or field names.
-- `.env` values, API keys, database URLs, or auth secrets.
-- Raw error messages or stack traces.
-- Next.js or Nextly config file contents.
-
-## How the random ID works
-
-On first run, Nextly generates two random values:
-
-- **`anonymousId`** -- 256 bits of entropy, stored in your user config directory (`~/.config/nextly/config.json` on Linux; OS-appropriate paths elsewhere). Sent with every event as the `distinct_id`. Never linked to any account or email.
-- **`salt`** -- 128 bits of entropy, stored alongside the ID. Used to hash your project paths. The salt never leaves your machine.
-
-You can rotate both with:
-
-```bash
-nextly telemetry reset
-```
-
-This will also re-show the first-run notice on your next CLI invocation.
-
-`nextly telemetry enable`, `disable` and `reset` each take `--dry-run`, which names the setting the command would change and changes nothing.
-
-## When telemetry is disabled automatically
+Releases up to now send nothing when any of these holds, checked in this order:
 
 - `DO_NOT_TRACK=1` is set.
 - `NEXTLY_TELEMETRY_DISABLED=1` is set.
-- `NODE_ENV=production`.
-- CI is detected (`CI=1`, `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS`, `JENKINS_URL`, `BUILDKITE`, `VERCEL`, `NETLIFY`, `RENDER`).
-- Docker is detected (`/.dockerenv` present).
-- Stdout is not a TTY (e.g., output is piped to a file).
+- `NODE_ENV=production` is set.
+- The run is in CI. Vercel, Netlify and Render builds count as CI.
+- The run is inside Docker.
+- There is no terminal, for example when the output is piped to a file.
+- `nextly telemetry disable` has been run on the machine.
+
+Releases up to now: a running site sends nothing.
+
+The code for releases up to now: [`packages/telemetry/src/events.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/events.ts) lists the events, and [`packages/telemetry/src/is-disabled.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/is-disabled.ts) decides when they stay off.
+
+{/* releases-up-to-now end */}
+
+## Still to come
+
+From the release that adds the new usage data, the installer, the CLI and a running site send only the events and properties below. Anything not on these lists is dropped before it is sent. Each event also carries the time it was made. Each batch of events also says which of Nextly's two PostHog projects should receive it: `production`, or `test` for the Nextly team's own development runs, which set `NEXTLY_TELEMETRY_PROJECT=test`. This release has not shipped yet.
+
+### Installer and CLI usage data
+
+The installer shows one line before its first question: "Nextly sends anonymous usage data. Turn it off: --no-telemetry". Nothing is sent before that line. When no person is at a terminal, for example when a coding agent runs it, the same notice goes to standard error, naming `--no-telemetry` and `NEXTLY_TELEMETRY_DISABLED=1`.
+
+A new project also gets a random install ID, kept in the project outside git.
+
+Runs inside Docker, runs with `NODE_ENV=production` and runs with no terminal are counted like any other. Runs by a coding agent are counted too, and marked as an agent's. The project folder's hash, the run ID and the flag count are no longer sent.
+
+The installer and the CLI send nothing when `DO_NOT_TRACK` or `NEXTLY_TELEMETRY_DISABLED` is set to `1` or `true`, when `nextly telemetry disable` has been run on the machine, when the run is in CI, or when it is a deploy build on a hosting platform. A run is in CI or a deploy build when any of these variables is set to anything other than empty, `0` or `false`:
+
+{/* telemetry-catalog:tools-off-rules start */}
+
+CI services:
+
+- Any CI service: `CI`, `CONTINUOUS_INTEGRATION`
+- GitHub Actions: `GITHUB_ACTIONS`
+- GitLab CI: `GITLAB_CI`
+- CircleCI: `CIRCLECI`
+- Travis CI: `TRAVIS`
+- Jenkins: `JENKINS_URL`
+- Buildkite: `BUILDKITE`
+- Azure Pipelines: `TF_BUILD`
+- Bitbucket Pipelines: `BITBUCKET_BUILD_NUMBER`
+- AWS CodeBuild: `CODEBUILD_BUILD_ID`
+- TeamCity: `TEAMCITY_VERSION`
+- Drone: `DRONE`
+- Semaphore: `SEMAPHORE`
+- AppVeyor: `APPVEYOR`
+- Bitrise: `BITRISE_IO`
+- Buddy: `BUDDY_WORKSPACE_ID`
+- Codefresh: `CF_BUILD_ID`
+- Gitea Actions: `GITEA_ACTIONS`
+- Expo EAS Build: `EAS_BUILD`
+
+Deploy builds:
+
+- Vercel: `VERCEL`, `NOW_BUILDER`
+- Netlify: `NETLIFY`
+- Render: `RENDER`
+- Cloudflare Pages: `CF_PAGES`
+- Cloudflare Workers Builds: `WORKERS_CI`
+- Railway: `RAILWAY_ENVIRONMENT_NAME`
+- AWS Amplify: `AWS_APP_ID`
+
+{/* telemetry-catalog:tools-off-rules end */}
+
+A run is an agent's when `AI_AGENT` is set, or when a known coding agent's own marker is found: a variable it sets, or Devin's marker file. `AI_AGENT` wins over any other marker. The agent's name is sent only if it is one of these, and as `other` otherwise:
+
+{/* telemetry-catalog:agents start */}
+
+`antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`.
+
+{/* telemetry-catalog:agents end */}
+
+{/* telemetry-catalog:tools-events start */}
+
+Every event is sent under your machine's random ID, 64 hexadecimal characters, made on the first run and kept on your machine, and carries these properties:
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `source` | Always | One of `installer`, `cli`. | Which tool sent the event. |
+| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
+| `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
+| `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent ran it. |
+| `os` | Always | One of `darwin`, `linux`, `win32`, `freebsd`, `other`. | The operating system. |
+| `arch` | Always | One of `arm64`, `x64`, `other`. | The processor type. |
+| `package_manager` | Always | One of `pnpm`, `npm`, `yarn`, `bun`, `unknown`. | The package manager the tool was run with. |
+| `node_major` | Always | A whole number from 0 to 999. | The Node.js major version. |
+| `agent` | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one ran it. |
+
+#### `install_started` (installer)
+
+Sent when an install starts, after the notice.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `from` | Always | One of `home`, `quickstart`, `installation`, `docs`, `blog`, `llms`, `readme`, `other`, `none`. | The page the install command was copied from, given by `--from`: `other` for a label not on this list, `none` when there was no label. |
+| `terminal` | Always | `true` or `false`. | Whether a person was at a terminal. |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `install_step` (installer)
+
+Sent as each section of the installer is answered, by a person or by flags. Only the fixed choices are sent, never the project's name or anything typed.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `section` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`. | Which section was answered. |
+| `start` | When it applies | One of `website`, `blank`, `plugin`. | How the project starts. |
+| `host` | When it applies | One of `not_sure`, `vercel`, `own_server`. | Where the site will run. |
+| `database` | When it applies | One of `sqlite`, `postgresql`, `mysql`. | The database chosen. |
+| `features` | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`. | The features ticked. |
+| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`. | The coding tools chosen. |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `install_completed` (installer)
+
+Sent when an install finishes.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
+| `start` | When it applies | One of `website`, `blank`, `plugin`. | How the project starts. |
+| `host` | When it applies | One of `not_sure`, `vercel`, `own_server`. | Where the site will run. |
+| `database` | When it applies | One of `sqlite`, `postgresql`, `mysql`. | The database chosen. |
+| `features` | When it applies | Any of `page_builder`, `seo`, `forms`, `languages`. | The features ticked. |
+| `coding_tools` | When it applies | Any of `claude_code`, `cursor`, `codex`. | The coding tools chosen. |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `install_failed` (installer)
+
+Sent when an install fails, or is cancelled after the notice.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `step` | Always | One of `project`, `hosting_and_data`, `features`, `coding_tools`, `review`, `create_files`, `install_dependencies`, `set_up_database`, `finish`. | The step it stopped at. |
+| `error_code` | Always | One of `cancelled`, `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict`, `unknown`. | Why it failed, as a fixed code: `cancelled` when it was cancelled. |
+| `duration_ms` | Always | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `command_run` (`nextly`)
+
+Sent once when a `nextly` command ends. A command that runs until it is stopped, such as `nextly mcp`, sends it when it starts, without an exit code.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `command` | Always | Up to four lowercase words, such as `schema pull`, or a package name that starts with `@nextlyhq/`. | The command's name, such as `schema pull`. A command made from your schema is sent by its general shape, such as `content create`; a plugin's command by the package name for Nextly's own plugins and as `plugin command` for any other; a mistyped command as `unknown`. |
+| `alias` | Always | `true` or `false`. | Whether the command was called by an older name or an alias. |
+| `role` | Always | One of `local`, `preview`, `staging`, `production`, `none`. | The role of the site the command acted on, or `none` for a command that acts on no site. |
+| `duration_ms` | When it applies | A whole number from 0 to 2,147,483,647. | How long it took, in milliseconds. |
+| `exit_code` | When it applies | One of `0`, `1`, `2`, `3`, `4`, `5`, `130`. | The exit code, once the command has ended. |
+| `error_code` | When it applies | A code in capital letters, such as `VALIDATION_ERROR`, never a message. | The command's fixed error code, when it failed. |
+
+{/* telemetry-catalog:tools-events end */}
+
+### A running Nextly site
+
+What a running site sends is described for site owners in the privacy policy's [Apps you build with Nextly](https://nextlyhq.com/privacy) section.
+
+Releases up to now: a running site sends nothing. Still to come: from the release that adds it, a running site sends three first-time milestones and one small daily summary under a random site ID, from its server only.
+
+The site ID is a random site ID, made when the site first starts and kept in the site's own database, never worked out from the site's address, its owner, its content or its server. A copy of the database keeps the ID and reports its own role, so a copy is not counted as a second site. A `.nextly` archive, an import or a copy between sites never carries the ID.
+
+A site sends while its "Share anonymous usage data" switch is on. The switch is on the first admin screen and in Settings, and only people who may change the site's general settings can change it. It starts off for a project whose installer run was told no. A site sends nothing when `NEXTLY_TELEMETRY_DISABLED` or `DO_NOT_TRACK` is set to `1` or `true` on its server, when `CI` is set, or when it runs under a test runner: `NODE_ENV=test`, or any of these variables:
+
+{/* telemetry-catalog:site-off-rules start */}
+
+`NODE_TEST_CONTEXT`, `NODE_TEST_WORKER_ID`, `VITEST`, `VITEST_WORKER_ID`, `JEST_WORKER_ID`, `TEST_WORKER_INDEX`.
+
+{/* telemetry-catalog:site-off-rules end */}
+
+Hosting platforms do not turn a running site off: a site on Vercel, Netlify or Render is counted. Nothing is ever sent from a browser, from the admin or from your site's pages, and nothing is ever sent about your site's visitors.
+
+{/* telemetry-catalog:site-events start */}
+
+Every event is sent under the site's random ID, 32 hexadecimal characters, made when the site first starts and kept in its own database, and carries these properties:
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `source` | Always | `site`. | Always `site`. |
+| `catalog_version` | Always | `2`. | The version of this list the event was sent under. |
+| `nextly_version` | Always | A version number, such as `0.0.2-alpha.83`. | The version of Nextly that sent it. |
+| `role` | Always | One of `local`, `preview`, `staging`, `production`. | What the site is: a local copy, a preview, staging or production. |
+
+#### `admin_first_opened` (site)
+
+Sent once, when the site's first admin account is made.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `heard_from` | Always | One of `search`, `friend`, `youtube`, `x`, `ai_assistant`, `other`, `skipped`, `not_asked`. | The answer to "How did you hear about Nextly?": `skipped` when it was skipped, `not_asked` when the first admin was made without the screen. |
+| `run_by` | Always | One of `person`, `agent`. | Whether a person or a coding agent made the first admin. |
+| `agent` | When it applies | One of `antigravity`, `augment-cli`, `claude`, `codex`, `cowork`, `cursor`, `cursor-cli`, `devin`, `eve`, `fx`, `gemini`, `github-copilot`, `opencode`, `replit`, `v0`, `other`. | Which coding agent, when one made the first admin. |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `first_collection_created` (site)
+
+Sent once, when the site's first collection is created.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `first_page_published` (site)
+
+Sent once, when the site's first entry, Single or page is published.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `install_id` | When it applies | A random ID of 32 hexadecimal characters. | The project's random install ID, made when the installer creates the project and kept in the project outside git. |
+
+#### `daily_summary` (site)
+
+Sent at most once a day, and not on a day the site received no requests.
+
+| Property | Sent | Values | What it is |
+| --- | --- | --- | --- |
+| `database` | Always | One of `sqlite`, `postgresql`, `mysql`. | The site's database. |
+| `collections` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many collections the site has, as a range. |
+| `singles` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many Singles the site has, as a range. |
+| `published_documents` | Always | One of `0`, `1-10`, `11-100`, `101-1000`, `1001-10000`, `more`. | How many published documents the site has, as a range. |
+| `plugins_official` | Always | Package names that start with `@nextlyhq/`, such as `@nextlyhq/plugin-seo`. Up to 50. | Nextly's own plugins that are on, by package name. |
+| `plugins_other` | Always | A whole number from 0 to 10,000. | How many other plugins are on. Their names are never sent. |
+
+{/* telemetry-catalog:site-events end */}
+
+### See what would be sent
+
+With `NEXTLY_TELEMETRY_DEBUG=1`, the installer and the CLI print each event they would send to standard error, and a site prints it to its server log. Nothing is sent while it is set. `nextly telemetry status` says whether usage data is on and which rule decided it, and in a project shows the site's ID and the last daily summary it sent.
+
+### Every event
+
+Nextly asks PostHog not to build a profile of you and not to work out where you are. Every event carries two instructions to PostHog, the service that receives it:
+
+{/* telemetry-catalog:transport start */}
+
+- `$process_person_profile: false`: PostHog makes no profile of a person for the ID.
+- `$geoip_disable: true`: PostHog does not work out a location from the request.
+
+{/* telemetry-catalog:transport end */}
+
+### Notice versions
+
+The installer's and the CLI's notice is shown again on each machine when its version rises, and it rises whenever the list adds an event or a property they send. A site's notice is shown once in the admin, to the people who can change its switch, when the list adds something a site sends.
+
+{/* telemetry-catalog:versions start */}
+
+| What | Version |
+| --- | --- |
+| This list of events and properties | 2 |
+| The installer's and the CLI's notice | 2 |
+| A site's notice in the admin | 1 |
+
+{/* telemetry-catalog:versions end */}
 
 ## Source code
 
-Every line of telemetry code is open-source. Audit it yourself:
+Every line of the usage data code is open source:
 
-- [`packages/telemetry/src/events.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/events.ts) -- the full event catalog
-- [`packages/telemetry/src/is-disabled.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/is-disabled.ts) -- disable resolution order
-- [`packages/telemetry/src/client.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/client.ts) -- PostHog client wrapper
-- [`packages/telemetry/src/index.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/index.ts) -- the public API
+- [`packages/telemetry/src/usage/catalog.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/usage/catalog.ts): every event and property that may be sent
+- [`packages/telemetry/src/usage/guard-tools.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/usage/guard-tools.ts): when the installer and the CLI stay off
+- [`packages/telemetry/src/usage/guard-site.ts`](https://github.com/nextlyhq/nextly/blob/main/packages/telemetry/src/usage/guard-site.ts): when a running site stays off

@@ -55,6 +55,7 @@ import { canvasNamedQueriesIn } from "../named-queries-client";
 
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { canvasForms } from "./canvas-forms";
+import { canvasEntryLinksIn } from "./site-pages-client";
 
 /**
  * An icon as the canvas draws it, from the set a published page draws with.
@@ -228,6 +229,8 @@ export function useCanvasPageContext(
     { entryCollection, entryId },
     drawn.seen
   );
+  // A Menu's picked pages, read as visitors read them, kept for this canvas.
+  const entryLinks = useMemo(() => canvasEntryLinksIn(locale), [locale]);
   const base = useMemo(
     () =>
       createStandaloneContext({
@@ -246,8 +249,11 @@ export function useCanvasPageContext(
         ...(drawn.report === undefined ? {} : { listShown: drawn.report }),
         // A picked form, as the person editing reads it.
         forms: canvasForms(locale, userId),
+        // A Menu's picked pages, so its links draw with their titles.
+        resolveEntryLinks: entryLinks,
       }),
     [
+      entryLinks,
       locale,
       userId,
       readMedia,

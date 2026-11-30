@@ -9,11 +9,12 @@
  * @module blocks/button
  */
 import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
 
 import { INTERACTIVE } from "./categories";
+import { renderIconSvg } from "./icon";
 import { buttonLooks } from "./looks";
 import {
   boundText,
@@ -26,6 +27,9 @@ import {
 
 /** The button's HTML behaviour when it is not a link. */
 export const BUTTON_TYPES = ["button", "submit", "reset"] as const;
+
+/** Where a button's icon sits beside its label. */
+const BUTTON_ICON_PLACES = ["before", "after"] as const;
 
 export interface ButtonProps {
   /** The visible label. */
@@ -44,6 +48,60 @@ export interface ButtonProps {
   type?: "button" | "submit" | "reset";
   /** An accessible name, when the visible label is not descriptive enough. */
   ariaLabel?: string;
+  /**
+   * An icon drawn beside the label, by id (`lucide:arrow-right`), as the Icon
+   * block stores it.
+   * @experimental
+   */
+  icon?: string;
+  /**
+   * Which side of the label the icon sits on. After, by default.
+   * @experimental
+   */
+  iconPlace?: "before" | "after";
+}
+
+/**
+ * The button's icon, or `null` for none: no icon chosen, a host with no icon
+ * set, or one this host can't draw. A resolver that fails is the same as one
+ * that draws no such icon, so the button still renders, as it would without.
+ */
+async function buttonIcon(
+  props: ButtonProps,
+  ctx: PageContext,
+  partClass: (name: string) => string
+): Promise<ReactElement | null> {
+  const id = text(props.icon);
+  if (id === "" || ctx.resolveIcon === undefined) return null;
+  const resolved = await ctx.resolveIcon(id).catch(() => null);
+  // Drawn with no name, so it is hidden from screen readers: the label, or
+  // the Screen reader label of an icon-only button, names the button.
+  return resolved === null
+    ? null
+    : renderIconSvg(resolved, { className: partClass("icon") });
+}
+
+/**
+ * The label with the icon on its side, before or after it (after unless the
+ * button says before), or the label alone where there is no icon.
+ */
+function beside(
+  label: ReactNode,
+  icon: ReactElement | null,
+  place: ButtonProps["iconPlace"]
+): ReactNode {
+  if (icon === null) return label;
+  return oneOf(place, BUTTON_ICON_PLACES, "after") === "before" ? (
+    <>
+      {icon}
+      {label}
+    </>
+  ) : (
+    <>
+      {label}
+      {icon}
+    </>
+  );
 }
 
 export async function renderButton({
@@ -52,6 +110,7 @@ export async function renderButton({
   ctx,
   node,
   bound,
+  partClass,
 }: BlockRenderArgs<ButtonProps>): Promise<ReactElement> {
   // A bound date keeps its machine-readable value inside the button or link.
   const label = boundText(text(props.label), bound?.label);
@@ -61,25 +120,68 @@ export async function renderButton({
     ctx.resolveEntryPath(collection, id, readClaimOf(node))
   );
   const ariaLabel = text(props.ariaLabel);
+  const icon = await buttonIcon(props, ctx, partClass);
   const shared = {
-    className,
+    // With an icon, the button also wears the part that lays the icon and
+    // the label out on one line. Without one, nothing is added, so a Button
+    // with no icon renders exactly as it did before icons existed.
+    className:
+      icon === null ? className : `${className} ${partClass("with-icon")}`,
     ...(ariaLabel === "" ? {} : { "aria-label": ariaLabel }),
   };
+  const content = beside(label, icon, props.iconPlace);
 
   if (link === undefined) {
     return (
       <button {...shared} type={oneOf(props.type, BUTTON_TYPES, "button")}>
-        {label}
+        {content}
       </button>
     );
   }
 
   return (
     <a {...shared} {...link}>
-      {label}
+      {content}
     </a>
   );
 }
+
+/**
+ * The parts a Button with an icon wears, so the icon and the label sit on one
+ * line, centered on each other, at every size.
+ *
+ * The icon's size and the gap beside it read the button's own custom
+ * properties, so a value set on the button, in a state or in a look, reaches
+ * them. The icon defaults to the label's size (1em), and the gap to half of
+ * it.
+ */
+const BUTTON_PARTS = {
+  "with-icon": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "var(--nx-pb-button-icon-gap, 0.5em)",
+        },
+      },
+    },
+  },
+  icon: {
+    baseStyles: {
+      base: {
+        base: {
+          width: "var(--nx-pb-button-icon-size, 1em)",
+          height: "var(--nx-pb-button-icon-size, 1em)",
+          // Held at its size beside a long label, which would otherwise
+          // squeeze it in the row.
+          minWidth: "var(--nx-pb-button-icon-size, 1em)",
+        },
+      },
+    },
+  },
+} as const;
 
 // Defined against the ENGINE's `defineBlock`, not the plugin SDK's: the engine
 // declares the contract and the SDK re-exports it for third parties. The
@@ -197,6 +299,7 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     variations: buttonLooks(),
   },
   baseStyles: BUTTON_BASE_STYLES,
+  parts: BUTTON_PARTS,
   props: {
     label: { label: "Label", role: "content", type: "text" },
     ...LINK_PROPS,
@@ -222,8 +325,16 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
       role: "content",
       type: "text",
     },
+    // The same picker the Icon block uses, and where the icon sits.
+    icon: { label: "Icon", role: "content", type: "icon" },
+    iconPlace: {
+      label: "Place",
+      type: "select",
+      options: [...BUTTON_ICON_PLACES],
+      optionLabels: { before: "Before the text", after: "After the text" },
+    },
   },
-  defaultProps: { label: "", type: "button" },
+  defaultProps: { label: "", type: "button", iconPlace: "after" },
   // A label so a new Button is visible, and no link: an address made up here
   // would be saved as the author's own and point at a page that may not
   // exist. Page checks lists a Button with no link until one is chosen.
@@ -239,6 +350,9 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     shadow: true,
     effects: true,
     position: true,
+    // Style › Icon: the size of the icon beside the label and the space
+    // between them, shown while the button has an icon.
+    icon: true,
   },
   // An `<a>` or a `<button>` either way: interactive phrasing content.
   contentModel: () => ({ is: ["flow", "phrasing", "interactive"] }),

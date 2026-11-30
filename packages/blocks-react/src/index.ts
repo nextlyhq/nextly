@@ -93,6 +93,13 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// A Menu's stored links as the page reads them, for the editor's panel and
+// page checks to read and write the same links, ids and one level of
+// dropdowns. `@experimental`.
+export { menuLinksOf, type MenuLink } from "./blocks/menu-links";
+// What marks an empty Menu's box on the editor's canvas, and why it is
+// empty, which the editor draws its empty state over. `@experimental`.
+export { MENU_EMPTY_ATTRIBUTE } from "./blocks/menu";
 // Binding sources read on a server, carried to the editor's canvas and read
 // back there. `@experimental` with the editor's binding sources.
 export {

@@ -100,6 +100,58 @@ describe("the link text check", () => {
     ]);
   });
 
+  it("flags a button with an icon and no text, opening its Screen reader label", () => {
+    // The icon is hidden from screen readers, so only a Screen reader label
+    // can name the button; Label is not what is missing.
+    expect(
+      findings(button("a", { label: "", icon: "lucide:arrow-right" }))
+    ).toEqual([
+      expect.objectContaining({
+        group: "accessibility",
+        nodeId: "a",
+        what: "Icon button has no label",
+        todo: "Say what it does in Screen reader label, like “Open the menu”.",
+        fix: { tab: "content", id: "ariaLabel" },
+      }),
+    ]);
+  });
+
+  it("flags a button whose icon is bound to a field and has no text", () => {
+    // The bound icon draws, hidden from screen readers, as a chosen one does.
+    expect(
+      findings(
+        button(
+          "a",
+          { label: "" },
+          {
+            bindings: {
+              icon: { source: "entry", path: "badge" } as never,
+            },
+          }
+        )
+      )
+    ).toEqual([
+      expect.objectContaining({
+        nodeId: "a",
+        what: "Icon button has no label",
+        fix: { tab: "content", id: "ariaLabel" },
+      }),
+    ]);
+  });
+
+  it("leaves an icon button named by its Screen reader label, or by its text", () => {
+    expect(
+      findings(
+        button("a", {
+          label: "",
+          icon: "lucide:arrow-right",
+          ariaLabel: "Next page",
+        }),
+        button("b", { label: "Start Browsing", icon: "lucide:arrow-right" })
+      )
+    ).toEqual([]);
+  });
+
   it("judges a screen reader label's own words, opening it", () => {
     expect(
       findings(

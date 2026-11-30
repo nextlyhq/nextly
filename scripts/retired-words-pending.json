@@ -96,7 +96,6 @@
     "The image comes from a bound library file, so its own alt text is used. Where the field is empty, visitors see {…}. Type alt text to describe it here instead.",
     "The image comes from a bound field. A library file it holds is described by its own alt text; an image address has none, so type alt text to describe it."
   ],
-  "packages/builder/src/inspector/inspector-sections.ts": ["Layer order"],
   "packages/builder/src/inspector/instance-inspector-panel.tsx": [
     "Unbind",
     "Unbind {…}"
@@ -123,11 +122,7 @@
     "Keep the look on this block only"
   ],
   "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
-    "Space between",
     "How solid the element is, from 0 (clear) to 100 percent."
-  ],
-  "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts": [
-    "Normal flow"
   ],
   "packages/builder/src/page-checks/fact-checks.ts": [
     "Binding no longer fits: {…}",

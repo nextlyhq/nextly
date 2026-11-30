@@ -50,6 +50,8 @@ const LINK_FIELDS = {
 export const MENU_LINKS_PROP: PropSchema = {
   label: "Links",
   section: "Links",
+  // Drawn by the editor as the Menu's rows of links, not as a plain list.
+  display: "menu-links",
   type: "array",
   of: "object",
   item: {

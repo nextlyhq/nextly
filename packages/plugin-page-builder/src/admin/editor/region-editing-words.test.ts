@@ -34,6 +34,20 @@ describe("the words of editing a header in place", () => {
     );
   });
 
+  it("names a header that is not the site's own by its header & footer, and the site's as the site header", () => {
+    const pricing = { title: "Pricing", isDefault: false };
+    expect(
+      editingWords("header", { count: 1, complete: true }, undefined, pricing)
+        .bar
+    ).toBe("Editing the Pricing header · changes show on 1 page");
+    expect(
+      editingWords("footer", ELEVEN, undefined, {
+        title: "Main",
+        isDefault: true,
+      }).bar
+    ).toBe("Editing the site footer · changes show on 11 pages");
+  });
+
   it("says one page, and a floor while the count is not whole", () => {
     expect(
       editingWords("header", { count: 1, complete: true }, undefined).bar

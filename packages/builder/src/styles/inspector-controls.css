@@ -919,3 +919,87 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/*
+ * "Pin to": the nine points of a block's frame in a square three points
+ * across, each a 24px target, with the point it reads as (or "Custom") beside
+ * it. A point not offered is drawn faint and takes no press.
+ */
+.nx-pin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "label label"
+    "points readout";
+  align-items: center;
+  column-gap: 0.75rem;
+  row-gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-pin__label {
+  grid-area: label;
+  margin: 0;
+  font-size: var(--nx-builder-font-size);
+  font-weight: 500;
+}
+
+.nx-pin__points {
+  grid-area: points;
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  grid-template-rows: repeat(3, 24px);
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-muted);
+}
+
+.nx-pin__point {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nx-pin__point::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--nx-background);
+  box-shadow: 0 0 0 1px var(--nx-foreground);
+}
+
+.nx-pin__point[aria-checked="true"]::after {
+  inline-size: 12px;
+  block-size: 12px;
+  background: var(--nx-foreground);
+  box-shadow: 0 0 0 2px var(--nx-foreground);
+}
+
+.nx-pin__point[aria-disabled="true"] {
+  cursor: default;
+}
+
+.nx-pin__point[aria-disabled="true"]::after {
+  opacity: 0.35;
+}
+
+.nx-pin__point:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: -2px;
+}
+
+.nx-pin__readout {
+  grid-area: readout;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--nx-builder-font-size);
+  line-height: var(--nx-builder-line-height);
+  color: var(--nx-builder-text-muted);
+  overflow-wrap: anywhere;
+}

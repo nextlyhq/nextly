@@ -367,6 +367,8 @@ describe("every default the core library declares", () => {
       "core/accordion-item#body",
       "core/accordion-item#title",
       "core/accordion-item#toggle",
+      "core/button#icon",
+      "core/button#with-icon",
       "core/collection-loop#current-page",
       "core/collection-loop#page-gap",
       "core/collection-loop#page-link",
