@@ -72,7 +72,7 @@ import {
   useViewSearch,
 } from "./design-group-toggle";
 import { FluidRangeFields } from "./fluid-popover";
-import { ShowMore, withOpenRow } from "./panel-actions";
+import { ShowMore } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
@@ -1419,9 +1419,13 @@ function GroupRows({
   // A variable is added at the end of its group, so in a group longer than a
   // page its row would not mount and the editor opened for it would have
   // nothing to open beside; a row moved past the page would lose the focus.
-  const shown = withOpenRow(entries, pages * PAGE_SIZE, entry =>
-    kept.includes(entry.row.key)
-  );
+  // Every kept row past the page, not only the first: the row just moved
+  // and the row whose editor is open may both be there.
+  const limit = pages * PAGE_SIZE;
+  const shown = [
+    ...entries.slice(0, limit),
+    ...entries.slice(limit).filter(entry => kept.includes(entry.row.key)),
+  ];
   return (
     <>
       {entries.length === 0 && !searching ? (
