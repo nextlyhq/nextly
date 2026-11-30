@@ -621,6 +621,14 @@ function EditableAddress({
           id={inputId}
           value={address.typed}
           onChange={event => address.setTyped(event.target.value)}
+          // Enter submits the dialog itself, once: a host that contains its
+          // side panel sections' keys holds back the browser's own submit
+          // for a form outside the section, which a portaled dialog's is.
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
           disabled={frozen}
           aria-describedby={noteId}
           aria-invalid={wrong || undefined}

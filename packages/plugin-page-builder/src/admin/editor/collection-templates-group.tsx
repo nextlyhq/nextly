@@ -223,8 +223,11 @@ function GroupRows({
     );
   if (items.length === 0) {
     const offerable = new Set(without.map(each => each.slug));
+    // The dialog first in both shapes of the group, so a refresh that
+    // lists the template it just made keeps it, and what it holds.
     return (
       <>
+        {dialog}
         <EmptyGroup
           withPages={meta.withPages}
           offered={
@@ -235,7 +238,6 @@ function GroupRows({
           onChoose={ask}
           add={add}
         />
-        {dialog}
       </>
     );
   }

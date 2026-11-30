@@ -390,6 +390,52 @@ describe("the Collection templates group", () => {
     ).toBeTruthy();
   });
 
+  it("keeps the dialog, and the template it made, when the group goes from none to one", async () => {
+    panel = {
+      data: {
+        items: [],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    const { rerender } = render(<CollectionTemplatesGroup folds={folds} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Design how each blog post looks" })
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Design how each blog post looks",
+    });
+    await userEvent.click(await createButton(dialog));
+    await vi.waitFor(() => expect(navigated).toHaveLength(1));
+    // The builder did not open, and the panel's read comes back with the
+    // template it made listed: the group now draws rows.
+    panel = {
+      data: {
+        items: [template("new-posts", "posts", "Blog post")],
+        meta: {
+          templatesCollection: "templates",
+          canCreateTemplates: true,
+          definitions: {},
+          withPages: [
+            { collection: "posts", label: "Blog post", address: "/blog" },
+          ],
+        },
+      },
+    };
+    rerender(<CollectionTemplatesGroup folds={folds} />);
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Design how each blog post looks" })
+      ).getByRole("button", { name: "Open the x template" })
+    ).toBeTruthy();
+  });
+
   it("explains templates for any entry, with no offer, where no collection has pages", () => {
     panel = {
       data: {

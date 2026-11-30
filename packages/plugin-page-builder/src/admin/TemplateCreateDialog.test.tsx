@@ -19,6 +19,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TemplateCreateFacts } from "./TemplateCreateDialog";
@@ -382,6 +383,35 @@ describe("Create and open builder", () => {
     await waitFor(() => expect(navigated).toHaveLength(1));
     expect(navigated[0]).toBe("/admin/collections/templates/t7/builder");
     expect(remembered).toEqual([]);
+  });
+
+  it("creates on Enter in the address, inside a host that holds back Enter for forms outside a section", async () => {
+    // The admin's side panel holds back the browser's Enter-to-submit for
+    // any input whose form lies outside the section, and a dialog's form is
+    // portaled outside it. A stand-in for that host's guard, as it acts.
+    const guard = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const input = event.target;
+      if (
+        event.key === "Enter" &&
+        input instanceof HTMLInputElement &&
+        input.form !== null &&
+        !event.currentTarget.contains(input.form)
+      ) {
+        event.preventDefault();
+      }
+    };
+    render(
+      <div className="contents" onKeyDownCapture={guard}>
+        <TemplateCreateDialog open onOpenChange={vi.fn()} facts={EVENTS} />
+      </div>
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Design how each event looks",
+    });
+    await createEnabled(dialog);
+    fireEvent.keyDown(within(dialog).getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ address: "/events" });
   });
 
   it("freezes the dialog while it creates: no change, no dismissing", async () => {
