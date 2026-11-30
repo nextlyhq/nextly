@@ -109,6 +109,13 @@ export interface BlockSupportKeys {
    * @experimental
    */
   icon: never;
+  /**
+   * How a menu's parts look: the gap and alignment of its links, their
+   * colors in each state, the current link and area, a dropdown, the ☰
+   * button and the phone panel (a Menu's).
+   * @experimental
+   */
+  menu: never;
   /** Author-written CSS on this block. Gates a capability, not a style group. */
   customCss: never;
 }
