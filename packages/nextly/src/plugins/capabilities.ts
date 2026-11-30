@@ -678,7 +678,16 @@ interface RecordedProvider {
 
 const globalForCapabilityProviders = globalThis as unknown as {
   __nextly_capabilityProviders?: ReadonlyMap<string, RecordedProvider>;
+  __nextly_aiProviderPermissions?: ReadonlySet<string>;
 };
+
+/** One permission's key in {@link aiProviderPermissions}. */
+export function permissionKey(permission: {
+  action: string;
+  resource: string;
+}): string {
+  return `${permission.action}\u0000${permission.resource}`;
+}
 
 /** The site settings the boot records beside its providers. */
 export interface CapabilitySettings {
@@ -742,6 +751,17 @@ export function recordCapabilityProviders(
       );
     }
   }
+  // The permissions the AI provider contributes, read from its definition as
+  // its service is: the permissions its service names for using AI, bulk
+  // jobs and settings must be among them, so no provider can make AI use
+  // follow a permission core or another plugin owns.
+  const aiDefinition =
+    ai === undefined
+      ? undefined
+      : started.find(candidate => candidate.name === ai.plugin);
+  globalForCapabilityProviders.__nextly_aiProviderPermissions = new Set(
+    (aiDefinition?.contributes?.permissions ?? []).map(permissionKey)
+  );
   globalForCapabilityProviders.__nextly_capabilityProviders = provided;
   // The AI lock is decided by the same boot step, once, so the answer every
   // AI check reads is this boot's and cannot change under a running site.
@@ -761,7 +781,18 @@ export function recordCapabilityProviders(
  */
 export function forgetCapabilityProviders(): void {
   globalForCapabilityProviders.__nextly_capabilityProviders = undefined;
+  globalForCapabilityProviders.__nextly_aiProviderPermissions = undefined;
   forgetAILock();
+}
+
+/**
+ * The permissions the started AI provider contributes, as
+ * {@link permissionKey}s; empty when none is started or before a boot.
+ */
+export function aiProviderPermissions(): ReadonlySet<string> {
+  return (
+    globalForCapabilityProviders.__nextly_aiProviderPermissions ?? new Set()
+  );
 }
 
 /**

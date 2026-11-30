@@ -1086,6 +1086,36 @@ describe("one usage event per stream, however it ends", () => {
     expect(events.map(e => e.result)).toEqual(["cancelled"]);
   });
 
+  it("lets a stop release a read waiting at the end for a usage that never comes", async () => {
+    vi.useFakeTimers();
+    try {
+      // The text ends; the usage never settles.
+      const { provider } = controlledStream();
+      const { service, events } = setup({ provider });
+      const iterator = (await service.stream(person(), summary))[
+        Symbol.asyncIterator
+      ]();
+      await iterator.next();
+      await iterator.next();
+      let read: IteratorResult<string> | undefined;
+      void iterator.next().then(result => {
+        read = result;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toBeUndefined();
+      void iterator.return?.();
+      // Checked, never awaited, for the reason the listener test gives: the
+      // stop's usage is waited for at most the bound, and the read goes with it.
+      await vi.advanceTimersByTimeAsync(STREAM_USAGE_WAIT_MS);
+      expect(read).toEqual({ done: true, value: undefined });
+      expect(events.map(e => [e.result, e.tokensIn])).toEqual([
+        ["cancelled", 0],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["a chunk that is not text", { done: false, value: 42 }],
     ["a read that is not a result", null],

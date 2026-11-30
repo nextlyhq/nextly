@@ -5,7 +5,10 @@ import { aiTurnedOff, forgetAILock } from "../domains/ai/ai-switch";
 import { NextlyError } from "../errors/nextly-error";
 
 import {
+  aiProviderPermissions,
   capabilityProvider,
+  forgetCapabilityProviders,
+  permissionKey,
   recordCapabilityProviders,
   resolveProvides,
   validateCapabilities,
@@ -882,6 +885,31 @@ describe("the providers a boot records", () => {
       }),
     ]);
     expect(capabilityProvider("ai")).toBe("@test/ai");
+  });
+
+  it("records the permissions the AI provider contributes, and only its", () => {
+    recordCapabilityProviders([
+      plugin({
+        name: "@test/ai",
+        provides: ["ai"],
+        contributes: {
+          services: { ai: () => ({}) },
+          permissions: [{ action: "use", resource: "ai" }],
+        },
+      }),
+      plugin({
+        name: "@test/other",
+        contributes: { permissions: [{ action: "run", resource: "other" }] },
+      }),
+    ]);
+    expect([...aiProviderPermissions()]).toEqual([
+      permissionKey({ action: "use", resource: "ai" }),
+    ]);
+    // Forgotten with the providers, and none on a boot without an AI provider.
+    forgetCapabilityProviders();
+    expect(aiProviderPermissions().size).toBe(0);
+    recordCapabilityProviders([plugin({ provides: ["other"] })]);
+    expect(aiProviderPermissions().size).toBe(0);
   });
 
   it("refuses an AI provider that contributes no ai service", () => {

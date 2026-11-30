@@ -55,12 +55,16 @@ const POSTS: CollectionConfig = {
   grants: { presets: ["admin", "editor", "author", "viewer"] },
 };
 
-/** A stub provider whose settings are an object the test can read back. */
-function stubAI() {
+/**
+ * A stub provider whose settings are an object the test can read back.
+ * `declared` is what its service names; the plugin contributes the stub's
+ * own three permissions either way.
+ */
+function stubAI(declared: AIProvider["permissions"] = DECLARED) {
   const settings = { roles: { vision: true, writer: true } };
   const asked: AIProviderRunRequest[] = [];
   const provider: AIProvider = {
-    permissions: DECLARED,
+    permissions: declared,
     status: () => ({ roles: { ...settings.roles } }),
     run: async request => {
       asked.push(request);
@@ -287,6 +291,33 @@ export function describeAIContract(dialect: TestDialect): void {
             ).toMatchObject({ configured: true });
           } finally {
             await open.destroy();
+          }
+        }, 240_000);
+      });
+
+      describe("with a provider whose service names a permission it does not contribute", () => {
+        afterEach(() => recordAITasks([]));
+
+        it("is refused, so no one holding core's permission is let use AI", async () => {
+          // "Use AI" pointed at core's own `read-posts`: allowed, everyone who
+          // may read posts could run AI.
+          const ai = stubAI({
+            ...DECLARED,
+            use: { action: "read", resource: "posts" },
+          });
+          const site = await boot(dialect, [ai.plugin]);
+          try {
+            recordAITasks([ALT_TEXT]);
+            const owner = ownerOf(site);
+            const status = await refusal(
+              site.nextly.ai.status({ user: { id: owner } })
+            );
+            expect(status.code).toBe("INTERNAL_ERROR");
+            const run = await refusal(site.nextly.ai.run(altText(owner)));
+            expect(run.code).toBe("INTERNAL_ERROR");
+            expect(ai.asked).toEqual([]);
+          } finally {
+            await site.destroy();
           }
         }, 240_000);
       });

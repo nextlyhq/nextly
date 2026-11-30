@@ -15,7 +15,11 @@ import {
 } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
 import { NextlyError } from "../../errors/nextly-error";
-import { capabilityProvider } from "../../plugins/capabilities";
+import {
+  aiProviderPermissions,
+  capabilityProvider,
+  permissionKey,
+} from "../../plugins/capabilities";
 import { buildPluginServicesNamespace } from "../../plugins/services/plugin-services-registry";
 
 import {
@@ -73,6 +77,22 @@ function startedProvider(): AIProvider | undefined {
       logContext: {
         plugin,
         reason: `"${AI_SERVICE}" service lacks status, run, stream, embed or its permissions`,
+      },
+    });
+  }
+  // Each permission the service names must be one the provider contributes:
+  // one owned by core or another plugin would let everyone holding it use AI,
+  // and one never contributed could never be granted.
+  const contributed = aiProviderPermissions();
+  const foreign = Object.values(service.permissions).filter(
+    permission => !contributed.has(permissionKey(permission))
+  );
+  if (foreign.length > 0) {
+    throw NextlyError.internal({
+      logContext: {
+        plugin,
+        reason: `"${AI_SERVICE}" service names permissions the plugin does not contribute`,
+        permissions: foreign.map(p => `${p.action}-${p.resource}`),
       },
     });
   }

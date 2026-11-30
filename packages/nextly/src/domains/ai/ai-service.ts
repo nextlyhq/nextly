@@ -571,6 +571,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
     // One end, claimed synchronously by whichever read or stop gets there
     // first; every later one waits for it and emits nothing.
     let ending: Promise<void> | undefined;
+    // Settles when the end is claimed, so a read waiting on the usage is let
+    // go by a stop rather than held until a usage that may never come.
+    let announceClaim!: () => void;
+    const claim = new Promise<void>(resolve => {
+      announceClaim = resolve;
+    });
     // Read through a call, since a read or a stop may claim it while another
     // read waits on the provider.
     const claimed = (): Promise<void> | undefined => ending;
@@ -578,16 +584,19 @@ export function createAIService(deps: AIServiceDeps): AIService {
       result: AIRunResult,
       used: () => AIRunUsage | Promise<AIRunUsage>
     ) => {
-      ending ??= (async () => {
-        await emitEnd(
-          "stream",
-          caller,
-          args.task,
-          args.agent,
-          await used(),
-          result
-        );
-      })();
+      if (ending === undefined) {
+        ending = (async () => {
+          await emitEnd(
+            "stream",
+            caller,
+            args.task,
+            args.agent,
+            await used(),
+            result
+          );
+        })();
+        announceClaim();
+      }
       return ending;
     };
     const finished = { done: true as const, value: undefined };
@@ -618,10 +627,11 @@ export function createAIService(deps: AIServiceDeps): AIService {
           return finished;
         }
         if (!step.done) return { done: false, value: step.value };
-        const reported = await usage;
+        // The usage, or a stop claiming the end first, whichever comes.
+        const reported = await Promise.race([usage, claim.then(() => null)]);
         // A stop may have claimed the end while this read waited on usage.
         const stoppedMeanwhile = claimed();
-        if (stoppedMeanwhile) {
+        if (stoppedMeanwhile !== undefined || reported === null) {
           await stoppedMeanwhile;
           return finished;
         }
