@@ -207,8 +207,13 @@ describe("a saved section's picture", () => {
       expect(frame?.style.colorScheme).toBe(mode);
       // The site's own sheet is drawn with it, with the dark value keyed on
       // the marker the page carries: the canvas's rule, not one of the
-      // picture's.
-      const sheets = [...container.querySelectorAll("style")]
+      // picture's. It is the picture's drawing that holds the sheet, kept
+      // off screen and found by the picture's id; the copy shown uses it.
+      const id = frame?.getAttribute("data-nx-picture");
+      const drawing = document.querySelector(
+        `[data-nx-picture-source="${id ?? ""}"]`
+      );
+      const sheets = [...(drawing?.querySelectorAll("style") ?? [])]
         .map(style => style.textContent ?? "")
         .join("\n");
       expect(sheets).toContain(`[${DARK_MODE_ATTRIBUTE}="dark"]`);
