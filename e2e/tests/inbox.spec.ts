@@ -57,9 +57,11 @@ async function dashboardSettled(page: Page, theme: Theme = "light") {
 }
 
 /**
- * Twelve items for you and two alerts, answered for the Inbox's own reads, so
- * the count draws "9+", the Alerts tab draws its red count, and the popover
- * has rows with and without a link, read and unread, to scan.
+ * Twelve items for you and two open alerts, one critical and one a group,
+ * answered for the Inbox's own reads, so the count draws "9+", the button its
+ * critical mark, the Alerts tab its red count, and the popover has rows with
+ * and without a link, read and unread, an alert drawn as critical and a
+ * grouped one, to scan.
  */
 async function twelveUnreadItems(page: Page): Promise<void> {
   const at = new Date().toISOString();
@@ -69,21 +71,40 @@ async function twelveUnreadItems(page: Page): Promise<void> {
     title: `“Item ${index + 1}” was assigned to you for review`,
     subject: { type: "entry", id: `e${index}`, link: null, gone: false },
     createdAt: at,
+    updatedAt: at,
     readAt: index % 3 === 0 ? at : null,
+    intent: "activity",
+    critical: false,
+    resolvedAt: null,
+    doneAt: null,
+    group: null,
   }));
   const alerts = Array.from({ length: 2 }, (_, index) => ({
     id: `inbox-e2e-alert-${index}`,
     kind: "jobs.failed",
-    title: `A background job failed (${index + 1})`,
+    title:
+      index === 0
+        ? "A background job failed (1)"
+        : "3 background jobs failed (2)",
     subject: { type: "job", id: `j${index}`, link: "/admin", gone: false },
     createdAt: at,
+    updatedAt: at,
     readAt: null,
+    intent: "operational",
+    critical: index === 0,
+    resolvedAt: null,
+    doneAt: null,
+    group: index === 0 ? null : { key: "send-email", count: 3 },
   }));
   await page.route("**/admin/api/notices**", async route => {
     try {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/notices/count")) {
-        await route.fulfill({ json: { total: 14, alerts: 2 } });
+        // Eight unread for you and the two alerts; both alerts open, one
+        // of them critical.
+        await route.fulfill({
+          json: { total: 10, forYou: 8, alerts: 2, critical: 1 },
+        });
         return;
       }
       const tab = url.searchParams.get("tab");
@@ -98,6 +119,15 @@ async function twelveUnreadItems(page: Page): Promise<void> {
       // The page closed while answering.
     }
   });
+}
+
+/**
+ * The Inbox button's name with `n` unread: the releases these specs leave
+ * overdue are critical alerts, so the name also says how many are open,
+ * however many an earlier spec's run left behind.
+ */
+function unreadWithAlerts(n: number): RegExp {
+  return new RegExp(`^Inbox, ${n} unread, \\d+ critical alerts?$`);
 }
 
 /** Waits for the page to come to rest, then holds it to no axe findings. */
@@ -125,19 +155,24 @@ for (const theme of ["light", "dark"] as Theme[]) {
     await twelveUnreadItems(page);
     await dashboardSettled(page, theme);
     await expect(page.getByTestId("inbox-badge")).toHaveText("9+");
-    await expect(inbox(page)).toHaveAccessibleName("Inbox, 9+ unread");
+    await expect(inbox(page)).toHaveAccessibleName(
+      "Inbox, 9+ unread, 1 critical alert"
+    );
+    await expect(page.getByTestId("inbox-critical-mark")).toBeVisible();
 
     await inbox(page).click();
     const tabs = page.getByRole("tablist", { name: "Inbox" });
     await expect(tabs).toBeVisible();
-    // It opens on Alerts, which has unread items: its red count and its
-    // linked rows are scanned there, then For you's rows without a link.
+    // It opens on Alerts, which has unread items: its red count, its
+    // critical and grouped rows ("stays until fixed") and its links are
+    // scanned there, then For you's rows without a link.
     await expect(tabs.getByRole("tab", { selected: true })).toHaveText(
-      "Alerts 2 unread"
+      "Alerts 2 open"
     );
     await expect(
-      page.getByRole("link", { name: /A background job failed \(2\)/ })
+      page.getByRole("link", { name: /3 background jobs failed \(2\)/ })
     ).toBeVisible();
+    await expect(page.getByTestId("inbox-open-alert")).toHaveCount(2);
     await expectNoAxeFindings(page);
 
     await tabs.getByRole("tab", { name: /For you/ }).click();
@@ -187,18 +222,20 @@ test("an item is read when it is opened, not when it is shown, in every browser 
     await publishNow(page, trigger);
 
     await gotoAdmin(page, "/");
-    await expect(inbox(page)).toHaveAccessibleName("Inbox, 3 unread");
+    await expect(inbox(page)).toHaveAccessibleName(unreadWithAlerts(3));
     const other = await second.newPage();
     await other.setViewportSize({ width: 1440, height: 900 });
     await gotoAdmin(other, "/");
-    await expect(inbox(other)).toHaveAccessibleName("Inbox, 3 unread");
+    await expect(inbox(other)).toHaveAccessibleName(unreadWithAlerts(3));
 
-    // Opened and closed without opening anything: still three.
+    // Opened and closed without opening anything: still three. A release
+    // that missed its time is an alert, so they are in Alerts, which the
+    // Inbox opens on while it has unread items.
     await inbox(page).click();
-    const forYou = page.getByRole("tabpanel", { name: /For you/ });
+    const alerts = page.getByRole("tabpanel", { name: /Alerts/ });
     for (const { title } of seeded) {
       await expect(
-        forYou.getByRole("link", {
+        alerts.getByRole("link", {
           name: new RegExp(`“${title}” missed its time`),
         })
       ).toBeVisible();
@@ -206,7 +243,7 @@ test("an item is read when it is opened, not when it is shown, in every browser 
     await page.keyboard.press("Escape");
     await expect(inbox(page)).toBeFocused();
     await page.reload();
-    await expect(inbox(page)).toHaveAccessibleName("Inbox, 3 unread");
+    await expect(inbox(page)).toHaveAccessibleName(unreadWithAlerts(3));
 
     // Opening one marks it read and goes to it.
     const [opened] = seeded;
@@ -217,14 +254,14 @@ test("an item is read when it is opened, not when it is shown, in every browser 
       })
       .click();
     await expect(page).toHaveURL(new RegExp(`/admin/releases/${opened!.id}$`));
-    await expect(inbox(page)).toHaveAccessibleName("Inbox, 2 unread");
+    await expect(inbox(page)).toHaveAccessibleName(unreadWithAlerts(2));
 
     // The other browser learns it when it is looked at again.
     await other.bringToFront();
     await other.evaluate(() =>
       document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))
     );
-    await expect(inbox(other)).toHaveAccessibleName("Inbox, 2 unread", {
+    await expect(inbox(other)).toHaveAccessibleName(unreadWithAlerts(2), {
       timeout: 70_000,
     });
 
@@ -237,12 +274,12 @@ test("an item is read when it is opened, not when it is shown, in every browser 
       })
       .click();
     await page.getByRole("menuitem", { name: "Mark as unread" }).click();
-    await expect(inbox(page)).toHaveAccessibleName("Inbox, 3 unread");
+    await expect(inbox(page)).toHaveAccessibleName(unreadWithAlerts(3));
     await other.bringToFront();
     await other.evaluate(() =>
       document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))
     );
-    await expect(inbox(other)).toHaveAccessibleName("Inbox, 3 unread", {
+    await expect(inbox(other)).toHaveAccessibleName(unreadWithAlerts(3), {
       timeout: 70_000,
     });
   } finally {

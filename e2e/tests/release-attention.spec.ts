@@ -98,18 +98,22 @@ test("the Releases page's strip names each stopped and overdue release, linked, 
   }
 });
 
-/** Opens a person's bell on their dashboard and answers its "For you" section. */
-async function forYouOf(owner: LimitedUser): Promise<{
+/**
+ * Opens a person's Inbox on their dashboard and answers its Alerts tab, where
+ * a release that stopped or missed its time is listed, and which the Inbox
+ * opens on while it holds an unread alert.
+ */
+async function alertsOf(owner: LimitedUser): Promise<{
   page: Page;
-  forYou: ReturnType<Page["getByRole"]>;
+  alerts: ReturnType<Page["getByRole"]>;
 }> {
   const page = await owner.context.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAdmin(page, "");
   await page.getByTestId("inbox-button").click();
-  const forYou = page.getByRole("tabpanel", { name: /For you/ });
-  await expect(forYou).toBeVisible();
-  return { page, forYou };
+  const alerts = page.getByRole("tabpanel", { name: /Alerts/ });
+  await expect(alerts).toBeVisible();
+  return { page, alerts };
 }
 
 test("each owner of an overdue release is told in their own bell, and sees no one else's notice", async ({
@@ -160,13 +164,13 @@ test("each owner of an overdue release is told in their own bell, and sees no on
 
     for (const [index, mine] of seeded.entries()) {
       const theirs = seeded[1 - index];
-      const { page: ownerPage, forYou } = await forYouOf(mine.owner);
+      const { page: ownerPage, alerts } = await alertsOf(mine.owner);
       await expect(
-        forYou.getByRole("link", {
+        alerts.getByRole("link", {
           name: new RegExp(`“${mine.title}” missed its time`),
         })
       ).toHaveAttribute("href", new RegExp(`/admin/releases/${mine.id}$`));
-      await expect(forYou).not.toContainText(theirs.title);
+      await expect(alerts).not.toContainText(theirs.title);
       await ownerPage.close();
     }
   } finally {

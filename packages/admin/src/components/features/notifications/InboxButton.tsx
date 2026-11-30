@@ -106,7 +106,7 @@ export function InboxButton({
  * The button's name: "Inbox", then the unread count as the badge draws it,
  * then the open critical alerts, so a screen reader hears the red mark too.
  */
-export function inboxName(
+function inboxName(
   shownUnread: string,
   unread: number,
   critical: number

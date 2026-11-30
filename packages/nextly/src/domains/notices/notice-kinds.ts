@@ -86,10 +86,7 @@ export interface NoticeToJudge<TData> {
 export type NoticeIntent = "activity" | "operational";
 
 /** Every intent, as the registration check reads them. @experimental */
-export const NOTICE_INTENTS: readonly NoticeIntent[] = [
-  "activity",
-  "operational",
-];
+const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
 
 /**
  * When a kind's email goes: at once (`immediate`, critical kinds only), an

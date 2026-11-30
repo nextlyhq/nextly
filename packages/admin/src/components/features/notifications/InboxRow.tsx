@@ -200,7 +200,7 @@ function isOpenAlert(notice: Notice): boolean {
  * a row standing for several items, and "stays until fixed" for an open
  * alert, read or not.
  */
-export function whenLine(notice: Notice): string[] {
+function whenLine(notice: Notice): string[] {
   const grouped = notice.group !== null && notice.group.count > 1;
   const open = isOpenAlert(notice);
   const parts = [
