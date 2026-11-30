@@ -12,6 +12,8 @@
  */
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
+import { iconChosen } from "../inspector/style-inspector/icon-chosen";
+
 import type { PageCheck, PageCheckResult } from "./page-checks";
 import { eachRichTextNode, richTextWords } from "./rich-text-parts";
 
@@ -77,6 +79,17 @@ const WHY_EMPTY =
 const WHY_VAGUE =
   "People who list a page’s links hear only these words, out of context, so they can’t tell where it goes.";
 
+/**
+ * What an icon with nothing to read in its place says, for an Icon that links
+ * and for a Button that shows only an icon: the two are the same problem, so
+ * they read the same.
+ */
+const ICON_UNLABELLED = {
+  what: "Icon button has no label",
+  why: "Screen readers can’t read a picture of an icon, so people can’t tell what it does.",
+  todo: "Say what it does in Screen reader label, like “Open the menu”.",
+} as const;
+
 /** A Button with no words, or only vague ones. */
 function buttonFindings(node: BlockNode): PageCheckResult[] {
   if (bound(node, "ariaLabel")) return [];
@@ -99,6 +112,18 @@ function buttonFindings(node: BlockNode): PageCheckResult[] {
   if (bound(node, "label")) return [];
   const label = textOf(node.props.label);
   const fix = { tab: "content", id: "label" } as const;
+  // A Button showing only an icon, chosen or bound to a field: the icon is
+  // hidden from screen readers, so only a Screen reader label can name it,
+  // and that is where it opens.
+  if (label === "" && iconChosen(node)) {
+    return [
+      {
+        nodeId: node.id,
+        ...ICON_UNLABELLED,
+        fix: { tab: "content", id: "ariaLabel" },
+      },
+    ];
+  }
   if (label === "") {
     return [
       {
@@ -130,9 +155,7 @@ function iconFindings(node: BlockNode): PageCheckResult[] {
   return [
     {
       nodeId: node.id,
-      what: "Icon button has no label",
-      why: "Screen readers can’t read a picture of an icon, so people can’t tell what it does.",
-      todo: "Say what it does in Screen reader label, like “Open the menu”.",
+      ...ICON_UNLABELLED,
       fix: { tab: "content", id: "label" },
     },
   ];

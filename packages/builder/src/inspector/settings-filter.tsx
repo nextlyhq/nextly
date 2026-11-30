@@ -30,6 +30,7 @@ import {
   type SettingsFilter,
   type SettingTab,
 } from "./settings-index";
+import type { WidthPlace } from "./style-inspector/plain-parent-controls";
 import type { StyleSection } from "./style-inspector/style-inspector";
 
 /** The search and the toggle, and their setters. */
@@ -453,6 +454,8 @@ export interface ReportedStyle {
   readonly added?: ReadonlySet<string> | undefined;
   /** The rows kept out of view that stay where they were drawn. */
   readonly kept?: ReadonlySet<string> | undefined;
+  /** Where the block's Width field is drawn, so a search finds it there. */
+  readonly widthPlace?: WidthPlace | undefined;
 }
 
 /**
@@ -495,7 +498,8 @@ export function useReportStyle(
   parent: ParentArrangement | undefined = undefined,
   arranges: boolean | undefined = undefined,
   added: ReadonlySet<string> | undefined = undefined,
-  kept: ReadonlySet<string> | undefined = undefined
+  kept: ReadonlySet<string> | undefined = undefined,
+  widthPlace: WidthPlace | undefined = undefined
 ): void {
   const report = React.useContext(StyleReportContext);
   // Told only while the panel is filtered: unfiltered, nothing reads it, and
@@ -523,10 +527,11 @@ export function useReportStyle(
             arranges,
             added: now.added,
             kept: now.kept,
+            widthPlace,
           }
         : undefined
     );
-  }, [report, nodeId, signature, on, shared, parent, arranges]);
+  }, [report, nodeId, signature, on, shared, parent, arranges, widthPlace]);
   React.useEffect(() => () => report?.(undefined), [report]);
 }
 
