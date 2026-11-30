@@ -978,6 +978,10 @@ describe("the canvas frame while the site's page is on its way", () => {
     const { container, queryByText } = waitingFrame();
     const frame = frameIn(container);
     arrive(frame, SITE_PAGE);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(queryByText(LOADER)).toBeNull();
     await hydrate(frame);
     act(() => {
       vi.advanceTimersByTime(1_000);

@@ -186,6 +186,26 @@ describe("the editor's site canvas", () => {
     expect(result.current.canvasFallback).toBeNull();
   });
 
+  it("tries the route afresh for a language left and come back to, whatever was retried before", () => {
+    locale = { rtl: false, code: "en" };
+    const { result, rerender } = renderHook(() =>
+      useSiteCanvas({ canvasPath: "/{locale}/page-builder-canvas" })
+    );
+    act(() => result.current.retryCanvas());
+    const retried = result.current.canvasSource;
+    locale = { rtl: false, code: "fr" };
+    rerender();
+    locale = { rtl: false, code: "en" };
+    rerender();
+    // Not the source retried earlier, which the frame may hold a refusal
+    // against: back on a language, its route is loaded as on any other.
+    const back = result.current.canvasSource;
+    expect(back).not.toBe(retried);
+    expect(back !== undefined && "src" in back && back.src).toBe(
+      "/en/page-builder-canvas"
+    );
+  });
+
   it("writes the page in the direction of the language being edited", () => {
     locale = { rtl: true };
     const { result, rerender } = renderHook(() => useSiteCanvas({}));
@@ -223,12 +243,16 @@ describe("the note above a canvas without the site's layout", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("offers no retry for a route on another origin, which trying again can't change", () => {
-    render(<SiteLayoutNote fallback="other-origin" onRetry={vi.fn()} />);
+  it("offers to try again where the page could not be reached, as when the site's server is down a moment", () => {
+    // A request that failed leaves the frame a page it cannot reach, as a
+    // page on another origin does: the frame cannot tell the two apart.
+    const retry = vi.fn();
+    render(<SiteLayoutNote fallback="other-origin" onRetry={retry} />);
     expect(screen.getByRole("status").textContent).toBe(
-      "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Details"
+      "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Try again Details"
     );
-    expect(screen.queryByRole("button")).toBeNull();
+    screen.getByRole("button", { name: "Try again" }).click();
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it.each(["other-origin", "not-served", "not-ready"] as const)(

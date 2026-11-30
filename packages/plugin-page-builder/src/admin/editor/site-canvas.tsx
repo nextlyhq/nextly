@@ -11,8 +11,8 @@
  * nothing: that is every site that has not opted in, and a note there would
  * never go away. When a site has set the route and it cannot be shown, a note
  * above the canvas says so, because the page is then drawn without the site's
- * stylesheets and can differ from the published one. Where trying the route
- * again can help, the note offers it.
+ * stylesheets and can differ from the published one, and offers to try the
+ * route again.
  *
  * @module admin/editor/site-canvas
  */
@@ -139,11 +139,14 @@ export function useSiteCanvas(
     [path]
   );
   // The source "Try again" made, for the path it was made for: a new source
-  // per try, which the frame loads afresh.
+  // per try, which the frame loads afresh. Dropped once the path changes, so
+  // a language come back to is tried afresh rather than on a source the
+  // frame may hold a refusal against.
   const [retried, setRetried] = useState<{
     readonly path: string;
     readonly source: CanvasFrameSource;
   } | null>(null);
+  if (retried !== null && retried.path !== path) setRetried(null);
   const canvasSource =
     retried !== null && retried.path === path ? retried.source : firstTry;
   const [refused, setRefused] = useState<CanvasFrameFallback | null>(null);
@@ -183,10 +186,9 @@ export function CanvasLoading(): JSX.Element {
 
 /**
  * What the note above the canvas says when the site's canvas route cannot be
- * shown. A site that took too long is said as such, since the page usually
- * answers on a second try; for the other reasons the author can act on none,
- * so it says what they are looking at. Either way the Details link takes
- * whoever runs the site to the docs. The reason itself stays on the note as a
+ * shown. A site that took too long is said as such; for the other reasons it
+ * says what the author is looking at. Either way the author can try again,
+ * and the Details link takes whoever runs the site to the docs. The reason itself stays on the note as a
  * state, for a test or whoever debugs it.
  */
 const FALLBACK_NOTES: Readonly<Record<CanvasFrameFallback, string>> = {
@@ -197,16 +199,6 @@ const FALLBACK_NOTES: Readonly<Record<CanvasFrameFallback, string>> = {
   "other-origin":
     "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load.",
 };
-
-/**
- * Whether trying the route again can help: a page too slow to answer, or one
- * that answered with something else, such as an error while the site's
- * server restarts. A route on another origin stays there however often it is
- * tried.
- */
-function retryHelps(fallback: CanvasFrameFallback): boolean {
-  return fallback !== "other-origin";
-}
 
 /**
  * The note above a canvas drawn without the site's layout, or nothing while
@@ -228,13 +220,15 @@ export function SiteLayoutNote({
       data-canvas-state={`site-layout-${fallback}`}
     >
       {FALLBACK_NOTES[fallback]}{" "}
-      {retryHelps(fallback) ? (
-        <>
-          <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
-            Try again
-          </Button>{" "}
-        </>
-      ) : null}
+      {/*
+        Offered whatever the reason, since any of them can pass: a page too
+        slow to answer, one that answered with an error while the site's
+        server restarts, or a request that failed outright, which leaves the
+        frame a page it cannot reach, just as a page on another origin does.
+      */}
+      <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+        Try again
+      </Button>{" "}
       <a
         href={CANVAS_ROUTE_DOCS_HREF}
         target="_blank"

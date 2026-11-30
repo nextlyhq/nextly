@@ -7,7 +7,7 @@
  * global stylesheet reaches the canvas exactly as it reaches the published
  * page. While the route's page is on its way, a loader stands in its place;
  * where the route cannot be shown, the canvas draws on the editor's own blank
- * page and a note above it says why, with "Try again" where that can help.
+ * page and a note above it says why, with "Try again".
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  */
@@ -33,9 +33,6 @@ const BUILDER_URL = /\/admin\/singles\/homepage\/builder\?field=layout$/;
 const CANVAS_ROUTE = "/page-builder-canvas";
 /** What the note says when the route is set but cannot be shown. */
 const FALLBACK_NOTE =
-  "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Details";
-/** The same, where trying again can help. */
-const FALLBACK_NOTE_RETRY =
   "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Try again Details";
 /** What the note says when the site's page took too long to be ready. */
 const TOO_SLOW_NOTE =
@@ -300,7 +297,7 @@ test.describe("the canvas in the site's own layout", () => {
       "data-canvas-state",
       "site-layout-not-served"
     );
-    await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE_RETRY);
+    await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE);
     expect(await framePage(page)).toBe("about:srcdoc");
   });
 
@@ -402,7 +399,7 @@ test.describe("the canvas in the site's own layout", () => {
         : route.continue()
     );
     await openBuilder(page);
-    await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE_RETRY);
+    await expect(siteLayoutNote(page)).toHaveText(FALLBACK_NOTE);
     broken = false;
     await siteLayoutNote(page)
       .getByRole("button", { name: "Try again" })
