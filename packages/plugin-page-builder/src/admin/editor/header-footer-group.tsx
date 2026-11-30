@@ -26,7 +26,7 @@
  *
  * @module admin/editor/header-footer-group
  */
-import type { RegionArea } from "@nextlyhq/blocks-engine";
+import { layoutRelationId, type RegionArea } from "@nextlyhq/blocks-engine";
 import {
   headerAndFooterLabel,
   ONE_HEADER_WORDS,
@@ -56,6 +56,7 @@ import {
   type LayoutPageCount,
   type LayoutPageCountsResponse,
 } from "../../layout-counts-contract";
+import { countSetPages, type SetCountSite } from "../../layout-page-counts";
 import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
@@ -63,7 +64,10 @@ import {
   type SiteSettingsRead,
 } from "../../library-contract";
 import { useSetPictures } from "../header-footer-pictures";
-import { isOneHeaderSite } from "../layout-choice-view";
+import {
+  isOneHeaderSite,
+  type StoredLayoutChoice,
+} from "../layout-choice-view";
 import { duplicateLayout, renameLayout } from "../layout-writes-client";
 import {
   useMakeDefaultFlow,
@@ -121,28 +125,54 @@ function setNote(
 
 /**
  * The counts with the open page moved from the header & footer it is saved
- * with to the one its menu now names, before the Save stores it.
+ * with to the one its menu now names, before the Save stores it: the page
+ * counted by the server's own rule once as saved and once as chosen, so a
+ * draft chosen still counts it for the site default it falls back to.
  */
 function countsWithChoice(
   counts: LayoutPageCountsResponse | undefined,
   unsaved: UnsavedPageChoice | null,
-  defaultLayout: string | null
+  choices: LayoutChoicesResponse | undefined
 ): LayoutPageCountsResponse | undefined {
-  if (counts === undefined || unsaved === null) return counts;
-  const from = countedSetOf(unsaved.saved, defaultLayout);
-  const to = countedSetOf(unsaved.chosen, defaultLayout);
-  if (from === to) return counts;
+  if (counts === undefined || unsaved === null || choices === undefined) {
+    return counts;
+  }
+  const site: SetCountSite = {
+    defaultLayout: choices.meta.defaultLayout,
+    // A list cut short cannot say a set past it is unpublished, so the
+    // rule leaves such a page out of the default rather than guess.
+    published: {
+      ids: new Set(
+        choices.items.filter(set => set.published).map(set => set.id)
+      ),
+      complete: !choices.meta.more,
+    },
+  };
+  const asPage = (choice: StoredLayoutChoice) => ({
+    pages: [
+      {
+        id: "open-page",
+        layout: layoutRelationId(choice.layout),
+        noHeaderFooter: choice.noHeaderFooter,
+      },
+    ],
+    complete: true,
+  });
+  const sets = [
+    ...new Set([...Object.keys(counts), ...choices.items.map(set => set.id)]),
+  ];
+  const before = countSetPages(sets, asPage(unsaved.saved), site);
+  const after = countSetPages(sets, asPage(unsaved.chosen), site);
   const moved: Record<string, LayoutPageCount> = { ...counts };
-  const shift = (id: string | null, by: number) => {
-    const count = id === null ? undefined : moved[id];
-    if (id === null) return;
+  for (const id of sets) {
+    const by = (after[id]?.pages ?? 0) - (before[id]?.pages ?? 0);
+    if (by === 0) continue;
+    const count = counts[id];
     moved[id] = {
       pages: Math.max(0, (count?.pages ?? 0) + by),
       floor: count?.floor ?? false,
     };
-  };
-  shift(from, -1);
-  shift(to, 1);
+  }
   return moved;
 }
 
@@ -244,7 +274,7 @@ export function HeaderFooterGroup({
 
   const items = choices.data?.items ?? [];
   const defaultLayout = choices.data?.meta.defaultLayout ?? null;
-  const shownCounts = countsWithChoice(counts.data, unsaved, defaultLayout);
+  const shownCounts = countsWithChoice(counts.data, unsaved, choices.data);
   const oneHeader = choices.data !== undefined && isOneHeaderSite(choices.data);
   const open = !folds.folded.has(HEADER_FOOTER_GROUP);
   return (

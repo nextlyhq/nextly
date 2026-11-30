@@ -699,6 +699,30 @@ describe("a page's unsaved choice in the counts", () => {
     ]);
   });
 
+  it("counts a page choosing a draft for it and for the site default it falls back to, as the server does", () => {
+    answer([
+      set("main", "Main"),
+      set("campaign", "Campaign", { published: false }),
+    ]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        campaign: { pages: 0, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "campaign", noHeaderFooter: false },
+      })
+    );
+    // Still drawn inside the default until the draft is published, so
+    // still the default's page too.
+    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+    expect(rows()[1]?.textContent).toContain("Header & footer: Campaign1 page");
+  });
+
   it("reads the counts again once the page is saved", () => {
     answer([set("main", "Main"), set("landing", "Landing")]);
     render(<HeaderFooterGroup folds={folds} />);
