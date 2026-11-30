@@ -8,7 +8,9 @@
  * had then. A group a block gains writes nothing until it holds a value.
  *
  * `fixtures/stored-groups-before.txt` is the sheet the blocks compiled this
- * page to before, held as written, never read back from the blocks now.
+ * page to before, held as written, never read back from the blocks now: it
+ * was compiled by the engine and blocks of `dev` at 2461b6f978, before the
+ * standard groups.
  */
 import { readFileSync } from "node:fs";
 
