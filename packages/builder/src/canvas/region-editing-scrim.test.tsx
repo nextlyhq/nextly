@@ -62,6 +62,43 @@ describe("the dim over the page", () => {
   });
 });
 
+describe("the ring on the edited region", () => {
+  /** A canvas drawing a site header, and the dim for it. */
+  function withHeader(area: "header" | undefined) {
+    render(
+      <Canvas
+        document={page}
+        siteStyles={sheet as never}
+        render={{ styleContext: sheet } as never}
+        regions={[
+          {
+            area: "header",
+            document: { formatVersion: 1, kind: "component", nodes: [] },
+            label: "Site header, from the Main header & footer",
+            badge: "Site header · Main",
+            name: "Site header",
+          } as never,
+        ]}
+        overlay={<RegionEditingScrim area={area} onPress={vi.fn()} />}
+      />
+    );
+  }
+
+  it("rings the region in the warning amber while it is edited", () => {
+    withHeader("header");
+    expect(document.querySelector('[data-nx-region="header"]')).not.toBeNull();
+    const ring = document.querySelector(".nx-region-scrim__ring");
+    expect(ring?.getAttribute("data-nx-region-ring")).toBe("header");
+    // A mark of the chrome's, not the page's: heard by nothing.
+    expect(ring?.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("draws no ring while the region is only selected, or nothing is edited", () => {
+    withHeader(undefined);
+    expect(document.querySelector(".nx-region-scrim__ring")).toBeNull();
+  });
+});
+
 describe("what is dimmed around the region", () => {
   const whole = { x: 0, y: 0, width: 800, height: 2000 };
 

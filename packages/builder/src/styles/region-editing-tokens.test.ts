@@ -181,3 +181,61 @@ describe("the style box in the right panel", () => {
     expect(box).not.toMatch(/--nx-builder-warning/);
   });
 });
+
+describe("the ring and tag on a selected header or footer", () => {
+  /** The canvas frame's own sheet, where a region's marks are declared. */
+  const FRAME = stripComments(
+    readFileSync(
+      fileURLToPath(
+        new URL("../canvas/canvas-frame-sheet.ts", import.meta.url)
+      ),
+      "utf8"
+    )
+  );
+
+  /** The body of the frame sheet's rule whose prelude is exactly `prelude`. */
+  function frameRule(prelude: string): string {
+    const at = FRAME.indexOf(`${prelude} {`);
+    if (at === -1) throw new Error(`no frame rule ${prelude}`);
+    return FRAME.slice(at, FRAME.indexOf("}", at));
+  }
+
+  it("is the component purple, in both themes", () => {
+    // A region is a component shared by many pages: selected, it is marked
+    // in the component's purple; edited, in the warning amber.
+    const light = frameRule(".nx-canvas-region");
+    const dark = frameRule('.nx-canvas-region[data-nx-page-scheme="dark"]');
+    expect(light).toMatch(
+      /--nx-region-mark:\s*var\(--nx-builder-component-on-light\)/
+    );
+    expect(light).toMatch(
+      /--nx-region-mark-text:\s*var\(--nx-builder-component-text-on-light\)/
+    );
+    expect(dark).toMatch(
+      /--nx-region-mark:\s*var\(--nx-builder-component-on-dark\)/
+    );
+    expect(dark).toMatch(
+      /--nx-region-mark-text:\s*var\(--nx-builder-component-text-on-dark\)/
+    );
+  });
+
+  it.each([
+    [
+      "light",
+      "--nx-builder-component-on-light",
+      "--nx-builder-component-text-on-light",
+    ],
+    [
+      "dark",
+      "--nx-builder-component-on-dark",
+      "--nx-builder-component-text-on-dark",
+    ],
+  ] as const)(
+    "reads its tag at AA on the purple, %s",
+    (_theme, ground, words) => {
+      expect(
+        contrast(hexOf(words, "light"), hexOf(ground, "light"))
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  );
+});

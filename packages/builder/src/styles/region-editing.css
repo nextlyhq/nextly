@@ -93,3 +93,14 @@
   pointer-events: auto;
   cursor: default;
 }
+
+/* The edited region's ring: the warning amber on its edge, haloed so it reads
+   on whatever the region paints, over the region and passing the pointer
+   through, so its blocks are reached as before. */
+.nx-region-scrim__ring {
+  position: absolute;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 2px var(--nx-builder-warning),
+    inset 0 0 0 4px var(--nx-builder-halo);
+}
