@@ -35,6 +35,7 @@ import { usageBookkeeping } from "../usage-bookkeeping";
 import {
   documentCountOf,
   listDocumentsUsingEach,
+  type DocumentsUsing,
   type UsageCount,
 } from "../usage-count";
 import type { countThePages } from "../usage-count-after-migrate";
@@ -70,6 +71,37 @@ export interface UsageParts {
    * whole, for the component library's rows: one bounded read for every id.
    */
   readonly componentUsagesOf: () => ComponentUsageOf;
+}
+
+/** How many component ids one read of the usage index is asked about. */
+export const COMPONENT_USAGE_GROUP = 200;
+
+/**
+ * How many documents place each of `ids`, and whether each count is whole,
+ * read a group of ids at a time. A read of the index is bounded in rows, and
+ * reaching that bound makes every id it was asked about a floor; asked for a
+ * whole library of thousands at once, it would make every count a floor on
+ * the large sites the count matters most on. A group keeps each read to the
+ * ids it can answer whole.
+ */
+export async function componentUsageCounts(
+  ids: readonly string[],
+  readGroup: (group: readonly string[]) => Promise<Map<string, DocumentsUsing>>
+): Promise<Map<string, { count: number; complete: boolean }>> {
+  const counts = new Map<string, { count: number; complete: boolean }>();
+  const unique = [...new Set(ids)];
+  for (let start = 0; start < unique.length; start += COMPONENT_USAGE_GROUP) {
+    const found = await readGroup(
+      unique.slice(start, start + COMPONENT_USAGE_GROUP)
+    );
+    for (const [id, using] of found) {
+      counts.set(id, {
+        count: documentCountOf(using),
+        complete: using.complete,
+      });
+    }
+  }
+  return counts;
 }
 
 /** The usage readers over the definition's installed context. */
@@ -169,26 +201,24 @@ export function usageParts(def: Definition): UsageParts {
     });
   };
   /**
-   * The same count as `countPlacements`, for a whole library at once: every
-   * component asked in one bounded read of the index, as a page of shared
-   * styles is counted, never one read per component.
+   * The same count as `countPlacements`, for a whole library at once: the
+   * components asked in bounded reads of the index, a group of ids at a
+   * time, as a page of shared styles is counted; never one read per
+   * component.
    */
   const componentUsagesOf = (): ComponentUsageOf => async ids => {
-    const health = usageHealthService(requireInstalled);
-    const found = await listDocumentsUsingEach({
-      index: componentUsageIndex,
-      rows: usageTableRows(
-        requireInstalled().db,
-        usageTableOf(componentUsageIndex)
-      ),
-      referenceIds: ids,
-      health: await health.read(componentUsageIndex),
-    });
-    return new Map(
-      [...found].map(([id, using]) => [
-        id,
-        { count: documentCountOf(using), complete: using.complete },
-      ])
+    const health =
+      await usageHealthService(requireInstalled).read(componentUsageIndex);
+    return componentUsageCounts(ids, group =>
+      listDocumentsUsingEach({
+        index: componentUsageIndex,
+        rows: usageTableRows(
+          requireInstalled().db,
+          usageTableOf(componentUsageIndex)
+        ),
+        referenceIds: group,
+        health,
+      })
     );
   };
   return {
