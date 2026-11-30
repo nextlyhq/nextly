@@ -73,7 +73,11 @@ export function failureMessage(
     case "unreachable":
       return `Can't reach ${at}. Check that it is running and that the host and port in the connection string are right.`;
     case "login-refused":
-      return `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
+      // MySQL answers this for a login without rights on the database, and
+      // for a database that does not exist when the login may not see it.
+      return errorCode(error) === "ER_DBACCESS_DENIED_ERROR"
+        ? `${capitalise(at)} did not let this login use the database${target.database ? ` "${target.database}"` : ""}. Check that it exists and that the login may use it.`
+        : `${capitalise(at)} refused the login. Check the user name and password in the connection string.`;
     case "database-missing":
       return target.database
         ? `The database "${target.database}" doesn't exist on ${at}.`

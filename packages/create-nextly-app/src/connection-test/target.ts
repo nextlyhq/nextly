@@ -3,11 +3,17 @@
  * server's host and port and the database's name. Never the user name, the
  * password or the query, which `lib/connection-string.ts` keeps out of every
  * message.
+ *
+ * The server is read as the driver will read it, since it decides where a
+ * missing database may be created: node-postgres lets a `host` (and `port`)
+ * query parameter win over the URL's host, and mysql2 does not.
  */
+import { safeConnection } from "../lib/connection-string";
+
 import type { ServerDialect } from "./types";
 
 export interface Target {
-  /** `localhost:5432`, or `a socket` when the string names no host. */
+  /** `localhost:5432`, `a socket on this machine`, or a description when unnamed. */
   server: string;
   /** The database the string names, or undefined when it names none. */
   database: string | undefined;
@@ -25,7 +31,7 @@ const LOCAL_HOSTS = new Set(["localhost", "host.docker.internal"]);
  */
 export function isLocalHost(host: string): boolean {
   const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
-  if (bare === "" || LOCAL_HOSTS.has(bare)) return true;
+  if (LOCAL_HOSTS.has(bare)) return true;
   if (/^127(?:\.\d{1,3}){3}$/.test(bare)) return true;
   return bare === "::1" || bare === "0:0:0:0:0:0:0:1";
 }
@@ -36,36 +42,100 @@ const DEFAULT_PORTS: Record<ServerDialect, string> = {
   mysql: "3306",
 };
 
+/** A server the string does not name in a way that can be read safely. */
+const UNNAMED: Target = {
+  server: "the address in the connection string",
+  database: undefined,
+  onThisMachine: false,
+};
+
+/** The database's name, decoded as the dialect's driver decodes it. */
+function databaseName(
+  pathname: string,
+  dialect: ServerDialect
+): string | undefined {
+  const raw = pathname.replace(/^\//, "");
+  if (!raw) return undefined;
+  try {
+    return dialect === "postgresql" ? decodeURI(raw) : decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** A host as the driver reads it from the URL: percent-decoded, a socket path included. */
+function decodedHost(hostname: string): string {
+  try {
+    return decodeURIComponent(hostname);
+  } catch {
+    return hostname;
+  }
+}
+
+/** The target for `host`, or a socket when the host is a path. */
+function hostTarget(
+  host: string,
+  port: string,
+  database: string | undefined
+): Target {
+  if (host.startsWith("/")) {
+    return {
+      server: "a socket on this machine",
+      database,
+      onThisMachine: true,
+    };
+  }
+  return {
+    server: `${host}:${port}`,
+    database,
+    onThisMachine: isLocalHost(host),
+  };
+}
+
 /**
- * Reads `url`'s server and database. A string `URL` cannot read (a password
- * holding an unencoded `#`, say) gives an unnamed server that is not on this
- * machine, so nothing is ever created for it.
+ * Reads `url`'s server and database. A string whose credentials cannot be
+ * told from its host (a password holding an unencoded `/`, `?` or `#`) is
+ * left unnamed and is never on this machine: what reads as its host may be
+ * part of the password, and nothing is created for it.
  */
 export function readTarget(url: string, dialect: ServerDialect): Target {
+  const safe = safeConnection(url);
+  if (safe.endsWith("//***")) return UNNAMED;
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return {
-      server: "the server in the connection string",
-      database: undefined,
-      onThisMachine: false,
-    };
+    return UNNAMED;
   }
-  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-  // A socket: no host, or a `host=` query naming a path (PostgreSQL).
-  const socketHost = parsed.searchParams.get("host") ?? "";
-  if (parsed.hostname === "" || socketHost.startsWith("/")) {
-    return {
-      server: "a socket on this machine",
-      database: database || undefined,
-      onThisMachine: true,
-    };
+  // `URL`, as the drivers do, can read the user name as the host when the
+  // password holds a `/` or `#`; the safe form reads the credentials by
+  // position and leaves them out. A host the safe form does not show is
+  // part of the credentials.
+  if (!safe.toLowerCase().includes(parsed.hostname.toLowerCase())) {
+    return UNNAMED;
   }
+  const database = databaseName(parsed.pathname, dialect);
+  const host = decodedHost(parsed.hostname);
   const port = parsed.port || DEFAULT_PORTS[dialect];
-  return {
-    server: `${parsed.hostname}:${port}`,
-    database: database || undefined,
-    onThisMachine: isLocalHost(parsed.hostname),
-  };
+
+  if (dialect === "postgresql") {
+    // node-postgres copies the query into its settings first, so the last
+    // `host` and `port` there win over the URL's own.
+    const queryHost = parsed.searchParams.getAll("host").at(-1);
+    const queryPort = parsed.searchParams.getAll("port").at(-1);
+    if (queryHost) return hostTarget(queryHost, queryPort || port, database);
+    // No host at all: node-postgres asks PGHOST, then the default socket,
+    // which this string does not say. Named, but nothing is created there.
+    if (!host) {
+      return {
+        server: "the server your PostgreSQL settings name",
+        database,
+        onThisMachine: false,
+      };
+    }
+    return hostTarget(host, queryPort || port, database);
+  }
+
+  // mysql2 connects to localhost when the string names no host.
+  return hostTarget(host || "localhost", port, database);
 }

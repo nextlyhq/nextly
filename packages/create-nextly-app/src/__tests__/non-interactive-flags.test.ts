@@ -64,6 +64,9 @@ const allOutput = () => [...ui.out, ...printed].join("\n");
 describe("create-nextly-app without a terminal", () => {
   it("stdin closed and no flags: nothing written, the flag named", async () => {
     vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+    // A DATABASE_URL on the machine running the tests would answer for a
+    // missing --database-url.
+    vi.stubEnv("DATABASE_URL", "");
     const work = path.join(dir, "work");
     await mkdir(work);
 

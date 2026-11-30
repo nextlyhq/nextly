@@ -14,6 +14,8 @@ export const connectWithDriver: Connect = async (dialect, url) => {
     const client = new pg.Client({
       connectionString: url,
       connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+      // A server that stops answering mid-test must not hold the run.
+      query_timeout: CONNECT_TIMEOUT_MS,
     });
     // An error after connecting (the server going away) must not be an
     // unhandled event that ends the process.
@@ -37,7 +39,10 @@ export const connectWithDriver: Connect = async (dialect, url) => {
   });
   return {
     async rows(sql) {
-      const [rows] = await connection.query(sql);
+      const [rows] = await connection.query({
+        sql,
+        timeout: CONNECT_TIMEOUT_MS,
+      });
       return rows as Record<string, unknown>[];
     },
     async close() {

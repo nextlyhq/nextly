@@ -7,6 +7,8 @@
  */
 import * as p from "@clack/prompts";
 
+import { redactConnection } from "../lib/connection-string";
+
 import { createDatabase } from "./create-database";
 import { connectedLine, testConnection } from "./test-connection";
 import type { Connect, Connected, ServerDialect } from "./types";
@@ -67,12 +69,15 @@ export async function connectInteractively(
   let current = url;
   for (;;) {
     const result = await testConnection(dialect, current, connect);
+    // Every line about the string is masked, should a part of it read as
+    // the host or the database name.
+    const masked = (line: string) => redactConnection(line, current);
     if (result.ok) {
-      io.connected(connectedLine(result));
+      io.connected(masked(connectedLine(result)));
       if (result.variantWarning) io.warn(result.variantWarning);
       return { outcome: "connected", url: current, result };
     }
-    io.failed(result.message);
+    io.failed(masked(result.message));
 
     const options: { value: AfterFailure; label: string }[] = [];
     if (result.canCreate && result.database) {
@@ -91,7 +96,7 @@ export async function connectInteractively(
     if (choice === "back") return { outcome: "back" };
     if (choice === "create") {
       const problem = await createDatabase(dialect, current, connect);
-      if (problem) io.failed(problem);
+      if (problem) io.failed(masked(problem));
       continue;
     }
     if (choice === "change") {

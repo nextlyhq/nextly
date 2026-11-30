@@ -69,6 +69,9 @@ beforeEach(async () => {
   await mkdir(work);
   fakes = await installFakeManagers(dir);
   vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+  // A DATABASE_URL on the machine running the tests would answer for a
+  // missing --database-url.
+  vi.stubEnv("DATABASE_URL", "");
 });
 afterEach(async () => {
   vi.restoreAllMocks();

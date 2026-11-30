@@ -119,4 +119,20 @@ describe("the connection test before anything is written", () => {
     expect(await exists(path.join(work, "my-app"))).toBe(false);
     holdsNoSecret(allOutput());
   });
+
+  it("leaves a DATABASE_URL for another database unused, saying so, rather than refusing for it", async () => {
+    vi.stubEnv("DATABASE_URL", "file:./dev.db");
+    const code = await runCli(
+      ["my-app", "-t", "blank", "-d", "postgresql", ...HERMETIC],
+      { cwd: work }
+    );
+    expect(code).toBe(1);
+    expect(allOutput()).toContain(
+      "DATABASE_URL is not a PostgreSQL connection string, so it was not used."
+    );
+    // Refused as before, for the string this run was not given.
+    expect(allOutput()).toContain("--database-url <url>");
+    expect(allOutput()).not.toContain("but --database is postgresql");
+    expect(await exists(path.join(work, "my-app"))).toBe(false);
+  });
 });

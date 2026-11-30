@@ -119,6 +119,60 @@ describe("where the server is", () => {
     }
   });
 
+  it("reads the server as each driver does: PostgreSQL's host query wins, MySQL's is ignored", () => {
+    // node-postgres connects to the query's host, so that is the one judged.
+    expect(
+      readTarget("postgresql://u:p@localhost/newdb?host=10.0.0.5", "postgresql")
+    ).toEqual({
+      server: "10.0.0.5:5432",
+      database: "newdb",
+      onThisMachine: false,
+    });
+    expect(
+      readTarget("postgresql:///newdb?host=prod.example.com", "postgresql")
+        .onThisMachine
+    ).toBe(false);
+    expect(
+      readTarget(
+        "postgresql:///site?host=%2Fvar%2Frun%2Fpostgresql",
+        "postgresql"
+      )
+    ).toMatchObject({
+      server: "a socket on this machine",
+      onThisMachine: true,
+    });
+    // No host at all: PGHOST may name any server, so nothing is created.
+    expect(readTarget("postgresql:///newdb", "postgresql").onThisMachine).toBe(
+      false
+    );
+    // mysql2 keeps the URL's host whatever the query says.
+    expect(
+      readTarget("mysql://root@db.example.com/x?host=localhost", "mysql")
+        .onThisMachine
+    ).toBe(false);
+  });
+
+  it("names no server for a string whose password hides where the host starts, and never throws", async () => {
+    for (const url of [
+      "postgresql://admin:/s3cret@prod.example.com/db",
+      "postgresql://admin:1234#x@prod.example.com/db",
+    ]) {
+      expect(readTarget(url, "postgresql")).toMatchObject({
+        server: "the address in the connection string",
+        onThisMachine: false,
+      });
+      const result = await testConnection(
+        "postgresql",
+        url,
+        fakeConnect({ refuse: failure("ENOTFOUND") })
+      );
+      expect(!result.ok && result.message).not.toMatch(/admin|s3cret|1234/);
+    }
+    expect(() =>
+      readTarget("postgresql://localhost/%ZZ", "postgresql")
+    ).not.toThrow();
+  });
+
   it("names the server and database only, with the dialect's port when none is given", () => {
     expect(readTarget(SECRET_URL, "postgresql")).toEqual({
       server: "localhost:5440",
@@ -197,6 +251,17 @@ describe("why a connection failed", () => {
     expect(classify(failure("3D000"))).toBe("database-missing");
     expect(classify(failure("ER_BAD_DB_ERROR"))).toBe("database-missing");
     expect(classify(failure("XX000"))).toBe("other");
+  });
+
+  it("does not blame the password when MySQL refuses the database to this login", async () => {
+    const result = await testConnection(
+      "mysql",
+      "mysql://app@localhost:3307/site",
+      fakeConnect({ refuse: failure("ER_DBACCESS_DENIED_ERROR") })
+    );
+    expect(!result.ok && result.message).toBe(
+      'The MySQL server at localhost:3307 did not let this login use the database "site". Check that it exists and that the login may use it.'
+    );
   });
 });
 

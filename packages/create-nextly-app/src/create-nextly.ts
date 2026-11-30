@@ -228,16 +228,31 @@ export async function createNextly(
 
   // --- PostgreSQL or MySQL with no string given reads DATABASE_URL ---
   //
-  // As the app will once it runs. Read here so a run without a terminal does
-  // not count the string as missing, and checked below like a given one.
+  // As the app will once it runs. Here for a run that asks no questions, so
+  // it does not count the string as missing; a run that asks the connection
+  // question falls back to it only when the answer is empty. A DATABASE_URL
+  // for another database (a SQLite file, say) is left alone rather than
+  // refused: it was set for something else, not given to this run.
   const environmentUrl = process.env.DATABASE_URL?.trim();
+  /** DATABASE_URL when it is a string for `database`; undefined otherwise. */
+  const environmentUrlFor = (database: DatabaseType) =>
+    environmentUrl && !connectionMismatch(database, environmentUrl)
+      ? environmentUrl
+      : undefined;
   if (
     options.databaseUrl === undefined &&
     environmentUrl &&
+    (options.interactive === false || defaults) &&
     options.projectType !== "plugin" &&
     (options.database === "postgresql" || options.database === "mysql")
   ) {
-    options = { ...options, databaseUrl: environmentUrl };
+    if (connectionMismatch(options.database, environmentUrl)) {
+      p.log.warn(
+        `DATABASE_URL is not a ${options.database === "postgresql" ? "PostgreSQL" : "MySQL"} connection string, so it was not used.`
+      );
+    } else {
+      options = { ...options, databaseUrl: environmentUrl };
+    }
   }
 
   // --- The connection string agrees with the database ---
@@ -581,7 +596,7 @@ export async function createNextly(
   } else if (defaults) {
     // Defaults mode for PG/MySQL: DATABASE_URL, else a placeholder the
     // person sets in .env.
-    databaseUrl = environmentUrl || database.connectionUrl;
+    databaseUrl = environmentUrlFor(databaseType) || database.connectionUrl;
   } else {
     const placeholders: Record<string, string> = {
       postgresql: "postgresql://user:password@localhost:5432/nextly",
@@ -603,7 +618,8 @@ export async function createNextly(
     }
 
     // The answer, else DATABASE_URL, else a placeholder.
-    databaseUrl = url?.trim() || environmentUrl || database.connectionUrl;
+    databaseUrl =
+      url?.trim() || environmentUrlFor(databaseType) || database.connectionUrl;
   }
 
   // --- The connection is tested before anything is written ---
@@ -624,14 +640,27 @@ export async function createNextly(
         error_code: "unknown",
         duration_ms: Date.now() - overallStartedAt,
       });
+      // Masked as every other message about the string is, should a part of
+      // it read as the host or the database's name.
       p.cancel(
-        tested.cause === "database-missing" && tested.database
-          ? `${tested.message} Create it, then run again.`
-          : tested.message
+        scrubbed(
+          redactConnection(
+            tested.cause === "database-missing" && tested.database
+              ? `${tested.message} Create it, then run again.`
+              : tested.message,
+            databaseUrl
+          ),
+          commandArguments
+        )
       );
       process.exit(1);
     }
-    p.log.success(connectedLine(tested));
+    p.log.success(
+      scrubbed(
+        redactConnection(connectedLine(tested), databaseUrl),
+        commandArguments
+      )
+    );
     if (tested.variantWarning) p.log.warn(tested.variantWarning);
     if (tested.existingTables) {
       p.log.warn(
