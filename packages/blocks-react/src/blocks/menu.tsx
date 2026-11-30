@@ -21,7 +21,9 @@
  * A Menu with no link to draw draws nothing on the page a visitor is
  * served. Where an author is looking (the editor's canvas), it draws an empty
  * landmark box instead, which the editor draws its first question and its
- * empty state over.
+ * empty state over. A new site's starter Menu, made before the site had any
+ * page, draws grey sample links there instead, until its links are first
+ * written.
  *
  * @module blocks/menu
  */
@@ -107,6 +109,75 @@ function emptyMenu(
   );
 }
 
+/**
+ * The attribute on a sample link, which the editor's canvas greys and tags
+ * "Sample" by the rule it keeps for a Collection list's sample items. Spelled
+ * as that block spells it; the canvas sheet's test draws both blocks to find
+ * it, so the spellings cannot drift apart unseen.
+ */
+const SAMPLE_ATTRIBUTE = "data-nx-list-sample";
+
+/** What the sample links read: stand-ins for the pages a site will have. */
+const SAMPLE_LABELS = ["Page 1", "Page 2", "Page 3"] as const;
+
+/**
+ * Whether a Menu draws sample links where an author is looking: one stored
+ * asking for them, whose links were never written. Any write of its links,
+ * even one that empties them, stores the list, so a Menu an author emptied
+ * shows the empty state, not samples.
+ */
+function drawsSamples(props: MenuProps): boolean {
+  return props.samplesWhenEmpty === true && props.links === undefined;
+}
+
+/**
+ * A starter Menu's sample links, where an author is looking: three grey
+ * stand-ins, tagged "Sample" by the canvas, in a list laid out as the
+ * menu's links are. Not links: there is nothing to follow and nothing is
+ * saved. Their layout is written on them, because the block's own rules are
+ * left out of the stylesheet while it holds no links. Nothing on a page a
+ * visitor is served.
+ */
+function sampleMenu(
+  ctx: PageContext,
+  className: string,
+  partClass: (part: string) => string
+): ReactElement | null {
+  if (ctx.diagnostics !== true) return null;
+  return (
+    <nav className={className} aria-label={MENU_NAME}>
+      <ul
+        className={partClass("list")}
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: "1rem",
+          rowGap: "0.5rem",
+          listStyleType: "none",
+          margin: 0,
+          padding: 0,
+        }}
+      >
+        {SAMPLE_LABELS.map(label => (
+          <li
+            key={label}
+            className={partClass("item")}
+            {...{ [SAMPLE_ATTRIBUTE]: "" }}
+          >
+            <span
+              className={partClass("link")}
+              style={{ display: "inline-flex", minHeight: "24px" }}
+            >
+              {label}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 /** A Menu's props, as stored. @experimental */
 export interface MenuProps {
   /** Its links, each a record `menuLinksOf` reads. */
@@ -125,6 +196,14 @@ export interface MenuProps {
   phoneMenuOpens?: "below" | "full";
   /** How its links are laid out: across (the default), or down. */
   direction?: "across" | "down";
+  /**
+   * Set by a new site's starter header on a Menu it made before the site had
+   * any page: while its links were never written, the editor's canvas draws
+   * grey sample links in its place, as a starter list of pages did. Never
+   * shown in the panel; the published page draws nothing for it.
+   * @experimental
+   */
+  samplesWhenEmpty?: boolean;
 }
 
 /** An entry a link names, by reference. */
@@ -267,8 +346,13 @@ async function renderMenu({
 }: BlockRenderArgs<MenuProps>): Promise<ReactElement | null> {
   const links = menuLinksOf(props.links);
   // An empty menu draws nothing on the page: no empty landmark, and no
-  // sample link stands in. The canvas gets its box.
-  if (links.length === 0) return emptyMenu(ctx, className, "none");
+  // sample link stands in. The canvas gets its box, or a starter Menu's
+  // samples.
+  if (links.length === 0) {
+    return drawsSamples(props)
+      ? sampleMenu(ctx, className, partClass)
+      : emptyMenu(ctx, className, "none");
+  }
   const pageRef = pageRefOf(ctx);
   // Every picked entry and the page's own, in one ask: the page's address
   // is what a typed link and the "Current area" look compare with.

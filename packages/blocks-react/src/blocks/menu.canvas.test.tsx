@@ -34,10 +34,14 @@ async function html(element: ReactElement): Promise<string> {
 function menuDocument(
   links: readonly Record<string, unknown>[]
 ): BlockDocument {
+  return menuWith({ links });
+}
+
+function menuWith(props: Record<string, unknown>): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",
-    nodes: [{ id: "menu", type: "core/menu", version: 1, props: { links } }],
+    nodes: [{ id: "menu", type: "core/menu", version: 1, props }],
   } as BlockDocument;
 }
 
@@ -147,5 +151,62 @@ describe("core/menu with no links", () => {
 
   it("offers a shadow, as every block with a box does", () => {
     expect(menu.supports?.shadow).toBe(true);
+  });
+});
+
+describe("a new site's starter Menu, made before the site had pages", () => {
+  /** As the starter header stores it: its links never written. */
+  const seeded = { samplesWhenEmpty: true };
+
+  it("draws three grey sample links on the canvas, each tagged as a sample, and no empty state", async () => {
+    const body = await drawn(menuWith(seeded), true);
+    const nav = body.querySelector("nav");
+    expect(nav?.getAttribute("data-nx-node")).toBe("menu");
+    // Not the empty box the editor draws "No links yet" over.
+    expect(body.querySelector("[data-nx-menu-empty]")).toBeNull();
+    const samples = [...body.querySelectorAll("[data-nx-list-sample]")];
+    expect(samples.map(sample => sample.textContent)).toEqual([
+      "Page 1",
+      "Page 2",
+      "Page 3",
+    ]);
+    // Stand-ins, not links: nothing to follow, nothing saved.
+    expect(body.querySelector("a")).toBeNull();
+    expect(samples.every(sample => sample.tagName === "LI")).toBe(true);
+  });
+
+  it("draws nothing on the published page", async () => {
+    const body = await drawn(menuWith(seeded), false);
+    expect(body.querySelector("nav")).toBeNull();
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.textContent).toBe("");
+  });
+
+  it("stops drawing samples once its links are written: emptied again, it shows the empty state", async () => {
+    // An author added links, then removed every one: the list is stored.
+    const body = await drawn(menuWith({ ...seeded, links: [] }), true);
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(
+      body
+        .querySelector("[data-nx-menu-empty]")
+        ?.getAttribute("data-nx-menu-empty")
+    ).toBe("none");
+  });
+
+  it("draws its real links, not samples, once it has some", async () => {
+    const body = await drawn(
+      menuWith({ ...seeded, links: [{ id: "a", label: "A", href: "/a" }] }),
+      true
+    );
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.querySelector("nav a")?.textContent).toBe("A");
+  });
+
+  it("still declares that it draws nothing, so the published page carries none of its rules", () => {
+    expect(menu.rendersNothing?.(seeded)).toBe(true);
+  });
+
+  it("is not a setting an author sees in the panel", () => {
+    expect(Object.keys(menu.props ?? {})).not.toContain("samplesWhenEmpty");
   });
 });
