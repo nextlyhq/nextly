@@ -382,7 +382,7 @@ interface UserFieldStore {
 }
 
 /**
- * One custom user field, Department, made as the user fields page makes one
+ * One custom user field, Job title, made as the user fields page makes one
  * in development: its definition, then its column in the users' extension
  * table. A fresh database gets it, so a production build of the playground
  * has a field made before it was deployed, whose values its user forms save
@@ -391,9 +391,9 @@ interface UserFieldStore {
 async function seedUserFields(nextly: UserFieldStore): Promise<void> {
   const found = await nextly.userFields.find();
   const fields = Array.isArray(found) ? found : (found.items ?? []);
-  if (fields.some(field => field.name === "department")) return;
+  if (fields.some(field => field.name === "jobTitle")) return;
   await nextly.userFields.create({
-    data: { name: "department", label: "Department", type: "text" },
+    data: { name: "jobTitle", label: "Job title", type: "text" },
   });
   // The column, as the admin's save makes it after the definition.
   const schema = getService("userExtSchemaService");

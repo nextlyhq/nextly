@@ -68,14 +68,17 @@ describe("a user-field save's right to create the lock table", () => {
 
   it("is never reached in production, where the save is refused first", async () => {
     vi.stubEnv("NODE_ENV", "production");
+    // This case's own service, so a call made by an earlier case is not read.
+    const createField = vi.fn().mockResolvedValue({ id: "f1", name: "bio" });
+    vi.mocked(getUserFieldDefinitionServiceFromDI).mockReturnValue({
+      createField,
+    } as unknown as ReturnType<typeof getUserFieldDefinitionServiceFromDI>);
+
     await expect(
       dispatchUserFields("createField", {}, { name: "bio", type: "text" })
     ).rejects.toMatchObject({ code: "BUILDER_DISABLED" });
     expect(withSchemaChangeExcluded).not.toHaveBeenCalled();
-    expect(
-      vi.mocked(getUserFieldDefinitionServiceFromDI).mock.results[0]?.value
-        .createField
-    ).not.toHaveBeenCalled();
+    expect(createField).not.toHaveBeenCalled();
   });
 
   it("is asked for in development", async () => {

@@ -12,7 +12,7 @@ import { test } from "../support/visible";
  * A user field's definition is schema (a column of the users' extension
  * table), so production refuses to change it, as it refuses the builder's
  * changes; the definitions and every user's values stay readable and
- * writable. The field the form saves, Department, is made by the playground's
+ * writable. The field the form saves, Job title, is made by the playground's
  * seed in development, before the build, as a site's own fields are made
  * before it is deployed.
  *
@@ -22,7 +22,7 @@ import { test } from "../support/visible";
 const API = "/admin/api";
 
 /** Distinctive per run, so reading it back cannot be a coincidence. */
-const DEPARTMENT = `Sales ${Date.now().toString(36)}`;
+const JOB_TITLE = `Editor ${Date.now().toString(36)}`;
 
 /** The user fields addresses an admin could open by hand. */
 const ADDRESSES = [
@@ -68,7 +68,7 @@ test.describe("custom user fields on a production build", () => {
     }
 
     // 3. A field change sent anyway is refused, and the definitions are
-    // still read, Department among them.
+    // still read, Job title among them.
     const refused = await page.request.post(`${API}/user-fields`, {
       data: { name: "qa_probe", label: "QA probe", type: "text" },
     });
@@ -81,23 +81,23 @@ test.describe("custom user fields on a production build", () => {
     const listed = await page.request.get(`${API}/user-fields`);
     expect(listed.ok()).toBe(true);
     const fields = JSON.stringify(await listed.json());
-    expect(fields).toContain("department");
+    expect(fields).toContain("jobTitle");
     expect(fields).not.toContain("qa_probe");
 
-    // 4. The user edit form saves a value in the custom field, kept on reload.
+    // 4. The user edit form saves a value in the custom field, kept when the
+    // user is opened again (a save returns to the Users list).
     const id = await ownId(page);
     await gotoAdmin(page, `/users/edit/${id}`);
-    const department = page.getByRole("textbox", { name: "Department" });
-    await expect(department).toBeVisible({ timeout: 30_000 });
-    await department.fill(DEPARTMENT);
+    const jobTitle = page.getByRole("textbox", { name: "Job title" });
+    await expect(jobTitle).toBeVisible({ timeout: 30_000 });
+    await jobTitle.fill(JOB_TITLE);
     await page.getByRole("button", { name: /^(Save|Update)/ }).click();
-    await expect(
-      page.getByText(/updated/i).first(),
-      "the save is confirmed"
-    ).toBeVisible({ timeout: 30_000 });
-    await page.reload();
-    await expect(page.getByRole("textbox", { name: "Department" })).toHaveValue(
-      DEPARTMENT,
+    await page.waitForURL(url => url.pathname === "/admin/users", {
+      timeout: 30_000,
+    });
+    await gotoAdmin(page, `/users/edit/${id}`);
+    await expect(page.getByRole("textbox", { name: "Job title" })).toHaveValue(
+      JOB_TITLE,
       { timeout: 30_000 }
     );
   });
