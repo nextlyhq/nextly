@@ -570,6 +570,20 @@
   white-space: nowrap;
 }
 
+/*
+ * A box too narrow for "Add a block" (an empty Box beside others in a Row,
+ * at the canvas's zoom) keeps its "+" alone rather than a cut-off "A…": the
+ * button's name still says what it does and where.
+ */
+.nx-empty-container-appenders__button {
+  container-type: inline-size;
+}
+@container (max-width: 8rem) {
+  .nx-empty-container-appenders__words {
+    display: none;
+  }
+}
+
 /* No ground of its own on hover: the overlay over the whole box says it,
    and a box behind the plate would sit on the site's colour. */
 .nx-empty-container-appenders__button:hover {
