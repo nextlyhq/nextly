@@ -31,6 +31,7 @@
  * @module templates/article-start
  */
 import {
+  conditionFieldKind,
   conditionIssues,
   ENTRY_CONTENT_FIELD_PROP,
   ENTRY_CONTENT_TYPE,
@@ -111,7 +112,7 @@ export function articleStartOf(
   visitorFields?: ListFields
 ): ArticleStart {
   const fields = storedFields(record);
-  const title = titleOf(record);
+  const title = titleOf(record, fields);
   const image = fields.find(isOneImage);
   const date = datedField(fields);
   const { blocksBody, richBody } = bodiesOf(fields);
@@ -185,10 +186,16 @@ function storedFields(record: unknown): StoredField[] {
 }
 
 /** The title field's name, where the collection names one holding text. */
-function titleOf(record: unknown): string | undefined {
+function titleOf(
+  record: unknown,
+  fields: readonly StoredField[]
+): string | undefined {
   if (typeof record !== "object" || record === null) return undefined;
   const title = titleFieldIn(record);
-  return title?.kind === "text" ? title.name : undefined;
+  if (title?.kind !== "text") return undefined;
+  // A title field holding several values can't fill one heading's text.
+  const declared = fields.find(field => field.name === title.name);
+  return declared?.hasMany === true ? undefined : title.name;
 }
 
 /**
@@ -343,7 +350,7 @@ function usedWhen(
   field: StoredField,
   bodies: BodyConditions
 ): Condition | undefined {
-  const shown = adminCondition(field);
+  const shown = adminCondition(field, bodies);
   const candidates: Condition[] = [
     ...(shown === undefined ? [] : [shown]),
     { field: field.name, op: "exists" },
@@ -377,21 +384,51 @@ function accepted(condition: Condition, bodies: BodyConditions): boolean {
  * `{ field, equals }`. An operator a block's condition has no match for is
  * none.
  */
-function adminCondition(field: StoredField): Condition | undefined {
+function adminCondition(
+  field: StoredField,
+  bodies: BodyConditions
+): Condition | undefined {
   const shown = recordOf(recordOf(field.admin)?.condition);
   const on = shown?.field;
   if (shown === undefined || typeof on !== "string" || on === "") {
     return undefined;
   }
+  if (!onOneValue(on, bodies)) return undefined;
   const legacy = shown.operator === undefined && shown.equals !== undefined;
   const operator = legacy ? "equals" : (shown.operator ?? "equals");
   const value = legacy ? shown.equals : shown.value;
   const op =
     typeof operator === "string" ? ADMIN_OPERATORS[operator] : undefined;
   if (op === undefined) return undefined;
-  return op.takesValue
-    ? { field: on, op: op.op, value }
-    : { field: on, op: op.op };
+  if (!op.takesValue) return { field: on, op: op.op };
+  // The admin reads a missing value as "", equal to an empty one, and a
+  // block reads every empty value as equal to nothing: only a value that is
+  // set compares the same way on both.
+  return isSetValue(value) ? { field: on, op: op.op, value } : undefined;
+}
+
+/**
+ * Whether `name` holds one value of a kind a block's condition compares, as
+ * visitors read it. The admin reads a list or a rich value as text, and a
+ * block reads an empty list or passage as empty, so a test on either could
+ * show one body in the form and the other on the page.
+ */
+function onOneValue(name: string, bodies: BodyConditions): boolean {
+  const shape = bodies.fields.readable.find(each => each.name === name);
+  return (
+    shape !== undefined &&
+    shape.hasMany !== true &&
+    conditionFieldKind(shape) !== "other"
+  );
+}
+
+/** A comparison value that is set: words, a number or a yes or no. */
+function isSetValue(value: unknown): boolean {
+  return (
+    (typeof value === "string" && value !== "") ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
 }
 
 /**

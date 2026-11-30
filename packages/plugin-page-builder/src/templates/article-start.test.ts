@@ -228,6 +228,16 @@ describe("a part whose field the collection lacks", () => {
     expect(articleStartOf(numbered).connects).toEqual(["body"]);
   });
 
+  it("leaves the title out where the title field holds several values", () => {
+    const record = withFields([
+      { name: "names", type: "text", hasMany: true },
+      { name: "body", type: "richText" },
+    ]);
+    const listed = { ...record, admin: { useAsTitle: "names" } };
+    expect(partsOf(listed).map(part => part.type)).toEqual(["core/rich-text"]);
+    expect(articleStartOf(listed).connects).toEqual(["body"]);
+  });
+
   it("is an empty template where the collection has nothing to connect", () => {
     const start = articleStartOf(
       withFields([{ name: "count", type: "number" }])
@@ -384,6 +394,40 @@ describe("which field fills each part", () => {
     expect(bodyOf({ field: "rank", operator: "lessThan", value: 1 })).toEqual(
       hasContent
     );
+  });
+
+  it("falls back where an empty value, or a field holding several, would be read differently", () => {
+    const record = (condition: Record<string, unknown>) =>
+      withFields([
+        { name: "kind", type: "text" },
+        { name: "labels", type: "text", hasMany: true },
+        { name: "body", type: "richText", admin: { condition } },
+        { name: "layout", type: "blocks" },
+      ]);
+    const hasContent = [[{ field: "body", op: "exists" }]];
+    const bodyOf = (condition: Record<string, unknown>) => {
+      const made = record(condition);
+      const visitors = visitorsOf(made);
+      // The text field holding several values, as a visitor reads it.
+      const readable = visitors.readable.map(shape =>
+        shape.name === "labels" ? { ...shape, hasMany: true as const } : shape
+      );
+      return partsOf(made, { ...visitors, readable }).at(-1)?.shownWhen;
+    };
+    // The admin reads a missing value as "" and so equal to it; a block
+    // reads every empty value as equal to nothing.
+    expect(bodyOf({ field: "kind", equals: "" })).toEqual(hasContent);
+    expect(bodyOf({ field: "kind", operator: "notEquals", value: "" })).toEqual(
+      hasContent
+    );
+    // The admin reads an empty list as set; a block reads it as empty.
+    expect(bodyOf({ field: "labels", operator: "isNotEmpty" })).toEqual(
+      hasContent
+    );
+    // The control: a value that is set is carried over.
+    expect(bodyOf({ field: "kind", equals: "long" })).toEqual([
+      [{ field: "kind", op: "equals", value: "long" }],
+    ]);
   });
 
   it("falls back to where the body has content when the save would refuse the admin's condition", () => {
