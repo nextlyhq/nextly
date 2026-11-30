@@ -40,6 +40,7 @@ import {
 import { useEditorState, type EditorState } from "../../editor-state";
 import {
   planChildWidth,
+  planChildWidthReset,
   type ChildFit,
   type LayoutTiers,
   type LayoutValues,
@@ -506,6 +507,42 @@ describe("a Button style, edited on its own", () => {
     expect(rowsOf("size")).toEqual(
       expect.arrayContaining(["width", "minWidth", "maxWidth"])
     );
+  });
+});
+
+describe("Width's reset at a device", () => {
+  /** Desktop's values beneath, a Tablet's own over them. */
+  function tiersOf(desktop: LayoutValues, tablet: LayoutValues): LayoutTiers {
+    return {
+      order: ["base", "md"],
+      own: device => (device === "md" ? tablet : desktop),
+      inForce: device =>
+        device === "md" ? { ...desktop, ...tablet } : desktop,
+    };
+  }
+
+  it("clears what Width and Align wrote there, and keeps a margin that is spacing", () => {
+    const writes = planChildWidthReset(
+      tiersOf(
+        { width: "600px", marginInlineStart: "auto" },
+        { width: "300px", marginInlineStart: "auto", marginInlineEnd: "12px" }
+      ),
+      "md",
+      "flow"
+    );
+    expect(writes).toEqual([
+      { device: "md", property: "width", value: null },
+      { device: "md", property: "marginInlineStart", value: null },
+    ]);
+  });
+
+  it("offers nothing where no value beneath would show through", () => {
+    expect(
+      planChildWidthReset(tiersOf({}, { width: "300px" }), "md", "flow")
+    ).toEqual([]);
+    expect(
+      planChildWidthReset(tiersOf({ width: "600px" }, {}), "base", "flow")
+    ).toEqual([]);
   });
 });
 
