@@ -206,8 +206,8 @@ test.describe("the chrome's words", () => {
         "Add a block"
       );
       await expect(
-        start.getByRole("button", { name: "Insert a saved section" })
-      ).toHaveText("Insert a saved section");
+        start.getByRole("button", { name: "Add a saved section" })
+      ).toHaveText("Add a saved section");
       await expect(start).toContainText("or drag a block here");
       retired.push(...(await retiredSaid(page, "the start area")));
 

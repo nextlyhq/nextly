@@ -357,7 +357,7 @@ test.describe("focus rings", () => {
       }
       expect(judged, "the bar's controls reached by Tab").toBeGreaterThan(8);
 
-      for (const name of ["Add a block", "Insert a saved section"]) {
+      for (const name of ["Add a block", "Add a saved section"]) {
         const button = start.getByRole("button", { name });
         await button.focus();
         // Focused by keyboard, as a ring is drawn for.
