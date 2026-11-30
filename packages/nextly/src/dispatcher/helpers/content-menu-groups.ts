@@ -20,10 +20,8 @@ import { container } from "../../di/container";
 import type { GeneralSettingsService } from "../../services/general-settings/general-settings-service";
 
 /** The admin options of a listed row, when it carries any as an object. */
-function adminOf(
-  row: Record<string, unknown>
-): Record<string, unknown> | undefined {
-  const admin = row.admin;
+function adminOf(row: object): Record<string, unknown> | undefined {
+  const admin = (row as { admin?: unknown }).admin;
   return typeof admin === "object" && admin !== null && !Array.isArray(admin)
     ? (admin as Record<string, unknown>)
     : undefined;
@@ -55,7 +53,7 @@ async function siteCustomGroups(): Promise<NamedCustomGroup[]> {
  * a registry may hand out the rows it keeps. The settings are read only when
  * some row still sets `sidebarGroup`, the one case that needs their names.
  */
-export async function withContentMenuGroups<T extends Record<string, unknown>>(
+export async function withContentMenuGroups<T extends object>(
   rows: readonly T[]
 ): Promise<T[]> {
   const needsNames = rows.some(
