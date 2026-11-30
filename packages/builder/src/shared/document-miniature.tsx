@@ -403,6 +403,50 @@ const HOLDER_LOOKS = new Set(["visibility", "pointer-events"]);
 /** The name of the page timing each plain copy records. */
 const COPY_MEASURE = "nx-picture-copy";
 
+/**
+ * A `::before` or `::after` the original was drawn with and its copy lost
+ * with its tag (a menu's caret drawn by `summary::after`), drawn as a real
+ * span in the same place, with its look and, where it is one, its text.
+ */
+function drawPseudo(
+  copied: HTMLElement,
+  original: Element,
+  side: "before" | "after",
+  view: Window
+): void {
+  const was = view.getComputedStyle(original, `::${side}`);
+  if (
+    was.content === "" ||
+    was.content === "none" ||
+    was.content === "normal"
+  ) {
+    return;
+  }
+  const is = view.getComputedStyle(copied, `::${side}`);
+  if (is.content === was.content) return;
+  const drawn = copied.ownerDocument.createElement("span");
+  drawn.setAttribute("aria-hidden", "true");
+  const quoted = /^"(.*)"$/su.exec(was.content);
+  if (quoted?.[1] !== undefined) {
+    drawn.textContent = quoted[1].replace(/\\(.)/gu, "$1");
+  }
+  if (side === "before") copied.prepend(drawn);
+  else copied.append(drawn);
+  const plain = view.getComputedStyle(drawn);
+  const differing: [string, string][] = [];
+  for (let index = 0; index < was.length; index += 1) {
+    const property = was.item(index);
+    if (property === "content" || HOLDER_LOOKS.has(property)) continue;
+    const value = was.getPropertyValue(property);
+    if (value !== plain.getPropertyValue(property)) {
+      differing.push([property, value]);
+    }
+  }
+  for (const [property, value] of differing) {
+    drawn.style.setProperty(property, value);
+  }
+}
+
 /** Records a timing from `start` to `end`, or to now, where it can. */
 function measured(
   view: Window,
@@ -445,6 +489,7 @@ function shownContents(
       original.checked ? (original.type === "radio" ? "●" : "✓") : ""
     );
   }
+  if (original instanceof HTMLInputElement) return text(inputText(original));
   if (original instanceof HTMLDetailsElement && !original.open) {
     return [...control.children].filter(child => child.tagName === "SUMMARY");
   }
@@ -453,6 +498,27 @@ function shownContents(
   }
   return [...control.childNodes];
 }
+
+/** What the browser writes on a button-like field when it names none. */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  submit: "Submit",
+  reset: "Reset",
+};
+
+/**
+ * The text a field shows: a button-like field's label, else its value, else
+ * its placeholder; a hidden field, nothing.
+ */
+function inputText(field: HTMLInputElement): string {
+  if (field.type === "hidden") return "";
+  if (["submit", "reset", "button"].includes(field.type)) {
+    return field.value || (FIELD_LABELS[field.type] ?? "");
+  }
+  return field.value !== "" ? field.value : field.placeholder;
+}
+
+/** Marks a field's stand-in that shows its placeholder, drawn in its colour. */
+const PLACEHOLDER_ATTRIBUTE = "data-nx-picture-placeholder";
 
 /** Whether a field is a checkbox or a radio, drawn by the browser itself. */
 function isTick(field: HTMLInputElement): boolean {
@@ -467,6 +533,14 @@ function standIn(control: Element, original: Element | undefined): Element {
   }
   if (original instanceof HTMLInputElement && isTick(original)) {
     plain.setAttribute(TICK_ATTRIBUTE, original.type);
+  }
+  if (
+    original instanceof HTMLInputElement &&
+    original.value === "" &&
+    original.placeholder !== "" &&
+    !["submit", "reset", "button", "hidden"].includes(original.type)
+  ) {
+    plain.setAttribute(PLACEHOLDER_ATTRIBUTE, "");
   }
   plain.replaceChildren(...shownContents(control, original));
   return plain;
@@ -518,6 +592,12 @@ function plainCopy(drawn: Element): PlainCopy {
   // make the browser restyle the whole admin for every picture.
   for (const sheet of copy.querySelectorAll('style, link[rel="stylesheet"]')) {
     sheet.remove();
+  }
+  // A picture's media are a still: the copy's never play or load ahead,
+  // so a muted autoplaying video does not run once per tile.
+  for (const media of copy.querySelectorAll("video, audio")) {
+    media.removeAttribute("autoplay");
+    media.setAttribute("preload", "none");
   }
   for (const element of copy.querySelectorAll(
     "[tabindex], [contenteditable], [usemap], video[controls], audio[controls]"
@@ -582,6 +662,24 @@ function matchLooks(
       // A summary's marker is a list item's; the stand-in draws none.
       copied.style.setProperty("display", "block");
     }
+    if (original instanceof HTMLInputElement && !isTick(original)) {
+      // A field's text sits on one line, in the middle of its box.
+      Object.assign(copied.style, {
+        display: "inline-flex",
+        alignItems: "center",
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+      });
+    }
+    if (copied.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+      copied.style.color = view.getComputedStyle(
+        original,
+        "::placeholder"
+      ).color;
+    }
+    for (const side of ["before", "after"] as const) {
+      drawPseudo(copied, original, side, view);
+    }
     const tick = copied.getAttribute(TICK_ATTRIBUTE);
     if (tick !== null) {
       Object.assign(copied.style, {
@@ -612,7 +710,8 @@ function usePlainCopy(
   source: HTMLDivElement | null,
   host: React.RefObject<HTMLDivElement | null>,
   frame: React.RefObject<HTMLSpanElement | null>,
-  scheme: TokenMode | undefined
+  scheme: TokenMode | undefined,
+  onBroken: () => void
 ): boolean {
   const [placed, setPlaced] = React.useState(false);
   React.useLayoutEffect(() => {
@@ -635,15 +734,24 @@ function usePlainCopy(
     // copied again.
     let copiedFrom: string | undefined;
     const copy = (): void => {
+      // Timed from the very start, the markup's comparison included.
+      const started = view?.performance.now();
       const drawing = source.querySelector(`.${PAGE_CLASS}`)?.innerHTML;
       if (drawing !== undefined && drawing === copiedFrom) return;
       copiedFrom = drawing;
+      // A block the renderer could not draw breaks the picture wherever it
+      // is, a closed disclosure's hidden body included, which the copy
+      // leaves out.
+      if (source.querySelector(PLACEHOLDER_SELECTOR) !== null) onBroken();
+      // The drawing's media stay still: the copy is what is shown.
+      for (const media of source.querySelectorAll("video, audio")) {
+        if (media instanceof HTMLMediaElement) media.pause();
+      }
       if (frame.current !== null && view !== null) {
         source.style.colorScheme = view.getComputedStyle(
           frame.current
         ).colorScheme;
       }
-      const started = view?.performance.now();
       const page = source.querySelector(`.${PAGE_CLASS}`);
       const copies = [...(page?.children ?? [])].map(plainCopy);
       const cloned = view?.performance.now();
@@ -684,16 +792,28 @@ function usePlainCopy(
       attributes: true,
       characterData: true,
     });
-    // An image the drawing loads changes no markup, only its size.
-    source.addEventListener("load", later, true);
+    // An image the drawing loads changes no markup, only its size, and is
+    // skipped; a stylesheet that loads changes looks the copy took, so it
+    // is copied again whatever the markup.
+    const loaded = (event: Event): void => {
+      if (event.target instanceof HTMLLinkElement) copiedFrom = undefined;
+      later();
+    };
+    // A drawing's media that start playing are stopped again.
+    const played = (event: Event): void => {
+      if (event.target instanceof HTMLMediaElement) event.target.pause();
+    };
+    source.addEventListener("load", loaded, true);
+    source.addEventListener("play", played, true);
     return () => {
       changes?.disconnect();
-      source.removeEventListener("load", later, true);
+      source.removeEventListener("load", loaded, true);
+      source.removeEventListener("play", played, true);
       if (pending !== 0) view?.cancelAnimationFrame(pending);
     };
     // The scheme is read when the copy is made: a new one (the device's,
     // read after mount or changed later) makes it again.
-  }, [placed, source, host, frame, scheme]);
+  }, [placed, source, host, frame, scheme, onBroken]);
   return placed;
 }
 
@@ -765,7 +885,7 @@ function DrawnPicture({
   // Before the layout is read: the copy is what is measured and searched
   // for a block that could not be drawn, so it must be in place first, and
   // the layout is read again once it is.
-  const placed = usePlainCopy(source, page, frame, scheme);
+  const placed = usePlainCopy(source, page, frame, scheme, onBroken);
   const composed = useDrawnLayout(scaled, source === null || placed, onBroken);
   const pages = useDrawnDocuments(documents, render, session);
   // The site's body font and ink, named as the canvas root names them.

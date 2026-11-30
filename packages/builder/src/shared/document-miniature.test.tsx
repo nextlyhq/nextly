@@ -101,11 +101,51 @@ const BLOCKS: Record<string, AnyBlockDefinition> = {
           defaultChecked: true,
           className: "acme-tick",
         }),
+        createElement("input", {
+          className: "acme-valued",
+          defaultValue: "Ada",
+        }),
+        createElement("input", {
+          className: "acme-hinted",
+          placeholder: "Your name",
+        }),
+        createElement("input", { className: "acme-send", type: "submit" }),
+        createElement("video", {
+          className: "acme-video",
+          autoPlay: true,
+          muted: true,
+        }),
         createElement(
           "svg",
           { className: "acme-svg" },
           createElement("a", { href: "/svg" }, createElement("text", null, "S"))
         )
+      ),
+  } as never,
+  "acme/hidden-broken": {
+    name: "acme/hidden-broken",
+    version: 1,
+    description: "A closed disclosure whose body holds a placeholder.",
+    example: { props: {} },
+    render: () =>
+      createElement(
+        "details",
+        { "data-testid": "drawn" },
+        createElement("summary", null, "More"),
+        createElement("div", { "data-nx-block-placeholder": "" })
+      ),
+  } as never,
+  "acme/sheet": {
+    name: "acme/sheet",
+    version: 1,
+    description: "A late stylesheet, then a link.",
+    example: { props: {} },
+    render: () =>
+      createElement(
+        "div",
+        { "data-testid": "drawn" },
+        createElement("link", { rel: "stylesheet", href: "/late.css" }),
+        createElement("a", { href: "/x" }, "Late")
       ),
   } as never,
   "acme/broken": {
@@ -695,6 +735,16 @@ describe("a picture drawn with its links as plain text", () => {
     const svgLink = visible?.querySelector(".acme-svg a");
     expect(svgLink).not.toBeNull();
     expect(svgLink?.hasAttribute("href")).toBe(false);
+    // A field shows its value, else its placeholder; a submit its label.
+    expect(visible?.querySelector(".acme-valued")?.textContent).toBe("Ada");
+    const hinted = visible?.querySelector(".acme-hinted");
+    expect(hinted?.textContent).toBe("Your name");
+    expect(hinted?.hasAttribute("data-nx-picture-placeholder")).toBe(true);
+    expect(visible?.querySelector(".acme-send")?.textContent).toBe("Submit");
+    // The copy's media are a still: they never play or load ahead.
+    const video = visible?.querySelector(".acme-video");
+    expect(video?.hasAttribute("autoplay")).toBe(false);
+    expect(video?.getAttribute("preload")).toBe("none");
     // A checked box, which the browser draws itself, drawn as a ticked box.
     const tick = visible?.querySelector<HTMLElement>(".acme-tick");
     expect(tick?.tagName).toBe("SPAN");
@@ -754,6 +804,47 @@ describe("a picture drawn with its links as plain text", () => {
     const row = shown.getByTestId("row");
     expect(row.querySelectorAll("a, button")).toHaveLength(0);
     expect(row.textContent).toBe("Contact usMenu");
+  });
+
+  it("shows the type icon for a placeholder the copy leaves out with a closed disclosure", () => {
+    const hidden = doc(
+      "00000000-0000-4000-8000-0000000000a6",
+      "",
+      "acme/hidden-broken"
+    );
+    const { container } = render(
+      <DocumentMiniature
+        documents={[hidden]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    expect(
+      container.querySelector(".nx-picture")?.getAttribute("data-state")
+    ).toBe("failed");
+  });
+
+  it("is copied again when a stylesheet in its drawing finishes loading", async () => {
+    const sheet = doc("00000000-0000-4000-8000-0000000000a7", "", "acme/sheet");
+    const { container } = render(
+      <DocumentMiniature
+        documents={[sheet]}
+        render={RENDER}
+        session={createMiniatureSession()}
+        linksAsText
+      />
+    );
+    const page = container.querySelector(
+      '[data-slot="picture-surface"] .nx-picture__page'
+    );
+    const shown = page?.firstElementChild;
+    expect(shown).not.toBeNull();
+    // The sheet's own copy is left out; the drawing's stays and applies.
+    expect(page?.querySelector("link")).toBeNull();
+    const source = document.body.querySelector('[data-slot="picture-source"]');
+    source?.querySelector("link")?.dispatchEvent(new Event("load"));
+    await waitFor(() => expect(page?.firstElementChild).not.toBe(shown));
   });
 
   it("is not copied again when nothing in its drawing changed", async () => {
