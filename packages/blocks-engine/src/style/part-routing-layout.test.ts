@@ -166,6 +166,34 @@ describe("a part that takes the root's display", () => {
     ).toEqual(["margin-block-start: 0"]);
   });
 
+  it("spaces the body's blocks inside a wrapper inside the root, as it reaches the body there", () => {
+    // A body two wrappers deep (a frame inside the shell) takes the layout
+    // there, so the child gap reaches its blocks there too.
+    const FRAME = `.${blockPartClassName(TYPE, "frame")}`;
+    const nested = {
+      [TYPE]: {
+        shell: {},
+        frame: {},
+        body: {
+          takesFromRoot: {
+            properties: ["display", "flexDirection", "gap"],
+            whenRootIs: ["shell", "frame"],
+          },
+        },
+      },
+    } as unknown as StyleCompileContext["blockParts"];
+    const css = compile({}, { blockParts: nested });
+    const flow = [...css.matchAll(/:where\(([^{]*)\) \{ margin-block-start: 1rem \}/g)]
+      .map(match => match[1] ?? "")
+      .find(selector => selector.startsWith(`${TYPE_CLASS}${GAP} > * + *`));
+    expect(flow).toContain(`${TYPE_CLASS}${GAP}${SHELL} > ${FRAME} > ${BODY} > * + *`);
+    expect(flow).toContain(
+      `${TYPE_CLASS}${GAP}${SHELL} > ${FRAME} > * + ${BODY} > :first-child`
+    );
+    // As the layout itself reaches the body there.
+    expect(css).toContain(`${TYPE_CLASS}${SHELL} > ${FRAME} > ${BODY}`);
+  });
+
   it("leaves a Box beside it on the page compiling as it would alone", () => {
     const box = { id: "b1", type: BOX_TYPE, styles: row as never };
     const own = `.${nodeClassName("b1")}`;

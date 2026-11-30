@@ -208,12 +208,31 @@ export function routedSelectors(
   state: string,
   routes: readonly PartRoute[]
 ): string[] {
+  return routeParents(root, state, routes).map(
+    ({ parent, target }) => `${parent} > ${target}`
+  );
+}
+
+/**
+ * Each place a route's part can sit: the element holding it (a wrapper the
+ * root is, or another of the part's wrappers inside it) and the part, so the
+ * rules reaching the part and those spacing its children name the same
+ * places.
+ */
+function routeParents(
+  root: string,
+  state: string,
+  routes: readonly PartRoute[]
+): { parent: string; target: string }[] {
   return routes.flatMap(r =>
     r.wrappers.flatMap(outer => [
-      `${root}${outer}${state} > ${r.target}`,
+      { parent: `${root}${outer}${state}`, target: r.target },
       ...r.wrappers
         .filter(inner => inner !== outer)
-        .map(inner => `${root}${outer}${state} > ${inner} > ${r.target}`),
+        .map(inner => ({
+          parent: `${root}${outer}${state} > ${inner}`,
+          target: r.target,
+        })),
     ])
   );
 }
@@ -319,11 +338,11 @@ export function routedFlowChildren(
   state: string,
   routes: readonly PartRoute[]
 ): string[] {
-  return routes.flatMap(r =>
-    r.wrappers.flatMap(outer => [
-      `${container}${outer}${state} > ${r.target} > * + *`,
-      `${container}${outer}${state} > * + ${r.target} > :first-child`,
-    ])
+  return routeParents(container, state, routes).flatMap(
+    ({ parent, target }) => [
+      `${parent} > ${target} > * + *`,
+      `${parent} > * + ${target} > :first-child`,
+    ]
   );
 }
 
