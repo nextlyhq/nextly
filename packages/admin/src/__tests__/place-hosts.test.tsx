@@ -71,7 +71,10 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   >()),
   useBranding: () => ({ contributions: meta.contributions }),
 }));
-vi.mock("@admin/hooks/useDashboardUser", () => ({
+// The module's other exports stay real: the account page reads the person's
+// interface language through the same query key.
+vi.mock("@admin/hooks/useDashboardUser", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/hooks/useDashboardUser")>()),
   useDashboardUser: () => ({ user: { id: SIGNED_IN }, isLoading: false }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));

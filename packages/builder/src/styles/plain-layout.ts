@@ -283,6 +283,23 @@ export function spreadAxis(stacked: boolean, flow: PlainFlow = LTR): "x" | "y" {
 }
 
 /**
+ * Where a Row's blocks pack on screen with no Align and no Spread: at its
+ * main axis's own start, which runs along the lines, or across them for a
+ * stacked Row, and which Reverse order moves to the far end. Read through
+ * the same mapping from the flow to the screen as Align's points.
+ */
+export function mainStartPoint(
+  stacked: boolean,
+  reverse: boolean,
+  flow: PlainFlow = LTR
+): AlignPoint {
+  const start = reverse ? 2 : 0;
+  return stacked
+    ? physicalPoint(0, start, flow)
+    : physicalPoint(start, 0, flow);
+}
+
+/**
  * One axis of a point read from its value: its place, the start where it
  * holds none, a spread left to Spread (read as the start), or `"custom"`.
  */

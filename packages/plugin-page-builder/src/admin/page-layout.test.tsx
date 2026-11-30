@@ -337,7 +337,9 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
         ?.getAttribute("data-regions")
     ).toBe("lh,lf");
     await openMenu();
-    expect(optionNamed("Header & footer: Landing").textContent).toContain("(current)");
+    expect(optionNamed("Header & footer: Landing").textContent).toContain(
+      "(current)"
+    );
     expect(optionNamed("None").textContent).not.toContain("(current)");
   });
 
@@ -491,7 +493,9 @@ describe("the page's Layout picker", { timeout: 15_000 }, () => {
     await act(async () => {
       fireEvent.change(search, { target: { value: "Layout 230" } });
     });
-    const found = await screen.findByRole("option", { name: /^Header & footer: Layout 230/ });
+    const found = await screen.findByRole("option", {
+      name: /^Header & footer: Layout 230/,
+    });
     await act(async () => {
       fireEvent.click(found);
     });
