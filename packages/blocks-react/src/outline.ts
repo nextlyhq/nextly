@@ -51,6 +51,7 @@ import {
   renderedDomId,
   walkNodes,
   type BlockNode,
+  type BreakpointDef,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
@@ -320,6 +321,11 @@ interface OutlineRecord {
    * from 1, in page order.
    */
   readonly passageInList: ReadonlyMap<string, number>;
+  /**
+   * The site's screen sizes (its viewport breakpoints) each part's styles
+   * are compiled under, by part, for the parts that were given them.
+   */
+  readonly screenSizes: ReadonlyMap<OutlineArea, readonly BreakpointDef[]>;
   /** The part a view of the outline answers for; the page's content if none. */
   readonly area?: OutlineArea;
 }
@@ -350,7 +356,11 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
   const byPart = new Map<OutlineArea, Map<string, string[]>>();
   const firstById = new Map<string, string[]>();
   const passageInList = new Map<string, number>();
+  const screenSizes = new Map<OutlineArea, readonly BreakpointDef[]>();
   for (const part of parts) {
+    if (part.breakpoints !== undefined && !screenSizes.has(part.area)) {
+      screenSizes.set(part.area, part.breakpoints.viewport);
+    }
     const byNode = byPart.get(part.area) ?? new Map<string, string[]>();
     byPart.set(part.area, byNode);
     const placeOf = placeReader(part.breakpoints);
@@ -387,6 +397,7 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
     taken,
     drawn: new Set([...taken, ...headings.map(heading => heading.anchor)]),
     passageInList,
+    screenSizes,
   });
   return outline;
 }
@@ -425,6 +436,28 @@ export function outlineForPart(
 export function outlineAreaOf(outline: PageOutline | undefined): OutlineArea {
   if (outline === undefined) return "content";
   return RECORDS.get(outline)?.area ?? "content";
+}
+
+/**
+ * The site's screen sizes (its viewport breakpoints, widest first as the
+ * site lists them) that the part a view of the outline answers for is
+ * compiled under, else those any other part of the page is compiled under:
+ * one site, one set. `undefined` where no part was given any, as on a
+ * document drawn on its own, so a block asking (a Menu choosing where "☰"
+ * shows) says what it does with no sizes known rather than guessing some.
+ *
+ * @experimental
+ */
+export function outlineScreenSizesOf(
+  outline: PageOutline | undefined
+): readonly BreakpointDef[] | undefined {
+  if (outline === undefined) return undefined;
+  const record = RECORDS.get(outline);
+  if (record === undefined) return undefined;
+  return (
+    record.screenSizes.get(record.area ?? "content") ??
+    record.screenSizes.values().next().value
+  );
 }
 
 /**

@@ -1,0 +1,329 @@
+/**
+ * A Menu's phone menu: below the screen size its author chose, the links
+ * fold into a "☰" button, which opens them as a panel over the page, with
+ * no script.
+ *
+ * The browser's own parts do all of it:
+ * - the panel is the list's own wrapper, a `popover="auto"` that "☰" names
+ *   (`popovertarget`). So the links are in the markup once, and a screen
+ *   reader never meets them twice. Escape and a click outside close it, and
+ *   Escape gives focus back to "☰". "☰" says whether the panel is open;
+ * - "Close" is the panel's first control, carries `autofocus`, so focus moves
+ *   to it as the panel opens, and hides the panel
+ *   (`popovertargetaction="hide"`);
+ * - above the chosen size the rules draw the wrapper in place (the browser's
+ *   own rule would hide a shut popover), and hide "☰" and "Close";
+ * - in the panel, each dropdown's sub-links fold under the `<details>` beside
+ *   their list (`menu-dropdown.tsx`), drawn in the panel's flow;
+ * - while it is open, the page behind doesn't scroll (a `:has()` rule).
+ *
+ * Every browser starts from a plain list, drawn in place at every width, a
+ * column below the chosen size: no "☰" and no "Close", which would do
+ * nothing in a browser with no popover (Firefox ESR 115). Only a
+ * `@supports selector(:popover-open)` block turns the list into the panel.
+ *
+ * "Below the header" places the panel under the site header (under the menu
+ * itself outside the header) with CSS anchor positioning. A browser without
+ * it (Safari 18) opens the panel from the window's top, over the header.
+ *
+ * @module blocks/menu-phone
+ */
+import type { BlockPart, BreakpointDef } from "@nextlyhq/blocks-engine";
+import type { ReactElement, ReactNode } from "react";
+
+import { ANCHOR_SUPPORT, POPOVER_SUPPORT } from "./menu-dropdown";
+
+/** Where "☰" shows: never, at every width, or at a screen size and below. */
+export type PhoneMenuWidth = "never" | "all" | number;
+
+/** The choices "Show ☰ menu on" stores beside a screen size's id. */
+export const PHONE_MENU_NEVER = "never";
+export const PHONE_MENU_ALWAYS = "always";
+
+/** Whether a screen size's width is one a media query can use. */
+function usableWidth(width: number | undefined): width is number {
+  return typeof width === "number" && Number.isFinite(width) && width > 0;
+}
+
+/**
+ * Where "☰" shows, from the author's choice and the site's screen sizes:
+ * - "Never" and "All screen sizes" as they say;
+ * - a screen size the site has, at its width and below;
+ * - none chosen, or one the site no longer has: the default, the first
+ *   screen size below Desktop (the widest that has a width), so a menu
+ *   follows a site that changes its sizes;
+ * - no screen size known at all (a site that defines none, or a document
+ *   drawn on its own): never, so the links show at every width rather than
+ *   at a width made up here.
+ *
+ * @experimental
+ */
+export function phoneMenuWidthOf(
+  choice: unknown,
+  sizes: readonly BreakpointDef[] | undefined
+): PhoneMenuWidth {
+  if (choice === PHONE_MENU_NEVER) return "never";
+  if (choice === PHONE_MENU_ALWAYS) return "all";
+  const widths = (sizes ?? []).filter(size => usableWidth(size.maxWidth));
+  const chosen = widths.find(size => size.id === choice);
+  if (chosen?.maxWidth !== undefined) return chosen.maxWidth;
+  const widest = Math.max(0, ...widths.map(size => size.maxWidth ?? 0));
+  return widest > 0 ? widest : "never";
+}
+
+/** The markers the rules select by. */
+const PHONE = "data-nx-menu-phone";
+const OPENS = "data-nx-menu-opens";
+const DOWN = "data-nx-menu-down";
+const OPEN = "data-nx-menu-open";
+const CLOSE = "data-nx-menu-close";
+const PANEL = "data-nx-menu-panel";
+const BARS = "data-nx-menu-bars";
+
+/** The site header's anchor name, given by the rules below. */
+const HEADER_ANCHOR = "--nx-site-header";
+
+/** Every control a menu draws, for the focus ring. */
+const CONTROLS = [
+  "a",
+  "[data-nx-menu-toggle]",
+  "summary",
+  `[${OPEN}]`,
+  `[${CLOSE}]`,
+] as const;
+
+/**
+ * The rules every menu shares, hoisted once per page:
+ * - everywhere: "☰" and "Close" hidden, the wrapper drawn in place
+ *   (`display: contents`, so the list lays out as the landmark's own row);
+ *   Direction's "Down" lays the links in a column; every menu control
+ *   draws a ring as it takes keyboard focus, in the text's colour;
+ * - with popover, the site header named as the anchor "Below the header"
+ *   places the panel under. The rules that make the wrapper a panel at all
+ *   are each width's ({@link phoneWidthCss}).
+ */
+const MENU_PHONE_CSS: string = [
+  `[${OPEN}],[${CLOSE}]{display:none;cursor:pointer}`,
+  `[${PANEL}]{display:contents}`,
+  `[${DOWN}] ul:not([popover]){flex-direction:column;align-items:flex-start}`,
+  `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
+  ...CONTROLS.map(
+    control =>
+      `nav ${control}:focus-visible{outline:2px solid currentColor;outline-offset:2px}`
+  ),
+  `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
+].join("");
+
+/** A width's key: the hoisted rules are shared by every menu at one width. */
+function widthKey(width: Exclude<PhoneMenuWidth, "never">): string {
+  return width === "all" ? "all" : String(width);
+}
+
+/**
+ * The rules that turn a menu into a phone menu at one width, hoisted once per
+ * width per page, scoped to the menus that use it:
+ * - with no popover: the list a column, each link and fold 44px tall;
+ * - with popover: "☰" and "Close" shown, the wrapper a panel (fixed, from the
+ *   window's top, under the header where anchor positioning places it, or
+ *   the whole screen), shut until "☰" opens it; inside it the list a column,
+ *   every link 44px tall, each dropdown's toggle hidden and its fold shown,
+ *   its list drawn in the panel's flow while its fold is open; the page held
+ *   still while it is open; it fades in, and with reduced motion just
+ *   appears.
+ */
+function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
+  const key = widthKey(width);
+  const at = (rules: string) =>
+    width === "all" ? rules : `@media (max-width:${width}px){${rules}}`;
+  const menu = `[${PHONE}="${key}"]`;
+  const panel = `${menu}>[${PANEL}]`;
+  const sub = `${panel} [data-nx-menu-sub]`;
+  const fold = `${sub}>[data-nx-menu-fold]`;
+  return [
+    `@supports not ${POPOVER_SUPPORT}{`,
+    at(
+      `${menu} ul:not([popover]){flex-direction:column;align-items:stretch}${menu} ul a,${menu} summary{min-height:44px}`
+    ),
+    `}`,
+    `@supports ${POPOVER_SUPPORT}{`,
+    at(
+      [
+        `${menu}>[${OPEN}]{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;min-width:44px}`,
+        `${panel}{display:block;box-sizing:border-box;position:fixed;inset:0 0 auto 0;margin:0;width:auto;max-width:none;max-height:100vh;overflow:auto;border:0;padding:.75rem 1rem 1.5rem;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
+        `${panel}:not(:popover-open){display:none}`,
+        `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
+        `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;max-height:none}`,
+        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);max-height:calc(100vh - 4rem)}}`,
+        `${panel}>[${CLOSE}]{display:flex;align-items:center;margin:0 0 .5rem auto;min-height:44px;min-width:44px}`,
+        `${panel}>ul{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:0}`,
+        `${panel} ul a,${panel} summary{min-height:44px}`,
+        `${sub}>[data-nx-menu-toggle]{display:none}`,
+        `${fold}{display:block}`,
+        `${fold}+[data-nx-menu-dropdown]{display:none;position:static;inset:auto;margin:0 0 .5rem 1rem;width:auto;min-width:0;max-height:none;overflow:visible;box-shadow:none;border:0;padding:0;background:none;opacity:1;transform:none;transition:none}`,
+        `${fold}[open]+[data-nx-menu-dropdown]{display:block}`,
+        `html:has(${panel}:popover-open){overflow:hidden}`,
+        `@media (prefers-reduced-motion:reduce){${panel}{transition:none}@starting-style{${panel}:popover-open{opacity:1;transform:none}}}`,
+      ].join("")
+    ),
+    `}`,
+  ].join("");
+}
+
+/** What a phone menu is drawn with, worked out by the menu. */
+export interface PhoneMenuSetup {
+  readonly width: Exclude<PhoneMenuWidth, "never">;
+  /** The panel's id, unique on the page. */
+  readonly panelId: string;
+  /** The menu's own anchor name, which a menu outside the header opens under. */
+  readonly anchor: string;
+  /** Whether the menu is in the site header, whose bottom the panel opens at. */
+  readonly inHeader: boolean;
+  readonly opens: "below" | "full";
+  /** Whether "☰" shows the word Menu beside it. */
+  readonly showWord: boolean;
+}
+
+/** The word "☰" is named by, shown beside it unless the author turned it off. */
+const MENU_WORD = "Menu";
+
+/** The rules every menu shares, hoisted once per page. */
+export function MenuRules(): ReactElement {
+  return (
+    <style href="nx-menu-phone" precedence="default">
+      {MENU_PHONE_CSS}
+    </style>
+  );
+}
+
+/**
+ * A phone menu's landmark contents: its width's rules, "☰", and the panel
+ * holding "Close" and the menu's list. `list` is drawn once, inside the panel.
+ */
+export function PhoneMenu({
+  setup,
+  buttonClass,
+  panelClass,
+  closeClass,
+  list,
+}: {
+  readonly setup: PhoneMenuSetup;
+  readonly buttonClass: string;
+  readonly panelClass: string;
+  readonly closeClass: string;
+  readonly list: ReactNode;
+}): ReactElement {
+  return (
+    <>
+      {/* Hoisted and deduped by React: one copy per width per page. */}
+      <style
+        href={`nx-menu-phone-${widthKey(setup.width)}`}
+        precedence="default"
+      >
+        {phoneWidthCss(setup.width)}
+      </style>
+      <button
+        type="button"
+        className={buttonClass}
+        popoverTarget={setup.panelId}
+        {...(setup.showWord ? {} : { "aria-label": MENU_WORD })}
+        {...{ [OPEN]: "" }}
+      >
+        <span aria-hidden="true" {...{ [BARS]: "" }} />
+        {setup.showWord ? MENU_WORD : null}
+      </button>
+      <div
+        id={setup.panelId}
+        popover="auto"
+        className={panelClass}
+        style={{
+          positionAnchor: setup.inHeader ? HEADER_ANCHOR : setup.anchor,
+        }}
+        {...{ [PANEL]: "" }}
+      >
+        <button
+          type="button"
+          className={closeClass}
+          popoverTarget={setup.panelId}
+          popoverTargetAction="hide"
+          aria-label="Close menu"
+          // In the markup, not React's focus call on mount: the browser
+          // moves focus to it as the panel opens, with no script.
+          {...{ autofocus: "" }}
+          {...{ [CLOSE]: "" }}
+        >
+          Close
+        </button>
+        {list}
+      </div>
+    </>
+  );
+}
+
+/** The attributes a menu's landmark carries for the rules. */
+export function menuLandmarkAttributes(
+  setup: PhoneMenuSetup | undefined,
+  down: boolean
+): Record<string, string> {
+  return {
+    ...(setup === undefined
+      ? {}
+      : { [PHONE]: widthKey(setup.width), [OPENS]: setup.opens }),
+    ...(down ? { [DOWN]: "" } : {}),
+  };
+}
+
+/** No space or edge of a button's own: the menu's words and colour. */
+const PLAIN_BUTTON = {
+  padding: {
+    blockStart: "0.25rem",
+    blockEnd: "0.25rem",
+    inlineStart: "0.5rem",
+    inlineEnd: "0.5rem",
+  },
+  border: {
+    width: {
+      blockStart: "1px",
+      blockEnd: "1px",
+      inlineStart: "1px",
+      inlineEnd: "1px",
+    },
+    style: "solid",
+    color: { $token: "color.border" },
+  },
+  borderRadius: "8px",
+  backgroundColor: "transparent",
+  color: "inherit",
+  fontFamily: "inherit",
+  fontSize: "inherit",
+  fontWeight: "inherit",
+  lineHeight: "inherit",
+} as const;
+
+/**
+ * The phone menu's parts, for the Menu to declare among its own, each styled
+ * from the site's variables: "☰" and "Close" as quiet outlined buttons, and
+ * the panel in the site's page colours with a hairline under it. None sets
+ * `display`, `position` or `margin`: the rules above own those, per width
+ * and per browser.
+ */
+export const MENU_PHONE_PARTS: Readonly<
+  Record<"menu-button" | "close" | "phone-menu", BlockPart>
+> = {
+  "menu-button": { baseStyles: { base: { base: PLAIN_BUTTON } } },
+  close: { baseStyles: { base: { base: PLAIN_BUTTON } } },
+  "phone-menu": {
+    baseStyles: {
+      base: {
+        base: {
+          backgroundColor: { $token: "color.background" },
+          color: { $token: "color.text" },
+          border: {
+            width: { blockEnd: "1px" },
+            style: "solid",
+            color: { $token: "color.border" },
+          },
+        },
+      },
+    },
+  },
+} as const;
