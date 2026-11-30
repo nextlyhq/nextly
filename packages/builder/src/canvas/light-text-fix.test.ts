@@ -86,6 +86,25 @@ describe("which text blocks have just landed", () => {
     expect(landedTextBlocks(before, after)).toEqual(["t"]);
   });
 
+  it("knows a block sits inside a container whose id has a space", () => {
+    const document = page([
+      node("dark band", "core/section", {}, undefined, [newText("t")]),
+    ]);
+    expect(contains(document, "dark band", "t")).toBe(true);
+    expect(contains(document, "dark", "t")).toBe(false);
+  });
+
+  it("tells an empty page from a header it switches to", () => {
+    const header = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [node("logo", "core/text", { text: "Logo" })],
+    } as BlockDocument;
+    expect(samePage(page([]), header)).toBe(false);
+    // An empty page that gains its first block is still that page.
+    expect(samePage(page([]), page([newText("t")]))).toBe(true);
+  });
+
   it("knows which blocks sit inside a container", () => {
     const document = page([hero("#111827", [newText("t")])]);
     expect(contains(document, "hero", "t")).toBe(true);
@@ -297,6 +316,54 @@ describe("the edit that makes a just-landed block readable", () => {
     } as unknown as BlockNode;
     expect(
       lightTextFix(page([hero("#111827", [ownNarrow])]), "t", { tokens: SITE })
+    ).toBeUndefined();
+  });
+
+  it("offers nothing where other text in the container changes its colors at another screen width", () => {
+    // Failing at the base width, so exempt there; light on narrow screens,
+    // where the section-wide light text would not read.
+    const box = {
+      id: "box",
+      type: "core/box",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          base: { backgroundColor: "#1f2937" },
+          mobile: { backgroundColor: "#ffffff" },
+        },
+      },
+      slots: { children: [node("c", "core/text", { text: "Inner" })] },
+    } as unknown as BlockNode;
+    const document = page([hero("#111827", [newText("t"), box])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
+  });
+
+  it("offers nothing where other text in the container can't be judged, under a class the site styles", () => {
+    const styled = {
+      ...node("pale", "core/box", {}, undefined, [
+        node("c", "core/text", { text: "Card words" }),
+      ]),
+      cssClasses: "pale-card",
+    } as BlockNode;
+    const document = page([hero("#111827", [newText("t"), styled])]);
+    expect(lightTextFix(document, "t", { tokens: SITE })).toBeUndefined();
+  });
+
+  it("offers nothing where a container's colors change on hover or press", () => {
+    const hovered = {
+      id: "hero",
+      type: "core/section",
+      version: 1,
+      props: {},
+      styles: {
+        base: { base: { backgroundColor: "#111827" } },
+        hover: { base: { backgroundColor: "#ffffff" } },
+      },
+      slots: { children: [newText("t")] },
+    } as unknown as BlockNode;
+    expect(
+      lightTextFix(page([hovered]), "t", { tokens: SITE })
     ).toBeUndefined();
   });
 

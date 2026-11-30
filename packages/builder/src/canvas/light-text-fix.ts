@@ -79,11 +79,13 @@ function indexOf(
 }
 
 /**
- * Whether two documents are one page at two moments: they share a block, or
- * the earlier one had none. Two that share nothing are different pages, as
- * when the editor switches from the page to its header and back.
+ * Whether two documents are one page at two moments: of one kind, and
+ * sharing a block or the earlier one had none. Two that share nothing, or a
+ * page and a header's component, are different documents, as when the
+ * editor switches from the page to its header and back.
  */
 export function samePage(before: BlockDocument, after: BlockDocument): boolean {
+  if (before.kind !== after.kind) return false;
   const was = indexOf(before);
   if (was.size === 0) return true;
   const now = indexOf(after);
@@ -105,14 +107,17 @@ export function landedTextBlocks(
   // with the box around it has landed too.
   return [...now].flatMap(([id, { node }]) =>
     TEXT_TYPES.has(node.type) &&
-    (!was.has(id) || ancestryOf(was, id) !== ancestryOf(now, id))
+    (!was.has(id) || !sameLine(ancestryOf(was, id), ancestryOf(now, id)))
       ? [id]
       : []
   );
 }
 
-/** The ids above a block, nearest first, as one comparable value. */
-function ancestryOf(index: ReturnType<typeof indexOf>, id: string): string {
+/**
+ * The ids above a block, nearest first. Kept as a list: an id may hold any
+ * character, a space included, so no joined string can stand for it.
+ */
+function ancestryOf(index: ReturnType<typeof indexOf>, id: string): string[] {
   const line: string[] = [];
   for (
     let parent = index.get(id)?.parent ?? null;
@@ -121,7 +126,12 @@ function ancestryOf(index: ReturnType<typeof indexOf>, id: string): string {
   ) {
     line.push(parent);
   }
-  return line.join(" ");
+  return line;
+}
+
+/** Whether two lines of containers are the same, id by id. */
+function sameLine(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, at) => id === b[at]);
 }
 
 /** Whether `id` is `ancestor` or sits somewhere inside it. */
@@ -131,7 +141,7 @@ export function contains(
   id: string
 ): boolean {
   if (ancestor === id) return true;
-  return ancestryOf(indexOf(document), id).split(" ").includes(ancestor);
+  return ancestryOf(indexOf(document), id).includes(ancestor);
 }
 
 /** The page as the contrast rule reads it, from the stored blocks. */
@@ -240,11 +250,15 @@ export function lightTextFix(
       ? undefined
       : indexOf(document).get(painterId)?.node;
   if (painterId === undefined || painter === undefined) return undefined;
-  // Judged and written at the base width only, so nothing is offered where
-  // the block or a container up to the painter sets colors at another width:
-  // the help could land on a light background there, or be beaten by a
-  // narrower text color.
-  if (colourVariesByWidth(document, nodeId, painterId)) return undefined;
+  // Judged and written at the base width and state only, so nothing is
+  // offered where the block, or any other text the painter's color reaches,
+  // or a container between them and the painter, sets colors at another
+  // width or on hover or press: the help could land on a light background
+  // there, or be beaten by a narrower or hovered text color.
+  const reached = [nodeId, ...textInside(document, painterId)];
+  if (reached.some(id => colourVariesOutsideBase(document, id, painterId))) {
+    return undefined;
+  }
   // Only colors lighter than the background, so the help is always light
   // text, as its words say; a background where only darker text would read
   // gets none.
@@ -296,12 +310,18 @@ function passesAfter(
   // reading isn't known (over a picture) must not have its color changed.
   // Each is judged as it will read once typed in, so an empty Text in a
   // pale card is kept readable too.
+  // Text whose colors can't be read at all (under a class the site styles)
+  // isn't known to read afterwards either, so it refuses the edit too.
   const judged = { wordless: true };
   return textInside(document, painter).every(id => {
     if (id === nodeId) return true;
-    const was = contrastAt(before, id, judged)?.finding;
-    if (was !== undefined && was.part === undefined) return true;
-    return contrastAt(page, id, judged)?.finding === undefined;
+    const was = contrastAt(before, id, judged);
+    const now = contrastAt(page, id, judged);
+    if (was?.judged !== true || now?.judged !== true) return false;
+    if (was.finding !== undefined && was.finding.part === undefined) {
+      return true;
+    }
+    return now.finding === undefined;
   });
 }
 
@@ -310,9 +330,10 @@ const COLOUR_PROPERTIES = ["color", "backgroundColor", "background"] as const;
 
 /**
  * Whether the block, or any container from it up to the painter, sets a
- * color or a background at a width other than the base one.
+ * color or a background anywhere but the base width in the base state: at
+ * another width, or on hover, focus or press.
  */
-function colourVariesByWidth(
+function colourVariesOutsideBase(
   document: BlockDocument,
   nodeId: string,
   painter: string
@@ -323,16 +344,18 @@ function colourVariesByWidth(
     id !== null;
     id = index.get(id)?.parent ?? null
   ) {
-    const widths = index.get(id)?.node.styles?.base ?? {};
-    const varies = Object.entries(widths).some(
-      ([width, values]) =>
-        width !== BASE_BREAKPOINT &&
-        COLOUR_PROPERTIES.some(
-          property =>
-            (values as Readonly<Record<string, unknown>> | undefined)?.[
-              property
-            ] !== undefined
-        )
+    const states = index.get(id)?.node.styles ?? {};
+    const varies = Object.entries(states).some(([state, widths]) =>
+      Object.entries(widths ?? {}).some(
+        ([width, values]) =>
+          (state !== "base" || width !== BASE_BREAKPOINT) &&
+          COLOUR_PROPERTIES.some(
+            property =>
+              (values as Readonly<Record<string, unknown>> | undefined)?.[
+                property
+              ] !== undefined
+          )
+      )
     );
     if (varies) return true;
     if (id === painter) return false;
@@ -346,7 +369,7 @@ function textInside(document: BlockDocument, container: string): string[] {
   return [...index].flatMap(([id, { node }]) =>
     TEXT_TYPES.has(node.type) &&
     id !== container &&
-    ancestryOf(index, id).split(" ").includes(container)
+    ancestryOf(index, id).includes(container)
       ? [id]
       : []
   );

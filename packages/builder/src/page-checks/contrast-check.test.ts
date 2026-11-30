@@ -649,6 +649,19 @@ describe("one block judged by the page check's own rule", () => {
   const darkSection = (children: BlockNode[]) =>
     block("hero", "core/section", { backgroundColor: "#111827" }, children);
 
+  it("says whether it could read a block's colors at all", () => {
+    const styled = block("box", "core/box", undefined, [text("a")], {
+      cssClasses: "pale-card",
+    });
+    expect(contrastAt(pageOf([darkSection([styled])]), "a")?.judged).toBe(
+      false
+    );
+    expect(
+      contrastAt(pageOf([darkSection([text("b", { color: "#1f2937" })])]), "b")
+        ?.judged
+    ).toBe(true);
+  });
+
   it("gives the finding Page checks gives, and the container that paints the background", () => {
     const nodes = [darkSection([text("a", { color: "#1f2937" })])];
     const at = contrastAt(pageOf(nodes), "a");

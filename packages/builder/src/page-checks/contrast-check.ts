@@ -573,6 +573,12 @@ export function contrastAt(
       readonly finding?: PageCheckResult;
       readonly painter?: string;
       readonly background?: StyleValue;
+      /**
+       * Whether the rule could read the block's colors at all: false under
+       * a class or look the site styles, where no finding means "not
+       * known", not "reads".
+       */
+      readonly judged: boolean;
     }
   | undefined {
   for (const { block, painted } of paintedBlocks(page)) {
@@ -584,6 +590,7 @@ export function contrastAt(
       // The background the block was judged on, wherever it was set: its
       // own, its type's, a container's or the site's.
       background: painted.background ?? SITE_BACKGROUND,
+      judged: !painted.unknown,
     };
   }
   return undefined;
