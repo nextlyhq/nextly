@@ -149,6 +149,9 @@ function bar(
     draftable: true,
     dirty: true,
     busy: false,
+    saveState: { kind: "unsaved" },
+    publishing: false,
+    liveMatches: false,
     save: vi.fn(),
     publish: vi.fn(),
     ...overrides,
@@ -189,6 +192,30 @@ async function tooltipOf(button: HTMLElement): Promise<string> {
   act(() => button.focus());
   return (await screen.findByRole("tooltip")).textContent ?? "";
 }
+
+describe("a button pressed from the keyboard", () => {
+  it("keeps its focus as its state changes: Save header, Saving…, ✓ Saved", () => {
+    const { rerender } = render(<RegionSaveAndPublish bar={bar("header")} />);
+    const pressed = buttons().save;
+    act(() => pressed.focus());
+    rerender(
+      <RegionSaveAndPublish
+        bar={bar("header", { busy: true, saveState: { kind: "saving" } })}
+      />
+    );
+    rerender(
+      <RegionSaveAndPublish
+        bar={bar("header", {
+          dirty: false,
+          saveState: { kind: "saved", at: new Date() },
+        })}
+      />
+    );
+    // The same element throughout, still focused.
+    expect(buttons().save).toBe(pressed);
+    expect(document.activeElement).toBe(pressed);
+  });
+});
 
 for (const area of ["header", "footer"] as const) {
   describe(`the ${area}'s buttons say where it stands`, () => {
@@ -257,15 +284,21 @@ for (const area of ["header", "footer"] as const) {
       expect(save.textContent).not.toBe("Saving…");
     });
 
-    it('reads a quiet "Published" once the live region matches, and not with unsaved work', async () => {
-      const shown = bar(area, { dirty: false, liveMatches: true });
+    it('reads a quiet "Published" once the live region matches, still publishing, and not with unsaved work', async () => {
+      const shown = bar(area, {
+        dirty: false,
+        saveState: { kind: "saved", at: null },
+        liveMatches: true,
+      });
       const { rerender } = render(<RegionSaveAndPublish bar={shown} />);
       const { publish } = buttons();
       expect(publish.textContent).toBe("Published");
-      expect(publish.getAttribute("aria-disabled")).toBe("true");
       expect(publish.className).toContain("text-muted-foreground");
+      // Quiet, not inert: a publish also writes the page's settings on the
+      // region's parts and offers the parts not live yet.
+      expect(publish.getAttribute("aria-disabled")).toBeNull();
       fireEvent.click(publish);
-      expect(shown.publish).not.toHaveBeenCalled();
+      expect(shown.publish).toHaveBeenCalledTimes(1);
       expect(await tooltipOf(publish)).toContain(
         `The live ${area} matches this version`
       );

@@ -98,6 +98,7 @@ import {
   couldNotOpen,
   DONE,
   editingWords,
+  heldSettingRefused,
   lockedBy,
   publishLabel,
   saveFailed,
@@ -576,6 +577,25 @@ function useRegionOpening({
   return requestEdit;
 }
 
+/** Something that happened while one opening of a region was edited. */
+interface OfOpening<T> {
+  readonly opening: Opening | null;
+  readonly value: T;
+}
+
+/**
+ * What happened in the opening edited now, or `null` for one that happened
+ * in another: the buttons say the region open now, not the last one.
+ */
+export function ofOpening<T>(
+  held: OfOpening<T> | null,
+  opening: Opening | null
+): T | null {
+  return held !== null && opening !== null && held.opening === opening
+    ? held.value
+    : null;
+}
+
 /** A save or publish of the region, carried out and said. */
 export interface RegionStore {
   /** A save or publish is under way. */
@@ -644,8 +664,14 @@ function useRegionStore({
       setStoring(on ? intent : null),
     []
   );
-  const [failure, setFailure] = useState<RegionStore["failure"]>(null);
-  const [lastStored, setLastStored] = useState<RegionStore["lastStored"]>(null);
+  // Each kept with the opening it happened in: another opening (the footer
+  // after the header, the header opened again) starts from its own version.
+  const [failure, setFailure] = useState<OfOpening<
+    NonNullable<RegionStore["failure"]>
+  > | null>(null);
+  const [lastStored, setLastStored] = useState<OfOpening<
+    NonNullable<RegionStore["lastStored"]>
+  > | null>(null);
   // "Try again" stores the header as it is when it is clicked, through the
   // latest store, not the one whose attempt failed; only while the opening
   // it failed in is still the one edited.
@@ -668,6 +694,12 @@ function useRegionStore({
       setFailure(null);
       if (!(await writeHeldSettings())) {
         setBusy(false);
+        // Its reason is said where the setting is; the button says the save
+        // didn't happen, as for any refusal.
+        setFailure({
+          opening: removal.opening,
+          value: { intent, message: heldSettingRefused(area) },
+        });
         return false;
       }
       // Said with "Try again", which stores the header as it is then, only
@@ -679,7 +711,7 @@ function useRegionStore({
         const origin = removal.opening;
         const message = refusalWords(area, intent, outcome);
         // Said on the button too, until the next store: "Retry save".
-        setFailure({ intent, message });
+        setFailure({ opening: origin, value: { intent, message } });
         toast.error(message, {
           action: {
             label: TRY_AGAIN,
@@ -713,7 +745,10 @@ function useRegionStore({
         : session.saveDraft(changes));
       if (!outcome.ok) return refuse(outcome);
       setBusy(false);
-      setLastStored({ intent, at: new Date() });
+      setLastStored({
+        opening: removal.opening,
+        value: { intent, at: new Date() },
+      });
       stored(finished.document);
       toast.success(storedWords(area, intent));
       // The regions are drawn from the published set and components: a
@@ -737,7 +772,13 @@ function useRegionStore({
     ]
   );
   latest.current = store;
-  return { busy, storing, failure, lastStored, store };
+  return {
+    busy,
+    storing,
+    failure: ofOpening(failure, removal.opening),
+    lastStored: ofOpening(lastStored, removal.opening),
+    store,
+  };
 }
 
 /**

@@ -166,6 +166,14 @@ export function storedWords(
     : `The ${areaWord(area)} is saved as a draft.`;
 }
 
+/**
+ * Why a store of the region didn't happen when a setting made on a part in
+ * it couldn't be written first; the setting says its own reason.
+ */
+export function heldSettingRefused(area: RegionArea): string {
+  return `Not saved: a setting in the ${areaWord(area)} couldn't be saved first.`;
+}
+
 /** What Publish says while a publish of the region is under way. */
 export const PUBLISHING = "Publishing…";
 

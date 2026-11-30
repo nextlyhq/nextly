@@ -194,14 +194,14 @@ export interface RegionBar {
   readonly busy: boolean;
   /**
    * Where saving the region stands, as a document's save state says it:
-   * saving, failed with its reason, or saved with when. Absent, it is read
-   * from `dirty` and `busy` alone: nothing failed and the time unknown.
+   * saving, failed with its reason, or saved with when. Decided where the
+   * region is stored (`regionStanding`), and only drawn here.
    */
-  readonly saveState?: DocumentSaveState | undefined;
+  readonly saveState: DocumentSaveState;
   /** Whether a publish of the region is under way. */
-  readonly publishing?: boolean | undefined;
+  readonly publishing: boolean;
   /** Whether the live region matches what is stored. */
-  readonly liveMatches?: boolean | undefined;
+  readonly liveMatches: boolean;
   readonly save: () => void;
   readonly publish: () => void;
 }
@@ -213,13 +213,7 @@ export interface RegionBar {
  * region has no last-visit recovery and no writes it depends on.
  */
 function regionSaveView(bar: RegionBar): SaveButtonView {
-  const saveState: DocumentSaveState =
-    bar.saveState ??
-    (bar.busy && bar.publishing !== true
-      ? { kind: "saving" }
-      : bar.dirty
-        ? { kind: "unsaved" }
-        : { kind: "saved", at: null });
+  const { saveState } = bar;
   return saveButtonView({
     saveState,
     storingAction: saveState.kind === "saving" ? "save" : null,
@@ -243,8 +237,8 @@ type RegionPublishView =
   | { readonly kind: "publish" };
 
 function regionPublishView(bar: RegionBar): RegionPublishView {
-  if (bar.publishing === true) return { kind: "publishing" };
-  if (bar.liveMatches === true && !bar.dirty) return { kind: "published" };
+  if (bar.publishing) return { kind: "publishing" };
+  if (bar.liveMatches && !bar.dirty) return { kind: "published" };
   return { kind: "publish" };
 }
 
@@ -266,14 +260,18 @@ function WithTooltip({
   tooltip: string | null;
   children: JSX.Element;
 }): JSX.Element {
-  if (tooltip === null) return children;
+  // The same elements around the button in every state, with or without
+  // words to show: a button moved in the tree is a new one, and the focus a
+  // keyboard press left on it would be lost as its state changes.
   return (
     <TooltipProvider delayDuration={300}>
-      <Tooltip>
+      <Tooltip {...(tooltip === null ? { open: false } : {})}>
         <TooltipTrigger asChild>{children}</TooltipTrigger>
-        <TooltipContent side="bottom" align="end">
-          <p>{tooltip}</p>
-        </TooltipContent>
+        {tooltip === null ? null : (
+          <TooltipContent side="bottom" align="end">
+            <p>{tooltip}</p>
+          </TooltipContent>
+        )}
       </Tooltip>
     </TooltipProvider>
   );
@@ -304,16 +302,19 @@ function SaveMark({ view }: { view: SaveButtonView }): JSX.Element | null {
  * Done. Each says the region's state on its own button, as a page's do:
  * Save reads "Save header", "Saving…", "Retry save" or a quiet "✓ Saved"
  * (when, in its tooltip); Publish reads "Publish header", "Publishing…" or
- * a quiet "Published" once the live region matches. Inert states stay
- * focusable. Publish is offered only to someone who may publish components,
- * and asks how far it reaches first.
+ * a quiet "Published" once the live region matches, which still publishes.
+ * Inert states stay focusable. Publish is offered only to someone who may
+ * publish components, and asks how far it reaches first.
  */
 export function RegionSaveAndPublish({ bar }: { bar: RegionBar }): JSX.Element {
   const save = regionSaveView(bar);
   const saveActs = (save.kind === "save" || save.kind === "retry") && !bar.busy;
   const saveQuiet = save.kind === "saved" || save.kind === "saving";
   const publish = regionPublishView(bar);
-  const publishActs = publish.kind === "publish" && !bar.busy;
+  // Published is quiet but still publishes: a region's publish also writes
+  // the page's settings on its parts and offers the parts not live yet,
+  // which its own version being live says nothing of.
+  const publishActs = publish.kind !== "publishing" && !bar.busy;
   const publishQuiet = publish.kind === "published";
   return (
     <div

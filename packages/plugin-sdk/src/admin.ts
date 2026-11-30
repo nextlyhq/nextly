@@ -408,7 +408,8 @@ export {
  * uses (@experimental): "Save", "Saving…", "Retry save" with the reason, or a
  * quiet "Saved" with when in its tooltip, first match wins. For a Save that
  * stores something other than the document, so its states can't drift from
- * the document's.
+ * the document's. Not yet promised stable: its input may grow with the
+ * document's Save, and it stays experimental until that rule settles.
  */
 export {
   saveButtonView,

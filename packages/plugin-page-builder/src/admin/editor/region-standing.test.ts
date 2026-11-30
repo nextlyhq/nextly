@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { regionStanding, type RegionStore } from "./region-editing";
+import { ofOpening, regionStanding, type RegionStore } from "./region-editing";
 
 const QUIET: RegionStore = {
   busy: false,
@@ -121,5 +121,22 @@ describe("the region's Publish", () => {
         opened(true, false)
       ).liveMatches
     ).toBe(false);
+  });
+});
+
+describe("what happened in an opening", () => {
+  it("is said only while that opening is the one edited", () => {
+    // Two openings, the header's and then the footer's: a publish or a
+    // refusal in the first says nothing of the second.
+    const header = { componentId: "header" } as never;
+    const footer = { componentId: "footer" } as never;
+    const published = {
+      opening: header,
+      value: { intent: "publish" as const, at: new Date() },
+    };
+    expect(ofOpening(published, header)).toBe(published.value);
+    expect(ofOpening(published, footer)).toBeNull();
+    expect(ofOpening(published, null)).toBeNull();
+    expect(ofOpening(null, header)).toBeNull();
   });
 });

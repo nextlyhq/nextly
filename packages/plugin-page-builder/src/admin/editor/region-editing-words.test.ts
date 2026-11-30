@@ -11,6 +11,7 @@ import {
   DONE,
   doneQuestion,
   editingWords,
+  heldSettingRefused,
   KEEP_EDITING,
   liveMatchesWords,
   lockedBy,
@@ -108,6 +109,14 @@ describe("what the region's Publish says of where it stands", () => {
     );
     expect(liveMatchesWords("footer")).toBe(
       "The live footer matches this version"
+    );
+  });
+});
+
+describe("a store refused before it starts", () => {
+  it("says a setting in the region couldn't be saved first", () => {
+    expect(heldSettingRefused("header")).toBe(
+      "Not saved: a setting in the header couldn't be saved first."
     );
   });
 });
