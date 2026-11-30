@@ -35,6 +35,19 @@ import {
 /** The prop that says whether a container is Boxed. */
 const CONTAINED_PROP = "contained";
 
+/**
+ * The words a block whose name is a plural names one of itself by: a Columns
+ * block is "this columns block", where "this columns" is no sentence.
+ */
+const ONE_OF_PLURAL: Readonly<Record<string, string>> = {
+  "core/columns": "Columns block",
+};
+
+/** A block's name as the content width line says "this …" of it. */
+function oneBlockName(type: string): string {
+  return ONE_OF_PLURAL[type] ?? blockLabel(type);
+}
+
 /** The block's own settings a Style section draws, by the section's key. */
 function styleRowsOf(
   editor: EditorState,
@@ -116,7 +129,7 @@ export function ContentWidthFields({
       variables={widthVariables(tokens, mode)}
       held={held}
       // Named by its kind, so the line says "this box" on a Box.
-      blockName={blockLabel(
+      blockName={oneBlockName(
         findNode(editor.document.nodes, nodeId)?.type ?? ""
       )}
       onContained={next => write(CONTAINED_PROP, next)}

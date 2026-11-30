@@ -239,7 +239,10 @@ describe("the line under the buttons", () => {
 describe("the block the line names", () => {
   it.each([
     ["core/box", "box"],
+    ["core/card", "card"],
     ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
   ])("offers %s a width of its own, named for it", (type, name) => {
     mount([node("c", type, { contained: true })], "c");
     expect(line()).toBe(
@@ -249,7 +252,10 @@ describe("the block the line names", () => {
 
   it.each([
     ["core/box", "box"],
+    ["core/card", "card"],
     ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
   ])("says %s's own width as this one's", (type, name) => {
     mount([node("c", type, { contained: true, contentWidth: "1400px" })], "c");
     expect(line()).toBe(`Boxed to 1400px · this ${name} · Use site default`);

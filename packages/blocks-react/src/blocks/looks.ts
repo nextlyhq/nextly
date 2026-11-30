@@ -47,7 +47,7 @@ const hairline = (token: string) => ({
   color: { $token: token },
 });
 
-/** A button's looks: Primary is its own; Secondary, Outline and Text vary it. */
+/** A button's looks: Primary is its own; Secondary, Outline and Link style vary it. */
 export function buttonLooks<P extends object>(): BlockVariation<P>[] {
   return looksOf<P>([
     { name: "primary", label: "Primary", isDefault: true },

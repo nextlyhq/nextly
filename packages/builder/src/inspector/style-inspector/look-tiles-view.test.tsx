@@ -39,6 +39,7 @@ import {
 } from "vitest";
 
 import type { EditorState } from "../../editor-state";
+import { CHOICE_WORDS } from "../../glossary/words";
 import { InspectorPanel } from "../inspector-panel";
 import {
   BuilderNoticeRegion,
@@ -813,5 +814,16 @@ describe("a block style changed from the keyboard", () => {
     fireEvent.click(tile("Hero"), { detail: 1 });
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(notice().textContent).toBe("");
+  });
+});
+
+describe("the Button's link-drawn style", () => {
+  it("is named with the glossary's word, which the block library spells on its own", () => {
+    // The block library cannot read the builder's glossary, so the two
+    // spellings are held to each other here.
+    const text = LIBRARY.find(
+      entry => entry.id === lookId("core/button", "text")
+    );
+    expect(text?.label).toBe(CHOICE_WORDS.linkStyle);
   });
 });
