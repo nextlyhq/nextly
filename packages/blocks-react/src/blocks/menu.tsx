@@ -140,15 +140,17 @@ function drawsSamples(props: MenuProps): boolean {
  * the tag takes, so it never covers a word. Not links: there is nothing to
  * follow and nothing is saved. Their layout is written on them, because the
  * block's own rules are left out of the stylesheet while it holds no links.
- * Nothing on a page a visitor is served.
+ * Only on the editor's canvas (`canvas` on the page's context), the page
+ * and its header alike: nothing on a page a visitor is served, and nothing
+ * in a working-draft preview, which shows the page as it will be published.
  */
 function sampleMenu(
-  ctx: PageContext,
+  onCanvas: boolean,
   className: string,
   partClass: (part: string) => string,
   name: string
 ): ReactElement | null {
-  if (ctx.diagnostics !== true) return null;
+  if (!onCanvas) return null;
   return (
     <nav className={className} aria-label={name}>
       <ul
@@ -364,7 +366,12 @@ async function renderMenu({
   // samples.
   if (links.length === 0) {
     return drawsSamples(props)
-      ? sampleMenu(ctx, className, partClass, menuNameOf(props, ctx))
+      ? sampleMenu(
+          ctx.canvas === true,
+          className,
+          partClass,
+          menuNameOf(props, ctx)
+        )
       : emptyMenu(ctx, className, "none");
   }
   const pageRef = pageRefOf(ctx);

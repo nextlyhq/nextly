@@ -77,7 +77,8 @@ describe("a list's sample items on the canvas", () => {
         }}
         blocks={createBlockResolver(coreBlocks)}
         siteStyles={false}
-        context={createStandaloneContext({ diagnostics: true })}
+        // As the editor's canvas draws: notes on, and marked as the canvas.
+        context={createStandaloneContext({ diagnostics: true, canvas: true })}
       />
     );
     await stream.allReady;

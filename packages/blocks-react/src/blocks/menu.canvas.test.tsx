@@ -62,7 +62,8 @@ async function drawn(
       nodeAttribute={diagnostics}
       context={createStandaloneContext({
         ...goneSite,
-        ...(diagnostics ? { diagnostics: true } : {}),
+        // As the editor's canvas draws: notes on, and marked as the canvas.
+        ...(diagnostics ? { diagnostics: true, canvas: true } : {}),
       })}
     />
   );
@@ -186,6 +187,22 @@ describe("a new site's starter Menu, made before the site had pages", () => {
     expect(body.querySelector("nav")?.getAttribute("aria-label")).toBe(
       "Site pages"
     );
+  });
+
+  it("draws nothing in a working-draft preview (the page's notes on, but not the canvas), as the published page draws nothing", async () => {
+    // A preview asks for the page's notes (`diagnostics`), but is not the
+    // editor's canvas: it shows the page as it will be published.
+    window.document.body.innerHTML = await html(
+      <PageRenderer
+        document={menuWith(seeded)}
+        blocks={blocks}
+        context={createStandaloneContext({ diagnostics: true })}
+      />
+    );
+    const body = window.document.body;
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.textContent).not.toContain("Page 1");
+    expect(body.querySelector("nav")).toBeNull();
   });
 
   it("draws nothing on the published page", async () => {
