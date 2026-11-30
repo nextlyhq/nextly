@@ -12,15 +12,23 @@
  * Remove go through the shared styles' routes, which refuse to remove a text
  * style a block or a Site text row uses, saying where.
  *
- * Keyboard: Enter or Space on a row opens its parts, F2 renames it, and the
- * menu key or Shift+F10 opens its ⋯ menu. Escape in a name field puts it
- * down and hands focus back to the row it came from.
+ * Keyboard: Enter or Space on a row opens its parts, F2 renames it, the
+ * menu key or Shift+F10 opens its ⋯ menu, and Alt+Up and Alt+Down move it.
+ * Escape in a name field puts it down and hands focus back to the row it
+ * came from.
+ *
+ * The order is kept by id in the site's one stored order, beside the
+ * variables', and read by `textStyleOptions`, which every text style picker
+ * lists from. A move writes only that order, never the class list or a
+ * class's `orderIndex`, so the site's CSS doesn't change.
  *
  * @module text-styles-section
  */
 import {
   newId,
+  orderWithMove,
   textStylesOf,
+  type OrderMove,
   type BreakpointSet,
   type NamedClass,
   type SiteTokenSet,
@@ -34,7 +42,7 @@ import {
 import { Lock } from "lucide-react";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { DESIGN_ORDER_WORDS, EDITOR_WORDS } from "../../editor-words";
 import {
   useQueuedStyles,
   type SharedStylesHost,
@@ -48,6 +56,7 @@ import {
 } from "../../styles/shared-style-library";
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
+import { UpAndDown } from "./colour-move-items";
 import { usePanelFontStyle } from "./panel-fonts";
 import { removeSharedStylesThrough } from "./shared-style-details";
 import type {
@@ -106,9 +115,12 @@ export function TextStylesSection(
   props: TextStylesSectionProps
 ): React.JSX.Element | null {
   const headingId = React.useId();
+  // The text style being dragged, by id.
+  const [dragging, setDragging] = React.useState<string | null>(null);
   const { library } = props;
   if (library === undefined) return null;
   const options = textStyleOptions(library, props.tokens, props.mode);
+  const listed = options.map(option => option.id);
   // The rows' locks and styles, read as the Shared styles tab reads them.
   const rows = new Map(
     sharedStyleRows(textStylesOf(library), new Set()).map(row => [row.id, row])
@@ -134,6 +146,8 @@ export function TextStylesSection(
               row={row}
               panel={props}
               writable={writable}
+              drag={{ dragging, setDragging }}
+              listed={listed}
             />
           );
         })}
@@ -164,6 +178,34 @@ async function runPlan(
   });
   if (refused !== undefined) return { refused };
   return made === undefined ? { refused: NO_WRITE } : { id: made };
+}
+
+/**
+ * The site's variables with one text style moved in their stored order, or
+ * `undefined` where nothing moves. `listed` is the section's list, by id.
+ */
+function movedTextStyle(
+  tokens: SiteTokenSet | undefined,
+  listed: readonly string[],
+  id: string,
+  move: OrderMove
+): SiteTokenSet | undefined {
+  if (tokens === undefined) return undefined;
+  const order = orderWithMove(tokens.order, listed, id, move);
+  return order === undefined ? undefined : { ...tokens, order };
+}
+
+/** Which way Alt+Up or Alt+Down moves a row, or nothing for any other key. */
+function moveBy(event: React.KeyboardEvent): -1 | 1 | undefined {
+  if (!event.altKey) return undefined;
+  if (event.key === "ArrowUp") return -1;
+  return event.key === "ArrowDown" ? 1 : undefined;
+}
+
+/** The text style being dragged, shared by the section's rows. */
+interface TextStyleDrag {
+  readonly dragging: string | null;
+  readonly setDragging: (id: string | null) => void;
 }
 
 /** Focus a button once the field that took its place is gone. */
@@ -223,11 +265,16 @@ function TextStyleRow({
   row,
   panel,
   writable,
+  drag,
+  listed,
 }: {
   option: TextStyleOption;
   row: SharedStyleRow;
   panel: TextStylesSectionProps;
   writable: boolean;
+  drag: TextStyleDrag;
+  /** The section's text styles, by id, in the order they are listed. */
+  listed: readonly string[];
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [menu, setMenu] = React.useState(false);
@@ -264,6 +311,20 @@ function TextStyleRow({
     );
   }
   const actions = rowActions({ row, panel, setRefusal });
+  // A move writes the site's variables, one step Undo takes back, and keeps
+  // the focus on this row, which stays mounted under its id.
+  const moveOne = (id: string, to: OrderMove): void => {
+    const next = movedTextStyle(panel.tokens, listed, id, to);
+    if (next === undefined) return;
+    if (panel.onTokens === undefined) {
+      setRefusal(NO_WRITE);
+      return;
+    }
+    panel.onTokens(next);
+    button.current?.focus();
+  };
+  const move = (to: OrderMove): void => moveOne(row.id, to);
+  const dragged = writable ? lineDrag(row.id, drag, moveOne) : {};
   const named = `${EDITOR_WORDS.textStyles}: ${option.name}${option.pair === "" ? "" : `, ${option.pair}`}${row.locked ? ", locked" : ""}`;
   return (
     <PopupRow
@@ -280,7 +341,7 @@ function TextStyleRow({
       {/* Its editor opens beside the whole row, the ⋯ with it, just outside
           the panel. */}
       <BesidePanelAnchor row={line} />
-      <div className="nx-vars__line" ref={line}>
+      <div className="nx-vars__line" ref={line} {...dragged}>
         <PopoverTrigger asChild>
           <button
             ref={button}
@@ -290,7 +351,11 @@ function TextStyleRow({
             aria-label={named}
             aria-describedby={refusal === null ? undefined : issueId}
             onKeyDown={event => {
-              if (event.key === "F2" && renamable) {
+              const by = writable ? moveBy(event) : undefined;
+              if (by !== undefined) {
+                event.preventDefault();
+                move({ by });
+              } else if (event.key === "F2" && renamable) {
                 event.preventDefault();
                 setRenaming(true);
               } else if (opensMenu(event) && writable) {
@@ -324,6 +389,11 @@ function TextStyleRow({
             onOpenChange={setMenu}
             returnTo={returnTo}
             onRename={() => setRenaming(true)}
+            place={{
+              first: listed[0] === row.id,
+              last: listed.at(-1) === row.id,
+            }}
+            onMove={by => move({ by })}
             {...actions}
           />
         ) : null}
@@ -338,6 +408,39 @@ function TextStyleRow({
       </BesidePanelContent>
     </PopupRow>
   );
+}
+
+/**
+ * A row's drag: it can be picked up, and a text style dropped on it lands
+ * before it.
+ */
+function lineDrag(
+  id: string,
+  drag: TextStyleDrag,
+  move: (id: string, to: OrderMove) => void
+): React.HTMLAttributes<HTMLDivElement> {
+  return {
+    draggable: true,
+    onDragStart: event => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+      drag.setDragging(id);
+    },
+    onDragEnd: () => drag.setDragging(null),
+    onDragOver: event => {
+      if (drag.dragging === null) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    },
+    onDrop: event => {
+      event.preventDefault();
+      const dragged = drag.dragging;
+      drag.setDragging(null);
+      if (dragged === null || dragged === id) return;
+      // The dragged style moves, before this one.
+      move(dragged, { before: id });
+    },
+  };
 }
 
 /** A row's popup: its parts, edited through the host's queued writes. */
@@ -453,9 +556,14 @@ function RowMenu({
   onDuplicate,
   onLock,
   onRemove,
+  place,
+  onMove,
 }: {
   name: string;
   locked: boolean;
+  /** Whether the style is first or last, for its moves. */
+  place: { first: boolean; last: boolean };
+  onMove: (by: -1 | 1) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The row, while the menu key opened the menu, to hand focus back to. */
@@ -484,6 +592,7 @@ function RowMenu({
           <DropdownMenuItem onSelect={onLock}>
             {locked ? "Unlock" : "Lock"}
           </DropdownMenuItem>
+          <UpAndDown first={place.first} last={place.last} onMove={onMove} />
           {locked ? null : (
             <>
               <DropdownMenuSeparator />

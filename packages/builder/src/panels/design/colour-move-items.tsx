@@ -51,9 +51,10 @@ function edgesOf(
 
 /**
  * Move up and Move down after a line, each grayed at its end of the list
- * with the reason: the one drawing of them, for colours and values alike.
+ * with the reason: the one drawing of them, for colours, values and text
+ * styles alike.
  */
-function UpAndDown({
+export function UpAndDown({
   first,
   last,
   onMove,

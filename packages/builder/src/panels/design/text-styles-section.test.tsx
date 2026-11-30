@@ -9,6 +9,7 @@
  */
 import {
   BASE_BREAKPOINT,
+  compileSiteSheet,
   fluidValue,
   type BreakpointSet,
   type FontFaceDef,
@@ -33,6 +34,7 @@ import type {
   SharedStylesAccess,
 } from "./shared-styles-types";
 import { FontChoicesContext } from "./font-family-field";
+import { textStyleOptions } from "./text-style-choice";
 import { TextStylesSection } from "./text-styles-section";
 
 afterEach(cleanup);
@@ -109,6 +111,7 @@ function mount(
     async (_id: string, _change: SharedStyleChange) =>
       undefined as string | undefined
   );
+  const onTokens = vi.fn((_tokens: SiteTokenSet) => undefined);
   const access = {
     usage: vi.fn(),
     uses: vi.fn(),
@@ -130,10 +133,11 @@ function mount(
         onEditClasses={edit}
         host={{ mayChange: !(options.readOnly ?? false), writeStyles }}
         access={access}
+        onTokens={onTokens}
       />
     </FontChoicesContext.Provider>
   );
-  return { edit, writeStyles, access, stored: () => library, view };
+  return { edit, writeStyles, access, onTokens, stored: () => library, view };
 }
 
 /** What a part's change writes over the styles given. */
@@ -301,7 +305,14 @@ describe("a row's keys and menu", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map(item => item.textContent)
-    ).toEqual(["Duplicate", "Unlock"]);
+    ).toEqual([
+      "Duplicate",
+      "Unlock",
+      // Moving is display only, so a locked style still moves; the only one
+      // has nowhere to go.
+      "Move up. Already at the top",
+      "Move down. Already at the bottom",
+    ]);
   });
 });
 
@@ -714,5 +725,150 @@ describe("a text style's row in the site's font", () => {
       ".nx-site-text__preview"
     );
     expect(sample?.style.fontFamily).toMatch(/^"nx-panel-font-\d+", /);
+  });
+});
+
+describe("putting text styles in order", () => {
+  const style = (
+    id: string,
+    label: string,
+    orderIndex: number
+  ): NamedClass => ({
+    id,
+    slug: id,
+    label,
+    orderIndex,
+    role: "text",
+    styles: {
+      base: { [BASE_BREAKPOINT]: { fontSize: `${12 + orderIndex}px` } },
+    } as NodeStyles,
+  });
+  const lead = style("t-lead", "Lead", 3);
+  const quote = style("t-quote", "Quote", 2);
+  const LIBRARY = [card, eyebrow, lead, quote];
+  const TOKENS: SiteTokenSet = {
+    tokens: [
+      { name: "color.brand", kind: "color", values: { light: "#123456" } },
+    ],
+    order: ["color.brand"],
+  };
+
+  /** The text styles a set lists, by name: what every picker reads. */
+  const listedBy = (tokens: SiteTokenSet | undefined): string[] =>
+    textStyleOptions(LIBRARY, tokens, "light").map(option => option.name);
+  /** The set the move wrote. */
+  const written = (onTokens: ReturnType<typeof vi.fn>): SiteTokenSet =>
+    onTokens.mock.lastCall?.[0] as SiteTokenSet;
+  /** The rows Design draws, by name, in order. */
+  const drawn = (): string[] =>
+    [...document.querySelectorAll("[data-text-style] .nx-vars__name")].map(
+      name => name.textContent ?? ""
+    );
+
+  const menuOf = (name: string): HTMLElement => {
+    fireEvent.keyDown(row(new RegExp(`^Text styles: ${name}`)), {
+      key: "F10",
+      shiftKey: true,
+    });
+    return screen.getByRole("menu");
+  };
+
+  it("lists an older site's text styles as before, by their orderIndex", () => {
+    mount({ library: LIBRARY, tokens: TOKENS });
+    expect(drawn()).toEqual(["Eyebrow", "Quote", "Lead"]);
+    expect(listedBy(TOKENS)).toEqual(drawn());
+  });
+
+  it("moves a text style down from its ⋯ menu, in one write of the order, the class list untouched", () => {
+    const { onTokens, edit, stored } = mount({
+      library: LIBRARY,
+      tokens: TOKENS,
+    });
+    fireEvent.click(
+      within(menuOf("Eyebrow")).getByRole("menuitem", { name: "Move down" })
+    );
+    // One write, which the host keeps as one Undo step.
+    expect(onTokens).toHaveBeenCalledTimes(1);
+    expect(listedBy(written(onTokens))).toEqual(["Quote", "Eyebrow", "Lead"]);
+    // The colours' order is kept, and no class was written.
+    expect(written(onTokens).order).toContain("color.brand");
+    expect(edit).not.toHaveBeenCalled();
+    expect(stored()).toEqual(LIBRARY);
+  });
+
+  it("lists the same order in Design and in every text style picker after a move", () => {
+    const { onTokens } = mount({ library: LIBRARY, tokens: TOKENS });
+    fireEvent.keyDown(row(/^Text styles: Lead/), {
+      key: "ArrowUp",
+      altKey: true,
+    });
+    const after = written(onTokens);
+    cleanup();
+    mount({ library: LIBRARY, tokens: after });
+    expect(drawn()).toEqual(["Eyebrow", "Lead", "Quote"]);
+    expect(listedBy(after)).toEqual(drawn());
+  });
+
+  it("grays Move up on the first text style, saying why", () => {
+    mount({ library: LIBRARY, tokens: TOKENS });
+    const up = within(menuOf("Eyebrow")).getByRole("menuitem", {
+      name: /^Move up/,
+    });
+    expect(up.getAttribute("aria-disabled")).toBe("true");
+    expect(up.textContent).toContain("Already at the top");
+  });
+
+  it("moves where it is dropped: before the row dropped on", () => {
+    const { onTokens } = mount({ library: LIBRARY, tokens: TOKENS });
+    const line = (name: string): HTMLElement => {
+      const found = row(new RegExp(`^Text styles: ${name}`)).closest(
+        ".nx-vars__line"
+      );
+      if (!(found instanceof HTMLElement)) throw new Error(`no ${name}`);
+      return found;
+    };
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+      effectAllowed: "move",
+      dropEffect: "move",
+    };
+    fireEvent.dragStart(line("Lead"), { dataTransfer });
+    fireEvent.dragOver(line("Eyebrow"), { dataTransfer });
+    fireEvent.drop(line("Eyebrow"), { dataTransfer });
+    expect(listedBy(written(onTokens))).toEqual(["Lead", "Eyebrow", "Quote"]);
+  });
+
+  it("changes not one byte of the site's sheet", () => {
+    const { onTokens } = mount({ library: LIBRARY, tokens: TOKENS });
+    fireEvent.keyDown(row(/^Text styles: Eyebrow/), {
+      key: "ArrowDown",
+      altKey: true,
+    });
+    const after = written(onTokens);
+    expect(listedBy(after)).not.toEqual(listedBy(TOKENS));
+    const sheet = (tokens: SiteTokenSet) =>
+      compileSiteSheet({ tokens, classes: LIBRARY, breakpoints }, {}).css;
+    expect(sheet(after)).toBe(sheet(TOKENS));
+    expect(sheet(TOKENS)).toContain("eyebrow");
+  });
+
+  it("offers no move where the design is read-only", () => {
+    const { onTokens } = mount({
+      library: LIBRARY,
+      tokens: TOKENS,
+      readOnly: true,
+    });
+    fireEvent.keyDown(row(/^Text styles: Eyebrow/), {
+      key: "ArrowDown",
+      altKey: true,
+    });
+    expect(onTokens).not.toHaveBeenCalled();
+    expect(
+      row(/^Text styles: Eyebrow/)
+        .closest(".nx-vars__line")
+        ?.getAttribute("draggable")
+    ).toBeNull();
   });
 });
