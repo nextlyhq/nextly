@@ -1,0 +1,260 @@
+"use client";
+
+/**
+ * "The background here is dark, and the new text is dark too." with one
+ * button, "Use light text", drawn on the canvas under a text block that has
+ * just been added, pasted or moved onto a dark container and is too dark to
+ * read there.
+ *
+ * Pressed, it sets the text color of the container that paints the dark
+ * background (`lightTextFix`), so every block inside inherits it, as one edit,
+ * and says so in a toast whose Undo takes back that edit alone. Nothing
+ * changes a color until the author presses it. While the hint shows for the
+ * selected block, the block card marks it with the contrast warning.
+ *
+ * "Just landed" is read from the document itself: a fresh edit (one that adds
+ * a step to undo and leaves nothing to redo) that brings a text block onto
+ * the page or under another container. So the Add panel, a paste, a drag and
+ * a keyboard move all count, with no word from any of them. An undo or a redo
+ * lands nothing.
+ *
+ * @module canvas/light-text-hint
+ */
+import {
+  findNode,
+  type BlockDocument,
+  type BuilderOp,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
+import { toast } from "@nextlyhq/ui";
+import * as React from "react";
+
+import type { EditorState } from "../editor-state";
+import { LIGHT_TEXT_WORDS } from "../editor-words";
+import type { Rect } from "../geometry";
+import { blockNameOf } from "../panels/layers/layers";
+import { CANVAS_ROOT_CLASS } from "../shell-state";
+import { BASE_BREAKPOINT } from "../styles/breakpoints";
+import { styleClearOp, styleWriteOp } from "../styles/style-values";
+
+import { nodeElement } from "./canvas-addressing";
+import { CHROME_ATTRIBUTE } from "./canvas-chrome";
+import { useCanvasFrame } from "./canvas-frame-context";
+import { watchCanvasFor } from "./canvas-geometry-watch";
+import {
+  canvasContentRect,
+  layoutFragments,
+  overlaySpaceOf,
+  renderSkips,
+} from "./geometry-dom";
+import { useLightTextWarningSetter } from "./hovered-block";
+import {
+  landedTextBlocks,
+  lightTextFix,
+  type LightTextFix,
+  type LightTextSite,
+} from "./light-text-fix";
+
+export interface LightTextHintProps {
+  /** The editor the container's color is set through. */
+  readonly editor: EditorState;
+  /** The site's variables and block styles, as the canvas draws the page. */
+  readonly site: LightTextSite;
+  /** A block is being dragged: nothing is drawn, so the drag reaches the page. */
+  readonly hidden?: boolean;
+}
+
+/** The gap between the block and the hint, in the overlay's pixels. */
+const GAP_PX = 6;
+
+/** The base address of a node's text color. */
+const COLOR_ADDRESS = {
+  state: "base",
+  breakpoint: BASE_BREAKPOINT,
+  property: "color",
+  path: [],
+} as const;
+
+/**
+ * The text block that last landed where it can't be read and can be helped,
+ * or `null`. Set by a fresh edit that lands one; kept through undo and redo,
+ * so taking the light text back brings the hint back with the dark text.
+ */
+function useLandedBlock(
+  editor: EditorState,
+  site: LightTextSite
+): string | null {
+  const seen = React.useRef({
+    document: editor.document,
+    depth: editor.undoDepth,
+  });
+  const [landed, setLanded] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const before = seen.current;
+    seen.current = { document: editor.document, depth: editor.undoDepth };
+    if (before.document === editor.document) return;
+    const fresh = editor.undoDepth > before.depth && !editor.canRedo;
+    if (!fresh) return;
+    const helped = landedTextBlocks(before.document, editor.document).find(
+      id => lightTextFix(editor.document, id, site) !== undefined
+    );
+    if (helped !== undefined) setLanded(helped);
+  }, [editor.document, editor.undoDepth, editor.canRedo, site]);
+  return landed;
+}
+
+/** Where the hint is drawn: under the block, at its left edge. */
+function hintBox(block: Rect): { readonly left: number; readonly top: number } {
+  return { left: block.x, top: block.y + block.height + GAP_PX };
+}
+
+/** The container's text color as it is now, to put back on Undo. */
+function colorOf(document: BlockDocument, id: string): StyleValue | undefined {
+  const node = findNode(document.nodes, id);
+  const base = node?.styles?.base?.[BASE_BREAKPOINT];
+  return base?.color;
+}
+
+/**
+ * The edit that takes the light text back off the container, where later
+ * edits have moved the page on and undoing the newest step would take back
+ * theirs: the color it had before, or none.
+ */
+function revertOp(
+  document: BlockDocument,
+  painter: string,
+  before: StyleValue | undefined
+): BuilderOp | null {
+  const node = findNode(document.nodes, painter);
+  if (node === undefined) return null;
+  const write =
+    before === undefined
+      ? styleClearOp(painter, node.styles, COLOR_ADDRESS)
+      : styleWriteOp(painter, node.styles, COLOR_ADDRESS, before);
+  return write.ok ? write.op : null;
+}
+
+/**
+ * Where the block the hint is for is drawn, in the overlay's pixels, kept
+ * current as the canvas moves (`watchCanvasFor`); `null` while it isn't drawn.
+ */
+function useHintPlace(
+  layer: React.RefObject<HTMLDivElement | null>,
+  shownId: string | undefined,
+  document: BlockDocument
+): Rect | null {
+  const [place, setPlace] = React.useState<Rect | null>(null);
+  const measure = React.useCallback(() => {
+    const element = layer.current;
+    const space =
+      element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
+    const block =
+      space === null || shownId === undefined
+        ? null
+        : nodeElement(space.root, shownId);
+    const drawn =
+      space !== null &&
+      block !== null &&
+      layoutFragments(block) > 0 &&
+      !renderSkips(block);
+    setPlace(drawn ? space.place(canvasContentRect(block, space.root)) : null);
+  }, [layer, shownId]);
+  const canvasFrame = useCanvasFrame();
+  React.useLayoutEffect(() => {
+    measure();
+  }, [measure, document, canvasFrame]);
+  React.useEffect(
+    () => watchCanvasFor(() => layer.current, measure),
+    [layer, measure, canvasFrame]
+  );
+  return place;
+}
+
+/** The hint and its button, under the block that just landed. */
+export function LightTextHint({
+  editor,
+  site,
+  hidden = false,
+}: LightTextHintProps): React.JSX.Element {
+  const layer = React.useRef<HTMLDivElement | null>(null);
+  const landed = useLandedBlock(editor, site);
+  const fix: LightTextFix | undefined = React.useMemo(
+    () =>
+      landed === null ? undefined : lightTextFix(editor.document, landed, site),
+    [editor.document, landed, site]
+  );
+  // Not offered where a lock refuses the edit, as no other control is.
+  const offered =
+    fix !== undefined && editor.lockRefusalFor([fix.op]) === undefined
+      ? fix
+      : undefined;
+
+  // The block card's warning, while the block offered for is the one selected.
+  const warn = useLightTextWarningSetter();
+  const selectedHere =
+    offered !== undefined && editor.selection.primary === offered.nodeId;
+  React.useEffect(() => {
+    warn(selectedHere && offered !== undefined ? offered.nodeId : null);
+    return () => warn(null);
+  }, [warn, selectedHere, offered]);
+
+  const latest = React.useRef(editor);
+  latest.current = editor;
+  const place = useHintPlace(layer, offered?.nodeId, editor.document);
+
+  const applyLightText = (): void => {
+    if (offered === undefined) return;
+    const before = colorOf(editor.document, offered.painter);
+    const applied = editor.apply(offered.op);
+    if (applied === null) return;
+    const name =
+      blockNameOf(applied, offered.painter) ?? LIGHT_TEXT_WORDS.action;
+    toast.success(LIGHT_TEXT_WORDS.done(name), {
+      action: {
+        label: LIGHT_TEXT_WORDS.undo,
+        onClick: () => {
+          const now = latest.current;
+          // The newest step is this one: undo takes it back exactly.
+          if (now.document === applied) {
+            void now.undo();
+            return;
+          }
+          // Later edits since: take back the color alone, keeping theirs.
+          const op = revertOp(now.document, offered.painter, before);
+          if (op !== null) now.apply(op);
+        },
+      },
+    });
+  };
+
+  return (
+    <div
+      ref={layer}
+      // Over the canvas without taking its pointer, but for the hint itself.
+      className="pointer-events-none absolute inset-0"
+      {...{ [CHROME_ATTRIBUTE]: "" }}
+    >
+      {offered === undefined || place === null || hidden ? null : (
+        <div
+          role="status"
+          data-light-text-hint={offered.nodeId}
+          className="pointer-events-auto absolute flex max-w-xs flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm text-foreground shadow-md"
+          // At the block's foot, measured from the canvas.
+          style={hintBox(place)}
+          // Kept off the canvas, which would select what lies under it.
+          onClick={event => event.stopPropagation()}
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <p>{LIGHT_TEXT_WORDS.hint}</p>
+          <button
+            type="button"
+            className="self-start rounded-md border border-border bg-primary px-3 py-1 text-sm font-medium text-primary-foreground"
+            onClick={applyLightText}
+          >
+            {LIGHT_TEXT_WORDS.action}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

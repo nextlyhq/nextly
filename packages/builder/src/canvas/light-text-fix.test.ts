@@ -10,7 +10,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { landedTextBlocks, lightTextFix } from "./light-text-hint";
+import { landedTextBlocks, lightTextFix } from "./light-text-fix";
 
 /** A site whose Text is near-black and Background is white, in light mode. */
 const SITE: SiteTokenSet = {

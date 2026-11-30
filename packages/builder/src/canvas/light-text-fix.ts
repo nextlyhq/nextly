@@ -10,7 +10,7 @@
  * re-judged on the document it would make, and nothing changes until the
  * author asks.
  *
- * @module canvas/light-text-hint
+ * @module canvas/light-text-fix
  */
 import {
   applyOps,
@@ -58,33 +58,23 @@ export interface LightTextFix {
 /** The site's own Background color, tried first. */
 const SITE_BACKGROUND: StyleValue = { $token: "color.background" };
 
-/** Each block's parent id, `null` at the top, by its id. */
-function parentsOf(document: BlockDocument): Map<string, string | null> {
-  const parents = new Map<string, string | null>();
+/** Every block of the document, and its parent's id (`null` at the top). */
+function indexOf(
+  document: BlockDocument
+): Map<string, { readonly node: BlockNode; readonly parent: string | null }> {
+  const found = new Map<
+    string,
+    { readonly node: BlockNode; readonly parent: string | null }
+  >();
   const visit = (nodes: readonly BlockNode[], parent: string | null): void => {
     for (const node of nodes) {
-      parents.set(node.id, parent);
+      found.set(node.id, { node, parent });
       for (const slot of Object.values(node.slots ?? {})) {
         if (Array.isArray(slot)) visit(slot, node.id);
       }
     }
   };
   visit(document.nodes, null);
-  return parents;
-}
-
-/** Every block of the document, by its id. */
-function blocksOf(document: BlockDocument): Map<string, BlockNode> {
-  const found = new Map<string, BlockNode>();
-  const visit = (nodes: readonly BlockNode[]): void => {
-    for (const node of nodes) {
-      found.set(node.id, node);
-      for (const slot of Object.values(node.slots ?? {})) {
-        if (Array.isArray(slot)) visit(slot);
-      }
-    }
-  };
-  visit(document.nodes);
   return found;
 }
 
@@ -97,14 +87,9 @@ export function landedTextBlocks(
   before: BlockDocument,
   after: BlockDocument
 ): string[] {
-  const was = parentsOf(before);
-  const now = parentsOf(after);
-  const blocks = blocksOf(after);
-  return [...now].flatMap(([id, parent]) =>
-    TEXT_TYPES.has(blocks.get(id)?.type ?? "") &&
-    (!was.has(id) || was.get(id) !== parent)
-      ? [id]
-      : []
+  const was = indexOf(before);
+  return [...indexOf(after)].flatMap(([id, { node, parent }]) =>
+    TEXT_TYPES.has(node.type) && was.get(id)?.parent !== parent ? [id] : []
   );
 }
 
@@ -180,7 +165,9 @@ export function lightTextFix(
   }
   const painterId = at.painter;
   const painter =
-    painterId === undefined ? undefined : blocksOf(document).get(painterId);
+    painterId === undefined
+      ? undefined
+      : indexOf(document).get(painterId)?.node;
   if (painterId === undefined || painter === undefined) return undefined;
   for (const color of candidatesFor(painter, site.tokens)) {
     const write = styleWriteOp(

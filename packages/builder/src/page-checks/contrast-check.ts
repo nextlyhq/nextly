@@ -192,17 +192,23 @@ function paintedBy(
   const obscuring = obscuringOf(node, page);
   // A background of its own covers what its container paints behind it.
   const covered = nearest(own.background, type.background) !== undefined;
-  const painter = covered ? node.id : around.painter;
+  // The block that paints what lies behind: this one where it covers it.
+  const painter = covered ? { painter: node.id } : painterOf(around);
   return {
     ...(color === undefined ? {} : { color }),
     ...(background === undefined ? {} : { background }),
-    ...(painter === undefined ? {} : { painter }),
+    ...painter,
     chosen:
       around.chosen || own.color !== undefined || own.background !== undefined,
     backdrop: obscuring.local !== undefined || (!covered && around.backdrop),
     subtree: around.subtree || obscuring.subtree !== undefined,
     unknown: around.unknown || unreadable(node),
   };
+}
+
+/** The painter a container passes down, as a field to spread, or none. */
+function painterOf(around: Painted): { readonly painter?: string } {
+  return around.painter === undefined ? {} : { painter: around.painter };
 }
 
 /** Inline styles that change what colour a run of text is drawn in. */

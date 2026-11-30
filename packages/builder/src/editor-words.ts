@@ -188,3 +188,16 @@ export const TEXT_PREVIEW_WORDS = {
   measuredTip:
     "Not set here. Measured on the page; your site's own CSS sets it.",
 } as const;
+
+/**
+ * The hint beside text that has just landed on a dark container and is too
+ * dark to read there, its one button, the block card's warning while it shows,
+ * and the toast that says what the button changed, with its Undo.
+ */
+export const LIGHT_TEXT_WORDS = {
+  hint: "The background here is dark, and the new text is dark too.",
+  action: "Use light text",
+  warning: "Text contrast is too low: dark text on a dark background.",
+  done: (container: string) => `Text in ${container} is now light`,
+  undo: "Undo",
+} as const;
