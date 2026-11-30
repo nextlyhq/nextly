@@ -545,7 +545,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
 
       openTable();
       expect(
-        await screen.findByRole("heading", { name: "Insert Table" })
+        await screen.findByRole("heading", { name: "Add table" })
       ).toBeInTheDocument();
       const rowsInput = screen.getByLabelText(/^rows/i);
       const colsInput = screen.getByLabelText(/^columns/i);
@@ -555,7 +555,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       // Cancel closes and resets
       fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
       expect(
-        screen.queryByRole("heading", { name: "Insert Table" })
+        screen.queryByRole("heading", { name: "Add table" })
       ).not.toBeInTheDocument();
 
       // Re-open: invalid row count -> validation error
@@ -571,7 +571,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       fireEvent.change(rowsInput2, { target: { value: "4" } });
       fireEvent.keyDown(rowsInput2, { key: "Enter", code: "Enter" });
       expect(
-        screen.queryByRole("heading", { name: "Insert Table" })
+        screen.queryByRole("heading", { name: "Add table" })
       ).not.toBeInTheDocument();
       // The dialog closing is not enough: Enter must have INSERTED the table
       // into the editor, which a close-only submit would silently skip.
@@ -624,7 +624,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
 
       openButtonLink();
       expect(
-        await screen.findByRole("heading", { name: "Insert Button Link" })
+        await screen.findByRole("heading", { name: "Add button link" })
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: /^insert button$/i })
@@ -649,7 +649,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       fireEvent.change(urlInput, { target: { value: "https://nextlyhq.com" } });
       fireEvent.keyDown(urlInput, { key: "Enter", code: "Enter" });
       expect(
-        screen.queryByRole("heading", { name: "Insert Button Link" })
+        screen.queryByRole("heading", { name: "Add button link" })
       ).not.toBeInTheDocument();
       await vi.waitFor(() => expect(nodeCount(ButtonLinkNode)).toBe(1));
     });
@@ -658,7 +658,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       const { openButtonLink } = renderPluginHarness();
 
       openButtonLink();
-      await screen.findByRole("heading", { name: "Insert Button Link" });
+      await screen.findByRole("heading", { name: "Add button link" });
 
       // The picker takes the visible label; the typed value beside it has a
       // name of its own rather than its placeholder.
@@ -677,7 +677,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
 
       openButtonGroup();
       expect(
-        await screen.findByRole("heading", { name: "Insert Button Group" })
+        await screen.findByRole("heading", { name: "Add button group" })
       ).toBeInTheDocument();
 
       // Confirm is disabled while any button is missing text or a URL
@@ -709,7 +709,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       // Cancel closes and resets
       fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
       expect(
-        screen.queryByRole("heading", { name: "Insert Button Group" })
+        screen.queryByRole("heading", { name: "Add button group" })
       ).not.toBeInTheDocument();
 
       // Re-open, fill valid buttons, and submit with Enter from a text
@@ -724,7 +724,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
 
       fireEvent.keyDown(urlInputs2[1], { key: "Enter", code: "Enter" });
       expect(
-        screen.queryByRole("heading", { name: "Insert Button Group" })
+        screen.queryByRole("heading", { name: "Add button group" })
       ).not.toBeInTheDocument();
       // Enter must have INSERTED the button group node, not merely closed
       await vi.waitFor(() => expect(nodeCount(ButtonGroupNode)).toBe(1));

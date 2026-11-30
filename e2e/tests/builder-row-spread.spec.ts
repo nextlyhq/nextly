@@ -174,7 +174,7 @@ test.describe("a Row's Wrap and Spread", () => {
 
     // The panel at its narrowest: the separator moved right until it stops.
     const separator = page.getByRole("separator", {
-      name: "Canvas and inspector",
+      name: "Canvas and right panel",
     });
     await separator.focus();
     const inspector = page.getByTestId("inspector");

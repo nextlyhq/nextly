@@ -314,7 +314,7 @@ async function openFonts(page: Page) {
         .getByRole("button", { name: "Design", exact: true })
         .click({ timeout: 2_000 });
     }
-    await panel.getByRole("tab", { name: "Type" }).click({ timeout: 2_000 });
+    await panel.getByRole("tab", { name: "Text" }).click({ timeout: 2_000 });
     await panel
       .getByRole("button", { name: "Manage fonts…" })
       .click({ timeout: 2_000 });
@@ -482,10 +482,10 @@ test("Design's text previews draw the site's fonts from the site only, and leave
     const panel = page.getByRole("region", { name: "Design panel" });
     if (!(await panel.isVisible())) await chrome.click();
     await panel.getByRole("tab", { name: /^Type/ }).click();
-    const section = panel.getByRole("region", { name: "Site text" });
+    const section = panel.getByRole("region", { name: "Default text" });
     const preview = (name: RegExp) =>
       section.getByRole("button", { name }).locator(".nx-site-text__preview");
-    const heading = preview(/^Site text: Heading 1,/);
+    const heading = preview(/^Default text: Heading 1,/);
     await expect(heading).toBeVisible();
     // Both rows in a preview-only family, each face loaded in the builder.
     const aliasOf = async (locator: typeof heading) =>
@@ -494,7 +494,7 @@ test("Design's text previews draw the site's fonts from the site only, and leave
         ?.replace(/"/g, "")
         .trim() ?? "";
     await expect.poll(() => aliasOf(heading)).toMatch(/^nx-panel-font-\d+$/);
-    const body = preview(/^Site text: Body,/);
+    const body = preview(/^Default text: Body,/);
     await expect.poll(() => aliasOf(body)).toMatch(/^nx-panel-font-\d+$/);
     for (const alias of [await aliasOf(heading), await aliasOf(body)]) {
       await expect
@@ -591,7 +591,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
       await rail.getByRole("button", { name: "Design", exact: true }).click();
     }
     await panel.getByRole("tab", { name: /^Type/ }).click();
-    const section = panel.getByRole("region", { name: "Site text" });
+    const section = panel.getByRole("region", { name: "Default text" });
     await page.getByRole("separator", { name: "Panel and canvas" }).focus();
     await page.keyboard.press("Home");
     await expect
@@ -599,7 +599,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
       .toBeLessThanOrEqual(240);
 
     await expect(
-      section.getByRole("button", { name: /^Site text: Heading 1,/ })
+      section.getByRole("button", { name: /^Default text: Heading 1,/ })
     ).toContainText("H1 · 32 → 48 / 1.17");
     const samples = section.locator(".nx-site-text__preview");
     await expect(samples).toHaveCount(10);
@@ -620,7 +620,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
     const sample = (level: number) =>
       section
         .getByRole("button", {
-          name: new RegExp(`^Site text: Heading ${String(level)},`),
+          name: new RegExp(`^Default text: Heading ${String(level)},`),
         })
         .locator(".nx-site-text__preview");
     await expect

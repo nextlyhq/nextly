@@ -208,10 +208,10 @@ test.describe("the top bar on a laptop", () => {
     const { count, limit } = await openWithMeter(page, id, { width: 1440 });
     // The meter, the side panels and the bar's ends are all there before
     // anything is measured, so a missing one cannot pass as fitting.
-    await expect(meter(page)).toContainText(`Page data: ${count} of ${limit}`);
+    await expect(meter(page)).toContainText(`Content this page loads: ${count} of ${limit}`);
     await openLeftPanel(page);
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const save = topBar(page).locator('[data-action="save"]');
     const publish = topBar(page).locator('[data-action="publish"]');
@@ -354,7 +354,7 @@ test.describe("the canvas at 1280×800", () => {
     const { id } = await createPage(page.request, { title: longTitle() });
     await openBuilder(page, id, { width: 1280, height: 800 });
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const start = page.locator(".nx-page-start");
     await expect(start).toBeVisible({ timeout: 60_000 });

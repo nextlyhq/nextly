@@ -103,10 +103,10 @@ describe("the top bar's meter", () => {
   it("shows from 80%, in the warning colour, with what's this?", () => {
     bar({ report: counted(160) });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Page data: 160 of 200 · what's this?");
+    expect(meter.textContent).toBe("Content this page loads: 160 of 200 · what's this?");
     expect(meter.getAttribute("data-standing")).toBe("near");
     expect(meter.getAttribute("aria-label")).toBe(
-      "Page data: 160 of 200, near the limit. What's this?"
+      "Content this page loads: 160 of 200, near the limit. What's this?"
     );
     // "what's this?" is drawn as a link inside the one button, not a
     // second control.
@@ -118,20 +118,20 @@ describe("the top bar's meter", () => {
   it("is in the danger colour at 100%, with over the limit", () => {
     bar({ report: counted(200) });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Page data: 200 of 200 · over the limit");
+    expect(meter.textContent).toBe("Content this page loads: 200 of 200 · over the limit");
     expect(meter.getAttribute("data-standing")).toBe("over");
     expect(meter.getAttribute("aria-label")).toBe(
-      "Page data: 200 of 200, over the limit. What's this?"
+      "Content this page loads: 200 of 200, over the limit. What's this?"
     );
   });
 
   it("is in the danger colour over the limit, and its explanation names the blocks that come up empty", () => {
     bar({ report: over });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Page data: 200 of 200 · over the limit");
+    expect(meter.textContent).toBe("Content this page loads: 200 of 200 · over the limit");
     expect(meter.getAttribute("data-standing")).toBe("over");
     fireEvent.click(meter);
-    const panel = screen.getByRole("dialog", { name: "Page data" });
+    const panel = screen.getByRole("dialog", { name: "Content this page loads" });
     expect(panel.textContent).toContain("1 block comes up empty");
     expect(panel.textContent).toContain("Latest posts");
     expect(panel.textContent).toContain("Its entries don't load");
@@ -145,9 +145,9 @@ describe("the top bar's meter", () => {
     const retry = vi.fn();
     bar({ failed: { retry } });
     const meter = screen.getByRole("button");
-    expect(meter.textContent).toBe("Page data: couldn't count · Retry");
+    expect(meter.textContent).toBe("Content this page loads: couldn’t count · Retry");
     expect(meter.getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     fireEvent.click(meter);
     expect(retry).toHaveBeenCalledTimes(1);
@@ -180,12 +180,12 @@ describe("the Page settings line", () => {
   it("shows the count well under the limit, with the same explanation", () => {
     settings({ report: counted(12, 500) });
     const line = screen.getByRole("button", {
-      name: "Page data: 12 of 500, within the limit. What's this?",
+      name: "Content this page loads: 12 of 500, within the limit. What's this?",
     });
-    expect(line.textContent).toBe("Page data: 12 of 500");
+    expect(line.textContent).toBe("Content this page loads: 12 of 500");
     expect(line.getAttribute("data-standing")).toBe("within");
     fireEvent.click(line);
-    const panel = screen.getByRole("dialog", { name: "Page data" });
+    const panel = screen.getByRole("dialog", { name: "Content this page loads" });
     expect(panel.textContent).toContain("Within the limit");
     expect(panel.textContent).toContain("Limit 500 (the default)");
   });
@@ -193,7 +193,7 @@ describe("the Page settings line", () => {
   it("says counting while the page is counted", () => {
     settings({ report: undefined });
     const line = screen.getByRole("button");
-    expect(line.textContent).toBe("Page data: counting…");
+    expect(line.textContent).toBe("Content this page loads: counting…");
     expect(line.getAttribute("aria-busy")).toBe("true");
   });
 
@@ -203,7 +203,7 @@ describe("the Page settings line", () => {
       "near"
     );
     expect(screen.getByRole("button").textContent).toBe(
-      "Page data: 170 of 200 · what's this?"
+      "Content this page loads: 170 of 200 · what's this?"
     );
     rerender(
       <ReadBudgetMeter report={over} editor={editor} place="settings" />
@@ -212,21 +212,21 @@ describe("the Page settings line", () => {
       "over"
     );
     expect(screen.getByRole("button").textContent).toBe(
-      "Page data: 200 of 200 · over the limit"
+      "Content this page loads: 200 of 200 · over the limit"
     );
   });
 
   it("says no limit where the site sets none", () => {
     settings({ report: counted(4000, Infinity) });
     expect(screen.getByRole("button").textContent).toBe(
-      "Page data: 4,000 (no limit)"
+      "Content this page loads: 4,000 (no limit)"
     );
   });
 
   it("says a count that could not be made, as the bar does", () => {
     settings({ failed: { retry: vi.fn() } });
     expect(screen.getByRole("button").textContent).toBe(
-      "Page data: couldn't count · Retry"
+      "Content this page loads: couldn’t count · Retry"
     );
   });
 });

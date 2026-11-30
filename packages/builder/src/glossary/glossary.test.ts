@@ -22,6 +22,7 @@ import {
   LINK_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
+  PAGE_LOADS_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -34,17 +35,25 @@ import {
   VERB_WORDS,
   changeForThis,
   connectedTo,
+  connectionNoLongerFits,
+  connectToAField,
   contentThisPageLoads,
+  contentThisPageLoadsNoLimit,
+  disconnectKeeping,
+  disconnectNamed,
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  offerAsTheLink,
   ownHeaderDeleteUnfinished,
   ownHeaderKeptInUse,
   ownHeaderKeptUnchecked,
   ownHeaderMade,
+  overTheLoadLimit,
   propertiesCount,
   propertyCount,
   savedACopy,
+  settingConnectedTo,
   turnedIntoComponent,
 } from "./index";
 import {
@@ -64,6 +73,7 @@ const GROUPS = {
   LINK_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
+  PAGE_LOADS_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -82,7 +92,15 @@ function glossaryTexts(): string[] {
     BOX_DESCRIPTION,
     changeForThis("Box"),
     connectedTo("Title"),
+    connectToAField("Title"),
+    disconnectNamed("Title"),
+    disconnectKeeping("Title"),
+    settingConnectedTo("Title", "Post › Title"),
+    connectionNoLongerFits("Heading › Text"),
+    offerAsTheLink("https://example.com"),
     contentThisPageLoads(430, 500),
+    contentThisPageLoadsNoLimit(12),
+    overTheLoadLimit("Its list doesn't load"),
     headerAndFooterNamed("Landing"),
     headerAndFooterLabel("Main", true),
     letEachPageChange("Title"),
@@ -250,6 +268,9 @@ describe("the glossary", () => {
       connect: "Connect to a field",
       disconnect: "Disconnect",
       toFix: "Connected fields to fix",
+      disconnected: "Disconnected.",
+      reconnectOrDisconnect: "Reconnect it, or disconnect it.",
+      imageFallbackShown: "Shown when the connected field has no image.",
     });
     expect(connectedTo("Title")).toBe("Connected to Title");
     expect(VARIABLE_WORDS).toEqual({
@@ -269,8 +290,24 @@ describe("the glossary", () => {
     expect(LINK_WORDS).toEqual({
       link: "Link",
       linkPlaceholder: "Search pages or paste a link",
+      pasteLink: "Paste a link",
+      noPagesPasteLink: "No pages yet. Paste a link.",
       address: "Address",
       tellSearchEngines: "Tell search engines",
+      dontFollow: "Don't follow (nofollow)",
+      dontFollowHint:
+        "Search engines don't count this link toward the page it points to.",
+      paidLink: "Paid link (sponsored)",
+      paidLinkHint: "For ads and other links you were paid for.",
+      postedByVisitors: "Posted by visitors (UGC)",
+      postedByVisitorsHint:
+        "For links in comments and posts other people wrote.",
+      alsoTells: "Also tells search engines",
+      imageLink: "Link",
+      enterImageLink:
+        "Enter an image link: one starting https:// or http://, or a path on this site such as /media/spring.jpg.",
+      findImageOrPasteLink: "Find an image, or paste a link",
+      useThisLink: "Use this link",
     });
     expect(VERB_WORDS).toEqual({
       saveDraft: "Save draft",
@@ -296,6 +333,39 @@ describe("the glossary", () => {
     });
     expect(contentThisPageLoads(430, 500)).toBe(
       "Content this page loads: 430 of 500"
+    );
+  });
+
+  it("says connected fields, links and the content a page loads in whole phrases", () => {
+    expect(connectToAField("Title")).toBe("Connect Title to a field");
+    expect(disconnectNamed("Title")).toBe("Disconnect Title");
+    expect(disconnectKeeping("Title")).toBe("Disconnect, keep the title");
+    expect(settingConnectedTo("Title", "Post › Title")).toBe(
+      "Title: connected to Post › Title"
+    );
+    expect(connectionNoLongerFits("Heading › Text")).toBe(
+      "Connected field no longer fits: Heading › Text"
+    );
+    expect(offerAsTheLink("https://example.com")).toBe(
+      "Use “https://example.com” as the link"
+    );
+    expect(PAGE_LOADS_WORDS).toEqual({
+      name: "Content this page loads",
+      counting: "Content this page loads: counting…",
+      countFailed: "Content this page loads: couldn’t count",
+      overLimit: "This page loads more content than the site allows",
+    });
+    expect(contentThisPageLoads("1,200", "1,500")).toBe(
+      "Content this page loads: 1,200 of 1,500"
+    );
+    expect(contentThisPageLoadsNoLimit(12)).toBe(
+      "Content this page loads: 12 (no limit)"
+    );
+    expect(overTheLoadLimit("Its list doesn't load")).toBe(
+      "Over the limit of content this page loads: Its list doesn't load"
+    );
+    expect(overTheLoadLimit("Gallery", "Site header · Main")).toBe(
+      "Over the limit of content this page loads, in Site header · Main: Gallery"
     );
   });
 

@@ -95,7 +95,7 @@ async function openHeading(
     timeout: 60_000,
   });
   await canvasBlock(page, HEADING).first().click();
-  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const inspector = page.getByRole("complementary", { name: "Right panel" });
   await expect(inspector.locator("[data-block-card]")).toBeVisible();
   return inspector;
 }
@@ -162,7 +162,7 @@ async function setInspectorWidth(
   inspector: Locator,
   width: number
 ): Promise<number> {
-  const handle = page.getByRole("separator", { name: "Canvas and inspector" });
+  const handle = page.getByRole("separator", { name: "Canvas and right panel" });
   const now = async () =>
     Math.round((await inspector.boundingBox())?.width ?? 0);
   for (let press = 0; press < 60 && (await now()) < width; press++) {
@@ -434,7 +434,7 @@ test.describe("the block panel", () => {
           });
           await settleTransitions(page);
           const results = await new AxeBuilder({ page })
-            .include('[aria-label="Inspector"]')
+            .include('[aria-label="Right panel"]')
             .withTags(AA_TAGS)
             .analyze();
           expect(results.passes.length).toBeGreaterThan(10);
@@ -613,7 +613,7 @@ test.describe("the block panel", () => {
         });
         await settleTransitions(page);
         const results = await new AxeBuilder({ page })
-          .include('[aria-label="Inspector"]')
+          .include('[aria-label="Right panel"]')
           .withTags(AA_TAGS)
           .analyze();
         expect(results.passes.length).toBeGreaterThan(10);

@@ -265,7 +265,7 @@ test.describe("the chrome's words", () => {
       });
 
       // Nothing selected: Page settings, and the end of the page.
-      const inspector = page.getByRole("complementary", { name: "Inspector" });
+      const inspector = page.getByRole("complementary", { name: "Right panel" });
       await expect(
         inspector.getByRole("heading", { name: "Page settings" })
       ).toBeVisible();
@@ -360,7 +360,7 @@ test.describe("the chrome's words", () => {
       // The meter, near its limit, says what it counts and how to learn more.
       const meter = bar.locator('.nx-read-meter[data-place="bar"]');
       await expect(meter).toHaveText(
-        `Page data: ${count} of ${limit} · what's this?`
+        `Content this page loads: ${count} of ${limit} · what's this?`
       );
       // The panel it opens counts in the same words.
       await meter.click();

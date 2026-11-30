@@ -190,19 +190,19 @@ describe("a prop's bind button", () => {
   it("is named for the prop, and drawn only where the host reads fields", () => {
     mount(undefined);
     expect(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     ).toBeTruthy();
     cleanup();
     clearBlocks();
     mount(undefined, { listBindingFields: undefined });
     expect(
-      screen.queryByRole("button", { name: "Bind Text to a field" })
+      screen.queryByRole("button", { name: "Connect Text to a field" })
     ).toBeNull();
   });
 
   it("is a row action: in its row and the keyboard order, open with its picker", async () => {
     mount(undefined);
-    const bind = screen.getByRole("button", { name: "Bind Text to a field" });
+    const bind = screen.getByRole("button", { name: "Connect Text to a field" });
     // The class and the row the row-action rule fades at rest
     // (field-rows.css): faded, never taken out of the order or the tree.
     expect(bind.classList.contains("nx-binding-row__bind")).toBe(true);
@@ -221,7 +221,7 @@ describe("the field picker", () => {
   it("offers only fitting fields, by source, saying which are private or a draft", async () => {
     mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     const list = await screen.findByRole("listbox", {
       name: "Fields for Text",
@@ -243,7 +243,7 @@ describe("the field picker", () => {
   it("names the block with the article its label takes", async () => {
     mount(undefined, {}, "Image");
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     expect(
       await screen.findByText(
@@ -255,7 +255,7 @@ describe("the field picker", () => {
     // The control: a label starting with a consonant keeps "a".
     mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     expect(
       await screen.findByText("Only fields a badge's text can show are listed.")
@@ -275,7 +275,7 @@ describe("the field picker", () => {
       ],
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     expect(
       (await screen.findByText(/^Could not read Contact details\./)).textContent
@@ -286,7 +286,7 @@ describe("the field picker", () => {
   it("names a field by the host's label where it gives one", async () => {
     mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     const site = within(
       await screen.findByRole("group", { name: "Site" })
@@ -297,7 +297,7 @@ describe("the field picker", () => {
   it("writes the pick as one edit of the block's bindings", async () => {
     const editor = mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     const option = await screen.findByRole("option", { name: /^Title/ });
     fireEvent.click(option);
@@ -314,7 +314,7 @@ describe("a date or a number picked for a text prop", () => {
   it("is offered with the format a pick writes, named in the option", async () => {
     mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     const date = await screen.findByRole("option", {
       name: /^Published on.*Long date$/,
@@ -342,7 +342,7 @@ describe("a date or a number picked for a text prop", () => {
       ],
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     // A host that names no language or zone: English and UTC, as a page
     // rendered with neither.
@@ -424,7 +424,7 @@ describe("a date or a number picked for a text prop", () => {
       // does.
       expect(readSiteTimeZone).not.toHaveBeenCalled();
       fireEvent.click(
-        screen.getByRole("button", { name: "Bind Text to a field" })
+        screen.getByRole("button", { name: "Connect Text to a field" })
       );
       const date = await screen.findByRole("option", { name: /^Updated at/ });
       expect(readSiteTimeZone).toHaveBeenCalledTimes(1);
@@ -457,7 +457,7 @@ describe("a date or a number picked for a text prop", () => {
   it("writes the binding with Long date, in one edit", async () => {
     const editor = mount(undefined);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     fireEvent.click(
       await screen.findByRole("option", { name: /^Published on/ })
@@ -488,7 +488,7 @@ describe("a date or a number picked for a text prop", () => {
       ],
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Text to a field" })
+      screen.getByRole("button", { name: "Connect Text to a field" })
     );
     fireEvent.click(
       await screen.findByRole("option", { name: /^Price.*Number$/ })
@@ -545,7 +545,7 @@ describe("a date or a number picked for a text prop", () => {
       />
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind When to a field" })
+      screen.getByRole("button", { name: "Connect When to a field" })
     );
     const option = await screen.findByRole("option", {
       name: /^Published on/,
@@ -564,14 +564,14 @@ describe("a bound prop", () => {
   it("shows a chip naming the field and its source in full", async () => {
     mount({ label: { $bind: "title", fallback: "Untitled" } });
     const chip = await screen.findByRole("button", {
-      name: "Text: bound to Title of this post",
+      name: "Text: connected to Title of this post",
     });
     expect(chip.getAttribute("title")).toBe("Title of this post");
     // Connected, the chip stands in the bind button's place and is never a
     // faded row action.
     expect(chip.classList.contains("nx-binding-row__bind")).toBe(false);
     expect(
-      screen.queryByRole("button", { name: "Bind Text to a field" })
+      screen.queryByRole("button", { name: "Connect Text to a field" })
     ).toBeNull();
     expect((screen.getByLabelText("Fallback") as HTMLInputElement).value).toBe(
       "Untitled"
@@ -589,10 +589,10 @@ describe("a bound prop", () => {
     };
     const planUnbind = vi.fn(async () => plan);
     const editor = mount({ label: { $bind: "title" } }, { planUnbind });
-    const chip = await screen.findByRole("button", { name: /^Text: bound to/ });
+    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
     fireEvent.keyDown(chip, { key: "Enter" });
     const unbind = await screen.findByRole("menuitem", {
-      name: "Unbind, keep the text",
+      name: "Disconnect, keep the text",
     });
     fireEvent.pointerUp(unbind, { pointerType: "mouse", button: 0 });
     await waitFor(() => expect(planUnbind).toHaveBeenCalled());
@@ -607,7 +607,7 @@ describe("a bound prop", () => {
     );
     // Said as the page changed, not in the API's words.
     expect((await screen.findByRole("status")).textContent).toBe(
-      "Unbound. The badge keeps what visitors saw: “Spring sale”."
+      "Disconnected. The badge keeps what visitors saw: “Spring sale”."
     );
   });
 });
@@ -674,7 +674,7 @@ describe("a link's address bound inside its group", () => {
   /** Bind the link to the post's website through the picker. */
   async function bindLink(editor: EditorState): Promise<BuilderOp> {
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     fireEvent.click(await screen.findByRole("option", { name: /^Website/ }));
     expect(vi.mocked(editor.apply)).toHaveBeenCalledTimes(1);
@@ -848,7 +848,7 @@ describe("a link's entry bound to the entry a relation names", () => {
   it("offers the author's entry for the link, and not for the label", async () => {
     mountButton({ label: "Read more" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     expect(await authorEntry("Fields for Link")).toBeTruthy();
     cleanup();
@@ -856,7 +856,7 @@ describe("a link's entry bound to the entry a relation names", () => {
     // The control: the label, a text prop the id would fit by type alone.
     mountButton({ label: "Read more" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Label to a field" })
+      screen.getByRole("button", { name: "Connect Label to a field" })
     );
     const label = await screen.findByRole("listbox", {
       name: "Fields for Label",
@@ -877,7 +877,7 @@ describe("a link's entry bound to the entry a relation names", () => {
       entryId: "p1",
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     fireEvent.click(await authorEntry("Fields for Link"));
     // The address stays, where the link goes when the entry is not read; the
@@ -904,7 +904,7 @@ describe("a link's entry bound to the entry a relation names", () => {
       }
     );
     const chip = await screen.findByRole("button", {
-      name: /^Link: bound to Site URL/,
+      name: /^Link: connected to Site URL/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(
@@ -924,11 +924,11 @@ describe("a link's entry bound to the entry a relation names", () => {
   it("hands focus to the entry's chip after the pick", async () => {
     mountButton({ label: "Read more" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     fireEvent.click(await authorEntry("Fields for Link"));
     const chip = await screen.findByRole("button", {
-      name: "Entry: bound to Author of this post",
+      name: "Entry: connected to Author of this post",
     });
     await waitFor(() => {
       expect(window.document.activeElement).toBe(chip);
@@ -938,7 +938,7 @@ describe("a link's entry bound to the entry a relation names", () => {
   it("offers no entry where an area holds either half of the reference", async () => {
     mountButton({ label: "Read more" }, undefined, ["entryCollection"]);
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     const list = await screen.findByRole("listbox", {
       name: "Fields for Link",
@@ -965,10 +965,10 @@ describe("a link's entry bound to the entry a relation names", () => {
       both
     );
     const chip = await screen.findByRole("button", {
-      name: "Entry: bound to Author of this post",
+      name: "Entry: connected to Author of this post",
     });
     expect(
-      screen.queryByRole("button", { name: /^Link: bound to/ })
+      screen.queryByRole("button", { name: /^Link: connected to/ })
     ).toBeNull();
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(
@@ -998,10 +998,10 @@ describe("a link's entry bound to the entry a relation names", () => {
     // does the panel.
     mountButton({ label: "Read more", href: "/about" }, both);
     expect(
-      await screen.findByRole("button", { name: /^Link: bound to Site URL/ })
+      await screen.findByRole("button", { name: /^Link: connected to Site URL/ })
     ).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: /^Entry: bound to/ })
+      screen.queryByRole("button", { name: /^Entry: connected to/ })
     ).toBeNull();
   });
 
@@ -1011,7 +1011,7 @@ describe("a link's entry bound to the entry a relation names", () => {
       { entryCollection: { $bind: "title" } }
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     fireEvent.click(await authorEntry("Fields for Link"));
     expect(onlyEdit(editor)).toEqual({
@@ -1033,7 +1033,7 @@ describe("a link's entry bound to the entry a relation names", () => {
     /** The options the entry chip's Change field lists, once it says so. */
     const changeOptions = async (): Promise<(string | null)[]> => {
       const chip = await screen.findByRole("button", {
-        name: "Entry: bound to Author of this post",
+        name: "Entry: connected to Author of this post",
       });
       fireEvent.keyDown(chip, { key: "Enter" });
       fireEvent.click(
@@ -1059,11 +1059,11 @@ describe("a link's entry bound to the entry a relation names", () => {
     // Named by the relation the link goes through, the entry it goes to,
     // never the id the binding reads of it.
     const chip = await screen.findByRole("button", {
-      name: "Entry: bound to Author of this post",
+      name: "Entry: connected to Author of this post",
     });
     expect(chip.textContent).toBe("Author\u00a0· This post");
     expect(
-      screen.queryByRole("button", { name: "Bind Link to a field" })
+      screen.queryByRole("button", { name: "Connect Link to a field" })
     ).toBeNull();
     expect(screen.queryByLabelText("Fallback")).toBeNull();
   });
@@ -1197,7 +1197,7 @@ describe("a related entry for a link, as visitors and pages allow", () => {
   /** The Link picker's options, by their text, once it lists them. */
   async function linkOptions(): Promise<HTMLElement[]> {
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Link to a field" })
+      screen.getByRole("button", { name: "Connect Link to a field" })
     );
     const list = await screen.findByRole("listbox", {
       name: "Fields for Link",
@@ -1257,16 +1257,16 @@ describe("a related entry for a link, as visitors and pages allow", () => {
       const planUnbind = vi.fn(async () => planned(entry));
       mountLink({ entryId: { $bind: "author.id" } }, planUnbind);
       const chip = await screen.findByRole("button", {
-        name: "Entry: bound to Author of this post",
+        name: "Entry: connected to Author of this post",
       });
       fireEvent.keyDown(chip, { key: "Enter" });
       const unbind = await screen.findByRole("menuitem", {
-        name: /^Unbind/,
+        name: /^Disconnect/,
       });
       fireEvent.pointerUp(unbind, { pointerType: "mouse", button: 0 });
       await waitFor(() => expect(planUnbind).toHaveBeenCalled());
       expect((await screen.findByRole("status")).textContent).toBe(
-        `Unbound. The link keeps going to ${said}.`
+        `Disconnected. The link keeps going to ${said}.`
       );
       cleanup();
       clearBlocks();
@@ -1326,7 +1326,7 @@ describe("an image's alt text bound inside its group", () => {
   /** Bind the alt text to the post's title through the picker. */
   async function bindAlt(editor: EditorState): Promise<BuilderOp> {
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Alt text to a field" })
+      screen.getByRole("button", { name: "Connect Alt text to a field" })
     );
     fireEvent.click(await screen.findByRole("option", { name: /^Title/ }));
     expect(vi.mocked(editor.apply)).toHaveBeenCalledTimes(1);
@@ -1434,7 +1434,7 @@ describe("a bound link's Fallback", () => {
   it("is offered for a link, whose value is an address", async () => {
     mountTeaser();
     const chip = await screen.findByRole("button", {
-      name: /^More: bound to/,
+      name: /^More: connected to/,
     });
     const row = chip.closest(".nx-binding");
     expect(row?.querySelector("input")).not.toBeNull();
@@ -1445,7 +1445,7 @@ describe("a bound link's Fallback", () => {
     // The control: the same block, a prop that isn't text.
     mountTeaser();
     const chip = await screen.findByRole("button", {
-      name: /^Shown: bound to/,
+      name: /^Shown: connected to/,
     });
     const row = chip.closest(".nx-binding") as HTMLElement;
     expect(within(row).queryByLabelText("Fallback")).toBeNull();
@@ -1527,14 +1527,14 @@ describe("an alt text bound in a contentOnly area", () => {
       bindings: { alt: { $bind: "title" } },
     });
     const chip = await screen.findByRole("button", {
-      name: /^Alt text: bound to/,
+      name: /^Alt text: connected to/,
     });
     expect(
       (screen.getByLabelText("Fallback") as HTMLInputElement).disabled
     ).toBe(false);
     fireEvent.keyDown(chip, { key: "Enter" });
     expect(
-      await screen.findByRole("menuitem", { name: "Unbind, keep the alt text" })
+      await screen.findByRole("menuitem", { name: "Disconnect, keep the alt text" })
     ).toBeTruthy();
     // A change of field would lift the decorative mark, which the area holds.
     expect(
@@ -1547,7 +1547,7 @@ describe("an alt text bound in a contentOnly area", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Bind Alt text to a field",
+          name: "Connect Alt text to a field",
         }) as HTMLButtonElement
       ).disabled
     ).toBe(true);
@@ -1559,7 +1559,7 @@ describe("an alt text bound in a contentOnly area", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Bind Alt text to a field",
+          name: "Connect Alt text to a field",
         }) as HTMLButtonElement
       ).disabled
     ).toBe(false);
@@ -1569,7 +1569,7 @@ describe("an alt text bound in a contentOnly area", () => {
 describe("a bound prop's Open source", () => {
   /** The chip's menu, opened from the keyboard as a reader opens it. */
   async function openMenu(): Promise<void> {
-    const chip = await screen.findByRole("button", { name: /^Text: bound to/ });
+    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
     fireEvent.keyDown(chip, { key: "Enter" });
     await screen.findByRole("menuitem", { name: "Change field…" });
   }
@@ -1608,10 +1608,10 @@ describe("a bound prop's Open source", () => {
 
 describe("an unbind that can't be applied as planned", () => {
   const openUnbind = async () => {
-    const chip = await screen.findByRole("button", { name: /^Text: bound to/ });
+    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.pointerUp(
-      await screen.findByRole("menuitem", { name: "Unbind, keep the text" }),
+      await screen.findByRole("menuitem", { name: "Disconnect, keep the text" }),
       { pointerType: "mouse", button: 0 }
     );
   };
@@ -1706,9 +1706,9 @@ describe("an unbind that can't be applied as planned", () => {
         planUnbind: vi.fn(async () => ({ refusal: "Not now." })),
       }
     );
-    const chip = await screen.findByRole("button", { name: /^Text: bound to/ });
+    const chip = await screen.findByRole("button", { name: /^Text: connected to/ });
     fireEvent.keyDown(chip, { key: "Enter" });
-    await screen.findByRole("menuitem", { name: "Unbind, keep the text" });
+    await screen.findByRole("menuitem", { name: "Disconnect, keep the text" });
     expect(
       screen.queryByRole("menuitem", { name: "Change field…" })
     ).toBeNull();
@@ -1720,10 +1720,10 @@ describe("an unbind that can't be applied as planned", () => {
       { listBindingFields: undefined, planUnbind: undefined }
     );
     expect(
-      screen.getByRole("group", { name: /^Text: bound to Title/ })
+      screen.getByRole("group", { name: /^Text: connected to Title/ })
     ).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: /^Text: bound to/ })
+      screen.queryByRole("button", { name: /^Text: connected to/ })
     ).toBeNull();
   });
 });
@@ -1766,16 +1766,16 @@ describe("an unbind of a field visitors can't read", () => {
       }
     );
     const chip = await screen.findByRole("button", {
-      name: /^Text: bound to Internal note of Contact details/,
+      name: /^Text: connected to Internal note of Contact details/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.pointerUp(
-      await screen.findByRole("menuitem", { name: "Unbind, keep the text" }),
+      await screen.findByRole("menuitem", { name: "Disconnect, keep the text" }),
       { pointerType: "mouse", button: 0 }
     );
     const note = await screen.findByRole("status");
     expect(note.textContent).toBe(
-      "Unbound. Visitors can't read “Internal note”, so its value wasn't copied in. The badge keeps the fallback: “Ask us at the front desk”."
+      "Disconnected. Visitors can't read “Internal note”, so its value wasn't copied in. The badge keeps the fallback: “Ask us at the front desk”."
     );
     expect(note.getAttribute("data-tone")).toBe("private");
   });
@@ -1844,7 +1844,7 @@ describe("every bindable prop", () => {
     );
     for (const schema of Object.values(props)) {
       const button = screen.queryByRole("button", {
-        name: `Bind ${schema.label} to a field`,
+        name: `Connect ${schema.label} to a field`,
       });
       // The engine's own answer to "can any field fill this prop".
       if (bindablePropKind(schema as never) === undefined) {
@@ -1863,7 +1863,7 @@ describe("every bindable prop", () => {
     // Its row is drawn, so the missing button is the binding rule's doing.
     expect(screen.getByText("Not editable here (color).")).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Bind Tint to a field" })
+      screen.queryByRole("button", { name: "Connect Tint to a field" })
     ).toBeNull();
   });
 
@@ -1953,7 +1953,7 @@ describe("every bindable prop", () => {
     for (const name of grouped) {
       const schema = props[name as keyof typeof props];
       const button = screen.queryByRole("button", {
-        name: `Bind ${schema.label} to a field`,
+        name: `Connect ${schema.label} to a field`,
       });
       if (offered.has(name)) {
         // A group offers only what a field can fill, and draws its button.

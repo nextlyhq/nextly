@@ -103,7 +103,7 @@ test.describe("a block a component locks", () => {
     await free.click();
 
     const reason = `${HELD} ${title}. Change it where the component is edited.`;
-    const panel = page.getByRole("complementary", { name: "Inspector" });
+    const panel = page.getByRole("complementary", { name: "Right panel" });
     await expect(panel.getByText(reason)).toBeVisible({ timeout: 30_000 });
     await expect(panel.getByLabel("Title")).toBeDisabled();
     await expect(panel.getByLabel("Strap")).toBeEnabled();

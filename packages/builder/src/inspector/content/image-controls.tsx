@@ -37,6 +37,7 @@ import { Button, Checkbox, Label, Textarea } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { useBoundFieldOf } from "../../bindings/binding-controls";
+import { LINK_WORDS } from "../../glossary/words";
 import { useVisitorUnreadable } from "../../shell/visitor-unreadable-context";
 import { HeldByLock } from "../held-by-lock";
 import { propLabel, type EditableProp } from "../inspector";
@@ -141,7 +142,7 @@ function allWritable(
 }
 
 const SOURCE_MODES: readonly SourceMode[] = ["library", "url"];
-const SOURCE_LABELS: readonly string[] = ["Library", "URL"];
+const SOURCE_LABELS: readonly string[] = ["Library", LINK_WORDS.imageLink];
 
 /** The address field, as the registry's own URL control draws it. */
 function AddressField({

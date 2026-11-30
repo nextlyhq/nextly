@@ -2,46 +2,6 @@
   "packages/admin/src/components/features/entries/PreviewMode/PreviewViewportControl.tsx": [
     "Preview viewport"
   ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextButtonGroupPlugin.tsx": [
-    "Insert Button Group",
-    "Insert Button Group"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextButtonLinkPlugin.tsx": [
-    "Insert Button Link",
-    "Insert Button"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextLinkPlugin.tsx": [
-    "Insert Link",
-    "Insert Link"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextMediaPlugin.tsx": [
-    "Insert Image"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextTablePlugin.tsx": [
-    "Insert Table",
-    "Insert Table"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/RichTextToolbar/InsertDropdown.tsx": [
-    "Insert"
-  ],
-  "packages/admin/src/components/features/entries/fields/special/TableActionMenuPlugin.tsx": [
-    "Insert row above",
-    "Insert row below",
-    "Insert column to the left",
-    "Insert column to the right"
-  ],
-  "packages/admin/src/components/features/settings/EmailTemplateForm/EmailTemplateForm.tsx": [
-    "Click into a heading, text, button label or alt text, then insert the variable."
-  ],
-  "packages/admin/src/components/features/settings/EmailTemplateForm/VariablesRail.tsx": [
-    "Insert {{{…}}}",
-    "Insert a variable",
-    "Click to insert at the cursor. Built-in variables are always available."
-  ],
-  "packages/admin/src/components/features/settings/EmailTemplateForm/written/WrittenBody.tsx": [
-    "Insert an item field: {…}",
-    "Click into a block inside this list, then insert the item field."
-  ],
   "packages/admin/src/components/features/settings/workflows/WorkflowSettingsDetail.tsx": [
     "Labels and colours"
   ],
@@ -60,27 +20,14 @@
     "The selector these tokens would be written under is longer than {…} characters, so none were written."
   ],
   "packages/builder/src/bindings/binding-controls.tsx": [
-    "Bind {…} to a field",
-    "Bind {…} to a field",
-    "Shown when the bound field has no image.",
     "The binding changed while the unbind was planned. Unbind it again.",
-    "The unbind could not be planned. Try again.",
-    "Unbind, keep the {…}",
-    "{…}: bound to {…}"
-  ],
-  "packages/builder/src/bindings/binding-notes.tsx": ["{…} {…} Unbound. {…}"],
-  "packages/builder/src/bindings/image-binding-fallback.tsx": [
-    "Shown when the bound field has no image."
+    "The unbind could not be planned. Try again."
   ],
   "packages/builder/src/canvas/spacing-drag.ts": [
     "This side is set to a token. Change it in the Style panel."
   ],
   "packages/builder/src/canvas/turn-into-verb.ts": [
     "Its bound field is removed"
-  ],
-  "packages/builder/src/editor-words.ts": [
-    "Import design tokens…",
-    "Export design tokens (.json)"
   ],
   "packages/builder/src/inspector/advanced-panel.tsx": [
     "Another block on this page already uses that id. Two elements with one id give a link, a label and a style rule two possible targets."
@@ -94,10 +41,6 @@
     "Visitors can&apos;t read the bound field, so they see {…}. Type alt text to describe the image they see.",
     "The image comes from a bound library file, so its own alt text is used. Where the field is empty, visitors see {…}. Type alt text to describe it here instead.",
     "The image comes from a bound field. A library file it holds is described by its own alt text; an image address has none, so type alt text to describe it."
-  ],
-  "packages/builder/src/inspector/instance-inspector-panel.tsx": [
-    "Unbind",
-    "Unbind {…}"
   ],
   "packages/builder/src/inspector/instance-inspector.ts": [
     "Its fields are in the panel; the rest is edited on the component itself."
@@ -122,16 +65,6 @@
   ],
   "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
     "How solid the element is, from 0 (clear) to 100 percent."
-  ],
-  "packages/builder/src/page-checks/fact-checks.ts": [
-    "Binding no longer fits: {…}",
-    "Bind it to a field again, or unbind it.",
-    "Page data: counting…",
-    "Page data: couldn’t count",
-    "Over the page data limit: {…}",
-    "Over the page data limit: {…}",
-    "Over the page data limit in {…}: {…}",
-    "Page data over the limit"
   ],
   "packages/builder/src/page-checks/heading-check.ts": ["Bound heading"],
   "packages/builder/src/page-checks/image-alt-check.ts": [
@@ -171,29 +104,7 @@
     "\"{…}\" carries vendor data that a file cannot hold, so the exported token is missing it. Importing this file back would give that token a different identity."
   ],
   "packages/builder/src/panels/design/variable-usage-view.tsx": ["{…} look"],
-  "packages/builder/src/panels/design/variables-transfer.tsx": [
-    "Design tokens exported",
-    "From the design token files. A value kept for Nextly only is in the file as Nextly data: Nextly reads it back, and other design tools skip it."
-  ],
   "packages/builder/src/shell/exposure-picker.tsx": ["Give the field a name."],
-  "packages/builder/src/shell/read-budget-meter.tsx": [
-    "Page data",
-    "Page data: couldn&apos;t count · Retry",
-    "Page data: counting…",
-    "Page data"
-  ],
-  "packages/builder/src/shell/read-budget.ts": [
-    "Page data: {…} of {…}",
-    "Page data: {…} (no limit)",
-    "Page data: counting. What's this?",
-    "Page data: {…}, no limit. What's this?",
-    "Page data: couldn't count. Retry"
-  ],
-  "packages/builder/src/shell/shell-regions.tsx": [
-    "Canvas and inspector",
-    "Inspector"
-  ],
-  "packages/builder/src/shell/shell-top-bar.tsx": ["Inspector"],
   "packages/builder/src/styles/breakpoints.ts": [
     "A viewport breakpoint needs a maximum width. Without one it would apply at every width and override the base."
   ],
@@ -206,33 +117,6 @@
   "packages/plugin-page-builder/src/admin/binding-fields-client.ts": [
     "The fields a binding can read could not be read.",
     "The unbind could not be planned."
-  ],
-  "packages/plugin-page-builder/src/admin/bindings-report/BindingsToFixCard.tsx": [
-    "The bindings to fix couldn’t be read.",
-    "A field or block changed after these were bound. Each shows its fallback until it’s fixed."
-  ],
-  "packages/plugin-page-builder/src/admin/bindings-report/BindingsToFixChip.tsx": [
-    "{…} binding to fix",
-    "Bindings to fix on this page",
-    "1 binding no longer fits",
-    "Until you bind each again or unbind it, visitors see what its row says: its fallback, the block’s own value or nothing.",
-    "{…} All bindings to fix"
-  ],
-  "packages/plugin-page-builder/src/admin/bindings-report/BindingsToFixPage.tsx": [
-    "Bindings to fix",
-    "Bound to",
-    "Every binding fits its field.",
-    "When a field, a Single or a block changes so a binding no longer fits, it shows up here.",
-    "Checking every binding…",
-    "Any binding that no longer fits its field shows up here as soon as the check finds it.",
-    "Show bindings in",
-    "Bindings to fix",
-    "Bindings to fix",
-    "A field, a Single or a block changed after these were bound, so none of them shows what it reads: visitors see its fallback, the block’s own value or nothing, as each row says, on the published page or in a draft not yet published. Open one to bind it to another field or unbind it."
-  ],
-  "packages/plugin-page-builder/src/admin/bindings-report/words.ts": [
-    "This binding no longer fits",
-    "nothing: the binding fills no prop"
   ],
   "packages/plugin-page-builder/src/admin/canvas-bindings-client.ts": [
     "The canvas's binding sources could not be read."
@@ -249,16 +133,8 @@
   "packages/plugin-page-builder/src/admin/editor/region-card.tsx": [
     "To use a different {…} in this set, choose one in ."
   ],
-  "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx": [
-    "Fields"
-  ],
   "packages/plugin-page-builder/src/admin/editor/template-preview-strip.tsx": [
     "{…}. Bound text shows its fallback until there is one."
-  ],
-  "packages/plugin-page-builder/src/admin/overview/PageBuilderOverview.tsx": [
-    "binding",
-    "bindings",
-    "{…} A field changed after these blocks were bound to it."
   ],
   "packages/plugin-page-builder/src/admin/removal-hold-client.tsx": [
     "This component wasn’t published: how many documents lose the removed fields’ values couldn’t be checked. Try again.",
@@ -272,12 +148,6 @@
   ],
   "packages/plugin-page-builder/src/bindings-report/route.ts": [
     "bindings to fix"
-  ],
-  "packages/plugin-page-builder/src/bindings-report/widget.ts": [
-    "Bindings to fix",
-    "Bindings whose field or block changed after they were saved",
-    "Bindings to fix",
-    "Bindings whose field or block changed after they were saved, each showing its fallback until it is fixed."
   ],
   "packages/plugin-page-builder/src/canvas-bindings-route.ts": [
     "canvas bindings"
@@ -293,9 +163,6 @@
   ],
   "packages/plugin-page-builder/src/host-rewrite/component-delete-step.ts": [
     "This component exposes a field or slot inside the copy, which turning it into plain blocks would remove."
-  ],
-  "packages/plugin-page-builder/src/overview/admin-panel.ts": [
-    "Bindings to fix"
   ],
   "packages/plugin-page-builder/src/removal-hold-route.ts": [
     "Name the component, the fields and slots being removed, and the count confirmed."

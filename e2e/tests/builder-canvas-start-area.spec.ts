@@ -391,7 +391,7 @@ test.describe("the panels around an empty page", () => {
     const sides = async () => ({
       left: await leftToggle(page).getAttribute("aria-pressed"),
       inspector: await page
-        .getByRole("button", { name: "Inspector", exact: true })
+        .getByRole("button", { name: "Right panel", exact: true })
         .getAttribute("aria-pressed"),
       width: Math.round(
         (await page.getByRole("region", { name: "Canvas" }).boundingBox())

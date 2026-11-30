@@ -184,11 +184,11 @@ function storedProps(): Record<string, unknown> | undefined {
 /** Unbind the image from its chip's menu, as the author does. */
 async function unbindImage(): Promise<void> {
   const chip = await screen.findByRole("button", {
-    name: "Image: bound to Cover of this post",
+    name: "Image: connected to Cover of this post",
   });
   fireEvent.keyDown(chip, { key: "Enter" });
   const unbind = await screen.findByRole("menuitem", {
-    name: "Unbind, keep the image",
+    name: "Disconnect, keep the image",
   });
   fireEvent.pointerUp(unbind, { pointerType: "mouse", button: 0 });
 }
@@ -227,7 +227,7 @@ describe("a bound image", () => {
       },
     ]);
     const listed = await screen.findByRole("button", {
-      name: "Image: bound to Brand logo of Brand links",
+      name: "Image: connected to Brand logo of Brand links",
     });
     expect(listed.textContent).toContain("Brand links");
     cleanup();
@@ -235,7 +235,7 @@ describe("a bound image", () => {
     // Not listed (a Single with nothing saved yet): still named, by its key.
     mount({ mediaId: LOGO });
     const unlisted = await screen.findByRole("button", {
-      name: "Image: bound to Logo of Related links",
+      name: "Image: connected to Logo of Related links",
     });
     expect(unlisted.getAttribute("title")).toBe("Logo of Related links");
     expect(unlisted.textContent).toContain("Related links");
@@ -245,7 +245,7 @@ describe("a bound image", () => {
     mount({ mediaId: { $bind: "cover", fallback: ADDRESS } });
     expect(
       await screen.findByRole("button", {
-        name: "Image: bound to Cover of this post",
+        name: "Image: connected to Cover of this post",
       })
     ).toBeTruthy();
     // The image's own address field, not the plain one: named in full.
@@ -273,14 +273,14 @@ describe("a bound image", () => {
     // block's own label for it.
     const group = await sourceGroup();
     expect((await within(group).findByRole("status")).textContent).toBe(
-      "Unbound. Visitors saw an image address, not a library image, so it's kept in Image address."
+      "Disconnected. Visitors saw an image address, not a library image, so it's kept in Image address."
     );
     // The document: the address kept, the image empty, the binding gone.
     expect(storedProps()).toEqual({ src: ADDRESS });
     expect(findNode(latest?.nodes ?? [], "a")?.bindings).toBeUndefined();
     // And the panel: the URL side, holding the address.
     expect(
-      screen.getByRole("radio", { name: "URL" }).getAttribute("aria-checked")
+      screen.getByRole("radio", { name: "Link" }).getAttribute("aria-checked")
     ).toBe("true");
     expect(
       (
@@ -309,7 +309,7 @@ describe("a bound image", () => {
     expect(
       (await within(await sourceGroup()).findByRole("status")).textContent
     ).toBe(
-      "Unbound. Visitors saw the fallback's image address, so it's kept in Image address."
+      "Disconnected. Visitors saw the fallback's image address, so it's kept in Image address."
     );
     expect(storedProps()).toEqual({ src: ADDRESS });
   });
@@ -329,7 +329,7 @@ describe("a bound image", () => {
     await unbindImage();
     const status = await within(await sourceGroup()).findByRole("status");
     expect(status.textContent).toBe(
-      "Unbound. The picture keeps what visitors saw: “m-7”."
+      "Disconnected. The picture keeps what visitors saw: “m-7”."
     );
     expect(status.textContent).not.toMatch(/image address/);
     expect(storedProps()).toEqual({ mediaId: "m-7" });
@@ -387,7 +387,7 @@ describe("a bound image", () => {
     // Once the sources are read (the chip names the post), not while they
     // are, when the note is neutral anyway.
     await screen.findByRole("button", {
-      name: "Image: bound to Gone of this post",
+      name: "Image: connected to Gone of this post",
     });
     const note = await screen.findByText(/comes from a bound field\./);
     expect(note.textContent).toMatch(/an image address has none/);
@@ -487,7 +487,7 @@ describe("a bound image", () => {
     );
     // Once the sources are read, when the field's kind is known.
     await screen.findByRole("button", {
-      name: /^Image: bound to .* of this post$/,
+      name: /^Image: connected to .* of this post$/,
     });
     expect(
       screen.queryByRole("button", {
@@ -525,9 +525,9 @@ describe("an image's address bound on the URL side", () => {
 
   /** Show the URL side and bind the address to the post's banner URL. */
   async function bindAddress(): Promise<void> {
-    fireEvent.click(screen.getByRole("radio", { name: "URL" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Link" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Bind Image address to a field" })
+      screen.getByRole("button", { name: "Connect Image address to a field" })
     );
     fireEvent.click(await screen.findByRole("option", { name: /^Banner url/ }));
   }

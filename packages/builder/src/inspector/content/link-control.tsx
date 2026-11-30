@@ -48,6 +48,7 @@ import {
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
+import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { HeldByLock } from "../held-by-lock";
 import {
@@ -419,7 +420,9 @@ function pickKey(pick: LinkPick): string | undefined {
 function triggerLabel(label: string, words: ChipWords | undefined): string {
   // The placeholder's own words, so someone who says what they see
   // reaches it; the search field it opens says it in full.
-  if (words === undefined) return `${label}: search or paste a link`;
+  if (words === undefined) {
+    return `${label}: ${LINK_WORDS.linkPlaceholder.toLowerCase()}`;
+  }
   const detail = words.detail === undefined ? "" : `, ${words.detail}`;
   return `${label}: ${words.title}${detail}. Change`;
 }
@@ -436,11 +439,11 @@ function TriggerContent({
         <Link2 aria-hidden="true" size={14} className="nx-link-pick__icon" />
         <span
           className="nx-link-pick__placeholder"
-          // Short enough for the control column; the search field it opens
-          // says it in full.
-          title="Search pages or paste a link"
+          // The link box's one placeholder; cut with an ellipsis where the
+          // control column is narrow, and said in full as its tooltip.
+          title={LINK_WORDS.linkPlaceholder}
         >
-          Search or paste a link
+          {LINK_WORDS.linkPlaceholder}
         </span>
       </>
     );
@@ -798,14 +801,14 @@ function listStatus(
   typed: string,
   listed: boolean
 ): string | undefined {
-  if (find === undefined) return "Type or paste an address.";
+  if (find === undefined) return `${LINK_WORDS.pasteLink}.`;
   if (targets.kind === "loading") return listed ? undefined : "Searching…";
   if (targets.kind === "failed") {
     return "Pages couldn't be searched. Try again in a moment.";
   }
   if (targets.kind !== "found" || targets.targets.length > 0) return undefined;
   return typed.trim() === ""
-    ? "No pages yet. Type or paste an address."
+    ? LINK_WORDS.noPagesPasteLink
     : "No pages match.";
 }
 
@@ -816,14 +819,14 @@ function stepFrom(key: string, at: number, last: number): number | undefined {
   return undefined;
 }
 
-/** A row's words: "Use … as a URL", or a page's title and its address or the reason it can't be used. */
+/** A row's words: "Use … as the link", or a page's title and its address or the reason it can't be used. */
 function OptionWords({ option }: { option: LinkOption }): React.JSX.Element {
   if (option.kind === "address") {
     return (
       <>
         <AddressIcon kind={linkKindOf(option.href) ?? "web"} />
         <span className="nx-link-pick__option-title">
-          Use &ldquo;{option.href}&rdquo; as a URL
+          {offerAsTheLink(option.href)}
         </span>
       </>
     );
@@ -973,7 +976,7 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? "Paste a link" : "Search pages or paste a link"
+            find === undefined ? LINK_WORDS.pasteLink : LINK_WORDS.linkPlaceholder
           }
           autoComplete="off"
           spellCheck={false}
@@ -1055,6 +1058,7 @@ function LinkOptions({
   onRel: (next: string | undefined) => void;
 }): React.JSX.Element {
   const bodyId = React.useId();
+  const headingId = React.useId();
   const [open, setOpen] = React.useState(() => relTokens(rel).length > 0);
   const others = relOthers(rel);
   const set = REL_FLAGS.filter(flag => relHas(rel, flag.token));
@@ -1083,14 +1087,18 @@ function LinkOptions({
         <div
           id={bodyId}
           role="group"
-          aria-label="Link options"
+          aria-labelledby={headingId}
           className="nx-link-options__body"
         >
+          <p id={headingId} className="nx-link-options__heading">
+            {LINK_WORDS.tellSearchEngines}
+          </p>
           <div className="nx-link-options__flags">
             {REL_FLAGS.map(flag => (
               <RelFlag
                 key={flag.token}
                 label={flag.label}
+                hint={flag.hint}
                 checked={relHas(rel, flag.token)}
                 disabled={disabled}
                 onChange={on => onRel(relWith(rel, flag.token, on))}
@@ -1100,7 +1108,7 @@ function LinkOptions({
           {others.length === 0 ? null : (
             <ul
               className="nx-link-options__others"
-              aria-label="Other link relationships"
+              aria-label={LINK_WORDS.alsoTells}
             >
               {others.map(token => (
                 <li key={token} className="nx-link-options__token">
@@ -1123,28 +1131,38 @@ function LinkOptions({
   );
 }
 
-/** One `rel` flag: a checkbox and the word that names it. */
+/**
+ * One `rel` flag: a checkbox, the words that name it, and the line under
+ * them saying what it tells search engines, read with the checkbox.
+ */
 function RelFlag({
   label,
+  hint,
   checked,
   disabled,
   onChange,
 }: {
   label: string;
+  hint: string;
   checked: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;
 }): React.JSX.Element {
   const id = React.useId();
+  const hintId = React.useId();
   return (
     <div className="nx-link-options__flag">
       <Checkbox
         id={id}
         checked={checked}
         disabled={disabled}
+        aria-describedby={hintId}
         onCheckedChange={next => onChange(next === true)}
       />
       <Label htmlFor={id}>{label}</Label>
+      <p id={hintId} className="nx-inspector__note nx-link-options__hint">
+        {hint}
+      </p>
     </div>
   );
 }
