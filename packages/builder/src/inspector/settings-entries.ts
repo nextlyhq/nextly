@@ -74,7 +74,7 @@ import {
   type SettingEntry,
 } from "./settings-index";
 import {
-  HEIGHT_LABELS,
+  FULL_SCREEN_LABEL,
   SHORTCUT_IDS,
   SIZE_LABELS,
 } from "./style-inspector/block-shortcuts-field";
@@ -376,9 +376,10 @@ function withDrawnChoices(row: IndexedRow): IndexedRow {
 const CONTAINED_PROP = "contained";
 
 /**
- * The shortcuts the Size section draws above its fields: a Section's Height,
- * a Button's Size and Full width, by the words they're drawn with, each set
- * where the block stores what it writes at the edited address.
+ * The shortcuts the Size section draws: a Section's Full screen (over its
+ * Min height), a Button's Size and Full width, by the words they're drawn
+ * with, each set where the block stores what it writes at the edited
+ * address.
  */
 function shortcutRows(
   node: BlockNode | undefined,
@@ -395,9 +396,9 @@ function shortcutRows(
   if (node.type === SECTION_BLOCK) {
     return [
       {
-        id: SHORTCUT_IDS.height,
-        label: "Height",
-        options: Object.values(HEIGHT_LABELS),
+        id: SHORTCUT_IDS.fullScreen,
+        label: FULL_SCREEN_LABEL,
+        options: [],
         css: ["min-height"],
         set: stores("minHeight"),
       },
@@ -569,7 +570,7 @@ function cssPropertyEntries(extras: readonly CssPropertyRow[]): SettingEntry[] {
 
 /**
  * The Style tab's settings: each section's properties it draws, and the
- * block's own settings it draws there (Content width, a Section's Height),
+ * block's own settings it draws there (Content width, a Section's Full screen),
  * under the section that draws them; then "CSS properties".
  */
 export function styleEntries(

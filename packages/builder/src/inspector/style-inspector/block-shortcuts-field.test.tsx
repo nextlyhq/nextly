@@ -56,7 +56,9 @@ function mount(
   entries?: readonly unknown[],
   // A component's top block goes wherever the component is placed, so its
   // parent is not known; a page's sits in the page.
-  kind: "page" | "component" = "page"
+  kind: "page" | "component" = "page",
+  // The device edited, under Desktop where it is a smaller one.
+  breakpoint?: string
 ) {
   const block = (name: string, extra: Record<string, unknown>) => ({
     name,
@@ -94,6 +96,10 @@ function mount(
         version: 1,
         props: {},
         ...(styles === undefined ? {} : { styles }),
+        // The styles a block target wears are the classes the block applies.
+        ...(target?.kind === "block" && (target.worn?.length ?? 0) > 0
+          ? { classes: target.worn?.map(style => style.id) }
+          : {}),
       },
     ],
   } as unknown as BlockDocument;
@@ -119,6 +125,16 @@ function mount(
       {...(entries === undefined
         ? {}
         : { cascade: { entries, nodes: document.nodes } as never })}
+      {...(breakpoint === undefined
+        ? {}
+        : {
+            breakpoint: breakpoint as never,
+            breakpoints: {
+              viewport: [{ id: breakpoint, label: "Tablet", maxWidth: 1024 }],
+              container: [],
+            } as never,
+            liveBreakpoints: [BASE_BREAKPOINT, breakpoint] as never,
+          })}
     />
   );
   return editor;
@@ -136,46 +152,153 @@ function open(section: string): void {
     fireEvent.click(heading);
 }
 
-describe("a Section's Height", () => {
-  it("is the Height row, Fit content or Full screen, while no min height draws the field", () => {
-    const editor = mount("core/section");
-    open("Size");
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(
-      screen
-        .getByRole("radio", { name: "Fit content" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("radio", { name: "Full screen" }));
-    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
-      '"minHeight":"100svh"'
-    );
-  });
+describe("a Section's Min height, with Full screen", () => {
+  const fullScreen = () => screen.getByRole("button", { name: "Full screen" });
+  /**
+   * The min height the one write the panel made leaves stored at the edited
+   * device, through the real store: `undefined` where it is cleared.
+   */
+  const minHeightWritten = (
+    editor: EditorState & { apply: ReturnType<typeof vi.fn> },
+    device: string = BASE_BREAKPOINT
+  ) => {
+    expect(editor.apply).toHaveBeenCalledTimes(1);
+    const after = applyOp(editor.document, editor.apply.mock.calls[0]?.[0])
+      .document.nodes[0] as BlockNode;
+    const styles = after.styles as
+      | Record<string, Record<string, Record<string, unknown>>>
+      | undefined;
+    return styles?.base?.[device]?.minHeight;
+  };
 
-  it("stands over the Min height field once it is drawn, one label on screen", () => {
-    mount("core/section", {
-      base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } },
-    });
+  it("is one Min height, its Full screen over the field, and no Height shortcut", () => {
+    mount("core/section");
     open("Size");
-    expect(
-      screen
-        .getByRole("radio", { name: "Full screen" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    // The field's label is the one on screen; no second "Height" row.
+    expect(screen.queryByRole("radiogroup", { name: "Height" })).toBeNull();
+    expect(screen.queryByText("Fit content")).toBeNull();
     expect(screen.getAllByText("Min height")).toHaveLength(1);
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
     const presets = document.querySelector('[data-control="section-height"]');
     const field = document.querySelector('[data-property="minHeight"]');
     expect(presets?.nextElementSibling).toBe(field);
   });
-});
 
-describe("a Section's Height, chosen from the keyboard", () => {
-  it("keeps focus on the chosen choice as the field it stands over comes and goes", () => {
-    // A live editor: each write redraws the panel, so Full screen draws the
-    // Min height field and the presets move over it, and Fit content moves
-    // them back.
+  it("writes nothing on an untouched Section", () => {
+    const editor = mount("core/section");
+    open("Size");
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("writes the 100svh the old Full screen wrote", () => {
+    const editor = mount("core/section");
+    open("Size");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor)).toBe("100svh");
+  });
+
+  it("turned off on a plain Section, clears its min height as Fit content did", () => {
+    const editor = mount("core/section", {
+      base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } },
+    });
+    open("Size");
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor)).toBeUndefined();
+  });
+
+  describe("on a Hero", () => {
+    // The Hero block style, worn by the Section, sets its min height.
+    const target = {
+      kind: "block" as const,
+      worn: [{ id: "look-hero", slug: "hero", name: "Hero" } as never],
+    };
+    const fromHero = {
+      origin: {
+        kind: "class",
+        id: "look-hero",
+        slug: "hero",
+        blockType: "core/section",
+      },
+      property: "min-height",
+      value: "60vh",
+      state: "base",
+      breakpoint: BASE_BREAKPOINT,
+    };
+    const own = {
+      origin: { kind: "node", id: "n" },
+      property: "min-height",
+      value: "100svh",
+      state: "base",
+      breakpoint: BASE_BREAKPOINT,
+    };
+
+    it("shows the Hero's 60 vh in Min height, from Hero", () => {
+      mountWorn(undefined, [fromHero]);
+      open("Size");
+      const field = document.querySelector('[data-property="minHeight"]')!;
+      const input = field.querySelector<HTMLInputElement>("input")!;
+      // Greyed, as a value reaching it: the field's own is empty.
+      expect(input.value).toBe("");
+      expect(input.placeholder).toBe("60");
+      expect(field.textContent).toContain("vh");
+      expect(
+        field.querySelector(".nx-style-inspector__provenance-source")
+          ?.textContent
+      ).toBe("From Hero");
+      expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("turned on and off again, gives the Hero its 60 vh back", () => {
+      const on = mountWorn(undefined, [fromHero]);
+      open("Size");
+      fireEvent.click(fullScreen());
+      expect(minHeightWritten(on)).toBe("100svh");
+      cleanup();
+      clearBlocks();
+      const off = mountWorn(
+        { base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } } },
+        [fromHero, own]
+      );
+      open("Size");
+      expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(fullScreen());
+      // Cleared, not `auto`: the Hero's own min height shows again.
+      expect(minHeightWritten(off)).toBeUndefined();
+    });
+
+    function mountWorn(
+      styles: BlockNode["styles"] | undefined,
+      entries: readonly unknown[]
+    ) {
+      return mount("core/section", styles, target, entries);
+    }
+  });
+
+  it("turned off where Full screen reaches from a wider device, writes auto over it", () => {
+    const editor = mount(
+      "core/section",
+      { base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } } },
+      undefined,
+      [
+        {
+          origin: { kind: "node", id: "n" },
+          property: "min-height",
+          value: "100svh",
+          state: "base",
+          breakpoint: BASE_BREAKPOINT,
+        },
+      ],
+      "page",
+      "md"
+    );
+    open("Size");
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor, "md")).toBe("auto");
+  });
+
+  it("keeps focus on Full screen as it is turned on and off", () => {
+    // A live editor: each write redraws the panel.
     const editor = mount("core/section");
     let document = editor.document;
     const view = (): React.JSX.Element => (
@@ -192,20 +315,13 @@ describe("a Section's Height, chosen from the keyboard", () => {
       rendered.rerender(view());
     }
     open("Size");
-    const fitContent = screen.getByRole("radio", { name: "Fit content" });
-    fitContent.focus();
-    fireEvent.keyDown(fitContent, { key: "ArrowRight" });
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(globalThis.document.activeElement).toBe(
-      screen.getByRole("radio", { name: "Full screen" })
-    );
-    fireEvent.keyDown(globalThis.document.activeElement as Element, {
-      key: "ArrowLeft",
-    });
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(globalThis.document.activeElement).toBe(
-      screen.getByRole("radio", { name: "Fit content" })
-    );
+    fullScreen().focus();
+    fireEvent.click(fullScreen());
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+    expect(globalThis.document.activeElement).toBe(fullScreen());
+    fireEvent.click(fullScreen());
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
+    expect(globalThis.document.activeElement).toBe(fullScreen());
   });
 });
 

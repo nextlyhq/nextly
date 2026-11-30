@@ -11,6 +11,7 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
+  compilePageCss,
   DOCUMENT_FORMAT_VERSION,
   findNode,
   registerBlocks,
@@ -214,16 +215,16 @@ function rowsOf(key: string): string[] {
 
 /** Every Height choice group drawn, by the section it is drawn in. */
 function heightChoices(): string[] {
-  return [
-    ...document.querySelectorAll<HTMLElement>('[role="radiogroup"]'),
-  ]
+  return [...document.querySelectorAll<HTMLElement>('[role="radiogroup"]')]
     .filter(group => {
       const labelId = group.getAttribute("aria-labelledby");
-      const label =
-        labelId === null ? null : document.getElementById(labelId);
+      const label = labelId === null ? null : document.getElementById(labelId);
       return label?.textContent === "Height";
     })
-    .map(group => group.closest("[data-section]")?.getAttribute("data-section") ?? "");
+    .map(
+      group =>
+        group.closest("[data-section]")?.getAttribute("data-section") ?? ""
+    );
 }
 
 /** Size's own Height field, wherever it is drawn. */
@@ -280,7 +281,9 @@ describe("one Height, in Size", () => {
         expect(stored().height).toBe("200px");
         const drawn = heightFields();
         expect(drawn).toHaveLength(1);
-        expect(drawn[0]?.closest("[data-section]")?.getAttribute("data-section")).toBe("size");
+        expect(
+          drawn[0]?.closest("[data-section]")?.getAttribute("data-section")
+        ).toBe("size");
         expect(drawn[0]?.querySelector("input")?.value).toBe("200");
       });
     }
@@ -315,7 +318,11 @@ describe("one Height, in Size", () => {
   it("draws the field under the choices while Height reads Custom, so the value set is never hidden", () => {
     // Centered by its own alignment, which no Height choice writes.
     mountPage(
-      pageOf(desktop(ROW), "core/text", desktop({ alignSelf: "center", height: "40%" }))
+      pageOf(
+        desktop(ROW),
+        "core/text",
+        desktop({ alignSelf: "center", height: "40%" })
+      )
     );
     expect(chosen()).toBeUndefined();
     expect(heightFields()[0]?.querySelector("input")?.value).toBe("40");
@@ -325,7 +332,12 @@ describe("one Height, in Size", () => {
     for (const parent of [STACK, ROW, GRID]) {
       mountPage(pageOf(desktop(parent), "core/text"));
       expect(rowsOf("size")).toEqual(
-        expect.arrayContaining(["minWidth", "maxWidth", "minHeight", "maxHeight"])
+        expect.arrayContaining([
+          "minWidth",
+          "maxWidth",
+          "minHeight",
+          "maxHeight",
+        ])
       );
       cleanup();
     }
@@ -348,14 +360,23 @@ describe("what each Height choice writes", () => {
     flow?: LayoutTiers["flow"]
   ) =>
     Object.fromEntries(
-      planChildSize(tiersOf(flow), "base", parent, "height", choice, "300px").map(
-        write => [write.property, write.value]
-      )
+      planChildSize(
+        tiersOf(flow),
+        "base",
+        parent,
+        "height",
+        choice,
+        "300px"
+      ).map(write => [write.property, write.value])
     );
 
   it("writes what round one's Height choice wrote, so stored blocks render the same", () => {
     expect({
-      row: [writesOf("row", "fill"), writesOf("row", "fit"), writesOf("row", "fixed")],
+      row: [
+        writesOf("row", "fill"),
+        writesOf("row", "fit"),
+        writesOf("row", "fixed"),
+      ],
       grid: [
         writesOf("grid", "fill"),
         writesOf("grid", "fit"),
@@ -374,7 +395,9 @@ describe("what each Height choice writes", () => {
       ],
     });
     // The planner the mapping table is known by agrees with it.
-    expect(planChildHeight(tiersOf(), "base", "fixed", "300px", "grid")).toEqual(
+    expect(
+      planChildHeight(tiersOf(), "base", "fixed", "300px", "grid")
+    ).toEqual(
       planChildSize(tiersOf(), "base", "grid", "height", "fixed", "300px")
     );
   });
@@ -395,7 +418,8 @@ describe("what each Height choice writes", () => {
 });
 
 describe("Height, found by Find a setting and Only changed", () => {
-  const search = () => screen.getByRole("searchbox", { name: "Find a setting" });
+  const search = () =>
+    screen.getByRole("searchbox", { name: "Find a setting" });
   /** Height's row in Size, choices or field, and whether the filter shows it. */
   const heightShown = () => {
     const group = within(section("size")).queryByRole("radiogroup", {
@@ -407,10 +431,28 @@ describe("Height, found by Find a setting and Only changed", () => {
   };
 
   const cases: readonly (readonly [string, () => BlockDocument])[] = [
-    ["a Fill height in a Row", () => pageOf(desktop(ROW), "core/text", desktop({ alignSelf: "stretch" }))],
-    ["a Fixed height in a Row", () => pageOf(desktop(ROW), "core/text", desktop({ height: "120px" }))],
-    ["a Custom height in a Grid", () => pageOf(desktop(GRID), "core/text", desktop({ alignSelf: "center", height: "40%" }))],
-    ["a height in a Stack", () => pageOf(desktop(STACK), "core/text", desktop({ height: "120px" }))],
+    [
+      "a Fill height in a Row",
+      () =>
+        pageOf(desktop(ROW), "core/text", desktop({ alignSelf: "stretch" })),
+    ],
+    [
+      "a Fixed height in a Row",
+      () => pageOf(desktop(ROW), "core/text", desktop({ height: "120px" })),
+    ],
+    [
+      "a Custom height in a Grid",
+      () =>
+        pageOf(
+          desktop(GRID),
+          "core/text",
+          desktop({ alignSelf: "center", height: "40%" })
+        ),
+    ],
+    [
+      "a height in a Stack",
+      () => pageOf(desktop(STACK), "core/text", desktop({ height: "120px" })),
+    ],
   ];
 
   for (const [name, page] of cases) {
@@ -517,7 +559,8 @@ describe("a Row whose lines run down the screen", () => {
         return {
           writingMode: "vertical-rl",
           direction: "ltr",
-          display: element.getAttribute("data-nx-node") === "box" ? "flex" : "block",
+          display:
+            element.getAttribute("data-nx-node") === "box" ? "flex" : "block",
         } as unknown as CSSStyleDeclaration;
       }
       return real(element, pseudo);
@@ -540,5 +583,53 @@ describe("a Row whose lines run down the screen", () => {
         vi.restoreAllMocks();
       }
     }
+  });
+});
+
+describe("stored blocks, drawn the same", () => {
+  /** The page's stylesheet, as the published page compiles it. */
+  const css = (page: BlockDocument) =>
+    compilePageCss(page, { breakpoints: BREAKPOINTS }).css;
+
+  it("renders a Height chosen in Size as the same choice stored before", () => {
+    for (const [choice, before] of [
+      ["Fill", { alignSelf: "stretch" }],
+      ["Fit", { alignSelf: "start" }],
+      ["Fixed", { height: "200px" }],
+    ] as const) {
+      mountPage(pageOf(desktop(ROW), "core/text"));
+      choose(choice);
+      const after = editor().document;
+      expect(css(after)).toBe(
+        css(pageOf(desktop(ROW), "core/text", desktop(before)))
+      );
+      expect(css(after)).not.toBe(css(pageOf(desktop(ROW), "core/text")));
+      cleanup();
+    }
+  });
+
+  it("renders Full screen set from Min height as a stored Full screen Section", () => {
+    const sectionPage = (styles?: Record<string, unknown>): BlockDocument =>
+      ({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [
+          {
+            id: "child",
+            type: "core/section",
+            version: versionOf("core/section"),
+            props: {},
+            ...(styles === undefined
+              ? {}
+              : { styles: { base: { base: styles } } }),
+            slots: { children: [] },
+          } as BlockNode,
+        ],
+      }) as BlockDocument;
+    mountPage(sectionPage());
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    const after = editor().document;
+    expect(css(after)).toBe(css(sectionPage({ minHeight: "100svh" })));
+    expect(css(after)).toContain("min-height: 100svh");
   });
 });

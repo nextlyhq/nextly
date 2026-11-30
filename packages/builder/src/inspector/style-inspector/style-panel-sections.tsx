@@ -348,8 +348,14 @@ const CONTENT_WIDTH_IDS: readonly string[] = ["contained", "contentWidth"];
 /** A Section's Padding, which the filter keeps it by. */
 const PADDING_PRESET_IDS: readonly string[] = [PADDING_PRESET_PROP];
 
-/** The Size shortcuts, which the filter keeps them by. */
-const SHORTCUTS: readonly string[] = Object.values(SHORTCUT_IDS);
+/**
+ * The Size shortcuts drawn at the top of the section, which the filter keeps
+ * them by. A Section's Full screen is drawn over Min height, in its row.
+ */
+const SHORTCUTS: readonly string[] = [
+  SHORTCUT_IDS.size,
+  SHORTCUT_IDS.fullWidth,
+];
 
 /**
  * A section's properties drawn: those that show unasked and apply, and those
@@ -670,20 +676,18 @@ function NothingSetNote({
 
 /**
  * What a section draws above its rows: Layout's Content width and Arrange,
- * Inside its parent's Width and Height, a Section's Padding above the spacing
- * box, Size's shortcuts.
+ * Inside its parent's Width, a Section's Padding above the spacing box,
+ * Size's shortcuts.
  */
 function SectionLead({
   sectionKey,
   surroundings,
   arrange,
-  minHeightDrawn,
   widthRow,
 }: {
   sectionKey: InspectorSectionKey;
   surroundings: StyleFieldSurroundings;
   arrange: ArrangedSection["arrange"];
-  minHeightDrawn: boolean;
   /** Size's Width field, where "Inside its parent" draws it under Width. */
   widthRow?: InspectedStyleProperty | undefined;
 }): React.JSX.Element | null {
@@ -720,10 +724,7 @@ function SectionLead({
   if (sectionKey !== "size") return null;
   return (
     <SettingSlot tab="style" ids={SHORTCUTS}>
-      <BlockShortcutsFields
-        surroundings={surroundings}
-        minHeightDrawn={minHeightDrawn}
-      />
+      <BlockShortcutsFields surroundings={surroundings} />
     </SettingSlot>
   );
 }
@@ -820,9 +821,6 @@ function SectionFields({
           surroundings={surroundings}
           arrange={arrange}
           widthRow={widthRow}
-          minHeightDrawn={(rings?.rest ?? shown).some(
-            property => property.property === "minHeight"
-          )}
         />
         {rings === undefined ? null : (
           <SettingSlot tab="style" ids={SPACING_IDS}>
@@ -876,7 +874,7 @@ function slotIdsOf(
   sectionKey: InspectorSectionKey,
   property: string
 ): readonly string[] {
-  if (property === "minHeight") return [property, SHORTCUT_IDS.height];
+  if (property === "minHeight") return [property, SHORTCUT_IDS.fullScreen];
   if (sectionKey === "size" && property === "height") return HEIGHT_SLOT_IDS;
   return [property];
 }
