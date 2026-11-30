@@ -119,17 +119,28 @@ function partsOf({ activity }: ActivityRow) {
 /**
  * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
  * "Ana updated Site style, 12 times". Where the title is split (`narrow`), the whole sentence,
- * clauses in place, since the meta line's clauses read badly after the title. Nothing for a row
+ * clauses in place, since the meta line's clauses read badly after the title; then the
+ * collection and when, which the row's hidden text would otherwise have said. Nothing for a row
  * whose title already reads well.
  */
-function activitySpoken(row: ActivityRow, narrow: boolean): string | undefined {
+function activitySpoken(
+  row: ActivityRow,
+  narrow: boolean,
+  now: number
+): string | undefined {
   const { activity, settings } = row;
   const repeat = repeatText(activity);
   const split = narrow && partsOf(row).clauses.length > 0;
   if (repeat === "" && !split) return undefined;
   const subject = activitySubject(activity, settings);
   const sentence = `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}`;
-  return repeat === "" ? sentence : `${sentence}, ${repeat.slice(3)}`;
+  const counted = repeat === "" ? sentence : `${sentence}, ${repeat.slice(3)}`;
+  if (!split) return counted;
+  const where = [
+    activity.collectionLabel,
+    formatRelativeTime(activity.timestamp, now),
+  ].filter(part => part !== undefined && part !== "");
+  return [counted, ...where].join(", ");
 }
 
 /**
@@ -199,7 +210,7 @@ function activityListModel(
   return {
     titleLabel: "Activity",
     titleOf: row => activityTitle(row, narrow),
-    spokenOf: row => activitySpoken(row, narrow),
+    spokenOf: row => activitySpoken(row, narrow, now),
     hrefOf: ({ href }) => href,
     leadingOf: ({ activity }) => (
       <Avatar className="size-full">
@@ -282,7 +293,9 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
 }) => {
   // A relative time is read again as time passes: the clock ticks.
   const { tier, drawn, density, now } = useListCard(settings.limit);
-  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY);
+  // Split only as stacked rows: the large tier draws a table, whose title column has the room
+  // for the whole phrase and whose cells would read the clauses a second time.
+  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && tier !== "large";
   const labelOf = useCollectionLabel();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();

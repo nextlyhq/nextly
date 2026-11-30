@@ -351,6 +351,21 @@ describe("the Team activity card", () => {
       expect.stringContaining("Ana saved Doc 4"),
       expect.stringContaining("Malik, Sara saved Doc 5"),
     ]);
+    // Wide, the clauses stay in the title: the meta line names the collection alone, and a row
+    // that reads well as seen has no separate spoken form.
+    const entries = screen.getAllByTestId("entity-row");
+    expect(
+      entries.map(
+        entry => within(entry).queryByTestId("entity-row-meta")?.textContent
+      )
+    ).toEqual(["posts", "posts", "posts", "posts", "posts"]);
+    expect(entries.map(entry => entry.querySelector(".sr-only"))).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 
   describe("below the width that holds the whole phrase", () => {
@@ -401,10 +416,14 @@ describe("the Team activity card", () => {
         "posts",
       ]);
       // Heard as the whole sentence, clauses in place; a row with none reads well as seen.
-      expect(said.map(r => r.spoken)).toEqual([
-        "Claude Code, for Ana, approved on phone, saved Doc 1",
-        "Ana, from the command line, saved Doc 2",
-        "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3",
+      // Heard with the collection and when after it, which the hidden row text would have said.
+      const thenSaid = /, posts, \S.*$/;
+      expect(
+        said.map(r => r.spoken?.replace(thenSaid, ", posts, <when>"))
+      ).toEqual([
+        "Claude Code, for Ana, approved on phone, saved Doc 1, posts, <when>",
+        "Ana, from the command line, saved Doc 2, posts, <when>",
+        "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3, posts, <when>",
         undefined,
       ]);
     });
@@ -414,9 +433,23 @@ describe("the Team activity card", () => {
       const [said] = rowsSaid();
       expect(said?.title).toContain("Ana saved Doc 1 · 3 times");
       expect(said?.meta).toBe("from the command line · posts");
-      expect(said?.spoken).toBe(
-        "Ana, from the command line, saved Doc 1, 3 times"
+      expect(said?.spoken).toMatch(
+        /^Ana, from the command line, saved Doc 1, 3 times, posts, \S/
       );
+    });
+
+    it("keeps the whole phrase in a large card's table, which has the room", () => {
+      draw([row(1, { agentName: "Claude Code", approvedVia: "phone" })], {
+        tier: "large",
+      });
+      const [tableRow] = screen.getAllByTestId("list-card-table-row");
+      expect(tableRow).toHaveTextContent(
+        "Claude Code, for Ana, approved on phone, saved Doc 1"
+      );
+      // No column for the clauses the title already says.
+      expect(
+        screen.queryByRole("columnheader", { name: "How" })
+      ).not.toBeInTheDocument();
     });
   });
 
