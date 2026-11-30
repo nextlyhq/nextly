@@ -54,7 +54,7 @@ export const MEDIA_VIEW_MODE_KEY = "nextly:admin:media:view-mode";
 export type MediaViewMode = "grid" | "list";
 
 /** Whether a kept value is one of the views. */
-export const isMediaViewMode = (value: string): value is MediaViewMode =>
+const isMediaViewMode = (value: string): value is MediaViewMode =>
   value === "grid" || value === "list";
 
 /**
