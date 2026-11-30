@@ -26,6 +26,7 @@ import { toDbError } from "../../database/errors";
 // (kind, dialect, code) flows into logContext automatically.
 import {
   storedAttribution,
+  storedId,
   type ActorAttribution,
 } from "../../domains/audit/attribution";
 import { insertErasureAware } from "../../domains/audit/erasure-aware-insert";
@@ -154,8 +155,13 @@ export interface ActivityLogEntry {
    * admin and on every row written before it was recorded.
    */
   door: string | null;
-  /** Where the approval this row ran under was given: phone, browser or admin. */
+  /** Where the approval request behind this row was decided: phone, browser or admin. */
   approvedVia: string | null;
+  /**
+   * What was decided there: `approved` or `refused`. NULL on a row that
+   * records no decision, which reads as approved, as every earlier row did.
+   */
+  approvalDecision: string | null;
   /** The deployment that ran this: its host, or the machine's name. */
   deploymentHost: string | null;
   /** The commit a pipeline deployment built; NULL when it gave none. */
@@ -275,8 +281,14 @@ export interface ActivityLogQueryOptions {
   userId?: string;
   /** Only rows an agent of this name acted on, as the rows store it. */
   agentName?: string;
-  /** Only rows of this one agent session. */
+  /** Only rows of this one agent session, matched in its stored spelling. */
   agentSessionId?: string;
+  /** Only rows an agent acted on, whichever agent. */
+  agentsOnly?: boolean;
+  /** Only rows an agent acted on for this person, by the person's user id. */
+  agentsFor?: string;
+  /** Only rows that came through this door (`local`, `command`, `chat-app`, `rest-key`, `deploy`). */
+  door?: string;
   /**
    * Which resources the caller may read. An omitted scope denies: this feed
    * exposes entry titles across every collection, so a caller that forgets to
@@ -450,16 +462,13 @@ function oneSubjectConditions(
 }
 
 /**
- * The conditions that keep the saves of one person (`savedBy`) or every save
- * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
- * so the two are exact complements: a row written before the kind was
- * recorded is a person's; an API key's save is never one, whatever its id.
+ * The rows a person acted on themselves: their id as the actor, and the actor
+ * a user, as a row written before the kind was recorded is. An API key's row
+ * is never a person's, whatever its id. The one statement of "a person's
+ * row", which the saver filters and the agents-for-a-person filter share.
  */
-function saverConditions(
-  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
-): WhereClause[] {
-  const conditions: WhereClause[] = [];
-  const byPerson = (id: string): WhereClause => ({
+function personRows(id: string): WhereClause {
+  return {
     and: [
       { column: "userId", op: "=", value: id },
       {
@@ -469,9 +478,21 @@ function saverConditions(
         ],
       },
     ],
-  });
+  };
+}
+
+/**
+ * The conditions that keep the saves of one person (`savedBy`) or every save
+ * but theirs (`notSavedBy`), from one statement of what "a person's save" is,
+ * so the two are exact complements: a row written before the kind was
+ * recorded is a person's; an API key's save is never one, whatever its id.
+ */
+function saverConditions(
+  options: Pick<RecentEditsOptions, "savedBy" | "notSavedBy">
+): WhereClause[] {
+  const conditions: WhereClause[] = [];
   if (options.savedBy !== undefined) {
-    conditions.push(byPerson(options.savedBy));
+    conditions.push(personRows(options.savedBy));
   }
   if (options.notSavedBy !== undefined) {
     // NOT of the person's condition, spelled out: a NULL `userId` is nobody's.
@@ -1045,7 +1066,30 @@ const EXACT_FILTERS = [
   "userId",
   "agentName",
   "agentSessionId",
+  "door",
 ] as const satisfies readonly (keyof ActivityLogQueryOptions)[];
+
+/**
+ * The conditions that keep only an agent's rows: any agent's, or the agents
+ * that acted for one person. The person is the row's own actor, so "for this
+ * person" is their id there with an agent named beside it.
+ */
+function agentConditions(
+  options: ActivityLogQueryOptions | undefined
+): NonNullable<WhereClause["and"]> {
+  if (!options?.agentsOnly && !options?.agentsFor) return [];
+  // An agent's row names the agent, or, when its name was dropped (it held a
+  // credential), still names the agent's session.
+  const anAgent: WhereClause = {
+    or: [
+      { column: "agentName", op: "IS NOT NULL" },
+      { column: "agentSessionId", op: "IS NOT NULL" },
+    ],
+  };
+  return options.agentsFor
+    ? [anAgent, personRows(options.agentsFor)]
+    : [anAgent];
+}
 
 /**
  * The feed's filter for these options and this scope, or `null` when the scope
@@ -1059,10 +1103,16 @@ function feedWhere(
   options: ActivityLogQueryOptions | undefined,
   scope: ReadableResources
 ): WhereClause | undefined | null {
-  // Each an exact match on its own column, and each backed by an index on
-  // itself and `createdAt`, in the feed's order.
+  // Each an exact match on its own column. All but `door` are backed by an
+  // index on themselves and `createdAt`, in the feed's order; a door is one of
+  // five values, so its rows are found by walking the feed's own time order.
   const filters: ActivityFilter[] = EXACT_FILTERS.flatMap(property => {
-    const value = options?.[property];
+    const given = options?.[property];
+    // A session id is stored in lower case, so it is matched that way for
+    // every caller, not only for the dashboard's address, which lowercases
+    // it too.
+    const value =
+      given && property === "agentSessionId" ? storedId(given) : given;
     return value ? [{ property, op: "=" as const, value }] : [];
   });
   const starting = feedConditions(
@@ -1073,6 +1123,7 @@ function feedWhere(
   if (starting === null) return null;
   const conditions: NonNullable<WhereClause["and"]> = [
     ...filters.map(f => ({ column: f.property, op: f.op, value: f.value })),
+    ...agentConditions(options),
     ...starting,
   ];
   return conditions.length > 0 ? { and: conditions } : undefined;
@@ -1240,6 +1291,7 @@ export class ActivityLogService extends BaseService {
       // actor above, erased through the identity columns as ever.
       ...storedAttribution(input.attribution, "activity", {
         actorIsPerson: input.actorType === "user",
+        recordsAnOperationThatRan: true,
       }),
     };
   }
@@ -1964,6 +2016,7 @@ export class ActivityLogService extends BaseService {
       agentName: toNullableString(row.agentName),
       door: toNullableString(row.door),
       approvedVia: toNullableString(row.approvedVia),
+      approvalDecision: toNullableString(row.approvalDecision),
       deploymentHost: toNullableString(row.deploymentHost),
       deploymentCommit: toNullableString(row.deploymentCommit),
     };

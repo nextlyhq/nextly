@@ -33,12 +33,14 @@ import {
   releaseBoardMore,
   releaseBoardWhen,
 } from "./release-board";
+import type { ReleaseZoneChoice } from "./release-calendar-zones";
 import {
   documentCount,
   releaseOwnerView,
   releaseRowStatus,
+  releaseScheduledZones,
 } from "./release-list";
-import { readerZone } from "./release-timezone";
+import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
   ReleaseStatusBadge,
   SINGLES_HIDDEN_EMPTY,
@@ -50,6 +52,11 @@ export interface ReleaseBoardProps {
   /** Turns the page to the List view, on `tab`: where a column's rest is. */
   onShowTab: (tab: ReleaseListTab) => void;
   /**
+   * The zone the board's times are read in: the page's one choice, shared
+   * with the List and the Calendar.
+   */
+  zoneChoice: ReleaseZoneChoice;
+  /**
    * Only releases of this kind, as the list is filtered: `release` while
    * "Hide single documents" is on. Asked of the server, so each column
    * count and its "+N more" count only what the column can show.
@@ -60,24 +67,58 @@ export interface ReleaseBoardProps {
 export function ReleaseBoard({
   onShowTab,
   kind,
+  zoneChoice,
 }: ReleaseBoardProps): JSX.Element {
-  const zone = useMemo(() => readerZone(), []);
   const now = useMinuteClock();
+  // The zones the board's scheduled releases were set in, offered first in
+  // the zone control. The same reads the Scheduled and Needs attention
+  // columns make, so they cost no request of their own.
+  const upcoming = useReleaseBoardColumn("upcoming", RELEASE_BOARD_LIMIT, kind);
+  const attention = useReleaseBoardColumn(
+    "attention",
+    RELEASE_BOARD_LIMIT,
+    kind
+  );
+  // One instant per minute, so the open zone list's offsets are not worked
+  // out again on every render.
+  const at = useMemo(() => new Date(now), [now]);
+  const scheduledZones = useMemo(
+    () =>
+      releaseScheduledZones({
+        upcoming: upcoming.data?.items ?? [],
+        attention: attention.data?.items ?? [],
+      }),
+    [upcoming.data, attention.data]
+  );
   return (
-    // Four columns where there is room, two on a tablet, one on a phone: each
-    // column stands on its own, so a narrow screen stacks them in order.
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {RELEASE_BOARD_COLUMNS.map(column => (
-        <BoardColumn
-          key={column.tab}
-          tab={column.tab}
-          label={column.label}
-          kind={kind}
-          zone={zone}
-          now={now}
-          onShowTab={onShowTab}
+    <div className="flex flex-col gap-3">
+      {/* The calendar's own control, above the board: the zone it names is
+          the one every tile's time is read in. */}
+      <div className="flex justify-end">
+        <ReleaseCalendarZoneControl
+          zone={zoneChoice.zone}
+          readerZone={zoneChoice.reader}
+          scheduledZones={scheduledZones}
+          at={at}
+          onChange={zoneChoice.onChange}
         />
-      ))}
+      </div>
+      {/* Four columns where there is room, two on a tablet, one on a phone:
+          each column stands on its own, so a narrow screen stacks them in
+          order. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {RELEASE_BOARD_COLUMNS.map(column => (
+          <BoardColumn
+            key={column.tab}
+            tab={column.tab}
+            label={column.label}
+            kind={kind}
+            zone={zoneChoice}
+            now={now}
+            onShowTab={onShowTab}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -93,7 +134,7 @@ function BoardColumn({
   tab: ReleaseListTab;
   label: string;
   kind: ReleaseKind | undefined;
-  zone: string;
+  zone: ReleaseZoneChoice;
   now: number;
   onShowTab: (tab: ReleaseListTab) => void;
 }) {
@@ -153,7 +194,7 @@ function BoardColumnBody({
   read: ReturnType<typeof useReleaseBoardColumn>;
   tab: ReleaseListTab;
   kind: ReleaseKind | undefined;
-  zone: string;
+  zone: ReleaseZoneChoice;
   now: number;
 }) {
   const releases = read.data?.items ?? [];
@@ -216,7 +257,7 @@ function BoardTile({
 }: {
   release: Release;
   tab: ReleaseListTab;
-  zone: string;
+  zone: ReleaseZoneChoice;
   now: number;
 }) {
   const { user: me } = useDashboardUser();
@@ -252,11 +293,7 @@ function BoardTile({
         </span>
       ) : null}
       <span className="text-xs text-muted-foreground">
-        {releaseBoardWhen(release, tab, {
-          readerZone: zone,
-          scheduledZone: release.timezone,
-          now,
-        })}
+        {releaseBoardWhen(release, tab, zone, now)}
       </span>
       <span className="text-xs text-muted-foreground">
         {[documents, owner.label].filter(Boolean).join(" · ")}
