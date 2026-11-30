@@ -377,6 +377,16 @@ export type BlockSupportValue = boolean | Record<string, boolean>;
  */
 export type BlockSupports = Record<string, BlockSupportValue>;
 
+/**
+ * The kinds of replaced content a block type may say it renders
+ * (`BlockDefinition.replacedContent`): a picture, a video, or an embedded
+ * frame.
+ *
+ * @experimental Re-exported to plugin authors as `@nextlyhq/plugin-sdk/blocks`.
+ *   Settles once a block outside the core library declares it.
+ */
+export type BlockReplacedContent = "picture" | "video" | "embed";
+
 /** A path to an editor component, resolved through the admin import map. */
 export type ComponentPath = string;
 
@@ -817,6 +827,18 @@ export interface BlockDefinition<
   parent?: readonly string[];
   /** Style capabilities this block opts into. */
   supports?: BlockSupports;
+  /**
+   * The replaced content this block renders, where it renders one: a
+   * picture, a video or an embedded frame. That is where a picture's settings
+   * (how it fits its box, its focal point) have an effect.
+   *
+   * Read where no page has drawn the block to look at: a style edited on its
+   * own judges what a block of this type renders by it. A block on the page
+   * is judged by what it draws there, whatever this says.
+   *
+   * @experimental Settles once a block outside the core library declares it.
+   */
+  replacedContent?: BlockReplacedContent;
   /**
    * Renders the block. May be async.
    *

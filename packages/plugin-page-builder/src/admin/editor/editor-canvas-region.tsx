@@ -45,7 +45,7 @@ import { DoubleHeaderNotice } from "./double-header-notice";
 import type { EditorView } from "./editor-view";
 import { EmptyRegionBandsOverlay } from "./empty-region-bands";
 import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
-import { SiteLayoutNote } from "./site-canvas";
+import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
 
@@ -80,11 +80,7 @@ function CanvasGate({
       </p>
     );
   }
-  return (
-    <p className="nx-inspector__note" data-canvas-state="loading">
-      Loading this site’s styles and components…
-    </p>
-  );
+  return <CanvasLoading />;
 }
 
 /**
@@ -185,6 +181,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
     canvasSource,
     canvasFallback,
     onCanvasFallback,
+    retryCanvas,
     canvasDir,
     siteChrome,
     onSiteChrome,
@@ -236,7 +233,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
         when it is not: without the site's stylesheets the canvas can differ
         from the published page.
       */}
-      <SiteLayoutNote fallback={canvasFallback} />
+      <SiteLayoutNote fallback={canvasFallback} onRetry={retryCanvas} />
       {/*
         Visitors may see two headers: the site's own layout draws around the
         page and a header & footer set draws inside it. Said once a session.
@@ -286,6 +283,10 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
             // is drawn inside the site's own layout and stylesheets.
             source={canvasSource}
             onSourceFallback={onCanvasFallback}
+            // While the site's page is on its way, the same loader the
+            // canvas shows while its style loads, so the canvas is never
+            // blank while Layers already lists the page's blocks.
+            waiting={<CanvasLoading />}
             // Where the site's own layout draws around the page, for the
             // notice that visitors may see two headers.
             onSiteChrome={onSiteChrome}

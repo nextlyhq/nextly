@@ -35,7 +35,6 @@ import {
   type TokenMode,
   type NamedClass,
   STYLE_CATALOG,
-  textStylesOf,
 } from "@nextlyhq/blocks-engine";
 import { Button, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
@@ -47,7 +46,6 @@ import {
 import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
 import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
-import { sharedStyleName } from "../../styles/shared-style-library";
 import { lineHeightFromText } from "../../styles/style-folded";
 
 import { commitFocusedField } from "./editor-field-commit";
@@ -70,6 +68,7 @@ import {
   type SiteTextRowView,
   type TypeSizeChoice,
 } from "./site-text-rows";
+import { textStyleOptions } from "./text-style-choice";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChoice } from "./variable-choice";
 import { ColourValue } from "./variable-editor";
@@ -520,8 +519,9 @@ function SizeFields({
 }): React.JSX.Element {
   const name = React.useId();
   const choices = typeSizeChoices(tokens, mode);
-  // The text styles the row may follow in place of a size of its own.
-  const followable = textStylesOf(classes);
+  // The text styles the row may follow in place of a size of its own, in
+  // the order Design lists them: the one rule every text style picker reads.
+  const followable = textStyleOptions(classes, tokens, mode);
   const stored = wayOf(row);
   // "Custom size" chosen shows its fields before anything is typed.
   const [typing, setTyping] = React.useState(false);
@@ -550,7 +550,7 @@ function SizeFields({
     { value: "custom", label: "Custom size" },
     ...followable.map(style => ({
       value: `${TEXT_STYLE_WAY}${style.id}`,
-      label: `Text style: ${sharedStyleName(style)}`,
+      label: `Text style: ${style.name}`,
     })),
   ];
   return (
