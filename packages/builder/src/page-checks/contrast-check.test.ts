@@ -174,15 +174,18 @@ describe("the contrast check", () => {
       ]);
     });
 
-    it("tells mid-gray text on white to go darker", () => {
+    it("tells mid-gray text on white to go darker, on a darker background", () => {
+      // White can't go lighter, and mid-gray reads on black: the background
+      // way named is the one that can reach the ratio.
       expect(advice("#9ca3af", "#ffffff")).toEqual([
-        "Use a darker text color, or a lighter background, for at least 4.5:1.",
+        "Use a darker text color, or a darker background, for at least 4.5:1.",
       ]);
     });
 
-    it("tells mid-gray text on near-black to go lighter, on a darker background", () => {
+    it("tells mid-gray text on near-black to go lighter, on a lighter background", () => {
+      // Even black reaches only 4.3:1 under this gray; white reaches 4.8:1.
       expect(advice("#6b7280", "#111827")).toEqual([
-        "Use a lighter text color, or a darker background, for at least 4.5:1.",
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
       ]);
     });
 
@@ -212,7 +215,7 @@ describe("the contrast check", () => {
           finding => finding.todo
         )
       ).toEqual([
-        "Use a lighter text color, or a darker background, for at least 4.5:1.",
+        "Use a lighter text color, or a lighter background, for at least 4.5:1.",
       ]);
     });
 
@@ -264,7 +267,7 @@ describe("the contrast check", () => {
         } as SiteTokenSet
       );
       expect(both.map(finding => finding.todo)).toEqual([
-        "Use a darker text color, or a lighter background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
+        "Use a darker text color, or a darker background, for at least 4.5:1. In dark mode, use a lighter text color, or a darker background.",
       ]);
     });
   });

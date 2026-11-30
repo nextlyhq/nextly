@@ -20,7 +20,6 @@ import {
   compositeOver,
   contrastRatio,
   parseColor,
-  relativeLuminance,
   type BlockNode,
   type ContrastResult,
   type NodeStyles,
@@ -348,12 +347,13 @@ function channelsOf(
  * Which way the text, and which way the background, should go for a failing
  * pair to read, from the colors of the mode that failed.
  *
- * The text goes toward whichever of white or black reads better on this
- * background: lighter on a dark section, where no darker text can read, and
- * darker on a light one. The background goes away from the text as it is
- * drawn (a translucent text color over it): lighter under text darker than
- * it, darker under text lighter than it. A text color the same as its
- * background has no side, so the background goes the way the text does.
+ * Each goes toward whichever end, white or black, reads better against the
+ * other, so the way named is one that can reach the ratio. The text: lighter
+ * on a dark section, where no darker text can read, and darker on a light
+ * one. The background: lighter under dark text, darker under light or
+ * mid-gray text, which reads better on black than on white (a white
+ * background can't go lighter, so it is never told to). A translucent text
+ * color is measured as drawn over each end.
  */
 function waysToRead(
   color: StyleValue,
@@ -372,10 +372,9 @@ function waysToRead(
     contrastRatio(WHITE, ground) > contrastRatio(BLACK, ground)
       ? "lighter"
       : "darker";
-  const drawn = relativeLuminance(compositeOver(ink, ground));
-  const under = relativeLuminance(ground);
-  if (drawn === under) return { text, background: text };
-  return { text, background: drawn < under ? "lighter" : "darker" };
+  const onWhite = contrastRatio(compositeOver(ink, WHITE), WHITE);
+  const onBlack = contrastRatio(compositeOver(ink, BLACK), BLACK);
+  return { text, background: onWhite > onBlack ? "lighter" : "darker" };
 }
 
 /**
