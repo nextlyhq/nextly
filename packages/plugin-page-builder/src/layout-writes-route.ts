@@ -115,8 +115,10 @@ const NewBody = z.union([
     title: z.string().trim().min(1).max(LAYOUT_TITLE_MAX),
     start: z.enum(NEW_LAYOUT_STARTS as [NewLayoutStart, ...NewLayoutStart[]]),
   }),
+  // The page's own title, which has no bound of its own: the set made from
+  // it is titled within a set's bound by createOwnHeaderLayout.
   z.strictObject({
-    title: z.string().trim().min(1).max(LAYOUT_TITLE_MAX),
+    title: z.string().trim().min(1),
     start: z.literal(OWN_HEADER_START),
   }),
 ]);

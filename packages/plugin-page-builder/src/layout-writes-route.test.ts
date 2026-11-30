@@ -15,6 +15,7 @@ import {
   renameLayout,
   type LayoutWrites,
 } from "./layout-writes-route";
+import { LAYOUT_TITLE_MAX } from "./layout-writes-contract";
 
 /** Writes over rows held in memory, each call recorded. */
 function writes(rows: Record<string, Record<string, unknown>>) {
@@ -357,5 +358,38 @@ describe("making a page its own header", () => {
     await expect(send({ title: " ", start: "own-header" })).rejects.toSatisfy(
       error => NextlyError.isValidation(error)
     );
+  });
+
+  it("takes a page title longer than a set's title may be, which the made set's title is cut to", async () => {
+    const route = layoutWriteRoutes().find(
+      each => each.path === "/layouts/new"
+    );
+    const send = (body: unknown) =>
+      route?.handler(
+        new Request("http://x/layouts/new", {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "content-type": "application/json" },
+        }),
+        { self: { collections: {} } } as never
+      );
+    const long = "P".repeat(LAYOUT_TITLE_MAX + 50);
+    // A name an author types for a set is still bounded.
+    await expect(send({ title: long, start: "empty" })).rejects.toSatisfy(
+      error => NextlyError.isValidation(error)
+    );
+    // A page's title has no bound, so its own header's start takes it; it
+    // goes on past the body's check, to the write (which this test's
+    // server has none for).
+    await expect(send({ title: long, start: "own-header" })).rejects.toSatisfy(
+      error => !NextlyError.isValidation(error)
+    );
+    // And the set made from it is titled within a set's bound.
+    const { fake, calls } = writes({ main: { ...SITE } });
+    await createOwnHeaderLayout("layouts", long, fake);
+    const created = calls.find(call => call.op === "create")?.args[1] as {
+      title: string;
+    };
+    expect(created.title).toBe("P".repeat(LAYOUT_TITLE_MAX));
   });
 });
