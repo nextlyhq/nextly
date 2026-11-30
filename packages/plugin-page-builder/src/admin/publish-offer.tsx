@@ -22,6 +22,7 @@
  */
 import {
   useBeforeDocumentAction,
+  useDocumentIdentity,
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -60,6 +61,7 @@ import {
 } from "../publish-readiness-contract";
 
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
+import { useTemplatePublishQuestion } from "./template-publish-question";
 
 /** What is being published, in the words the dialog uses for it. */
 export type PublishSubject = "page" | "component" | "header & footer";
@@ -111,6 +113,8 @@ function readinessRequest(input: PublishOfferInput): PublishReadinessRequest {
  */
 export function usePublishOffer(input: PublishOfferInput): JSX.Element {
   const { ask, dialog } = usePublishAsk(input.subject);
+  const template = useTemplatePublishQuestion();
+  const identity = useDocumentIdentity();
   const latest = useRef(input);
   useEffect(() => {
     latest.current = input;
@@ -120,6 +124,13 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     if (!PUBLISHING_ACTIONS.has(action)) return;
     const { subject, enabled } = latest.current;
     if (enabled === false) return;
+    // A template's publish first says what it does to its collection's
+    // entries, from its own dry run; called off, nothing is published.
+    const templateId = templateBeingPublished(
+      latest.current.documents(),
+      identity
+    );
+    if (templateId !== null) await template.ask(templateId, "");
     // The form stays editable while the server answers, and the store writes
     // the draft as it is when it writes: an edit made meanwhile was not asked
     // about, so the draft is asked about again until the answer is about the
@@ -154,7 +165,31 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     );
   });
 
-  return dialog;
+  return (
+    <>
+      {dialog}
+      {template.dialog}
+    </>
+  );
+}
+
+/**
+ * The saved template this publish stores, by id: a document of kind
+ * `template` in a saved entry. Null for any other document, and for a
+ * template not saved yet, which has no dry run to ask.
+ */
+function templateBeingPublished(
+  documents: readonly unknown[],
+  identity: ReturnType<typeof useDocumentIdentity>
+): string | null {
+  const [first] = documents;
+  const isTemplate =
+    typeof first === "object" &&
+    first !== null &&
+    (first as { kind?: unknown }).kind === "template";
+  return isTemplate && identity?.documentId !== undefined
+    ? identity.documentId
+    : null;
 }
 
 /**
