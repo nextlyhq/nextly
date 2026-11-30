@@ -502,6 +502,70 @@ describe("Align while Spread is on", () => {
     );
   });
 
+  it("clears the line once Spread is Packed, and doesn't bring it back with Spread", () => {
+    mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        },
+      },
+    });
+    fireEvent.click(
+      within(group("Align")).getByRole("radio", { name: "Middle right" })
+    );
+    expect(within(arrange()).getByRole("status")).toBeDefined();
+    choose("Spread", "Packed");
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+    choose("Spread", "Spread out");
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+  });
+
+  it("clears the line on another device", () => {
+    const panel = mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        },
+      },
+    });
+    fireEvent.click(
+      within(group("Align")).getByRole("radio", { name: "Middle right" })
+    );
+    expect(within(arrange()).getByRole("status")).toBeDefined();
+    panel.at("md");
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+  });
+
+  it("says why an arrow key moves nothing, but not at the grid's edge", () => {
+    mount({
+      base: {
+        base: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "start",
+        },
+      },
+    });
+    // Spread reads the row's start: Top left is the point in force.
+    const chosen = within(group("Align")).getByRole("radio", {
+      name: "Top left",
+    });
+    expect(chosen.getAttribute("aria-checked")).toBe("true");
+    // ArrowLeft and ArrowUp at the first point stay on it: no change tried.
+    fireEvent.keyDown(chosen, { key: "ArrowLeft" });
+    fireEvent.keyDown(chosen, { key: "ArrowUp" });
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+    // ArrowRight tries Top center, which differs only where Spread holds.
+    fireEvent.keyDown(chosen, { key: "ArrowRight" });
+    expect(within(arrange()).getByRole("status").textContent).toContain(
+      "Nothing moves"
+    );
+  });
+
   it("marks nothing while Spread is Packed", () => {
     mount({ base: { base: { display: "flex" } } });
     for (const point of points()) {
@@ -537,6 +601,8 @@ describe("a combination with no plain words", () => {
       expect(radio.getAttribute("aria-checked")).toBe("false");
     }
     expect(arrange().textContent).toContain("Arrange: Custom");
+    // Custom's line is words, not code: it stays with Show CSS names off.
+    expect(cssLine()).toBe("Set in CSS: the rows below hold it.");
     const section = document.querySelector<HTMLElement>(
       '[data-section="layout"]'
     )!;

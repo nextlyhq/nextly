@@ -552,6 +552,9 @@ function ModeRows({
   if (arrange.mode === "custom") return null;
   const align = (
     <AlignGrid
+      // A device of its own: what was said after a press at another device
+      // is not said here.
+      key={editing}
       point={arrange.align}
       onChoose={point => apply(planAlign(tiers, editing, point))}
       held={
@@ -672,21 +675,42 @@ function AlignGrid({
       ? -1
       : points.findIndex(each => each.x === point.x && each.y === point.y);
   const stop = index === -1 ? 0 : index;
-  // The point last pressed where it differed from the one in force only
-  // along the axis Spread holds: CSS keeps one value there, Spread's, so
-  // the press moves nothing and stores nothing new, and the panel says why.
-  const [unmoved, setUnmoved] = React.useState<AlignPoint | null>(null);
+  // A press that tried another place only along the axis Spread holds: CSS
+  // keeps one value there, Spread's, so it moves nothing and stores nothing
+  // new, and the panel says why. Kept with the point it was pressed over,
+  // so it is said only while that point and Spread still hold.
+  const [unmoved, setUnmoved] = React.useState<{
+    readonly over: AlignPoint;
+    readonly held: "x" | "y";
+  } | null>(null);
+  // Spread turned off or on again starts afresh: the line was about a press
+  // under the Spread that was on then.
+  const [heldBefore, setHeldBefore] = React.useState(held);
+  if (heldBefore !== held) {
+    setHeldBefore(held);
+    setUnmoved(null);
+  }
   const press = (to: AlignPoint | null) => {
-    setUnmoved(
+    const onlyHeldAxis =
       to !== null &&
-        held !== undefined &&
-        point !== undefined &&
-        (held === "x" ? to.y === point.y : to.x === point.x)
-        ? to
+      held !== undefined &&
+      point !== undefined &&
+      (held === "x"
+        ? to.y === point.y && to.x !== point.x
+        : to.x === point.x && to.y !== point.y);
+    setUnmoved(
+      onlyHeldAxis && point !== undefined && held !== undefined
+        ? { over: point, held }
         : null
     );
     onChoose(to);
   };
+  const saysUnmoved =
+    unmoved !== null &&
+    unmoved.held === held &&
+    point !== undefined &&
+    unmoved.over.x === point.x &&
+    unmoved.over.y === point.y;
   const choose = (next: number) => {
     const to = points[next];
     if (to !== undefined) press(to);
@@ -747,9 +771,9 @@ function AlignGrid({
                 ? "Fills the width."
                 : pointName(point)}
         </p>
-        {held !== undefined && unmoved !== null ? (
+        {saysUnmoved ? (
           <p className="nx-inspector__note" role="status">
-            {held === "x"
+            {unmoved?.held === "x"
               ? GAP_WORDS.nothingMovesAcross
               : GAP_WORDS.nothingMovesDown}
           </p>
