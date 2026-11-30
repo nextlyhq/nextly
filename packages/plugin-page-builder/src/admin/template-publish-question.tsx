@@ -192,13 +192,11 @@ function ReachWords({ reach }: { reach: TemplatePublishReach }): JSX.Element {
   if (reach.address === null) {
     return (
       <>
-        <div className="grid gap-0.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-foreground">
+        <div className="grid gap-0.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-warning">
           <p className="font-medium">{words.noAddress(reach)}</p>
-          <p className="text-muted-foreground">
-            {reach.mayManageRouting ? words.youCanSet : words.adminCanSet}
-          </p>
+          <p>{reach.mayManageRouting ? words.youCanSet : words.adminCanSet}</p>
         </div>
-        <p className="text-muted-foreground">{words.readyWhenSet}</p>
+        <p className="text-foreground">{words.readyWhenSet}</p>
       </>
     );
   }
@@ -211,12 +209,15 @@ function ReachWords({ reach }: { reach: TemplatePublishReach }): JSX.Element {
         {words.firstPublish(reach, reach.address)}
       </p>
       {reach.example === undefined ? null : (
-        <p className="text-muted-foreground">
-          {words.example} {reach.example.title} at{" "}
-          <span className="font-mono text-foreground">
+        // One post and its page, set apart as the prototype draws it.
+        <div className="grid gap-0.5 rounded-md border border-border bg-muted/50 px-3 py-2">
+          <span className="text-xs text-muted-foreground">
+            {words.example} {reach.example.title} at
+          </span>
+          <span className="font-mono text-[13px] text-foreground">
             {reach.example.path}
           </span>
-        </p>
+        </div>
       )}
       <p className="text-muted-foreground">{words.drafts}</p>
     </>
@@ -239,8 +240,14 @@ export function useTemplatePublishQuestion(): {
     null
   );
   const ask = useCallback(async (id: string, title: string): Promise<void> => {
+    // What the author said, the moment they say it: a Cancel pressed while
+    // the check is out calls the publish off, whatever the check answers.
+    let said: boolean | null = null;
     const answered = new Promise<boolean>(resolve => {
-      setAnswer(() => resolve);
+      setAnswer(() => (publish: boolean) => {
+        said = publish;
+        resolve(publish);
+      });
     });
     setState({ kind: "checking", title });
     let result: TemplateActionResult | undefined;
@@ -261,12 +268,13 @@ export function useTemplatePublishQuestion(): {
       const named = result.template?.title ?? title;
       if (result.refusals.length > 0) {
         setState({ kind: "refused", title: named, refusals: result.refusals });
-      } else if (result.publishing === undefined) {
-        // An entry's own design: nothing to ask.
+      } else if (result.publishing === undefined && said === null) {
+        // An entry's own design: nothing to ask, unless the author already
+        // called the publish off while the check was out.
         setState(null);
         setAnswer(null);
         return;
-      } else {
+      } else if (result.publishing !== undefined) {
         setState({ kind: "reach", title: named, reach: result.publishing });
       }
     }

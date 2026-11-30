@@ -45,9 +45,8 @@ describe("the question before a template's publish", () => {
     expect(
       screen.getByText("37 published posts get pages at /blog/…")
     ).toBeTruthy();
-    expect(dialog.textContent).toContain(
-      "For example, Hello world at /blog/hello-world"
-    );
+    expect(dialog.textContent).toContain("For example, Hello world at");
+    expect(screen.getByText("/blog/hello-world")).toBeTruthy();
     expect(
       screen.getByText("Drafts get their page when they're published.")
     ).toBeTruthy();

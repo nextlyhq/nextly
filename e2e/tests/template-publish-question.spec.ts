@@ -113,23 +113,27 @@ test("a first template publish says how many posts get pages before anything goe
     (await createdTemplate.json()) as { item: { template: { id: string } } }
   ).item.template.id;
 
-  // The number the dialog must show: the publish's own dry run. Other files
-  // write posts too, so it is read rather than assumed.
-  const judged = await templateAction(
-    api,
-    { kind: "publish-template", id },
-    true
-  );
-  const reach = (
-    (await judged.json()) as { item: { publishing: { entries: number } } }
-  ).item.publishing;
-  expect(reach.entries).toBeGreaterThan(0);
-
   await gotoAdmin(page, `/collections/templates/${id}/builder?field=content`);
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
+  // The number the dialog must show: the dry run the Publish press itself
+  // asks, since other files write posts at the same time.
+  const judged = page.waitForResponse(
+    response =>
+      response.url().endsWith("/templates/actions") &&
+      response.request().method() === "POST" &&
+      (response.request().postDataJSON() as { dryRun?: boolean }).dryRun ===
+        true,
+    { timeout: 60_000 }
+  );
   await publishButton(page).click();
+  const reach = (
+    (await (await judged).json()) as {
+      item: { publishing: { entries: number } };
+    }
+  ).item.publishing;
+  expect(reach.entries).toBeGreaterThan(0);
   const question = page.getByRole("alertdialog", {
     name: "Publish the Post template?",
   });

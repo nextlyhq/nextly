@@ -11,7 +11,8 @@
  *
  * - A first publish reaches the published entries holding their address once
  *   the write has claimed them: one whose address another document holds
- *   waits for it, and is not counted.
+ *   waits for it, and is not counted, nor is one its own published design
+ *   already serves.
  * - A later publish reaches every entry the template draws: each without a
  *   published own design, drafts included, since a draft shows the template
  *   once it is published.
@@ -41,7 +42,11 @@ import { readTemplateRoutingAccess } from "./template-questions-routes";
 
 /** What a publish reaches, read on its own transaction. */
 export interface PublishReachReads {
-  /** The ids of `collection`'s entries holding their address, as `tx` sees them. */
+  /**
+   * The ids of `collection`'s entries holding their address through its
+   * template, as `tx` sees them: those its own published design serves hold
+   * their address whatever the template does, and are left out.
+   */
   readonly servedEntries: (
     collection: string,
     tx: PluginCollectionTransaction

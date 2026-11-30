@@ -218,6 +218,22 @@ describe("publish-template's dry run", () => {
     });
   });
 
+  it("reads the address the published draft carries, as the write left the template", async () => {
+    // Live, the template stores none; its working draft, which the publish
+    // promotes, sets one.
+    const { ctx, updateEntryInTransaction } = contextFor(RIGHTS);
+    updateEntryInTransaction.mockImplementationOnce(
+      async (_tx, _collection, _id, data) => ({
+        item: { ...site.template, ...data, address: "/journal" },
+      })
+    );
+    const { setup } = setupWith(new Map());
+
+    const item = (await publish(ctx, setup)).item as TemplateActionResult;
+
+    expect(item.publishing).toMatchObject({ address: "/journal" });
+  });
+
   it("answers nothing of a reach for an entry's own design", async () => {
     site.template = { ...site.template, collection: "" };
     const { ctx } = contextFor(RIGHTS);

@@ -25,7 +25,7 @@ import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import { pageBuilder } from "../plugin";
 import type { TemplateActionResult } from "../templates/template-actions-contract";
 
@@ -142,6 +142,48 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (later.body.item as TemplateActionResult).publishing
       ).toMatchObject({ first: false, entries: 4 });
+    });
+
+    it("leaves out a post its own published design already serves", async () => {
+      const t = await boot();
+      const ids: string[] = [];
+      for (const slug of ["mine", "theirs"]) {
+        const row = await t.nextly.create({
+          collection: "posts",
+          data: { title: slug, slug, status: "published" },
+          overrideAccess: true,
+        });
+        ids.push(String(row.item.id));
+      }
+      const [designed] = ids;
+      // "mine" has its own published design, so it holds its address already.
+      await created(t, TEMPLATES_SLUG, {
+        title: "Mine",
+        entry: entryDesignKey("posts", String(designed)),
+        entryCollection: "posts",
+        entryId: designed,
+        content: { formatVersion: 1, kind: "template", nodes: [] },
+        status: "published",
+      });
+      expect(await servedPosts(t)).toEqual([String(designed)]);
+      const id = await created(t, TEMPLATES_SLUG, {
+        title: "Post template",
+        collection: "posts",
+        content: { formatVersion: 1, kind: "template", nodes: [] },
+      });
+      const publisher = await holding(t, PUBLISHER);
+
+      const asked = await act(
+        publisher.cookie,
+        { kind: "publish-template", id },
+        true
+      );
+      const reach = (asked.body.item as TemplateActionResult).publishing;
+      // Only "theirs" gets a page from the template's publish.
+      expect(reach).toMatchObject({ first: true, entries: 1 });
+
+      await act(publisher.cookie, { kind: "publish-template", id }, false);
+      expect((await servedPosts(t)).length - 1).toBe(reach?.entries);
     });
 
     it("counts no post the publisher may not read", async () => {

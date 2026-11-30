@@ -281,8 +281,11 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   // What a template's publish reaches, read on the publish's own
   // transaction, so a dry run's answer is what its write made happen.
   state.publishReachOf = {
-    servedEntries: async (collection, tx) =>
-      (
+    // Held through the template: an entry its own published design serves
+    // holds its address whatever the template does, so it is left out.
+    servedEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      return (
         await holdersIn(
           claimsStore,
           tx,
@@ -292,7 +295,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           },
           holder => holder.collection === collection
         )
-      ).map(holder => holder.id),
+      )
+        .map(holder => holder.id)
+        .filter(id => !designed.has(id));
+    },
     followingEntries: async (collection, tx) => {
       const designed = await claimsDeps.publishedDesigns(collection, tx);
       const following: string[] = [];

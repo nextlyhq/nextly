@@ -741,6 +741,29 @@ describe("a collection template's publish", () => {
     expect(screen.queryByText(/Publish the/)).toBeNull();
   });
 
+  it("calls the publish off when the author cancels while the check is out, own design or not", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    let answerCheck: (value: unknown) => void = () => {};
+    routes.mockImplementation(async (path: string) =>
+      path === "/templates/actions"
+        ? new Promise(resolve => {
+            answerCheck = resolve;
+          })
+        : NOTHING_UNPUBLISHED
+    );
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // The check answers after the author has called it off, as for an
+    // entry's own design, whose answer holds no reach.
+    answerCheck({
+      message: "",
+      item: { dryRun: true, kind: "publish-template", refusals: [] },
+    });
+    await expect(publishing).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("asks no template question for a page", async () => {
     identity = { kind: "collection", slug: "pages", documentId: "p1" };
     server(NOTHING_UNPUBLISHED);

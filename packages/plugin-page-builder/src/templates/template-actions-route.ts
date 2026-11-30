@@ -935,10 +935,12 @@ async function publishTemplate(
       collection: drawn,
       first,
       reached: judged.written.reached,
+      // As the write left the template: a publish promotes its working
+      // draft, whose address may differ from the live one.
       address: servedAddressOf(
         guard.declaredAddresses,
         drawn,
-        row[TEMPLATE_ADDRESS_FIELD]
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
       ),
     });
     return { ...answer, item: { ...answer.item, publishing } };
