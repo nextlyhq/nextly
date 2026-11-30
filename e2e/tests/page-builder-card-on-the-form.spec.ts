@@ -122,7 +122,7 @@ async function seed(api: APIRequestContext): Promise<Seeded> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(

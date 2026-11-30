@@ -160,8 +160,7 @@ export function pagesCollection(
         label: "Header & footer",
         relationTo: LAYOUTS_SLUG,
         admin: {
-          description:
-            "Leave empty to use the site's default header & footer set.",
+          description: "Leave empty to use the site's default header & footer.",
           hidden: true,
         },
         // A function, so it is no part of the stored schema: adding it changes

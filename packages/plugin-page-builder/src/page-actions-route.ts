@@ -983,7 +983,7 @@ function planLayout(
   // field has no such fields to write.
   if (collection !== (ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG)) {
     throw refusedAction([
-      "Only the page builder's own pages choose a header & footer set.",
+      "Only the page builder's own pages choose a header & footer.",
     ]);
   }
   const layout = {

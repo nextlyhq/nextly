@@ -299,8 +299,8 @@ test("Escape closes an open picker and leaves the selection, the next returns to
         list: page.getByRole("listbox"),
       },
       {
-        open: inspector.getByRole("button", { name: /^Colour for Colou?r/ }),
-        list: page.getByRole("listbox", { name: "Colour variables" }),
+        open: inspector.getByRole("button", { name: /^Color for Color/ }),
+        list: page.getByRole("listbox", { name: "Site colors" }),
       },
     ];
     for (const picker of pickers) {

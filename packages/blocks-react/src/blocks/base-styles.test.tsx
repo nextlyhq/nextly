@@ -364,6 +364,7 @@ describe("every default the core library declares", () => {
     expect(
       DECLARING_PARTS.map(([block, part]) => `${block}#${part}`).sort()
     ).toEqual([
+      "core/accordion-item#body",
       "core/accordion-item#title",
       "core/accordion-item#toggle",
       "core/collection-loop#current-page",
@@ -387,6 +388,9 @@ describe("every default the core library declares", () => {
       "core/image#enlarge",
       "core/image#frame",
       "core/image#full",
+      "core/image#in-row",
+      "core/image#in-row-least-height",
+      "core/image#in-row-least-width",
       "core/image#lightbox",
       "core/image#lightbox-caption",
       "core/image#link",

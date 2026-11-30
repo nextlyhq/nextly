@@ -202,6 +202,25 @@ describe("the canvas's right-click menu", () => {
     expect(labels).toEqual(expected);
   });
 
+  it("says a saved section is a copy, beside Save as section…", () => {
+    register();
+    const { container } = mount(editorSpy(pair(), "a"));
+    fireEvent.contextMenu(blockElement(container));
+
+    const save = screen.getByRole("menuitem", { name: /^Save as section…/ });
+    expect(save.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
+    expect(
+      document.getElementById(save.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Copy");
+    // A verb that makes nothing reusable carries no mark.
+    expect(
+      screen
+        .getByRole("menuitem", { name: /^Duplicate/ })
+        .querySelector(".nx-reuse-mark")
+    ).toBeNull();
+  });
+
   it("runs the verb the keystrokes run", () => {
     /*
      * Committed on `pointerup`, which is Radix's own path and the only one that
