@@ -213,7 +213,7 @@ export function envelopeRules(
         compiled.declarations,
         selector,
         stateSelectors[state],
-        weightlessAnchor === undefined ? routing : undefined
+        routing
       )) {
         rules.push({
           ...(context.atRule === undefined ? {} : { atRule: context.atRule }),
@@ -223,8 +223,11 @@ export function envelopeRules(
           // itself would outrank a host rule of the same shape. The anchor is
           // the only part that weighs.
           selector:
-            rule.selector ??
-            (weightlessAnchor === undefined
+            rule.selector !== undefined
+              ? weightlessAnchor === undefined
+                ? rule.selector
+                : `${weightlessAnchor} :where(${rule.selector})`
+              : (weightlessAnchor === undefined
               ? `${selector}${stateSelectors[state]}${rule.descendant}`
               : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`),
           declarations: withContainInset(

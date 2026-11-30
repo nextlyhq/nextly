@@ -112,6 +112,7 @@ import { OVERLAY_PREFIX, OVERLAY_RESET } from "./overlay";
 import { paddingPresetStyles } from "./padding-preset";
 import {
   layoutRoutesOf,
+  layoutRoutingFor,
   partRouting,
   routedFlowChildren,
   routedSelectors,
@@ -390,6 +391,9 @@ export function compilePageCss(
             trace,
             mayFetchUrl,
             weightlessAnchor: defaultsAnchor,
+            // A part that lays out the children takes the type's own
+            // arranging too, so its own look's Row reaches them.
+            routing: layoutRoutingFor(routing, type),
             linksNarrowing: typeLinksNarrowing(containers, type),
           }
         )
@@ -539,7 +543,8 @@ export function compilePageCss(
         contexts,
         defaultsAnchor,
         tokenPrefix,
-        stateSelectorsOfCompile
+        stateSelectorsOfCompile,
+        routes
       )
     );
   }

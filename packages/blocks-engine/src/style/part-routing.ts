@@ -268,6 +268,25 @@ export function routingFor(
   return kept;
 }
 
+/**
+ * The routes that lay out one block type's children, alone: what its own
+ * defaults (its own look among them) are split by. The other routes leave a
+ * type's defaults on its root, weightless, as they always have.
+ */
+export function layoutRoutingFor(
+  routing: PartRouting,
+  type: string
+): PartRouting {
+  const kept = new Map<string, PartRoute[]>();
+  for (const [property, routes] of routing) {
+    const reaching = routes.filter(
+      route => route.laysOut && route.type === type
+    );
+    if (reaching.length > 0) kept.set(property, reaching);
+  }
+  return kept;
+}
+
 /** Each routing's narrowings, by the types they were narrowed to. */
 const narrowed = new WeakMap<PartRouting, Map<string, PartRouting>>();
 

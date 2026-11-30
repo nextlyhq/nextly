@@ -146,6 +146,26 @@ describe("a part that takes the root's display", () => {
     ]);
   });
 
+  it("routes the block's own defaults too, as its own look stores a row", () => {
+    // A block type's defaults (its own look among them) are weightless, and
+    // reach the body as a node's values do.
+    const css = compile({}, { blockBases: { [TYPE]: row } as never });
+    expect(
+      bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS}${SHELL} > ${BODY})`)
+    ).toEqual(["display: flex; flex-direction: row"]);
+    expect(bodiesAt(css, `${ANCHOR} :where(${TYPE_CLASS}${SHELL})`)).toEqual([
+      "display: revert",
+    ]);
+    expect(css).not.toContain(`:where(${TYPE_CLASS}) { display: flex`);
+    // And the flow margin gives way there, the first block under the title too.
+    expect(
+      bodiesAt(
+        css,
+        `${ANCHOR} :where(${TYPE_CLASS}${GAP}:not(${SHELL}) > * + *, ${TYPE_CLASS}${GAP}${SHELL} > ${BODY} > * + *, ${TYPE_CLASS}${GAP}${SHELL} > * + ${BODY} > :first-child)`
+      )
+    ).toEqual(["margin-block-start: 0"]);
+  });
+
   it("leaves a Box beside it on the page compiling as it would alone", () => {
     const box = { id: "b1", type: BOX_TYPE, styles: row as never };
     const own = `.${nodeClassName("b1")}`;
