@@ -27,6 +27,7 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
+"@nextlyhq/mcp": patch
 ---
 
 A Menu in a Layout's header is named "Main menu" and folds into "☰" on a phone on a published site, as it does in the builder. On a site whose bundler loaded the renderer more than once, it was named "Menu" and drew no "☰" at any width, and a Collection list kept reading ahead after a read it could not afford.
