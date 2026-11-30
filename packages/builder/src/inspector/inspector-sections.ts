@@ -75,6 +75,8 @@ export type InspectorSectionKey =
  *   an aspect ratio sizes any box, but it is what an image is set by.
  * - `icon-drawn`: while a disclosure draws an icon (any but none), which is
  *   what a position moves.
+ * - `icon-chosen`: while the block has an icon of its own to draw (a
+ *   Button's), which is what a size and a gap are of.
  * - `state`: while a state other than Normal is being edited.
  * - `focus-state`: while the Focus state is being edited, `more` in every
  *   other state. An outline is mostly a focus ring, so that is where an
@@ -88,6 +90,7 @@ export type PropertyTier =
   | "more"
   | "common-on-media"
   | "icon-drawn"
+  | "icon-chosen"
   | "state"
   | "focus-state"
   | "content";
@@ -163,7 +166,9 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // An image's fit and focal point first: how it fills its box is what an
     // author changes first on one. Both have an effect only on a replaced
     // element, so a box never shows them. A child's share of a Row or a Grid
-    // is in "Inside its parent".
+    // is in "Inside its parent", and so is its Width wherever that section
+    // draws one (`withoutDrawn` leaves Size's out): placed here for a style
+    // edited on its own, which has no parent to draw it under.
     properties: [
       ["objectFit", "common"],
       ["objectPosition", "common"],
@@ -245,6 +250,10 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       // Chosen in the Content tab (`accordion-icon-field.tsx`).
       ["disclosureIcon", "content"],
       ["disclosurePosition", "icon-drawn"],
+      // A Button's icon, chosen in its Content tab: its size and the space
+      // beside its text.
+      ["iconSize", "icon-chosen"],
+      ["iconGap", "icon-chosen"],
     ],
   },
   // The properties the author added, each with its own Remove, and "+ Add
@@ -287,6 +296,7 @@ const SECTION_OF_GROUP: Readonly<Record<StyleGroup, InspectorSectionKey>> = {
   container: "layout",
   list: "typography",
   disclosure: "icon",
+  icon: "icon",
 };
 
 /** Where one property is placed. */
@@ -334,6 +344,8 @@ export interface TierContext {
   readonly replaced?: boolean | undefined;
   /** The disclosure icon the block draws here, if it is given one. */
   readonly disclosureIcon?: string | undefined;
+  /** Whether the block has an icon of its own chosen (a Button's). */
+  readonly iconChosen?: boolean | undefined;
   /** The state being edited. */
   readonly state: StyleState;
 }
@@ -359,6 +371,9 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
     // draws one.
     case "icon-drawn":
       return !UNDRAWN_ICONS.has(context.disclosureIcon ?? "");
+    // Hidden where it isn't known: a block with no icon has nothing to size.
+    case "icon-chosen":
+      return context.iconChosen === true;
     case "state":
       return context.state !== "base";
     case "focus-state":
