@@ -166,6 +166,31 @@ export function storedWords(
     : `The ${areaWord(area)} is saved as a draft.`;
 }
 
+/**
+ * Why a store of the region didn't happen when a setting made on a part in
+ * it couldn't be written first, said after "Not saved:"; the setting says
+ * its own reason.
+ */
+export function heldSettingRefused(area: RegionArea): string {
+  return `a setting in the ${areaWord(area)} couldn't be saved first.`;
+}
+
+/** Why a store of the region was refused, where the server gave no reason. */
+export function storeRefused(area: RegionArea): string {
+  return `the ${areaWord(area)} couldn't be stored.`;
+}
+
+/** What Publish says while a publish of the region is under way. */
+export const PUBLISHING = "Publishing…";
+
+/** What Publish says, quietly, once the live region matches what is stored. */
+export const PUBLISHED = "Published";
+
+/** Published's tooltip: the live region matches the version edited. */
+export function liveMatchesWords(area: RegionArea): string {
+  return `The live ${areaWord(area)} matches this version`;
+}
+
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

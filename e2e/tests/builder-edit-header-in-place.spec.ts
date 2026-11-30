@@ -334,8 +334,11 @@ test("publishes the header from the top bar, and the page's own change stays uns
   await text.press("Tab");
 
   await editFromCard(page);
-  await expect(page.getByRole("button", { name: "Save header" })).toBeVisible();
+  // Nothing in the header unsaved yet: its Save reads a quiet ✓ Saved, and
+  // reads "Save header" once the header is edited.
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   await renameBrand(page, `Harbour now ${STAMP}`);
+  await expect(page.getByRole("button", { name: "Save header" })).toBeVisible();
   await page.getByRole("button", { name: "Publish header" }).click();
   const ask = page.getByRole("alertdialog", {
     name: /^Publish the header to (at least )?\d+ pages?\?$/,

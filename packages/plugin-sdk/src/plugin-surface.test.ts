@@ -164,6 +164,41 @@ describe("plugin-sdk public export surface", () => {
     `);
   });
 
+  it("publishes the document Save and Publish rules as experimental", () => {
+    // The rules a document's own Save and Publish read by, widened to the
+    // admin surface for a second document edited in place and held
+    // experimental until that settles. Pinned with the tag their block
+    // carries, as the snapshot above records names and kinds only.
+    const source = readFileSync(path.join(SRC, "admin.ts"), "utf8");
+    const declared = [
+      ...source.matchAll(
+        /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export\s*\{([^}]*)\}/g
+      ),
+    ].find(([, , names]) => /\bsaveButtonView\b/.test(names ?? ""));
+    expect(declared).toBeDefined();
+    const [, doc = "", names = ""] = declared ?? [];
+    expect(doc).toContain("(@experimental)");
+    // Experimental is the statement: never one that leaves it unsaid.
+    expect(doc).not.toMatch(/not yet promised stable/i);
+    expect(
+      names
+        .split(",")
+        .map(name => name.trim().replace(/^type\s+/, ""))
+        .filter(Boolean)
+        .map(name => `${name} (experimental)`)
+    ).toMatchInlineSnapshot(`
+      [
+        "publishButtonView (experimental)",
+        "saveButtonView (experimental)",
+        "DocumentLifecycle (experimental)",
+        "PublishButtonInput (experimental)",
+        "PublishButtonView (experimental)",
+        "SaveButtonInput (experimental)",
+        "SaveButtonView (experimental)",
+      ]
+    `);
+  });
+
   it("publishes the starter page contract as experimental", () => {
     // New published surface, held experimental until the page builder's
     // starter pages settle. The snapshot above records names and kinds only,

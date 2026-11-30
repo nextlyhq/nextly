@@ -48,6 +48,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
+import { DESIGN_ORDER_WORDS } from "../../editor-words";
 import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
 
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
@@ -58,6 +59,7 @@ import {
   useColourGroupHost,
 } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
+import { ValueOrderContext, useValueListDrop } from "./colour-move-items";
 import { useColoursOfView } from "./colours-of-view";
 import { ColoursTabFoot } from "./colours-tab-foot";
 import {
@@ -74,7 +76,9 @@ import { ShowMore, withOpenRow } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
+  SPACING_STEPS_GROUP,
   fluidRangeOf,
+  isSpacingStep,
   setFluidRange,
   searchVariableGroups,
   type VariableEntry,
@@ -645,6 +649,8 @@ function VariableGroups({
     rows.readOnly,
     rows.commitFrom(COLOUR_GROUPS_KEY)
   );
+  // The value being dragged, for the rows and headings of every other list.
+  const [dragging, setDragging] = React.useState<string | null>(null);
   return (
     <ColourGroupHostContext.Provider
       value={{
@@ -656,66 +662,78 @@ function VariableGroups({
       {shown.length === 0 ? (
         <p className="nx-vars__note">No variables match this search.</p>
       ) : null}
-      {shown
-        .flatMap(group =>
-          sectionsOf(
-            group,
-            rows.tokens,
-            searching,
-            colours.pending,
-            rows.hidden
+      <ValueOrderContext.Provider
+        value={{
+          tokens: rows.tokens,
+          commit: rows.commitFrom(VALUE_ORDER_KEY),
+          dragging,
+          setDragging,
+          // A moved row stays in its list: focus follows it there.
+          onMoved: rows.focus,
+        }}
+      >
+        {shown
+          .flatMap(group =>
+            sectionsOf(
+              group,
+              rows.tokens,
+              searching,
+              colours.pending,
+              rows.hidden
+            )
           )
-        )
-        .map(section => (
-          <React.Fragment key={section.key}>
-            <Group
-              group={section.group}
-              heading={section.heading}
-              entries={section.entries}
-              searching={searching}
-              folds={folds}
-              readOnly={rows.readOnly}
-              openKey={rows.openKey}
-              onAdd={onAdd}
-              named={section.named}
-              summary={
-                <GroupSummary
-                  group={section.group}
-                  entries={section.entries}
-                  tokens={rows.tokens}
-                  mode={rows.mode}
-                />
-              }
-            >
-              {(entry: VariableEntry) => (
-                <VariableRow
-                  key={entry.row.key}
-                  entry={entry}
-                  tokens={rows.tokens}
-                  mode={rows.mode}
-                  suppliedOf={rows.suppliedOf}
-                  readOnly={rows.readOnly}
-                  open={rows.openKey === entry.row.key}
-                  onOpenChange={open => rows.toggle(entry.row.key, open)}
-                  onChange={rows.commitFrom(entry.row.key)}
-                  onDuplicate={() => rows.duplicate(entry)}
-                  fresh={
-                    rows.fresh === entry.row.key
-                      ? { marked: rows.held === entry.row.key }
-                      : undefined
-                  }
-                  usage={rows.usage}
-                  reach={rowReach(entry, rows.usage)}
-                  builtIn={
-                    rows.marksBuiltIn &&
-                    rows.suppliedOf(entry.row.identity) !== undefined
-                  }
-                  onRemoved={() => rows.onRemoved(entry.row.key)}
-                />
-              )}
-            </Group>
-          </React.Fragment>
-        ))}
+          .map(section => (
+            <React.Fragment key={section.key}>
+              <Group
+                group={section.group}
+                heading={section.heading}
+                entries={section.entries}
+                searching={searching}
+                folds={folds}
+                readOnly={rows.readOnly}
+                openKey={rows.openKey}
+                onAdd={onAdd}
+                named={section.named}
+                part={section.part}
+                summary={
+                  <GroupSummary
+                    group={section.group}
+                    entries={section.entries}
+                    tokens={rows.tokens}
+                    mode={rows.mode}
+                  />
+                }
+              >
+                {(entry: VariableEntry) => (
+                  <VariableRow
+                    key={entry.row.key}
+                    entry={entry}
+                    tokens={rows.tokens}
+                    mode={rows.mode}
+                    suppliedOf={rows.suppliedOf}
+                    readOnly={rows.readOnly}
+                    open={rows.openKey === entry.row.key}
+                    onOpenChange={open => rows.toggle(entry.row.key, open)}
+                    onChange={rows.commitFrom(entry.row.key)}
+                    onDuplicate={() => rows.duplicate(entry)}
+                    fresh={
+                      rows.fresh === entry.row.key
+                        ? { marked: rows.held === entry.row.key }
+                        : undefined
+                    }
+                    usage={rows.usage}
+                    reach={rowReach(entry, rows.usage)}
+                    builtIn={
+                      rows.marksBuiltIn &&
+                      rows.suppliedOf(entry.row.identity) !== undefined
+                    }
+                    onRemoved={() => rows.onRemoved(entry.row.key)}
+                  />
+                )}
+              </Group>
+            </React.Fragment>
+          ))}
+      </ValueOrderContext.Provider>
       {foot}
     </ColourGroupHostContext.Provider>
   );
@@ -757,6 +775,12 @@ function namedOpen(
 
 /** What the Colours tab's group changes commit under: no row's editor. */
 const COLOUR_GROUPS_KEY = "colour-groups";
+
+/** What a value dropped on its list's heading commits under. */
+const VALUE_ORDER_KEY = "value-order";
+
+/** What the Spacing steps keep their fold under. */
+const SPACING_STEPS_FOLD = "spacing-steps";
 
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
@@ -829,6 +853,18 @@ interface ListSection {
   readonly heading: string;
   readonly entries: readonly VariableEntry[];
   readonly named?: { readonly name: string };
+  /** A list of a group drawn apart from the rest of it: Spacing steps. */
+  readonly part?: ListPart;
+}
+
+/**
+ * One of a group's lists drawn apart: what its fold is kept under, the
+ * display group its add row puts a new variable in, and what it says empty.
+ */
+interface ListPart {
+  readonly foldKey: string;
+  readonly addTo: string;
+  readonly empty: string;
 }
 
 /**
@@ -850,6 +886,9 @@ function sectionsOf(
   hidden: ReadonlySet<string> = new Set()
 ): ListSection[] {
   const whole: ListSection = { ...group, key: group.group };
+  if (group.group === "spacing") {
+    return spacingSections(group, tokens, searching);
+  }
   if (group.group !== "colours") return [whole];
   if (group.entries.length === 0) {
     // With no colour yet, a group just made with "New group" is still drawn,
@@ -893,6 +932,43 @@ function sectionsOf(
     entries: colourGroup.entries,
     named: { name: colourGroup.name },
   }));
+}
+
+/**
+ * Spacing as two lists: the site's spacing, flat as it always was, then the
+ * Spacing steps, the values whose display group says so. The steps show
+ * while empty too, so the first can be added there; a search lists only the
+ * ones it matches in.
+ */
+function spacingSections(
+  group: {
+    readonly group: VariableGroup;
+    readonly heading: string;
+    readonly entries: readonly VariableEntry[];
+  },
+  tokens: SiteTokenSet,
+  searching: boolean
+): ListSection[] {
+  const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
+  const sections: ListSection[] = [
+    {
+      ...group,
+      key: group.group,
+      entries: group.entries.filter(e => !step(e)),
+    },
+    {
+      key: SPACING_STEPS_FOLD,
+      group: group.group,
+      heading: DESIGN_ORDER_WORDS.spacingSteps,
+      entries: group.entries.filter(step),
+      part: {
+        foldKey: SPACING_STEPS_FOLD,
+        addTo: SPACING_STEPS_GROUP,
+        empty: DESIGN_ORDER_WORDS.noSpacingSteps,
+      },
+    },
+  ];
+  return sections.filter(section => !searching || section.entries.length > 0);
 }
 
 /** What a named group with no colour in it says. */
@@ -1181,11 +1257,14 @@ function Group({
   openKey,
   onAdd,
   named,
+  part,
   summary,
   children,
 }: {
   group: VariableGroup;
   heading: string;
+  /** One of a group's lists drawn apart, as the Spacing steps are. */
+  part?: ListPart | undefined;
   /**
    * A named group of colours within the Colours group: its name, which keys
    * its fold and names its add row.
@@ -1206,7 +1285,8 @@ function Group({
   const id = React.useId();
   // A search opens every group it matches in and folds none; the folds come
   // back as they were once it is cleared.
-  const { foldKey, folded } = foldOf(group, named, folds, searching);
+  const { foldKey, folded } = foldOf(group, named, folds, searching, part);
+  const { empty, addTo } = listOf(group, named, part);
   return (
     <section
       className="nx-vars__group"
@@ -1228,11 +1308,14 @@ function Group({
         folded={folded}
         searching={searching}
         summary={folded ? summary : null}
+        // A value of this list dropped on its heading goes to its end;
+        // colours have their own drop.
+        list={group === "colours" || readOnly ? undefined : entries}
       />
       {folded ? null : (
         <GroupRows
           entries={entries}
-          empty={named === undefined ? ADDS[group].empty : NEW_GROUP_EMPTY}
+          empty={empty}
           searching={searching}
           openKey={openKey}
         >
@@ -1246,12 +1329,25 @@ function Group({
           folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
-            onAdd(what, from, named?.name);
+            onAdd(what, from, addTo);
           }}
         />
       )}
     </section>
   );
+}
+
+/**
+ * What a list says while empty, and the display group its add row puts a
+ * new variable in: a named group of colours', the Spacing steps', or none.
+ */
+function listOf(
+  group: VariableGroup,
+  named: { readonly name: string } | undefined,
+  part: ListPart | undefined
+): { empty: string; addTo: string | undefined } {
+  if (named !== undefined) return { empty: NEW_GROUP_EMPTY, addTo: named.name };
+  return { empty: part?.empty ?? ADDS[group].empty, addTo: part?.addTo };
 }
 
 /**
@@ -1263,9 +1359,13 @@ function foldOf(
   group: VariableGroup,
   named: { readonly name: string } | undefined,
   folds: GroupFolds | undefined,
-  searching: boolean
+  searching: boolean,
+  part?: ListPart
 ): { foldKey: string; folded: boolean } {
-  const foldKey = named === undefined ? group : colourGroupFoldKey(named.name);
+  const foldKey =
+    named === undefined
+      ? (part?.foldKey ?? group)
+      : colourGroupFoldKey(named.name);
   return {
     foldKey,
     folded: folds !== undefined && !searching && folds.folded.has(foldKey),
@@ -1286,8 +1386,11 @@ function GroupHead({
   folded,
   searching,
   summary,
+  list,
 }: {
   id: string;
+  /** A list of values, which a dragged value of it is dropped at the end of. */
+  list: readonly VariableEntry[] | undefined;
   /** A named group of colours' name. */
   name: string | undefined;
   foldKey: string;
@@ -1301,10 +1404,14 @@ function GroupHead({
 }): React.JSX.Element {
   // A colour dropped on a named group's heading goes to its end.
   const dropOnHead = useColourGroupDrop(name ?? "");
+  const drop = useValueListDrop(
+    (list ?? []).map(entry => entry.row.identity),
+    list !== undefined
+  );
   return (
     <div
       className="nx-vars__group-head"
-      {...(name === undefined ? {} : dropOnHead)}
+      {...(name === undefined ? drop : dropOnHead)}
     >
       <ColourGroupHeadIf name={name}>
         <h3 className="nx-vars__group-name" id={id}>

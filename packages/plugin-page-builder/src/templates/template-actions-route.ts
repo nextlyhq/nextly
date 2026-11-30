@@ -99,8 +99,14 @@ import {
   type TemplateGuardSetup,
 } from "./template-guard";
 import {
+  publishReachOf,
+  reachedEntries,
+  type PublishReachReads,
+} from "./template-publish-reach";
+import {
   addressRefusal,
   heldAddressMessage,
+  servedAddressOf,
   storedAddressOf,
   storedAddressProblem,
   TEMPLATE_ADDRESS_FIELD,
@@ -149,7 +155,7 @@ export type TemplateActionsContext = CompositionRouteContext & {
  * route asks the questions the write's guard asks with the same functions.
  * Resolved per call, since they need the installed plugin.
  */
-export interface TemplateActionsSetup {
+export interface TemplateActionsSetup extends PublishReachReads {
   readonly guard: () => TemplateGuardSetup;
   /**
    * How many of `collection`'s entries wait for an address another document
@@ -171,7 +177,7 @@ export async function runTemplateAction(
     case "create-template":
       return createTemplate(ctx, action, dryRun, guard);
     case "publish-template":
-      return publishTemplate(ctx, action, dryRun, guard);
+      return publishTemplate(ctx, action, dryRun, guard, setup);
     case "give-entry-design":
       return giveEntryDesign(ctx, action, dryRun, guard);
     case "remove-entry-design":
@@ -847,7 +853,8 @@ async function publishTemplate(
   ctx: TemplateActionsContext,
   action: Extract<TemplateAction, { kind: "publish-template" }>,
   dryRun: boolean,
-  guard: TemplateGuardSetup
+  guard: TemplateGuardSetup,
+  setup: TemplateActionsSetup
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const templates = guard.templatesCollection;
   // Asked of any template: whether the caller may publish THIS one is the
@@ -889,22 +896,57 @@ async function publishTemplate(
   const data = withVersionFrom({ status: "published" }, documentVersionOf(row));
   const collections = ctx.services.collections;
   if (dryRun) {
+    // A collection's template, not an entry's own design: what its publish
+    // reaches is read in the same transaction, after its write.
+    const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
+    const first =
+      drawn === null ? false : !(await everPublished(templates, action.id));
     const judged = await judgeInTransaction(
       run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.updateEntryInTransaction(tx, templates, action.id, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
+      async (tx: PluginCollectionTransaction) => {
+        const written = await collections.updateEntryInTransaction(
+          tx,
+          templates,
+          action.id,
+          data,
+          { ...asCaller(ctx), context: { [JUDGEMENT_CONTEXT]: true } }
+        );
+        const reached =
+          drawn === null ? null : await reachedEntries(setup, drawn, first, tx);
+        return { written, reached };
+      }
     );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "publish-template",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("publish-template", asked, judged.refusal.messages, by);
+    if (judged.refusal !== null) {
+      return dryRunAnswer(
+        "publish-template",
+        asked,
+        judged.refusal.messages,
+        by
+      );
+    }
+    const answer = dryRunAnswer(
+      "publish-template",
+      summaryOf(judged.written.written.item, asked),
+      [],
+      by
+    );
+    if (drawn === null || judged.written.reached === null) return answer;
+    const publishing = await publishReachOf(ctx, {
+      collection: drawn,
+      first,
+      reached: judged.written.reached,
+      // As the write left the template: a publish promotes its working
+      // draft, whose address may differ from the live one.
+      address: servedAddressOf(
+        guard.declaredAddresses,
+        drawn,
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+      storedAddress: storedAddressOf(
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+    });
+    return { ...answer, item: { ...answer.item, publishing } };
   }
   const published = await collections.updateEntry(
     templates,
@@ -1334,6 +1376,33 @@ function idOf(item: unknown): string | undefined {
   return typeof id === "string" || typeof id === "number"
     ? String(id)
     : undefined;
+}
+
+/** A non-empty text value, or null. */
+function stringOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Whether the template `id` of `templates` has a published version, read as
+ * the system: a fact of the template the caller is publishing, which tells a
+ * first publish from a later one.
+ */
+async function everPublished(templates: string, id: string): Promise<boolean> {
+  return (
+    recordOf(
+      await readOrNull(async () =>
+        (await getCachedNextly()).findByID({
+          collection: templates,
+          id,
+          overrideAccess: true,
+          status: "published",
+          depth: 0,
+          select: { id: true },
+        })
+      )
+    ) !== null
+  );
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {

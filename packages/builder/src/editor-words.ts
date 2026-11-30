@@ -188,3 +188,41 @@ export const TEXT_PREVIEW_WORDS = {
   measuredTip:
     "Not set here. Measured on the page; your site's own CSS sets it.",
 } as const;
+
+/**
+ * The hint beside text that has just landed on a dark container and is too
+ * dark to read there, its one button, the block card's warning while it shows,
+ * and the toast that says what the button changed, with its Undo.
+ */
+export const LIGHT_TEXT_WORDS = {
+  hint: "The background here is dark, and the new text is dark too.",
+  action: "Use light text",
+  warning: "Text contrast is too low: dark text on a dark background.",
+  done: (container: string) => `Text in ${container} is now light`,
+  container: "the block around it",
+  undo: "Undo",
+} as const;
+
+/**
+ * How the panel says linking is done. Under a Text's words: how to link some
+ * of them, followed by the Link key as this keyboard spells it, in brackets
+ * ("(⌘K)" on Apple, "(Ctrl+K)" elsewhere).
+ */
+export const LINK_HINT_WORDS = {
+  linkWords: "To link words, select them on the page and press Link",
+} as const;
+
+/**
+ * Putting Design's values and text styles in order: the ⋯ menu's moves, why
+ * one is grayed at either end of its list, and Spacing's second group, which
+ * holds the spacing steps a site keeps as a scale.
+ */
+export const DESIGN_ORDER_WORDS = {
+  moveUp: "Move up",
+  moveDown: "Move down",
+  moveToGroup: "Move to group…",
+  atTop: "Already at the top",
+  atBottom: "Already at the bottom",
+  spacingSteps: "Spacing steps",
+  noSpacingSteps: "No spacing steps yet.",
+} as const;

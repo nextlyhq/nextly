@@ -1127,6 +1127,9 @@ export const image: BlockDefinition<ImageProps, PageContext> = defineBlock({
     shadow: true,
     position: true,
   },
+  // It draws a picture, so a style edited on its own offers the picture's
+  // fit and focal point, which have an effect on nothing else.
+  replacedContent: "picture",
   // Interactive content while it links or enlarges, so a link (a linked box
   // or card) cannot hold it, which would nest a link or a button in another.
   // Link chosen with nothing to follow draws no link, so it is not.

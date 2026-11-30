@@ -182,7 +182,9 @@ describe("moving a colour", () => {
   it("moves up by its ⋯ menu, and offers no Move up at the very top", async () => {
     render(<Host />);
     expect(
-      within(await openMenu("Brand")).getByRole("menuitem", { name: "Move up" })
+      within(await openMenu("Brand")).getByRole("menuitem", {
+        name: /^Move up/,
+      })
     ).toHaveProperty("ariaDisabled", "true");
     cleanup();
     render(<Host />);
