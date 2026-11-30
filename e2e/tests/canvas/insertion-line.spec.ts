@@ -166,10 +166,10 @@ async function highlightedPlace(
     .locator('.nx-insert-panel__list [cmdk-item][aria-selected="true"]')
     .first();
   const name = (await current.getAttribute("aria-label")) ?? "";
+  // The tile's description spans sit inside it, its place first.
   const said = await current.evaluate(tile =>
-    (tile.getAttribute("aria-describedby") ?? "")
-      .split(/\s+/)
-      .map(id => tile.ownerDocument.getElementById(id)?.textContent ?? "")
+    Array.from(tile.querySelectorAll(".nx-insert-panel__description"))
+      .map(part => part.textContent ?? "")
       .join(" ")
   );
   return { name, where: /^Goes (.+?)\.(?: |$)/.exec(said)?.[1] };
