@@ -869,6 +869,9 @@ export function createBackgroundSweep(deps: BackgroundSweepDeps): {
   let runningSince: number | null = null;
 
   const run = async (startedAt: number): Promise<void> => {
+    // An `after()` callback can run late, after a newer offer replaced it as
+    // stale: it no longer holds the run, so it starts no second sweep.
+    if (runningSince !== startedAt) return;
     try {
       await deps.sweep();
     } catch {

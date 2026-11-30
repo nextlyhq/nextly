@@ -271,6 +271,8 @@ describe.each(getConfiguredTestDialects())(
     let t: TestNextly;
     let marked: string[];
     let avatars: string[];
+    // Every uploaded item, in upload order.
+    let uploaded: string[];
 
     beforeAll(async () => {
       // The library reads' background sweep, kept from finishing the marks
@@ -292,6 +294,7 @@ describe.each(getConfiguredTestDialects())(
         })) as { id: string; url: string };
         items.push({ id: uploaded.id, url: uploaded.url });
       }
+      uploaded = items.map(item => item.id);
       marked = items.slice(0, MARKED).map(item => item.id);
       avatars = items.slice(MARKED, MARKED + AVATARS).map(item => item.id);
 
@@ -350,12 +353,24 @@ describe.each(getConfiguredTestDialects())(
       // Nothing uses these documents but the avatars.
       expect(counts.unused).toBe(ITEMS - MARKED - AVATARS);
 
-      const unused = await read([], `?view=unused&limit=${ITEMS}`);
-      const ids = new Set(
-        ((unused.items ?? []) as { id: string }[]).map(item => item.id)
-      );
-      for (const id of marked) expect(ids.has(id)).toBe(false);
-      for (const id of avatars) expect(ids.has(id)).toBe(false);
+      // Every page of the Unused view, so the whole of it is compared.
+      const PAGE = 100;
+      const listed: string[] = [];
+      for (let page = 1; page <= Math.ceil(ITEMS / PAGE) + 1; page++) {
+        const unused = await read(
+          [],
+          `?view=unused&limit=${PAGE}&page=${page}`
+        );
+        const onPage = (unused.items ?? []) as { id: string }[];
+        listed.push(...onPage.map(item => item.id));
+        if (onPage.length < PAGE) break;
+      }
+      const hidden = new Set([...marked, ...avatars]);
+      const expected = uploaded.filter(id => !hidden.has(id));
+      expect(listed).toHaveLength(expected.length);
+      expect(new Set(listed)).toEqual(new Set(expected));
+      for (const id of marked) expect(listed).not.toContain(id);
+      for (const id of avatars) expect(listed).not.toContain(id);
     });
 
     it("looks up each item's mark and avatar by index in the list and the counts", async () => {

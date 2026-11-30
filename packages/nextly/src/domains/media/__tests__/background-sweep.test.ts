@@ -152,4 +152,27 @@ describe("the library reads' background sweep", () => {
     expect(sweep).toHaveBeenCalledTimes(2);
     expect(warnStale).toHaveBeenCalledTimes(1);
   });
+
+  it("drops a queued sweep that was replaced as stale before it started", async () => {
+    let now = 0;
+    const sweep = vi.fn(async () => {});
+    // after() callbacks the platform holds and has not run yet.
+    const scheduled: Array<() => void | Promise<void>> = [];
+    const background = createBackgroundSweep({
+      sweep,
+      loadAfter: () => callback => scheduled.push(callback),
+      warnStale: () => {},
+      now: () => now,
+    });
+
+    background.offer();
+    now += 5 * BACKGROUND_SWEEP_INTERVAL_MS;
+    background.offer();
+    expect(scheduled).toHaveLength(2);
+
+    // The platform runs both late: only the newer one may start a sweep.
+    await scheduled[0]();
+    await scheduled[1]();
+    expect(sweep).toHaveBeenCalledTimes(1);
+  });
 });
