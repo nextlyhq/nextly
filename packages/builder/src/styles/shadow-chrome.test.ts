@@ -27,12 +27,18 @@ describe("the shadow control's styles", () => {
     expect(shadowRules().length).toBeGreaterThan(0);
   });
 
-  it("lays a layer's sizes out two to a row, each free to shrink", () => {
+  it("lays a layer's sizes out one to a row, a slider beside its number, each free to shrink", () => {
     const sizes = shadowRules().find(
       rule => rule.selector === ".nx-shadow__sizes"
     );
-    expect(sizes?.body).toMatch(
-      /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/
+    expect(sizes?.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    // The slider takes what is left beside the number, and neither holds the
+    // row wider than the panel.
+    const field = shadowRules().find(
+      rule => rule.selector === ".nx-shadow__sizes .nx-shadow__field"
+    );
+    expect(field?.body).toMatch(
+      /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*[\d.]+rem\)/
     );
   });
 
