@@ -485,6 +485,8 @@ const PAGE_ROOTED: ReadonlySet<string> = new Set(["page", "template"]);
 interface ParentBox {
   readonly read: (cssProperty: string, property: string) => string | undefined;
   readonly inFlow: boolean;
+  /** The block that draws the box; `undefined` where it is the page root. */
+  readonly nodeId: string | undefined;
 }
 
 /**
@@ -521,6 +523,7 @@ function parentBoxOf(
             property
           ),
         inFlow: true,
+        nodeId: undefined,
       }
     : undefined;
   return at.cascade === undefined
@@ -565,6 +568,7 @@ function parentLayoutOf(
     arrangement,
     alignItems: keyword("align-items", "alignItems"),
     justifyItems: keyword("justify-items", "justifyItems"),
+    nodeId: box.nodeId,
   };
 }
 
@@ -576,6 +580,11 @@ export interface ParentLayout {
   readonly arrangement: ParentArrangement;
   readonly alignItems: string | undefined;
   readonly justifyItems: string | undefined;
+  /**
+   * The block whose box lays this one out, past any `display: contents`
+   * parent; `undefined` where the page itself does.
+   */
+  readonly nodeId: string | undefined;
 }
 
 /** The arrangement a display and a direction lay a box's children out in. */
@@ -611,7 +620,9 @@ function cascadedParentBox(
     const read = (cssProperty: string, property: string) =>
       cascadedKeyword(undefined, at, cssProperty, property);
     const display = read("display", "display") ?? IN_FLOW;
-    if (keywordIdentity(display) !== "contents") return { read, inFlow: true };
+    if (keywordIdentity(display) !== "contents") {
+      return { read, inFlow: true, nodeId: subject.nodeId };
+    }
   }
   return atRoot;
 }
@@ -631,7 +642,7 @@ function storedParentBox(
     const read = (cssProperty: string, property: string) =>
       cascadedKeyword(styles, base, cssProperty, property);
     if (keywordIdentity(read("display", "display")) !== "contents") {
-      return { read, inFlow: false };
+      return { read, inFlow: false, nodeId: parent.id };
     }
     parent = locateNode(nodes, parent.id)?.parent;
   }

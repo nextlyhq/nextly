@@ -31,7 +31,7 @@ export const config = {
 
 Keep `config` written out in this file: Next.js reads the matcher when it builds, without running the file, and refuses a value imported from elsewhere. Use this one pattern, which `nextlyProxyMatcher` holds for a test to check yours against. It reaches every page address, page addresses ending in `.md` and files such as `/<key>.txt`, and leaves out Next.js's built files, optimized images, the admin and static assets (scripts, styles, images, fonts and media), since no handler has anything to say about them. A site that needs its Proxy on more addresses adds its own patterns beside it; Nextly is asked only about the addresses this one matches.
 
-The Proxy never holds a page's request for Nextly's start. While a start is under way, it lets every request through as the page alone, and begins the start if nothing has. Handlers apply from the first request after the start finishes, which keeps a cold server answering pages and files at once, even against a database far from it. On a serverless platform the start is kept running after the request is answered (Next.js's `waitUntil`), so the next request finds it done rather than beginning again. The one exception is a request a handler [claims](#claim-a-request-no-page-serves): that one waits for the start. It also lets a request through untouched when no plugin contributes a handler, when every handler answers nothing, or when Nextly cannot start, so it never takes the site down by itself. A redirect or header that must hold from a server's very first request belongs in `next.config`, not in a handler.
+The Proxy never holds a page's request for Nextly's start. While a start is under way, it lets every request through as the page alone, and begins the start if nothing has. Handlers apply from the first request after the start finishes, which keeps a cold server answering pages and files at once, even against a database far from it. On a serverless platform the start is kept running after the request is answered (Next.js's `waitUntil`), so the next request finds it done rather than beginning again. Two kinds of request are the exception: one a handler can [answer from the request alone](#answer-before-nextly-has-started) is answered at once, and one a handler [claims](#claim-a-request-no-page-serves) waits for the start. It also lets a request through untouched when no plugin contributes a handler, when every handler answers nothing, or when Nextly cannot start, so it never takes the site down by itself. A redirect or header that must hold from a server's very first request belongs in `next.config`, not in a handler.
 
 ### A site with a Proxy of its own
 
@@ -61,7 +61,7 @@ export const config = {
 };
 ```
 
-Nextly's handlers are asked first. Where one answers (a redirect, a page gone, a plain-text copy, the IndexNow key), that answer is sent and the site's function is not called. Otherwise the site's function is called with the request and Next.js's event, and what it answers is sent with Nextly's headers added where it set none of its own: the staging guard's `X-Robots-Tag`, and the request headers a page's not-found log reads. Its own headers and cookies are kept as it set them. With no answer from the site, Nextly's is sent. Both get the event, so work either keeps running past the answer (`waitUntil`) is kept.
+Nextly's handlers are asked first. Where one answers (a redirect, a page gone, the IndexNow key) or serves the request from another address of the site (a `rewrite`, as a plain-text copy is), that answer is sent and the site's function is not called. Otherwise the site's function is called with the request and Next.js's event, and what it answers is sent with Nextly's headers added where it set none of its own: the staging guard's `X-Robots-Tag`, and the request headers a page's not-found log reads. Its own headers and cookies are kept as it set them. With no answer from the site, Nextly's is sent. Both get the event, so work either keeps running past the answer (`waitUntil`) is kept.
 
 ### On a serverless host
 
@@ -98,26 +98,49 @@ export default definePlugin({
 });
 ```
 
-`handle` gets the request and the plugin's own context, so it can read the plugin's collections through `ctx.services`. It returns an answer with any of three parts, or nothing:
+`handle` gets the request and the plugin's own context, so it can read the plugin's collections through `ctx.services`. It returns an answer with any of four parts, or nothing:
 
-| Part             | What it does                                                                                        |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `response`       | Answers the request instead of serving the page, as a redirect does.                                |
-| `headers`        | Set on whatever is served: the page, a prerendered one included, or the response that answered.     |
-| `requestHeaders` | Added to the request the page renders for, where `headers()` reads them. Never sent to the visitor. |
+| Part             | What it does                                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `response`       | Answers the request instead of serving the page, as a redirect does.                                                                                                                                               |
+| `rewrite`        | Serves the request from another address of the same site, as `NextResponse.rewrite` does: a path such as `/admin/api/acme-files?name=a`. The visitor's address stays the one asked. A rewrite to another origin is ignored. |
+| `headers`        | Set on whatever is served: the page, a prerendered one included, the response that answered, or the address a rewrite serves.                                                                                      |
+| `requestHeaders` | Added to the request the page (or the rewrite's address) renders for, where `headers()` reads them. Never sent to the visitor.                                                                                    |
 
-Every handler runs on every matched request, all at once, and their answers are put together in plugin order: the first `response` answers, and for a header two handlers both set, however each spells its name, the later plugin's value stands. Each needs a `name`, unique within the plugin; startup refuses a handler without one, or without a `handle` function, or whose `claims` is not a function.
+Every handler runs on every matched request, all at once, and their answers are put together in plugin order: the first `response` or `rewrite` answers, and for a header two handlers both set, however each spells its name, the later plugin's value stands. Each needs a `name`, unique within the plugin; startup refuses a handler without one, or without a `handle` function, or whose `claims` or `answerBeforeStart` is not a function.
+
+On Vercel the Proxy runs in the visitor's region, which may be far from the site's database, and its answers are never kept by Vercel's cache. Work that reads the database for a request is better done by a route of the plugin's, which runs beside the site's other functions and whose answer can be cached: the handler answers `rewrite` to it and reads nothing itself. A route mounted at the root (`mount: "root"`) is served under the site's Nextly handler, `/admin/api/<path>` in a scaffolded project.
 
 A handler that throws is logged with its plugin's logger and passed over, and the page is served as if it had answered nothing.
 
-## Claim a request no page serves
+## Answer before Nextly has started
 
-A handler that answers an address no page of the site serves, such as a file the plugin makes, says so with `claims`. Until Nextly has started, the Proxy sends every other request on to its page, and for that address the page would answer not found. A request `claims` says yes to waits for the start instead, for up to ten seconds; past that, it is answered `503` with `Retry-After: 30` and `cache-control: no-store`, so no reader keeps an answer the site would not give once started.
+A handler that can answer a request from the request alone, such as a rewrite to the plugin's own route, says so with `answerBeforeStart`. Until Nextly has started, the Proxy asks every handler's `answerBeforeStart`, put together in plugin order as `handle`'s answers are, and where one gives a `response` or a `rewrite`, sends it at once, without waiting for the start; anything else leaves the request to go on as any other. Once Nextly has started, `answerBeforeStart` is never asked: `handle` answers, in plugin order with every other handler.
 
 ```ts
 {
-  name: "plain-copies",
-  claims: request => new URL(request.url).pathname.endsWith(".md"),
+  name: "acme-files",
+  answerBeforeStart: request => filesRewrite(request),
+  handle: request => filesRewrite(request),
+}
+
+function filesRewrite(request: Request) {
+  const { pathname } = new URL(request.url);
+  if (!pathname.startsWith("/files/")) return undefined;
+  return { rewrite: `/admin/api/acme-files?path=${encodeURIComponent(pathname)}` };
+}
+```
+
+Like `claims`, it is asked with no context: it reads the request alone and must be quick. One that throws answers nothing.
+
+## Claim a request no page serves
+
+A handler that answers an address no page of the site serves, such as a file the plugin makes, and needs Nextly started to answer it, says so with `claims`. Until Nextly has started, the Proxy sends every other request on to its page, and for that address the page would answer not found. A request `claims` says yes to waits for the start instead, for up to ten seconds; past that, it is answered `503` with `Retry-After: 30` and `cache-control: no-store`, so no reader keeps an answer the site would not give once started.
+
+```ts
+{
+  name: "acme-feed",
+  claims: request => new URL(request.url).pathname === "/acme-feed.json",
   async handle(request, ctx) {
     // ...
   },

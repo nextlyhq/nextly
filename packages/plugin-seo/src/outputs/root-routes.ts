@@ -14,6 +14,7 @@ import {
 import type { ReadCodeRoutes } from "../code-pages/routes";
 import { feedXmlOf } from "../feeds/feed";
 import type { CheckedFeed } from "../feeds/options";
+import { onceEach } from "../languages/versions";
 import type { SiteRules } from "../resolver/page-levels";
 import type { ReadRules } from "../resolver/provider";
 import { servesFolderFiles } from "../settings/ai-files";
@@ -56,10 +57,21 @@ export interface RootFilesConfig {
 }
 
 /**
+ * How long a cache in front of the site may keep a root file naming the
+ * site by its own address: five minutes, and an hour more while it is
+ * fetched afresh, so crawlers are answered from the cache rather than each
+ * rebuilding the file, which reads every listed page. A browser asks again
+ * every time (`max-age=0`).
+ */
+const ROOT_FILE_CACHE =
+  "public, max-age=0, s-maxage=300, stale-while-revalidate=3600";
+
+/**
  * The site's origin for one request, and the headers that follow from it:
- * {@link siteOriginFor}, else the request's own, which nothing may cache,
- * since a request's host can be anything its sender says. `own` says it is
- * the site's own.
+ * {@link siteOriginFor}, cached in front of the site
+ * ({@link ROOT_FILE_CACHE}), else the request's own, which nothing may
+ * cache, since a request's host can be anything its sender says. `own` says
+ * it is the site's own.
  */
 async function originOf(
   req: Request,
@@ -70,7 +82,10 @@ async function originOf(
   const headers: Record<string, string> = { "content-type": contentType };
   const asked = new URL(req.url).origin;
   const site = await siteOriginFor(asked, ctx, config);
-  if (site !== undefined) return { origin: site, headers, own: true };
+  if (site !== undefined) {
+    headers["cache-control"] = ROOT_FILE_CACHE;
+    return { origin: site, headers, own: true };
+  }
   headers["cache-control"] = "no-store";
   return { origin: asked, headers, own: false };
 }
@@ -168,10 +183,13 @@ export async function sitemapResponse(
   const url = new URL(req.url);
   const asked = url.searchParams.get("page");
   if (asked !== null && !/^[1-9][0-9]{0,8}$/.test(asked)) return notFound();
+  // The site's settings read once a language for the whole answer: every
+  // step of it asks them, and none can see them change.
+  const readRules = onceEach(config.readRules);
   const site = await originOf(
     req,
     ctx,
-    config,
+    { ...config, readRules },
     "application/xml; charset=utf-8"
   );
   const { origin, headers } = site;
@@ -181,7 +199,7 @@ export async function sitemapResponse(
   if (waiting !== null) return waiting;
   const { pages } = await listPages(ctx, {
     origin,
-    readRules: config.readRules,
+    readRules,
     ...(config.readStructuredDataRules === undefined
       ? {}
       : { readStructuredDataRules: config.readStructuredDataRules }),
@@ -333,7 +351,10 @@ function llmsRoute(
     mount: "root",
     public: true,
     handler: async (req, ctx) => {
-      const rules = await config.readRules(ctx, undefined);
+      // The site's settings read once a language for the whole answer: every
+      // step of it asks them, and none can see them change.
+      const readRules = onceEach(config.readRules);
+      const rules = await readRules(ctx, undefined);
       if (!on(rules)) return notFound();
       const { section } = ctx.params;
       if (section !== undefined && !servesFolderFiles(rules, section)) {
@@ -344,14 +365,14 @@ function llmsRoute(
       const { origin, headers } = await originOf(
         req,
         ctx,
-        config,
+        { ...config, readRules },
         "text/plain; charset=utf-8"
       );
       const body = await write(
         ctx,
         origin,
         {
-          readRules: config.readRules,
+          readRules,
           ...(config.codeRoutes === undefined
             ? {}
             : { codeRoutes: config.codeRoutes }),

@@ -5,10 +5,10 @@
  *
  * Both list exactly the pages the sitemap lists, read from the one listing,
  * and both answer every reader alike: no reader is told apart by who it is.
- * A copy is answered at its own address, and at the page's own address only
- * to a request that asks for Markdown over HTML in its `Accept` header; that
- * answer is never kept by a shared cache, so a browser is always served the
- * page.
+ * A copy is answered at its own address, by a route the Proxy rewrites that
+ * address to, and at the page's own address, by the Proxy, only to a request
+ * that asks for Markdown over HTML in its `Accept` header; that answer is
+ * never kept by a shared cache, so a browser is always served the page.
  *
  * @module outputs/ai-outputs
  */
@@ -21,6 +21,7 @@ import {
   type PluginContext,
   type PublicAddressType,
   type PluginProxyHandler,
+  type PluginRoute,
   type ProxyAnswer,
 } from "@nextlyhq/plugin-sdk";
 
@@ -32,6 +33,7 @@ import {
   addressHolders,
   withAddressHolders,
 } from "../address-record/participant";
+import { API_MOUNT } from "../api-mount";
 import { singleDeclaration } from "../bulk/singles";
 import { codePages } from "../code-pages/answers";
 import { codePagesSlug } from "../code-pages/collection";
@@ -222,14 +224,15 @@ async function listedHeads(
   readRules: ReadRules
 ): Promise<(at: number) => ListedHead> {
   const codeSlug = codePagesSlug(ctx);
-  const readable = await publicDocuments(
-    pages.filter(page => page.holder.collection !== codeSlug)
-  );
+  // Read at once: none of the three needs another's answer.
+  const [readable, codeHeads, renders] = await Promise.all([
+    publicDocuments(pages.filter(page => page.holder.collection !== codeSlug)),
+    codeHeadsOf(ctx, config, readRules),
+    // Whether pages may be rendered, read once for every page built in code.
+    rendersPages(ctx, config),
+  ]);
   const heads = await publicHeads(ctx, pages, readable, readRules);
-  const codeHeads = await codeHeadsOf(ctx, config, readRules);
-  // Each page built in code whose copy is served, decided as serving it is,
-  // whether pages may be rendered read once for them all.
-  const renders = await rendersPages(ctx, config);
+  // Each page built in code whose copy is served, decided as serving it is.
   const codeCopies = new Set<string>();
   for (const page of pages) {
     if (
@@ -372,8 +375,11 @@ export async function llmsTxtWithGroups(
     folder
   );
   const pages = listed.map(each => each.page);
-  const linked = await linkedCopies(ctx, pages, rules, config);
-  const headOf = await listedHeads(ctx, pages, config, readRules);
+  // Read at once: which copies are linked needs nothing of the heads.
+  const [linked, headOf] = await Promise.all([
+    linkedCopies(ctx, pages, rules, config),
+    listedHeads(ctx, pages, config, readRules),
+  ]);
   const entries: LlmsEntry[] = listed.map(({ page, section }, at) => {
     const head = headOf(at);
     return {
@@ -814,7 +820,9 @@ async function publicEntries(
  * reads them: the Public role's grants, the type's read rule and each
  * field's read rule decide what is in each, so nothing an output publishes
  * holds more than the public may read. A page the public may not read has
- * none. One read per type and language, a hundred pages at a time.
+ * none. One read per type and language, a hundred pages at a time, every
+ * type and language read at once: each is its own read, and none waits on
+ * another's.
  */
 export async function publicDocuments(
   pages: readonly ListedPage[]
@@ -828,17 +836,19 @@ export async function publicDocuments(
     groups.set(group, list);
   }
   const nextly = await getCachedNextly();
-  for (const group of groups.values()) {
-    const [first] = group;
-    if (first === undefined) continue;
-    try {
-      await (first.holder.collection.startsWith("single:")
-        ? publicSingle(nextly, first, found)
-        : publicEntries(nextly, group, found));
-    } catch (error) {
-      if (!refusedToPublic(error)) throw error;
-    }
-  }
+  await Promise.all(
+    [...groups.values()].map(async group => {
+      const [first] = group;
+      if (first === undefined) return;
+      try {
+        await (first.holder.collection.startsWith("single:")
+          ? publicSingle(nextly, first, found)
+          : publicEntries(nextly, group, found));
+      } catch (error) {
+        if (!refusedToPublic(error)) throw error;
+      }
+    })
+  );
   return found;
 }
 
@@ -1196,11 +1206,15 @@ async function copyOf(
       descriptionCopyFor(page, head)
     );
   }
-  const document = (await publicDocuments([page])).get(readingKey(page));
+  // Read at once: what its route last supplied is used only once the
+  // public's reading says the page is the public's to read.
+  const [readable, routes] = await Promise.all([
+    publicDocuments([page]),
+    readRouteRecords(ctx, [routePageOf(page)]),
+  ]);
+  const document = readable.get(readingKey(page));
   if (document === undefined) return null;
-  const route = (await readRouteRecords(ctx, [routePageOf(page)])).get(
-    routeValuesKey(routePageOf(page))
-  );
+  const route = routes.get(routeValuesKey(routePageOf(page)));
   const head = await publicHead(ctx, page, document, readRules, route);
   // The stored copy without front matter, so a page whose stored fields
   // hold no words can be copied from its rendered page instead.
@@ -1584,14 +1598,30 @@ const describedBy = (copy: FoundCopy): string[] =>
     : [];
 
 /**
- * The headers a copy is answered with. At its own address it is cacheable,
- * kept out of search results (its page is the one to list) and names its
- * page as canonical. At the page's own address, asked for by `Accept`, it is
- * never kept by a shared cache, which might not tell readers apart by what
- * they accept and hand it to a browser, and is never marked noindex, which a
- * cache's mistake would then put on the page.
+ * How long a reader, and a cache between, may keep a copy at its own
+ * address: five minutes, served a further five while it is fetched afresh,
+ * so the readers of a page's copy are answered from a cache, and a page
+ * changed or taken down loses its old copy within ten.
  */
-function copyHeaders(copy: FoundCopy, atPage: boolean): Record<string, string> {
+const COPY_CACHE =
+  "public, max-age=300, s-maxage=300, stale-while-revalidate=300";
+
+/**
+ * The headers a copy is answered with. At its own address it is kept out of
+ * search results (its page is the one to list) and names its page as
+ * canonical, and it is cacheable where it names the site by its own address
+ * (`own`); one naming the host a request named is never kept, since a
+ * request's host can be anything its sender says. At the page's own
+ * address, asked for by `Accept`, it is never kept by a shared cache, which
+ * might not tell readers apart by what they accept and hand it to a
+ * browser, and is never marked noindex, which a cache's mistake would then
+ * put on the page.
+ */
+function copyHeaders(
+  copy: FoundCopy,
+  atPage: boolean,
+  own = false
+): Record<string, string> {
   return {
     "content-type": "text/markdown; charset=utf-8",
     link: [`<${copy.page.loc}>; rel="canonical"`, ...describedBy(copy)].join(
@@ -1601,7 +1631,7 @@ function copyHeaders(copy: FoundCopy, atPage: boolean): Record<string, string> {
     ...(atPage
       ? { "cache-control": "private, no-store" }
       : {
-          "cache-control": "public, max-age=300",
+          "cache-control": own ? COPY_CACHE : "no-store",
           "x-robots-tag": "noindex",
         }),
   };
@@ -1618,6 +1648,9 @@ function copyAskedFor(
   if (request.method !== "GET" && request.method !== "HEAD") return undefined;
   // A page asked for to make a copy from is the page, never a copy.
   if (request.headers.has(RENDERING_HEADER)) return undefined;
+  // The app's own navigation or prefetch of a page (an App Router request,
+  // `RSC`) asks for the page's React Server Component payload, never a copy.
+  if (request.headers.has("rsc")) return undefined;
   const url = new URL(request.url);
   if (url.pathname.endsWith(".md")) return { url, atPage: false };
   return prefersMarkdown(request.headers.get("accept"))
@@ -1671,77 +1704,368 @@ function copyNotReady(): Response {
 }
 
 /**
- * What a request for a copy is answered with while the address record catches
- * up, or `"ready"` once the record is ready to answer it. A page may not hold
- * its address yet. A copy's own address waits for the record, up to a limit:
- * on a server that has only just started, the catch-up is still running when
- * the first request comes, and the site serves no page there; where the
- * record is behind, the wait runs the catch-up itself, as a failed one is
- * tried again (`addressRecordReadyWithin`). Past the limit it is asked to
- * come back rather than answered not found, which a reader may keep. Never
- * held: a page's own address asked for by `Accept`, which
- * the page answers; a page the site's code builds; and a copy's address
- * where copies are switched off.
+ * What a request at a copy's own address is answered with while the address
+ * record catches up: `"ready"` once the record is ready to answer it, or
+ * `"page"` where the page at that address answers it. A page may not hold
+ * its address yet, so the request waits for the record, up to a limit: on a
+ * server that has only just started, the catch-up is still running when the
+ * first request comes, and the site serves no page there; where the record
+ * is behind, the wait runs the catch-up itself, as a failed one is tried
+ * again (`addressRecordReadyWithin`). Past the limit it is asked to come
+ * back rather than answered not found, which a reader may keep. Never held:
+ * a page the site's code builds, and a copy's address where copies are
+ * switched off.
  */
 async function waitForRecord(
   ctx: PluginContext,
   url: URL,
-  atPage: boolean,
   config: AiOutputsConfig
-): Promise<ProxyAnswer | undefined | "ready"> {
-  if (
-    atPage ||
-    builtAt(config, url) ||
-    (await codeServesAt(ctx, config, url))
-  ) {
-    return undefined;
+): Promise<Response | "page" | "ready"> {
+  if (builtAt(config, url) || (await codeServesAt(ctx, config, url))) {
+    return "page";
   }
   const rules = await config.readRules(ctx, undefined);
-  if (rules.plainTextCopies !== true) return undefined;
+  if (rules.plainTextCopies !== true) return "page";
   if (await addressRecordReadyWithin(COPY_RECORD_WAIT_MS)) return "ready";
   // A page of the site at this address, one built in code or one the record
   // already holds, is served there as ever.
-  if ((await copiesTaken(ctx, [url.href], config)).size > 0) return undefined;
-  return { response: copyNotReady() };
+  if ((await copiesTaken(ctx, [url.href], config)).size > 0) return "page";
+  return copyNotReady();
 }
 
 /**
- * The Proxy handler that answers a request for a page's plain-text copy:
- * a GET or HEAD of an address ending in `.md`, or of a page's own address
- * whose `Accept` header asks for Markdown over HTML. Every other request
- * passes untouched, and so does one for a copy that is not served. The copy
- * names its page as canonical, so search engines keep the page.
+ * Where a copy at its own address is answered, under the site's Nextly
+ * handler: a route of the plugin's, mounted at the root, which the Proxy
+ * rewrites the copy's address to. A name of its own, as the feeds' is, so no
+ * collection's address is taken.
+ */
+const PLAIN_COPY_ROUTE_PATH = "/plain-copy-files";
+
+/** The query parameter the copy route reads the address asked for from. */
+const COPY_PATH_PARAM = "path";
+
+/**
+ * What the Proxy answers a request at a copy's own address with: served from
+ * the copy route ({@link PLAIN_COPY_ROUTE_PATH}), the address asked carried
+ * along, reading nothing. On a host such as Vercel the Proxy runs where the
+ * visitor is, often far from the site's database, and the reads a copy takes
+ * there cost seconds each; the route runs beside the site's other
+ * functions, near the database, and its answer can be cached. Asked with
+ * nothing started, so a server still starting answers it at once too. None
+ * for a page the site's code builds at that address, as the build's own
+ * files name it, which the page answers; nor for a request that asks for no
+ * copy at its own address (a page's own address asked for by `Accept` is
+ * answered by the Proxy itself).
+ */
+function copyRewriteFor(
+  config: Pick<AiOutputsConfig, "builtRoutes">,
+  request: Request
+): ProxyAnswer | undefined {
+  const asked = copyAskedFor(request);
+  if (asked === undefined || asked.atPage || builtAt(config, asked.url)) {
+    return undefined;
+  }
+  const query = new URLSearchParams({
+    [COPY_PATH_PARAM]: `${asked.url.pathname}${asked.url.search}`,
+  });
+  return { rewrite: `${API_MOUNT}${PLAIN_COPY_ROUTE_PATH}?${query}` };
+}
+
+/**
+ * The address a request to the copy route asks the copy of: the path it
+ * carries, on the request's own origin, where it is a copy's address; else
+ * none, which is not found.
+ */
+function copyAddressAsked(request: Request): URL | undefined {
+  const reached = new URL(request.url);
+  const asked = reached.searchParams.get(COPY_PATH_PARAM);
+  if (asked === null || !asked.startsWith("/")) return undefined;
+  let url: URL;
+  try {
+    url = new URL(asked, reached.origin);
+  } catch {
+    return undefined;
+  }
+  // A path a browser reads as another host (`//x`, `/\x`) is refused, and
+  // so is one that folds to such a path (`/x/..//y`), which a later read of
+  // the path alone would take for another host.
+  if (
+    url.origin !== reached.origin ||
+    url.pathname.startsWith("//") ||
+    !url.pathname.endsWith(".md")
+  ) {
+    return undefined;
+  }
+  return url;
+}
+
+const notFound = (): Response => new Response("Not found", { status: 404 });
+
+/** How long the page at a copy's address may take to answer the route. */
+const PAGE_TIMEOUT_MS = 10_000;
+
+/** The visitor's request headers the page at a copy's address is asked with. */
+const PAGE_REQUEST_HEADERS = [
+  "accept",
+  "accept-language",
+  "cookie",
+  "if-modified-since",
+  "if-none-match",
+  "user-agent",
+] as const;
+
+/**
+ * The page's response headers not passed on: they describe how its answer
+ * travelled to the route, which the route's answer travels again.
+ */
+const TRANSFER_HEADERS = [
+  "connection",
+  "content-encoding",
+  "content-length",
+  "keep-alive",
+  "transfer-encoding",
+] as const;
+
+/** Statuses whose answer has no body. */
+const NO_BODY_STATUSES = new Set([204, 205, 304]);
+
+/**
+ * What the page at `url`, a copy's address that serves no copy, answers:
+ * where the Proxy sent such a request on to the page, the route asks the
+ * page for it in the visitor's place, as a copy's own page is asked for
+ * (`RENDERING_HEADER`, which the Proxy passes on to the page), and answers
+ * with what it answered: a page of the site at a `.md` address, the site's
+ * own route serving one, or its not-found page. Asked at the language's own
+ * domain where the request reached one the site configures, else at the
+ * site's own address, never at another host a request names, so the route
+ * never fetches an address a visitor chose; without either, not found.
+ */
+async function pageAt(
+  request: Request,
+  ctx: PluginContext,
+  url: URL,
+  config: AiOutputsConfig
+): Promise<Response> {
+  // A language's own domain, where the request reached one the site
+  // configures, else the site's own address.
+  const site =
+    (await languageDomainOf(url)) ??
+    (await siteOriginFor(url.origin, ctx, config));
+  if (site === undefined) return notFound();
+  const head = request.method === "HEAD";
+  // The site's origin with the asked path set on it, never the path read as
+  // an address, which a path starting `//` would make another host's.
+  const address = new URL(site);
+  address.pathname = url.pathname;
+  address.search = url.search;
+  let answered: Response;
+  try {
+    answered = await fetch(address, {
+      method: head ? "HEAD" : "GET",
+      headers: pageRequestHeaders(request),
+      redirect: "manual",
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    });
+  } catch {
+    return pageUnreachable();
+  }
+  return passedOn(answered, head);
+}
+
+/**
+ * `url`'s origin where it is the domain the site configures for the
+ * language it asks for (`languageAddresses.by: "domain"`); else none. Read
+ * from the site's configuration, so a host a request names that the site
+ * does not is never answered.
+ */
+async function languageDomainOf(url: URL): Promise<string | undefined> {
+  const address = await addressOfRequest(url);
+  if (address === undefined) return undefined;
+  const domain = originOf(await servedAt("/", address.locale));
+  return domain === url.origin ? domain : undefined;
+}
+
+/** The headers the page at a copy's address is asked with, for `request`. */
+function pageRequestHeaders(request: Request): Headers {
+  const headers = new Headers({ [RENDERING_HEADER]: "1" });
+  for (const name of PAGE_REQUEST_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return headers;
+}
+
+/**
+ * The page's `answered` response as the route answers it: its status and
+ * headers, but those of its transfer, and its body, but for `HEAD` or a
+ * status that has none.
+ */
+async function passedOn(answered: Response, head: boolean): Promise<Response> {
+  const passed = new Headers(answered.headers);
+  for (const name of TRANSFER_HEADERS) passed.delete(name);
+  const bodyless = head || NO_BODY_STATUSES.has(answered.status);
+  if (bodyless) await answered.body?.cancel();
+  return new Response(bodyless ? null : answered.body, {
+    status: answered.status,
+    statusText: answered.statusText,
+    headers: passed,
+  });
+}
+
+/** The answer where the page at a copy's address could not be reached. */
+function pageUnreachable(): Response {
+  const unavailable = NextlyError.serviceUnavailable({
+    publicMessage: "The page could not be reached. Try again shortly.",
+  });
+  return new Response(unavailable.publicMessage, {
+    status: unavailable.statusCode,
+    headers: { "cache-control": "no-store", "retry-after": "30" },
+  });
+}
+
+/**
+ * The copy route's answer: the copy at the address the Proxy carried, as the
+ * Proxy answered it before, with `HEAD` answered without the body. While the
+ * address record catches up it waits for it ({@link waitForRecord}); where
+ * no copy is served at that address, the page there answers
+ * ({@link pageAt}). A copy naming the site by its own address is kept by
+ * caches for five minutes ({@link COPY_CACHE}); every other answer says
+ * what its own headers say.
+ */
+export async function plainCopyResponse(
+  request: Request,
+  ctx: PluginContext,
+  config: AiOutputsConfig
+): Promise<Response> {
+  const url = copyAddressAsked(request);
+  if (url === undefined) return notFound();
+  // The site's settings read once a language for the whole answer: every
+  // step of it asks them, and none can see them change.
+  const reading = { ...config, readRules: onceEach(config.readRules) };
+  if (!addressRecordReady()) {
+    const waited = await waitForRecord(ctx, url, reading);
+    if (waited === "page") return pageAt(request, ctx, url, reading);
+    if (waited !== "ready") return waited;
+  }
+  const copy = await plainCopyAt(ctx, url, reading);
+  if (copy === null) return pageAt(request, ctx, url, reading);
+  const own = (await siteOriginFor(url.origin, ctx, reading)) !== undefined;
+  return new Response(request.method === "HEAD" ? null : copy.body, {
+    headers: copyHeaders(copy, false, own),
+  });
+}
+
+/**
+ * The route serving each page's plain-text copy at its own address, which the
+ * Proxy rewrites `/<page>.md` to: public, as the page's copy is, and reached
+ * for `HEAD` as for `GET`.
+ */
+export function plainCopyRoute(config: AiOutputsConfig): PluginRoute {
+  return {
+    method: "GET",
+    path: PLAIN_COPY_ROUTE_PATH,
+    mount: "root",
+    public: true,
+    handler: (req, ctx) => plainCopyResponse(req, ctx, config),
+  };
+}
+
+/**
+ * How often one server's Proxy reads again whether copies are on: a switch
+ * turned on or off in the settings reaches a copy's address within this.
+ */
+const COPIES_SETTING_EVERY_MS = 60 * 1000;
+
+/**
+ * Whether plain-text copies are on, as one server's Proxy knows it: read in
+ * the background through the plugin's context, never waited for by a
+ * request, and read again at most every {@link COPIES_SETTING_EVERY_MS}.
+ * Unknown until the first read comes back; a read that fails leaves what was
+ * known. `now` is the clock, replaced by tests.
+ */
+function copiesSetting(config: AiOutputsConfig, now: () => number) {
+  let on: boolean | undefined;
+  let readAt: number | undefined;
+  let reading: Promise<void> | undefined;
+  return {
+    /** Whether copies are on, where a read has said; else undefined. */
+    known: (): boolean | undefined => on,
+    /** Read the setting again in the background, where it is due. */
+    refresh(ctx: PluginContext): void {
+      const at = now();
+      if (reading !== undefined) return;
+      if (readAt !== undefined && at - readAt < COPIES_SETTING_EVERY_MS) {
+        return;
+      }
+      readAt = at;
+      reading = config
+        .readRules(ctx, undefined)
+        .then(
+          rules => {
+            on = rules.plainTextCopies === true;
+          },
+          () => undefined
+        )
+        .finally(() => {
+          reading = undefined;
+        });
+    },
+  };
+}
+
+/**
+ * The Proxy handler that answers a request for a page's plain-text copy: a
+ * GET or HEAD of an address ending in `.md`, served from the copy route
+ * ({@link copyRewriteFor}) with nothing read on the request, or of a page's
+ * own address whose `Accept` header asks for Markdown over HTML, answered
+ * here. Where copies are known to be off, a `.md` address passes untouched,
+ * so the site's own Proxy or route answers it as it would without the
+ * plugin; known on, or not known yet, it is sent to the copy route, which
+ * answers with the page where it serves no copy. Every other request passes
+ * untouched, and so does one for a copy that is not served. The copy names
+ * its page as canonical, so search engines keep the page. `now` is the
+ * clock the setting is read again by, replaced by tests.
  */
 export function plainCopyProxyHandler(
   config: AiOutputsConfig,
-  seen: ProxySeenNotes = NOT_NOTED
+  seen: ProxySeenNotes = NOT_NOTED,
+  now: () => number = Date.now
 ): PluginProxyHandler {
+  const copies = copiesSetting(config, now);
+  /** The rewrite for `request`, unless copies are known to be off. */
+  const rewriteFor = (request: Request): ProxyAnswer | undefined =>
+    copies.known() === false ? undefined : copyRewriteFor(config, request);
   return {
     name: "plain-text-copies",
     // A copy's own address is served by no page, so a Proxy still starting
-    // waits for the start rather than send it on to be answered not found.
-    // A page's own address, asked for by `Accept`, is the page's to answer,
-    // and so is a page the site's code builds at a copy's address, which the
+    // sends it to the copy route at once, which needs nothing started here,
+    // rather than on to be answered not found. A page's own address, asked
+    // for by `Accept`, is the page's to answer until Nextly has started, and
+    // so is a page the site's code builds at a copy's address, which the
     // build names before anything has started.
-    claims: request => {
-      const asked = copyAskedFor(request);
-      return asked?.atPage === false && !builtAt(config, asked.url);
-    },
+    answerBeforeStart: rewriteFor,
     async handle(request, ctx) {
       // Noted in the background, so the admin can tell the Proxy runs.
       void seen.note(ctx);
       const asked = copyAskedFor(request);
       if (asked === undefined) return;
-      const { url, atPage } = asked;
-      if (!addressRecordReady()) {
-        const waited = await waitForRecord(ctx, url, atPage, config);
-        if (waited !== "ready") return waited;
+      if (!asked.atPage) {
+        // Whether copies are on is learned for the next request, never
+        // waited for by this one.
+        copies.refresh(ctx);
+        return rewriteFor(request);
       }
-      const copy = await plainCopyAt(ctx, url, config, atPage);
+      // At the page's own address the page is served until the address
+      // record is ready to say which page it is.
+      if (!addressRecordReady()) return;
+      // The site's settings read once a language for the whole answer:
+      // every step of it asks them, and none can see them change.
+      const reading = { ...config, readRules: onceEach(config.readRules) };
+      const copy = await plainCopyAt(ctx, asked.url, reading, true);
       if (copy === null) return;
       return {
         response: new Response(request.method === "HEAD" ? null : copy.body, {
-          headers: copyHeaders(copy, atPage),
+          headers: copyHeaders(copy, true),
         }),
       };
     },

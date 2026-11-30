@@ -35,7 +35,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -43,7 +42,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { defineCollection, json, text, textarea } from "nextly";
-import { createDynamicHandlers, createNextlyProxy } from "nextly/runtime";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { lastCatchUp } from "../../address-record/catch-up";
@@ -65,6 +64,8 @@ import { rulesFromOptions } from "../../structured-data/rules";
 import { llmsFullTxtOf } from "../ai-outputs";
 import { copyFailures } from "../copy-failures";
 import { RENDERING_HEADER } from "../rendered-fetch";
+
+import { servedSite } from "./served-site";
 
 const SITE = "https://acme.example";
 
@@ -225,10 +226,7 @@ async function boot(
 }
 
 /** The site's Proxy, as an app wires it. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
-});
+const proxy = servedSite();
 
 async function ask(path: string, headers: Record<string, string> = {}) {
   const response = await proxy(new Request(`${SITE}${path}`, { headers }));
@@ -343,8 +341,10 @@ describe.each(getConfiguredTestDialects())(
         metadata: { title: "Pricing" },
       });
 
-      // The request's host is not one the site chose: nothing is fetched.
-      expect((await ask("/pricing.md")).body).toBe("the page");
+      // The request's host is not one the site chose: nothing is fetched,
+      // neither the page to copy nor the page at the copy's address, which
+      // is not found.
+      expect((await ask("/pricing.md")).body).toBe("Not found");
       expect(asked).toEqual([]);
       // So neither llms.txt nor the head points to a copy that is not served.
       const llms = await llmsTxt();
