@@ -459,6 +459,30 @@ describe("a component placement's name", () => {
       );
     });
 
+    it("marks where a copy's text starts in its row, from the lookup itself", () => {
+      const document = documentOf([copy("r", { label: "Excavators" })]);
+      const [row] = layersOf(document, library);
+      expect(row?.label).toBe("Category chip · Excavators");
+      expect(row?.copyText).toBe("Excavators");
+    });
+
+    it("marks it too when the lookup and the tree come from two copies of this module", async () => {
+      // The package ships this module in more than one entry: a host builds
+      // the lookup from one and draws Layers from another. Each import below
+      // is a fresh module, as two bundles are.
+      vi.resetModules();
+      const one = await import("./layers");
+      vi.resetModules();
+      const other = await import("./layers");
+      expect(other.layersOf).not.toBe(one.layersOf);
+      const lookup = one.componentTitles([
+        { id: "cmp-chip", title: "Category chip", document: chip },
+      ]);
+      const document = documentOf([copy("s", { label: "Telehandlers" })]);
+      const [row] = other.layersOf(document, lookup);
+      expect(row?.copyText).toBe("Telehandlers");
+    });
+
     it("keeps the name an author gave a copy", () => {
       expect(
         layerLabel(

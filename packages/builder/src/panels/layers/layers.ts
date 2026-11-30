@@ -107,8 +107,7 @@ export function componentTitles(
       ? component.title
       : `${component.title.trim()} · ${text}`;
   };
-  COPY_TEXTS.set(lookup, copyText);
-  return lookup;
+  return Object.assign(lookup, { [COPY_TEXT]: copyText });
 }
 
 /** The copy's own text a title lookup appends to a placement's name. */
@@ -118,11 +117,22 @@ type CopyTextOf = (
 ) => string | undefined;
 
 /**
- * Each {@link componentTitles} lookup's own copy text, by the lookup: so a
- * row knows where the copy's text starts in its name from the value that was
- * appended, not by searching the name for a joint the title may also hold.
+ * The key a {@link componentTitles} lookup carries its own copy-text reader
+ * under, so a row knows where the copy's text starts in its name from the
+ * value that was appended, not by searching the name for a joint the title
+ * may also hold.
+ *
+ * On the function itself, and keyed in the global symbol registry, so it is
+ * found whichever copy of this module made the lookup: the package ships
+ * this module in more than one entry, and a host may build the lookup from
+ * one entry and hand it to a Layers panel from another.
  */
-const COPY_TEXTS = new WeakMap<ComponentTitleOf, CopyTextOf>();
+const COPY_TEXT = Symbol.for("@nextlyhq/builder:component-copy-text");
+
+/** A title lookup that may carry its copy-text reader. */
+type CarriesCopyText = ComponentTitleOf & {
+  readonly [COPY_TEXT]?: CopyTextOf;
+};
 
 /**
  * The copy's own text at the end of a placement's label, when the label is
@@ -139,7 +149,9 @@ function copyTextOf(
   if (!isComponentInstance(node)) return undefined;
   const id = storedComponentId(node);
   const text =
-    id === "" ? undefined : COPY_TEXTS.get(componentTitle)?.(id, node);
+    id === ""
+      ? undefined
+      : (componentTitle as CarriesCopyText)[COPY_TEXT]?.(id, node);
   return text !== undefined && label.endsWith(` · ${text}`) ? text : undefined;
 }
 
