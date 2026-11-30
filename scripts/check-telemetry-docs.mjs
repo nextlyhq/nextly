@@ -22,8 +22,10 @@
  * What it does not cover: the rules around those lists stay hand-written on the page, because
  * the code holds them as logic, not data. Those are: which variables a person sets to say no,
  * which values count as set, the site's `CI` and `NODE_ENV=test` rules, each agent's own
- * markers, and the order the guards decide in. A change to `resolveToolsUsage`,
- * `resolveSiteUsage`, `env-flags.ts` or `agent.ts` needs the page read again by hand.
+ * markers, and the order the guards decide in. So is what the sender adds beside the events:
+ * each event's time and each batch's PostHog project mark, held in `session.ts` and `sender.ts`
+ * as code and types rather than data. A change to `resolveToolsUsage`, `resolveSiteUsage`,
+ * `env-flags.ts`, `agent.ts`, `session.ts` or `sender.ts` needs the page read again by hand.
  *
  * Usage:
  *   node scripts/check-telemetry-docs.mjs           check; exit 1 on a finding
@@ -455,7 +457,20 @@ function locate(text) {
       );
       continue;
     }
-    spans[name] = { from: from + startMarker(name).length, to };
+    spans[name] = { at: from, from: from + startMarker(name).length, to };
+  }
+  // Regions must not nest or cross. Each would still have one start before one
+  // end, but a rewrite of one moves the other's offsets, and the second rewrite
+  // would then cut through markers or hand-written text.
+  const ordered = Object.entries(spans).sort((a, b) => a[1].at - b[1].at);
+  for (let i = 1; i < ordered.length; i++) {
+    const [before, prev] = ordered[i - 1];
+    const [name, span] = ordered[i];
+    if (span.at < prev.to) {
+      findings.push(
+        `${PAGE_PATH}: the "${before}" and "${name}" regions overlap; each region's end marker must come before the next region's start marker.`
+      );
+    }
   }
   for (const match of text.matchAll(
     /\{\/\* telemetry-catalog:(\S+) (?:start|end) \*\/\}/g

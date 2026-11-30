@@ -257,6 +257,32 @@ describe("a page that changed and a catalog that did not", () => {
       ),
     ]);
   });
+
+  // Each region below still has one start and one end, in order, so only a
+  // check across regions can see the problem.
+  const AGENTS_END = "{/* telemetry-catalog:agents end */}";
+  const moveAgentsEndAfter = marker => {
+    const without = page.replace(`${AGENTS_END}\n`, "");
+    return without.replace(marker, `${marker}\n${AGENTS_END}`);
+  };
+
+  it("fails when one region sits inside another", () => {
+    const nested = moveAgentsEndAfter(
+      "{/* telemetry-catalog:tools-events end */}"
+    );
+    expect(checkPage(nested, real)).toContainEqual(
+      expect.stringMatching(/"agents" and "tools-events" regions overlap/)
+    );
+  });
+
+  it("fails when two regions cross", () => {
+    const crossed = moveAgentsEndAfter(
+      "{/* telemetry-catalog:tools-events start */}"
+    );
+    expect(checkPage(crossed, real)).toContainEqual(
+      expect.stringMatching(/"agents" and "tools-events" regions overlap/)
+    );
+  });
 });
 
 describe("--write", () => {
@@ -279,6 +305,23 @@ describe("--write", () => {
     const broken = page.replace("{/* telemetry-catalog:agents end */}", "");
     const { findings } = writeRegions(broken, real);
     expect(findings.some(f => f.includes("agents"))).toBe(true);
+  });
+
+  it("refuses, and leaves the page as it was, when two regions overlap", () => {
+    // Rewriting one region would move the other's offsets, and the second
+    // rewrite would then cut through markers or hand-written text.
+    const AGENTS_END = "{/* telemetry-catalog:agents end */}";
+    const nested = page
+      .replace(`${AGENTS_END}\n`, "")
+      .replace(
+        "{/* telemetry-catalog:tools-events end */}",
+        `{/* telemetry-catalog:tools-events end */}\n${AGENTS_END}`
+      );
+    const changed = copy(real);
+    changed.catalog.notice_versions.site += 1;
+    const { text, findings } = writeRegions(nested, changed);
+    expect(findings).toContainEqual(expect.stringMatching(/overlap/));
+    expect(text).toBe(nested);
   });
 });
 
