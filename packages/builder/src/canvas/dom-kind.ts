@@ -85,6 +85,32 @@ export function isIFrame(value: unknown): value is HTMLIFrameElement {
   return isHTMLElement(value) && value.localName === "iframe";
 }
 
+/** Whether a value is a `<select>`, from any realm. */
+export function isSelect(value: unknown): value is HTMLSelectElement {
+  return isHTMLElement(value) && value.localName === "select";
+}
+
+/** Whether a value is a `<details>`, from any realm. */
+export function isDetails(value: unknown): value is HTMLDetailsElement {
+  return isHTMLElement(value) && value.localName === "details";
+}
+
+/** Whether a value is a media element, a `<video>` or an `<audio>`, from any realm. */
+export function isMedia(value: unknown): value is HTMLMediaElement {
+  return (
+    isHTMLElement(value) &&
+    (value.localName === "video" || value.localName === "audio")
+  );
+}
+
+/**
+ * Whether a value is a `<link>` element, a stylesheet or a preload, from any
+ * realm. Not an `<a>`, which is an anchor.
+ */
+export function isLinkElement(value: unknown): value is HTMLLinkElement {
+  return isHTMLElement(value) && value.localName === "link";
+}
+
 /**
  * The element that has focus, looking inside a focused same-origin iframe.
  *
