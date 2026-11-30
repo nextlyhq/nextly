@@ -169,6 +169,17 @@ describe("a repeat of a notice already recorded", () => {
       and: [{ column: "id", op: "=", value: "earlier" }],
     });
   });
+
+  it("leaves it as it stands, read state included, when its writer keeps the first report", async () => {
+    const { svc, updateCount } = standing({ n: 1 });
+    const result = await svc.record({
+      ...notice,
+      data: { n: 2, word: "b" },
+      onRepeat: "keep",
+    });
+    expect(result).toEqual({ created: false, id: "earlier" });
+    expect(updateCount).not.toHaveBeenCalled();
+  });
 });
 
 describe("who a notice is written for", () => {

@@ -137,7 +137,8 @@ export const getNotices = withErrorHandler(async (req: Request) => {
 export const getNoticeCount = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
   const counts = await service().counts(auth.userId);
-  return respondData(counts, { headers: PRIVATE_NO_STORE_HEADERS });
+  // Spread into a plain record, the shape the response helper takes.
+  return respondData({ ...counts }, { headers: PRIVATE_NO_STORE_HEADERS });
 });
 
 export const markNoticesRead = withErrorHandler(async (req: Request) => {

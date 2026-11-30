@@ -95,9 +95,10 @@ const postsDown = defineNoticeKind({
 
 beforeEach(() => {
   fixedNow = new Set();
-  for (const kind of [broken, failed, assigned, postsDown]) {
-    registerNoticeKind(kind);
-  }
+  registerNoticeKind(broken);
+  registerNoticeKind(failed);
+  registerNoticeKind(assigned);
+  registerNoticeKind(postsDown);
 });
 
 const POSTS = defineCollection({
@@ -356,6 +357,37 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect(all.rows[0]!.updatedAt.getTime()).toBeGreaterThan(
       before!.updatedAt.getTime()
     );
+  });
+
+  it("leaves the item, its text and its read state, when the writer keeps the first report", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const input = {
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    };
+    const first = await notices.record(input);
+    await notices.markRead({ userId: alice, ids: [first.id!] });
+    const [before] = (await notices.find({ userId: alice, tab: "alerts" }))
+      .rows;
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const kept = await notices.record({
+      ...input,
+      data: { title: "Mail" },
+      onRepeat: "keep",
+    });
+    expect(kept).toEqual({ created: false, id: first.id });
+    const [after] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    expect(after).toMatchObject({
+      id: first.id,
+      title: "Email is broken",
+      readAt: before!.readAt,
+      updatedAt: before!.updatedAt,
+    });
   });
 
   it("collapses a group's live items into one row, counted once, and lets them apart once read", async () => {

@@ -155,6 +155,17 @@ export interface RecordNoticeInput<TData> {
    * @experimental
    */
   actor?: string | null;
+  /**
+   * What a repeat of a notice the person already has does. `"replace"`, the
+   * default, rewrites it when its content changed (new text, back on top,
+   * unread again) and leaves it alone when it is the same. `"keep"` always
+   * leaves the standing notice as it is: for a writer that reports the same
+   * occurrence from a second path whose snapshot differs, where the first
+   * report is the one the person should keep.
+   *
+   * @experimental
+   */
+  onRepeat?: "replace" | "keep";
 }
 
 /** One alert for everyone its kind's audience reaches. @experimental */
@@ -431,6 +442,7 @@ export class NoticesService {
       return { created: false, id: null };
     }
     if (stored.id === row.id) return { created: true, id: row.id };
+    if (input.onRepeat === "keep") return { created: false, id: stored.id };
     const replaced = await this.replaceIfChanged(writer, stored.id, {
       data,
       groupKey,
@@ -871,7 +883,7 @@ export class NoticesService {
   private async updateByIds(
     ids: readonly string[],
     data: Record<string, unknown>,
-    still: VersionsWhereCondition[]
+    still: (VersionsWhereCondition | VersionsWhere)[]
   ): Promise<number> {
     let changed = 0;
     for (let at = 0; at < ids.length; at += ID_CHUNK) {

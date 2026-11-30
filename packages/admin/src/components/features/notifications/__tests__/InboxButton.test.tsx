@@ -283,15 +283,15 @@ describe("the Inbox button", () => {
     fill("for-you", [item("n1", "Spring launch was assigned to you")]);
     renderInbox();
     await button("Inbox, 1 unread");
-    expect(server.asked).toEqual(["GET /notices/count?unread=true"]);
+    expect(server.asked).toEqual(["GET /notices/count"]);
 
     await openInbox();
     await screen.findByText("Spring launch was assigned to you");
     // Opening asks the same count once more, for both tabs at once, and the
     // shown tab's items.
     expect(server.asked).toEqual([
-      "GET /notices/count?unread=true",
-      "GET /notices/count?unread=true",
+      "GET /notices/count",
+      "GET /notices/count",
       "GET /notices?tab=for-you&page=1&limit=20",
     ]);
     expect(server.asked.some(request => request.includes("journal"))).toBe(

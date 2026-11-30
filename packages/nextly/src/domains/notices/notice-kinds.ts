@@ -319,7 +319,7 @@ export function defineNoticeKind<TData>(
  * What is wrong with a kind's declaration beyond its key, or `null`. Read off
  * the value rather than the type, since a value can be cast past the type.
  */
-function declarationProblem(kind: NoticeKind<unknown>): string | null {
+function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   const intent: unknown = kind.intent;
   if (!NOTICE_INTENTS.some(each => each === intent)) {
     return `its intent must be one of ${NOTICE_INTENTS.join(", ")}.`;
