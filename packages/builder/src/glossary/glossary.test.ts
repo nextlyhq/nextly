@@ -26,6 +26,7 @@ import {
   POSITION_WORDS,
   PROPERTY_WORDS,
   RETIRED_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -38,7 +39,10 @@ import {
   headerAndFooterNamed,
   letEachPageChange,
   ownHeaderMade,
+  propertiesCount,
   propertyCount,
+  savedACopy,
+  turnedIntoComponent,
 } from "./index";
 
 /** The groups of words the glossary sets, by name. */
@@ -55,6 +59,7 @@ const GROUPS = {
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
+  REUSE_FAMILY_WORDS,
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
@@ -74,6 +79,9 @@ function glossaryTexts(): string[] {
     headerAndFooterLabel("Main", true),
     letEachPageChange("Title"),
     propertyCount("Feature card", 2),
+    propertiesCount(1),
+    savedACopy("Pricing cards"),
+    turnedIntoComponent("Pricing table"),
   ];
 }
 
@@ -128,6 +136,35 @@ describe("the glossary", () => {
     );
     expect(propertyCount("Feature card", 1)).toBe("Feature card · 1 property");
     expect(letEachPageChange("Title")).toBe("Let each page change Title");
+  });
+
+  it("says whether a reusable thing is linked or a copy, in one word and one line", () => {
+    expect(REUSE_FAMILY_WORDS).toEqual({
+      linked: "Linked",
+      copy: "Copy",
+      copies: "Copies",
+      linkedTip: "Linked: change it once, and every page that uses it changes.",
+      copyTip:
+        "Copy: added to a page as a copy. Changing it changes only that page.",
+      linkedLine: "Edit it once and every page updates.",
+      copyLine: "Added as a copy. Change it freely; nothing else changes.",
+      componentsLine:
+        "Linked: change one, and every page that uses it changes.",
+      linkedGroup: "Change it once, and every page that uses it changes.",
+      copiesGroup:
+        "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",
+      turnIntoComponentLine:
+        "Linked: this page and every page you add it to show the same component.",
+      reuse: "Reuse",
+    });
+    expect(savedACopy("Pricing cards")).toBe(
+      "Saved a copy as “Pricing cards”. Adding it to a page adds a copy."
+    );
+    expect(turnedIntoComponent("Pricing table")).toBe(
+      "Turned “Pricing table” into a component. It stays linked: edit it once and every page updates."
+    );
+    expect(propertiesCount(2)).toBe("2 properties");
+    expect(propertiesCount(1)).toBe("1 property");
   });
 
   it("says the rename package's words", () => {

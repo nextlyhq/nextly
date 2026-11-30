@@ -26,7 +26,11 @@
  *
  * @module admin/editor/header-footer-group
  */
-import { headerAndFooterLabel, ONE_HEADER_WORDS } from "@nextlyhq/builder";
+import {
+  headerAndFooterLabel,
+  ONE_HEADER_WORDS,
+  ReuseMark,
+} from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -287,6 +291,7 @@ function OneHeaderRows({
   counts: LayoutPageCountsResponse | undefined;
   picture: ReturnType<typeof useSetPictures>;
 }): React.JSX.Element | null {
+  const familyId = React.useId();
   const site = choices.items[0];
   if (site === undefined) return null;
   const { meta } = choices;
@@ -308,6 +313,8 @@ function OneHeaderRows({
               area
             )}
             {...(open ? { "aria-current": "page" as const } : {})}
+            // Linked: said after the row's name, as its mark shows it.
+            aria-describedby={`${familyId}-${area}`}
             className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
           >
             <SetPicture>
@@ -322,6 +329,9 @@ function OneHeaderRows({
               <span className="truncate text-xs text-muted-foreground">
                 {note}
               </span>
+            </span>
+            <span aria-hidden="true" className="ml-auto mr-1 flex shrink-0">
+              <ReuseMark family="linked" id={`${familyId}-${area}`} />
             </span>
           </a>
         </li>
@@ -543,6 +553,7 @@ function SetRow({
       toast.error(refusalOf(error))
     );
   };
+  const familyId = React.useId();
   return (
     <li
       className={`group flex items-center gap-1 rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
@@ -568,6 +579,8 @@ function SetRow({
         <a
           href={href}
           {...(open ? { "aria-current": "page" as const } : {})}
+          // Linked: said after the row's name, as its mark shows it.
+          aria-describedby={familyId}
           className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
         >
           <SetPicture>{picture}</SetPicture>
@@ -578,6 +591,9 @@ function SetRow({
             <span className="truncate text-xs text-muted-foreground">
               {note}
             </span>
+          </span>
+          <span aria-hidden="true" className="ml-auto flex shrink-0">
+            <ReuseMark family="linked" id={familyId} />
           </span>
         </a>
       )}
