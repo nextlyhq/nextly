@@ -839,6 +839,10 @@ export function useInlineText(
       // out of a heading. The schema says which, so a block changing a field
       // from one type to the other changes this with it.
       if (target?.multiline === true) return;
+      // Shift+Enter in a value that takes line breaks (a heading's text) is
+      // the break itself, typed by the browser as `plaintext-only` types it;
+      // Enter alone still ends the edit there.
+      if (event.shiftKey && target?.lineBreaks === true) return;
       event.preventDefault();
       if (event.repeat) return;
       tryToLeave();

@@ -4,15 +4,17 @@
  * as one line (its anchor, the table of contents) reads the break as a
  * space. A heading with no break is drawn exactly as before.
  */
-import type {
-  AnyBlockDefinition,
-  BlockDocument,
-  BlockNode,
+import {
+  takesLineBreaks,
+  type AnyBlockDefinition,
+  type BlockDocument,
+  type BlockNode,
 } from "@nextlyhq/blocks-engine";
 import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { coreBlocks } from "./blocks";
+import { heading } from "./blocks/heading";
 import { createStandaloneContext } from "./context";
 import { PageRenderer } from "./page-renderer";
 import { createBlockResolver } from "./resolver";
@@ -99,5 +101,11 @@ describe("a heading with no break, published", () => {
       )
     );
     expect(firstHeading(html)).toBe(STORED_HEADING);
+  });
+});
+
+describe("the heading's text field", () => {
+  it("takes line breaks, so its editors break the line on Shift+Enter", () => {
+    expect(takesLineBreaks(heading.props?.text)).toBe(true);
   });
 });

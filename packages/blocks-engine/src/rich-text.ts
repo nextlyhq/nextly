@@ -450,6 +450,31 @@ export function isOneParagraphProp(
   return schema !== undefined && schema[ONE_PARAGRAPH_OPTION] === true;
 }
 
+/**
+ * A text prop's option: the author may break its one line with Shift+Enter,
+ * while Enter still ends the edit. The value stays plain text, one string,
+ * and holds each break as a newline (`\n`); the block draws it as a line
+ * break. A heading's text declares it, as `core/heading` does:
+ * `{ type: "text", lineBreaks: true }`.
+ *
+ * Beside the one-paragraph option because it is the same kind of promise:
+ * the block library writes it into a schema, and the builder reads it to
+ * decide what Shift+Enter does in that value's editors, on the canvas and in
+ * the panel.
+ */
+export const LINE_BREAKS_OPTION = "lineBreaks";
+
+/**
+ * Whether a prop's schema lets its author break the line with Shift+Enter.
+ * Any record, as {@link isOneParagraphProp} takes; only an explicit `true`
+ * counts.
+ */
+export function takesLineBreaks(
+  schema: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  return schema !== undefined && schema[LINE_BREAKS_OPTION] === true;
+}
+
 /** The format bits a one-paragraph value keeps: bold and italic. */
 const ONE_PARAGRAPH_FORMATS = TEXT_FORMAT.BOLD | TEXT_FORMAT.ITALIC;
 

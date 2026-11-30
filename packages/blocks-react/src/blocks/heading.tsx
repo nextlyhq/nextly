@@ -16,7 +16,11 @@
  *
  * @module blocks/heading
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import {
+  type BlockDefinition,
+  defineBlock,
+  LINE_BREAKS_OPTION,
+} from "@nextlyhq/blocks-engine";
 import { createElement, Fragment } from "react";
 import type { ReactElement, ReactNode } from "react";
 
@@ -176,6 +180,11 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
       role: "content",
       type: "text",
       inline: true,
+      // Shift+Enter breaks the heading's line, on the canvas and in the
+      // panel, kept as a newline in its one string; Enter still ends the
+      // edit. Drawn as a line break, read as a space wherever the heading
+      // is read as one line.
+      [LINE_BREAKS_OPTION]: true,
       placeholder: "Type a heading…",
     },
     level: {

@@ -34,6 +34,7 @@ import {
   ITEM_SCHEMA_MAX_DEPTH,
   optionLabel,
   type PropSchema,
+  takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
 import {
   Button,
@@ -196,6 +197,17 @@ function TextishControl({
       <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
+      ) : takesLineBreaks(prop.schema) ? (
+        // A line that takes breaks (a heading's text): a box, so a break
+        // typed with Shift+Enter is kept and shown, where Enter alone still
+        // ends the edit, as it does in a one-line field.
+        <Textarea
+          {...shared}
+          rows={2}
+          onKeyDown={event => {
+            if (!event.shiftKey) commitOnEnter(event, send);
+          }}
+        />
       ) : (
         <Input
           {...shared}
