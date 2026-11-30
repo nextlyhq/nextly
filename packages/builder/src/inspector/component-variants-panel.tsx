@@ -527,15 +527,8 @@ function shownValue(field: ExposedProperty, value: unknown): unknown {
 }
 
 /** The control for one field's value, by the field's type. */
-function VariantValueControl({
-  id,
-  field,
-  value,
-  set,
-  cleared,
-  component,
-  onCommit,
-}: {
+/** What one field's value control in a variant is drawn from. */
+interface VariantValueProps {
   id: string;
   field: ExposedProperty;
   value: unknown;
@@ -545,7 +538,17 @@ function VariantValueControl({
   cleared: boolean;
   component: ComponentDocument;
   onCommit: (next: OverrideValue) => void;
-}): React.JSX.Element {
+}
+
+function VariantValueControl({
+  id,
+  field,
+  value,
+  set,
+  cleared,
+  component,
+  onCommit,
+}: VariantValueProps): React.JSX.Element {
   switch (field.type) {
     case "visibility":
       return <ShownValue id={id} value={value} onCommit={onCommit} />;
@@ -661,16 +664,7 @@ function StyleValue({
   cleared,
   component,
   onCommit,
-}: {
-  id: string;
-  field: ExposedProperty;
-  value: unknown;
-  set: boolean;
-  /** A cleared style wears the block's own look, as the page draws it. */
-  cleared: boolean;
-  component: ComponentDocument;
-  onCommit: (next: OverrideValue) => void;
-}): React.JSX.Element {
+}: VariantValueProps): React.JSX.Element {
   const library = React.useContext(VariantStyles);
   const choice =
     library === undefined
