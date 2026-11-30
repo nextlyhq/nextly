@@ -722,8 +722,11 @@ function useRegionStore({
       }
       // Said with "Try again", which stores the header as it is then, only
       // while the opening it failed in is still the one edited.
+      // `failedAs` is the store the button reads as failed: a write the
+      // region depends on reads as a save's failure under a Publish too.
       const refuse = (
-        outcome: Extract<DocumentSessionOutcome, { ok: false }>
+        outcome: Extract<DocumentSessionOutcome, { ok: false }>,
+        failedAs: "save" | "publish" = intent
       ): false => {
         setBusy(false);
         const origin = removal.opening;
@@ -732,7 +735,7 @@ function useRegionStore({
         // the reason alone after its own "Not saved:".
         setFailure({
           opening: origin,
-          value: { intent, reason: refusalReason(area, outcome) },
+          value: { intent: failedAs, reason: refusalReason(area, outcome) },
         });
         toast.error(message, {
           action: {
@@ -750,7 +753,7 @@ function useRegionStore({
       // still on its way, or failed, would leave what is stored unlike what
       // is edited, so it is waited for, before any part is published with it.
       const blocked = await session.writesSettled();
-      if (blocked !== null) return refuse(blocked);
+      if (blocked !== null) return refuse(blocked, "save");
       const ready =
         intent !== "publish" ||
         (await readyToPublish(removal, finished.document, {

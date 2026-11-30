@@ -716,6 +716,12 @@ describe("saving the header", () => {
     expect(hoisted.hold).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
     expect(current().host.area).toBe("header");
+    // A write the header depends on failed: Save reads Retry save with it,
+    // as a page's does when its Publish waits on one.
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "Site colours wasn't saved: The server is down.",
+    });
   });
 
   it("tries again with the header as it is now, not as the failed save sent it", async () => {
