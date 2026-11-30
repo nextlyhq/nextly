@@ -44,10 +44,12 @@ function sortedJson(value: unknown): string {
 
 /** A short fingerprint of the inputs that must stay the same across pages. */
 function queryFingerprint(input: Readonly<Record<string, unknown>>): string {
-  const query: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(input)) {
-    if (!PAGE_FREE_KEYS.has(key)) query[key] = entry;
-  }
+  // Built from entries rather than by assignment, so an input named
+  // `__proto__` (which a parsed JSON call can carry) is fingerprinted like any
+  // other instead of setting the copy's prototype and dropping out.
+  const query = Object.fromEntries(
+    Object.entries(input).filter(([key]) => !PAGE_FREE_KEYS.has(key))
+  );
   return createHash("sha256")
     .update(sortedJson(query))
     .digest("base64url")

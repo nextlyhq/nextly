@@ -21,6 +21,7 @@ import {
   INDUSTRY_KEYWORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -37,6 +38,9 @@ import {
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  ownHeaderDeleteUnfinished,
+  ownHeaderKeptInUse,
+  ownHeaderMade,
   propertiesCount,
   propertyCount,
   savedACopy,
@@ -58,6 +62,7 @@ const GROUPS = {
   IMAGE_FIT_WORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -98,6 +103,14 @@ describe("the glossary", () => {
       columnGap: "Column gap",
       hint: "Space between the blocks inside",
       spreadOut: "Spread out",
+      spreadHoldsAcross:
+        "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+      spreadHoldsDown:
+        "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
+      nothingMovesAcross:
+        "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+      nothingMovesDown:
+        "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom.",
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });
@@ -282,6 +295,26 @@ describe("the glossary", () => {
     });
     expect(contentThisPageLoads(430, 500)).toBe(
       "Content this page loads: 430 of 500"
+    );
+  });
+
+  it("says a one-header site's words as decided", () => {
+    expect(ONE_HEADER_WORDS).toEqual({
+      siteHeaderAndFooter: "Site header & footer",
+      sameOnEveryPage: "The same on every page",
+      noneOnThisPage: "No header or footer on this page",
+      differentHeader: "Use a different header on this page",
+      startsAsCopy: "Starts as a copy of the site header",
+      notSavedYet: "Not saved yet",
+    });
+    expect(ownHeaderMade("Pricing")).toBe(
+      "Pricing now has its own header, a copy of the site header."
+    );
+    expect(ownHeaderKeptInUse("Pricing")).toBe(
+      "The Pricing header stays in Components because another page uses it now."
+    );
+    expect(ownHeaderDeleteUnfinished("Pricing")).toBe(
+      "The Pricing header's delete stopped part-way. Delete it from Components to finish."
     );
   });
 

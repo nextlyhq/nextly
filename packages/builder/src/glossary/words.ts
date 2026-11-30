@@ -28,6 +28,18 @@ export const GAP_WORDS = {
   hint: "Space between the blocks inside",
   // The Spread choice that pushes the blocks apart to fill the row.
   spreadOut: "Spread out",
+  // Under Align while Spread is on, which then places the blocks along the
+  // line it spreads them on: across a row, or from top to bottom.
+  spreadHoldsAcross:
+    "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
+  spreadHoldsDown:
+    "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
+  // After an Align press that changes only the place Spread holds: CSS has
+  // one slot there, which Spread fills, so nothing moves and nothing is kept.
+  nothingMovesAcross:
+    "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+  nothingMovesDown:
+    "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom.",
   // The built-in gap variables. "Space between paragraphs" is not a gap and
   // keeps its name.
   defaultGap: "Default gap",
@@ -239,6 +251,44 @@ export function headerAndFooterLabel(name: string, isDefault: boolean): string {
   return isDefault
     ? HEADER_FOOTER_WORDS.siteDefault
     : headerAndFooterNamed(name);
+}
+
+/**
+ * A site with one header & footer, its default, shown as the site's own
+ * rather than one of a list: a page's menu offers it, None, and a different
+ * header for this page alone; the Pages panel says when a page's choice of
+ * one is not saved yet.
+ */
+export const ONE_HEADER_WORDS = {
+  siteHeaderAndFooter: "Site header & footer",
+  sameOnEveryPage: "The same on every page",
+  noneOnThisPage: "No header or footer on this page",
+  differentHeader: "Use a different header on this page",
+  startsAsCopy: "Starts as a copy of the site header",
+  notSavedYet: "Not saved yet",
+} as const;
+
+/** "Pricing now has its own header, a copy of the site header." */
+export function ownHeaderMade(page: string): string {
+  return `${page} now has its own header, a copy of the site header.`;
+}
+
+/**
+ * "The Pricing header stays in Components because another page uses it
+ * now.": an Undo that took the page's own header & footer back but kept its
+ * header, which something else places by then.
+ */
+export function ownHeaderKeptInUse(page: string): string {
+  return `The ${page} header stays in Components because another page uses it now.`;
+}
+
+/**
+ * "The Pricing header's delete stopped part-way. Delete it from Components
+ * to finish.": an Undo whose delete of the copied header started and could
+ * not be carried to its end; the author's own delete resumes from there.
+ */
+export function ownHeaderDeleteUnfinished(page: string): string {
+  return `The ${page} header's delete stopped part-way. Delete it from Components to finish.`;
 }
 
 /**

@@ -14,11 +14,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { MAX_ANSWER_CHARACTERS } from "../answers";
-import type { DescribedSchema, SchemaResult } from "../operation";
-import { buildToolSet } from "../tool-set";
+import type { ToolLogger } from "../errors";
+import type { AgentOperation } from "../operation";
+import { buildToolSet, toolSetWithTable } from "../tool-set";
 
 import {
   connectedClient,
+  described,
   FIND_ENTRIES,
   GET_ENTRY,
   KIND_OPERATIONS,
@@ -352,11 +354,11 @@ describe("refusals", () => {
   });
 
   it("refuses arguments with more elements than one call may send", async () => {
-    const toolSet = buildToolSet(fixtureSource(), {
-      door: "chat",
-      table: FIXTURE_TABLE,
-      maxInputElements: 5,
-    });
+    const toolSet = toolSetWithTable(
+      fixtureSource(),
+      { door: "chat", maxInputElements: 5 },
+      FIXTURE_TABLE
+    );
     const connected = await connectedClient(toolSet);
     open.push(connected);
     await connected.client.listTools();
@@ -430,14 +432,15 @@ describe("the leak rule on every tool", () => {
 
   it("answers a result outside the operation's own schema as an internal error, unsent", async () => {
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...source,
         run: async () => ({
           result: { id: "1", title: "x", adminPath: "/a", stray: "hunter2" },
         }),
       },
-      { door: "chat", table: FIXTURE_TABLE }
+      { door: "chat" },
+      FIXTURE_TABLE
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -468,7 +471,7 @@ describe("what an answer's data is made of", () => {
         .strict()
         .refine(entry => entry.body !== undefined),
     };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [strict],
         toolNameOf: () => "get_strict",
@@ -476,7 +479,8 @@ describe("what an answer's data is made of", () => {
           result: { id: "1", title: "T", adminPath: "/a/1", body: "Kept." },
         }),
       },
-      { door: "chat", table: [{ name: "get_strict", operation: "strict.get" }] }
+      { door: "chat" },
+      [{ name: "get_strict", operation: "strict.get" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -502,7 +506,7 @@ describe("what an answer's data is made of", () => {
         .transform(({ value }) => value.trim()),
       output: z.object({ id: z.string(), done: z.boolean() }).strict(),
     };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [trimmed],
         toolNameOf: () => "get_trimmed",
@@ -511,7 +515,8 @@ describe("what an answer's data is made of", () => {
           return { result: { id: "1", done: true } };
         },
       },
-      { door: "chat", table: [{ name: "get_trimmed", operation: "trim.get" }] }
+      { door: "chat" },
+      [{ name: "get_trimmed", operation: "trim.get" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -526,7 +531,7 @@ describe("what an answer's data is made of", () => {
 
   it("carries the operation's page size, total and truncation, and says when the page is the last", async () => {
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...source,
         run: async (operation, input, caller: FixtureCaller) => {
@@ -537,7 +542,8 @@ describe("what an answer's data is made of", () => {
           };
         },
       },
-      { door: "chat", table: FIXTURE_TABLE }
+      { door: "chat" },
+      FIXTURE_TABLE
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -557,7 +563,7 @@ describe("what an answer's data is made of", () => {
 
   it("leaves out a total and truncation the operation didn't give", async () => {
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...source,
         run: async (operation, input, caller: FixtureCaller) => {
@@ -565,7 +571,8 @@ describe("what an answer's data is made of", () => {
           return { ...outcome, page: { next: null, limit: 20 } };
         },
       },
-      { door: "chat", table: FIXTURE_TABLE }
+      { door: "chat" },
+      FIXTURE_TABLE
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -598,7 +605,7 @@ describe("results that are not objects, and lists without a page", () => {
 
   it("answers a list operation that gives no page as an internal error, never as a last page", async () => {
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...source,
         run: async (operation, input, caller: FixtureCaller) => {
@@ -606,7 +613,8 @@ describe("results that are not objects, and lists without a page", () => {
           return { result: outcome.result };
         },
       },
-      { door: "chat", table: FIXTURE_TABLE }
+      { door: "chat" },
+      FIXTURE_TABLE
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -653,16 +661,14 @@ describe("values the caller sends and the operation answers", () => {
         .object({ id: z.string(), status: z.string().default("draft") })
         .strict(),
     };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [defaulted],
         toolNameOf: () => "get_defaulted",
         run: async () => ({ result: { id: "1" } }),
       },
-      {
-        door: "chat",
-        table: [{ name: "get_defaulted", operation: "defaulted.get" }],
-      }
+      { door: "chat" },
+      [{ name: "get_defaulted", operation: "defaulted.get" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -681,13 +687,14 @@ describe("values the caller sends and the operation answers", () => {
       id: "big.create",
       output: z.object({ id: z.string(), notes: z.string() }).strict(),
     };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [write],
         toolNameOf: () => "create_big",
         run: async () => ({ result: { id: "1", notes: "x".repeat(60_000) } }),
       },
-      { door: "chat", table: [{ name: "create_big", operation: "big.create" }] }
+      { door: "chat" },
+      [{ name: "create_big", operation: "big.create" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -722,21 +729,6 @@ describe("a renamed tool", () => {
 });
 
 describe("schemas from other libraries", () => {
-  /** A Standard Schema with a hand-written JSON Schema, as a non-Zod library makes one. */
-  function described(
-    json: Record<string, unknown>,
-    validate: (value: unknown) => SchemaResult
-  ): DescribedSchema {
-    return {
-      "~standard": {
-        version: 1,
-        vendor: "fixture",
-        validate,
-        jsonSchema: { input: () => json, output: () => json },
-      },
-    };
-  }
-
   it("keeps a property whose schema is `true`, and accepts it in a call", async () => {
     const input = described(
       {
@@ -752,13 +744,14 @@ describe("schemas from other libraries", () => {
       value => ({ value })
     );
     const operation = { ...GET_ENTRY, id: "raw.get", input, output };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [operation],
         toolNameOf: () => "get_raw",
         run: async () => ({ result: { ok: true } }),
       },
-      { door: "chat", table: [{ name: "get_raw", operation: "raw.get" }] }
+      { door: "chat" },
+      [{ name: "get_raw", operation: "raw.get" }]
     );
     expect(toolSet.tools[0]?.inputSchema.properties).toMatchObject({
       payload: true,
@@ -781,13 +774,14 @@ describe("schemas from other libraries", () => {
       })
     );
     const operation = { ...GET_ENTRY, id: "keyed.get", output };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [operation],
         toolNameOf: () => "get_keyed",
         run: async () => ({ result: { title: 1 } }),
       },
-      { door: "chat", table: [{ name: "get_keyed", operation: "keyed.get" }] }
+      { door: "chat" },
+      [{ name: "get_keyed", operation: "keyed.get" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -808,13 +802,14 @@ describe("after a tool that changes something has run", () => {
       id: "one.run",
       level,
     };
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         operations: [operation],
         toolNameOf: () => "run_one",
         run: async () => ({ result }),
       },
-      { door: "chat", table: [{ name: "run_one", operation: "one.run" }] }
+      { door: "chat" },
+      [{ name: "run_one", operation: "one.run" }]
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -854,7 +849,7 @@ describe("a list tool's page size", () => {
         .strict(),
     };
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...source,
         operations: [strict],
@@ -862,10 +857,8 @@ describe("a list tool's page size", () => {
         run: (_op, input, caller: FixtureCaller) =>
           source.run(FIND_ENTRIES, input, caller),
       },
-      {
-        door: "chat",
-        table: [{ name: "find_strict", operation: "strict.find" }],
-      }
+      { door: "chat" },
+      [{ name: "find_strict", operation: "strict.find" }]
     );
     expect(toolSet.tools[0]?.inputSchema.required).toEqual(["collection"]);
     const connected = await connectedClient(toolSet);
@@ -885,9 +878,10 @@ describe("a list tool's page size", () => {
 describe("a call under an old name is checked like any other", () => {
   it("answers a result outside the operation's schema as an internal error", async () => {
     const source = fixtureSource();
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       { ...source, run: async () => ({ result: { id: "7", done: "yes" } }) },
-      { door: "chat", table: FIXTURE_TABLE }
+      { door: "chat" },
+      FIXTURE_TABLE
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -947,10 +941,7 @@ describe("definitions are built once", () => {
 
   it("converts no schema on a request: a second request builds nothing", async () => {
     const { source, conversions } = counted();
-    const toolSet = buildToolSet(source, {
-      door: "chat",
-      table: FIXTURE_TABLE,
-    });
+    const toolSet = toolSetWithTable(source, { door: "chat" }, FIXTURE_TABLE);
     const atStart = conversions();
     expect(atStart).toBe(toolSet.tools.length * 2);
 
@@ -975,13 +966,14 @@ describe("definitions are built once", () => {
       name: `find_fixture_${index}`,
       operation: operation.id,
     }));
-    const toolSet = buildToolSet(
+    const toolSet = toolSetWithTable(
       {
         ...fixtureSource(operations),
         toolNameOf: operation =>
           `find_fixture_${operation.id.replace(/\D/g, "")}`,
       },
-      { door: "chat", table }
+      { door: "chat" },
+      table
     );
     const connected = await connectedClient(toolSet);
     open.push(connected);
@@ -994,5 +986,221 @@ describe("definitions are built once", () => {
     // request would not be measured in single milliseconds here either, so
     // the build-once test above is the precise check and this one the bound.
     expect(perList).toBeLessThan(50);
+  });
+});
+
+describe("a door's logger that throws", () => {
+  const BROKEN: ToolLogger = {
+    error: (): void => {
+      throw new Error("logger down: hunter2");
+    },
+  };
+
+  /**
+   * The answer to `call` on a one-tool door whose operation answers
+   * `run.result` or throws `run.fail`, logged to `logger` (the test's own
+   * recording logger when it is left out), with a fixed request ID so two
+   * answers compare whole.
+   */
+  async function answerWith(
+    logger: ToolLogger | undefined,
+    operation: AgentOperation,
+    run: { readonly result?: unknown; readonly fail?: unknown },
+    call: {
+      readonly name: string;
+      readonly arguments: Readonly<Record<string, unknown>>;
+    }
+  ) {
+    const toolSet = toolSetWithTable(
+      {
+        operations: [operation],
+        toolNameOf: () => call.name,
+        run: async () => {
+          if (run.fail !== undefined) throw run.fail;
+          return { result: run.result };
+        },
+      },
+      { door: "chat" },
+      [{ name: call.name, operation: operation.id }]
+    );
+    const connected = await connectedClient(toolSet, {
+      ...(logger ? { logger } : {}),
+      requestId: () => "req-fixed",
+    });
+    open.push(connected);
+    await connected.client.listTools();
+    return {
+      result: await connected.client.callTool({
+        name: call.name,
+        arguments: { ...call.arguments },
+      }),
+      logged: connected.logged,
+    };
+  }
+
+  const WRITE = {
+    ...KIND_OPERATIONS.create_draft!,
+    id: "throwing.create",
+  };
+  const LIST = { ...FIND_ENTRIES, id: "throwing.find" };
+
+  it.each([
+    [
+      "a write whose result is outside its schema",
+      WRITE,
+      { result: { id: "1", done: "yes" } },
+      { name: "create_throwing", arguments: { id: "1" } },
+    ],
+    [
+      "a list answered without its page",
+      LIST,
+      { result: { items: [] } },
+      { name: "find_throwing", arguments: { collection: "posts" } },
+    ],
+    [
+      "a failure that isn't core's",
+      GET_ENTRY,
+      { fail: new Error("ECONNREFUSED") },
+      { name: "get_throwing", arguments: { collection: "posts", id: "1" } },
+    ],
+    [
+      "a failure on the server",
+      GET_ENTRY,
+      { fail: NextlyError.internal() },
+      { name: "get_throwing", arguments: { collection: "posts", id: "1" } },
+    ],
+  ] as const)(
+    "changes nothing the agent sees for %s",
+    async (_label, operation, run, call) => {
+      const working = await answerWith(undefined, operation, run, call);
+      // The working logger was called, so the throwing one is reached too:
+      // an answer that logged nothing would compare equal without proving it.
+      expect(working.logged.length).toBeGreaterThan(0);
+      const broken = await answerWith(BROKEN, operation, run, call);
+      expect(broken.result).toEqual(working.result);
+      expect(broken.result.isError).toBe(true);
+      expect(JSON.stringify(broken.result)).not.toContain("hunter2");
+    }
+  );
+
+  it("keeps a write's advice not to run again", async () => {
+    const { result } = await answerWith(
+      BROKEN,
+      WRITE,
+      { result: { id: "1", done: "yes" } },
+      { name: "create_throwing", arguments: { id: "1" } }
+    );
+    expect(textOf(result)).toContain(
+      "The action already ran, so don't call it again"
+    );
+  });
+});
+
+describe("a door whose request ID throws", () => {
+  it("answers with an ID of the adapter's own, and nothing from the throw", async () => {
+    const binding = {
+      requestId: (): string => {
+        throw new Error("ids down: hunter2");
+      },
+    };
+    const { client } = await connect({}, binding);
+    const read = await client.callTool({
+      name: "get_entry",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(read.isError).toBeFalsy();
+    const failed = await connect({ fail: new Error("ECONNREFUSED") }, binding);
+    const refused = await failed.client.callTool({
+      name: "get_entry",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(
+      (refused.structuredContent as { error: { requestId: string } }).error
+        .requestId
+    ).toMatch(/^[0-9a-f-]{36}$/);
+    expect(JSON.stringify(refused)).not.toContain("hunter2");
+  });
+
+  it("answers with an ID of the adapter's own when the door's isn't text", async () => {
+    // A plain-JavaScript door can hand back anything; the type says a string.
+    const notText = (() => 42) as unknown as () => string;
+    const { client } = await connect(
+      { fail: new Error("ECONNREFUSED") },
+      { requestId: notText }
+    );
+    const refused = await client.callTool({
+      name: "get_entry",
+      arguments: { collection: "posts", id: "1" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("`INTERNAL_ERROR`");
+    expect(
+      (refused.structuredContent as { error: { requestId: string } }).error
+        .requestId
+    ).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("a throw while the answer is built", () => {
+  /** A one-tool door whose operation's output check throws once the operation has run. */
+  async function throwingAnswer(level: "read" | "draft") {
+    const output = described(
+      { type: "object", properties: { id: { type: "string" } } },
+      () => {
+        throw new Error("checker down: hunter2");
+      }
+    );
+    const operation = {
+      ...KIND_OPERATIONS.create_draft!,
+      id: "answer.throws",
+      level,
+      output,
+    };
+    const toolSet = toolSetWithTable(
+      {
+        operations: [operation],
+        toolNameOf: () => "run_throwing",
+        run: async () => ({ result: { id: "1" } }),
+      },
+      { door: "chat" },
+      [{ name: "run_throwing", operation: "answer.throws" }]
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    return connected.client.callTool({
+      name: "run_throwing",
+      arguments: { id: "1" },
+    });
+  }
+
+  it("answers a write as an internal error that already ran, never to call again", async () => {
+    const result = await throwingAnswer("draft");
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).toContain("`INTERNAL_ERROR`");
+    expect(text).toContain("The action already ran, so don't call it again");
+    expect(text).not.toContain("Try again");
+    expect(JSON.stringify(result)).not.toContain("hunter2");
+  });
+
+  it("answers a read as an internal error to try again", async () => {
+    const result = await throwingAnswer("read");
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Try again in a moment");
+    expect(JSON.stringify(result)).not.toContain("hunter2");
+  });
+});
+
+describe("the adapter's table", () => {
+  it("is the only one a door's tools are checked against", () => {
+    // A door handing over options with a table of its own, as plain
+    // JavaScript can: the fixture tools have no row in the adapter's table,
+    // so building them refuses whatever the options carry.
+    const options = { door: "chat" as const, table: FIXTURE_TABLE };
+    expect(() => buildToolSet(fixtureSource(), options)).toThrow(
+      /The tool "list_tags" \(operation "tags\.list"\) has no row in the adapter's tool table/
+    );
   });
 });
