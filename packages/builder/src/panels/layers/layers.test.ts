@@ -15,6 +15,7 @@ import {
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
 import {
@@ -165,6 +166,81 @@ describe("a component placement's name", () => {
     expect(layerLabel(placement("c", "cmp-hero"))).toBe("Component");
     // A stored id that is not a string reaches no lookup.
     expect(layerLabel(placement("d", 42), undefined, titles)).toBe("Component");
+  });
+
+  describe("a copy nobody renamed, by its own first text", () => {
+    // Eight copies of one component would otherwise read eight times alike.
+    const chip = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "t",
+          type: "core/text",
+          version: 1,
+          props: { text: "Default" },
+        },
+      ],
+      exposed: [
+        {
+          id: "label",
+          label: "Label",
+          nodeId: "t",
+          propPath: "text",
+          type: "text",
+        },
+      ],
+    } as unknown as ComponentDocument;
+    const plain = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [{ id: "d", type: "core/divider", version: 1, props: {} }],
+    } as unknown as ComponentDocument;
+    const library = componentTitles([
+      { id: "cmp-chip", title: "Category chip", document: chip },
+      { id: "cmp-plain", title: "Rule", document: plain },
+    ]);
+    const copy = (
+      id: string,
+      overrides?: Record<string, unknown>,
+      extra = {}
+    ) =>
+      node(id, "nextly/component-instance", {
+        props:
+          overrides === undefined
+            ? { componentId: "cmp-chip" }
+            : { componentId: "cmp-chip", overrides },
+        ...extra,
+      });
+
+    it("names a copy with its own text after the component", () => {
+      expect(
+        layerLabel(copy("a", { label: "Excavators" }), undefined, library)
+      ).toBe("Category chip · Excavators");
+    });
+
+    it("names a copy that keeps the component's text by that text", () => {
+      expect(layerLabel(copy("b"), undefined, library)).toBe(
+        "Category chip · Default"
+      );
+    });
+
+    it("names a copy of a component with no text by the component alone", () => {
+      const rule = node("c", "nextly/component-instance", {
+        props: { componentId: "cmp-plain" },
+      });
+      expect(layerLabel(rule, undefined, library)).toBe("Rule");
+    });
+
+    it("keeps the name an author gave a copy", () => {
+      expect(
+        layerLabel(
+          copy("d", { label: "Excavators" }, { name: "Top chip" }),
+          undefined,
+          library
+        )
+      ).toBe("Top chip");
+    });
   });
 
   it("reads the same in the tree and the trail", () => {

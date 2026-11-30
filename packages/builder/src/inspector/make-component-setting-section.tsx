@@ -71,12 +71,18 @@ function RowNote({ note }: { note: MadeNote }): React.JSX.Element {
 /** Said where the editor refused the binding's edit. */
 const EDIT_REFUSED = "The page refused this edit, so nothing changed.";
 
-/** What the section says the change reaches, once, above its rows. */
-function reachLine(label: string, usedOn: number | undefined): string {
+/**
+ * What the section says the change reaches, once, above its rows. Only what
+ * is known: a component whose pages are not counted yet (a new one) claims
+ * no other pages, and one used on a single page is used on this one.
+ */
+export function reachLine(usedOn: number | undefined): string {
   const where =
     usedOn === undefined
-      ? `${label} is placed on other pages too`
-      : `${label} is used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
+      ? "Not counted yet"
+      : usedOn === 1
+        ? "Only on this page"
+        : `Used on ${usedOn} pages`;
   return `${where}. A new setting keeps showing what each one shows now, until a page binds it or sets it.`;
 }
 
@@ -105,9 +111,7 @@ export function MakeSettingSection(
       <h3 id={headingId} className="nx-inspector__heading">
         {PROPERTY_WORDS.makeProperty}
       </h3>
-      <p className="nx-inspector__note">
-        {reachLine(props.label, props.usedOn)}
-      </p>
+      <p className="nx-inspector__note">{reachLine(props.usedOn)}</p>
       <div className="nx-inspector__fields">
         {candidates.map(candidate => (
           <CandidateRow

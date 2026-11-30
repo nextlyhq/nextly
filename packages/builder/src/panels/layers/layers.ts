@@ -43,11 +43,13 @@ import {
   allBlocks,
   COLLECTION_LIST_TYPE,
   hiddenOnDevice,
+  instanceExposure,
   isComponentInstance,
   type AnyBlockDefinition,
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
 import { gatedAsStored } from "../../conditions/condition-gate";
@@ -61,8 +63,15 @@ import { blockLabel, type SavedComponent } from "../add/inserter";
  * A placement is one node of the engine's instance type, so its type says only
  * that it IS a placement; the document holds no title. The library is the one
  * holder of a component's title, and the host that read it hands this in.
+ *
+ * Handed the placement too, a lookup that holds the component's document
+ * names a copy nobody renamed by its own first text as well ("Category chip
+ * · Excavators"), so eight copies of one component do not read alike.
  */
-export type ComponentTitleOf = (componentId: string) => string | undefined;
+export type ComponentTitleOf = (
+  componentId: string,
+  placement?: BlockNode
+) => string | undefined;
 
 /** What a placement reads as when nothing names its component. */
 export const UNNAMED_COMPONENT = "Component";
@@ -74,12 +83,42 @@ export const UNNAMED_COMPONENT = "Component";
  * placement on the page, on every render.
  */
 export function componentTitles(
-  components: readonly Pick<SavedComponent, "id" | "title">[]
+  components: readonly (Pick<SavedComponent, "id" | "title"> &
+    Partial<Pick<SavedComponent, "document">>)[]
 ): ComponentTitleOf {
-  const titles = new Map(
-    components.map(component => [component.id, component.title] as const)
+  const byId = new Map(
+    components.map(component => [component.id, component] as const)
   );
-  return componentId => titles.get(componentId);
+  return (componentId, placement) => {
+    const component = byId.get(componentId);
+    if (component === undefined) return undefined;
+    const title = component.title.trim();
+    const text =
+      placement === undefined || title === ""
+        ? undefined
+        : firstTextOf(component.document, placement);
+    return text === undefined ? component.title : `${title} · ${text}`;
+  };
+}
+
+/**
+ * What a placement shows for its component's first text property: its own
+ * value, else the component's, read through the resolver's own answer, so it
+ * is the words the page draws. Undefined for a component with no text
+ * property, or a blank one.
+ */
+function firstTextOf(
+  document: ComponentDocument | null | undefined,
+  placement: BlockNode
+): string | undefined {
+  if (document === null || document === undefined) return undefined;
+  const first = instanceExposure(document, placement).properties.find(
+    row => row.property.type === "text"
+  );
+  const value = first?.cleared === true ? undefined : first?.value;
+  if (typeof value !== "string") return undefined;
+  const words = value.trim();
+  return words === "" ? undefined : words;
 }
 
 /**
@@ -275,7 +314,7 @@ export function layerLabel(
   if (named !== undefined) return named;
   if (isComponentInstance(node)) {
     const id = storedComponentId(node);
-    const title = id === "" ? undefined : componentTitle?.(id)?.trim();
+    const title = id === "" ? undefined : componentTitle?.(id, node)?.trim();
     return title === undefined || title === "" ? UNNAMED_COMPONENT : title;
   }
   // Forwarded as given, so an absent lookup keeps `blockLabel`'s own default

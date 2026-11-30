@@ -2233,8 +2233,7 @@ describe("a block locked in Layers, asked and applied", () => {
     });
     expect(onLockRefused).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        sentence:
-          "Save first: this block is still locked on the saved page. Save, then delete it.",
+        sentence: "Save first to delete this unlocked block.",
       })
     );
     // A change to it, or a move, may ride in the same save as the unlock.

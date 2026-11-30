@@ -303,6 +303,46 @@ function markOf(
   return node.component ? "component" : icons.get(node.type);
 }
 
+/** The names a row shortens in the middle rather than at the end. */
+const MIDDLE_CUT_LONGER_THAN = 24;
+
+/** How much of a long name's end stays when it has no " · " part. */
+const KEPT_END = 10;
+
+/**
+ * A row's name, shortened in the middle where the row is too narrow: its
+ * start shrinks under an ellipsis and its end always shows, since the end is
+ * what tells two long names apart (a copy's own text after its component's
+ * name, "Category chip · Excavators"). The whole name is on hover. A short
+ * name stays one piece, as it rarely needs cutting.
+ */
+function RowName({
+  id,
+  label,
+}: {
+  id: string;
+  label: string;
+}): React.JSX.Element {
+  if (label.length <= MIDDLE_CUT_LONGER_THAN) {
+    return (
+      <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
+        {label}
+      </span>
+    );
+  }
+  const joint = label.lastIndexOf(" · ");
+  const cut =
+    joint > 0 && label.length - joint - 3 > 0
+      ? joint + 3
+      : label.length - KEPT_END;
+  return (
+    <span className="nx-layer-row__label" data-nx-layer={id} title={label}>
+      <span className="nx-layer-row__label-start">{label.slice(0, cut)}</span>
+      <span className="nx-layer-row__label-end">{label.slice(cut)}</span>
+    </span>
+  );
+}
+
 /**
  * The word as well as the mark, for a placement its component's title names:
  * the title alone would read as the block's own name. The fallback is already
@@ -571,9 +611,7 @@ function LayerRow({
           every paragraph is "Text" — so it is the one stable way to find a
           given block's row, the Layers counterpart of the canvas's
           `data-nx-node`. */
-        <span className="nx-layer-row__label" data-nx-layer={node.id}>
-          {node.label}
-        </span>
+        <RowName id={node.id} label={node.label} />
       )}
       <ComponentTag node={node} />
       <EntryContentRowFact facts={view.entryContent.get(node.id)} />

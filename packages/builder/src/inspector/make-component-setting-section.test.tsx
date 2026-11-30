@@ -38,6 +38,7 @@ import type {
 } from "./content/content-controls";
 import type { EditorState } from "../editor-state";
 import { InspectorPanel } from "./inspector-panel";
+import { reachLine } from "./make-component-setting-section";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -225,7 +226,7 @@ describe("making a component's prop a setting, from a placement", () => {
         .map(button => button.getAttribute("aria-label"))
     ).toEqual(["Make Kicker · Text a setting, bound to a field"]);
     // Said once: the change reaches every page placing the component.
-    expect(section.textContent).toContain("Card is used on 3 pages");
+    expect(section.textContent).toContain("Used on 3 pages.");
   });
 
   it("adds the setting named after the field and binds the placement's new setting, in one edit", async () => {
@@ -305,5 +306,21 @@ describe("making a component's prop a setting, from a placement", () => {
         name: "Make this a property of the component",
       })
     ).toBeNull();
+  });
+});
+
+describe("what a change to the component reaches", () => {
+  it("says it is not counted yet while the count is unknown, as for a new component", () => {
+    expect(reachLine(undefined)).toMatch(/^Not counted yet\./);
+    // No claim that it is on other pages: nobody counted.
+    expect(reachLine(undefined)).not.toMatch(/other pages/);
+  });
+
+  it("says it is only on this page when one page uses it", () => {
+    expect(reachLine(1)).toMatch(/^Only on this page\./);
+  });
+
+  it("says how many pages use it when more than one do", () => {
+    expect(reachLine(3)).toMatch(/^Used on 3 pages\./);
   });
 });

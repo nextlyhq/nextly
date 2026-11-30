@@ -219,6 +219,28 @@
 }
 
 /*
+ * A long name cut in the middle: the start shrinks under its own ellipsis and
+ * the end keeps its width, so both ends of the name stay readable.
+ */
+.nx-layer-row__label:has(> .nx-layer-row__label-end) {
+  display: flex;
+  min-width: 0;
+  text-overflow: clip;
+}
+
+.nx-layer-row__label-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-layer-row__label-end {
+  flex: none;
+  white-space: pre;
+}
+
+/*
  * A badge states a fact about the block, so it is dimmer than the name without
  * being decoration.
  *

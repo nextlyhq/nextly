@@ -719,6 +719,44 @@ describe("LayersPanel", () => {
   });
 });
 
+describe("a long name in a Layers row", () => {
+  it("is shortened in the middle, its start and end kept, with the whole name on hover", () => {
+    const long = "Testimonials carousel with quotes · Excavators";
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: long })],
+    } as BlockDocument);
+    const label = window.document.querySelector<HTMLElement>(
+      '.nx-layer-row__label[data-nx-layer="a"]'
+    );
+    if (label === null) throw new Error("no row label");
+    // The whole name for a pointer resting on it, and for a reader.
+    expect(label.getAttribute("title")).toBe(long);
+    expect(label.textContent).toBe(long);
+    // Its end in a part that never shrinks, so a cut falls in the middle.
+    const end = label.querySelector(".nx-layer-row__label-end");
+    expect(end?.textContent).toBe("Excavators");
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      long.slice(0, long.length - "Excavators".length)
+    );
+  });
+
+  it("keeps a short name whole, in one piece", () => {
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: "Page title" })],
+    } as BlockDocument);
+    const label = window.document.querySelector<HTMLElement>(
+      '.nx-layer-row__label[data-nx-layer="a"]'
+    );
+    expect(label?.querySelector(".nx-layer-row__label-end")).toBeNull();
+    expect(label?.textContent).toBe("Page title");
+    expect(label?.getAttribute("title")).toBe("Page title");
+  });
+});
+
 describe("the regions of the page's Layout in Layers", () => {
   function renderWithRegions(selected?: "header" | "footer") {
     register();

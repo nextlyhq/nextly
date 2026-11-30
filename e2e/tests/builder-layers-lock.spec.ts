@@ -398,7 +398,7 @@ test.describe("a block locked in Layers", () => {
     const remove = await toolbarButton(page, "Delete");
     await remove.click();
     await expect(announcer(page)).toContainText(
-      "Save first: this block is still locked on the saved page. Save, then delete it."
+      "Save first to delete this unlocked block."
     );
     await expect(await block(page, HERO)).toHaveCount(1);
     await expect.poll(() => selection(page)).toEqual([HERO]);
