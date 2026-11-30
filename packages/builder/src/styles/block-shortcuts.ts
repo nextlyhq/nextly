@@ -7,6 +7,7 @@
  * @module block-shortcuts
  */
 import {
+  compileStyleValues,
   DEFAULT_TOKEN_PREFIX,
   getBlock,
   getStyleProperty,
@@ -104,6 +105,63 @@ function written(
       value,
     }))
   );
+}
+
+// --- what a shortcut holds, while it reads none of its choices
+
+/** One CSS declaration a shortcut's values hold. */
+export interface HeldDeclaration {
+  readonly property: string;
+  readonly value: string;
+}
+
+/** The CSS properties a catalog property compiles to, each once. */
+function cssPropertiesOf(property: string): readonly string[] {
+  const shape = getStyleProperty(property)?.shape;
+  if (shape === undefined) return [];
+  if (isStyleLeaf(shape)) return [shape.cssProperty];
+  if (shape.kind === "logicalSides") {
+    return Object.values(shape.sides).map(leaf => leaf.cssProperty);
+  }
+  return [];
+}
+
+/**
+ * What a shortcut's own values hold at the edited address, as the page's
+ * CSS: each property's value set here, compiled as the page writes it, or
+ * else the one reaching from elsewhere. Said in the shortcut's tooltip while
+ * it reads "Custom", so the author sees what is in force without opening
+ * the rows beneath. A side holding nothing either way is left out.
+ *
+ * @param node - the block
+ * @param at - the edited state and device, and the site's token prefix
+ * @param properties - the catalog properties the shortcut writes
+ * @param reaching - what reaches from elsewhere, by CSS property
+ * @returns the declarations, in the catalog's order
+ */
+export function shortcutHolds(
+  node: BlockNode,
+  at: ShortcutAt,
+  properties: readonly string[],
+  reaching: Reaching = NOTHING_REACHES
+): readonly HeldDeclaration[] {
+  const prefix = at.tokenPrefix ?? DEFAULT_TOKEN_PREFIX;
+  return properties.flatMap(property => {
+    const stored = storedAt(node, at, property);
+    const compiled = new Map(
+      stored === undefined
+        ? []
+        : compileStyleValues(
+            { [property]: stored },
+            "",
+            prefix
+          ).declarations.map(each => [each.property, each.value] as const)
+    );
+    return cssPropertiesOf(property).flatMap(cssProperty => {
+      const value = compiled.get(cssProperty) ?? reaching(cssProperty);
+      return value === undefined ? [] : [{ property: cssProperty, value }];
+    });
+  });
 }
 
 // --- a Section's Full screen

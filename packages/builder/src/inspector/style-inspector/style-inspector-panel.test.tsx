@@ -705,6 +705,36 @@ describe("the shared style target", () => {
     ]);
   });
 
+  it("moves a border's four linked widths to Card together, as its one value", async () => {
+    const host = queuedHost();
+    const width = {
+      blockStart: "2px",
+      blockEnd: "2px",
+      inlineStart: "2px",
+      inlineEnd: "2px",
+    };
+    mountTarget({
+      classes: ["c-card"],
+      supports: { border: true },
+      styles: { base: { [BASE_BREAKPOINT]: { border: { width } } } },
+      writeStyles: host.writeStyles as never,
+    });
+    chooseTarget("Card");
+    openSection(/^Border/);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Border width to Card" })
+    );
+    await host.settle();
+    expect(
+      (
+        host.stored() as Record<
+          string,
+          Record<string, { border?: { width?: unknown } }>
+        >
+      ).base?.[BASE_BREAKPOINT]?.border?.width
+    ).toEqual(width);
+  });
+
   it("keeps a new value the author gives the same control while Move to is on its way", async () => {
     let store: (refused: string | undefined) => void = () => {};
     const { withStyles } = mountTarget({
@@ -1519,10 +1549,9 @@ describe("controls", () => {
     ).toBeDefined();
   });
 
-  it("clears the stored value when the form changes under it", () => {
-    // One radius is not four corners, so there is nothing to carry across — and
-    // leaving the value would snap the panel straight back, because a stored
-    // value decides its own arm.
+  it("keeps a radius's value on every corner when the form changes to Corners", () => {
+    // One radius is the same radius on four corners, so it is carried
+    // across, as a border's width is across "Same on all sides".
     const styles = {
       base: { [BASE_BREAKPOINT]: { borderRadius: "4px" } },
     } as NodeStyles;
@@ -1531,11 +1560,23 @@ describe("controls", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Corners" }));
 
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
-    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
+    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toMatchObject({
       kind: "update",
       id: "a",
-      patch: {},
-      unset: ["styles"],
+      patch: {
+        styles: {
+          base: {
+            [BASE_BREAKPOINT]: {
+              borderRadius: {
+                startStart: "4px",
+                startEnd: "4px",
+                endStart: "4px",
+                endEnd: "4px",
+              },
+            },
+          },
+        },
+      },
     });
   });
 
@@ -3370,6 +3411,10 @@ describe("a side or a corner, in plain words", () => {
         {...(orientation === undefined ? {} : { sideOrientation: orientation })}
       />
     );
+    // A border's width is one value until "Same on all sides" is turned off.
+    const linked = screen.queryByRole("button", { name: "Same on all sides" });
+    if (linked?.getAttribute("aria-pressed") === "true")
+      fireEvent.click(linked);
     return Array.from(
       document.querySelectorAll(
         `[data-property="${property}"] .nx-style-inspector__field-label-text`
@@ -3377,15 +3422,15 @@ describe("a side or a corner, in plain words", () => {
     ).map(label => label.textContent);
   }
 
-  it("names a border's sides Top, Bottom, Left and Right", () => {
-    // "Top" and "Right" are CSS's logical words, not an
+  it("names a border's sides Top, Right, Bottom and Left", () => {
+    // "Block start" and "Inline end" are CSS's logical words, not an
     // author's. Named for a left-to-right horizontal element unless the
-    // canvas says otherwise.
+    // canvas says otherwise, going round the box.
     const labels = sideLabels("border", { border: true }, LTR);
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Left", "Right"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
-  it("names them from the element's direction, Right first on a right-to-left page", () => {
+  it("names them from the element's direction, its inline start Right on a right-to-left page", () => {
     const labels = sideLabels(
       "border",
       { border: true },
@@ -3394,18 +3439,18 @@ describe("a side or a corner, in plain words", () => {
         direction: "rtl",
       }
     );
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Right", "Left"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
   it("keeps the logical words until the canvas has said which way the element runs", () => {
     // A guessed "Left" is wrong on a right-to-left or vertical page; the
-    // logical word is true on every page.
+    // logical word is true on every page. In the shorthand's order.
     const labels = sideLabels("border", { border: true }, undefined);
     expect(labels.slice(0, 4)).toEqual([
       "Block start",
+      "Inline end",
       "Block end",
       "Inline start",
-      "Inline end",
     ]);
   });
 
