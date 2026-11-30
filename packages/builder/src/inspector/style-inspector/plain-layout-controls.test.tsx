@@ -454,6 +454,54 @@ describe("Align while Spread is on", () => {
     );
   });
 
+  it("says why a press moves nothing, and stores only the place CSS can hold", () => {
+    const NOTHING_MOVES =
+      "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.";
+    mount({
+      base: { base: { display: "flex", justifyContent: "space-between" } },
+    });
+    const press = (name: string) =>
+      fireEvent.click(within(group("Align")).getByRole("radio", { name }));
+    // Middle left moves the blocks to the middle: no line.
+    press("Middle left");
+    expect(stored()).toMatchObject({
+      justifyContent: "space-between",
+      alignItems: "center",
+    });
+    expect(arrange().textContent).not.toContain(NOTHING_MOVES);
+    // Middle right differs only where Spread holds: nothing moves, and
+    // nothing new is stored, so the panel says why.
+    const before = { ...stored() };
+    press("Middle right");
+    expect(stored()).toEqual(before);
+    expect(within(arrange()).getByRole("status").textContent).toBe(
+      NOTHING_MOVES
+    );
+    // Top right moves them to the top: the line goes.
+    press("Top right");
+    expect(stored().alignItems).toBe("start");
+    expect(arrange().textContent).not.toContain(NOTHING_MOVES);
+  });
+
+  it("says why a press moves nothing where a stacked Row spreads down the column", () => {
+    const panel = mount({
+      base: { base: { display: "flex", justifyContent: "space-between" } },
+    });
+    fireEvent.change(within(arrange()).getByLabelText("Stack on"), {
+      target: { value: "sm" },
+    });
+    panel.at("sm");
+    const press = (name: string) =>
+      fireEvent.click(within(group("Align")).getByRole("radio", { name }));
+    press("Top right");
+    expect(within(arrange()).queryByRole("status")).toBeNull();
+    // Bottom right differs only from top to bottom, which Spread holds here.
+    press("Bottom right");
+    expect(within(arrange()).getByRole("status").textContent).toBe(
+      "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom."
+    );
+  });
+
   it("marks nothing while Spread is Packed", () => {
     mount({ base: { base: { display: "flex" } } });
     for (const point of points()) {

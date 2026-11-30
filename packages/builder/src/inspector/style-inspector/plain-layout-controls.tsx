@@ -672,9 +672,24 @@ function AlignGrid({
       ? -1
       : points.findIndex(each => each.x === point.x && each.y === point.y);
   const stop = index === -1 ? 0 : index;
+  // The point last pressed where it differed from the one in force only
+  // along the axis Spread holds: CSS keeps one value there, Spread's, so
+  // the press moves nothing and stores nothing new, and the panel says why.
+  const [unmoved, setUnmoved] = React.useState<AlignPoint | null>(null);
+  const press = (to: AlignPoint | null) => {
+    setUnmoved(
+      to !== null &&
+        held !== undefined &&
+        point !== undefined &&
+        (held === "x" ? to.y === point.y : to.x === point.x)
+        ? to
+        : null
+    );
+    onChoose(to);
+  };
   const choose = (next: number) => {
     const to = points[next];
-    if (to !== undefined) onChoose(to);
+    if (to !== undefined) press(to);
   };
   const onKey = (event: React.KeyboardEvent<HTMLButtonElement>, at: number) => {
     const moves: Record<string, number> = {
@@ -719,7 +734,7 @@ function AlignGrid({
               // on: each point is marked so, and still chooses its other place.
               data-not-in-use={held}
               onKeyDown={event => onKey(event, at)}
-              onClick={() => onChoose(at === index ? null : each)}
+              onClick={() => press(at === index ? null : each)}
             />
           ))}
         </div>
@@ -732,6 +747,13 @@ function AlignGrid({
                 ? "Fills the width."
                 : pointName(point)}
         </p>
+        {held !== undefined && unmoved !== null ? (
+          <p className="nx-inspector__note" role="status">
+            {held === "x"
+              ? GAP_WORDS.nothingMovesAcross
+              : GAP_WORDS.nothingMovesDown}
+          </p>
+        ) : null}
       </div>
     </div>
   );

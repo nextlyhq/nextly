@@ -94,6 +94,10 @@ describe("the glossary", () => {
         "Spread is on, so blocks are spread along the row. Choose Packed to place them left, center or right.",
       spreadHoldsDown:
         "Spread is on, so blocks are spread from top to bottom. Choose Packed to place them top, middle or bottom.",
+      nothingMovesAcross:
+        "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+      nothingMovesDown:
+        "Nothing moves: Spread is on. Choose Packed, then pick top, middle or bottom.",
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });
