@@ -20,6 +20,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { CssNamesContext } from "../../inspector/css-names-context";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 import type {
   VariableReach,
@@ -161,7 +162,12 @@ describe("a colour's popup", () => {
       value: { writeText },
       configurable: true,
     });
-    render(<Hosted tokens={SITE} />);
+    // The code name line shows while "Show CSS names" is on.
+    render(
+      <CssNamesContext.Provider value={{ shown: true, set: () => {} }}>
+        <Hosted tokens={SITE} />
+      </CssNamesContext.Provider>
+    );
     const editor = await open(/^Brand/);
     expect(within(editor).getByText("--site-color-brand")).toBeDefined();
     expect(within(editor).getByText(/^Code name/)).toBeDefined();
@@ -182,7 +188,12 @@ describe("a colour's popup", () => {
   });
 
   it("follows a new colour's name with its code name on every keystroke, until it is saved", async () => {
-    render(<Hosted tokens={SITE} />);
+    // The code name line shows while "Show CSS names" is on.
+    render(
+      <CssNamesContext.Provider value={{ shown: true, set: () => {} }}>
+        <Hosted tokens={SITE} />
+      </CssNamesContext.Provider>
+    );
     fireEvent.click(screen.getByRole("button", { name: "Add color" }));
     const editor = await screen.findByRole("dialog", {
       name: "Edit New colour",

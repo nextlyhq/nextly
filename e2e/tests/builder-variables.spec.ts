@@ -607,9 +607,9 @@ test("a role that may read Design but not change it sees the variables read-only
       await expect(field).toBeEnabled();
       await expect(field).not.toBeEditable();
     }
-    // Only what reads, never what changes: copying the code name and listing
-    // where it is used. No Reset, Remove, "Remove dark value" or colour
-    // picker.
+    // Only what reads, never what changes: copying the code name (shown
+    // only while "Show CSS names" is on) and listing where it is used. No
+    // Reset, Remove, "Remove dark value" or colour picker.
     const buttons = await editor
       .getByRole("button")
       .evaluateAll(found =>
@@ -620,7 +620,6 @@ test("a role that may read Design but not change it sees the variables read-only
             ""
         )
       );
-    expect(buttons).toContain("Copy code name");
     expect(
       buttons.filter(
         label => !/^(Copy code name|Show where|Show all \d+)$/.test(label)
