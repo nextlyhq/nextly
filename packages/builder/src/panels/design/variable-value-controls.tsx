@@ -487,7 +487,9 @@ export function SizeModes({
       fluid.onFluid(startingSizes(fluid, range));
       return;
     }
-    const small = custom?.small ?? startingSizes(fluid, range).small;
+    // What it is on the smallest screen, which a custom value's lowest
+    // bound need not be.
+    const small = startingSizes(fluid, range).small;
     field.onCommit(`${String(small)}px`);
   };
   return (

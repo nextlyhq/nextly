@@ -473,6 +473,27 @@ describe("a fluid value no editor made, growing past the screen sizes", () => {
   });
 });
 
+describe("switching a custom fluid value to Fixed", () => {
+  it("keeps what it is on the smallest screen, not its lowest bound", async () => {
+    // 4rem - 2vw is 56.8px at 360px, held to its largest, 48px; its lowest
+    // bound, 16px, is what it shrinks to far wider.
+    const onChange = vi.fn();
+    const shrinking: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.shrink",
+          kind: "dimension",
+          values: { light: "clamp(1rem, 4rem - 2vw, 3rem)" },
+        },
+      ],
+    };
+    render(<Hosted tokens={shrinking} onChange={onChange} />);
+    const editor = await openEditor(/^Shrink/);
+    fireEvent.click(choice(editor, "Fixed"));
+    expect(savedValue(onChange, "space.shrink")).toBe("48px");
+  });
+});
+
 describe("switching a fixed size to Fluid", () => {
   it("starts from the exact size, unrounded", async () => {
     const onChange = vi.fn();
