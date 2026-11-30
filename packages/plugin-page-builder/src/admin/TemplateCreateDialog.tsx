@@ -387,7 +387,9 @@ function CreateForm({
       />
       <StartSection
         start={start}
-        hasTitle={defaulted === "article"}
+        // Until the site has said, the line names the title, as most
+        // collections have one.
+        hasTitle={defaulted !== "blank"}
         onChoose={setChosen}
         frozen={frozen}
       />
@@ -530,9 +532,11 @@ function AddressSection({
           spellCheck={false}
           autoComplete="off"
           autoFocus
-          className="h-full min-w-[3ch] flex-1 bg-transparent px-0.5 text-foreground outline-none"
+          // As wide as what is typed, so the entry's part of the address
+          // follows it, as the page's address reads.
+          className="h-full w-[110px] min-w-[3ch] max-w-[260px] bg-transparent px-0.5 text-foreground outline-none [field-sizing:content]"
         />
-        <span className="whitespace-nowrap pr-2.5 text-muted-foreground">
+        <span className="whitespace-nowrap pr-2.5 pl-0.5 text-muted-foreground">
           {WORDS.entryPart(singular)}
         </span>
       </div>
