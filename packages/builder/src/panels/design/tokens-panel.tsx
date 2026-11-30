@@ -61,7 +61,12 @@ import {
 import { colourGroups } from "./colour-groups";
 import { ValueOrderContext, useValueListDrop } from "./colour-move-items";
 import { useColoursOfView } from "./colours-of-view";
-import { ColoursTabFoot } from "./colours-tab-foot";
+import {
+  ColoursTabFoot,
+  colourGroupFoldKey,
+  startGroupOf,
+  useNotedFolds,
+} from "./colours-tab-foot";
 import {
   GroupSummary,
   GroupToggle,
@@ -785,66 +790,8 @@ const SPACING_STEPS_FOLD = "spacing-steps";
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
 
-/** What a named group of colours' fold key starts with. */
-const COLOUR_GROUP_FOLD = "colour-group:";
-
 /** The commit key of a colour added from the Colours tab's foot. */
 const PINNED_ADD_KEY = "pinned-colour-add";
-
-/** A colour group's name from its fold key, or nothing for another key. */
-function colourGroupOfFold(key: string): string | undefined {
-  return key.startsWith(COLOUR_GROUP_FOLD)
-    ? key.slice(COLOUR_GROUP_FOLD.length)
-    : undefined;
-}
-
-/**
- * The host's folds, noting each named group of colours as it is opened, so
- * the pinned "Add color" starts on the group last opened.
- */
-function useNotedFolds(
-  folds: GroupFolds | undefined,
-  note: (group: string) => void
-): GroupFolds | undefined {
-  return React.useMemo(
-    () =>
-      folds === undefined
-        ? undefined
-        : {
-            folded: folds.folded,
-            onFold: (key, folded) => {
-              const group = colourGroupOfFold(key);
-              if (!folded && group !== undefined) note(group);
-              folds.onFold(key, folded);
-            },
-          },
-    [folds, note]
-  );
-}
-
-/**
- * Where the pinned "Add color" starts its Group menu: the group last opened
- * or added to while it still exists under that name, else the first open.
- */
-function startGroupOf(
-  last: string | undefined,
-  tokens: SiteTokenSet,
-  folds: GroupFolds | undefined
-): string | undefined {
-  const named = colourGroups(tokens).some(group => group.name === last);
-  return named ? last : firstOpenGroup(tokens, folds);
-}
-
-/** The first named group of colours left open, else the first of all. */
-function firstOpenGroup(
-  tokens: SiteTokenSet,
-  folds: GroupFolds | undefined
-): string | undefined {
-  const names = colourGroups(tokens).map(group => group.name);
-  return (
-    names.find(name => !folds?.folded.has(colourGroupFoldKey(name))) ?? names[0]
-  );
-}
 
 /** One section of the list: a group, or one named group of colours. */
 interface ListSection {
@@ -984,11 +931,6 @@ function ColourGroupHeadIf({
 }): React.JSX.Element {
   if (name === undefined) return <>{children}</>;
   return <ColourGroupHead name={name}>{children}</ColourGroupHead>;
-}
-
-/** What a named group of colours keeps its fold under. */
-function colourGroupFoldKey(name: string): string {
-  return `${COLOUR_GROUP_FOLD}${name}`;
 }
 
 /**
