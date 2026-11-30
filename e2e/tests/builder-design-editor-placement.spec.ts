@@ -251,6 +251,20 @@ const typed =
     await written(page, () => field.press("Enter"));
   };
 
+/**
+ * Renames the variable, a name no other variable has: two variables may not
+ * share a name, and both the first and the last row are renamed.
+ */
+const renamed = (prefix: string) => {
+  let count = 0;
+  return async (page: Page, editor: Locator): Promise<void> => {
+    count += 1;
+    const field = editor.getByRole("textbox", { name: "Name", exact: true });
+    await field.fill(`${prefix} ${count}`);
+    await written(page, () => field.press("Enter"));
+  };
+};
+
 const SIZES = ["13", "14", "15", "16", "17"] as const;
 
 const KINDS: readonly Kind[] = [
@@ -281,7 +295,7 @@ const KINDS: readonly Kind[] = [
         panel.locator('[data-kind="fontFamily"]')
       ),
     // A font is chosen from a list: renaming it is its typed edit.
-    edit: typed("Name", ["Font 1", "Font 2", "Font 3", "Font 4", "Font 5"]),
+    edit: renamed("Font"),
   },
   {
     name: "a Default text row",
@@ -352,13 +366,7 @@ const ADDS: readonly { add: string; tab: RegExp; edit: Kind["edit"] }[] = [
   {
     add: "Add font weight",
     tab: /^(Type|Text)$/,
-    edit: typed("Name", [
-      "Weight 1",
-      "Weight 2",
-      "Weight 3",
-      "Weight 4",
-      "Weight 5",
-    ]),
+    edit: renamed("Weight"),
   },
   { add: "Add spacing", tab: /^Spacing$/, edit: KINDS[5]!.edit },
   { add: "Add radius", tab: /^Spacing$/, edit: KINDS[6]!.edit },
