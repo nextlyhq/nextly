@@ -45,6 +45,7 @@ import {
   menuLinksOf,
   type MenuLink,
 } from "./menu-links";
+import { MENU_LOOK_DEFAULTS, MenuLooks } from "./menu-looks";
 import { markOf, topMarkOf } from "./menu-marks";
 import {
   MENU_PHONE_PARTS,
@@ -323,6 +324,7 @@ async function renderMenu({
       {...menuLandmarkAttributes(phone, props.direction === "down")}
     >
       <MenuRules />
+      <MenuLooks partClass={partClass} />
       {phone === undefined ? (
         list
       ) : (
@@ -386,7 +388,7 @@ const MENU_PARTS = {
           display: "flex",
           flexWrap: "wrap",
           alignItems: "flex-start",
-          gap: "0.25rem 1rem",
+          // Its gap and alignment are the Menu's own values (`menu-looks.tsx`).
           listStyleType: "none",
           margin: NO_MARGIN,
           padding: { inlineStart: "0" },
@@ -405,7 +407,6 @@ const MENU_PARTS = {
           alignItems: "center",
           minHeight: "24px",
           minWidth: "24px",
-          color: "inherit",
           textDecoration: "none",
         },
       },
@@ -414,7 +415,7 @@ const MENU_PARTS = {
   },
   "current-link": {
     baseStyles: {
-      base: { base: { textDecoration: "underline 2px", fontWeight: 600 } },
+      base: { base: { textDecoration: "underline 2px" } },
     },
   },
   "current-area": {
@@ -441,6 +442,9 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     keywords: ["menu", "nav", "navigation", "links", "header"],
   },
   parts: MENU_PARTS,
+  // Its parts' looks, as Style values on the menu itself: defaults from the
+  // site's variables.
+  baseStyles: MENU_LOOK_DEFAULTS,
   props: {
     links: MENU_LINKS_PROP,
     phoneMenuOn: {
@@ -497,6 +501,9 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
     shadow: true,
     effects: true,
     position: true,
+    // Its parts: links in each state, the current link and area, a
+    // dropdown, the ☰ button and the phone panel.
+    menu: true,
   },
   // A navigation landmark of links: flow content that is interactive.
   contentModel: () => ({ is: ["flow", "interactive"] }),

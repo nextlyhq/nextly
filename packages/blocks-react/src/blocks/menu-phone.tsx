@@ -109,7 +109,7 @@ const MENU_PHONE_CSS: string = [
   `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
   ...CONTROLS.map(
     control =>
-      `nav ${control}:focus-visible{outline:2px solid currentColor;outline-offset:2px}`
+      `nav ${control}:focus-visible{outline:2px solid var(--nx-pb-menu-focus-ring,currentColor);outline-offset:2px}`
   ),
   `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
 ].join("");
@@ -149,7 +149,7 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
     at(
       [
         `${menu}>[${OPEN}]{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;min-width:44px}`,
-        `${panel}{display:block;box-sizing:border-box;position:fixed;inset:0 0 auto 0;margin:0;width:auto;max-width:none;max-height:100vh;overflow:auto;border:0;padding:.75rem 1rem 1.5rem;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
+        `${panel}{display:block;box-sizing:border-box;position:fixed;inset:0 0 auto 0;margin:0;width:auto;max-width:none;max-height:100vh;overflow:auto;border:0;opacity:1;transform:none;transition:opacity 160ms ease,transform 160ms ease}`,
         `${panel}:not(:popover-open){display:none}`,
         `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
         `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;max-height:none}`,
@@ -272,14 +272,12 @@ export function menuLandmarkAttributes(
   };
 }
 
-/** No space or edge of a button's own: the menu's words and colour. */
+/**
+ * A quiet outlined button: an edge in the site's border colour, and the
+ * menu's own type. Its colour, background, corners and padding are the
+ * Menu's Style values (`menu-looks.tsx`).
+ */
 const PLAIN_BUTTON = {
-  padding: {
-    blockStart: "0.25rem",
-    blockEnd: "0.25rem",
-    inlineStart: "0.5rem",
-    inlineEnd: "0.5rem",
-  },
   border: {
     width: {
       blockStart: "1px",
@@ -290,9 +288,6 @@ const PLAIN_BUTTON = {
     style: "solid",
     color: { $token: "color.border" },
   },
-  borderRadius: "8px",
-  backgroundColor: "transparent",
-  color: "inherit",
   fontFamily: "inherit",
   fontSize: "inherit",
   fontWeight: "inherit",
@@ -302,7 +297,8 @@ const PLAIN_BUTTON = {
 /**
  * The phone menu's parts, for the Menu to declare among its own, each styled
  * from the site's variables: "☰" and "Close" as quiet outlined buttons, and
- * the panel in the site's page colours with a hairline under it. None sets
+ * the panel in the site's text colour with a hairline under it; their
+ * colours, corners and padding are the Menu's Style values. None sets
  * `display`, `position` or `margin`: the rules above own those, per width
  * and per browser.
  */
@@ -315,7 +311,8 @@ export const MENU_PHONE_PARTS: Readonly<
     baseStyles: {
       base: {
         base: {
-          backgroundColor: { $token: "color.background" },
+          // The site's text on the Menu's Phone menu background.
+          backgroundColor: "var(--nx-pb-menu-panel-background)",
           color: { $token: "color.text" },
           border: {
             width: { blockEnd: "1px" },
