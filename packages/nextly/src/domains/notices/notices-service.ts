@@ -47,6 +47,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
+import { canonicalJson } from "../../shared/lib/canonical-json";
 import { uuidV7 } from "../../utils/uuid-v7";
 import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
@@ -372,30 +373,8 @@ export class NoticesService {
     input: RecordNoticeInput<TData>,
     tx?: NoticesWriter
   ): Promise<RecordNoticeResult> {
-    // A kind must be registered to be written, so nothing is stored that the
-    // reader could not show.
-    if (registeredNoticeKind(input.kind.key) !== input.kind) {
-      throw NextlyError.internal({
-        logContext: {
-          detail: `Notice kind "${input.kind.key}" is not registered. Register it with registerNoticeKind() from its feature's DI registration.`,
-          reason: "notice-kind-unregistered",
-          kind: input.kind.key,
-        },
-      });
-    }
-    const parsed = input.kind.data.safeParse(input.data);
-    if (!parsed.success) {
-      throw NextlyError.internal({
-        logContext: {
-          detail: `Notice data does not match kind "${input.kind.key}".`,
-          reason: "notice-data-invalid",
-          kind: input.kind.key,
-          issues: parsed.error.issues.map(issue => issue.path.join(".")),
-        },
-      });
-    }
-    assertReferencesFit(input.kind.key, input.subjectId, input.occurrence);
-    const data = jsonSnapshot(input.kind, parsed.data);
+    const parsed = checkedData(input);
+    const data = jsonSnapshot(input.kind, parsed);
     // Nobody is told of their own act. After the checks, so a bad call is
     // refused the same whoever makes it.
     if (input.actor !== undefined && input.actor === input.userId) {
@@ -408,7 +387,7 @@ export class NoticesService {
 
     const writer = tx ?? this.deps.db;
     const now = new Date();
-    const groupKey = groupKeyOf(input.kind, parsed.data);
+    const groupKey = groupKeyOf(input.kind, parsed);
     const row = {
       id: uuidV7(),
       userId: input.userId,
@@ -464,6 +443,9 @@ export class NoticesService {
    * @returns each person's write, in no particular order
    * @experimental
    */
+  // Public API for a kind that declares an audience. No core kind declares one
+  // yet, so only its tests call it, which the dead-code gate does not count.
+  // fallow-ignore-next-line unused-class-member
   async recordForAudience<TData>(
     input: RecordForAudienceInput<TData>
   ): Promise<RecordNoticeResult[]> {
@@ -864,17 +846,7 @@ export class NoticesService {
     for (const [key, subjects] of open) {
       const kind = registeredNoticeKind(key);
       if (kind?.intent !== "operational") continue;
-      const ids = [...subjects.keys()];
-      const fixed = new Set<string>();
-      if (kind.resolve !== undefined) {
-        // A kind that can tell answers for a gone subject too, and answers
-        // none when it cannot ask, so its link is not read as "gone" here.
-        for (const id of await kind.resolve(ids)) fixed.add(id);
-      } else if (kind.link !== undefined) {
-        const links = await kind.link(ids);
-        for (const id of ids) if (!links.has(id)) fixed.add(id);
-      }
-      for (const subjectId of fixed) {
+      for (const subjectId of await subjectsFixed(kind, [...subjects.keys()])) {
         for (const occurrence of subjects.get(subjectId) ?? []) {
           await this.closeAlerts(
             kind,
@@ -985,24 +957,8 @@ export class NoticesService {
       const known = links.get(row.kind) ?? null;
       const link = known?.get(row.subjectId) ?? null;
       const gone = known !== null && link === null;
-      const group =
-        row.groupKey !== null && isLive(row)
-          ? {
-              key: row.groupKey,
-              count: groupSizes.get(groupIdentity(row.kind, row.groupKey)) ?? 1,
-            }
-          : null;
-      const state = {
-        subject: { type: row.subjectType, id: row.subjectId, link, gone },
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-        readAt: row.readAt,
-        intent: row.intent,
-        critical: row.critical,
-        resolvedAt: row.resolvedAt,
-        doneAt: row.doneAt,
-        group,
-      };
+      const group = groupOf(row, groupSizes);
+      const state = stateOf(row, { link, gone }, group);
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
       const judged = readable.get(row.kind);
@@ -1107,6 +1063,83 @@ function groupKeyOf<TData>(
  * keys in one order, since a database may hand a stored object back with its
  * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
  */
+/**
+ * A write's snapshot, once its kind and references are found sound: a kind
+ * must be registered to be written, so nothing is stored that the reader
+ * could not show, and its data must match the kind's schema.
+ */
+function checkedData<TData>(input: RecordNoticeInput<TData>): TData {
+  if (registeredNoticeKind(input.kind.key) !== input.kind) {
+    throw NextlyError.internal({
+      logContext: {
+        detail: `Notice kind "${input.kind.key}" is not registered. Register it with registerNoticeKind() from its feature's DI registration.`,
+        reason: "notice-kind-unregistered",
+        kind: input.kind.key,
+      },
+    });
+  }
+  const parsed = input.kind.data.safeParse(input.data);
+  if (!parsed.success) {
+    throw NextlyError.internal({
+      logContext: {
+        detail: `Notice data does not match kind "${input.kind.key}".`,
+        reason: "notice-data-invalid",
+        kind: input.kind.key,
+        issues: parsed.error.issues.map(issue => issue.path.join(".")),
+      },
+    });
+  }
+  assertReferencesFit(input.kind.key, input.subjectId, input.occurrence);
+  return parsed.data;
+}
+
+/**
+ * Of these subjects with open alerts of `kind`, the ones whose problem is
+ * over: its `resolve` answers, and a kind that can tell answers for a gone
+ * subject too, and none when it cannot ask, so its link is not read as
+ * "gone" here. A kind without one is asked only whether the subject is gone.
+ */
+async function subjectsFixed<TData>(
+  kind: OperationalNoticeKind<TData>,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (kind.resolve !== undefined) return kind.resolve(ids);
+  if (kind.link === undefined) return new Set();
+  const links = await kind.link(ids);
+  return new Set(ids.filter(id => !links.has(id)));
+}
+
+/** The group a live row stands for, with its size, or `null` for one alone. */
+function groupOf(
+  row: NoticeRow,
+  groupSizes: ReadonlyMap<string, number>
+): NoticeView["group"] {
+  if (row.groupKey === null || !isLive(row)) return null;
+  return {
+    key: row.groupKey,
+    count: groupSizes.get(groupIdentity(row.kind, row.groupKey)) ?? 1,
+  };
+}
+
+/** What a view says of a row whatever its text: its subject, times and tab. */
+function stateOf(
+  row: NoticeRow,
+  subject: { link: string | null; gone: boolean },
+  group: NoticeView["group"]
+) {
+  return {
+    subject: { type: row.subjectType, id: row.subjectId, ...subject },
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    readAt: row.readAt,
+    intent: row.intent,
+    critical: row.critical,
+    resolvedAt: row.resolvedAt,
+    doneAt: row.doneAt,
+    group,
+  };
+}
+
 function sameSnapshot(stored: unknown, next: unknown): boolean {
   const read = typeof stored === "string" ? parsedOrSelf(stored) : stored;
   return canonicalJson(read) === canonicalJson(next);
@@ -1118,18 +1151,6 @@ function parsedOrSelf(text: string): unknown {
   } catch {
     return text;
   }
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner: unknown) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0
-          )
-        )
-      : inner
-  );
 }
 
 /** The notices a mark names, each once. */

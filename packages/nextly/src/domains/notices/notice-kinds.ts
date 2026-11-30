@@ -95,7 +95,7 @@ const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
  *
  * @experimental
  */
-export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
+type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
 
 /**
  * How a kind reaches people by default: in the app, by email, and when the
@@ -103,7 +103,7 @@ export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
  *
  * @experimental
  */
-export interface NoticeChannels {
+interface NoticeChannels {
   inApp?: boolean;
   email?: boolean;
   emailTiming?: NoticeEmailTiming;

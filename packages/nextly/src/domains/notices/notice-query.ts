@@ -148,6 +148,8 @@ export class NoticeQuery {
   }
 
   /** A page of rows, newest written first, each group as its newest member. */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async page(offset: number, limit: number): Promise<NoticeRow[]> {
     const t = this.table;
     const rows = await this.drizzle()
@@ -191,6 +193,8 @@ export class NoticeQuery {
    * {@link groupIdentity}: the count a collapsed row shows. One statement for
    * a page's groups.
    */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async groupSizes(
     groups: ReadonlyArray<{ kind: string; groupKey: string }>
   ): Promise<Map<string, number>> {
@@ -242,6 +246,8 @@ export class NoticeQuery {
    * the groups the live ones among them head: what the rows named stood for,
    * as a mark changes them.
    */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async idsWithGroups(among: readonly string[]): Promise<string[]> {
     if (among.length === 0) return [];
     const t = this.table;
