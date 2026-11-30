@@ -24,10 +24,14 @@ describe("the shared Direct API instance", () => {
   });
 
   it("does not refuse the checked default for it", () => {
-    // Without services registered it refuses for that reason instead: the
-    // control that the trust refusal above is not refusing every config.
-    expect(() => requireNextly({ overrideAccess: false })).not.toThrow(
-      expect.objectContaining({ code: "INVALID_INPUT" })
+    // Without services registered it refuses for that reason instead, by
+    // name: the control that the trust refusal above is not refusing every
+    // config.
+    expect(() => requireNextly({ overrideAccess: false })).toThrow(
+      expect.objectContaining({
+        code: "INTERNAL_ERROR",
+        publicMessage: expect.stringContaining("services not initialized"),
+      })
     );
   });
 
@@ -35,5 +39,14 @@ describe("the shared Direct API instance", () => {
     expect(new Nextly({ overrideAccess: true }).defaultConfig).toMatchObject({
       overrideAccess: true,
     });
+  });
+
+  it("reads an undefined default as checked, never as trust", () => {
+    // Forwarded from an optional, `undefined` would otherwise reach every
+    // reader that asks whether the default is anything but `false`.
+    expect(
+      new Nextly({ overrideAccess: undefined }).defaultConfig.overrideAccess
+    ).toBe(false);
+    expect(new Nextly().defaultConfig.overrideAccess).toBe(false);
   });
 });

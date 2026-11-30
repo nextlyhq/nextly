@@ -350,9 +350,10 @@ export class Nextly implements NextlyContext {
     refusePrincipalDefault(config);
     // Checked unless the caller asks for trust: a call that says nothing about
     // access is judged by the rules, and one that names nobody as a visitor.
+    // Only `true` is trust; an `undefined` forwarded from an optional is not.
     this.defaultConfig = {
-      overrideAccess: false,
       ...config,
+      overrideAccess: config.overrideAccess === true,
     };
 
     this.users = withLanguagesPinned(createUsersNamespace(this));

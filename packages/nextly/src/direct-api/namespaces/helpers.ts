@@ -285,7 +285,7 @@ export function accessOptions(config: DirectAPIConfig): AccessOptions {
  * the call by grants that were never the new user's. A call that names
  * `user: undefined` names nobody, and is refused.
  */
-function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
+export function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
   const supplied: DirectAPIConfig = { ...args };
   if (supplied.overrideAccess === undefined) delete supplied.overrideAccess;
   if ("user" in args && !("actor" in args)) supplied.actor = undefined;
@@ -343,7 +343,7 @@ export function checkedCaller(
   const access = accessOptions(
     mergeConfig(defaultConfig, suppliedByCall(args))
   );
-  if (access.overrideAccess !== false) return null;
+  if (access.overrideAccess === true) return null;
 
   const userId = access.user?.id;
   if (!userId) {
@@ -462,11 +462,12 @@ export async function checkedRoleChange<T>(
  * The same three fields, for one namespace operation calling another.
  *
  * A nested Direct API call re-enters `mergeConfig`, so anything the caller
- * leaves out is filled from the instance defaults — and `overrideAccess`
- * defaults to `true`. An operation that omits these does not inherit the
- * caller's restrictions, it discards them: a key scoped to update a row could
- * update it under its own grants and then read the result back with access
- * checks off entirely, past field redaction it was never allowed to see.
+ * leaves out is filled from the instance defaults, which may be trusted (an
+ * instance of one's own built with `overrideAccess: true`). An operation that
+ * omits these does not inherit the caller's restrictions, it discards them: a
+ * key scoped to update a row could update it under its own grants and then
+ * read the result back with access checks off entirely, past field redaction
+ * it was never allowed to see.
  *
  * Distinct from `accessOptions` because the boundary is different. A service
  * takes the caller's scope as `authenticatedScope`; a Direct API operation

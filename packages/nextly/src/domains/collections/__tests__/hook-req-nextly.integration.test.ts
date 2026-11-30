@@ -27,6 +27,7 @@ import {
   resetNextlyInstance,
   type Nextly,
 } from "../../../direct-api/nextly";
+import { NextlyError } from "../../../errors/nextly-error";
 import { resetEventBus } from "../../../events/event-bus";
 import { resetFilterRegistry } from "../../../filters";
 import { resetHookRegistry } from "../../../hooks/hook-registry";
@@ -162,13 +163,18 @@ describe("the harness's own handle is trusted, and the code under test is checke
     resetAll();
   });
 
-  /** Whether a create asking for nothing about access goes through on `nextly`. */
-  async function writes(nextly: Nextly, extra: object = {}): Promise<boolean> {
+  /**
+   * What a create asking for nothing about access comes to on `nextly`:
+   * "written", or the code it is refused with. Any other failure is thrown,
+   * so a broken write is never read as a refusal.
+   */
+  async function writes(nextly: Nextly, extra: object = {}): Promise<string> {
     try {
       await nextly.create({ collection: NOTES, data: { body: "x" }, ...extra });
-      return true;
-    } catch {
-      return false;
+      return "written";
+    } catch (error) {
+      if (NextlyError.is(error)) return error.code;
+      throw error;
     }
   }
 
@@ -185,14 +191,16 @@ describe("the harness's own handle is trusted, and the code under test is checke
 
     // The control: the harness handle writes, so a refusal below is the
     // product instance's default, not a collection that refuses everyone.
-    expect(await writes(current.nextly)).toBe(true);
+    expect(await writes(current.nextly)).toBe("written");
     // What `getNextly()`, `requireNextly()` and a hook's `req.nextly` hand
     // code under test: checked, and a call naming nobody is a visitor's.
-    expect(await writes(requireNextly())).toBe(false);
+    expect(await writes(requireNextly())).toBe("AUTH_REQUIRED");
     expect(await writes(container.get("nextlyDirectAPI") as Nextly)).toBe(
-      false
+      "AUTH_REQUIRED"
     );
     // The checked view, from the harness handle, when a test asks for it.
-    expect(await writes(current.nextly, { overrideAccess: false })).toBe(false);
+    expect(await writes(current.nextly, { overrideAccess: false })).toBe(
+      "AUTH_REQUIRED"
+    );
   });
 });

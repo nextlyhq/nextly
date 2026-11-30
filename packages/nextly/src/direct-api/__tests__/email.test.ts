@@ -203,7 +203,7 @@ describe("Direct API - Email templates namespace", () => {
     const createTemplate = vi.fn().mockResolvedValue({ id: "t1" });
     const ctx = {
       emailTemplateService: { createTemplate },
-      defaultConfig: {},
+      defaultConfig: { overrideAccess: true },
     } as unknown as NextlyContext;
     const blocks = {
       version: 1 as const,
