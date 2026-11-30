@@ -28,6 +28,8 @@ export interface AskContext {
   progress: string;
   /** Whether it is the first question shown, which has no Back. */
   first: boolean;
+  /** The ids of the shown questions before it, in order. */
+  before: readonly string[];
   /** The answers so far, defaults filled in. */
   answers: FlowAnswers;
   /** The answer it starts on: the one given before, or its default. */
@@ -161,7 +163,11 @@ export function createPromptFlow(
       return;
     }
     reported.add(question.section);
-    hooks.onSectionAnswered?.(question.section, answers);
+    // Only the questions asked so far: later ones hold defaults nobody chose.
+    const sofar = Object.fromEntries(
+      shown.slice(0, index + 1).map(q => [q.id, answers[q.id]])
+    );
+    hooks.onSectionAnswered?.(question.section, sofar);
   };
 
   const run = async (
@@ -182,6 +188,7 @@ export function createPromptFlow(
       const outcome = await ask(question, {
         progress: progressLine(question, shown),
         first: index === 0,
+        before: shown.slice(0, index).map(q => q.id),
         answers,
         value: answers[question.id],
         ...(error ? { error } : {}),

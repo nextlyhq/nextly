@@ -45,28 +45,30 @@ function eraseUp(output: Writable, lines: number): void {
 }
 
 /**
- * An asker that draws each question in the terminal. After Back it clears
- * the question it leaves and the answered line of the one it returns to, so
- * the screen keeps one line per answered question. It only clears answered
- * lines it drew itself, so make one for each run of the flow.
+ * An asker that draws each question in the terminal. Above each question it
+ * keeps the answered lines of the questions before it, and clears any line
+ * it drew for a question at or after it (after Back, or when Skip to review
+ * brings the person back to an earlier answer), so the screen keeps one line
+ * per answered question. It only clears answered lines it drew itself, so
+ * make one for each run of the flow.
  */
 export function terminalAsker(terminal: FlowTerminal = {}): Asker {
   const output = terminal.output ?? process.stdout;
-  // The answered lines this asker has drawn and not cleared, newest last.
-  let drawn = 0;
+  // The questions whose answered lines this asker drew, top to bottom.
+  const lines: string[] = [];
   return async (question, context) => {
+    while (lines.length > 0 && !context.before.includes(lines.at(-1) ?? "")) {
+      eraseUp(output, 1);
+      lines.pop();
+    }
     // One column short of the width, so a full line never wraps.
     const columns = (output as { columns?: number }).columns;
     const width = columns ? columns - 1 : undefined;
     const outcome = await askQuestion(question, context, terminal, width);
     if (outcome.action === "continue") {
-      drawn += 1;
-    } else if (outcome.action === "back") {
-      // The blank line this question left, and the answered line of the
-      // question it goes back to, when this asker drew it.
-      eraseUp(output, drawn > 0 ? 2 : 1);
-      drawn = Math.max(0, drawn - 1);
-    } else if (outcome.action === "skip") {
+      lines.push(question.id);
+    } else if (outcome.action === "back" || outcome.action === "skip") {
+      // The blank line the question left as it closed.
       eraseUp(output, 1);
     }
     return outcome;

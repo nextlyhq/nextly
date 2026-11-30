@@ -99,7 +99,7 @@ const WEBSITE_DEFAULTS = {
 /** A flow on a fake terminal, recording what each question started on. */
 function setup(
   steps: Parameters<typeof scripted>[2],
-  options: { columns?: number } = {}
+  options: { columns?: number; questions?: FlowQuestion[] } = {}
 ) {
   const term = terminal(options);
   const contexts: AskContext[] = [];
@@ -110,14 +110,21 @@ function setup(
   };
   const driven = scripted(recording, term.input, steps);
   const sections: FlowSection[] = [];
+  const sectionAnswers: FlowAnswers[] = [];
   const cancels: CancelPlace[] = [];
   const hooks: PromptFlowHooks = {
-    onSectionAnswered: section => sections.push(section),
+    onSectionAnswered: (section, answers) => {
+      sections.push(section);
+      sectionAnswers.push(answers);
+    },
     onCancel: place => cancels.push(place),
   };
-  const flow = createPromptFlow(QUESTIONS, { ask: driven.ask, hooks });
+  const flow = createPromptFlow(options.questions ?? QUESTIONS, {
+    ask: driven.ask,
+    hooks,
+  });
   const ids = () => driven.asked.map(question => question.id);
-  return { term, flow, contexts, sections, cancels, ids };
+  return { term, flow, contexts, sections, sectionAnswers, cancels, ids };
 }
 
 const enter = [KEYS.enter];
@@ -442,6 +449,81 @@ describe("after Back and Skip", () => {
       startAt: "database",
     });
     expect(afterBack.split("\n")[0]).toBe("Review");
+  });
+});
+
+describe("the section hook", () => {
+  it("gets only the answers up to the section it reports", async () => {
+    const { flow, sectionAnswers } = setup([enter, enter, [KEYS.ctrlC]]);
+    await flow.run();
+    expect(sectionAnswers).toEqual([{ start: "website", name: "my-site" }]);
+  });
+});
+
+describe("after Skip jumps ahead", () => {
+  // A last question whose default can't be used, so Skip from earlier
+  // jumps past the questions between.
+  const WITH_REQUIRED_LAST: FlowQuestion[] = [
+    ...QUESTIONS,
+    {
+      id: "domain",
+      section: "Coding tools",
+      kind: "text",
+      title: "Domain",
+      default: "",
+      validate: value => (value ? undefined : "Give a domain"),
+    },
+  ];
+
+  it("keeps the answered lines above a question it jumped past", async () => {
+    let atTools = "";
+    const { term, flow, ids } = setup(
+      [
+        enter,
+        enter,
+        enter,
+        [KEYS.tab], // Skip from Features: Domain can't be used, so to Domain
+        [KEYS.shiftTab], // Back from Domain to Coding tools
+        () => {
+          atTools = term.screen();
+          return [KEYS.ctrlC];
+        },
+      ],
+      { questions: WITH_REQUIRED_LAST }
+    );
+    await flow.run();
+    expect(ids()).toEqual([
+      "start",
+      "name",
+      "database",
+      "features",
+      "domain",
+      "tools",
+    ]);
+    expect(atTools.split("\n").filter(line => line.startsWith("◇"))).toEqual([
+      "◇ Start from · Website",
+      "◇ Project name · my-site",
+      "◇ Database · SQLite",
+    ]);
+  });
+
+  it("clears the lines below a question it jumps back to", async () => {
+    let atName = "";
+    const { term, flow, ids } = setup([
+      enter, // Database
+      [KEYS.tab], // Skip from Features: the empty name, earlier, can't be used
+      () => {
+        atName = term.screen();
+        return [KEYS.ctrlC];
+      },
+    ]);
+    await flow.run({
+      given: { start: "website", name: "" },
+      startAt: "database",
+    });
+    expect(ids()).toEqual(["database", "features", "name"]);
+    expect(atName).not.toContain("◇ Database");
+    expect(atName).toContain("▲ Give the project a name");
   });
 });
 
