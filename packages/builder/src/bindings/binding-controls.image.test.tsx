@@ -344,7 +344,7 @@ describe("a bound image", () => {
     // The page reads the bound field's file, and its library alt text with
     // it: "no library file" would tell the author screen readers get none.
     mount({ mediaId: { $bind: "cover" } });
-    const note = await screen.findByText(/comes from a bound library file/);
+    const note = await screen.findByText(/comes from a connected library file/);
     expect(note.textContent).toMatch(/its own alt text is used/);
     // An entry may leave the field empty: with no fallback kept, the block's
     // own image is what visitors see then.
@@ -389,9 +389,9 @@ describe("a bound image", () => {
     await screen.findByRole("button", {
       name: "Image: connected to Gone of this post",
     });
-    const note = await screen.findByText(/comes from a bound field\./);
+    const note = await screen.findByText(/comes from a connected field\./);
     expect(note.textContent).toMatch(/an image address has none/);
-    expect(screen.queryByText(/comes from a bound library file/)).toBeNull();
+    expect(screen.queryByText(/comes from a connected library file/)).toBeNull();
     expect(screen.queryByText(/comes from an address/)).toBeNull();
   });
 
@@ -405,17 +405,17 @@ describe("a bound image", () => {
       {},
       [{ prop: "mediaId", path: "cover", fallback: { value: "m-9" } }]
     );
-    const note = await screen.findByText(/Visitors can't read the bound field/);
+    const note = await screen.findByText(/Visitors can't read the connected field/);
     expect(note.textContent).toMatch(/they see its fallback/);
     // The control is the upload test above: the same field, readable, gets
     // the library-file note.
-    expect(screen.queryByText(/comes from a bound library file/)).toBeNull();
+    expect(screen.queryByText(/comes from a connected library file/)).toBeNull();
   });
 
   it("says an empty upload field shows the binding's fallback, where it keeps one", async () => {
     // The control for the empty-field clause above: a fallback kept.
     mount({ mediaId: { $bind: "cover", fallback: ADDRESS } });
-    const note = await screen.findByText(/comes from a bound library file/);
+    const note = await screen.findByText(/comes from a connected library file/);
     expect(note.textContent).toMatch(
       /Where the field is empty, visitors see its fallback\./
     );
@@ -427,7 +427,7 @@ describe("a bound image", () => {
     mount({ mediaId: { $bind: "cover" } }, undefined, SOURCES, {}, [
       { prop: "mediaId", path: "cover" },
     ]);
-    const note = await screen.findByText(/Visitors can't read the bound field/);
+    const note = await screen.findByText(/Visitors can't read the connected field/);
     expect(note.textContent).toMatch(/they see the block's own image\./);
     expect(note.textContent).not.toMatch(/fallback/);
   });
@@ -437,7 +437,7 @@ describe("a bound image", () => {
     // naming different fields; one read shared while in flight cannot.
     const list = vi.fn(async () => SOURCES);
     mount({ mediaId: { $bind: "cover" } }, undefined, SOURCES, {}, [], list);
-    await screen.findByText(/comes from a bound library file/);
+    await screen.findByText(/comes from a connected library file/);
     expect(list).toHaveBeenCalledTimes(1);
   });
 
@@ -454,7 +454,7 @@ describe("a bound image", () => {
     expect(applied).toHaveLength(1);
     expect(storedProps()).toEqual({});
     expect(
-      await screen.findByText(/comes from a bound library file/)
+      await screen.findByText(/comes from a connected library file/)
     ).toBeTruthy();
   });
 
@@ -498,7 +498,7 @@ describe("a bound image", () => {
 
   it("offers no way back while a bound picture stores no alt of its own", async () => {
     mount({ mediaId: { $bind: "cover" } });
-    await screen.findByText(/comes from a bound library file/);
+    await screen.findByText(/comes from a connected library file/);
     expect(
       screen.queryByRole("button", {
         name: "Use the media library's alt text",

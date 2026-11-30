@@ -37,11 +37,6 @@
     "No variants yet. A variant is a named set of field values, like “Featured” or “Compact”, that each use of the component can choose.",
     "This component has no fields, so this variant presets nothing."
   ],
-  "packages/builder/src/inspector/content/image-controls.tsx": [
-    "Visitors can&apos;t read the bound field, so they see {…}. Type alt text to describe the image they see.",
-    "The image comes from a bound library file, so its own alt text is used. Where the field is empty, visitors see {…}. Type alt text to describe it here instead.",
-    "The image comes from a bound field. A library file it holds is described by its own alt text; an image address has none, so type alt text to describe it."
-  ],
   "packages/builder/src/inspector/instance-inspector.ts": [
     "Its fields are in the panel; the rest is edited on the component itself."
   ],

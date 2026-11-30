@@ -562,7 +562,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       openTable();
       const rowsInput2 = await screen.findByLabelText(/^rows/i);
       fireEvent.change(rowsInput2, { target: { value: "0" } });
-      fireEvent.click(screen.getByRole("button", { name: /^insert table$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^add table$/i }));
       expect(
         await screen.findByText("Rows must be between 1 and 20")
       ).toBeInTheDocument();
@@ -627,7 +627,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
         await screen.findByRole("heading", { name: "Add button link" })
       ).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: /^insert button$/i })
+        screen.getByRole("button", { name: /^add button$/i })
       ).toBeDisabled();
 
       const textInput = screen.getByLabelText(/^button text/i);
@@ -637,10 +637,10 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       fireEvent.change(textInput, { target: { value: "Documentation" } });
       fireEvent.change(urlInput, { target: { value: "javascript:alert(1)" } });
       expect(
-        screen.getByRole("button", { name: /^insert button$/i })
+        screen.getByRole("button", { name: /^add button$/i })
       ).toBeEnabled();
 
-      fireEvent.click(screen.getByRole("button", { name: /^insert button$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^add button$/i }));
       expect(
         await screen.findByText("Please enter a valid URL")
       ).toBeInTheDocument();
@@ -682,7 +682,7 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
 
       // Confirm is disabled while any button is missing text or a URL
       expect(
-        screen.getByRole("button", { name: /^insert button group$/i })
+        screen.getByRole("button", { name: /^add button group$/i })
       ).toBeDisabled();
 
       // Non-empty but invalid URL leaves confirm enabled so the error
@@ -696,11 +696,11 @@ describe("RichTextInput — insert dialogs shell characterization", () => {
       fireEvent.change(textInputs[1], { target: { value: "Blog" } });
       fireEvent.change(urlInputs[1], { target: { value: "/blog" } });
       expect(
-        screen.getByRole("button", { name: /^insert button group$/i })
+        screen.getByRole("button", { name: /^add button group$/i })
       ).toBeEnabled();
 
       fireEvent.click(
-        screen.getByRole("button", { name: /^insert button group$/i })
+        screen.getByRole("button", { name: /^add button group$/i })
       );
       expect(
         await screen.findByText("Button 1: Please enter a valid URL")

@@ -122,7 +122,7 @@ describe("the overview's bindings to fix", () => {
     const notice = screen.getByTestId("overview-bindings");
     expect(notice.textContent).toContain("2 connected fields to fix.");
     expect(notice.textContent).toContain(
-      "A field changed after these blocks were bound to it."
+      "A field changed after these blocks were connected to it."
     );
     expect(
       within(notice).getByRole("link", { name: "Review" }).getAttribute("href")

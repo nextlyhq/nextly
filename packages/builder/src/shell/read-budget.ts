@@ -142,7 +142,7 @@ export function readBudgetName(report: PageReadReport | undefined): string {
 }
 
 /** The meter's words and name when the count could not be made. */
-export const COUNT_FAILED_NAME = `${PAGE_LOADS_WORDS.countFailed}. Retry`;
+export const COUNT_FAILED_NAME: string = `${PAGE_LOADS_WORDS.countFailed}. Retry`;
 
 /** One block drawn without its data, with every read it went without. */
 export interface UnreadRow {

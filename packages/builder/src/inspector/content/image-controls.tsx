@@ -608,7 +608,7 @@ function BoundPictureAltNote({
   if (unreadable !== undefined) {
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="unreadable">
-        Visitors can&apos;t read the bound field, so they see{" "}
+        Visitors can&apos;t read the connected field, so they see{" "}
         {instead(unreadable.fallback !== undefined)}. Type alt text to describe
         the image they see.
       </p>
@@ -620,7 +620,7 @@ function BoundPictureAltNote({
     // an empty one shows what the binding falls back to, so the note says so.
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="media">
-        The image comes from a bound library file, so its own alt text is used.
+        The image comes from a connected library file, so its own alt text is used.
         Where the field is empty, visitors see{" "}
         {instead("fallback" in binding && binding.fallback !== undefined)}. Type
         alt text to describe it here instead.
@@ -641,7 +641,7 @@ function BoundPictureAltNote({
   }
   return (
     <p className="nx-inspector__note" id={id}>
-      The image comes from a bound field. A library file it holds is described
+      The image comes from a connected field. A library file it holds is described
       by its own alt text; an image address has none, so type alt text to
       describe it.
     </p>
