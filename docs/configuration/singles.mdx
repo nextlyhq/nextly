@@ -195,11 +195,11 @@ Configure how the single appears in the admin panel via the `admin` property.
 
 | Property       | Type      | Default    | Description                                                                            |
 | -------------- | --------- | ---------- | -------------------------------------------------------------------------------------- |
-| `group`        | `string`  | None       | Sidebar group name.                                                                    |
+| `group`        | `string`  | None       | The Content menu group, written as shown (`group: "Site"`). See [Content menu groups](/docs/configuration/collections#content-menu-groups). |
 | `icon`         | `string`  | None       | Lucide icon name (e.g. `"Settings"`, `"Menu"`, `"Home"`).                              |
 | `hidden`       | `boolean` | `false`    | Hide from sidebar navigation (still reachable via direct URL and API).                 |
 | `order`        | `number`  | `100`      | Sort order within sidebar group (lower = higher).                                      |
-| `sidebarGroup` | `string`  | None       | Custom sidebar group slug; moves the entry from its default section to a custom group. |
+| `sidebarGroup` | `string`  | None       | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `description`  | `string`  | None       | Help text below the single title.                                                      |
 | `opensIn`      | `string`  | Main field | Experimental. See [Where a Single opens](#where-a-single-opens).                       |
 
