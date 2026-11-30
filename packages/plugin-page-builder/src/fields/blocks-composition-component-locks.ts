@@ -10,8 +10,6 @@
  */
 import {
   contentOnlyExposures,
-  isPlainRecord,
-  MAX_ENVELOPE_ENTRIES,
   variantLockChanges,
   variantNamesIn,
   type BlockDocument,
@@ -27,6 +25,7 @@ import type {
 import type { ComponentStoreAddress } from "../component-cycle-guard";
 import {
   heldLibrary,
+  holdsStyleProperty,
   type BoundedReader,
   type HeldLibrary,
 } from "../composition-reading";
@@ -73,9 +72,10 @@ export async function judgeVariantLocks(args: {
     read,
     setup.limits
   );
-  // With the site's styles where the component has a style property, so a
-  // variant's new block style on a locked block is a change; read only then.
-  const namedClasses = hasStyleProperty(document)
+  // With the site's styles where the component, or one it places, has a
+  // style property, so a variant's new block style on a locked block (its
+  // own, or one it sets on a nested component) is a change; read only then.
+  const namedClasses = holdsStyleProperty([document, ...library.held.values()])
     ? (await setup.siteDefinitions?.())?.classes
     : undefined;
   const changes = variantLockChanges(document, newest, {
@@ -87,17 +87,6 @@ export async function judgeVariantLocks(args: {
   for (const change of changes) {
     report.add(LAYERS_LOCK_CHANGED, `${label}: ${variantLockMessage(change)}`);
   }
-}
-
-/** Whether a component document declares a block style property. */
-function hasStyleProperty(document: BlockDocument): boolean {
-  const exposed: unknown = (document as { exposed?: unknown }).exposed;
-  return (
-    Array.isArray(exposed) &&
-    exposed
-      .slice(0, MAX_ENVELOPE_ENTRIES)
-      .some(entry => isPlainRecord(entry) && entry.type === "style")
-  );
 }
 
 /** Whether a field is kept per language. */

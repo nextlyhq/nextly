@@ -11,9 +11,7 @@
  */
 import {
   componentIdsIn,
-  isPlainRecord,
   MAX_COMPOSED_DEPTH,
-  MAX_ENVELOPE_ENTRIES,
   placementValueIssues,
   placementVariantIssues,
   variantStyleIssues,
@@ -31,6 +29,7 @@ import type { PluginFieldWrite } from "@nextlyhq/plugin-sdk";
 import {
   composeWithReads,
   heldLibrary,
+  holdsStyleProperty,
   type BoundedReader,
   type HeldLibrary,
 } from "../composition-reading";
@@ -146,7 +145,7 @@ export async function judgeOwnComposition(args: {
   // A copy's block style changes the block it lands on as the page draws
   // it, so the locks are judged with the site's styles wherever a component
   // the page places has a style property; they are read only then.
-  const namedClasses = definesStyleProperty(library)
+  const namedClasses = holdsStyleProperty(library.held.values())
     ? (await setup.siteDefinitions?.())?.classes
     : undefined;
   await judgePlacedLocks({
@@ -402,23 +401,6 @@ const PLACEMENT_VALUE_CODES: Readonly<Record<PlacementValueProblem, string>> = {
   "too-many-values": "PLACEMENT_VALUE_TOO_MANY",
   "unknown-style": "PLACEMENT_STYLE_UNKNOWN",
 };
-
-/**
- * Whether a component the library holds has a block style property, by a
- * bounded read of each one's stored envelope.
- */
-function definesStyleProperty(library: HeldLibrary): boolean {
-  for (const held of library.held.values()) {
-    const exposed: unknown = isPlainRecord(held) ? held.exposed : undefined;
-    if (!Array.isArray(exposed)) continue;
-    const count = Math.min(exposed.length, MAX_ENVELOPE_ENTRIES);
-    for (let at = 0; at < count; at += 1) {
-      const entry: unknown = exposed[at];
-      if (isPlainRecord(entry) && entry.type === "style") return true;
-    }
-  }
-  return false;
-}
 
 /** Nothing: what a style value is first judged against, to find any at all. */
 const NO_STYLES: readonly NamedClass[] = [];

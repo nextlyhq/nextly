@@ -2847,6 +2847,45 @@ describe("a copy's block style on a write", () => {
     ).toEqual([]);
   });
 
+  it("refuses an outer component's variant that sets a new style on a block a nested one locks", async () => {
+    const lockedChip = component(
+      [{ ...node("t"), classes: ["text-dark"], locked: true }],
+      { exposed: chip.exposed }
+    );
+    // The outer component relays the chip's Style through a setting of its
+    // own, which its Active variant sets.
+    const outer = (variants: Node) =>
+      component([placing("c", "chip")], {
+        exposed: [
+          {
+            id: "relay",
+            label: "Chip style",
+            nodeId: "c",
+            propPath: "overrides.look",
+            type: "text",
+          },
+        ],
+        variants,
+      });
+    const { readStored } = storeOf({
+      [COMPONENTS]: {
+        chip: { published: lockedChip },
+        outer: { published: outer({}) },
+      },
+    });
+    expect(
+      codes(
+        await judge(
+          outer({
+            active: { label: "Active", overrides: { relay: "text-yellow" } },
+          }),
+          write(readStored, COMPONENTS, "outer"),
+          { siteDefinitions }
+        )
+      )
+    ).toContain("layers-lock-changed");
+  });
+
   it("refuses a component's new variant style its block can't wear", async () => {
     const { readStored } = storeOf({});
     const withVariant = component(chip.nodes, {
