@@ -1070,6 +1070,23 @@ function RelFlag({
   );
 }
 
+/**
+ * What the new-tab switch stores. Off clears the target rather than storing
+ * `_self`: the same tab is what a link does with none. Unless the block's
+ * own default is a new tab, which a cleared target falls back to: then off
+ * is stored as `_self`, or it would not stay off.
+ */
+function newTabValue(
+  on: boolean,
+  target: string,
+  props: readonly EditableProp[]
+): string | undefined {
+  if (on) return "_blank";
+  const fallsBackToNewTab =
+    props.find(prop => prop.name === target)?.defaultValue === "_blank";
+  return fallsBackToNewTab ? "_self" : undefined;
+}
+
 /** A field drawn as it is, where the inspector offers no binding controls. */
 const asDrawn: BindableWrapper = (_name, field) => field;
 
@@ -1152,6 +1169,25 @@ function bindOptions(
   };
 }
 
+/** What the link's row is called: its prop's own label, else "Link". */
+function linkLabelOf(
+  linkProp: Pick<EditableProp, "name" | "schema"> | undefined
+): string {
+  return linkProp === undefined
+    ? "Link"
+    : propLabel(linkProp.name, linkProp.schema);
+}
+
+/** The props a pick writes together: the link, and an entry reference. */
+function destinationOf(group: LinkGroup): string[] {
+  return [
+    group.link,
+    ...(group.entry === undefined
+      ? []
+      : [group.entry.collection, group.entry.id]),
+  ];
+}
+
 /** The link's hint under it, read as its description, where it has one. */
 function LinkHint({
   id,
@@ -1204,8 +1240,7 @@ export function LinkGroupField({
     props.map(prop => [prop.name, prop.value ?? prop.defaultValue])
   );
   const linkProp = props.find(prop => prop.name === group.link);
-  const label =
-    linkProp === undefined ? "Link" : propLabel(linkProp.name, linkProp.schema);
+  const label = linkLabelOf(linkProp);
   const hint = linkHintOf(linkProp);
   const hintId = hint === undefined ? undefined : ownHintId;
   const value = linkValueOf(group, values);
@@ -1217,12 +1252,7 @@ export function LinkGroupField({
   // The destination is the link and, on a button, the entry reference that
   // replaces it: a pick writes them together, so it may change only when all
   // of them may. Otherwise the link is drawn held, pointing at the reason.
-  const destination = [
-    group.link,
-    ...(group.entry === undefined
-      ? []
-      : [group.entry.collection, group.entry.id]),
-  ];
+  const destination = destinationOf(group);
   const destinationWritable = destination.every(writable);
   // Something stored to clear: a link that is only the block's default has
   // none, and is changed by picking another rather than removed.
@@ -1282,18 +1312,11 @@ export function LinkGroupField({
               id={tabId}
               disabled={!writable(group.target)}
               checked={values[group.target] === "_blank"}
-              // Off clears the target rather than storing `_self`: the same
-              // tab is what a link does with none. Unless the block's own
-              // default is a new tab, which a cleared target falls back to:
-              // then off is stored as `_self`, or it would not stay off.
+              // What off stores: see `newTabValue`.
               onCheckedChange={on => {
                 const target = group.target;
                 if (target === undefined) return;
-                const fallsBackToNewTab =
-                  props.find(prop => prop.name === target)?.defaultValue ===
-                  "_blank";
-                const off = fallsBackToNewTab ? "_self" : undefined;
-                onCommitMany({ [target]: on ? "_blank" : off });
+                onCommitMany({ [target]: newTabValue(on, target, props) });
               }}
             />
           </div>

@@ -80,22 +80,38 @@ function newLink(fields: MenuLinkFields, id: string): MenuLink {
  */
 function withFields(link: MenuLink, fields: MenuLinkFields): MenuLink {
   const next: Record<string, unknown> = { ...link };
-  if ("entryId" in fields && fields.entryId !== undefined) {
-    delete next.href;
-  }
-  if ("href" in fields && fields.href !== undefined) {
-    delete next.entryCollection;
-    delete next.entryId;
-  }
-  for (const [name, value] of Object.entries(fields)) {
-    if (value === undefined || value === "") {
-      if (name === "label") next.label = "";
-      else delete next[name];
-    } else {
-      next[name] = name === "label" ? String(value).trim() : value;
-    }
-  }
+  for (const name of clearedBy(fields)) delete next[name];
+  for (const [name, value] of Object.entries(fields))
+    setField(next, name, value);
   return next as unknown as MenuLink;
+}
+
+/**
+ * The fields a change clears beside its own: a picked page clears a typed
+ * address, and a typed address clears a picked page.
+ */
+function clearedBy(fields: MenuLinkFields): string[] {
+  if (fields.entryId !== undefined) return ["href"];
+  if (fields.href !== undefined) return ["entryCollection", "entryId"];
+  return [];
+}
+
+/**
+ * One field set on a link being written: empty removes it, and a label is
+ * trimmed, an empty one left as no label at all.
+ */
+function setField(
+  link: Record<string, unknown>,
+  name: string,
+  value: unknown
+): void {
+  if (name === "label") {
+    link.label = typeof value === "string" ? value.trim() : "";
+  } else if (value === undefined || value === "") {
+    delete link[name];
+  } else {
+    link[name] = value;
+  }
 }
 
 /** Where a link is: its top link's index, and its own among the sub-links. */
