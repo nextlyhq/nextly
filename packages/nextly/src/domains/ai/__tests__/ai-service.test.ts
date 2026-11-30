@@ -1052,7 +1052,16 @@ describe("one usage event per stream, however it ends", () => {
     ]();
     await iterator.next();
     await iterator.next();
+    let settled = false;
     const atEnd = iterator.next();
+    void atEnd.then(
+      () => (settled = true),
+      () => (settled = true)
+    );
+    // The read passes the end of the text and waits on the usage, still
+    // pending, before the usage fails: the failure arrives during the wait.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).toBe(false);
     fail(new Error("usage lost late"));
     await expect(atEnd).rejects.toThrow("usage lost late");
     expect(events.map(e => e.result)).toEqual(["failed"]);
