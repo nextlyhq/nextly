@@ -92,19 +92,32 @@ describe("the containers that can be links", () => {
       role: "content",
       type: "text",
       section: "Link",
+      // No preset renders the label yet, and its note says so.
+      hint: "Saved now. Screen readers use it once linked blocks name their links with it.",
     });
   });
 
   it.each([
     [box, "box"],
     [card, "card"],
-    [column, "column"],
-  ])("says a visitor can click anywhere on the block", (block, word) => {
-    const settings = linkSettingsOf(block as AnyBlockDefinition) as {
+  ])(
+    "says a visitor can click anywhere on a block that draws its link",
+    (block, word) => {
+      const settings = linkSettingsOf(block as AnyBlockDefinition) as {
+        link?: { hint?: string };
+      };
+      expect(settings.link?.hint).toBe(
+        `Visitors can click anywhere on the ${word}.`
+      );
+    }
+  );
+
+  it("says a Column's link is saved, as the column still draws its own tag", () => {
+    const settings = linkSettingsOf(column as AnyBlockDefinition) as {
       link?: { hint?: string };
     };
     expect(settings.link?.hint).toBe(
-      `Visitors can click anywhere on the ${word}.`
+      "Saved now. Visitors can click the column once columns draw their links."
     );
   });
 

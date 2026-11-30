@@ -106,8 +106,9 @@ export const column: BlockDefinition<ContainerProps, PageContext> = defineBlock(
       as: htmlTagProp(["div"]),
       ...CONTENT_WIDTH_PROPS,
       // A whole-column link, the same setting and the same stored values as
-      // a Box's and a Card's.
-      ...containerLinkProps("column"),
+      // a Box's and a Card's. Stored, not drawn yet: the column renders its
+      // own tag, so its Link says the link is saved.
+      ...containerLinkProps("column", false),
     },
     defaultProps: COLUMN_DEFAULT_PROPS,
     example: { props: { as: "div" } },

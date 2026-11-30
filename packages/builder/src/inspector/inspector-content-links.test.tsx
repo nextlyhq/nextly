@@ -173,15 +173,28 @@ function onPlatform(platform: string): void {
 
 describe("a container's Link", () => {
   it.each([
-    ["box", "box", "Pricing plans"],
-    ["card", "card", "https://example.com/tour"],
-    ["col", "column", "Our harbour"],
+    ["box", "Visitors can click anywhere on the box.", "Pricing plans"],
+    [
+      "card",
+      "Visitors can click anywhere on the card.",
+      "https://example.com/tour",
+    ],
+    // A column stores its link and does not draw it yet, and says so.
+    [
+      "col",
+      "Saved now. Visitors can click the column once columns draw their links.",
+      "Our harbour",
+    ],
   ])(
-    "on the %s says it is clickable anywhere, with a label showing today's name",
-    (id, word, name) => {
+    "on the %s says what a visitor can click, with a label showing today's name",
+    (id, line, name) => {
       const link = linkOf(id);
+      expect(within(link).getByText(line)).toBeTruthy();
+      // The label's note: stored, not read aloud yet.
       expect(
-        within(link).getByText(`Visitors can click anywhere on the ${word}.`)
+        within(link).getByText(
+          "Saved now. Screen readers use it once linked blocks name their links with it."
+        )
       ).toBeTruthy();
       const label = within(link).getByRole("textbox", {
         name: "Screen reader label",

@@ -259,11 +259,18 @@ export function containerContentModel(props: ContainerProps): ContentModel {
  * Content › Link for where it goes, how it opens and what it is called; the
  * relationship is HTML a visitor never reads, so Advanced › HTML.
  *
+ * The panel says only what the published page does: a preset that does not
+ * draw its link yet says the link is saved, and the label says it is not
+ * read aloud yet, since no preset renders it.
+ *
  * @param block - what the author calls the block, in lower case ("card"),
  *   for the line under its Link that says what a visitor can click.
+ * @param drawsLink - whether the preset draws its link on the page; `false`
+ *   for one that stores it and draws its own tag.
  */
 export function containerLinkProps(
-  block: string
+  block: string,
+  drawsLink = true
 ): Readonly<
   Record<
     "link" | "entryCollection" | "entryId" | "target" | "linkLabel" | "rel",
@@ -276,7 +283,9 @@ export function containerLinkProps(
       role: "content",
       type: "url",
       section: "Link",
-      hint: `Visitors can click anywhere on the ${block}.`,
+      hint: drawsLink
+        ? `Visitors can click anywhere on the ${block}.`
+        : `Saved now. Visitors can click the ${block} once ${block}s draw their links.`,
     },
     entryCollection: { ...LINK_PROPS.entryCollection, section: "Link" },
     entryId: { ...LINK_PROPS.entryId, section: "Link" },
@@ -288,6 +297,7 @@ export function containerLinkProps(
       role: "content",
       type: "text",
       section: "Link",
+      hint: "Saved now. Screen readers use it once linked blocks name their links with it.",
     },
     rel: { ...LINK_PROPS.rel, group: "advanced" },
   };
