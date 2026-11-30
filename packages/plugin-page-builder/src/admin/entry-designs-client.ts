@@ -255,9 +255,6 @@ const EVERY_ARTICLE_PART: readonly ArticlePart[] = [
   "body",
 ];
 
-/** Blank's line, also Article's where it would connect nothing. */
-const BLANK_SAYS = "An empty canvas. Connect fields as you go.";
-
 /** `words` as one list: "a", "a and b", "a, b and c". */
 function listed(words: readonly string[]): string {
   const last = words.at(-1) ?? "";
@@ -303,12 +300,12 @@ export const TEMPLATE_CREATE_WORDS = {
    */
   articleSays: (connects: readonly ArticlePart[] | null): string => {
     const parts = connects ?? EVERY_ARTICLE_PART;
-    if (parts.length === 0) return BLANK_SAYS;
+    if (parts.length === 0) return TEMPLATE_CREATE_WORDS.blankSays;
     const names = parts.map(part => ARTICLE_PART_WORDS[part]);
     return `${capitalized(listed(names))}, already connected`;
   },
   blank: "Blank",
-  blankSays: BLANK_SAYS,
+  blankSays: "An empty canvas. Connect fields as you go.",
   savedDraft: "Saved as a draft.",
   cancel: "Cancel",
   create: "Create and open builder",
