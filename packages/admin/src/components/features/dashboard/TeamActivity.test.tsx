@@ -8,7 +8,7 @@
  */
 import type { SizeTier } from "@nextlyhq/ui/format";
 import type { CoreListWidgetData } from "nextly/core-widget-data";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
@@ -30,6 +30,24 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
 }));
 afterEach(() => {
   mockBranding = {};
+});
+
+/**
+ * The screen as wide as `wide` says: whether the query for the whole phrase (Tailwind's `xl`,
+ * 80rem) matches. The setup's stub matches nothing, so each test says which it means; the
+ * cards below are drawn wide unless a test says otherwise.
+ */
+const setupMatchMedia = window.matchMedia;
+function screenIsWide(wide: boolean) {
+  window.matchMedia = (query: string): MediaQueryList =>
+    ({
+      ...setupMatchMedia(query),
+      matches: wide && query === "(min-width: 80rem)",
+    }) as MediaQueryList;
+}
+beforeEach(() => screenIsWide(true));
+afterEach(() => {
+  window.matchMedia = setupMatchMedia;
 });
 
 /**
@@ -333,6 +351,73 @@ describe("the Team activity card", () => {
       expect.stringContaining("Ana saved Doc 4"),
       expect.stringContaining("Malik, Sara saved Doc 5"),
     ]);
+  });
+
+  describe("below the width that holds the whole phrase", () => {
+    beforeEach(() => screenIsWide(false));
+
+    /** Each drawn row's title, meta line and spoken form, in order. */
+    const rowsSaid = () =>
+      screen.getAllByTestId("entity-row").map(entry => ({
+        title: within(entry).getByTestId("entity-row-title").textContent,
+        meta: within(entry).queryByTestId("entity-row-meta")?.textContent,
+        spoken: entry.querySelector(".sr-only")?.textContent,
+      }));
+
+    it("keeps who acted in the title and moves how it arrived to the meta line, saying it all aloud", () => {
+      draw([
+        row(1, {
+          agentName: "Claude Code",
+          door: "command",
+          approvedVia: "phone",
+        }),
+        row(2, { door: "local" }),
+        row(3, {
+          actorType: "system",
+          userId: "deployment",
+          userName: null,
+          userEmail: null,
+          door: "deploy",
+          deploymentHost: "Vercel build",
+          deploymentCommit: "3f2a1c9d8e7b",
+          approvedVia: "admin",
+        }),
+        row(4),
+      ]);
+      const said = rowsSaid();
+      expect(said.map(r => r.title)).toEqual([
+        // The agent's own clause stays in its sentence, closed so the verb is the agent's.
+        expect.stringContaining("Claude Code, for Ana, saved Doc 1"),
+        expect.stringContaining("Ana saved Doc 2"),
+        expect.stringContaining(
+          "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
+        ),
+        expect.stringContaining("Ana saved Doc 4"),
+      ]);
+      expect(said.map(r => r.meta)).toEqual([
+        "approved on phone · posts",
+        "from the command line · posts",
+        "approved in the admin · posts",
+        "posts",
+      ]);
+      // Heard as the whole sentence, clauses in place; a row with none reads well as seen.
+      expect(said.map(r => r.spoken)).toEqual([
+        "Claude Code, for Ana, approved on phone, saved Doc 1",
+        "Ana, from the command line, saved Doc 2",
+        "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3",
+        undefined,
+      ]);
+    });
+
+    it("says a run's count in the title and aloud, with the clauses heard in place", () => {
+      draw([row(1, { door: "local", count: 3 })]);
+      const [said] = rowsSaid();
+      expect(said?.title).toContain("Ana saved Doc 1 · 3 times");
+      expect(said?.meta).toBe("from the command line · posts");
+      expect(said?.spoken).toBe(
+        "Ana, from the command line, saved Doc 1, 3 times"
+      );
+    });
   });
 
   describe("a deletion", () => {

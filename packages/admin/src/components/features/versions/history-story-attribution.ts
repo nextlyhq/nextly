@@ -93,32 +93,72 @@ function deploymentName(attribution: ActorAttributionWords): string | null {
   return `Deployment (${host}, commit ${commit})`;
 }
 
+/**
+ * Who acted, in parts: the lead, and the clauses that follow it. The one
+ * place the phrase is built; the whole phrase joins the parts with commas,
+ * and a narrow row shows the lead in its sentence and the clauses beneath.
+ */
+export interface ActorPhraseParts {
+  /**
+   * Who acted: the actor, the agent for the person (or with the key), or a
+   * deployment named in the actor's place.
+   */
+  lead: string;
+  /**
+   * Whether the lead carries a clause of its own ("Claude Code, for Ana"),
+   * so a sentence closes it with a comma before its verb.
+   */
+  leadHasClause: boolean;
+  /** "from the command line" when it ran there, then the approval clause. */
+  clauses: string[];
+}
+
+/**
+ * The phrase's parts. A deployment is named in place of the actor, with the
+ * approval clause when one was given (its own commas are inside its
+ * parentheses); otherwise the actor, or the agent for them, then where it
+ * ran and the approval clause.
+ */
+export function actorPhraseParts(
+  actor: string,
+  attribution: ActorAttributionWords
+): ActorPhraseParts {
+  const approval = approvalClause(attribution);
+  const deployment = deploymentName(attribution);
+  if (deployment) {
+    return {
+      lead: deployment,
+      leadHasClause: false,
+      clauses: approval ? [approval] : [],
+    };
+  }
+  const lead = attribution.agentName
+    ? `${attribution.agentName}, ${attribution.actorIsKey ? "with" : "for"} ${actor}`
+    : actor;
+  const clauses: string[] = [];
+  if (attribution.door === "local") clauses.push("from the command line");
+  if (approval) clauses.push(approval);
+  return { lead, leadHasClause: Boolean(attribution.agentName), clauses };
+}
+
+/**
+ * The lead as the subject of a sentence: closed with a comma when it carries
+ * a clause of its own ("Claude Code, for Ana, saved Doc 1"), so the verb
+ * reads as the agent's.
+ */
+export function leadSubject(parts: ActorPhraseParts): string {
+  return parts.leadHasClause ? `${parts.lead},` : parts.lead;
+}
+
 /** The phrase, and whether it added clauses to the actor's own name. */
 function phraseOf(
   actor: string,
   attribution: ActorAttributionWords
 ): { text: string; clauses: boolean } {
-  const approval = approvalClause(attribution);
-  const deployment = deploymentName(attribution);
-  // A deployment is named in place of the actor, with where its approval was
-  // given when one was: its own commas are inside its parentheses.
-  if (deployment) {
-    return approval
-      ? { text: `${deployment}, ${approval}`, clauses: true }
-      : { text: deployment, clauses: false };
-  }
-  const parts: string[] = [];
-  if (attribution.agentName) {
-    const joined = attribution.actorIsKey ? "with" : "for";
-    parts.push(`${attribution.agentName}, ${joined} ${actor}`);
-  } else {
-    parts.push(actor);
-  }
-  if (attribution.door === "local") parts.push("from the command line");
-  if (approval) parts.push(approval);
+  const parts = actorPhraseParts(actor, attribution);
   return {
-    text: parts.join(", "),
-    clauses: Boolean(attribution.agentName) || parts.length > 1,
+    text: [parts.lead, ...parts.clauses].join(", "),
+    clauses: parts.leadHasClause || parts.clauses.length > 0,
   };
 }
 
