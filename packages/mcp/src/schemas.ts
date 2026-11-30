@@ -179,9 +179,16 @@ function toolInputSchema(
         },
       }
     : {};
+  // `limit` takes a default, so a list tool never requires it, whatever the
+  // operation's own schema says; its other required inputs stay required.
+  const required = Array.isArray(input.required) ? input.required : undefined;
+  const toolRequired = paged
+    ? required?.filter(key => key !== LIMIT_KEY)
+    : required;
   return frozen({
     ...input,
     type: "object",
+    ...(toolRequired === undefined ? {} : { required: toolRequired }),
     properties: { ...properties, ...paging, [FORMAT_KEY]: FORMAT_PROPERTY },
   });
 }

@@ -402,6 +402,49 @@
       "oldNames": ["get_old_name"]
     },
     {
+      "name": "get_summary",
+      "title": "Fixture summaries.get",
+      "description": "A fixture operation (summaries.get) for the adapter's tests.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": ["concise", "detailed"],
+            "default": "concise",
+            "description": "How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "done"],
+        "additionalProperties": false
+      },
+      "oldNames": []
+    },
+    {
       "name": "get_thing",
       "title": "Fixture things.get",
       "description": "A fixture operation (things.get) for the adapter's tests.",

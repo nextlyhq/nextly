@@ -46,9 +46,10 @@ export function highestLevel(
 /**
  * The hints for `operation`:
  *
- * - read-only only when no run can rise above `read` and it destroys
- *   nothing, so a read that some inputs turn into a write, or a mislabelled
- *   read that removes data, is never run unasked;
+ * - read-only only when no run can rise above `read`, it destroys nothing and
+ *   it spends none of the site's AI budget, so a read that some inputs turn
+ *   into a write, a mislabelled read that removes data, or one whose every
+ *   call costs budget, is never run unasked;
  * - destructive when it removes or overwrites data that exists;
  * - idempotent when it is read-only (reading twice changes nothing) or says
  *   running it twice changes nothing more;
@@ -58,8 +59,8 @@ export function highestLevel(
 export function hintsFor(
   operation: Pick<AgentOperation, "level" | "raise" | "effects">
 ): ToolHints {
-  const readOnly =
-    highestLevel(operation) === "read" && !operation.effects.destroys;
+  const { destroys, spendsAi } = operation.effects;
+  const readOnly = highestLevel(operation) === "read" && !destroys && !spendsAi;
   return {
     readOnlyHint: readOnly,
     destructiveHint: operation.effects.destroys,

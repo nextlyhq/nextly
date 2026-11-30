@@ -21,6 +21,8 @@ const EXPECTED: Readonly<
   get_renamed: [true, false, true, false],
   // read, but a raise rule can make a run a draft write: never read-only.
   get_raised: [false, false, true, false],
+  // read, but each call spends AI budget: neither read-only nor idempotent.
+  get_summary: [false, false, false, false],
   // draft: writes, so never read-only; idempotent only when it says so.
   create_draft: [false, false, false, false],
   update_draft: [false, false, true, false],

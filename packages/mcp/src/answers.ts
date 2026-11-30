@@ -109,9 +109,13 @@ export interface AnswerContext {
   };
 }
 
-/** `text` with the characters Markdown would read as markup escaped. */
+/** `text` on one line, with the characters Markdown would read as markup escaped. */
 function escapeInline(text: string): string {
-  return text.replace(/[\\`*_[\]<>#|!~]/g, character => `\\${character}`);
+  // A line break would end the line and let the rest read as the answer's
+  // own Markdown, so inline text stays on one line.
+  return text
+    .replace(/\r\n|\r|\n/g, " ")
+    .replace(/[\\`*_[\]<>#|!~]/g, character => `\\${character}`);
 }
 
 /**

@@ -800,6 +800,88 @@ describe("schemas from other libraries", () => {
   });
 });
 
+describe("after a tool that changes something has run", () => {
+  /** A one-tool door whose operation answers `result`. */
+  async function oneTool(level: "read" | "draft", result: unknown) {
+    const operation = {
+      ...KIND_OPERATIONS.create_draft!,
+      id: "one.run",
+      level,
+    };
+    const toolSet = buildToolSet(
+      {
+        operations: [operation],
+        toolNameOf: () => "run_one",
+        run: async () => ({ result }),
+      },
+      { door: "chat", table: [{ name: "run_one", operation: "one.run" }] }
+    );
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    return connected.client.callTool({
+      name: "run_one",
+      arguments: { id: "1" },
+    });
+  }
+
+  it("never tells the caller to try again when the answer fails after the change", async () => {
+    const result = await oneTool("draft", { id: "1", done: "yes" });
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).toContain("`INTERNAL_ERROR`");
+    expect(text).toContain("The action already ran, so don't call it again");
+    expect(text).not.toContain("Try again");
+  });
+
+  it("keeps the ordinary advice for a read", async () => {
+    const result = await oneTool("read", { id: "1", done: "yes" });
+    expect(textOf(result)).toContain("Try again in a moment");
+  });
+});
+
+describe("a list tool's page size", () => {
+  it("is never required, even when the operation's schema requires it", async () => {
+    const strict = {
+      ...FIND_ENTRIES,
+      id: "strict.find",
+      input: z
+        .object({
+          collection: z.string(),
+          limit: z.number().int(),
+          after: z.string().optional(),
+        })
+        .strict(),
+    };
+    const source = fixtureSource();
+    const toolSet = buildToolSet(
+      {
+        ...source,
+        operations: [strict],
+        toolNameOf: () => "find_strict",
+        run: (_op, input, caller: FixtureCaller) =>
+          source.run(FIND_ENTRIES, input, caller),
+      },
+      {
+        door: "chat",
+        table: [{ name: "find_strict", operation: "strict.find" }],
+      }
+    );
+    expect(toolSet.tools[0]?.inputSchema.required).toEqual(["collection"]);
+    const connected = await connectedClient(toolSet);
+    open.push(connected);
+    await connected.client.listTools();
+    const result = await connected.client.callTool({
+      name: "find_strict",
+      arguments: { collection: "posts" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(
+      (result.structuredContent as { page: { limit: number } }).page.limit
+    ).toBe(20);
+  });
+});
+
 describe("a call under an old name is checked like any other", () => {
   it("answers a result outside the operation's schema as an internal error", async () => {
     const source = fixtureSource();

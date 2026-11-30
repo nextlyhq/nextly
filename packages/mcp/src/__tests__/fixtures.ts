@@ -238,6 +238,12 @@ export const KIND_OPERATIONS: Readonly<Record<string, AgentOperation>> = {
     effects: { idempotent: true },
     raise: [{ level: "draft" }],
   }),
+  // A read whose every call spends the site's AI budget: never read-only.
+  get_summary: simpleOperation({
+    id: "summaries.get",
+    level: "read",
+    effects: { spendsAi: true },
+  }),
   run_webhook: simpleOperation({
     id: "webhooks.run",
     level: "critical",

@@ -527,11 +527,15 @@ function answerTooLarge(tool: ServedTool): NextlyError {
   });
 }
 
+/** What to do after a tool that changes something has run but its answer couldn't be sent. */
+const ALREADY_RAN =
+  "The action already ran, so don't call it again to see the answer: check what changed with a read tool instead.";
+
 /** What to do after an answer over the cap, for a read and for a tool that changes something. */
 function answerTooLargeNext(tool: ServedTool): string {
   return tool.annotations.readOnlyHint
     ? `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
-    : "The action already ran, so don't call it again to see the answer: check what changed with a read tool instead.";
+    : ALREADY_RAN;
 }
 
 /**
@@ -583,22 +587,31 @@ export function buildToolSet<Caller>(
         tool: tool.name,
         ...extra,
       });
+    let prepared: PreparedCall;
+    let outcome: OperationOutcome;
     try {
-      const prepared = await prepareCall(tool, args, maxInputElements);
-      if (isRefused(prepared)) {
-        return refuse(prepared.refused, {
-          ...(prepared.suggestions
-            ? { suggestions: prepared.suggestions }
-            : {}),
+      const checked = await prepareCall(tool, args, maxInputElements);
+      if (isRefused(checked)) {
+        return refuse(checked.refused, {
+          ...(checked.suggestions ? { suggestions: checked.suggestions } : {}),
         });
       }
-      const outcome = await source.run(
+      prepared = checked;
+      outcome = await source.run(
         tool.operation,
         prepared.input,
         binding.caller
       );
+    } catch (error) {
+      return refuse(error);
+    }
+    // From here the operation has run: a tool that changes something must not
+    // be told to try again whatever goes wrong now, or the change is made
+    // twice.
+    const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    try {
       const valid = await validResult(tool, outcome, binding.logger, requestId);
-      if (!valid) return refuse(NextlyError.internal());
+      if (!valid) return refuse(NextlyError.internal(), afterRun);
       const { data, format } = await answerData(
         tool,
         valid.result,
@@ -622,7 +635,7 @@ export function buildToolSet<Caller>(
         tool.outputSchema
       );
     } catch (error) {
-      return refuse(error);
+      return refuse(error, afterRun);
     }
   }
 
