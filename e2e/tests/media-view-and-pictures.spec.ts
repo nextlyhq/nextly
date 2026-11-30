@@ -196,25 +196,44 @@ test("on a cached revisit every picture is at full opacity in every frame its ti
   await railLink(page, DASHBOARD_LINK).click();
   await expect(page.locator(TILE_PICTURE)).toHaveCount(0);
 
-  // Sample every frame from before the click until the tiles have settled:
-  // the lowest opacity of a held picture whose tile is on the page.
+  // Sample every frame from before the click until every held picture has
+  // been on the page for 60 frames together (or 600 frames have passed): the
+  // lowest opacity of a held picture whose tile is on the page, and which
+  // held pictures were ever seen, so one that never mounts is not passed by
+  // being left out.
+  interface Sampling {
+    frames: number[];
+    seen: string[];
+    done: boolean;
+  }
   await page.evaluate(
     ([selector, srcs]) => {
       const heldSrcs = new Set(srcs);
-      const frames: number[] = [];
-      (window as unknown as { __frames: number[] }).__frames = frames;
+      const seen = new Set<string>();
+      const record: Sampling = { frames: [], seen: [], done: false };
+      (window as unknown as { __sampling: Sampling }).__sampling = record;
+      let ticks = 0;
+      let allShownFor = 0;
       const sample = () => {
+        ticks += 1;
         const shown = [...document.querySelectorAll(selector)].filter(image =>
           heldSrcs.has((image as HTMLImageElement).src)
         );
+        for (const image of shown) seen.add((image as HTMLImageElement).src);
         if (shown.length > 0) {
-          frames.push(
+          record.frames.push(
             Math.min(
               ...shown.map(image => Number(getComputedStyle(image).opacity))
             )
           );
         }
-        if (frames.length < 60) requestAnimationFrame(sample);
+        if (seen.size === heldSrcs.size) allShownFor += 1;
+        if (allShownFor >= 60 || ticks >= 600) {
+          record.seen = [...seen];
+          record.done = true;
+          return;
+        }
+        requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     },
@@ -224,19 +243,22 @@ test("on a cached revisit every picture is at full opacity in every frame its ti
   await expect
     .poll(() =>
       page.evaluate(
-        () => (window as unknown as { __frames: number[] }).__frames.length
+        () => (window as unknown as { __sampling: Sampling }).__sampling.done
       )
     )
-    .toBe(60);
+    .toBe(true);
 
-  const frames = await page.evaluate(
-    () => (window as unknown as { __frames: number[] }).__frames
+  const sampling = await page.evaluate(
+    () => (window as unknown as { __sampling: Sampling }).__sampling
   );
   test.info().annotations.push({
     type: "lowest opacity per frame",
-    description: frames.join(","),
+    description: sampling.frames.join(","),
   });
-  expect(frames.every(opacity => opacity === 1)).toBe(true);
+  // Every held picture was measured, and none was ever below full opacity.
+  expect(new Set(sampling.seen)).toEqual(new Set(held));
+  expect(sampling.frames.length).toBeGreaterThanOrEqual(60);
+  expect(sampling.frames.every(opacity => opacity === 1)).toBe(true);
 });
 
 /**
