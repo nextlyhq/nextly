@@ -517,6 +517,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       JSON.stringify(NextlyError.is(refused) && refused.publicData)
     ).toContain("not_supported");
+    // The field given is named.
+    expect(
+      JSON.stringify(NextlyError.is(refused) && refused.publicData)
+    ).toContain("values.slug");
     expect(await trashed(t, id)).toBe(1);
   });
 

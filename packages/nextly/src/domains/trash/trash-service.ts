@@ -645,15 +645,19 @@ async function recordFor(
  */
 export function refuseNewValues(values: unknown): void {
   if (values === undefined) return;
+  const message =
+    "A restore takes no new values. Free the value it names as taken (change it on the entry that holds it now), then restore again.";
+  // Each field given is named; anything else is named as the whole.
+  const fields =
+    typeof values === "object" && values !== null && !Array.isArray(values)
+      ? Object.keys(values)
+      : [];
   throw NextlyError.validation({
-    errors: [
-      {
-        path: "values",
-        code: "not_supported",
-        message:
-          "A restore takes no new values. Free the value it names as taken (change it on the entry that holds it now), then restore again.",
-      },
-    ],
+    errors: (fields.length > 0 ? fields : [""]).map(field => ({
+      path: field === "" ? "values" : `values.${field}`,
+      code: "not_supported",
+      message,
+    })),
   });
 }
 
