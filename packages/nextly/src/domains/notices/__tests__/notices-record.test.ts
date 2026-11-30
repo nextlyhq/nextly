@@ -16,9 +16,13 @@ afterEach(() => clearNoticeKindsForTests());
 
 const kind = defineNoticeKind({
   key: "test.plain",
+  intent: "activity",
+  label: "Plain",
   subjectType: "thing",
-  data: z.object({ n: z.number() }),
+  data: z.object({ n: z.number(), word: z.string().optional() }),
   render: data => ({ title: `Thing ${data.n}` }),
+  // Filed by its word, where it has one.
+  group: data => data.word ?? null,
 });
 
 function service(upsert: () => Promise<unknown>): NoticesService {
@@ -84,6 +88,8 @@ describe("recording a notice inside the caller's transaction", () => {
     );
     const tx: NoticesWriter = {
       upsert: upsert as unknown as NoticesWriter["upsert"],
+      select: async () => [],
+      updateCount: async () => 0,
     };
     return { svc, tableExists, tx, upsert };
   }
@@ -104,5 +110,94 @@ describe("recording a notice inside the caller's transaction", () => {
     expect(tableExists).not.toHaveBeenCalled();
     expect(upsert).not.toHaveBeenCalled();
     expect(result).toEqual({ created: false, id: null });
+  });
+});
+
+describe("a repeat of a notice already recorded", () => {
+  /** A database whose row for this identity stands with `stored` as its snapshot. */
+  function standing(stored: unknown) {
+    registerNoticeKind(kind);
+    const updateCount = vi.fn(async () => 1);
+    const upsert = vi.fn(async () => ({ id: "earlier" }));
+    const svc = new NoticesService({
+      db: {
+        dialect: "sqlite",
+        tableExists: async () => true,
+        upsert,
+        select: async () => [{ data: stored }],
+        count: async () => 0,
+        delete: async () => 0,
+        updateCount,
+      } as never,
+    });
+    return { svc, updateCount, upsert };
+  }
+
+  it("changes nothing when its snapshot is the same, whatever order the database keeps its keys in", async () => {
+    const { svc, updateCount } = standing({ word: "a", n: 1 });
+    const result = await svc.record({ ...notice, data: { n: 1, word: "a" } });
+    expect(result).toEqual({ created: false, id: "earlier" });
+    expect(updateCount).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when the database hands the same snapshot back as text", async () => {
+    const { svc, updateCount } = standing(JSON.stringify({ n: 1 }));
+    await svc.record(notice);
+    expect(updateCount).not.toHaveBeenCalled();
+  });
+
+  it("replaces it when its snapshot changed: new text, moved up, unread again, not Done", async () => {
+    const { svc, updateCount } = standing({ n: 1 });
+    const result = await svc.record({ ...notice, data: { n: 2, word: "b" } });
+    expect(result).toEqual({ created: false, id: "earlier", replaced: true });
+    expect(updateCount).toHaveBeenCalledTimes(1);
+    const [, written, where] = updateCount.mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+      unknown,
+    ];
+    expect(written).toMatchObject({
+      data: { n: 2, word: "b" },
+      groupKey: "b",
+      readAt: null,
+      doneAt: null,
+      resolvedAt: null,
+    });
+    expect(written.updatedAt).toBeInstanceOf(Date);
+    // Only the row that stands for this identity.
+    expect(where).toEqual({
+      and: [{ column: "id", op: "=", value: "earlier" }],
+    });
+  });
+});
+
+describe("who a notice is written for", () => {
+  it("is never the person whose own act it reports", async () => {
+    const upsert = vi.fn(async () => ({ id: "x" }));
+    const result = await service(upsert).record({ ...notice, actor: "u1" });
+    expect(result).toEqual({ created: false, id: null });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("is written for anyone else, with the kind's tab and group on the row", async () => {
+    const upsert = vi.fn(
+      async (_table: string, row: Record<string, unknown>) => ({
+        id: row.id,
+      })
+    );
+    const result = await service(upsert as never).record({
+      ...notice,
+      data: { n: 1, word: "w" },
+      actor: "someone-else",
+    });
+    expect(result.created).toBe(true);
+    expect(upsert.mock.calls[0]?.[1]).toMatchObject({
+      intent: "activity",
+      critical: false,
+      groupKey: "w",
+      readAt: null,
+      resolvedAt: null,
+      doneAt: null,
+    });
   });
 });
