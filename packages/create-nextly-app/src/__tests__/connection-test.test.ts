@@ -23,6 +23,7 @@ import {
 } from "../connection-test/prompt";
 import { isLocalHost, readTarget } from "../connection-test/target";
 import {
+  NEXTLY_TABLES,
   connectedLine,
   testConnection,
 } from "../connection-test/test-connection";
@@ -102,6 +103,26 @@ describe("the real-server tests", () => {
       name => name.endsWith(".integration.test.ts")
     );
     expect(found).toContain("connection-test.integration.test.ts");
+  });
+});
+
+describe("the tables that mark a Nextly site", () => {
+  it("are tables Nextly itself makes, by the names its own schema gives them", async () => {
+    const { CORE_TABLE_NAMES } = (await import(
+      pathToFileURL(
+        path.resolve(
+          path.dirname(fileURLToPath(import.meta.url)),
+          "../../../nextly/src/schemas/core-table-names.ts"
+        )
+      ).href
+    )) as { CORE_TABLE_NAMES: readonly string[] };
+    // `nextly_migrations` is where releases before the schema events kept
+    // their records: no longer made, still a Nextly site's.
+    const current = NEXTLY_TABLES.filter(name => name !== "nextly_migrations");
+    expect(current.length).toBeGreaterThan(0);
+    for (const name of current) {
+      expect(CORE_TABLE_NAMES, name).toContain(name);
+    }
   });
 });
 

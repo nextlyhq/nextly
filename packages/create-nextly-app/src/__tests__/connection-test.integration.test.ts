@@ -8,6 +8,8 @@
  * is held by the unit tests, from the version string a server answers with.
  */
 import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -15,6 +17,16 @@ import { createDatabase, serverUrl } from "../connection-test/create-database";
 import { connectWithDriver } from "../connection-test/drivers";
 import { testConnection } from "../connection-test/test-connection";
 import type { ServerDialect } from "../connection-test/types";
+
+/** The core tables Nextly makes, by the names its own schema gives them. */
+const { CORE_TABLE_NAMES } = (await import(
+  pathToFileURL(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../nextly/src/schemas/core-table-names.ts"
+    )
+  ).href
+)) as { CORE_TABLE_NAMES: readonly string[] };
 
 const SERVERS: { dialect: ServerDialect; url: string | undefined }[] = [
   { dialect: "postgresql", url: process.env.TEST_POSTGRES_URL },
@@ -134,7 +146,12 @@ for (const { dialect, url } of SERVERS) {
 
       const site = await freshDatabase();
       await run(site, "CREATE TABLE orders (id INT PRIMARY KEY)");
-      await run(site, "CREATE TABLE nextly_schema_events (id INT PRIMARY KEY)");
+      // Named as Nextly names its own table, so a rename there fails here.
+      const eventsTable = CORE_TABLE_NAMES.find(
+        name => name === "nextly_schema_events"
+      );
+      expect(eventsTable).toBeDefined();
+      await run(site, `CREATE TABLE ${eventsTable} (id INT PRIMARY KEY)`);
       expect(await testConnection(dialect, local(site))).toMatchObject({
         ok: true,
         existingTables: "nextly",

@@ -82,7 +82,15 @@ async function connectToPostgres(url: string): Promise<OpenConnection> {
   // An error after connecting (the server going away) must not be an
   // unhandled event that ends the process.
   client.on("error", () => {});
-  await client.connect();
+  // A `connectionTimeoutMillis` in the string replaces the one given here
+  // (node-postgres merges the parsed URL over it), so connecting has a
+  // deadline of its own.
+  await withDeadline(client.connect(), CONNECT_TIMEOUT_MS, "ETIMEDOUT").catch(
+    (error: unknown) => {
+      client.end().catch(() => {});
+      throw error;
+    }
+  );
   return {
     async rows(sql) {
       // Per query, where a `query_timeout` in the string cannot lift it:

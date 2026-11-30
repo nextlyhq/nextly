@@ -21,7 +21,7 @@ import { judgeVersion } from "./version";
  * Tables only Nextly makes. A database holding any of them holds a Nextly
  * site: its migration records, and its collections' and Singles' registry.
  */
-const NEXTLY_TABLES = [
+export const NEXTLY_TABLES = [
   "nextly_schema_events",
   "nextly_migrations",
   "dynamic_collections",
