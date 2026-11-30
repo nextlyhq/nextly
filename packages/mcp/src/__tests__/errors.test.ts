@@ -176,10 +176,14 @@ describe("a name that doesn't exist", () => {
   });
 
   it("measures no name whose length alone puts it out of reach", () => {
+    // Twenty choices at the longest a name may be: measuring each against a
+    // 200,000-character name would take seconds.
+    const choices = Array.from(
+      { length: 20 },
+      (_, index) => `${"a".repeat(195)}${index}`
+    );
     const started = performance.now();
-    expect(
-      nearestNames("x".repeat(200_000), ["posts", "pages", "get_entry"])
-    ).toEqual([]);
+    expect(nearestNames("x".repeat(200_000), choices)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(200);
   });
 
@@ -275,5 +279,7 @@ describe("an error answer stays within the cap whatever is long", () => {
     );
     expect(JSON.stringify(result).length).toBeLessThan(50_000);
     expect(textOf(result)).toContain(`\`${"p".repeat(200)}…\``);
+    // The huge choice contains the name, so only the length rule keeps it out.
+    expect(textOf(result)).toContain("and none you may use is close to it");
   });
 });
