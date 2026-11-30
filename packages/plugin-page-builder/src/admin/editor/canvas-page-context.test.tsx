@@ -212,6 +212,13 @@ describe("the canvas's page context", () => {
     expect(result.current.listsShowingEmpty).toBeUndefined();
   });
 
+  it("says it is the editor's canvas, where a block is selected by a click", () => {
+    // A disabled Button is drawn selectable here, and really disabled in a
+    // preview, which carries no such signal.
+    const { result } = renderHook(() => useCanvasPageContext());
+    expect(result.current.canvas).toBe(true);
+  });
+
   it("names the lists shown empty, and is the editor's one object again when none is", () => {
     const { result, rerender } = renderHook(
       ({ empty }: { empty: ReadonlySet<string> | undefined }) =>

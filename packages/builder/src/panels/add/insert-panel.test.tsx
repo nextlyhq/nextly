@@ -1109,9 +1109,9 @@ describe("InsertPanel", () => {
     render(<InsertPanel editor={editor} />);
 
     expect(placementLine()).toBe("Adding after Text, inside Column");
-    // Every tile says where it goes to a screen reader; one that goes
-    // further than the line's place also says so in its popover. The Text,
-    // the control, goes where the line says.
+    // Every tile says where it goes, to a screen reader and on its card,
+    // whether it goes further than the line's place (the Image) or where
+    // the line says (the Text).
     expect(describedBy(tile("Image"))).toContain("Goes after Columns.");
     expect(describedBy(tile("Text"))).toContain(
       "Goes after Text, inside Column."
@@ -1128,7 +1128,9 @@ describe("InsertPanel", () => {
       fireEvent.keyDown(search, { key: "ArrowDown" });
     }
     expect(popoverName()).toBe("Text");
-    expect(popover()?.querySelector(".nx-insert-popover__place")).toBeNull();
+    expect(
+      popover()?.querySelector(".nx-insert-popover__place")?.textContent
+    ).toBe("Goes after Text, inside Column");
 
     fireEvent.click(tile("Image"));
     fireEvent.click(tile("Text"));

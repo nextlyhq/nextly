@@ -102,17 +102,17 @@ import {
 import { useSummonAnswer } from "./insert-panel-summon";
 import {
   beginEntryDrag,
+  clickedOffer,
   familyOf,
   GRID_COLUMNS,
   InsertAnnouncement,
   movesTheHighlight,
   PlacementLine,
-  shownChoiceOf,
-  clickChoice,
   tileWhere,
   TilePopover,
   TouchGestureHint,
   useAltAdds,
+  type TilePick,
 } from "./insert-panel-tiles";
 import type { InsertPanelProps } from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
@@ -216,6 +216,9 @@ export function InsertPanel({
    * reads a tile by hovering it.
    */
   const [touchPressed, setTouchPressed] = React.useState(false);
+  // The tile chosen last, by a click or Enter: its hover card hides until
+  // another tile is pointed at, so it never covers the block just added.
+  const [picked, setPicked] = React.useState<TilePick | null>(null);
   // The panel's own element, which the popover anchors inside and treats as
   // "not outside".
   const root = React.useRef<HTMLDivElement | null>(null);
@@ -427,7 +430,10 @@ export function InsertPanel({
                   // Added at the switch's half, or with Alt (Option on a
                   // Mac) at the other; the Alt of a click is read as it
                   // arrives, since the primitives' click hands over no event.
-                  onSelect={() => add(entry.id)}
+                  onSelect={() => {
+                    setPicked({ entryId: entry.id });
+                    add(entry.id);
+                  }}
                   onClickCapture={alt.onTileClickCapture}
                   /*
                    * NAMED by the block and DESCRIBED by its sentence, rather
@@ -546,7 +552,13 @@ export function InsertPanel({
         shown={moved !== null}
         groups={groups}
         tokens={tokens}
-        offers={offers}
+        // At rest: the card lays the switch's half and Alt over each offer
+        // as the add does, so it says where a click lands.
+        offers={offersAtRest}
+        switchable={switchable}
+        choice={choice}
+        altHeld={alt.held}
+        picked={picked}
         root={root}
         renderPreview={renderPreview}
         document={editor.document}
@@ -807,9 +819,12 @@ function usePlaceChoice({
     [offersAtRest, choice]
   );
   const add = (entryId: string): void => {
-    const offer = offersAtRest.get(entryId);
-    const pressed = shownChoiceOf(offer, choice, switchable);
-    const chosen = offerFor(offer, clickChoice(pressed, choice, alt.take()));
+    const chosen = clickedOffer(
+      offersAtRest.get(entryId),
+      choice,
+      switchable,
+      alt.take()
+    );
     // The switch goes back to its default after an add, and keeps its flip
     // when nothing was added (a tile the chosen half refuses, or an insert
     // the store refuses).
