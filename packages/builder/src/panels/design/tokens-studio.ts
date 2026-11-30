@@ -1247,7 +1247,9 @@ const NEW_VARIABLES: Readonly<
   Record<NewVariable, { prefix: string; kind: TokenKind; value: string }>
 > = {
   colour: { prefix: "color", kind: "color", value: "#000000" },
-  "type size": { prefix: "font-size", kind: "dimension", value: "16px" },
+  // In rem, as the built-in type sizes are, so it follows the reader's
+  // text size.
+  "type size": { prefix: "font-size", kind: "dimension", value: "1rem" },
   spacing: { prefix: "space", kind: "dimension", value: "16px" },
   radius: { prefix: "radius", kind: "dimension", value: "4px" },
   shadow: { prefix: "shadow", kind: "shadow", value: TOKEN_KIND_SEEDS.shadow },

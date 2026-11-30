@@ -131,6 +131,7 @@ describe("the rows", () => {
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
       "Site text",
+      "Screen sizes for fluid text",
       "Colors",
       "Type scale",
       "Spacing",
@@ -280,7 +281,13 @@ describe("the rows", () => {
     );
     // A type size and its line height are one row, written "16 / 26".
     expect(row(/^Body/).textContent).toContain("16 / 26");
-    expect(screen.queryByText(/used by|uses/i)).toBeNull();
+    // No row says how widely it is used. The screen sizes' own line ("Fluid
+    // spacing uses the same screen sizes.") is about the range, not a row.
+    expect(
+      screen.queryByText(/used by|uses/i, {
+        ignore: "script, style, .nx-fluid-box__line",
+      })
+    ).toBeNull();
   });
 
   it("shows a length that changes with the page as Fluid, its whole value on hover", () => {

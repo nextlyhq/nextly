@@ -194,10 +194,13 @@ function LookPlace({
   state,
   onState,
   styles,
+  blockType,
   breakpoints,
   breakpoint,
 }: {
   readonly state: StyleState;
+  /** The look's block type, which decides whether Disabled is offered. */
+  readonly blockType: string;
   readonly onState: (state: StyleState) => void;
   readonly styles: BlockLookRow["styles"] | undefined;
   readonly breakpoints: BreakpointSet | undefined;
@@ -211,7 +214,11 @@ function LookPlace({
       <StyleStateField
         state={state}
         onSelect={onState}
-        node={styles === undefined ? null : { styles }}
+        node={
+          styles === undefined
+            ? { type: blockType }
+            : { styles, type: blockType }
+        }
         breakpoints={breakpoints}
       />
     </p>
@@ -278,6 +285,7 @@ export function LookInspector({
             state={state}
             onState={setState}
             styles={target?.kind === "shared" ? target.style.styles : undefined}
+            blockType={look.blockType}
             breakpoints={style.breakpoints}
             breakpoint={style.breakpoint}
           />

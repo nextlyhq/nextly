@@ -71,15 +71,13 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeFields } from "./fluid-popover";
-import { ShowMore, withOpenRow } from "./panel-actions";
+import { FluidRangeBox } from "./fluid-range-box";
+import { ShowMore } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
   SPACING_STEPS_GROUP,
-  fluidRangeOf,
   isSpacingStep,
-  setFluidRange,
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
@@ -498,9 +496,9 @@ function TypeTabSiteText({
 }
 
 /**
- * The site's fluid range, where the view lists the type scale: the Type
- * tab, or a view of every group. Changing it remakes every size made with
- * "Fluid…", in the same edit, so it saves and undoes as one.
+ * "Screen sizes for fluid text", where the view lists the type scale: the
+ * Text tab, or a view of every group. Changing a width remakes every size
+ * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */
 function TypeTabRange({
   groups,
@@ -515,11 +513,7 @@ function TypeTabRange({
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeFields
-      range={fluidRangeOf(tokens)}
-      onRange={range => onChange(setFluidRange(tokens, range))}
-      readOnly={readOnly}
-    />
+    <FluidRangeBox tokens={tokens} onChange={onChange} readOnly={readOnly} />
   );
 }
 
@@ -626,6 +620,13 @@ function VariableGroups({
   );
   // The value being dragged, for the rows and headings of every other list.
   const [dragging, setDragging] = React.useState<string | null>(null);
+  // The row last moved, drawn even past its list's page, so the focus that
+  // follows it finds it there and the next key moves it on.
+  const [moved, setMoved] = React.useState<string | null>(null);
+  const keepAndFocus = (key: string): void => {
+    setMoved(key);
+    rows.focus(key);
+  };
   if (shown.length === 0) {
     return <p className="nx-vars__note">No variables match this search.</p>;
   }
@@ -633,7 +634,7 @@ function VariableGroups({
     <ColourGroupHostContext.Provider
       value={{
         ...colours,
-        onMoved: (row, next) => movedInto(row, next, folds, rows.focus),
+        onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
         onNamed: (from, to) => namedOpen(folds, from, to),
       }}
     >
@@ -644,7 +645,7 @@ function VariableGroups({
           dragging,
           setDragging,
           // A moved row stays in its list: focus follows it there.
-          onMoved: rows.focus,
+          onMoved: keepAndFocus,
         }}
       >
         {shown
@@ -666,7 +667,7 @@ function VariableGroups({
                 searching={searching}
                 folds={folds}
                 readOnly={rows.readOnly}
-                openKey={rows.openKey}
+                kept={[rows.openKey, moved]}
                 onAdd={onAdd}
                 named={section.named}
                 part={section.part}
@@ -778,6 +779,11 @@ interface ListPart {
   readonly foldKey: string;
   readonly addTo: string;
   readonly empty: string;
+  /**
+   * What its add row is named for, beside the words it draws ("Add spacing
+   * to Spacing steps"), so it is told apart from the group's own.
+   */
+  readonly into: string;
 }
 
 /**
@@ -866,6 +872,7 @@ function spacingSections(
         foldKey: SPACING_STEPS_FOLD,
         addTo: SPACING_STEPS_GROUP,
         empty: DESIGN_ORDER_WORDS.noSpacingSteps,
+        into: DESIGN_ORDER_WORDS.spacingSteps,
       },
     },
   ];
@@ -1155,7 +1162,7 @@ function Group({
   searching,
   folds,
   readOnly,
-  openKey,
+  kept,
   onAdd,
   named,
   part,
@@ -1176,8 +1183,11 @@ function Group({
   /** Present: the heading folds the group, and shows how many it holds. */
   folds: GroupFolds | undefined;
   readOnly: boolean;
-  /** The row whose editor is open, which is drawn even past the page. */
-  openKey: string | null;
+  /**
+   * The rows drawn even past the page: the one whose editor is open, and
+   * the one just moved.
+   */
+  kept: readonly (string | null)[];
   onAdd: OnAddTo;
   /** What the heading shows of the group while it is folded. */
   summary: React.ReactNode;
@@ -1218,7 +1228,7 @@ function Group({
           entries={entries}
           empty={empty}
           searching={searching}
-          openKey={openKey}
+          kept={kept}
         >
           {children}
         </GroupRows>
@@ -1227,6 +1237,7 @@ function Group({
         <GroupEnd
           group={group}
           named={named}
+          into={part?.into}
           folded={folded}
           onAdd={(what, from) => {
             openFold(folds, foldKey);
@@ -1339,11 +1350,14 @@ function GroupHead({
 function GroupEnd({
   group,
   named,
+  into,
   folded,
   onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string; readonly last: boolean } | undefined;
+  /** The list's own heading, where it is a group's second list. */
+  into: string | undefined;
   /** Folded, a group ends with nothing, but for the colours' last. */
   folded: boolean;
   onAdd: OnAdd;
@@ -1355,7 +1369,7 @@ function GroupEnd({
   if (folded && named === undefined) return null;
   return (
     <>
-      <AddRows group={group} onAdd={onAdd} />
+      <AddRows group={group} onAdd={onAdd} into={into} />
       {named === undefined ? null : <NewGroupButton />}
     </>
   );
@@ -1394,25 +1408,28 @@ function GroupRows({
   entries,
   empty,
   searching,
-  openKey,
+  kept,
   children,
 }: {
   entries: readonly VariableEntry[];
   /** What an empty group says. */
   empty: string;
   searching: boolean;
-  openKey: string | null;
+  /** The rows drawn even past the page. */
+  kept: readonly (string | null)[];
   children: (entry: VariableEntry) => React.ReactNode;
 }): React.JSX.Element {
   const [pages, setPages] = React.useState(1);
   // A variable is added at the end of its group, so in a group longer than a
   // page its row would not mount and the editor opened for it would have
-  // nothing to open beside.
-  const shown = withOpenRow(
-    entries,
-    pages * PAGE_SIZE,
-    entry => entry.row.key === openKey
-  );
+  // nothing to open beside; a row moved past the page would lose the focus.
+  // Every kept row past the page, not only the first: the row just moved
+  // and the row whose editor is open may both be there.
+  const limit = pages * PAGE_SIZE;
+  const shown = [
+    ...entries.slice(0, limit),
+    ...entries.slice(limit).filter(entry => kept.includes(entry.row.key)),
+  ];
   return (
     <>
       {entries.length === 0 && !searching ? (

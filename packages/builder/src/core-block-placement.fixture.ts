@@ -570,6 +570,14 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Button",
     label: "Screen reader label",
   },
+  // Visitors can't press it: offered while the button has no link.
+  {
+    block: "core/button",
+    setting: "disabled",
+    tab: "content",
+    section: "Button",
+    label: "Disabled",
+  },
   // A button's icon and where it sits beside the label.
   {
     block: "core/button",
