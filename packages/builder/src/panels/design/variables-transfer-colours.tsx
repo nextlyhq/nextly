@@ -77,7 +77,7 @@ export function useImportColours(
   plan: ReadyPlan,
   groups: readonly string[]
 ): ColourChoice {
-  const ungrouped = React.useMemo(() => colorsWithoutAGroup(plan), [plan]);
+  const asked = React.useMemo(() => colorsWithoutAGroup(plan), [plan]);
   const options = React.useMemo(
     () => [
       ...groups,
@@ -87,6 +87,9 @@ export function useImportColours(
     ],
     [plan, groups]
   );
+  // With no group anywhere to offer, the colors land as they always have,
+  // in the panel's one list, and nothing is asked.
+  const ungrouped = options.length === 0 ? [] : asked;
   const start =
     groups.length > 0 ? groups.length - 1 : options.length > 0 ? 0 : undefined;
   const [picked, pick] = React.useState(
@@ -258,21 +261,54 @@ function UngroupedQuestion({
  * What an import said, at the top of the Design panel: the headline, each
  * value it skipped with what would work, and Dismiss. It stays until the
  * author dismisses it or starts the next import, since it is the only list
- * of what did not arrive.
+ * of what did not arrive. It is drawn inside a live region that is always
+ * there, since one drawn with its words already in it may go unannounced.
  */
 export function ImportNotice({
+  notice,
+  onDismiss,
+}: {
+  notice: { readonly head: string; readonly lines: readonly string[] } | null;
+  onDismiss: () => void;
+}): React.JSX.Element {
+  const id = React.useId();
+  // The live region stays mounted, empty and out of the layout, so the
+  // message is announced when it arrives.
+  return (
+    <div className="nx-vars-notice-live" role="status">
+      {notice === null ? null : (
+        <NoticeBox
+          id={id}
+          head={notice.head}
+          lines={notice.lines}
+          onDismiss={onDismiss}
+        />
+      )}
+    </div>
+  );
+}
+
+function NoticeBox({
+  id,
   head,
   lines,
   onDismiss,
 }: {
+  id: string;
   head: string;
   lines: readonly string[];
   onDismiss: () => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-vars__notice nx-vars-notice" role="status">
+    <div
+      className="nx-vars__notice nx-vars-notice"
+      role="group"
+      aria-labelledby={id}
+    >
       <div className="nx-vars-notice__text">
-        <p className="nx-vars-notice__head">{head}</p>
+        <p id={id} className="nx-vars-notice__head">
+          {head}
+        </p>
         {lines.length === 0 ? null : (
           <ul className="nx-vars-notice__lines">
             {lines.map((line, at) => (

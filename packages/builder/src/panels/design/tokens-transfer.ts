@@ -61,6 +61,7 @@ import {
 import { DESIGN_ACTION_WORDS } from "../../editor-words";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 
+import { colourGroups } from "./colour-groups";
 import { labelClashes, setFluidRange } from "./tokens-studio";
 import {
   followingAdoption,
@@ -81,9 +82,14 @@ import {
   textStyleGap,
   type ExportGap,
 } from "./tokens-transfer-gaps";
+import { holdsOwnData, inSiteGroup } from "./tokens-transfer-groups";
 import { reachingVariables } from "./tokens-transfer-reach";
 
 export type { ExportGap } from "./tokens-transfer-gaps";
+
+/** What a file an import can't read is told, with what would work. */
+const UNREADABLE =
+  "can't be read. Choose a variables file from Nextly, Figma or another design tool.";
 
 /** What an import did, or why it could not begin. */
 export type ImportResult =
@@ -132,8 +138,7 @@ export function importDtcg(text: string, into: SiteTokenSet): ImportResult {
   } catch {
     return {
       ok: false,
-      error:
-        "That file is not valid JSON, so nothing in it could be read. It may be truncated or may not be a token file at all.",
+      error: `That file ${UNREADABLE}`,
       skipped: [],
     };
   }
@@ -229,6 +234,8 @@ export type ImportPlan =
       readonly incoming: readonly SiteToken[];
       /** What the files carry beyond the variables. */
       readonly extras: ImportExtras;
+      /** Whether a file is one a Nextly site exported. */
+      readonly fromNextly: boolean;
     }
   | {
       readonly ok: false;
@@ -246,6 +253,8 @@ export type ConflictChoice = "keep" | "use";
 export function colorsWithoutAGroup(
   plan: Extract<ImportPlan, { ok: true }>
 ): SiteToken[] {
+  // A Nextly site's own file lands its colors as it always has.
+  if (plan.fromNextly) return [];
   return plan.added.filter(
     token => token.kind === "color" && token.group === undefined
   );
@@ -279,7 +288,7 @@ export function planImport(
     } catch {
       return {
         ok: false,
-        error: `${file.name} is not valid JSON, so nothing was imported. It may be truncated or may not be a token file at all.`,
+        error: `${file.name} ${UNREADABLE}`,
         skipped: [],
       };
     }
@@ -310,8 +319,10 @@ export function planImport(
   };
   // The file's own values name each other through `var()` too (a shadow
   // its colour), so they follow the same map as its text styles and rows.
+  // A file's color group joins the site's of the same name, however cased.
+  const groups = colourGroups(into).map(group => group.name);
   const tokens = read.tokens.map(token => ({
-    ...token,
+    ...inSiteGroup(token, groups),
     values: followingAdoption(token.values, adoption),
   }));
   const extras = importExtras(
@@ -355,6 +366,7 @@ export function planImport(
     skipped: [...skipped, ...refusedStyles, ...dropped, ...rowsLeft],
     ...planned(unique, into),
     extras: reached,
+    fromNextly: parsed.some(file => holdsOwnData(file.document)),
   };
 }
 
@@ -1132,7 +1144,7 @@ export function exportDtcg(
      * to arrive here as a report.
      */
     const skipped = [
-      "This site's tokens carry vendor data that cannot be written to a file — a value JSON has no form for, such as a very large number or a structure that refers to itself. Nothing was exported.",
+      "Nothing was exported: some variables carry another tool's data that a file can't hold, such as a value that refers to itself. Remove that data from the site's config, then export again.",
     ];
     return {
       text: "",

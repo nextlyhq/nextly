@@ -158,16 +158,13 @@
     "Another token is already called \"{…}\"."
   ],
   "packages/builder/src/panels/design/tokens-transfer.ts": [
-    "That file is not valid JSON, so nothing in it could be read. It may be truncated or may not be a token file at all.",
     "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
     "No tokens in that file could be used by this site. Nothing was changed.",
-    "{…} is not valid JSON, so nothing was imported. It may be truncated or may not be a token file at all.",
     "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
     "\"{…}\" and \"{…}\" are one token in that file — both carry the identity \"{…}\" — so \"{…}\" was dropped in favour of \"{…}\".",
     "\"{…}\" and another token here both become \"{…}\", so it was not imported. Two tokens cannot share one custom property.",
     "\"{…}\" is already the name of a different token on this site, so it was not imported. Rename one of them and try again.",
     "\"{…}\" cannot be imported beside \"{…}\", which is a token on this site too. A design-token file writes \"{…}\" as either a token or a group holding others, never both, so a file exported with these two would lose one of them.",
-    "This site's tokens carry vendor data that cannot be written to a file — a value JSON has no form for, such as a very large number or a structure that refers to itself. Nothing was exported.",
     "\"{…}\" carries vendor data that a file cannot hold, so the exported token is missing it. Importing this file back would give that token a different identity."
   ],
   "packages/builder/src/panels/design/variable-usage-view.tsx": ["{…} look"],

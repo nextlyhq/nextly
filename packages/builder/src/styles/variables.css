@@ -1427,3 +1427,9 @@
 .nx-vars-notice__dismiss {
   flex: none;
 }
+
+/* The notice's live region, always mounted: while it is empty it takes no
+   place in the panel's column, so the column's gap doesn't open for it. */
+.nx-vars-notice-live:empty {
+  position: absolute;
+}

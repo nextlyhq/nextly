@@ -228,10 +228,10 @@ for (const scheme of ["light", "dark"] as const) {
           .toEqual(imported);
 
         // The skipped value stays in the panel until dismissed.
-        const notice = panel.getByRole("status").filter({ hasText: SKIPPED });
-        await expect(notice).toContainText(
-          "Imported 3 variables. 1 value was skipped:"
-        );
+        const notice = panel.getByRole("group", {
+          name: "Imported 3 variables. 1 value was skipped:",
+        });
+        await expect(notice).toContainText(SKIPPED);
         await page.waitForTimeout(6_000);
         await expect(notice).toBeVisible();
         await page.screenshot({
@@ -241,6 +241,10 @@ for (const scheme of ["light", "dark"] as const) {
         });
         await notice.getByRole("button", { name: "Dismiss" }).click();
         await expect(notice).toBeHidden();
+        // Focus is back on the menu the import came from.
+        await expect(
+          panel.getByRole("button", { name: "More design actions" })
+        ).toBeFocused();
 
         // One Undo takes the whole import back.
         await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -270,13 +274,13 @@ test("a new import clears the last one's message", async ({ page }) => {
     await preview.getByRole("button", { name: "Import", exact: true }).click();
     const panel = page.getByRole("region", { name: "Design panel" });
     await expect(
-      panel.getByRole("status").filter({ hasText: SKIPPED })
+      panel.getByRole("group").filter({ hasText: SKIPPED })
     ).toBeVisible();
 
     // Choosing Import again starts a new import: the message goes.
     await importKit(page);
     await expect(
-      panel.getByRole("status").filter({ hasText: SKIPPED })
+      panel.getByRole("group").filter({ hasText: SKIPPED })
     ).toBeHidden();
     await expect(preview).toBeVisible();
     await preview.getByRole("button", { name: "Cancel" }).click();

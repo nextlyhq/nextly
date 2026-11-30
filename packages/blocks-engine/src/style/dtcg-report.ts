@@ -265,7 +265,8 @@ export function colourRefusal(path: readonly string[], value: unknown): string {
 
 /**
  * Why a name can't be made into a code name, and what would work: a part of
- * it holds no letter or number to make one from. The example names a value
+ * it holds no letter A to Z or number to make one from, as a name written
+ * in another script may not. The example names a value
  * only for a color, the one kind it is an example of.
  */
 export function nameRefusal(
@@ -274,5 +275,5 @@ export function nameRefusal(
   colour: boolean
 ): string {
   const example = colour ? WHAT_WOULD_WORK : "Use a name like Brand blue.";
-  return `${writtenPath(path)}: “${part}” has no letters or numbers to make a name from. ${example}`;
+  return `${writtenPath(path)}: “${part}” has no letters A to Z or numbers to make a code name from. ${example}`;
 }

@@ -67,8 +67,42 @@ describe("a name written with spaces and capitals", () => {
     const document = { Brand: { "★★": { $type: "color", $value: "#1E40AF" } } };
     expect(dtcgToTokens(document).tokens).toEqual([]);
     expect(said(document)).toContain(
-      "Brand / ★★: “★★” has no letters or numbers to make a name from. Use a name like Brand blue and a value like #1E40AF."
+      "Brand / ★★: “★★” has no letters A to Z or numbers to make a code name from. Use a name like Brand blue and a value like #1E40AF."
     );
+  });
+
+  it("names two colors written alike in two groups by their whole path", () => {
+    // "Light" under Primary and under Secondary: the last part alone would
+    // name two variables alike, which the import then refuses whole.
+    const tokens = dtcgToTokens({
+      Primary: {
+        Light: { $type: "color", $value: "#93C5FD" },
+        Dark: { $type: "color", $value: "#1E3A8A" },
+      },
+      Secondary: {
+        Light: { $type: "color", $value: "#FDE68A" },
+        Base: { $type: "color", $value: "#F59E0B" },
+      },
+    }).tokens;
+    expect(tokens.map(token => [token.name, token.label])).toEqual([
+      ["primary.light", "Primary Light"],
+      ["primary.dark", "Dark"],
+      ["secondary.light", "Secondary Light"],
+      ["secondary.base", "Base"],
+    ]);
+  });
+
+  it("leaves a label this site stated as it is, whatever repeats", () => {
+    const own = (label: string) => ({
+      $type: "color",
+      $value: "#1E40AF",
+      $extensions: { [NEXTLY_EXTENSION]: { label } },
+    });
+    const tokens = dtcgToTokens({
+      A: { Light: own("Light") },
+      B: { Light: own("Light") },
+    }).tokens;
+    expect(tokens.map(token => token.label)).toEqual(["Light", "Light"]);
   });
 });
 

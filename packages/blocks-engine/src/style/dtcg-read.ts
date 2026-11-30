@@ -187,6 +187,7 @@ export function read(
   issues: ValidationIssue[]
 ): void {
   const groupType = statedType(node) ?? inherited;
+  const first = tokens.length;
 
   for (const [key, child] of Object.entries(node)) {
     const here = [...path, key];
@@ -209,7 +210,10 @@ export function read(
 
     if (isTokenNode(child)) {
       const token = readToken(child, here, groupType, issues);
-      if (token !== undefined) tokens.push(token);
+      if (token !== undefined) {
+        tokens.push(token);
+        if (WRITTEN_LABELS.has(token)) WRITTEN_PATHS.set(token, here);
+      }
       continue;
     }
     // Bounded BEFORE descending. A group path becomes a token's dot-separated
@@ -228,6 +232,45 @@ export function read(
     }
     read(child, here, groupType, tokens, issues);
   }
+  if (path.length === 0) distinctWrittenLabels(tokens, first);
+}
+
+/**
+ * The tokens whose label is the last part of the name the file wrote, and
+ * the written name each was read under, so a label two of them share can be
+ * told apart once the whole file is read.
+ */
+const WRITTEN_LABELS = new WeakSet<SiteToken>();
+const WRITTEN_PATHS = new WeakMap<SiteToken, readonly string[]>();
+
+/**
+ * A file's written labels made distinct: where two share one ("Light" under
+ * Primary and under Secondary), each takes its whole written path ("Primary
+ * Light"). Two variables named alike can't be told apart in the panel, and
+ * an import giving two the same name is refused, so the file would not
+ * import at all. A label the file states in this site's own data is kept.
+ */
+function distinctWrittenLabels(tokens: SiteToken[], from: number): void {
+  const shared = writtenLabelCounts(tokens.slice(from));
+  for (let at = from; at < tokens.length; at += 1) {
+    const token = tokens[at];
+    const path = token === undefined ? undefined : WRITTEN_PATHS.get(token);
+    if (token === undefined || path === undefined) continue;
+    if ((shared.get(token.label?.toLowerCase() ?? "") ?? 0) < 2) continue;
+    const label = path.map(part => part.trim()).join(" ");
+    if (tokenLabelIssue(label) === undefined) tokens[at] = { ...token, label };
+  }
+}
+
+/** How many of the tokens carry each written label, case aside. */
+function writtenLabelCounts(tokens: readonly SiteToken[]): Map<string, number> {
+  const count = new Map<string, number>();
+  for (const token of tokens) {
+    if (!WRITTEN_PATHS.has(token) || token.label === undefined) continue;
+    const key = token.label.toLowerCase();
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return count;
 }
 
 /**
@@ -537,7 +580,8 @@ export function readToken(
   // the model rather than two spellings of it.
   const id = stated === codeName ? undefined : stated;
 
-  const label = statedLabelOf(own, name, issues) ?? written;
+  const statedLabel = statedLabelOf(own, name, issues);
+  const label = statedLabel ?? written;
   const shown = statedShown(own, name, issues);
 
   // The cap, now that the identity is settled. Held here rather than on either
@@ -584,7 +628,7 @@ export function readToken(
     const group =
       shown.group ??
       (kind === "color" && own === undefined ? fileGroupOf(path) : undefined);
-    return {
+    const token: SiteToken = {
       ...(id !== undefined ? { id } : {}),
       name: codeName,
       ...(label !== undefined ? { label } : {}),
@@ -596,6 +640,12 @@ export function readToken(
       ...(carried !== undefined ? { extensions: carried } : {}),
       ...(unread !== undefined ? { unreadExtension: unread } : {}),
     };
+    // Noted so a label the file wrote, shared with another, can be made
+    // distinct once the whole file is read.
+    if (statedLabel === undefined && written !== undefined) {
+      WRITTEN_LABELS.add(token);
+    }
+    return token;
   };
 
   // The exact CSS this system wrote, when the file came from here. Read field

@@ -1852,7 +1852,7 @@ describe("what the reader reports it did not keep", () => {
           label: "a name with nothing to make a code name from",
           document: { "★★": badType },
           at: "★★",
-          refusal: "has no letters or numbers to make a name from",
+          refusal: "has no letters A to Z or numbers to make a code name from",
         },
         {
           label: "an id that is not a usable name",

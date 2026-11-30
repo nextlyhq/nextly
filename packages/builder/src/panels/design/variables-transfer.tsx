@@ -53,7 +53,7 @@ import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { DESIGN_ACTION_WORDS as WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS as WORDS, EDITOR_WORDS } from "../../editor-words";
 import type {
   ClassListEdit,
   EditClasses,
@@ -546,13 +546,14 @@ export function useVariablesTransfer({
 
   const overlays = (
     <>
-      {notice === null ? null : (
-        <ImportNotice
-          head={notice.head}
-          lines={notice.lines}
-          onDismiss={() => setNotice(null)}
-        />
-      )}
+      <ImportNotice
+        notice={notice}
+        onDismiss={() => {
+          setNotice(null);
+          // Back to the menu the import started from, not the page.
+          trigger.current?.focus();
+        }}
+      />
       {notExported === null ? null : (
         <NotExportedList
           list={notExported}
@@ -799,16 +800,17 @@ async function importInSteps(steps: {
     writers.storeNow,
     steps.variables,
     refuse,
-    "Only some of the variables were saved, so the text styles and Site text weren't imported."
+    `Only some of the variables were saved, so the text styles and ${EDITOR_WORDS.siteText} weren't imported.`
   );
   if (!stored) return "nothing";
   const refusal = await writers
     .edit(steps.classes)
     .catch(() => "The text styles couldn't be saved.");
   if (refusal !== undefined) {
-    refuse("The text styles weren't imported, so neither was Site text.", [
-      refusal,
-    ]);
+    refuse(
+      `The text styles weren't imported, so neither was ${EDITOR_WORDS.siteText}.`,
+      [refusal]
+    );
     return "variables";
   }
   const rows = steps.rows();

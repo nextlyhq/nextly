@@ -135,8 +135,8 @@ describe("a code name made from a name as written", () => {
   });
 });
 
-describe("the code-name rule, moved here from the Design panel unchanged", () => {
-  /** The Design panel's rule as it was before it moved, kept as the oracle. */
+describe("the code-name rule a new variable's name has always followed", () => {
+  /** The rule written out once more, as the oracle a change is held to. */
   const before = (label: string): string =>
     label
       .normalize("NFKD")
@@ -159,7 +159,7 @@ describe("the code-name rule, moved here from the Design panel unchanged", () =>
     "snake_case_name",
     "日本語",
     "",
-  ])("makes %j as it did", name => {
+  ])("makes %j as the rule does", name => {
     expect(codeNameOf(name)).toBe(before(name));
   });
 });

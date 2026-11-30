@@ -518,7 +518,10 @@ describe("what goes in", () => {
       ],
     });
     expect(made.text).toBe("");
-    expect(made.skipped.join(" ")).toContain("cannot be written to a file");
+    // In plain words, with what would work.
+    expect(made.skipped).toEqual([
+      "Nothing was exported: some variables carry another tool's data that a file can't hold, such as a value that refers to itself. Remove that data from the site's config, then export again.",
+    ]);
   });
 
   it("names a preserved extension field a file cannot hold", () => {
@@ -683,7 +686,7 @@ describe("what goes in", () => {
      *
      * A depth constant makes the test depend on the runtime's stack: too few
      * levels and nothing overflows, so the import succeeds and this fails; too
-     * many and `JSON.parse` overflows first, so the refusal is "not valid JSON"
+     * many and `JSON.parse` overflows first, so the refusal is that the file "can't be read"
      * and this fails differently. Both are intermittent CI failures about the
      * machine rather than about the code.
      *
@@ -717,7 +720,9 @@ describe("what goes in", () => {
     const notJson = importDtcg("{ this is not json", SITE);
     expect(notJson.ok).toBe(false);
     if (notJson.ok) return;
-    expect(notJson.error).toContain("not valid JSON");
+    expect(notJson.error).toBe(
+      "That file can't be read. Choose a variables file from Nextly, Figma or another design tool."
+    );
 
     const notTokens = importDtcg('{"hello":"world"}', SITE);
     expect(notTokens.ok).toBe(false);
@@ -810,7 +815,7 @@ describe("what a file can and cannot carry back out", () => {
       });
     }).not.toThrow();
     expect(made?.text).toBe("");
-    expect(made?.skipped.join(" ")).toContain("cannot be written to a file");
+    expect(made?.skipped.join(" ")).toContain("a file can't hold");
   });
 
   it("hands over NOTHING when there is no CSS to copy", () => {
@@ -990,7 +995,7 @@ describe("the export guard covers the CONVERSION too", () => {
 
     const result = exportDtcg(tokens);
     expect(result.text).toBe("");
-    expect(result.skipped.join(" ")).toContain("cannot be written to a file");
+    expect(result.skipped.join(" ")).toContain("a file can't hold");
   });
 });
 
@@ -2293,5 +2298,66 @@ describe("a color the site has, in a file that puts it in another group", () => 
         values: { light: "#1e40af" },
       },
     ]);
+  });
+});
+
+describe("a file that can't be read", () => {
+  it("is named, with the kind of file that would work", () => {
+    const plan = planImport([{ name: "kit.json", text: "{ nope" }], SITE);
+    expect(plan.ok).toBe(false);
+    if (plan.ok) return;
+    expect(plan.error).toBe(
+      "kit.json can't be read. Choose a variables file from Nextly, Figma or another design tool."
+    );
+  });
+});
+
+describe("where the colors without a group come from", () => {
+  it("asks nothing of this site's own file, whose colors land as they always did", () => {
+    // A site whose second color sits in Brand by following the first, with
+    // no group of its own, exported and imported into another site.
+    const source: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.a",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+        { name: "color.b", kind: "color", values: { light: "#222222" } },
+      ],
+    };
+    const plan = planImport(
+      [{ name: "variables.tokens.json", text: exported(source) }],
+      SITE
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(colorsWithoutAGroup(plan)).toEqual([]);
+  });
+
+  it("puts a file's group in the site's group of the same name, however written", () => {
+    const site: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.ink",
+          kind: "color",
+          group: "Brand",
+          values: { light: "#111111" },
+        },
+      ],
+    };
+    const plan = planImport(
+      [
+        {
+          name: "kit.json",
+          text: JSON.stringify({
+            brand: { Sky: { $type: "color", $value: "#87ceeb" } },
+          }),
+        },
+      ],
+      site
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.added.map(token => token.group)).toEqual(["Brand"]);
   });
 });

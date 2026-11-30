@@ -442,11 +442,9 @@ describe("an import refused in part", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(onChange).toHaveBeenCalledTimes(1);
     const notice = await within(screen.getByTestId("panel")).findByRole(
-      "status"
+      "group",
+      { name: "Imported 1 variable. 1 value was skipped:" }
     );
-    expect(
-      within(notice).getByText("Imported 1 variable. 1 value was skipped:")
-    ).toBeDefined();
     expect(within(notice).getByText(/"motion\.ease"/).textContent).toMatch(
       /has the type "cubicBezier", which this site has no token kind for/
     );
@@ -482,9 +480,9 @@ describe("an import refused in part", () => {
     render(<Host tokens={WITH_DARK} />);
     await chooseFile("broken.json", "{");
     const notice = await within(screen.getByTestId("panel")).findByRole(
-      "status"
+      "group",
+      { name: /can't be read/ }
     );
-    expect(within(notice).getByText(/not valid JSON/)).toBeDefined();
     expect(
       within(notice).getByRole("button", { name: "Dismiss" })
     ).toBeDefined();
@@ -698,6 +696,19 @@ describe("importing a kit with grouped colors", () => {
     ).toBe("Accents");
   });
 
+  it("asks nothing where no group could be offered, and imports at once", async () => {
+    const onChange = vi.fn();
+    render(<Host tokens={{ tokens: [] }} onChange={onChange} />);
+    const preview = await previewOf(
+      JSON.stringify({ "Accent Pink": { $type: "color", $value: "#e85c9f" } })
+    );
+    expect(
+      within(preview).queryByRole("region", { name: "Colors without a group" })
+    ).toBeNull();
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
   it("asks nothing when every new color has a group", async () => {
     render(<Host tokens={GROUPED} />);
     const preview = await previewOf(
@@ -724,15 +735,19 @@ describe("a value an import can't take", () => {
     const preview = await previewOf(KIT);
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     const panel = screen.getByTestId("panel");
-    const notice = await within(panel).findByRole("status");
-    expect(
-      within(notice).getByText("Imported 3 variables. 1 value was skipped:")
-    ).toBeDefined();
+    const head = "Imported 3 variables. 1 value was skipped:";
+    const notice = await within(panel).findByRole("group", { name: head });
     expect(within(notice).getByText(SKIPPED_LINE)).toBeDefined();
+    // Drawn in the live region that was there before it.
+    expect(within(panel).getByRole("status").contains(notice)).toBe(true);
     aMinutePasses();
     expect(notice.isConnected).toBe(true);
     fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
-    expect(within(panel).queryByRole("status")).toBeNull();
+    expect(within(panel).queryByRole("group", { name: head })).toBeNull();
+    // Focus goes back to the menu the import came from.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: MORE })
+    );
   });
 
   it("is cleared when the next import starts", async () => {
@@ -740,9 +755,10 @@ describe("a value an import can't take", () => {
     const preview = await previewOf(KIT);
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     const panel = screen.getByTestId("panel");
-    await within(panel).findByRole("status");
+    const first = "Imported 3 variables. 1 value was skipped:";
+    await within(panel).findByRole("group", { name: first });
     await choose("Import design tokens…");
-    expect(within(panel).queryByRole("status")).toBeNull();
+    expect(within(panel).queryByRole("group", { name: first })).toBeNull();
     // A second import's own messages are its alone.
     const second = await previewOf(
       JSON.stringify({
@@ -752,7 +768,9 @@ describe("a value an import can't take", () => {
     );
     expect(within(second).queryByText(SKIPPED_LINE)).toBeNull();
     fireEvent.click(within(second).getByRole("button", { name: "Import" }));
-    const notice = await within(panel).findByRole("status");
+    const notice = await within(panel).findByRole("group", {
+      name: "Imported 1 variable. 1 value was skipped:",
+    });
     expect(within(notice).queryByText(SKIPPED_LINE)).toBeNull();
     expect(within(notice).getByText(/^Other bad: “nope”/)).toBeDefined();
   });

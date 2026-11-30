@@ -2,7 +2,7 @@
  * Files that imported before a looser reading of names, string colors and
  * groups still import exactly as they did: a file this site exported, and a
  * Figma export whose colors sit under `color.`. Each read is held to the
- * reading recorded before the change, byte for byte, issues included.
+ * reading recorded in fixtures/read-before, byte for byte, issues included.
  */
 import { readFileSync } from "node:fs";
 

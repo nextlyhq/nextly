@@ -1305,7 +1305,7 @@ describe("an export after an import's refusal", () => {
       </>
     );
     await chooseFile("broken.json", "{");
-    const refusal = await screen.findByText(/not valid JSON/);
+    const refusal = await screen.findByText(/can't be read/);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
       { key: "Enter" }
