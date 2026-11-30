@@ -50,8 +50,10 @@ beforeAll(() => {
 });
 
 /**
- * A box that offers a shadow. No core block turns shadow support on yet, and
- * the field drawn is the same whichever block offers it.
+ * A box that offers a shadow, registered by the test itself so it does not
+ * rest on which core blocks offer one. Core containers do (`CONTAINER_SUPPORTS`
+ * in blocks-react, the Box among them), and the field drawn is the same
+ * whichever block offers it.
  */
 const SHADOWED = (() => {
   const box = coreBlocks.find(each => each.name === "core/box");
