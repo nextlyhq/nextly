@@ -10,7 +10,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { landedTextBlocks, lightTextFix } from "./light-text-fix";
+import { landedTextBlocks, lightTextFix, samePage } from "./light-text-fix";
 
 /** A site whose Text is near-black and Background is white, in light mode. */
 const SITE: SiteTokenSet = {
@@ -72,6 +72,15 @@ describe("which text blocks have just landed", () => {
     expect(landedTextBlocks(before, after)).toEqual(["t", "u"]);
   });
 
+  it("tells one page at two moments from two different pages", () => {
+    const before = page([hero("#111827", [newText("t")])]);
+    expect(samePage(before, page([hero("#111827", [newText("t")])]))).toBe(
+      true
+    );
+    expect(samePage(page([]), before)).toBe(true);
+    expect(samePage(before, page([newText("other")]))).toBe(false);
+  });
+
   it("finds nothing where no text block came or went", () => {
     const text = newText("t");
     const before = page([hero("#111827", [text])]);
@@ -112,6 +121,30 @@ describe("the edit that makes a just-landed block readable", () => {
       patch: {
         styles: { base: { base: { color: { $token: "color.ink" } } } },
       },
+    });
+  });
+
+  it("falls back to a fixed light value where every variable turns dark in dark mode", () => {
+    // A default-like site: Background is white in light mode and near-black
+    // in dark mode, so on a fixed near-black section no variable reads in
+    // both. The Background's light value, fixed, does.
+    const modes: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.text",
+          kind: "color",
+          values: { light: "#111827", dark: "#f9fafb" },
+        },
+        {
+          name: "color.background",
+          kind: "color",
+          values: { light: "#ffffff", dark: "#0b0f19" },
+        },
+      ],
+    } as SiteTokenSet;
+    const document = page([hero("#111827", [newText("t")])]);
+    expect(lightTextFix(document, "t", { tokens: modes })?.op).toMatchObject({
+      patch: { styles: { base: { base: { color: "#ffffff" } } } },
     });
   });
 

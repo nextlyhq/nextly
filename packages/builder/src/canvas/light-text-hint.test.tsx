@@ -7,7 +7,9 @@
  * card's warning is told which block.
  */
 import {
+  applyOps,
   DOCUMENT_FORMAT_VERSION,
+  type BuilderOp,
   type BlockDocument,
   type BlockNode,
   type SiteTokenSet,
@@ -102,7 +104,8 @@ function editorAt(
     },
     undoDepth: depth,
     canRedo: false,
-    apply: vi.fn(() => document),
+    // Applies the edit, as the editor does, so what a press leaves is real.
+    apply: vi.fn((op: BuilderOp) => applyOps(document, [op]).document),
     undo: vi.fn(() => true),
     select: vi.fn(),
     lockRefusalFor: () => undefined,
@@ -247,7 +250,11 @@ describe("the Use light text hint", () => {
 
   it("says so in a toast naming the section, whose Undo takes back that edit", () => {
     const after = page(section("hero", "#111827", [text("t")]));
-    const { editor } = landOn(page(section("hero", "#111827", [])), after, "t");
+    const { view, editor } = landOn(
+      page(section("hero", "#111827", [])),
+      after,
+      "t"
+    );
     fireEvent.click(
       screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
     );
@@ -260,8 +267,12 @@ describe("the Use light text hint", () => {
     expect(words).toBe("Text in Section is now light");
     expect(options.action.label).toBe("Undo");
     // The edit is the newest step: Undo takes it back as the editor's undo.
+    const lit = vi.mocked(editor.apply).mock.results[0]?.value as BlockDocument;
+    const now = editorAt(lit, 2, "t");
+    view.rerender(<Canvas editor={now} />);
     options.action.onClick();
-    expect(editor.undo).toHaveBeenCalledTimes(1);
+    expect(now.undo).toHaveBeenCalledTimes(1);
+    expect(now.apply).not.toHaveBeenCalled();
   });
 
   it("takes back the color alone, keeping later edits, once the page has moved on", () => {
@@ -341,10 +352,12 @@ describe("the Use light text hint", () => {
       string,
       { action: { onClick: () => void } },
     ];
-    // Another block selected since, and the page back to dark text.
-    const elsewhere = editorAt(after, 2, "hero");
+    // Another block selected since; the light text is still the newest step.
+    const lit = vi.mocked(editor.apply).mock.results[0]?.value as BlockDocument;
+    const elsewhere = editorAt(lit, 2, "hero");
     view.rerender(<Canvas editor={elsewhere} />);
     options.action.onClick();
+    expect(elsewhere.undo).toHaveBeenCalledTimes(1);
     expect(elsewhere.select).toHaveBeenCalledWith("t");
     view.rerender(<Canvas editor={editorAt(after, 2, "t")} />);
     expect(hint()).not.toBeNull();
@@ -390,5 +403,45 @@ describe("the Use light text hint", () => {
         },
       })
     );
+  });
+
+  it("lands nothing when the editor switches to another document", () => {
+    // A header's document, then back to a page that was deeper in history:
+    // no block is shared, so nothing landed, whatever the depths say.
+    const header = page(section("band", "#ffffff", [text("logo", "Logo")]));
+    const view = render(<Canvas editor={editorAt(header, 0, null)} />);
+    view.rerender(
+      <Canvas
+        editor={editorAt(page(section("hero", "#111827", [text("t")])), 4, "t")}
+      />
+    );
+    expect(hint()).toBeNull();
+  });
+
+  it("leaves a color the author chose since when the toast's Undo is pressed", () => {
+    const { view } = landOn(
+      page(section("hero", "#111827", [])),
+      page(section("hero", "#111827", [text("t")])),
+      "t"
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: LIGHT_TEXT_WORDS.action })
+    );
+    const [, options] = toastSuccess.mock.calls[0] as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    // The author has since set the section's text to a color of their own.
+    const chosen = page({
+      ...section("hero", "#111827", [text("t")]),
+      styles: {
+        base: { base: { backgroundColor: "#111827", color: "#fde68a" } },
+      },
+    });
+    const now = editorAt(chosen, 3, "t");
+    view.rerender(<Canvas editor={now} />);
+    options.action.onClick();
+    expect(now.apply).not.toHaveBeenCalled();
+    expect(now.undo).not.toHaveBeenCalled();
   });
 });

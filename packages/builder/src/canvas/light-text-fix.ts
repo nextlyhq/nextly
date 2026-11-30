@@ -79,6 +79,18 @@ function indexOf(
 }
 
 /**
+ * Whether two documents are one page at two moments: they share a block, or
+ * the earlier one had none. Two that share nothing are different pages, as
+ * when the editor switches from the page to its header and back.
+ */
+export function samePage(before: BlockDocument, after: BlockDocument): boolean {
+  const was = indexOf(before);
+  if (was.size === 0) return true;
+  const now = indexOf(after);
+  return [...was.keys()].some(id => now.has(id));
+}
+
+/**
  * The text blocks that have landed between two documents: new on the page
  * (added, or pasted, inside a container or not), or under a different parent
  * (moved), in the order the page draws them.
@@ -107,10 +119,17 @@ function contrastPageOf(
 }
 
 /**
- * The colors to try for the container's text: the site's Background color,
- * then the rest of the kit's colors, the best contrast on the background the
- * block was judged on first (the worse of light and dark mode, where they differ).
- * Only colors this can read, so a pass is never one it couldn't measure.
+ * The colors to try for the container's text, in order: the site's Background
+ * color; then the rest of the kit's colors; then the kit's colors as fixed
+ * values, the Background's light value first.
+ *
+ * Each group puts the best contrast on the background the block was judged on
+ * first (the worse of light and dark mode, where they differ). The fixed
+ * values come last because a variable follows the site into dark mode, which
+ * is better wherever it reads there too; on a section whose background is a
+ * fixed dark color, a Background that turns dark in dark mode can't, and only
+ * a value that stays light can. Only colors this can read, so a pass is never
+ * one it couldn't measure.
  */
 function candidatesFor(
   ground: StyleValue | undefined,
@@ -121,14 +140,38 @@ function candidatesFor(
       contrastOf(color, ground, tokens, "light")?.ratio ?? 0,
       contrastOf(color, ground, tokens, "dark")?.ratio ?? 0
     );
-  const kit = (tokens?.tokens ?? [])
+  const best = (a: StyleValue, b: StyleValue): number => score(b) - score(a);
+  const variables = (tokens?.tokens ?? [])
     .filter(token => token.kind === "color")
-    .map((token): StyleValue => ({ $token: tokenIdentity(token) }))
+    .map((token): StyleValue => ({ $token: tokenIdentity(token) }));
+  const kit = variables
     .filter(color => !sameToken(color, SITE_BACKGROUND))
-    .sort((a, b) => score(b) - score(a));
-  return [SITE_BACKGROUND, ...kit].filter(
-    color => colourHexOf(color, tokens, "light") !== undefined
+    .sort(best);
+  const fixed = fixedValuesOf([SITE_BACKGROUND, ...variables], tokens);
+  const [backgroundLight, ...otherFixed] = fixed;
+  return [
+    SITE_BACKGROUND,
+    ...kit,
+    ...(backgroundLight === undefined ? [] : [backgroundLight]),
+    ...otherFixed.sort(best),
+  ].filter(color => colourHexOf(color, tokens, "light") !== undefined);
+}
+
+/**
+ * The kit's colors as fixed values, each mode's once, in the order given:
+ * a value that stays put when the site switches mode.
+ */
+function fixedValuesOf(
+  colors: readonly StyleValue[],
+  tokens: SiteTokenSet | undefined
+): string[] {
+  const values = colors.flatMap(color =>
+    (["light", "dark"] as const).flatMap(mode => {
+      const hex = colourHexOf(color, tokens, mode);
+      return hex === undefined ? [] : [hex];
+    })
   );
+  return [...new Set(values)];
 }
 
 /** Whether two values name the same site variable. */

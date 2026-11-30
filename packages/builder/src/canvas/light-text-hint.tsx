@@ -29,6 +29,7 @@ import {
 import { toast } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { MAX_HISTORY } from "../editor-history";
 import type { EditorState } from "../editor-state";
 import { LIGHT_TEXT_WORDS } from "../editor-words";
 import type { Rect } from "../geometry";
@@ -41,6 +42,7 @@ import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
+import { isHTMLElement } from "./dom-kind";
 import {
   canvasContentRect,
   layoutFragments,
@@ -51,6 +53,7 @@ import { useLightTextWarningSetter } from "./hovered-block";
 import {
   landedTextBlocks,
   lightTextFix,
+  samePage,
   type LightTextFix,
   type LightTextSite,
 } from "./light-text-fix";
@@ -100,11 +103,17 @@ function useLandedBlock(
     const before = seen.current;
     seen.current = { document: editor.document, depth: editor.undoDepth };
     if (before.document === editor.document) return;
+    // Another document altogether (the editor switched to a header and
+    // back): nothing landed, and what undo had left belongs to the other.
+    if (!samePage(before.document, editor.document)) {
+      undone.current = [];
+      return;
+    }
     if (editor.undoDepth < before.depth) {
       undone.current = [
         JSON.stringify(before.document.nodes),
         ...undone.current,
-      ].slice(0, UNDONE_KEPT);
+      ].slice(0, MAX_HISTORY);
       return;
     }
     if (editor.undoDepth === before.depth) return;
@@ -126,9 +135,6 @@ function useLandedBlock(
   return [landed, setLanded] as const;
 }
 
-/** How many undone pages are remembered to tell a redo from a fresh edit. */
-const UNDONE_KEPT = 20;
-
 /** How long the toast stays, long enough to add a block and then undo. */
 const TOAST_MS = 15_000;
 
@@ -140,12 +146,35 @@ function focusCanvas(layer: HTMLElement | null): void {
   const space =
     layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
   const frame = space?.root.ownerDocument.defaultView?.frameElement;
-  if (frame instanceof HTMLElement) frame.focus({ preventScroll: true });
+  if (isHTMLElement(frame)) frame.focus({ preventScroll: true });
 }
 
-/** Where the hint is drawn: under the block, at its left edge. */
-function hintBox(block: Rect): { readonly left: number; readonly top: number } {
-  return { left: block.x, top: block.y + block.height + GAP_PX };
+/** The room the hint needs below a block, in the overlay's pixels. */
+const HINT_ROOM_PX = 120;
+
+/**
+ * Where the hint is drawn: under the block, at its left edge; or above it,
+ * where the canvas shows too little below the block for the hint to be seen
+ * and reached (the last block, scrolled to the end). `room` is the overlay's
+ * height, `0` where it isn't known.
+ */
+function hintBox(
+  block: Rect,
+  room: number
+): {
+  readonly left: number;
+  readonly top: number;
+  readonly transform?: string;
+} {
+  const below = block.y + block.height + GAP_PX;
+  if (room > 0 && below + HINT_ROOM_PX > room && block.y > HINT_ROOM_PX) {
+    return {
+      left: block.x,
+      top: block.y - GAP_PX,
+      transform: "translateY(-100%)",
+    };
+  }
+  return { left: block.x, top: below };
 }
 
 /** The container's text color as it is now, to put back on Undo. */
@@ -182,8 +211,11 @@ function useHintPlace(
   layer: React.RefObject<HTMLDivElement | null>,
   shownId: string | undefined,
   document: BlockDocument
-): Rect | null {
-  const [place, setPlace] = React.useState<Rect | null>(null);
+): { readonly rect: Rect; readonly room: number } | null {
+  const [place, setPlace] = React.useState<{
+    readonly rect: Rect;
+    readonly room: number;
+  } | null>(null);
   const measure = React.useCallback(() => {
     const element = layer.current;
     const space =
@@ -197,7 +229,14 @@ function useHintPlace(
       block !== null &&
       layoutFragments(block) > 0 &&
       !renderSkips(block);
-    setPlace(drawn ? space.place(canvasContentRect(block, space.root)) : null);
+    setPlace(
+      drawn
+        ? {
+            rect: space.place(canvasContentRect(block, space.root)),
+            room: element?.clientHeight ?? 0,
+          }
+        : null
+    );
   }, [layer, shownId]);
   const canvasFrame = useCanvasFrame();
   React.useLayoutEffect(() => {
@@ -258,6 +297,7 @@ export function LightTextHint({
     const before = colorOf(editor.document, offered.painter);
     const applied = editor.apply(offered.op);
     if (applied === null) return;
+    const lit = JSON.stringify(colorOf(applied, offered.painter));
     focusCanvas(layer.current);
     const name =
       blockNameOf(applied, offered.painter) ?? LIGHT_TEXT_WORDS.container;
@@ -268,12 +308,18 @@ export function LightTextHint({
         onClick: () => {
           const now = latest.current;
           // The newest step is this one: undo takes it back exactly. Later
-          // edits since: take back the color alone, keeping theirs.
+          // edits since: take back the color alone, keeping theirs, and only
+          // while it is still the one this set; a color the author chose
+          // since is theirs, and stays.
           if (now.document === applied) {
             void now.undo();
-          } else {
+          } else if (
+            JSON.stringify(colorOf(now.document, offered.painter)) === lit
+          ) {
             const op = revertOp(now.document, offered.painter, before);
             if (op !== null) now.apply(op);
+          } else {
+            return;
           }
           // The dark text is back, and so is the hint, on its block.
           now.select(offered.nodeId);
@@ -297,7 +343,7 @@ export function LightTextHint({
           data-light-text-hint={offered.nodeId}
           className="pointer-events-auto absolute flex max-w-xs flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm text-foreground shadow-md"
           // At the block's foot, measured from the canvas.
-          style={hintBox(place)}
+          style={hintBox(place.rect, place.room)}
           // Kept off the canvas, which would select what lies under it.
           onClick={event => event.stopPropagation()}
           onPointerDown={event => event.stopPropagation()}
