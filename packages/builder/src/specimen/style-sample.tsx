@@ -92,8 +92,10 @@ function deviceIcon(
  * the tile outline inside the frame, where the editor's tokens don't reach.
  * Read once, and again when the editor's theme changes, which the editor
  * states on its root's class.
+ *
+ * @experimental Shared by the style editor's sample and the style guide.
  */
-function useAccent(element: HTMLElement | null): string | undefined {
+export function useAccent(element: HTMLElement | null): string | undefined {
   const [accent, setAccent] = React.useState<string | undefined>(undefined);
   useIsomorphicLayoutEffect(() => {
     if (element === null) return;
@@ -177,8 +179,13 @@ export function sampleContext(context: PageContext | undefined): PageContext {
   return made;
 }
 
-/** One state's tile: the block in that state, and the state's name. */
-function SampleTile({
+/**
+ * One state's tile: the block in that state, and the state's name. Drawn
+ * inside a {@link SampleFrame}, whose sheet lays it out.
+ *
+ * @experimental Shared by the style editor's sample and the style guide.
+ */
+export function SampleTile({
   name,
   edit,
   state,

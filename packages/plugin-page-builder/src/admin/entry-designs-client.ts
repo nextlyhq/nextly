@@ -77,6 +77,22 @@ export function useEntryDesign(
 }
 
 /**
+ * The entry's own page as the site answers it now: what "View page" opens
+ * when pressed, so a slug saved since the card was read is followed. Null
+ * where the entry has no page now.
+ */
+export async function currentEntryPage(
+  collection: string,
+  entryId: string
+): Promise<string | null> {
+  const read = await readPluginRoute<EntryDesignsResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: entryDesignPath(collection, entryId),
+  });
+  return read?.meta.entryPage ?? null;
+}
+
+/**
  * The own designs of some of `collection`'s entries, answered by their keys
  * in one request: the rows a list has on screen, whose designs may lie past
  * the capped list. Held while no entry is named.
@@ -337,12 +353,10 @@ export const OWN_DESIGN_WORDS = {
     "It starts as a copy of the published template. Later changes to the template won't reach it.",
   /** The Design card's heading, naming the collection template that draws the entry. */
   heading: (template: string): string => `Design: ${template}`,
-  everyUses: (singular: string, plural: string): string =>
-    `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
   /**
-   * Said in place of `everyUses`, and of what visitors see of an own design,
-   * while the collection has no address: no entry is a page yet, whatever
-   * its design.
+   * Said under the card's line, and in place of what visitors see of an own
+   * design, while the collection has no address: no entry is a page yet,
+   * whatever its design.
    */
   noAddress: (plural: string): string =>
     `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
@@ -352,6 +366,19 @@ export const OWN_DESIGN_WORDS = {
     return TEMPLATE_ROUTING_WORDS.theyCanSetTheAddress;
   },
   preview: "Preview",
+  /** The entry's own page on the site, opened from the card's line. */
+  viewPage: "View page",
+  /** Said where "View page" is pressed and the entry has no page now. */
+  pageGone: (singular: string): string =>
+    `This ${inSentence(singular)} has no page on the site now.`,
+  /**
+   * Said where "View page" is pressed and the site could not be asked: the
+   * page may well be there, so nothing is said about whether it is.
+   */
+  pageUnchecked: (singular: string): string =>
+    `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
+  /** The one-line card's ⋯ menu, named for a screen reader. */
+  moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",
   remove: "Remove own design…",

@@ -190,8 +190,11 @@ function fileOf(
 /** Whether each component create a hook saw was an import's judging write. */
 const judged: boolean[] = [];
 
-/** Set to refuse every site-style write that changes breakpoints. */
-const refuse = { breakpoints: false };
+/**
+ * Set to refuse every site-style write that changes breakpoints, or every
+ * component an import creates.
+ */
+const refuse = { breakpoints: false, components: false };
 
 /** Set to have "another save" empty the shared styles right after one is written. */
 const overwrite: { classes: boolean; site?: TestNextly } = { classes: false };
@@ -209,6 +212,15 @@ const recorder = definePlugin({
   version: "1.0.0",
   nextly: ">=0.0.0",
   init(ctx) {
+    ctx.hooks.on("beforeCreate", "components", hook => {
+      // The import's own write, not the judging one its preview makes first,
+      // so the refusal lands after the site-style writes.
+      const context = (hook as { context?: Record<string, unknown> }).context;
+      if (refuse.components && context?.[TRANSFER_JUDGEMENT_CONTEXT] !== true) {
+        throw new Error("This site refuses new components.");
+      }
+      return (hook as { data?: Record<string, unknown> }).data;
+    });
     ctx.hooks.on("afterCreate", "components", hook => {
       const context = (hook as { context?: Record<string, unknown> }).context;
       judged.push(context?.[TRANSFER_JUDGEMENT_CONTEXT] === true);
@@ -270,6 +282,7 @@ describe.each(getConfiguredTestDialects())(
       });
       judged.length = 0;
       refuse.breakpoints = false;
+      refuse.components = false;
       overwrite.classes = false;
       interleave.beforeStyleWrite = false;
       overwrite.site = current;
@@ -988,6 +1001,95 @@ describe.each(getConfiguredTestDialects())(
           ["phone", 479],
           ["watch", 200],
         ]);
+      });
+
+      it("maps to the built-in sizes on a site that states none, and adding keeps them", async () => {
+        // No sizes stored or configured: the site draws at the built-in
+        // Tablet (1024) and Mobile (640), so a file's 1024 is the Tablet and
+        // an added size joins both rather than replacing them.
+        const t = await boot();
+        const { cookie } = await holding(t, [
+          ...WRITES_EVERYTHING,
+          "manage-page-builder-site",
+        ]);
+        const node: BlockNode = {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "x", level: "h2" },
+          styles: {
+            base: {
+              base: { color: "#111111" },
+              wide: { color: "#222222" },
+              phone: { color: "#333333" },
+            },
+          },
+        };
+        const file = fileOf([{ id: "bp", nodes: [node] }], {
+          breakpoints: [
+            { id: "wide", label: "Wide", axis: "viewport", maxWidth: 1024 },
+            { id: "phone", label: "Phone", axis: "viewport", maxWidth: 479 },
+          ],
+        });
+
+        const seen = await preview(cookie, file);
+        expect(
+          seen.breakpoints.matched.map(entry => [entry.fileId, entry.to.id])
+        ).toEqual([["wide", "tablet"]]);
+        expect(seen.breakpoints.unmatched.map(entry => entry.fileId)).toEqual([
+          "phone",
+        ]);
+
+        const answer = await apply(cookie, file, {
+          breakpoints: { phone: "add" },
+        });
+        expect(answer.status).toBe(201);
+        const style = await siteStyle(t);
+        expect(
+          style.breakpoints?.viewport.map(def => [def.id, def.maxWidth])
+        ).toEqual([
+          ["tablet", 1024],
+          ["mobile", 640],
+          ["phone", 479],
+        ]);
+      });
+
+      it("leaves no sizes stored on a site that states none when the import fails after adding one", async () => {
+        // The append wrote the built-in Tablet and Mobile beside the added
+        // size; taking it back must return the site to storing none, or a
+        // set the host configures later would be masked by them.
+        const t = await boot();
+        const { cookie } = await holding(t, [
+          ...WRITES_EVERYTHING,
+          "manage-page-builder-site",
+        ]);
+        const node: BlockNode = {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "x", level: "h2" },
+          styles: { base: { phone: { color: "#333333" } } },
+        };
+        const file = fileOf([{ id: "bp", nodes: [node] }], {
+          breakpoints: [
+            { id: "phone", label: "Phone", axis: "viewport", maxWidth: 479 },
+          ],
+        });
+        const choices: ImportChoices = { breakpoints: { phone: "add" } };
+        const seen = await preview(cookie, file, choices);
+        expect(seen.ready).toBe(true);
+
+        refuse.components = true;
+        const answer = await post(cookie, ["transfer", "import"], {
+          file,
+          choices,
+          expect: seen.fingerprint,
+        });
+
+        expect(answer.status).toBeGreaterThanOrEqual(400);
+        const style = await siteStyle(t);
+        expect(style.breakpoints?.viewport ?? []).toEqual([]);
+        expect(style.breakpoints?.container ?? []).toEqual([]);
       });
 
       it("does not offer add to an author who may not manage site settings, and drops on request", async () => {

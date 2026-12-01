@@ -40,14 +40,15 @@ import { styleClearOp, styleWriteOp } from "../styles/style-values";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
-import { watchCanvasFor } from "./canvas-geometry-watch";
+import { watchCanvasFor, watchScreenBand } from "./canvas-geometry-watch";
 import { isHTMLElement } from "./dom-kind";
 import {
-  CANVAS_LAYER_ATTRIBUTE,
   canvasContentRect,
   layoutFragments,
+  onScreenOf,
   overlaySpaceOf,
   renderSkips,
+  type OverlaySpace,
 } from "./geometry-dom";
 import { useLightTextWarningSetter } from "./hovered-block";
 import {
@@ -199,17 +200,16 @@ function hintBox(
 }
 
 /**
- * The part of the overlay the canvas layer shows, measured against the
- * layer's own box, which clips it, so a page scrolled past counts.
+ * The part of the overlay the canvas shows, so a page scrolled past counts:
+ * the on-screen band the marks and the block toolbar keep to, read through
+ * the geometry module, in the same chrome coordinates as the block's box.
+ * `null` where none of the canvas is on screen, so the hint keeps its place
+ * below the block rather than judging room against an empty band.
  */
-function shownPart(overlay: HTMLElement | null): Shown | null {
-  const frame = overlay?.closest(`[${CANVAS_LAYER_ATTRIBUTE}]`);
-  if (overlay === null || overlay === undefined || !isHTMLElement(frame)) {
-    return null;
-  }
-  const origin = overlay.getBoundingClientRect().top;
-  const box = frame.getBoundingClientRect();
-  return { top: box.top - origin, bottom: box.bottom - origin };
+function shownPart(space: OverlaySpace): Shown | null {
+  const band = onScreenOf(space);
+  if (band.height <= 0) return null;
+  return { top: band.y, bottom: band.y + band.height };
 }
 
 /** The container's text color as it is now, to put back on Undo. */
@@ -240,7 +240,8 @@ function revertOp(
 
 /**
  * Where the block the hint is for is drawn, in the overlay's pixels, kept
- * current as the canvas moves (`watchCanvasFor`); `null` while it isn't drawn.
+ * current as the canvas moves (`watchCanvasFor`) and as what of it is on
+ * screen moves (`watchScreenBand`); `null` while it isn't drawn.
  */
 function useHintPlace(
   layer: React.RefObject<HTMLDivElement | null>,
@@ -268,7 +269,7 @@ function useHintPlace(
       drawn
         ? {
             rect: space.place(canvasContentRect(block, space.root)),
-            shown: shownPart(element),
+            shown: shownPart(space),
           }
         : null
     );
@@ -281,6 +282,18 @@ function useHintPlace(
     () => watchCanvasFor(() => layer.current, measure),
     [layer, measure, canvasFrame]
   );
+  // And when what of the canvas is on screen moves without the page moving:
+  // a scroll of the canvas's scroller or of the host's around a zoomed frame,
+  // or one of them resizing. The room above and below the block is judged
+  // against that band, so it is heard from the same scrollers it is read from.
+  React.useEffect(() => {
+    if (shownId === undefined) return;
+    const element = layer.current;
+    const space =
+      element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
+    if (space === null) return;
+    return watchScreenBand(space.root, space.frame, measure);
+  }, [layer, measure, shownId, canvasFrame]);
   return place;
 }
 

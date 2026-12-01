@@ -19,6 +19,7 @@ import {
   PanelFoldsContext,
   type PanelFolds,
 } from "../inspector/panel-folds-context";
+import type { DesignTab } from "../panels/design/tokens-studio";
 import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import {
   browserStore,
@@ -29,7 +30,10 @@ import {
   MIN_SHELL_WIDTH,
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
+  type ShellPreferences,
 } from "../shell-state";
+import { StyleGuideStage } from "../style-guide/style-guide-stage";
+import { StyleGuideHost } from "../style-guide/style-guide-state";
 
 import {
   BuilderNoticeRegion,
@@ -264,23 +268,17 @@ export function BuilderShell({
     if (!loadedFromCurrentStore) return;
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
-    const { panel, view, unlessHidden = false, keepViews } = openPanelRequest;
-    update(current =>
-      // The author's own hiding outranks a request the editor made itself.
-      unlessHidden && current.leftPanelHidden
-        ? current
-        : {
-            ...current,
-            leftPanel: panel,
-            leftPanelHidden: false,
-            leftPanelView: requestedView(
-              current.leftPanelView,
-              view,
-              keepViews
-            ),
-          }
-    );
+    update(current => withPanelOpened(current, openPanelRequest));
   }, [openPanelRequest, update, loadedFromCurrentStore]);
+
+  // The style guide opens Design on an item's tab the way a request does.
+  const showDesignTab = React.useCallback(
+    (tab: DesignTab) =>
+      update(current =>
+        withPanelOpened(current, { panel: "design", view: tab })
+      ),
+    [update]
+  );
 
   /*
    * Applies an `editingBreakpointRequest` at most once per count, and only
@@ -404,19 +402,6 @@ export function BuilderShell({
         })),
     }),
     [sectionFolds, update]
-  );
-
-  // "Manage in Design › Spacing" under a field's saved values: Design opens,
-  // shown if hidden, at the tab those values are kept on.
-  const openDesignTab = React.useCallback(
-    (tab: string) =>
-      update(current => ({
-        ...current,
-        leftPanel: "design",
-        leftPanelHidden: false,
-        leftPanelView: tab,
-      })),
-    [update]
   );
 
   return (
@@ -627,24 +612,34 @@ export function BuilderShell({
                     value={props.openSettingsRequest}
                   >
                     <PanelFoldsContext.Provider value={panelFolds}>
-                      <OpenDesignTabContext.Provider value={openDesignTab}>
+                      {/* "Manage in Design › Spacing" under a field's saved
+                          values opens Design at that tab, shown if hidden. */}
+                      <OpenDesignTabContext.Provider value={showDesignTab}>
                         <CssNamesContext.Provider value={cssNames}>
-                          <ShellRegions
-                            appliedScale={appliedScale}
-                            onZoomPick={onZoomPick}
-                            {...props}
-                            preferences={preferences}
-                            update={update}
-                            active={shellFits}
-                            loadCount={loadCount}
-                            /*
-                             * The caller's `className` stops here: the measuring wrapper
-                             * above carries it. Passing it on would apply the host's grid
-                             * area, height or border a second time, on a box nested inside
-                             * the one already carrying it.
-                             */
-                            className={undefined}
-                          />
+                          <StyleGuideHost showTab={showDesignTab}>
+                            <ShellRegions
+                              appliedScale={appliedScale}
+                              onZoomPick={onZoomPick}
+                              {...props}
+                              preferences={preferences}
+                              update={update}
+                              active={shellFits}
+                              loadCount={loadCount}
+                              /*
+                               * The caller's `className` stops here: the measuring wrapper
+                               * above carries it. Passing it on would apply the host's grid
+                               * area, height or border a second time, on a box nested inside
+                               * the one already carrying it.
+                               */
+                              className={undefined}
+                            >
+                              {/* The canvas, which the style guide takes the
+                              place of while it is open. */}
+                              <StyleGuideStage>
+                                {props.children}
+                              </StyleGuideStage>
+                            </ShellRegions>
+                          </StyleGuideHost>
                         </CssNamesContext.Provider>
                       </OpenDesignTabContext.Provider>
                     </PanelFoldsContext.Provider>
@@ -691,6 +686,26 @@ export { DEFAULT_PREFERENCES };
  * request keeps it (no view asked for, or one of `keepViews` remembered),
  * else the one asked for.
  */
+/**
+ * The preferences with a requested panel open on its view: the one way a
+ * panel is opened for something other than the rail, by a host's request or
+ * by the style guide sending the author to an item in Design.
+ */
+function withPanelOpened(
+  current: ShellPreferences,
+  request: Omit<NonNullable<BuilderShellProps["openPanelRequest"]>, "count">
+): ShellPreferences {
+  const { panel, view, unlessHidden = false, keepViews } = request;
+  // The author's own hiding outranks a request the editor made itself.
+  if (unlessHidden && current.leftPanelHidden) return current;
+  return {
+    ...current,
+    leftPanel: panel,
+    leftPanelHidden: false,
+    leftPanelView: requestedView(current.leftPanelView, view, keepViews),
+  };
+}
+
 function requestedView(
   remembered: string | null,
   asked: string | undefined,

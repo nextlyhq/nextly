@@ -509,7 +509,7 @@ export const pageBuilder = (
       // formats, and only this one is a format anything else understands.
       // Built against the configured breakpoints, so a document write is
       // validated against the same set the canvas draws with. With none
-      // configured this is the empty set, which the engine treats permissively.
+      // configured this is the built-in screen sizes, as on the canvas.
       fieldTypes: [
         blocksFieldType(
           siteBreakpoints(configStyle),

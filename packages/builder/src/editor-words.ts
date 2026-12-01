@@ -258,6 +258,20 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where a block inside it has an
+ * effect that draws it over the container's link, so a click there stops
+ * following it; "Show me" selects that block.
+ */
+export const LINK_EFFECT_WORDS = {
+  showMe: "Show me",
+} as const;
+
+/** The line naming the block whose effect shrinks a container's link. */
+export function effectShrinksLink(block: string, container: string): string {
+  return `An effect on ${block} makes only part of this ${container} clickable.`;
+}
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.
@@ -495,4 +509,32 @@ export const SAVED_VALUES_WORDS = {
     weights: "weights",
     other: "values",
   },
+} as const;
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only, from the
+ * Design panel's header and its ⋯ menu. Its sections are named as Design's
+ * tabs are, and its groups as Design's groups are.
+ */
+export const STYLE_GUIDE_WORDS = {
+  title: "Style guide",
+  /** The header button's tooltip. */
+  open: "Style guide: the whole kit on the canvas",
+  line: "Your whole kit, read-only. Click anything to edit it in Design.",
+  sections: "Style guide sections",
+  close: "Close",
+  closeHint: "Close style guide (Esc)",
+  typeSizes: "Type sizes",
+  radius: "Radius",
+  shadows: "Shadows",
+  sharedStyles: "Shared styles",
+  /** The ★ style a block of its type has until another is picked. */
+  default: "Default",
+  /** What a Default text row draws its sample in. */
+  bodySample: "Body text reads like this, at the size your page uses.",
+  /** Beside the Captions row, whose words are drawn without a picture. */
+  captionsNote: "Captions show under pictures",
+  /** Said while the canvas's inputs aren't drawn yet. */
+  loading: "Reading your kit…",
+  empty: "Nothing here yet.",
 } as const;

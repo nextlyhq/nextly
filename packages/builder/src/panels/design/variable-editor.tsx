@@ -33,6 +33,10 @@ import { FLUID_WORDS } from "../../editor-words";
 import { useCssNames } from "../../inspector/css-names-context";
 import { colourHexOf } from "../../styles/style-colour";
 
+import {
+  ColourContrastTable,
+  contrastPartnersOf,
+} from "./colour-contrast-table";
 import type { FluidHook } from "./fluid-popover";
 import { useRecentColours } from "./recent-colours";
 import { siteTextUseWords } from "./site-text-rows";
@@ -51,7 +55,6 @@ import {
 } from "./tokens-studio";
 import {
   CodeName,
-  ColourContrast,
   ModeIcon,
   UsageLine,
   VariableDescription,
@@ -174,20 +177,32 @@ export function VariableEditor({
         <label className="nx-vars-editor__label" htmlFor={`${id}-name`}>
           Name
         </label>
-        <Input
-          id={`${id}-name`}
-          // No list of earlier entries over a name being typed.
-          autoComplete="off"
-          value={name}
-          onChange={event => setName(event.currentTarget.value)}
-          readOnly={readOnly}
-          aria-invalid={nameIssue === undefined ? undefined : true}
-          aria-describedby={nameDescribedBy}
-          onBlur={event => commitName(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter") commitName(event.currentTarget.value);
-          }}
-        />
+        <div className="nx-vars-editor__named">
+          {token?.kind === "color" ? (
+            // A colour leads with a large swatch of itself, for sight: the
+            // field beside it names the colour, and its values are below.
+            <span
+              className="nx-vars__swatch nx-vars-editor__swatch-large"
+              data-colour-swatch=""
+              aria-hidden="true"
+              style={swatchStyle(colourHexOf(token.values.light, tokens))}
+            />
+          ) : null}
+          <Input
+            id={`${id}-name`}
+            // No list of earlier entries over a name being typed.
+            autoComplete="off"
+            value={name}
+            onChange={event => setName(event.currentTarget.value)}
+            readOnly={readOnly}
+            aria-invalid={nameIssue === undefined ? undefined : true}
+            aria-describedby={nameDescribedBy}
+            onBlur={event => commitName(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter") commitName(event.currentTarget.value);
+            }}
+          />
+        </div>
         <CodeName
           id={`${id}-code`}
           property={codeNameOf(tokens, row.at, name, isNew)}
@@ -289,7 +304,10 @@ function EditorDetails({
         />
       )}
       {token?.kind === "color" ? (
-        <ColourContrast token={token} tokens={tokens} suppliedOf={suppliedOf} />
+        <ColourContrastTable
+          colour={token.values}
+          partners={contrastPartnersOf(token, tokens, suppliedOf)}
+        />
       ) : null}
     </>
   );
@@ -395,7 +413,7 @@ function useValueWrites(
  * stylesheet would not write it, a value that would load a file among them,
  * rather than at the save. The one judgement a write and a preview share.
  */
-function valueWritten(
+export function valueWritten(
   tokens: SiteTokenSet,
   at: number,
   mode: TokenMode,

@@ -62,6 +62,10 @@ export {
   // builder's shadow fields read a shadow the same way, so the fields and
   // the check agree on what a part is.
   shadowLayerParts,
+  // A layer colour at an opacity, read and written one way for the fields,
+  // the export and the check alike.
+  shadowColourOpacity,
+  writeShadowColourOpacity,
   // The other direction, public for the same reason. A caller that decoded a
   // name to compare it has to escape it again before writing it back, or a name
   // holding a space or a quote is emitted as tokens the parser reads apart.
@@ -98,6 +102,8 @@ export {
 export type {
   CssValueRejection,
   MayFetchUrl,
+  // What `shadowColourOpacity` returns, named so a caller can hold it.
+  ShadowColourOpacity,
   ShadowPart,
   ShadowPartKind,
 } from "../style/css-value";
@@ -521,7 +527,12 @@ export { BREAKPOINT_AXES } from "../style/breakpoint-axes";
  * two would agree about what a breakpoint IS and disagree about which rows an
  * author defined and in what order they apply.
  */
-export { authoredBreakpoints, inCascadeOrder } from "../style/breakpoint-set";
+export {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "../style/breakpoint-set";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public
