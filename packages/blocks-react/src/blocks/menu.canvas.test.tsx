@@ -35,10 +35,14 @@ async function html(element: ReactElement): Promise<string> {
 function menuDocument(
   links: readonly Record<string, unknown>[]
 ): BlockDocument {
+  return menuWith({ links });
+}
+
+function menuWith(props: Record<string, unknown>): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",
-    nodes: [{ id: "menu", type: "core/menu", version: 1, props: { links } }],
+    nodes: [{ id: "menu", type: "core/menu", version: 1, props }],
   } as BlockDocument;
 }
 
@@ -59,7 +63,8 @@ async function drawn(
       nodeAttribute={diagnostics}
       context={createStandaloneContext({
         ...goneSite,
-        ...(diagnostics ? { diagnostics: true } : {}),
+        // As the editor's canvas draws: notes on, and marked as the canvas.
+        ...(diagnostics ? { diagnostics: true, canvas: true } : {}),
       })}
     />
   );
@@ -148,6 +153,92 @@ describe("core/menu with no links", () => {
 
   it("offers a shadow, as every block with a box does", () => {
     expect(menu.supports?.shadow).toBe(true);
+  });
+});
+
+describe("a new site's starter Menu, made before the site had pages", () => {
+  /** As the starter header stores it: its links never written. */
+  const seeded = { samplesWhenEmpty: true };
+
+  it("draws three grey sample links on the canvas, tagged once as a sample menu, and no empty state", async () => {
+    const body = await drawn(menuWith(seeded), true);
+    const nav = body.querySelector("nav");
+    expect(nav?.getAttribute("data-nx-node")).toBe("menu");
+    // Not the empty box the editor draws "No links yet" over.
+    expect(body.querySelector("[data-nx-menu-empty]")).toBeNull();
+    // One tagged list, which the canvas greys and tags "Sample".
+    const tagged = [...body.querySelectorAll("[data-nx-list-sample]")];
+    expect(tagged.map(element => element.tagName)).toEqual(["UL"]);
+    expect(
+      [...(tagged[0]?.querySelectorAll("li") ?? [])].map(
+        item => item.textContent
+      )
+    ).toEqual(["Page 1", "Page 2", "Page 3"]);
+    // Room above the words for the tag, so it covers none of them.
+    expect((tagged[0] as HTMLElement).style.paddingBlockStart).not.toBe("");
+    // Stand-ins, not links: nothing to follow, nothing saved.
+    expect(body.querySelector("a")).toBeNull();
+  });
+
+  it("names its samples' landmark as the Menu itself is named", async () => {
+    const body = await drawn(
+      menuWith({ ...seeded, ariaLabel: "Site pages" }),
+      true
+    );
+    expect(body.querySelector("nav")?.getAttribute("aria-label")).toBe(
+      "Site pages"
+    );
+  });
+
+  it("draws nothing in a working-draft preview (the page's notes on, but not the canvas), as the published page draws nothing", async () => {
+    // A preview asks for the page's notes (`diagnostics`), but is not the
+    // editor's canvas: it shows the page as it will be published.
+    window.document.body.innerHTML = await html(
+      <PageRenderer
+        document={menuWith(seeded)}
+        blocks={blocks}
+        context={createStandaloneContext({ diagnostics: true })}
+      />
+    );
+    const body = window.document.body;
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.textContent).not.toContain("Page 1");
+    expect(body.querySelector("nav")).toBeNull();
+  });
+
+  it("draws nothing on the published page", async () => {
+    const body = await drawn(menuWith(seeded), false);
+    expect(body.querySelector("nav")).toBeNull();
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.textContent).toBe("");
+  });
+
+  it("stops drawing samples once its links are written: emptied again, it shows the empty state", async () => {
+    // An author added links, then removed every one: the list is stored.
+    const body = await drawn(menuWith({ ...seeded, links: [] }), true);
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(
+      body
+        .querySelector("[data-nx-menu-empty]")
+        ?.getAttribute("data-nx-menu-empty")
+    ).toBe("none");
+  });
+
+  it("draws its real links, not samples, once it has some", async () => {
+    const body = await drawn(
+      menuWith({ ...seeded, links: [{ id: "a", label: "A", href: "/a" }] }),
+      true
+    );
+    expect(body.querySelector("[data-nx-list-sample]")).toBeNull();
+    expect(body.querySelector("nav a")?.textContent).toBe("A");
+  });
+
+  it("still declares that it draws nothing, so the published page carries none of its rules", () => {
+    expect(menu.rendersNothing?.(seeded)).toBe(true);
+  });
+
+  it("is not a setting an author sees in the panel", () => {
+    expect(Object.keys(menu.props ?? {})).not.toContain("samplesWhenEmpty");
   });
 });
 
