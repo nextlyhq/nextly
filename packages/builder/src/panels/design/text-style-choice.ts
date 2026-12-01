@@ -320,8 +320,9 @@ function textLookPropertiesOf(entry: NamedClass): string[] {
  *   outranked the worn style's at every
  *   narrower container size, which the made style would turn round;
  * - those it sets at a narrower screen size (past the widest) that the
- *   look also sets at a container size, since the made
- *   style writes container sizes after screen sizes.
+ *   look also sets at a container size or in another state (hover…): the
+ *   block's value outranked those wherever both applied, and the made style
+ *   writes them after its screen sizes.
  */
 function containerOverlaps(
   own: NodeStyles | undefined,
@@ -337,12 +338,20 @@ function containerOverlaps(
         Object.keys(styles?.base?.[device] ?? {})
       )
     );
-  const inLook = atContainers(look);
+  const inLook = new Set([...atContainers(look), ...inOtherStates(look)]);
   const narrower = sizes.order
     .slice(1)
     .flatMap(device => Object.keys(own?.base?.[device] ?? {}))
     .filter(property => inLook.has(property));
   return [...atContainers(own), ...narrower];
+}
+
+/** The properties a look sets in a state other than rest, on any device. */
+function inOtherStates(look: NodeStyles): string[] {
+  return Object.entries(look)
+    .filter(([state]) => state !== "base")
+    .flatMap(([, devices]) => Object.values(devices ?? {}))
+    .flatMap(values => Object.keys(values ?? {}));
 }
 
 /** The look's values at rest on one device. */

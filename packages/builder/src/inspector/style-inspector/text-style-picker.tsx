@@ -27,6 +27,7 @@ import {
   findNode,
   getBlock,
   newId,
+  type BlockNode,
   type BreakpointSet,
   type NamedClass,
   type NodeStyles,
@@ -473,25 +474,9 @@ async function makeFromBlock({
   if (node === undefined) {
     return { reason: "This block is no longer on the page." };
   }
-  const look = blockTextLook(node.styles, worn?.styles, sizes.order);
-  const title = blockLabelFrom(node.type, getBlock(node.type));
-  const fluid = fluidSizesKept(worn, look);
-  const id = newId();
-  const make = (existing: readonly NamedClass[]) =>
-    textStyleFromBlockPlan(existing, title, look, () => id, fluid);
-  // The page edit, asked first against the library as it would be.
-  const tried = make(library);
-  if (!tried.ok) return { reason: tried.reason };
-  const first = planWearMadeTextStyle(
-    before.document,
-    nodeId,
-    tried.classes,
-    id,
-    look,
-    sizes,
-    lockViewOf(before)
-  );
-  if (!first.ok) return { reason: first.reason };
+  const start = planFromBlock(before, node, library, worn, sizes);
+  if ("reason" in start) return start;
+  const { id, look, make } = start;
   let label = "";
   const refused = await editClasses(existing => {
     const plan = make(existing);
@@ -502,20 +487,79 @@ async function makeFromBlock({
   if (refused !== undefined) return { reason: refused };
   // Worn only once drawn, so the block never shows without its look; a
   // style not drawn by the end of the wait leaves the block as it was. The
-  // block's own values are weighed against the library drawn now, and a
-  // value the author took off meanwhile is not put back by the style.
+  // block's own values are weighed against the library drawn now, and an
+  // edit the author made to its text meanwhile is not undone by the style.
   const drawn = await drawnIn(id);
   const now = editor();
   const dressed =
     drawn !== undefined &&
-    !ownLookTakenOff(
-      node.styles,
-      findNode(now.document.nodes, nodeId)?.styles
+    !changedMeanwhile(
+      node,
+      findNode(now.document.nodes, nodeId),
+      drawn,
+      worn
     ) &&
     wearMade(now, nodeId, drawn, id, look, sizes);
   return dressed
     ? { id }
     : { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
+}
+
+/**
+ * A text style made from a block, planned before anything is written: its
+ * id, the look it holds, the class write that makes it, and the page edit
+ * asked first against the library as it would be, so a block that can't
+ * wear another style is refused before the site's design changes.
+ */
+function planFromBlock(
+  before: EditorState,
+  node: BlockNode,
+  library: readonly NamedClass[],
+  worn: NamedClass | undefined,
+  sizes: ReturnType<typeof sizesOf>
+):
+  | {
+      readonly id: string;
+      readonly look: NodeStyles;
+      readonly make: (
+        existing: readonly NamedClass[]
+      ) => ReturnType<typeof textStyleFromBlockPlan>;
+    }
+  | { readonly reason: string } {
+  const look = blockTextLook(node.styles, worn?.styles, sizes.order);
+  const title = blockLabelFrom(node.type, getBlock(node.type));
+  const fluid = fluidSizesKept(worn, look);
+  const id = newId();
+  const make = (existing: readonly NamedClass[]) =>
+    textStyleFromBlockPlan(existing, title, look, () => id, fluid);
+  const tried = make(library);
+  if (!tried.ok) return { reason: tried.reason };
+  const first = planWearMadeTextStyle(
+    before.document,
+    node.id,
+    tried.classes,
+    id,
+    look,
+    sizes,
+    lockViewOf(before)
+  );
+  return first.ok ? { id, look, make } : { reason: first.reason };
+}
+
+/**
+ * Whether the author changed the block's text while the style was saved: a
+ * text value it held taken off, or another text style picked (None
+ * included). Wearing the made style would undo that.
+ */
+function changedMeanwhile(
+  before: BlockNode,
+  now: BlockNode | undefined,
+  drawn: readonly NamedClass[],
+  worn: NamedClass | undefined
+): boolean {
+  if (now === undefined) return true;
+  if (ownLookTakenOff(before.styles, now.styles)) return true;
+  return wornTextStyle(drawn, now.classes ?? [])?.id !== worn?.id;
 }
 
 /**
