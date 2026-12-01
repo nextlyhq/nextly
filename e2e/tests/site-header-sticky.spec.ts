@@ -241,8 +241,11 @@ async function barBox(page: Page) {
 
 for (const route of ["", "/site"] as const) {
   const path = `${route}/${LONG.slug}`;
+  // The title names the route, never the stamped address: the runner's
+  // processes each make their own stamp.
+  const where = route === "" ? "/<page>" : "/site/<page>";
 
-  test(`${path}: the Sticky bar holds at the top 600px down, with its dropdown`, async ({
+  test(`${where}: the Sticky bar holds at the top 600px down, with its dropdown`, async ({
     page,
     browser,
     baseURL,
@@ -296,7 +299,7 @@ for (const route of ["", "/site"] as const) {
     await wide.context().close();
   });
 
-  test(`${path}: on a phone, "☰" in the held bar opens the panel right under it`, async ({
+  test(`${where}: on a phone, "☰" in the held bar opens the panel right under it`, async ({
     page,
     browser,
     baseURL,
