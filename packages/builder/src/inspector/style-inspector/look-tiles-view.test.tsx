@@ -39,6 +39,7 @@ import {
 } from "vitest";
 
 import type { EditorState } from "../../editor-state";
+import { CHOICE_WORDS } from "../../glossary/words";
 import { InspectorPanel } from "../inspector-panel";
 import {
   BuilderNoticeRegion,
@@ -156,6 +157,27 @@ const headings = (tab: HTMLElement): string[] =>
     label => label.firstChild?.textContent ?? ""
   );
 
+describe("a block style no longer offered", () => {
+  it("says Not offered on the tile of the block still wearing it", () => {
+    const worn = lookId("core/section", "hero");
+    render(
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel
+          editor={editorFor(nodeOf("core/section", [worn]))}
+          classLibrary={LIBRARY.map(entry =>
+            entry.id === worn ? { ...entry, hidden: true } : entry
+          )}
+        />
+      </NoticeSinkProvider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    expect(chosen.querySelector(".nx-look-tile__tag")?.textContent).toBe(
+      "Not offered"
+    );
+  });
+});
+
 describe("the Block style section", () => {
   it("is the Style tab's first section on a Section: Plain, marked the default, Hero and Dark", () => {
     const tab = mountStyle(nodeOf("core/section"));
@@ -197,7 +219,7 @@ describe("the Block style section", () => {
       "PrimaryDefault",
       "Secondary",
       "Outline",
-      "Text",
+      "Link style",
     ]);
     expect(
       within(tiles())
@@ -210,7 +232,7 @@ describe("the Block style section", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
     const line = tab.querySelector(".nx-block-style__line");
     expect(line?.textContent).toBe(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     // After the tiles, in the same section.
     expect(
@@ -236,7 +258,7 @@ describe("the Block style section", () => {
       within(tab).queryByRole("button", { name: "Edit block styles" })
     ).toBeNull();
     expect(tab.querySelector(".nx-block-style__line")?.textContent).toBe(
-      "A saved style for every Section."
+      "A block style for every Section."
     );
   });
 
@@ -799,5 +821,16 @@ describe("a block style changed from the keyboard", () => {
     fireEvent.click(tile("Hero"), { detail: 1 });
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(notice().textContent).toBe("");
+  });
+});
+
+describe("the Button's link-drawn style", () => {
+  it("is named with the glossary's word, which the block library spells on its own", () => {
+    // The block library cannot read the builder's glossary, so the two
+    // spellings are held to each other here.
+    const text = LIBRARY.find(
+      entry => entry.id === lookId("core/button", "text")
+    );
+    expect(text?.label).toBe(CHOICE_WORDS.linkStyle);
   });
 });

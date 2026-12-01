@@ -820,6 +820,22 @@ describe("every label fits the Style tab's label column", () => {
     ]);
   });
 
+  it("labels the fit Image fit only where the block is known to draw a picture", () => {
+    register(Object.fromEntries(styleGroupKeys().map(key => [key, true])));
+    const fitOf = (picture: boolean | undefined) =>
+      (
+        inspectStyle(documentOf(), "a", {
+          ...(picture === undefined ? {} : { picture }),
+        })?.sections ?? []
+      )
+        .flatMap(section => section.properties)
+        .find(row => row.property === "objectFit")?.label;
+    expect(fitOf(true)).toBe("Image fit");
+    expect(fitOf(false)).toBe("Fit");
+    // Not known to be a picture: plainly Fit.
+    expect(fitOf(undefined)).toBe("Fit");
+  });
+
   it("labels the background gradient Gradient, with what it does on hover", () => {
     const gradient = everyRow().find(
       row => row.property === "backgroundGradient"

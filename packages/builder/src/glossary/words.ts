@@ -289,6 +289,9 @@ export function parentLockedNotFrame(name: string): string {
 /** How a picture fills its box. */
 export const IMAGE_FIT_WORDS = {
   imageFit: "Image fit",
+  // The same control on a block drawing a frame or a video: an Embed may
+  // hold a video, a map or a page, which "Image" would misname.
+  mediaFit: "Fit",
   cover: "Cover",
   contain: "Contain",
   stretch: "Stretch",

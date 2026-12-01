@@ -177,7 +177,8 @@ export const CONTENT_WIDTH_PROPS: {
     code: `class="${CONTENT_WIDTH_CLASS}"`,
   },
   contentWidth: {
-    label: "Width for this section",
+    // Every container's own width, named as the panel names it.
+    label: "Content width",
     type: "length",
     group: "style",
     section: "layout",

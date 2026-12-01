@@ -192,6 +192,28 @@ export const BUILT_IN_NAME_FIELDS = [
 ] as const;
 
 /**
+ * The names a built-in block style was shown under before its current one,
+ * by its id. A site that hid, starred or edited one stored its whole row, the
+ * name of the day with it; a name listed here was the code's, never the
+ * site's, so it reads (and is checked) as the code's name now. Only the name:
+ * the row's id, slug and block type are stored as they were and stay so.
+ */
+const FORMER_BUILT_IN_LABELS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["look:core/button:text", ["Text"]],
+]);
+
+/** Whether `label` is a name the code gave the built-in `id` before. */
+export function isFormerBuiltInLabel(
+  id: string,
+  label: string | undefined
+): boolean {
+  return (
+    label !== undefined &&
+    (FORMER_BUILT_IN_LABELS.get(id)?.includes(label) ?? false)
+  );
+}
+
+/**
  * The stored classes with each override of a built-in block style given
  * the code's name fields where it leaves them out, so it merges as the
  * built-in it overrides (the image's own style stays its own, named as the
@@ -209,6 +231,8 @@ export function withBuiltInNames(
     const base = code.get(entry.id);
     if (base === undefined) return entry;
     const filled: Record<string, unknown> = { ...entry };
+    // A name the code gave it before reads as the one it gives it now.
+    if (isFormerBuiltInLabel(entry.id, entry.label)) delete filled.label;
     for (const field of BUILT_IN_NAME_FIELDS) {
       if (filled[field] === undefined && base[field] !== undefined) {
         filled[field] = base[field];

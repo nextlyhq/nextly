@@ -799,7 +799,7 @@ describe("the shared style target", () => {
     const item = screen.getByRole("menuitem", { name: /^Detach\s*Card/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(item.textContent).toContain(
-      "This look depends on screen and container width together, so it can't be detached yet."
+      "This style depends on screen and container width together, so it can't be detached yet."
     );
     fireEvent.click(item);
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -849,12 +849,12 @@ describe("the shared style target", () => {
       ).toEqual(["Default", "Soft"]);
     });
 
-    it("keeps a hidden look on the block already wearing it, saying Hidden", () => {
+    it("keeps a hidden look on the block already wearing it, saying Not offered", () => {
       const hidden = { ...outline, hidden: true as const };
       mountTarget({ classes: [hidden.id], library: [card, hidden] });
       const worn = within(looks()).getByRole("radio", { checked: true });
       expect(worn.querySelector(".nx-look-tile__name")?.textContent).toBe(
-        "OutlineHidden"
+        "OutlineNot offered"
       );
     });
 
@@ -1216,7 +1216,7 @@ describe("the shared style target", () => {
     openTargetMenu();
     fireEvent.click(
       screen.getByRole("menuitem", {
-        name: /^Detach\s*Card.*Keep the look on this block only/,
+        name: /^Detach\s*Card.*Keep its styles on this block only/,
       })
     );
     expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
@@ -6142,15 +6142,19 @@ describe("an image's focal point", () => {
 });
 
 describe("an image's fit", () => {
-  it("is named Fit, its CSS name in the label's tooltip", async () => {
-    // "Object fit" is how CSS names it. Plain "Fit", since the same row fits
-    // a video, an embed or a canvas as well as an image.
-    mount(
-      { dimensions: true },
-      { base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } }
+  it("is named Image fit, its CSS name in the label's tooltip", async () => {
+    // "Object fit" is how CSS names it; the panel's word is "Image fit".
+    register({ dimensions: true });
+    render(
+      <StyleInspectorPanel
+        editor={editorFor(
+          documentOf({ base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } })
+        )}
+        renderedTag="img"
+      />
     );
     openSection(/^Size/);
-    expect(screen.getByRole("radiogroup", { name: "Fit" })).toBeDefined();
+    expect(screen.getByRole("radiogroup", { name: "Image fit" })).toBeDefined();
     // Size's own Fit, not Inside its parent's Fill / Fit / Fixed choice.
     const row = document.querySelector<HTMLElement>(
       '[data-property="objectFit"]'
@@ -6447,6 +6451,43 @@ describe("which elements count as media for the fit controls", () => {
     // A `<picture>` only chooses a source; the image inside it is what fits.
     expect(fitShown("picture")).toBe(false);
     expect(fitShown("div")).toBe(false);
+  });
+
+  it("names the fit Image fit on an image, and plainly Fit on a frame or a video", () => {
+    const fitName = (renderedTag: string) => {
+      register({ dimensions: true });
+      const editor = editorFor(documentOf());
+      const { unmount } = render(
+        <StyleInspectorPanel
+          editor={editor}
+          renderedTag={renderedTag}
+          cascade={{ nodes: editor.document.nodes, entries: [] } as never}
+        />
+      );
+      openSection(/^Size/);
+      // The fit's choices, by the name an assistive reader hears.
+      const name = ["Image fit", "Fit"].find(
+        each => screen.queryByRole("radiogroup", { name: each }) !== null
+      );
+      unmount();
+      clearBlocks();
+      return name;
+    };
+    // An Embed draws a frame, which may hold a video, a map or a page.
+    expect(fitName("iframe")).toBe("Fit");
+    expect(fitName("video")).toBe("Fit");
+    // The control: a picture keeps its own word.
+    expect(fitName("img")).toBe("Image fit");
+  });
+
+  it("names the fit plainly Fit where nothing says the block draws a picture", () => {
+    // As a block style is edited from Design: no block on the canvas, so
+    // nothing says what it draws, and an Embed's style is no picture's.
+    register({ dimensions: true });
+    render(<StyleInspectorPanel editor={editorFor(documentOf())} />);
+    openSection(/^Size/);
+    expect(screen.queryByRole("radiogroup", { name: "Fit" })).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Image fit" })).toBeNull();
   });
 
   it("shows them before the canvas has said what the block draws", () => {
