@@ -38,3 +38,8 @@ the list does. An overdue release's own page now says it missed its
 time and what can be done, as a stopped one says it stopped. A
 single-document release's page draws the same "Single document" mark
 as every list of releases.
+
+A release the server stops before its time now reads "Due …" rather
+than "Was due …" on the board, in the strip and on its page. In the
+Releases list, the "needs a fix" count is drawn in the text red, which
+meets 4.5:1, and each tab's visible words are part of its spoken name.
