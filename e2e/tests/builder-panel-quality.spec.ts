@@ -696,9 +696,7 @@ test.describe("the block panel", () => {
       const line = canvasBlock(page, LINE).first();
       await expect(line).toBeVisible({ timeout: 60_000 });
       await line.click();
-      const inspector = page.getByRole("complementary", {
-        name: "Right panel",
-      });
+      const inspector = page.getByRole("complementary", { name: "Right panel" });
       await expect(inspector.locator("[data-block-card]")).toContainText(
         "Divider"
       );

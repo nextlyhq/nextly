@@ -447,12 +447,8 @@ describe("the Menus a removed screen size is used by", () => {
     expect(
       say(menusOnly(1), { viewport: [NOW.viewport[0]!], container: [] })?.[0]
         ?.rest
-    ).toBe(
-      "1 menu shows ☰ at Mobile; from now on its links show at every screen size."
-    );
+    ).toBe("1 menu shows ☰ at Mobile; from now on its links show at every screen size.");
     // None: no note.
-    expect(
-      say(removed({ places: { pages: { documents: 1, styles: 1 } } }))
-    ).toEqual([]);
+    expect(say(removed({ places: { pages: { documents: 1, styles: 1 } } }))).toEqual([]);
   });
 });
