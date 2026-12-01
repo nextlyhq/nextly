@@ -88,7 +88,7 @@ export function reachLine(usedOn: number | undefined): string {
       : usedOn === 0
         ? "Only on this page"
         : `Used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
-  return `${where}. A new setting keeps showing what each one shows now, until a page binds it or sets it.`;
+  return `${where}. A new setting keeps showing what each one shows now, until a page connects it to a field or sets it.`;
 }
 
 /**
@@ -198,7 +198,7 @@ function CandidateRow({
       return;
     }
     setNote({
-      text: `“${picked.label}” is a setting of ${placement.label} now, bound to that field here. The change to ${placement.label} is saved with the page.`,
+      text: `“${picked.label}” is a setting of ${placement.label} now, connected to that field here. The change to ${placement.label} is saved with the page.`,
       tone: "kept",
     });
   };

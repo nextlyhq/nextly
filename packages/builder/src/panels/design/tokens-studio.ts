@@ -357,7 +357,7 @@ export function tokenNameIssue(
   name: string
 ): string | undefined {
   const trimmed = name.trim();
-  if (trimmed === "") return "A token needs a name.";
+  if (trimmed === "") return "A variable needs a name.";
   // Asked of the token the rename would PRODUCE, not of the label alone. A
   // rename keeps a working identity pinned, so a long label is fine — but where
   // the current identity is one the engine cannot write, the rename re-pins to
@@ -377,7 +377,7 @@ export function tokenNameIssue(
     return `A name holds at most ${MAX_TOKEN_NAME_SEGMENTS} dot-separated parts.`;
   }
   if (problem?.reason === "length") {
-    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the token is written under.`;
+    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the variable is written under.`;
   }
   // Compared by the custom property each token is WRITTEN under, not by the
   // name an author reads. The mapping is deliberately not injective — a dot and
@@ -391,7 +391,7 @@ export function tokenNameIssue(
   // reads: two tokens answering to one name is a table nobody can use, whatever
   // each is written under.
   if (others.some(token => token.name === trimmed)) {
-    return `Another token is already called "${trimmed}".`;
+    return `Another variable is already called "${trimmed}".`;
   }
 
   // And this one is what the engine writes. The name-to-property mapping is
