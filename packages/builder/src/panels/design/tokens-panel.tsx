@@ -105,6 +105,8 @@ import {
 import { VariablePreview } from "./variable-value-controls";
 import { useVariablesTransfer } from "./variables-transfer";
 
+export { colourGroupFoldKey } from "./colours-tab-foot"; // for the style guide
+
 /** A save's note to the author, and the way to read the variables again. */
 export interface TokensPanelNotice {
   readonly text: string;
@@ -789,7 +791,7 @@ const COLOUR_GROUPS_KEY = "colour-groups";
 const VALUE_ORDER_KEY = "value-order";
 
 /** What the Spacing steps keep their fold under. */
-const SPACING_STEPS_FOLD = "spacing-steps";
+export const SPACING_STEPS_FOLD = "spacing-steps";
 
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";

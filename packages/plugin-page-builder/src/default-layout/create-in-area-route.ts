@@ -15,8 +15,10 @@
  *    and creating would replace what is there.
  * 3. Only then creates the component AS THE CALLER: the starter's design for
  *    that area, marked "Use as" for it, published, under the first title and
- *    slug no component holds. The components collection's own create and
- *    publish rules judge it.
+ *    slug no component holds. A header is the one a new site's seed makes:
+ *    its page links one Menu holding the site's published pages, oldest
+ *    first. The components collection's own create and publish rules judge
+ *    it.
  * 4. Puts it in the default's area through `putInArea`, the one write that
  *    changes a set's area, which refuses again, in every attempt, an area
  *    someone filled while the header was created. Should that refuse, the
@@ -65,6 +67,7 @@ import { OWN_SET_COMPONENT_CONTEXT_KEY } from "./first-fill-hook";
 import { createdSlug, createdTitle } from "./seed-names";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import { starterDocument } from "./starter-documents";
+import { starterHeaderPageIds } from "./starter-seed";
 import { readLayoutSettings, relationId } from "./store";
 import { takenNames } from "./taken-names";
 
@@ -147,7 +150,8 @@ export async function createInDefaultArea(
 /**
  * The row a created header (or footer) is stored as: its names, marked for
  * its area, published, with the starter's design under the component store's
- * own document field, which a host may name otherwise.
+ * own document field, which a host may name otherwise. A header's Menu holds
+ * `pageIds`.
  */
 export function starterComponentData(
   area: LayoutArea,
@@ -156,13 +160,14 @@ export function starterComponentData(
     readonly slug: string;
     readonly field: string;
     readonly pagesSlug: string;
-  }
+  },
+  pageIds: readonly string[]
 ): Record<string, unknown> {
   return {
     title: names.title,
     slug: names.slug,
     area,
-    [names.field]: starterDocument(area, names.pagesSlug),
+    [names.field]: starterDocument(area, names.pagesSlug, pageIds),
     status: "published",
   };
 }
@@ -197,36 +202,48 @@ export async function createStarterComponent(
   // Every title and slug a component holds, read as the system: a name the
   // caller cannot see still holds its unique slug.
   const taken = await takenNames(nextly, components);
+  // The pages a header's Menu links to, read as a new site's seed reads them.
+  const pageIds =
+    area === "header" ? await starterHeaderPageIds(nextly, pages) : [];
   const title = createdTitle(area, taken.titles);
   for (let attempt = 1; ; attempt += 1) {
     const slug = createdSlug(area, taken.slugs);
     try {
       const created = await nextly.create({
         collection: components,
-        data: starterComponentData(area, {
-          title,
-          slug,
-          field: store.field,
-          pagesSlug: pages,
-        }),
+        data: starterComponentData(
+          area,
+          {
+            title,
+            slug,
+            field: store.field,
+            pagesSlug: pages,
+          },
+          pageIds
+        ),
         ...(await readingAsUser(ctx)),
         ...(purpose === "own set"
           ? { context: { [OWN_SET_COMPONENT_CONTEXT_KEY]: true } }
           : {}),
       });
-      const id = relationId(created.item);
-      if (id === null) {
-        throw NextlyError.internal({
-          logContext: { reason: "area-component-create-without-id", area },
-        });
-      }
-      return { id, title };
+      return { id: createdId(created.item, area), title };
     } catch (error) {
       if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
       if (attempt >= SLUG_ATTEMPTS) throw error;
       taken.slugs.add(slug);
     }
   }
+}
+
+/** The id a create answered, which a create that stored a row always has. */
+function createdId(item: unknown, area: LayoutArea): string {
+  const id = relationId(item);
+  if (id === null) {
+    throw NextlyError.internal({
+      logContext: { reason: "area-component-create-without-id", area },
+    });
+  }
+  return id;
 }
 
 /** The Direct API for the create, as the caller except for the cleanup. */

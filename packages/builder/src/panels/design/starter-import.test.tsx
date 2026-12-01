@@ -18,6 +18,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { StarterValuesSource } from "./starter-values";
+import { exportDtcgWithTheme } from "./tokens-transfer";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
 import { useVariablesTransfer } from "./variables-transfer";
 
@@ -206,6 +207,32 @@ describe("the offer to remove the starter values on import", () => {
     expect(stored.order ?? []).not.toContain("space.m");
   });
 
+  it("plans a ticked import without them, so a kit's own M under another code name arrives", async () => {
+    // A real export of a kit whose spacing value is also called "M".
+    const [kit] = exportDtcgWithTheme({
+      tokens: [
+        {
+          name: "spacing.m",
+          label: "M",
+          kind: "dimension",
+          values: { light: "20px" },
+        },
+      ],
+    });
+    const onChange = await importing(kit?.text ?? "");
+    // Unticked, the kit's M and the starter M would share a name.
+    expect(screen.getByText("Names used twice")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: OFFER }));
+    expect(screen.queryByText("Names used twice")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(screen.queryByText(/give two variables the same name/)).toBeNull();
+    const stored = onChange.mock.calls.at(-1)?.[0] as SiteTokenSet;
+    expect(names(stored)).toEqual(["color.brand", "spacing.m"]);
+    expect(stored.order ?? []).not.toContain("space.m");
+  });
+
   it("keeps them when left unticked", async () => {
     const onChange = await importing(GUTTER);
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
@@ -220,6 +247,28 @@ describe("the offer to remove the starter values on import", () => {
       starter: { values: STARTER, usage: counts(["radius.round"]) },
     });
     expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
+  });
+
+  it("is not made while the open page uses a starter value it hasn't saved", async () => {
+    // Counted unused: the use is on the open page, not yet saved.
+    await importing(GUTTER, {
+      starter: {
+        values: STARTER,
+        usage: counts(),
+        onPage: () => new Set(["space.m"]),
+      },
+    });
+    expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
+    cleanup();
+    // CONTROL: an open page using none of them.
+    await importing(GUTTER, {
+      starter: {
+        values: STARTER,
+        usage: counts(),
+        onPage: () => new Set(["color.brand"]),
+      },
+    });
+    expect(screen.getByRole("checkbox", { name: OFFER })).toBeDefined();
   });
 
   it("is not made while a block type's own defaults read a starter value", async () => {

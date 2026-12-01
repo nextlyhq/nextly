@@ -27,7 +27,10 @@ vi.mock("../lazy-part", async importOriginal => ({
 const { editorPanelRenderer } = await import("./editor-panels");
 const { FontRolesTab } = await import("./site-font-roles-tab");
 const { TextStylesTab } = await import("./site-text-styles-tab");
-const { VariablesTab } = await import("./site-style-studios");
+const { PageVariablesTab, VariablesTab } = await import("./site-style-studios");
+
+/** The page open in the editor, not yet saved. */
+const OPEN_DOCUMENT = { nodes: [] };
 
 /** Which part an element of the tab is, by the component it draws. */
 async function partOf(element: React.ReactElement): Promise<string> {
@@ -45,7 +48,7 @@ function designPanel(): React.ReactElement<{
   firstGroups?: Record<string, string>;
 }> {
   const renderer = editorPanelRenderer({
-    editor: {} as never,
+    editor: { document: OPEN_DOCUMENT } as never,
     componentLibrary: { definitions: new Map() } as never,
     componentVerbs: { mayCreate: false } as never,
     componentView: {},
@@ -76,5 +79,17 @@ describe("the Text tab", () => {
 
   it("names Fonts as the group a first visit opens, though its code arrives last", () => {
     expect(designPanel().props.firstGroups?.type).toBe("font-roles");
+  });
+});
+
+describe("the Spacing tab", () => {
+  it("is given the open page, so a use not yet saved keeps Space 4 listed", () => {
+    const tab = designPanel().props.tabs.spacing?.() as React.ReactElement<{
+      tab?: string;
+      page?: { document?: unknown };
+    }>;
+    expect(tab.type).toBe(PageVariablesTab);
+    expect(tab.props.tab).toBe("spacing");
+    expect(tab.props.page?.document).toBe(OPEN_DOCUMENT);
   });
 });

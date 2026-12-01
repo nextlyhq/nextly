@@ -50,6 +50,7 @@ import { Input } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { StyleGuideLooks } from "../../style-guide/style-guide-state";
 import {
   BLOCK_STYLE_WORDS,
   blockStyleActionsOf,
@@ -421,6 +422,9 @@ export function SharedStylesPanel({
 
   return (
     <div className="nx-vars nx-shared-styles" {...readOnlyMark(readOnly)}>
+      {/* The style guide's click on a block style or a shared style opens
+          it in the style editor, as its card's or its row's Edit does. */}
+      <StyleGuideLooks looks={looks} />
       <SearchBox
         ref={search}
         query={query}

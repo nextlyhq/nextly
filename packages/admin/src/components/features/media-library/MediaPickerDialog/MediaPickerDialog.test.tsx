@@ -9,7 +9,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Media } from "@admin/types/media";
 
@@ -33,10 +33,13 @@ function media(id: string, name: string): Media {
 
 const LIBRARY = [media("m1", "coast.png"), media("m2", "harbour.png")];
 
+/** What the picker's library read answers: the two above, unless a test sets more. */
+const shown = vi.hoisted(() => ({ items: [] as Media[] }));
+
 vi.mock("@admin/hooks/queries/useMedia", () => ({
   useInfiniteMedia: () => ({
     data: {
-      pages: [{ data: LIBRARY, meta: { total: LIBRARY.length } }],
+      pages: [{ data: shown.items, meta: { total: shown.items.length } }],
     },
     isLoading: false,
     error: null,
@@ -78,6 +81,10 @@ function open(mode: "single" | "multi") {
   );
   return { onSelect, onOpenChange };
 }
+
+beforeEach(() => {
+  shown.items = LIBRARY;
+});
 
 /** A tile by the file it shows. */
 function tile(name: string): HTMLElement {
@@ -145,5 +152,23 @@ describe("the media picker's tiles, picking several", () => {
     fireEvent.doubleClick(tile("coast.png"));
     expect(onSelect).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("the media picker's pictures", () => {
+  it("loads the first 12 at once and the rest of its page of 20 lazily", () => {
+    // A site without image processing: no thumbnails, every picture the original.
+    shown.items = Array.from({ length: 20 }, (_, i) =>
+      media(`m${i + 1}`, `photo-${i + 1}.png`)
+    );
+    open("single");
+    const modes = within(screen.getByRole("dialog"))
+      .getAllByRole("img")
+      .map(image => image.getAttribute("loading"));
+
+    expect(modes).toEqual([
+      ...Array<string>(12).fill("eager"),
+      ...Array<string>(8).fill("lazy"),
+    ]);
   });
 });

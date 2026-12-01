@@ -26,6 +26,7 @@ import { createStandaloneContext } from "../context";
 import { drawWithRegions } from "../page-read-stages";
 import { PageRenderer } from "../page-renderer";
 import { createBlockResolver } from "../resolver";
+import { routeSiteStyles } from "../route-site-styles";
 
 import { coreBlocks } from ".";
 import { menu } from "./menu";
@@ -237,6 +238,26 @@ describe("core/menu's phone menu on the published page", () => {
     expect(nav.querySelector(":scope > ul")).not.toBeNull();
   });
 
+  it('draws "☰" below Tablet on a published page of a site that states no screen sizes', async () => {
+    // Drawn as the published route draws it: the site style the route hands
+    // its renderer, which for a site stating none carries the built-in sizes.
+    const html = await renderToHtml(
+      <PageRenderer
+        document={documentOf()}
+        blocks={blocks}
+        context={createStandaloneContext({})}
+        siteStyles={routeSiteStyles(undefined, undefined)}
+      />
+    );
+    window.document.body.innerHTML = html;
+    const body = window.document.body;
+    const nav = within(body).getByRole("navigation", { name: "Menu" });
+    expect(nav.getAttribute("data-nx-menu-phone")).toBe("1024");
+    // Read before `menuButton`, which takes the menu's rules out of the page.
+    expect(phoneRules(body)).toContain("@media (max-width:1024px)");
+    expect(menuButton(body)).toBeTruthy();
+  });
+
   it('opens over the whole screen with "Full screen"', async () => {
     const full = await drawn(documentOf({ phoneMenuOpens: "full" }));
     expect(full.querySelector("nav")!.getAttribute("data-nx-menu-opens")).toBe(
@@ -396,6 +417,78 @@ describe("core/menu's phone menu on the published page", () => {
     expect(css).toContain(
       "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-bar bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
     );
+  });
+
+  it("names the bar the panel's own anchor when the menu sits right in it, so no browser reads it by name", async () => {
+    // Firefox reads a Sticky element named in `anchor()` where it sits on
+    // the page, not on the screen, so the bar that holds the menu (the
+    // common header) must be the panel's own anchor, not a named one.
+    const header = JSON.parse(
+      JSON.stringify({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [
+          {
+            id: "bar",
+            type: "core/box",
+            version: 1,
+            props: { as: "div", contained: false },
+            styles: {
+              base: {
+                base: {
+                  position: { type: "sticky", inset: { blockStart: "0" } },
+                },
+              },
+            },
+            slots: { children: documentOf().nodes },
+          },
+        ],
+      })
+    ) as BlockDocument;
+    const shared = {
+      context: createStandaloneContext({}),
+      blocks,
+      styleContext: { breakpoints: SIZES },
+    };
+    window.document.body.innerHTML = await renderToHtml(
+      <>
+        {drawWithRegions({
+          regions: [
+            {
+              region: { area: "header", componentId: "header-component" },
+              document: header,
+              prepared: null,
+            },
+          ],
+          page: { ...shared, document: documentOf({ links: [] }) },
+          shared,
+          siteStyles: undefined,
+          definitions: new Map(),
+        })}
+      </>
+    );
+    for (const held of window.document.querySelectorAll(
+      "div[hidden][id^='S:']"
+    )) {
+      window.document
+        .getElementById(`B:${held.id.slice(2)}`)
+        ?.replaceWith(...held.childNodes);
+      held.remove();
+    }
+    const css = phoneRules(window.document.body);
+    const bar = window.document.querySelector("header nav")!.parentElement!;
+    // The rule a browser applies last to the bar, of those naming anchors.
+    const naming = [...css.matchAll(/([^{}]+)\{anchor-name:([^}]+)\}/g)].filter(
+      match => bar.matches(match[1]!)
+    );
+    expect(naming.length).toBeGreaterThan(0);
+    // The holder's rule outweighs the top block's, so the bar wears the
+    // panel's own anchor whatever the order: compare their weights.
+    const holder = naming.find(match => match[2] === "--nx-site-header");
+    const top = naming.find(match => match[2] === "--nx-site-header-bar");
+    expect(holder, "the holder's rule matches the bar").toBeDefined();
+    expect(top, "the top block's rule matches the bar").toBeDefined();
+    expect(top![1]).toMatch(/^:where\(/);
   });
 
   it("keeps the page still, every link and fold 44px tall, and no movement for reduced motion while the panel is open", async () => {

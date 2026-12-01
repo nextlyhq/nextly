@@ -103,6 +103,7 @@ import {
 } from "./page-read-stages";
 import { PageRenderer, sharedStyleInputs } from "./page-renderer";
 import { pageBindingRun } from "./prepare-document";
+import { routeSiteStyles } from "./route-site-styles";
 
 /**
  * Keys the CMS sets on the row it returns.
@@ -758,18 +759,10 @@ export function blocksRouteConfig(
       // answer to "what are this site's breakpoints" is how the shared sheet
       // and the page sheet come to disagree about which at-rules a tier is
       // emitted under — and the disagreement is invisible, because each sheet
-      // is internally consistent.
-      const siteBreakpoints =
-        configuredSiteStyles?.breakpoints ?? styleContext?.breakpoints;
-      // A route emits the site sheet by DEFAULT: without it every `{ $token }`
-      // resolves to nothing, which is the defect this closes. It needs a
-      // breakpoint set to compile the block-default tier under, so a route that
-      // states neither its own nor a style context gets no sheet rather than one
-      // compiled against breakpoints nobody chose.
-      const siteStyles =
-        siteBreakpoints === undefined
-          ? undefined
-          : { ...configuredSiteStyles, breakpoints: siteBreakpoints };
+      // is internally consistent. A route emits the site sheet by DEFAULT:
+      // without it every `{ $token }` resolves to nothing.
+      const siteStyles = routeSiteStyles(configuredSiteStyles, styleContext);
+      const siteBreakpoints = siteStyles.breakpoints;
 
       // Everything the page reads before it draws, in the route's order, by
       // the stages the editor's count runs too: the components it places,
@@ -888,7 +881,7 @@ export function blocksRouteConfig(
           withStructuredData(
             createElement(PageRenderer, {
               ...pageProps,
-              ...(siteStyles === undefined ? {} : { siteStyles }),
+              siteStyles,
             }),
             context.structuredData
           ),

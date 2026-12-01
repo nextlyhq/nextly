@@ -788,6 +788,23 @@ export interface PageContext {
    */
   resolveIcon?: (id: string) => Promise<ResolvedIcon | null>;
   /**
+   * The icon the block styles a block wears carry, if any: the style it
+   * wears of its type, else its type's ★ style, over its type's own style.
+   * A block's own icon goes over it (`drawnIcon`).
+   *
+   * Set by `PageRenderer` from the site's styles the page is compiled with,
+   * so the published page, a preview and the canvas draw the same icon.
+   * Absent where no style carries an icon.
+   *
+   * @experimental
+   */
+  styleIcon?: (block: {
+    readonly type: string;
+    readonly classes?: readonly string[] | undefined;
+  }) =>
+    | { readonly icon: string; readonly iconPlace: "before" | "after" }
+    | undefined;
+  /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *
    * Async for the same reason: the path depends on the referenced entry's slug

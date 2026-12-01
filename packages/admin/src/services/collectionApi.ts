@@ -10,7 +10,7 @@ import type {
   UpdateCollectionPayload,
   Entry,
 } from "../types/collection";
-import type { ApiCollection } from "../types/entities";
+import type { ApiCollection, ApiSingle } from "../types/entities";
 
 import { withListOwner, type ListOwner } from "./list-owner";
 
@@ -76,6 +76,33 @@ export const fetchCollections = async (
   }
 
   return result;
+};
+
+/**
+ * The content types the Content menu lists for the signed-in reader: every
+ * collection and Single they may read, whole rather than paged, with the
+ * types a site or plugin declares `internal` already left out by the server.
+ * Every place the admin lists or counts content types reads this one answer,
+ * so no two of them disagree.
+ */
+export interface ContentMenu {
+  collections: ApiCollection[];
+  singles: ApiSingle[];
+}
+
+/** Reads the reader's content types (`GET /api/admin-meta/content-menu`). */
+export const fetchContentMenu = async (
+  signal?: AbortSignal
+): Promise<ContentMenu> => {
+  const answer = await protectedApi.get<Partial<ContentMenu>>(
+    "/admin-meta/content-menu",
+    { signal }
+  );
+  // A kind the answer lacks lists nothing, rather than breaking the menu.
+  return {
+    collections: Array.isArray(answer.collections) ? answer.collections : [],
+    singles: Array.isArray(answer.singles) ? answer.singles : [],
+  };
 };
 
 /**

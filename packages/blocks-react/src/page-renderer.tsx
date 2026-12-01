@@ -6,6 +6,8 @@ import {
   ownLooksRead,
   PAGE_ROOT_CLASS,
   resolveSiteTokens,
+  styleIconsKey,
+  styleIconsOf,
   type BindingRun,
   type BlockDocument,
   type CustomCssPolicy,
@@ -35,6 +37,7 @@ import {
   type PageIssue,
 } from "./context";
 import {
+  contextWith,
   pageOutline,
   withOutline,
   type OutlineArea,
@@ -1053,7 +1056,13 @@ export function PageRenderer({
   // The blocks draw with the page's outline on their context: the one the
   // host set for a page drawn in parts, else this document's own, read off
   // the tree this render draws (after its bindings, without placeholders).
-  const blockContext = blockContextOf(pageContext, scope, mayFetchUrl);
+  // And with the icon each block's styles give it, read from the same
+  // reconciled styles the page is compiled with, so a Button draws the icon
+  // of the style whose values it shows.
+  const blockContext = withStyleIcon(
+    blockContextOf(pageContext, scope, mayFetchUrl),
+    shared.namedClasses
+  );
   const drawnContext =
     pageContext.outline === undefined
       ? withOutline(
@@ -1236,6 +1245,37 @@ function blockContextOf(
     ...(scope ? { pageScope: scope } : {}),
     ...(mayFetchUrl === undefined ? {} : { pageMayFetchUrl: mayFetchUrl }),
   };
+}
+
+/**
+ * Each host context's view with the icon its blocks' styles give them, kept
+ * while those icons are the same: an editor keeps its async blocks' outputs
+ * per context, so a new view on every draw would draw every image again.
+ */
+const STYLE_ICON_VIEWS = new WeakMap<
+  PageContext,
+  { readonly key: string; readonly view: PageContext }
+>();
+
+/**
+ * The context with the icon each block's styles give it, where any style of
+ * the site's carries one; the context itself where none does, so a site
+ * without style icons draws exactly as before. Added as `withOutline` adds
+ * the outline (`contextWith`), so a host's own class instance keeps its
+ * methods.
+ */
+function withStyleIcon(
+  context: PageContext,
+  library: readonly NamedClass[] | null | undefined
+): PageContext {
+  const styleIcon = styleIconsOf(library);
+  if (styleIcon === undefined) return context;
+  const key = styleIconsKey(library);
+  const kept = STYLE_ICON_VIEWS.get(context);
+  if (kept !== undefined && kept.key === key) return kept.view;
+  const view = contextWith(context, "styleIcon", styleIcon);
+  STYLE_ICON_VIEWS.set(context, { key, view });
+  return view;
 }
 
 /** The props a renderer reads its document by. */

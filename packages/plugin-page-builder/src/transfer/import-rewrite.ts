@@ -34,6 +34,7 @@ import {
   isComponentInstance,
   mapForest,
   remapTokenReferences,
+  styleIconIssue,
   type BlockDocument,
   type BlockNode,
   type ComponentDocument,
@@ -194,6 +195,16 @@ export function rewriteClass(
     // cascade and stays a look where looks are kept apart.
     ...(entry.blockType === undefined ? {} : { blockType: entry.blockType }),
     styles: rewriteStyles(entry.styles, maps) ?? {},
+    // A block style's icon and its place, as the file carries them, where
+    // the site can store them; a file from another site may carry anything.
+    ...(styleIconIssue(entry) === undefined
+      ? {
+          ...(entry.icon === undefined ? {} : { icon: entry.icon }),
+          ...(entry.iconPlace === undefined
+            ? {}
+            : { iconPlace: entry.iconPlace }),
+        }
+      : {}),
   };
 }
 

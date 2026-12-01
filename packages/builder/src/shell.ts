@@ -708,6 +708,15 @@ export type {
   EditorState,
   UseEditorStateArgs,
 } from "./editor-state";
+export type { RefusedEdit } from "./refused-edit";
+/**
+ * What a refused placement offers to do instead: a heading's link used for
+ * the linked box around it. @experimental
+ */
+export {
+  headingLinkMove,
+  type RefusalOffer,
+} from "./canvas/composition-refusal";
 
 /**
  * Why `EditorState.lockRefusalFor` refuses an edit: a slot lock a block
@@ -1121,3 +1130,12 @@ export { finishFieldEdit, useFieldDraftHeld } from "./field-edit";
  */
 export { BuilderPopoverContent } from "./popups/builder-popover";
 export type { BuilderPopoverContentProps } from "./popups/builder-popover";
+// The style guide: the site's whole kit on the canvas, from Design's header.
+export { StyleGuideButton } from "./style-guide/style-guide-button";
+export {
+  tabOfItem,
+  useStyleGuide,
+  type StyleGuideItem,
+  type StyleGuideRequest,
+  type StyleGuideState,
+} from "./style-guide/style-guide-state";

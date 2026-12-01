@@ -118,6 +118,13 @@ export interface SampleEdit {
   readonly own: boolean;
   /** Its values, the edits not stored yet included. */
   readonly styles: NodeStyles;
+  /**
+   * A block style's icon as the editor holds it, drawn by the sample's
+   * blocks as a page draws the style's icon. Absent: the style's stored one.
+   */
+  readonly icon?: string;
+  /** Where that icon sits; after the text when absent. */
+  readonly iconPlace?: "before" | "after";
 }
 
 /**
@@ -155,7 +162,7 @@ function withWorking(
   edit: SampleEdit
 ): NamedClass[] | undefined {
   return library?.map(entry => {
-    if (entry.id === edit.id) return { ...entry, styles: edit.styles };
+    if (entry.id === edit.id) return withWorkingValues(entry, edit);
     if (!edit.own || entry.blockType !== edit.blockType || !entry.starred) {
       return entry;
     }
@@ -163,6 +170,18 @@ function withWorking(
     delete unstarred.starred;
     return unstarred;
   });
+}
+
+/** The style with the editor's values, and its icon where the editor holds one. */
+function withWorkingValues(entry: NamedClass, edit: SampleEdit): NamedClass {
+  if (edit.icon === undefined) return { ...entry, styles: edit.styles };
+  const { iconPlace: _place, ...rest } = entry;
+  return {
+    ...rest,
+    styles: edit.styles,
+    icon: edit.icon,
+    ...(edit.iconPlace === undefined ? {} : { iconPlace: edit.iconPlace }),
+  };
 }
 
 /** The canvas's render inputs, as a style editor's sample is handed them. */

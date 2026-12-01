@@ -249,6 +249,15 @@ export const DARK_MODE_NOTE_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where neither a "Screen reader
+ * label" nor a heading inside names the link, so a screen reader would read
+ * its address; Page checks list the same block.
+ */
+export const LINK_NAME_WORDS = {
+  addLinkText: "Add link text so screen readers can name this link.",
+} as const;
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.
@@ -404,6 +413,16 @@ export const STYLE_COPY_WORDS = {
 } as const;
 
 /**
+ * A Button's "No icon", under its Icon where the style it wears carries
+ * one: the switch, and what each side of it does.
+ */
+export const NO_ICON_WORDS = {
+  label: "No icon",
+  off: "Shows its style's icon.",
+  on: "Its style's icon is hidden on this button.",
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.
@@ -440,4 +459,32 @@ export const STARTER_VALUE_WORDS = {
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
   pill: "pill",
+} as const;
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only, from the
+ * Design panel's header and its ⋯ menu. Its sections are named as Design's
+ * tabs are, and its groups as Design's groups are.
+ */
+export const STYLE_GUIDE_WORDS = {
+  title: "Style guide",
+  /** The header button's tooltip. */
+  open: "Style guide: the whole kit on the canvas",
+  line: "Your whole kit, read-only. Click anything to edit it in Design.",
+  sections: "Style guide sections",
+  close: "Close",
+  closeHint: "Close style guide (Esc)",
+  typeSizes: "Type sizes",
+  radius: "Radius",
+  shadows: "Shadows",
+  sharedStyles: "Shared styles",
+  /** The ★ style a block of its type has until another is picked. */
+  default: "Default",
+  /** What a Default text row draws its sample in. */
+  bodySample: "Body text reads like this, at the size your page uses.",
+  /** Beside the Captions row, whose words are drawn without a picture. */
+  captionsNote: "Captions show under pictures",
+  /** Said while the canvas's inputs aren't drawn yet. */
+  loading: "Reading your kit…",
+  empty: "Nothing here yet.",
 } as const;

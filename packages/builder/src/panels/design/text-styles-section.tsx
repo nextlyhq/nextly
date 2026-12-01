@@ -48,6 +48,7 @@ import {
   useQueuedStyles,
   type SharedStylesHost,
 } from "../../inspector/style-inspector/style-target";
+import { useStyleGuideRow } from "../../style-guide/style-guide-state";
 import type { EditClasses } from "../../styles/block-style-actions";
 import {
   heldByThisPage,
@@ -128,7 +129,7 @@ export interface TextStylesSectionProps {
 }
 
 /** What the section's fold is kept under in the author's folds. */
-const TEXT_STYLES_FOLD = "text-styles";
+export const TEXT_STYLES_FOLD = "text-styles";
 
 /** What the folded section shows of itself: "3 styles". */
 function stylesSummary(count: number): string {
@@ -402,6 +403,8 @@ function TextStyleRow({
   listed: readonly string[];
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  // The style guide's click on this style opens its editor, as the row's does.
+  useStyleGuideRow("text-style", row.id, setOpen);
   const [menu, setMenu] = React.useState(false);
   const [renaming, setRenaming] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);

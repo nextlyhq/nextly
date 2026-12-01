@@ -9,6 +9,8 @@
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { useStyleGuideVariables } from "../../style-guide/style-guide-state";
+
 import { commitFocusedField } from "./editor-field-commit";
 import {
   addVariable,
@@ -200,6 +202,12 @@ export function useOpenVariable({
     else close(key);
   };
 
+  // The style guide's click on a variable opens its editor beside its row,
+  // as the row's own click does: a variable this panel's set holds.
+  useStyleGuideVariables(
+    identity => (tokens?.tokens ?? []).some(t => tokenIdentity(t) === identity),
+    setOpenKey
+  );
   const commitFrom = useCommitsSettled(onChange, onSettle, openKey);
   return {
     root,
