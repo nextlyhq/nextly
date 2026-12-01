@@ -69,6 +69,8 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE INDEX IF NOT EXISTS "users_created_at_idx"
       ON "users" ("created_at")`,
+    `CREATE INDEX IF NOT EXISTS "users_image_idx"
+      ON "users" ("image")`,
     `CREATE TABLE IF NOT EXISTS "password_reset_tokens" (
       "id" INTEGER PRIMARY KEY AUTOINCREMENT,
       "identifier" TEXT NOT NULL,
