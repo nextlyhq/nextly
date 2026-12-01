@@ -379,6 +379,8 @@ function ContentSurface({
       // A binding's edits, applied as any other edit of the block.
       // Whether the editor took it: a refused edit is said, not assumed.
       onApply={op => editor.apply(op) !== null}
+      // "Show me" under a linked container's Link selects the block it names.
+      onShow={editor.select}
       document={editor.document}
       listView={listViewOf(editor, inspection.nodeId)}
     />

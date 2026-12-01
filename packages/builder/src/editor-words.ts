@@ -258,6 +258,20 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where a block inside it has an
+ * effect that draws it over the container's link, so a click there stops
+ * following it; "Show me" selects that block.
+ */
+export const LINK_EFFECT_WORDS = {
+  showMe: "Show me",
+} as const;
+
+/** The line naming the block whose effect shrinks a container's link. */
+export function effectShrinksLink(block: string, container: string): string {
+  return `An effect on ${block} makes only part of this ${container} clickable.`;
+}
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.

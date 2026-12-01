@@ -3,11 +3,22 @@
  * ones ("click here", "read more"), and a linked icon with no label. Called
  * over stored documents with no DOM.
  */
-import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
-import { describe, expect, it } from "vitest";
+import {
+  clearBlocks,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LINK_TEXT_CHECK } from "./link-text-check";
 import { runPageChecks } from "./page-checks";
+
+// The core blocks registered, as the editor registers them: a linked Box,
+// Card or Column is known by its definition, as the page's compile knows it.
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => clearBlocks());
 
 function block(
   id: string,

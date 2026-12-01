@@ -27,6 +27,7 @@ import {
   CONTENT_WIDTH_PROPERTY,
 } from "@nextlyhq/blocks-engine";
 import type {
+  AnyBlockDefinition,
   ContentModel,
   PropSchema,
   RemotePatternInput,
@@ -324,6 +325,63 @@ function linkPropsOf(props: ContainerProps) {
  */
 function isLinked(props: ContainerProps): boolean {
   return canLink(linkPropsOf(props));
+}
+
+/**
+ * Where a linkable preset's definition is marked as one: a property of the
+ * definition itself, under a key from the runtime's shared symbol registry.
+ *
+ * Not the definition's functions compared with this module's. A host's
+ * bundler can load this package more than once (a server's layers each hold a
+ * copy), so the site's registered Box and the compile's own may be different
+ * objects with different functions. A property travels with the definition to
+ * every copy, and `Symbol.for` gives every copy the same key. Not enumerable,
+ * so the definition's own shape is all a spread, `Object.keys` or JSON sees.
+ */
+const LINKABLE_KEY: unique symbol = Symbol.for(
+  "@nextlyhq/blocks-react/linkable-container"
+);
+
+/** A definition with the mark this module keeps on a linkable preset. */
+type MarkedDefinition = object & { readonly [LINKABLE_KEY]?: true };
+
+/**
+ * `definition`, marked as a linkable preset (`LINKABLE_KEY`): one drawn by
+ * {@link renderLinkableContainer}, whose link is stretched over it. Box, Card
+ * and Column are marked where they are defined.
+ */
+export function linkableContainer<Definition extends object>(
+  definition: Definition
+): Definition {
+  Object.defineProperty(definition, LINKABLE_KEY, {
+    value: true,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return definition;
+}
+
+/**
+ * Whether a definition is a linkable preset, in whichever copy of this module
+ * marked it. The one reader of `LINKABLE_KEY`.
+ */
+function isLinkableContainer(definition: MarkedDefinition | undefined) {
+  return definition?.[LINKABLE_KEY] === true;
+}
+
+/**
+ * Whether a block draws a stretched link: a linkable preset holding a link it
+ * would draw. The page's compile asks it to keep the container the box its
+ * link fills, whatever Position it stores (`styles-linked-position`), the
+ * editor asks it to say so beside Position, and Page checks ask it which
+ * linked containers to check, so all three agree on which blocks those are.
+ */
+export function isStretchedLinkContainer(
+  definition: AnyBlockDefinition | undefined,
+  props: Readonly<Record<string, unknown>>
+): boolean {
+  return isLinkableContainer(definition) && isLinked(props);
 }
 
 /**
