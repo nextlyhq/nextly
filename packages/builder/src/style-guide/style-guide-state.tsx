@@ -159,26 +159,39 @@ export function useStyleGuideAnswer(
 export function useStyleGuideRow(
   kind: "site-text" | "text-style",
   key: string,
-  open: () => void
+  setOpen: (open: true) => void
 ): void {
   useStyleGuideAnswer(
     item =>
       (item.kind === "site-text" && kind === item.kind && item.role === key) ||
       (item.kind === "text-style" && kind === item.kind && item.id === key),
-    open
+    () => setOpen(true)
   );
 }
 
 /** Opens a block style or a shared style in the style editor when asked. */
-export function useStyleGuideLooks(
-  onEdit: ((look: LookKey) => void) | undefined
+function useStyleGuideLooks(
+  looks: { readonly onEdit: (look: LookKey) => void } | undefined
 ): void {
   useStyleGuideAnswer(
-    item => item.kind === "look" && onEdit !== undefined,
+    item => item.kind === "look" && looks !== undefined,
     item => {
-      if (item.kind === "look") onEdit?.(item.look);
+      if (item.kind === "look") looks?.onEdit(item.look);
     }
   );
+}
+
+/**
+ * {@link useStyleGuideLooks} as an element, for a panel to draw where its
+ * looks are listed.
+ */
+export function StyleGuideLooks({
+  looks,
+}: {
+  readonly looks: { readonly onEdit: (look: LookKey) => void } | undefined;
+}): null {
+  useStyleGuideLooks(looks);
+  return null;
 }
 
 /**

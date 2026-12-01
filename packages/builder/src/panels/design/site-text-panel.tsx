@@ -326,7 +326,7 @@ function SiteTextRow({
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   // The style guide's click on this row opens its popup, as the row's own does.
-  useStyleGuideRow("site-text", row.role, () => setOpen(true));
+  useStyleGuideRow("site-text", row.role, setOpen);
   const line = React.useRef<HTMLDivElement>(null);
   const namesId = React.useId();
   const words = rowWords(row, measured);

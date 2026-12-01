@@ -404,7 +404,7 @@ function TextStyleRow({
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   // The style guide's click on this style opens its editor, as the row's does.
-  useStyleGuideRow("text-style", row.id, () => setOpen(true));
+  useStyleGuideRow("text-style", row.id, setOpen);
   const [menu, setMenu] = React.useState(false);
   const [renaming, setRenaming] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);
