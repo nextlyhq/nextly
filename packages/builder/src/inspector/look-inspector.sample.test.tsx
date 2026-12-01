@@ -284,7 +284,7 @@ describe("a Button style's editor", () => {
         .getByRole("button", { name: "Same on all sides" })
         .getAttribute("aria-pressed")
     ).toBe("true");
-    expect((border().getByLabelText("Width") as HTMLInputElement).value).toBe(
+    expect((border().getByLabelText(/^Width/) as HTMLInputElement).value).toBe(
       "1"
     );
   });
@@ -293,7 +293,7 @@ describe("a Button style's editor", () => {
     const { writeStyles, container } = mount();
     const frame = sampleFrame(container);
     await waitFor(() => expect(sampleRules(frame)).toContain("1px"));
-    const field = border().getByLabelText("Width");
+    const field = border().getByLabelText(/^Width/);
     fireEvent.change(field, { target: { value: "2" } });
     fireEvent.blur(field);
     expect(writeStyles).toHaveBeenCalledTimes(1);

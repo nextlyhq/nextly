@@ -308,12 +308,14 @@ describe("an inherited colour's code name", () => {
 /** The look editor as the host draws it: no block selected. */
 const STAYS_NORMAL: StyleStateBinding = { state: "base", onChange: () => {} };
 
-/** Design › Styles › Button › a look, with the host's stand-in trace. */
+/**
+ * Design › Styles › Button › a look, with the canvas's render inputs the
+ * host lends a style editor: the site's classes and the registered blocks.
+ */
 function styleEditor(
   lookId: string,
   library: NamedClass[],
-  trace: (document: BlockDocument) => PageStyleCascade | undefined = document =>
-    traceOf(document, library),
+  blocks: readonly unknown[] = coreBlocks,
   blockType = "core/button"
 ): void {
   const page = pageOf({ id: "page-block", type: "core/text" });
@@ -332,7 +334,13 @@ function styleEditor(
       lookEditing={{
         look: { id: lookId, blockType },
         onExit: () => {},
-        trace,
+      }}
+      sampleRender={{
+        siteStyles: false,
+        render: {
+          styleContext: { breakpoints: BREAKPOINTS, namedClasses: library },
+          blocks: createBlockResolver(blocks as never),
+        },
       }}
       styleState={STAYS_NORMAL}
     />
@@ -449,12 +457,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
       styles: { base: { [BASE_BREAKPOINT]: { backgroundColor: "#ff0000" } } },
     }));
     const blocks = [...coreBlocks, push];
-    styleEditor(
-      "look:acme/push:plain",
-      library,
-      document => traceOf(document, library, blocks),
-      "acme/push"
-    );
+    styleEditor("look:acme/push:plain", library, blocks, "acme/push");
     expect(field("Background color").value).toBe("#ff0000");
     expect(field("Background color").tag).toBeNull();
     await chooseState("Hover");
@@ -470,7 +473,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     expect(hover?.map(entry => entry.value)).toEqual(["#0000ff"]);
   });
 
-  it("draws no inherited value while the host lends no stand-in trace", () => {
+  it("draws no inherited value while the host lends no render inputs", () => {
     const page = pageOf({ id: "page-block", type: "core/text" });
     render(
       <InspectorPanel
@@ -489,37 +492,6 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     openEveryGroup();
     expect(field("Background color").tag).toBeNull();
     expect(field("Background color").placeholder).toBe("Name or hex");
-  });
-
-  it("asks the host to trace one block of the style's type, carrying a worn style's values", () => {
-    const library = looks();
-    const secondary = library.find(
-      look => look.id === "look:core/button:secondary"
-    );
-    const trace = vi.fn((document: BlockDocument) =>
-      traceOf(document, library)
-    );
-    styleEditor("look:core/button:secondary", library, trace);
-    const traced = trace.mock.calls.at(-1)?.[0];
-    expect(traced?.nodes).toHaveLength(1);
-    expect(traced?.nodes[0]).toMatchObject({
-      type: "core/button",
-      styles: secondary?.styles,
-    });
-    // It wears no look, so no other style of the type can reach it.
-    expect(traced?.nodes[0]?.classes ?? []).toEqual([]);
-  });
-
-  it("leaves the type's own style to the compile, which lays it over the defaults", () => {
-    const library = looks({
-      base: { [BASE_BREAKPOINT]: { backgroundColor: "#123456" } },
-    });
-    const trace = vi.fn((document: BlockDocument) =>
-      traceOf(document, library)
-    );
-    styleEditor(PRIMARY, library, trace);
-    const traced = trace.mock.calls.at(-1)?.[0];
-    expect(traced?.nodes[0]?.styles).toEqual({});
   });
 });
 
