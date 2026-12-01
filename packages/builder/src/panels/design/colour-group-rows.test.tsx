@@ -21,7 +21,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { colourGroups } from "./colour-groups";
-import { TokensPanel } from "./tokens-panel";
+import { TokensPanel, useVariablesHeader } from "./tokens-panel";
 
 afterEach(cleanup);
 
@@ -456,6 +456,115 @@ describe("a group's fold, kept by its name", () => {
       colourGroups(saved).find(group => group.name === "Text and surfaces")
         ?.identities.length
     ).toBe(3);
+  });
+
+  it("starts Paste colors on the group last opened, and opens it, folded, for the colours pasted", async () => {
+    render(<OpenListHost />);
+    // Opened, then folded again: still the group last opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    expect(
+      within(box).getByRole("combobox", { name: "Put new colors in:" })
+        .textContent
+    ).toBe("Text and surfaces");
+    fireEvent.change(within(box).getByLabelText("One color per line"), {
+      target: { value: "Mist #e5e7eb\nFog #d1d5db" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Add 2 colors" }));
+    await waitFor(() => expect(expanded("Text and surfaces")).toBe("true"));
+    const group = colourGroups(saved).find(
+      each => each.name === "Text and surfaces"
+    );
+    expect(
+      group?.identities
+        .slice(-2)
+        .map(
+          identity => saved.tokens.find(token => token.name === identity)?.label
+        )
+    ).toEqual(["Mist", "Fog"]);
+  });
+
+  /**
+   * The header held above the tab, as the Design panel holds it, with a
+   * way to leave the Colours tab and come back to it.
+   */
+  function HeaderHost(): React.JSX.Element {
+    const [set, setSet] = React.useState(SITE);
+    const latest = React.useRef(set);
+    const [shown, setShown] = React.useState(true);
+    const [open, setOpen] = React.useState<ReadonlySet<string>>(
+      () => new Set(["colour-group:Brand"])
+    );
+    const onChange = (next: SiteTokenSet): void => {
+      latest.current = next;
+      saved = next;
+      setSet(next);
+    };
+    const header = useVariablesHeader({
+      onChange,
+      currentTokens: () => latest.current,
+      readOnly: false,
+    });
+    return (
+      <>
+        {header.controls}
+        <button type="button" onClick={() => setShown(now => !now)}>
+          Switch tab
+        </button>
+        {shown ? (
+          <TokensPanel
+            header={header}
+            folds={{
+              folded: { has: group => !open.has(group) },
+              onFold: (group, fold) =>
+                setOpen(now => {
+                  const next = new Set(now);
+                  if (fold) next.delete(group);
+                  else next.add(group);
+                  return next;
+                }),
+            }}
+            tokens={set}
+            currentTokens={() => latest.current}
+            groups={["colours"]}
+            onChange={onChange}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  it("opens a pasted group once: folded again, it stays folded when the tab is drawn anew", async () => {
+    render(<HeaderHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    fireEvent.pointerDown(
+      within(box).getByRole("combobox", { name: "Put new colors in:" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" }
+    );
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Text and surfaces" })
+    );
+    fireEvent.change(within(box).getByLabelText("One color per line"), {
+      target: { value: "Mist #e5e7eb" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Add 1 color" }));
+    await waitFor(() => expect(expanded("Text and surfaces")).toBe("true"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Switch tab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch tab" }));
+    await screen.findByRole("button", { name: /^Text and surfaces, \d+$/ });
+    expect(expanded("Text and surfaces")).toBe("false");
   });
 
   it("opens a group just made with + New group", async () => {

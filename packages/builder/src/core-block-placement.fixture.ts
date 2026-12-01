@@ -43,7 +43,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/section",
@@ -113,7 +113,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/columns",
@@ -134,7 +134,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/column",
@@ -197,7 +197,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/card",
@@ -260,7 +260,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/accordion",
@@ -302,7 +302,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/accordion-item",
@@ -689,7 +689,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/quote",
@@ -913,7 +913,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/entry-content",
@@ -934,7 +934,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   // A Menu's links, drawn as its rows, and its name for screen readers.
   {
