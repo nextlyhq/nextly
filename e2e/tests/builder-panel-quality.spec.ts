@@ -980,10 +980,20 @@ test.describe("the block panel", () => {
       await expect(group.locator('[role="radio"][tabindex="0"]')).toHaveCount(
         1
       );
-      await group.locator('[role="radio"][tabindex="0"]').focus();
-      const first = await focusedStop(page);
+      const stop = group.locator('[role="radio"][tabindex="0"]');
+      const from = await stop.getAttribute("aria-label");
+      await stop.focus();
       await page.keyboard.press("ArrowRight");
-      expect(await focusedStop(page)).not.toBe(first);
+      // The arrow moved focus to another point, chose it, and made it the
+      // group's one tab stop.
+      const moved = group.locator('[role="radio"]:focus');
+      await expect(moved).toHaveCount(1);
+      await expect(moved).not.toHaveAttribute("aria-label", String(from));
+      await expect(moved).toHaveAttribute("aria-checked", "true");
+      await expect(moved).toHaveAttribute("tabindex", "0");
+      await expect(group.locator('[role="radio"][tabindex="0"]')).toHaveCount(
+        1
+      );
       await expect(
         group.locator('[role="radio"][aria-checked="true"]')
       ).toHaveCount(1);
@@ -1027,13 +1037,13 @@ test.describe("the block panel", () => {
       const name = await checked.getAttribute("aria-label");
       expect(name, "a point is chosen").not.toBeNull();
       const across = name === "Top left" ? "Top right" : "Top left";
+      // No status before the press, so the one after it is the press's.
+      const status = arrange(inspector).getByRole("status");
+      await expect(status).toHaveCount(0);
       await group.getByRole("radio", { name: across }).click();
-      await expect(
-        arrange(inspector).getByText(
-          "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
-          { exact: true }
-        )
-      ).toBeVisible();
+      await expect(status).toHaveText(
+        "Nothing moves: Spread is on. Choose Packed, then pick left, center or right."
+      );
       // Nothing new stored: the same point chosen, Spread still on, and the
       // points still marked.
       await expect(checked).toHaveAttribute("aria-label", String(name));
@@ -1044,6 +1054,8 @@ test.describe("the block panel", () => {
         await controlsAbove(inspector, alignTop),
         "controls above Align"
       ).toEqual(before);
+      // Drawn under the grid: Align itself has not moved down for it.
+      expect((await group.boundingBox())?.y).toBe(alignTop);
     });
 
     test("with Spread on, fits at the narrowest, 320px and the widest, with classic scrollbars, its points and Gap's controls 24 by 24 at least", async ({
@@ -1070,18 +1082,38 @@ test.describe("the block panel", () => {
         expect
           .soft(await clippedWords(inspector), `${at}: words cut`)
           .toEqual([]);
-        // The note is drawn whole: no word of it is cut or hidden.
-        await expect(arrange(inspector), at).toContainText(SPREAD_NOTE);
+        // The note is drawn whole: shown, inside the panel, and no line of
+        // it cut by its own box.
+        const note = arrange(inspector).getByText(SPREAD_NOTE, {
+          exact: true,
+        });
+        await expect(note, at).toBeVisible();
+        const panel = await inspector.boundingBox();
+        const noteBox = await note.boundingBox();
+        if (panel === null || noteBox === null) throw new Error(at);
+        expect(noteBox.x + noteBox.width, at).toBeLessThanOrEqual(
+          panel.x + panel.width + 1
+        );
+        expect(
+          await note.evaluate(
+            element =>
+              element.scrollHeight <= element.clientHeight + 1 &&
+              element.scrollWidth <= element.clientWidth + 1
+          ),
+          `${at}: the note clipped`
+        ).toBe(true);
+        // Every target named here is drawn, and answers over 24 by 24: the
+        // nine points, and Gap's number, unit menu and saved values.
+        const gapRow = arrange(inspector).locator('[data-property="gap"]');
         const targets = [
           ...(await align(inspector).getByRole("radio").all()),
-          ...(await arrange(inspector)
-            .locator('[data-property="gap"]')
-            .locator("button, [role=combobox]")
-            .all()),
+          gapRow.getByRole("textbox"),
+          gapRow.getByRole("combobox", { name: /^Unit for Gap/ }),
+          gapRow.getByRole("button", { name: /^Saved spacing \(\d+\)$/ }),
         ];
-        expect(targets.length, at).toBeGreaterThan(9);
+        expect(targets, at).toHaveLength(12);
         for (const each of targets) {
-          if (!(await each.isVisible())) continue;
+          await expect(each, at).toBeVisible();
           const box = await each.boundingBox();
           expect(box?.width, at).toBeGreaterThanOrEqual(24);
           expect(box?.height, at).toBeGreaterThanOrEqual(24);
