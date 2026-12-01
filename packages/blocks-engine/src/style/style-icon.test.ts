@@ -188,9 +188,7 @@ describe("the key of a library's style icons", () => {
   it("is the same for two copies of one library, and moves with an icon, a place or ★", () => {
     const key = styleIconsKey([arrow]);
     expect(styleIconsKey([{ ...arrow }])).toBe(key);
-    expect(styleIconsKey([{ ...arrow, icon: "lucide:map-pin" }])).not.toBe(
-      key
-    );
+    expect(styleIconsKey([{ ...arrow, icon: "lucide:map-pin" }])).not.toBe(key);
     expect(styleIconsKey([{ ...arrow, iconPlace: "before" }])).not.toBe(key);
     expect(styleIconsKey([{ ...arrow, starred: true }])).not.toBe(key);
   });
