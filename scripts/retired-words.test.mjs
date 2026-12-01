@@ -348,6 +348,34 @@ describe("the retired words", () => {
     ).toEqual([]);
   });
 
+  // The Design panel's newer controls draw their words from editor-words.ts
+  // and from text of their own, so each file is pinned here: a change to
+  // what is scanned cannot drop one of them unnoticed.
+  it("reads the Design panel's newer controls", () => {
+    const files = SCANNED.flatMap(folder =>
+      shippedFiles(join(ROOT, folder))
+    ).map(file => repoPath(ROOT, file));
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "packages/builder/src/panels/design/paste-colours.tsx",
+        "packages/builder/src/panels/design/colour-selection-bar.tsx",
+        "packages/builder/src/panels/design/colour-move-items.tsx",
+        "packages/builder/src/panels/design/variables-transfer.tsx",
+        "packages/builder/src/panels/design/variables-transfer-colours.tsx",
+        "packages/builder/src/panels/design/block-looks-group.tsx",
+        "packages/builder/src/panels/design/block-style-start-from.tsx",
+        "packages/builder/src/panels/design/starter-values.tsx",
+        "packages/builder/src/styles/block-style-actions.ts",
+        "packages/builder/src/inspector/look-inspector.tsx",
+        "packages/builder/src/specimen/style-sample.tsx",
+        "packages/builder/src/specimen/sample-frame.tsx",
+        "packages/builder/src/style-guide/style-guide-view.tsx",
+        "packages/builder/src/style-guide/style-guide-body.tsx",
+        "packages/builder/src/style-guide/style-guide-button.tsx",
+      ])
+    );
+  });
+
   it("are said nowhere but the places allowed and the texts still to rename", () => {
     expect(unlisted(findings, PENDING, ALLOWED)).toEqual([]);
   });
