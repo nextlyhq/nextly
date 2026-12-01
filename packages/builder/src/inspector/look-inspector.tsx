@@ -49,7 +49,12 @@ import { deviceLabel } from "../shell/breakpoint-switcher";
 import type { SampleRender } from "../specimen/sample-document";
 import { StyleSample } from "../specimen/style-sample";
 
-import { overStandIn, STAND_IN_ID, useStandInCascade } from "./look-stand-in";
+import {
+  overStandIn,
+  STAND_IN_ID,
+  useSampleEdit,
+  useStandInCascade,
+} from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { StyleStateField } from "./style-inspector/state-switcher";
@@ -275,20 +280,7 @@ export function LookInspector({
   const title = blockLabel(look.blockType);
   // The style the sample draws, one value per change of the values edited,
   // so the sample compiles again only when they change.
-  const workingStyles =
-    target?.kind === "shared" ? target.style.styles : undefined;
-  const sampleEdit = React.useMemo(
-    () =>
-      workingStyles === undefined
-        ? undefined
-        : {
-            id: look.id,
-            blockType: look.blockType,
-            own: look.own,
-            styles: workingStyles,
-          },
-    [look.id, look.blockType, look.own, workingStyles]
-  );
+  const sampleEdit = useSampleEdit(look, target);
   // What each empty field inherits: the canvas's compile of a block of the
   // look's type, with the values being edited, as the sample is drawn.
   const standIn = useStandInCascade(sampleRender, sampleEdit);

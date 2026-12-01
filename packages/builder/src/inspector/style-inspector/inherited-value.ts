@@ -138,17 +138,35 @@ function asOwnStyle(
   editing: OwnStyleAddress,
   descendant: string | undefined
 ): StyleProvenance {
-  if (provenance.kind !== "inherited") return provenance;
-  const { entry, from } = provenance;
-  if (from.kind !== "blockType" || from.part !== undefined) return provenance;
-  if (!writesIt(styles, entry)) return provenance;
-  const here =
-    entry.state === editing.state &&
-    entry.breakpoint === editing.breakpoint &&
-    (entry.descendant ?? "").trim() === (descendant ?? "").trim();
-  return here
+  if (!fromOwnStyle(provenance, styles)) return provenance;
+  const { entry } = provenance;
+  return isHere(entry, editing, descendant)
     ? { kind: "authored", entry }
     : { kind: "inherited", entry, from: { kind: "node", id: editing.nodeId } };
+}
+
+/** Whether a value is the type's defaults' and the own style writes it. */
+function fromOwnStyle(
+  provenance: StyleProvenance,
+  styles: NodeStyles | undefined
+): provenance is Extract<StyleProvenance, { kind: "inherited" }> {
+  if (provenance.kind !== "inherited") return false;
+  const { from } = provenance;
+  if (from.kind !== "blockType" || from.part !== undefined) return false;
+  return writesIt(styles, provenance.entry);
+}
+
+/** Whether a declaration sits where the field is edited: state, device, element. */
+function isHere(
+  entry: StyleTraceEntry,
+  editing: OwnStyleAddress,
+  descendant: string | undefined
+): boolean {
+  return (
+    entry.state === editing.state &&
+    entry.breakpoint === editing.breakpoint &&
+    (entry.descendant ?? "").trim() === (descendant ?? "").trim()
+  );
 }
 
 /** Whether a style sets the declaration's property at its state and device. */

@@ -59,30 +59,69 @@ export function useStandInCascade(
   inputs: SampleRender | undefined,
   edit: SampleEdit | undefined
 ): PageStyleCascade | undefined {
-  return React.useMemo(() => {
-    if (inputs === undefined || edit === undefined) return undefined;
-    const { siteStyles, render } = sampleInputs(inputs, edit);
-    const traced = pageStyleTrace(
-      standInDocument(edit),
-      render?.styleContext,
-      siteStyles === false ? undefined : siteStyles,
-      {
-        ...(render?.blocks === undefined ? {} : { blocks: render.blocks }),
-        ...(render?.limits === undefined ? {} : { limits: render.limits }),
-        ...(render?.definitions === undefined
-          ? {}
-          : { definitions: render.definitions }),
-        ...(render?.hostPolicy?.remotePatterns === undefined
-          ? {}
-          : { remotePatterns: render.hostPolicy.remotePatterns }),
-      }
-    );
-    if (traced === undefined) return undefined;
-    return {
-      ...traced,
-      entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
-    };
-  }, [inputs, edit]);
+  return React.useMemo(
+    () =>
+      inputs === undefined || edit === undefined
+        ? undefined
+        : standInCascade(inputs, edit),
+    [inputs, edit]
+  );
+}
+
+/** The stand-in compiled from the canvas's inputs, with no class's rules. */
+function standInCascade(
+  inputs: SampleRender,
+  edit: SampleEdit
+): PageStyleCascade | undefined {
+  const { siteStyles, render } = sampleInputs(inputs, edit);
+  const traced = pageStyleTrace(
+    standInDocument(edit),
+    render?.styleContext,
+    siteStyles === false ? undefined : siteStyles,
+    traceOptions(render)
+  );
+  if (traced === undefined) return undefined;
+  return {
+    ...traced,
+    entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
+  };
+}
+
+/**
+ * The rest of what the canvas compiles under, handed to the trace as the
+ * canvas has it: its blocks, caps, components and fetch policy.
+ */
+function traceOptions(
+  render: SampleRender["render"]
+): NonNullable<Parameters<typeof pageStyleTrace>[3]> {
+  const { blocks, limits, definitions, hostPolicy } = render ?? {};
+  const remotePatterns = hostPolicy?.remotePatterns;
+  return {
+    ...(blocks === undefined ? {} : { blocks }),
+    ...(limits === undefined ? {} : { limits }),
+    ...(definitions === undefined ? {} : { definitions }),
+    ...(remotePatterns === undefined ? {} : { remotePatterns }),
+  };
+}
+
+/**
+ * The look as its sample and stand-in are drawn: by id, with the values
+ * being edited, one value per change of them, or `undefined` while the
+ * look can't be read.
+ */
+export function useSampleEdit(
+  look: Pick<SampleEdit, "id" | "blockType" | "own">,
+  target: StyleTarget | undefined
+): SampleEdit | undefined {
+  const working = target?.kind === "shared" ? target.style.styles : undefined;
+  const { id, blockType, own } = look;
+  return React.useMemo(
+    () =>
+      working === undefined
+        ? undefined
+        : { id, blockType, own, styles: working },
+    [id, blockType, own, working]
+  );
 }
 
 /**
