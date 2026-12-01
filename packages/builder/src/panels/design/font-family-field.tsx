@@ -243,6 +243,14 @@ function normalised(stack: string): string {
  * family: the first name in a stack is the author's choice.
  */
 /**
+ * The identity of the font variable the family reaching the field comes
+ * through, where one does: the field shows that variable's value, and names
+ * it by the variable. Lent by the field's row.
+ */
+export const InheritedFontVariable: React.Context<string | undefined> =
+  React.createContext<string | undefined>(undefined);
+
+/**
  * The family reaching this block from another tier, shown greyed while none
  * is chosen here: named as the list names it where the site offers it, and
  * as written where it does not.
@@ -251,8 +259,15 @@ function useInheritedFamily(
   choices: readonly FontChoice[]
 ): string | undefined {
   const inherited = React.useContext(InheritedValue);
+  const variable = React.useContext(InheritedFontVariable);
   if (inherited === undefined) return undefined;
-  return currentChoice(inherited, choices)?.label ?? inherited;
+  // A font variable reaching the field by name, as the list names it ("Body
+  // font (Inter)"): its value alone can't say which, where two hold the same.
+  const named =
+    variable === undefined
+      ? undefined
+      : choices.find(choice => choice.key === `variable:${variable}`);
+  return (named ?? currentChoice(inherited, choices))?.label ?? inherited;
 }
 
 function currentChoice(
