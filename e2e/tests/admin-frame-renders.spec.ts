@@ -241,12 +241,14 @@ test("the frame re-renders once per change of screen, not once per thing a scree
   // the frame render once, and the rail and the side panel three or four
   // times (once for the section they show, and around the next screen's
   // permission re-ask), where before they rendered five to eight times each;
-  // a screen's data arriving renders none of them. The bounds leave a render of
-  // headroom, so timing on a slow runner does not fail them, and still fail a
-  // return to the earlier counts.
+  // a screen's data arriving renders none of them. The change-of-screen bounds
+  // leave a render of headroom, so timing on a slow runner does not fail them,
+  // and still fail a return to the earlier counts.
   const BOUNDS: Record<"screen" | "data", Counts> = {
     screen: { rail: 5, panel: 5, bar: 2, frame: 2 },
-    data: { rail: 1, panel: 1, bar: 1, frame: 1 },
+    // None: every measured run rendered none of them when the data arrived,
+    // and one render here is exactly the regression this guards against.
+    data: { rail: 0, panel: 0, bar: 0, frame: 0 },
   };
   for (const { step: name, counts } of profile) {
     const onData = name.includes("released");
