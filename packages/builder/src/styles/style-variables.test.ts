@@ -21,6 +21,7 @@ import {
   suitsField,
   tokenForTypedName,
   variableValueText,
+  variableValueTitle,
   variableSample,
 } from "./style-variables";
 
@@ -290,8 +291,8 @@ describe("a fluid variable", () => {
     expect(variableSample(fluid())).toEqual({ kind: "fluid" });
   });
 
-  it("reads 'Fluid' in a list, where its whole value would not fit", () => {
-    expect(variableValueText(fluid())).toBe("Fluid");
+  it("reads by its two ends in a list, where its whole value would not fit", () => {
+    expect(variableValueText(fluid())).toBe("16 → 48 px");
     const [one] = variablesFor(PADDING_START, TOKENS).filter(
       token => token.name === "space.sm"
     );
@@ -363,7 +364,7 @@ describe("a folded field judges each variable by the form it fits", () => {
   });
 });
 
-describe("what reads as Fluid", () => {
+describe("what reads as a fluid range", () => {
   const SET: SiteTokenSet = {
     tokens: [
       {
@@ -391,7 +392,7 @@ describe("what reads as Fluid", () => {
 
   it("is a length that changes with the viewport", () => {
     expect(variableValueText(find(PADDING_START, "space.gutter-fluid"))).toBe(
-      "Fluid"
+      "16 → 48 px"
     );
   });
 
@@ -595,5 +596,24 @@ describe("suitsField", () => {
     expect(
       suitsField({ identity: "space.card", name: "space.box-inner" }, "padding")
     ).toBe(true);
+  });
+});
+
+describe("a fluid value said in full", () => {
+  it("is the sentence behind its two ends, for its tooltip", () => {
+    expect(
+      variableValueTitle({
+        kind: "dimension",
+        value: "clamp(2rem, 1.2174rem + 3.4783vw, 3rem)",
+      })
+    ).toBe("32 px on small screens, growing to 48 px on large ones");
+  });
+
+  it("is the value as written for anything else", () => {
+    expect(variableValueTitle({ kind: "dimension", value: "8px" })).toBe("8px");
+    // Through a function, but not between two lengths: as written.
+    expect(
+      variableValueTitle({ kind: "dimension", value: "min(4vw, 2rem)" })
+    ).toBe("min(4vw, 2rem)");
   });
 });

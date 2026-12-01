@@ -39,9 +39,12 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 import { FieldPathWrites } from "./field-path-writes";
 import {
   InheritedName,
+  InheritedNoteId,
   InheritedSource,
+  InheritedTag,
   InheritedValue,
   plainInherited,
+  type PlainInherited,
 } from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
@@ -51,6 +54,7 @@ import {
   RenderedLengths,
   type RenderedLengthsValue,
 } from "./rendered-lengths";
+import type { SourceTagWords } from "./source-tag";
 import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
 import { SpacingSide } from "./spacing-side";
 import { commitsFor, partnerColour } from "./style-colour-field";
@@ -216,8 +220,9 @@ function inheritedShown(
 }
 
 /**
- * Where an inherited value shown in a control comes from, in full, as its
- * source tag's tooltip says it; `undefined` while nothing is inherited.
+ * Where an inherited value shown in a control comes from, in its source
+ * tag's words and in full, as the tag's tooltip says it; `undefined` while
+ * nothing is inherited.
  */
 function inheritedSourceOf(
   inherited: string | undefined,
@@ -226,7 +231,7 @@ function inheritedSourceOf(
   descendant: string | undefined,
   tokenPrefix: string,
   variable: string | undefined
-): string | undefined {
+): SourceTagWords | undefined {
   if (inherited === undefined) return undefined;
   const described = describeProvenance(
     answer?.provenance,
@@ -235,7 +240,7 @@ function inheritedSourceOf(
     tokenPrefix
   );
   return described?.kind === "inherited"
-    ? sourceWords(described, variable).full
+    ? sourceWords(described, variable)
     : undefined;
 }
 
@@ -379,9 +384,10 @@ export function StyleControlField({
       return own !== undefined && measurementOfText(own.value) !== undefined
         ? own.value
         : undefined;
-    })
+    }),
+    rendered
   );
-  const inherited = plain?.shown;
+  const inherited = shownInBox(plain);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -480,7 +486,10 @@ export function StyleControlField({
                 <InheritedName.Provider
                   value={namedInField ? variable?.label : undefined}
                 >
-                  <InheritedSource.Provider value={inheritedFrom}>
+                  <InheritedSource.Provider value={fullSource(inheritedFrom)}>
+                    {/* The tag again, for a field drawing it in its box. */}
+                    <InheritedTag.Provider value={tagInBox(answer, inheritedFrom)}>
+                    <InheritedNoteId.Provider value={noteIdOf(plain, id)}>
                     {/* Several paths in one edit, for a control that sets more than its own. */}
                     <FieldPathWrites.Provider value={writes.commitPaths}>
                       <FieldValue
@@ -502,10 +511,13 @@ export function StyleControlField({
                         refusal={issue}
                       />
                     </FieldPathWrites.Provider>
+                    </InheritedNoteId.Provider>
+                    </InheritedTag.Provider>
                   </InheritedSource.Provider>
                 </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
+            <InheritedNote plain={plain} id={noteIdOf(plain, id)} />
             {/* With an inherited variable's code name, which shows only
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
@@ -629,6 +641,59 @@ function clearsItself(
   stored: StyleValue | undefined
 ): boolean {
   return readOnly && !isTokenRef(stored);
+}
+
+/**
+ * The value in force said under a size field whose box has no room for the
+ * words, the box left empty: "Same as the text around it · 16 px". The words
+ * name where it comes from, so no source tag is drawn in the box.
+ */
+function InheritedNote({
+  plain,
+  id,
+}: {
+  plain: PlainInherited | undefined;
+  /** The id the field is described by it under, from {@link noteIdOf}. */
+  id: string | undefined;
+}): React.JSX.Element | null {
+  if (plain?.note === undefined) return null;
+  return (
+    <p id={id} className="nx-style-inspector__inherited-note">
+      {plain.note}
+    </p>
+  );
+}
+
+/** The id of the words said under a field, where any are. */
+function noteIdOf(
+  plain: PlainInherited | undefined,
+  fieldId: string
+): string | undefined {
+  return plain?.note === undefined ? undefined : `${fieldId}-in-force`;
+}
+
+/**
+ * What an empty field's box shows of the value in force: nothing where the
+ * words are said under it instead (see {@link InheritedNote}).
+ */
+function shownInBox(plain: PlainInherited | undefined): string | undefined {
+  return plain?.note === undefined ? plain?.shown : undefined;
+}
+
+/** A source in full, as the tag's tooltip says it. */
+function fullSource(words: SourceTagWords | undefined): string | undefined {
+  return words?.full;
+}
+
+/**
+ * The tag a field draws in its box: none where the row offers a jump to the
+ * source instead, which names it.
+ */
+function tagInBox(
+  answer: ProvenanceAnswer | undefined,
+  words: SourceTagWords | undefined
+): SourceTagWords | undefined {
+  return answer?.jump === undefined ? words : undefined;
 }
 
 /** The id a field's refusal is said under, or none while nothing is refused. */

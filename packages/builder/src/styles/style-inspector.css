@@ -109,6 +109,8 @@
  * takes no width the number could use.
  */
 .nx-style-inspector__numeric .nx-style-inspector__unit {
+  /* The box's whole height, so the suffix is a 24px target, not its text's. */
+  align-self: stretch;
   min-width: 0;
   height: auto;
   gap: 0.125rem;
@@ -1278,6 +1280,32 @@
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A chip's name of several words cut before its last word, which stays, so
+ * siblings sharing a start keep what tells them apart ("QA Ra…md").
+ */
+.nx-variable-chip__name--ends {
+  display: inline-flex;
+}
+
+.nx-variable-chip__name-head {
+  /* Gives way long before the last word does. */
+  flex: 0 1000 auto;
+  min-inline-size: 1ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* Cut too, with an ellipsis, only once the rest has given way. */
+.nx-variable-chip__name-tail {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 /*

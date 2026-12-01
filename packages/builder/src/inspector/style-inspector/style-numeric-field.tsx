@@ -42,8 +42,13 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import { InheritedValue } from "./inherited-value";
+import {
+  InheritedNoteId,
+  InheritedTag,
+  InheritedValue,
+} from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
+import { SourceTag, type SourceTagWords } from "./source-tag";
 import { CompactSides } from "./spacing-box";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
@@ -53,7 +58,6 @@ import {
   commitDraft,
   TextField,
   storedText,
-  placeholderFor,
   useTypesLive,
 } from "./style-text-field";
 
@@ -103,6 +107,17 @@ export function describedWithUnit(
   return unitWords === undefined || keyword
     ? describedBy
     : [describedBy, unitWords].filter(Boolean).join(" ");
+}
+
+/**
+ * What describes a field, with the words said under it for the value in
+ * force where there are some: a description, never what marks it invalid.
+ */
+function withNote(
+  describedBy: string | undefined,
+  noteId: string | undefined
+): string | undefined {
+  return [describedBy, noteId].filter(Boolean).join(" ") || undefined;
 }
 
 /**
@@ -176,6 +191,8 @@ export function NumericField({
   const unitWords = React.useContext(UnitWords);
   // The value reaching the field from another tier, which it shows as a hint.
   const inheritedHint = React.useContext(InheritedValue);
+  // The words for it said under the field instead, which describe it.
+  const noteId = React.useContext(InheritedNoteId);
   const units = unitChoicesFor(control.leaf);
   // The draft lives HERE rather than inside the text field, because two
   // controls edit one value and the unit menu was reading the other copy. An
@@ -213,6 +230,7 @@ export function NumericField({
   const { unit, keywords } = unitMenu;
   const showUnits = !compact && unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
+  const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
     showUnits,
@@ -251,11 +269,9 @@ export function NumericField({
         draft={draft}
         setDraft={setDraft}
         tokens={tokens}
-        describedBy={describedWithUnit(
-          describedBy,
-          unitWords,
-          draft,
-          inheritedHint
+        describedBy={withNote(
+          describedWithUnit(describedBy, unitWords, draft, inheritedHint),
+          noteId
         )}
         invalid={describedBy !== undefined}
         // With no menu drawn there is nothing to hold for: its refs are empty.
@@ -266,10 +282,11 @@ export function NumericField({
         // The unit shown in the suffix is left out of the field.
         {...suffixedText(control, unit, unitMenu.isKeyword, showUnits)}
         onStep={(draft, delta) => {
+          const value = withDefaultUnit(control.leaf, draft, unit) ?? draft;
           const next = steppedValue(
             control.leaf,
-            withDefaultUnit(control.leaf, draft, unit) ?? draft,
-            delta
+            value,
+            delta * stepScale(control.leaf.cssProperty, value)
           );
           // `undefined` means this value cannot be stepped or the result would
           // be refused, so the key does nothing rather than writing a value the
@@ -299,6 +316,7 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
+      <InFieldTag {...shownTag} />
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
           None in a side of the box, or where the caller lists them itself. */}
@@ -312,6 +330,56 @@ export function NumericField({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The source tag the box shows: where the value in force comes from, while
+ * the field holds no value of its own. While one is being typed, the tag the
+ * empty field showed keeps its place out of sight: the panel writes the
+ * first keystroke, which ends what reached the field, and the box must not
+ * shift beside the value being typed. Gone once the typing ends.
+ */
+function useInFieldTag(
+  stored: StyleValue | undefined,
+  inherited: string | undefined,
+  typing: boolean
+): { words: SourceTagWords | undefined; held: boolean } {
+  const words = React.useContext(InheritedTag);
+  const compact = React.useContext(CompactSides);
+  const shown = !compact && stored === undefined && inherited !== undefined;
+  const last = React.useRef<SourceTagWords | undefined>(undefined);
+  // None on a side of the box, which has no room for one.
+  if (shown) last.current = words;
+  else if (compact || !typing) last.current = undefined;
+  return shown
+    ? { words, held: false }
+    : { words: last.current, held: true };
+}
+
+/**
+ * The source tag of the value in force, in the box beside the value it
+ * marks, while the field holds no value of its own. Hidden from assistive
+ * technology, which hears the source in the field's name from the label's
+ * own tag; the label's is drawn out of sight while this one shows.
+ */
+function InFieldTag({
+  words,
+  held,
+}: {
+  words: SourceTagWords | undefined;
+  /** Whether it only holds its place, the field having a value now. */
+  held: boolean;
+}): React.JSX.Element | null {
+  if (words === undefined) return null;
+  return (
+    <span
+      className="nx-style-inspector__in-field-tag"
+      aria-hidden="true"
+      data-held={held ? "" : undefined}
+    >
+      <SourceTag {...words} />
+    </span>
   );
 }
 
@@ -330,7 +398,7 @@ function PxReading({
   const px = pxReadingOf(draft, unit);
   if (px === undefined) return null;
   return (
-    <span className="nx-style-inspector__px-reading">{`· ${String(px)} px`}</span>
+    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
   );
 }
 
@@ -677,7 +745,12 @@ function useNumericLabelScrub({
   const write = writeWith(commitText);
   const owning = useLabelScrub({
     origin: scrubOrigin(control.leaf, draft, unit, inherited),
-    at: (from, delta) => scrubbedValue(control.leaf, from, delta),
+    at: (from, delta) =>
+      scrubbedValue(
+        control.leaf,
+        from,
+        delta * stepScale(control.leaf.cssProperty, from)
+      ),
     draft,
     show: text => {
       // Shown as a value, not as typing, so the unit stays beside it.
@@ -704,18 +777,21 @@ function useNumericLabelScrub({
  * A field's hint while it shows its unit: what an unset value IS where the
  * property's initial value is a word ("Auto" for a width, a height or an
  * inset, "None" for a max size), so the hint never reads like a real default;
- * otherwise the leaf's own hint as a number alone ("16", a border's "1").
- * Margin allows `auto` but starts at 0, so it keeps a number.
+ * letter spacing's "0", which is what an unset one adds; otherwise nothing,
+ * never an example number. Margin allows `auto` but
+ * starts at 0, so it shows nothing.
  */
 function bareNumberHint(control: StyleControl): string {
   const { leaf } = control;
   const keywords = leaf.kind === "dimension" ? (leaf.keywords ?? []) : [];
   const css = leaf.cssProperty;
+  // Unset, letter spacing is the font's own, none added: "0 em".
+  if (css === "letter-spacing") return "0";
   if (keywords.includes("none") && /^max-/.test(css)) return "None";
   if (keywords.includes("auto") && !/^(margin|padding)/.test(css)) {
     return "Auto";
   }
-  return /^-?[\d.]+/.exec(placeholderFor(control))?.[0] ?? "";
+  return "";
 }
 
 /** A value that is one variable and nothing else: `var(--site-font-size-h2)`. */
@@ -745,6 +821,35 @@ function unitActs(
     );
   }
   return measurement !== undefined || isKeyword || CSS_NUMBER.test(text);
+}
+
+/**
+ * How much of a unit one arrow step or one pixel of a label drag is, where a
+ * whole one is too coarse: letter spacing in em moves by a hundredth (a
+ * tenth with Shift), since a whole em sets the letters a whole letter apart.
+ * One everywhere else.
+ */
+function stepScale(cssProperty: string, value: StyleValue): number {
+  return cssProperty === "letter-spacing" && measurementOf(value)?.unit === "em"
+    ? 0.01
+    : 1;
+}
+
+/**
+ * The units a property starts in, where it is not its first listed unit:
+ * letter spacing in em, so it keeps its proportion to the text's size.
+ */
+const STARTING_UNITS: Readonly<Record<string, string>> = {
+  "letter-spacing": "em",
+};
+
+/** The unit an empty field starts in: its own, where it takes it, else its first. */
+function startingUnit(
+  cssProperty: string,
+  units: readonly string[]
+): string | undefined {
+  const own = STARTING_UNITS[cssProperty];
+  return own !== undefined && units.includes(own) ? own : units[0];
 }
 
 /** The first unit that says one, in order of precedence, else px. */
@@ -844,7 +949,7 @@ function useFieldUnit({
     chosen,
     unitOf(measurementOf(stored)),
     unitOf(inherited === undefined ? undefined : measurementOfText(inherited)),
-    units[0],
+    startingUnit(leaf.cssProperty, units),
   ]);
   const isKeyword = keywords.includes(draft);
   const write = (value: string) => {

@@ -243,6 +243,30 @@ describe("a spacing-box side", () => {
     expect(document.activeElement?.getAttribute("role")).toBe("radio");
   });
 
+  it("reads a fluid preset by its two ends, saying it in full on hover", async () => {
+    mount(undefined, {
+      tokens: [
+        {
+          name: "space.section",
+          label: "Section padding",
+          kind: "dimension",
+          values: { light: "clamp(2rem, 1.2174rem + 3.4783vw, 3rem)" },
+        },
+      ],
+    });
+    fireEvent.click(side("Padding top"));
+    const preset = within(
+      screen.getByRole("radiogroup", { name: "Presets" })
+    ).getByRole("radio", { name: "Section padding 32 → 48 px" });
+    // Never the CSS it is written in.
+    expect(preset.textContent).not.toContain("clamp(");
+    fireEvent.pointerMove(preset);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(
+      "32 px on small screens, growing to 48 px on large ones"
+    );
+  });
+
   it("closes when its side is pressed again", () => {
     mount();
     const top = side("Padding top");

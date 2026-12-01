@@ -294,6 +294,18 @@ export function StylePropertyFields({
 }
 
 /**
+ * The rows named by their group, where the group already says what they
+ * set: Background's own color is "Color", which "Background color" was cut
+ * from at the panel's narrowest. Its actions keep the whole name, the group
+ * then the row ("Color for Background color").
+ */
+const GROUP_OWN_ROWS: Readonly<
+  Record<string, { readonly group: string; readonly row: string }>
+> = {
+  backgroundColor: { group: "Background", row: "Color" },
+};
+
+/**
  * One control's field, as its property draws it: a border's four widths as
  * their one value with "Same on all sides" (drawn in place of the first, the
  * others drawing nothing), a radius's four equal corners as their one
@@ -322,16 +334,19 @@ function PropertyField({
   const linked = property.offered
     ? linkedSideGroup(property.property, property.controls)
     : undefined;
+  // A group's own row is named by what the group already says ("Color"
+  // under Background), its actions still by the whole property.
+  const own = GROUP_OWN_ROWS[property.property];
   const labelOf = (each: StyleControl): string =>
     labels?.[each.path.join(".")] ??
-    (many ? positionLabel(each, orientation) : property.label);
+    (many ? positionLabel(each, orientation) : (own?.row ?? property.label));
   const fieldOf = (each: StyleControl, label: string): React.JSX.Element => (
     <StyleControlField
       control={each}
       side={sideOf(box, each)}
       label={label}
       summary={many ? undefined : property.summary}
-      propertyLabel={property.label}
+      propertyLabel={own?.group ?? property.label}
       clearOnly={!property.offered || each.withheld}
       nodeId={nodeId}
       state={state}

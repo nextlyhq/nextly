@@ -350,6 +350,17 @@ export function fluidSentence(
   return `${String(small)}px at ${String(range.min)}px, growing to ${String(large)}px at ${String(range.max)}px`;
 }
 
+/**
+ * A fluid value the way people say it, wherever the panel shows one: in
+ * brief, "32 → 48 px", and in full in its tooltip, "32 px on small screens,
+ * growing to 48 px on large ones" (or shrinking, where it gets smaller).
+ */
+export const FLUID_READING_WORDS = {
+  short: (small: string, large: string): string => `${small} → ${large} px`,
+  full: (small: string, large: string, shrinks: boolean): string =>
+    `${small} px on small screens, ${shrinks ? "shrinking" : "growing"} to ${large} px on large ones`,
+} as const;
+
 /** A fluid value no editor made, by its smallest and largest sizes. */
 export function customFluidSizes(smallest: number, largest: number): string {
   return `${String(smallest)}px to ${String(largest)}px`;
@@ -545,6 +556,16 @@ export const STARTER_VALUE_WORDS = {
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
   pill: "pill",
+} as const;
+
+/**
+ * A text size, line height or other text setting a block takes from the
+ * text around it (`inherit`), said in words, with the size it comes to
+ * where the canvas has measured it: "Same as the text around it · 16 px".
+ */
+export const INHERIT_WORDS = {
+  sameAsAround: "Same as the text around it",
+  withSize: (size: string): string => `Same as the text around it · ${size} px`,
 } as const;
 
 /**

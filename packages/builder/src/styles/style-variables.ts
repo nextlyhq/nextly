@@ -18,13 +18,13 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
-import { STARTER_VALUE_WORDS } from "../editor-words";
+import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../editor-words";
 import {
   lengthFamilyOf,
   typeScaleProperty,
 } from "../panels/design/tokens-studio";
 
-import { lengthInPx } from "./fluid-size";
+import { fluidReading, lengthInPx } from "./fluid-size";
 import { variableLabel, variablesFor, type SiteVariable } from "./style-colour";
 
 /**
@@ -169,14 +169,28 @@ function isPillRadius(variable: ValueOfKind): boolean {
 }
 
 /**
- * A variable's value in words short enough for a row: the value itself,
- * "Fluid" for a length that changes with the page, whose whole text crowded
- * the name out of a list row, or "pill" for a radius large enough to round
- * any block. The whole value stays in the row's tooltip.
+ * A variable's value in words short enough for a row: the value itself; a
+ * length that changes with the page by its two ends ("32 → 48 px"), whose
+ * whole text crowded the name out of a list row, or "Fluid" where its ends
+ * can't be read; or "pill" for a radius large enough to round any block.
+ * The whole value stays in the row's tooltip ({@link variableValueTitle}).
  */
 export function variableValueText(variable: ValueOfKind): string {
   if (isPillRadius(variable)) return STARTER_VALUE_WORDS.pill;
-  return isFluidLength(variable) ? "Fluid" : variable.value;
+  if (!isFluidLength(variable)) return variable.value;
+  return fluidReading(variable.value)?.short ?? FLUID_WORDS.fluid;
+}
+
+/**
+ * A variable's value in full, for the tooltip of a row showing it in brief:
+ * a fluid length as the sentence ("32 px on small screens, growing to 48 px
+ * on large ones"), anything else as written.
+ */
+export function variableValueTitle(variable: ValueOfKind): string {
+  const fluid = isFluidLength(variable)
+    ? fluidReading(variable.value)
+    : undefined;
+  return fluid?.full ?? variable.value;
 }
 
 /** What a list draws beside a variable's name to show its value. */
