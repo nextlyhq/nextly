@@ -171,7 +171,7 @@ const HEADERS: readonly Header[] = [
   },
 ];
 
-const document = (nodes: object[]) => ({
+const blockDocument = (nodes: object[]) => ({
   formatVersion: 1,
   kind: "page",
   nodes,
@@ -190,7 +190,7 @@ async function sitePage(nodes: object[]): Promise<string> {
   const [hero] = heroNodes("Machines that work as hard as you") as [
     Record<string, unknown>,
   ];
-  const page = document([
+  const page = blockDocument([
     {
       ...hero,
       styles: styled({
@@ -229,7 +229,7 @@ async function sitePage(nodes: object[]): Promise<string> {
         regions: [
           {
             region: { area: "header", componentId: "site-header" },
-            document: document(nodes) as never,
+            document: blockDocument(nodes) as never,
             prepared: null,
           },
         ],
