@@ -6,8 +6,9 @@
  * - Box, Card and Column each have a Link, with one line under it saying a
  *   visitor can click anywhere on the block, and an optional "Screen reader
  *   label" whose empty field shows the name the link is read aloud by
- *   without one: the first heading inside, else the address. Section has no
- *   Link.
+ *   without one: the first heading inside, else the linked entry's title,
+ *   else the address. Where neither a label nor a heading names a linked
+ *   block's link, it says to add link text. Section has no Link.
  * - A Text says how to link some of its words, with the Link key as the
  *   keyboard spells it: ⌘K on a Mac, Ctrl+K on Windows and Linux.
  *
@@ -192,23 +193,15 @@ describe("a container's Link", () => {
       "Visitors can click anywhere on the card.",
       "https://example.com/tour",
     ],
-    // A column stores its link and does not draw it yet, and says so.
-    [
-      "col",
-      "Saved now. Visitors can click the column once columns draw their links.",
-      "Our harbour",
-    ],
+    // A column draws its link as a box and a card do, and says the same.
+    ["col", "Visitors can click anywhere on the column.", "Our harbour"],
   ])(
     "on the %s says what a visitor can click, with a label showing today's name",
     (id, line, name) => {
       const link = linkOf(id);
       expect(within(link).getByText(line)).toBeTruthy();
-      // The label's note: stored, not read aloud yet.
-      expect(
-        within(link).getByText(
-          "Saved now. Screen readers use it once linked blocks name their links with it."
-        )
-      ).toBeTruthy();
+      // The label is read aloud now, so no note says it is only saved.
+      expect(within(link).queryByText(/^Saved now/)).toBe(null);
       const label = within(link).getByRole("textbox", {
         name: "Screen reader label",
       });
@@ -216,6 +209,37 @@ describe("a container's Link", () => {
       expect((label as HTMLInputElement).value).toBe("");
     }
   );
+
+  it.each(["card", "promo"])(
+    "on the linked %s with no heading and no label says to add link text",
+    id => {
+      expect(
+        within(linkOf(id)).getByText(
+          "Add link text so screen readers can name this link."
+        )
+      ).toBeTruthy();
+    }
+  );
+
+  it.each([
+    // A heading inside names it.
+    "box",
+    // Not linked, or linked somewhere the renderer refuses: no link to name.
+    "col",
+    "refused",
+  ])("on the %s does not ask for link text", id => {
+    expect(within(linkOf(id)).queryByText(/^Add link text/)).toBe(null);
+  });
+
+  it("stops asking for link text once a label is typed", () => {
+    const link = linkOf("card");
+    const label = within(link).getByRole("textbox", {
+      name: "Screen reader label",
+    });
+    fireEvent.change(label, { target: { value: "Take the tour" } });
+    fireEvent.blur(label);
+    expect(within(link).queryByText(/^Add link text/)).toBe(null);
+  });
 
   it("names no link where the stored address is one the renderer refuses", () => {
     const label = within(linkOf("refused")).getByRole("textbox", {

@@ -15,12 +15,13 @@ import {
   type BlockNode,
   type BuilderOp,
 } from "@nextlyhq/blocks-engine";
+import { stretchedLinkName, writtenLinkName } from "@nextlyhq/blocks-react";
 import { detectApplePlatform, Input, Label } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
 import type { EditorState } from "../editor-state";
-import { LINK_HINT_WORDS } from "../editor-words";
+import { LINK_HINT_WORDS, LINK_NAME_WORDS } from "../editor-words";
 import { useLiveDraft } from "../live-draft";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
@@ -131,9 +132,6 @@ function listGroupView(listView: ListView | undefined): {
 /** The Text block, whose words are linked on the page with the format bar. */
 const TEXT_BLOCK = "core/text";
 
-/** The block whose words name a linked container's link first. */
-const HEADING_BLOCK = "core/heading";
-
 /** The prop a linkable container keeps its "Screen reader label" in. */
 const LINK_LABEL_PROP = "linkLabel";
 
@@ -159,45 +157,6 @@ function isLinkLabel(
         each.schema.section === section
     )
   );
-}
-
-/**
- * The words of the first heading inside `node`, in page order, or
- * `undefined` where no heading inside holds words.
- */
-export function firstHeadingWords(node: BlockNode): string | undefined {
-  for (const children of Object.values(node.slots ?? {})) {
-    for (const child of children) {
-      if (child.type === HEADING_BLOCK) {
-        const words = authoredText(child.props.text).trim();
-        if (words !== "") return words;
-      }
-      const inner = firstHeadingWords(child);
-      if (inner !== undefined) return inner;
-    }
-  }
-  return undefined;
-}
-
-/**
- * What a linkable container's link is called while its "Screen reader label"
- * is empty, which the empty field shows: the first heading inside it, else
- * the linked page's or entry's title (`linkedTitle`, where it is known),
- * else the address. Empty where none of them is set.
- *
- * @param address - the link's address as the link is read (`linkValueOf`):
- *   an address the renderer would refuse, so draws no link with, names none.
- */
-export function unlabelledLinkName(
-  node: BlockNode,
-  linkedTitle: string | undefined,
-  address: string | undefined
-): string {
-  const heading = firstHeadingWords(node);
-  if (heading !== undefined) return heading;
-  const title = linkedTitle?.trim() ?? "";
-  if (title !== "") return title;
-  return address ?? "";
 }
 
 /**
@@ -244,14 +203,19 @@ function LinkLabelField({
   const send = (): void => {
     live.end();
   };
+  // The name the page gives the link without a label, in the page's own
+  // order: the first heading inside, the linked entry's title, the address.
+  const address = linked.kind === "address" ? linked.href : "";
   const placeholder =
     node === undefined
       ? ""
-      : unlabelledLinkName(
-          node,
-          title,
-          linked.kind === "address" ? linked.href : undefined
-        );
+      : stretchedLinkName({ node, label: "", title, address });
+  // A linked block that only its address or its entry's title would name:
+  // neither the label typed nor a heading inside it.
+  const unnamed =
+    node !== undefined &&
+    linked.kind !== "none" &&
+    writtenLinkName(node, live.draft) === undefined;
   // The words a block gives the setting to explain it, as any field's.
   const hint =
     typeof prop.schema.hint === "string" && prop.schema.hint !== ""
@@ -279,6 +243,9 @@ function LinkLabelField({
           {hint}
         </p>
       )}
+      {unnamed ? (
+        <p className="nx-inspector__note">{LINK_NAME_WORDS.addLinkText}</p>
+      ) : null}
     </div>
   );
 }
