@@ -16,6 +16,7 @@ import {
   BASE_BREAKPOINT,
   findNode,
   inStoredOrder,
+  isLook,
   isTextStyle,
   textStylesOf,
   type BlockDocument,
@@ -28,8 +29,8 @@ import {
 
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { designReadOnlyReason, type LockView } from "../../inspector/inspector";
-import type { BuilderOp } from "../../op-vocabulary";
-import { nodeHasRoom } from "../../styles/class-library";
+import { sameStyleValue, type BuilderOp } from "../../op-vocabulary";
+import { appliedClasses, nodeHasRoom } from "../../styles/class-library";
 import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
@@ -225,25 +226,31 @@ export function planTextStyle(
 }
 
 /**
- * The block wearing a text style just made from its own look: the pick's
- * class write, with the block's own copies of that look taken off at rest on
- * every device, so the style draws it, in one page step. Its other values
- * stay, and so do its values in other states.
+ * The block wearing a text style just made from its own look (`look`): the
+ * pick's class write, with the block's own copies of that look taken off at
+ * rest, so the style draws it, in one page step. A value changed since the
+ * look was read stays, and so does one a shared style the block wears would
+ * otherwise win over (a shared style outranks a text style). Its other
+ * values stay, and so do its values in other states.
  */
 export function planWearMadeTextStyle(
   document: BlockDocument,
   nodeId: string,
   library: readonly NamedClass[],
   id: string,
+  look: NodeStyles,
   view?: LockView
 ): TextStylePlan {
   const worn = planTextStyle(document, nodeId, library, id, view);
   if (!worn.ok) return worn;
   const node = findNode(document.nodes, nodeId);
+  const kept = sharedStyleProperties(library, node?.classes ?? []);
   const styles =
-    node?.styles === undefined ? undefined : withoutTextLook(node.styles);
-  const classes =
-    worn.ops[0]?.kind === "update" ? worn.ops[0].patch.classes : undefined;
+    node?.styles === undefined
+      ? undefined
+      : withoutTextLook(node.styles, look, kept);
+  const first = worn.ops[0];
+  const classes = first?.kind === "update" ? first.patch.classes : undefined;
   const patch = {
     ...(classes === undefined ? {} : { classes }),
     ...(styles === undefined ? {} : { styles }),
@@ -264,18 +271,49 @@ export function planWearMadeTextStyle(
 }
 
 /**
- * Styles without the text look at rest ({@link TEXT_LOOK_PROPERTIES}), a
- * device left with nothing taken out, or `undefined` where nothing is left.
+ * The text look's properties a shared style the block wears sets at rest,
+ * on any device: a shared style outranks a text style, so the block's own
+ * value is what keeps it from winning.
  */
-function withoutTextLook(styles: NodeStyles): NodeStyles | undefined {
+function sharedStyleProperties(
+  library: readonly NamedClass[],
+  classIds: readonly string[]
+): ReadonlySet<string> {
+  const set = new Set<string>();
+  for (const choice of appliedClasses(library, classIds)) {
+    const entry = library.find(each => each.id === choice.id);
+    if (entry === undefined || isTextStyle(entry) || isLook(entry)) continue;
+    for (const values of Object.values(entry.styles.base ?? {})) {
+      for (const property of Object.keys(values ?? {})) {
+        if (TEXT_LOOK_PROPERTIES.includes(property)) set.add(property);
+      }
+    }
+  }
+  return set;
+}
+
+/**
+ * Styles without the text look at rest: a value equal to the look's at its
+ * device, unless `kept` names it. A device left with nothing is taken out;
+ * `undefined` where nothing is left.
+ */
+function withoutTextLook(
+  styles: NodeStyles,
+  look: NodeStyles,
+  kept: ReadonlySet<string>
+): NodeStyles | undefined {
   const base: Record<string, Record<string, unknown>> = {};
   for (const [device, values] of Object.entries(styles.base ?? {})) {
-    const kept = Object.fromEntries(
+    const made = (look.base?.[device] ?? {}) as Record<string, unknown>;
+    const left = Object.fromEntries(
       Object.entries((values ?? {}) as Record<string, unknown>).filter(
-        ([property]) => !TEXT_LOOK_PROPERTIES.includes(property)
+        ([property, value]) =>
+          kept.has(property) ||
+          !(property in made) ||
+          !sameStyleValue(value, made[property])
       )
     );
-    if (Object.keys(kept).length > 0) base[device] = kept;
+    if (Object.keys(left).length > 0) base[device] = left;
   }
   const { base: _base, ...states } = styles;
   const next = {

@@ -10,6 +10,7 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
+  MAX_CLASSES_PER_NODE,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
@@ -159,19 +160,23 @@ function mount(
   render(
     <StyleGuideHost showTab={options.showTab ?? (() => undefined)}>
       <AskedItem />
-      <InspectorPanel
-        editor={editor}
-        classLibrary={options.library ?? [card, display, eyebrow]}
-        sharedStyles={{
-          mayChange: options.mayChange ?? true,
-          writeStyles: vi.fn(
-            async () => undefined
-          ) as unknown as SharedStylesHost["writeStyles"],
-          ...(options.editClasses === undefined
-            ? {}
-            : { editClasses: options.editClasses }),
-        }}
-      />
+      <LibraryHost initial={options.library ?? [card, display, eyebrow]}>
+        {library => (
+          <InspectorPanel
+            editor={editor}
+            classLibrary={library}
+            sharedStyles={{
+              mayChange: options.mayChange ?? true,
+              writeStyles: vi.fn(
+                async () => undefined
+              ) as unknown as SharedStylesHost["writeStyles"],
+              ...(options.editClasses === undefined
+                ? {}
+                : { editClasses: options.editClasses }),
+            }}
+          />
+        )}
+      </LibraryHost>
     </StyleGuideHost>
   );
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
@@ -181,6 +186,22 @@ function mount(
   if (header === null) throw new Error("no Text section");
   if (header.getAttribute("aria-expanded") !== "true") fireEvent.click(header);
   return editor;
+}
+
+/** Stores a new class library, as the host's stored list reaching the panel. */
+let storeLibrary: (library: readonly NamedClass[]) => void = () => undefined;
+
+/** The class library the panel is drawn with, changed by `storeLibrary`. */
+function LibraryHost({
+  initial,
+  children,
+}: {
+  initial: readonly NamedClass[];
+  children: (library: readonly NamedClass[]) => React.JSX.Element;
+}): React.JSX.Element {
+  const [library, setLibrary] = React.useState(initial);
+  storeLibrary = setLibrary;
+  return children(library);
 }
 
 /** The item Design is asked to open, as the style guide's state holds it. */
@@ -369,6 +390,7 @@ describe("a text style made from the block", () => {
       const answer = edit(library);
       if ("reason" in answer) return answer.reason;
       stored.classes = answer.classes;
+      storeLibrary(answer.classes);
       return undefined;
     });
     return { editClasses, stored };
@@ -472,12 +494,32 @@ describe("a text style made from the block", () => {
   });
 });
 
+describe("a text style made from a block that can't wear one more class", () => {
+  it("is refused before anything is written", async () => {
+    const editClasses = vi.fn(async () => undefined);
+    const filler = Array.from(
+      { length: MAX_CLASSES_PER_NODE },
+      (_, index) => `x-${index}`
+    );
+    const editor = mount({ editClasses, classes: filler });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editClasses).not.toHaveBeenCalled();
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(/as many styles/);
+  });
+});
+
 describe("the tag of the text style a block wears", () => {
   it("opens that text style in Design › Text", () => {
     const showTab = vi.fn();
     mount({ classes: ["t-eyebrow"], showTab });
     fireEvent.click(
-      screen.getByRole("button", { name: "Open Eyebrow in Design › Text" })
+      screen.getByRole("button", { name: "Edit Eyebrow in Design › Text" })
     );
     expect(showTab).toHaveBeenCalledWith("type");
     expect(asked()).toBe(
@@ -488,7 +530,7 @@ describe("the tag of the text style a block wears", () => {
   it("is not drawn while the block wears none", () => {
     mount();
     expect(
-      screen.queryByRole("button", { name: /^Open .* in Design/ })
+      screen.queryByRole("button", { name: /^Edit .* in Design/ })
     ).toBeNull();
   });
 });

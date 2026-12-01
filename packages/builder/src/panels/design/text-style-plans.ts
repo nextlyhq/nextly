@@ -161,10 +161,17 @@ function valuesAt(
  * A block's text look at rest, on each device it sets one: the text style it
  * wears (`worn`) with the block's own values laid over it, kept to
  * {@link TEXT_LOOK_PROPERTIES}. A device setting none of them is left out.
+ *
+ * A block's own value beats a class's at its device and every narrower one
+ * (`order`: the devices widest first), so where the block sets a property,
+ * the worn style's value for it there and below is dropped: the made style
+ * then draws what the block drew at every width. A device the order doesn't
+ * name is weighed at itself only.
  */
 export function blockTextLook(
   own: NodeStyles | undefined,
-  worn: NodeStyles | undefined
+  worn: NodeStyles | undefined,
+  order: readonly string[] = [BASE_BREAKPOINT]
 ): NodeStyles {
   const devices = [
     ...new Set([
@@ -174,7 +181,8 @@ export function blockTextLook(
   ];
   const base: Record<string, Record<string, unknown>> = {};
   for (const device of devices) {
-    const merged = { ...valuesAt(worn, device), ...valuesAt(own, device) };
+    const fromWorn = withoutBeaten(valuesAt(worn, device), device, own, order);
+    const merged = { ...fromWorn, ...valuesAt(own, device) };
     const kept = Object.fromEntries(
       TEXT_LOOK_PROPERTIES.filter(property => property in merged).map(
         property => [property, merged[property]]
@@ -183,6 +191,26 @@ export function blockTextLook(
     if (Object.keys(kept).length > 0) base[device] = kept;
   }
   return { base } as NodeStyles;
+}
+
+/**
+ * A worn style's values at one device less those a block's own value beats
+ * there: one the block sets at this device or at a wider one in `order`.
+ */
+function withoutBeaten(
+  values: Readonly<Record<string, unknown>>,
+  device: string,
+  own: NodeStyles | undefined,
+  order: readonly string[]
+): Record<string, unknown> {
+  const at = order.indexOf(device);
+  const reaching = at === -1 ? [device] : order.slice(0, at + 1);
+  const beaten = new Set(
+    reaching.flatMap(each => Object.keys(valuesAt(own, each)))
+  );
+  return Object.fromEntries(
+    Object.entries(values).filter(([property]) => !beaten.has(property))
+  );
 }
 
 /** The first of "<block> text", "<block> text 2"… no text style is named. */
@@ -208,14 +236,37 @@ export function textStyleFromBlockPlan(
   library: readonly NamedClass[],
   blockTitle: string,
   look: NodeStyles,
-  mintId: () => string = newId
+  mintId: () => string = newId,
+  /** The sizes the look's fluid sizes were made from, kept with them. */
+  fluidSizes?: NamedClass["fluidSizes"]
 ): TextStylePlanResult {
   const label = nameForBlock(library, blockTitle);
   if (label === undefined) {
     return { ok: false, reason: TEXT_STYLE_FROM_BLOCK_WORDS.noName };
   }
-  const entry = madeTextStyle(library, label, look, mintId);
+  const made = madeTextStyle(library, label, look, mintId);
+  const entry = fluidSizes === undefined ? made : { ...made, fluidSizes };
   return { ok: true, classes: [...library, entry], id: entry.id };
+}
+
+/**
+ * The worn style's fluid sizes for each device whose size the look keeps
+ * as the style made it, so the made style's follow a change of the site's
+ * fluid range as the worn one's do; `undefined` for none.
+ */
+export function fluidSizesKept(
+  worn: NamedClass | undefined,
+  look: NodeStyles
+): NamedClass["fluidSizes"] {
+  const sizes = worn?.fluidSizes;
+  if (sizes === undefined) return undefined;
+  const kept = Object.entries(sizes).filter(
+    ([device]) =>
+      valuesAt(look, device).fontSize !== undefined &&
+      valuesAt(look, device).fontSize ===
+        valuesAt(worn?.styles, device).fontSize
+  );
+  return kept.length === 0 ? undefined : Object.fromEntries(kept);
 }
 
 /**

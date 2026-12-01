@@ -216,7 +216,7 @@ test.describe("a text style made from a block", () => {
     // Edit beside the picker opens it again.
     await textSectionOf(page, H2);
     await page
-      .getByRole("button", { name: "Open Heading text in Design › Text" })
+      .getByRole("button", { name: "Edit Heading text in Design › Text" })
       .click();
     await expect(
       page.getByRole("dialog", { name: "Edit Heading text" })

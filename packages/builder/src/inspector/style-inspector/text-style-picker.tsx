@@ -23,9 +23,11 @@
  */
 import {
   blockLabelFrom,
+  breakpointContexts,
   findNode,
   getBlock,
   newId,
+  type BreakpointSet,
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -49,8 +51,10 @@ import {
   wornTextStyle,
   type TextStyleOption,
 } from "../../panels/design/text-style-choice";
+import { useDrawnIn } from "../../panels/design/shared-style-save-dialog";
 import {
   blockTextLook,
+  fluidSizesKept,
   textStyleFromBlockPlan,
 } from "../../panels/design/text-style-plans";
 import { useStyleGuide } from "../../style-guide/style-guide-state";
@@ -130,6 +134,10 @@ export function TextStylePicker({
   // when the menu item was chosen.
   const latest = React.useRef(editor);
   latest.current = editor;
+  const drawnIn = useDrawnIn(library);
+  // One text style made at a time: a second press while the first is
+  // stored would make a second.
+  const making = React.useRef(false);
   if (library === undefined || target.kind !== "block") return null;
   const options = textStyleOptions(
     library,
@@ -161,16 +169,15 @@ export function TextStylePicker({
     nodeId,
     library,
     worn,
+    order: widestFirst(surroundings.breakpoints),
+    drawnIn,
+    making,
     say,
     open: id => guide.openItem({ kind: "text-style", id }),
   });
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
-    <fieldset
-      className="nx-text-style-picker"
-      data-control="text-style"
-      disabled={held}
-    >
+    <fieldset className="nx-text-style-picker" data-control="text-style">
       <div className="nx-inspector__field">
         <span className="nx-inspector__field-name" id={labelId}>
           {LABEL}
@@ -178,6 +185,7 @@ export function TextStylePicker({
         <span className="nx-text-style-picker__control">
           <PickerMenu
             worn={worn}
+            held={held}
             options={options}
             onChoose={choose}
             onCreate={create}
@@ -198,6 +206,16 @@ export function TextStylePicker({
       )}
     </fieldset>
   );
+}
+
+/**
+ * The site's screen sizes on the viewport, widest first, as a block's own
+ * value reaches down them.
+ */
+function widestFirst(breakpoints: BreakpointSet | undefined): string[] {
+  return breakpointContexts(breakpoints)
+    .filter(context => context.axis === "viewport")
+    .map(context => context.id);
 }
 
 /** A text style's name as the picker shows it. */
@@ -240,13 +258,19 @@ function createOffer(
     readonly nodeId: string;
     readonly library: readonly NamedClass[];
     readonly worn: NamedClass | undefined;
+    readonly order: readonly string[];
+    readonly drawnIn: (id: string) => Promise<void>;
+    readonly making: React.MutableRefObject<boolean>;
     readonly say: (reason: string | undefined) => void;
     readonly open: (id: string) => void;
   }
 ): (() => void) | undefined {
   if (editClasses === undefined) return undefined;
   return () => {
+    if (args.making.current) return;
+    args.making.current = true;
     void makeFromBlock({ ...args, editClasses }).then(answer => {
+      args.making.current = false;
       if ("reason" in answer) {
         args.say(answer.reason);
         return;
@@ -263,11 +287,14 @@ function createOffer(
  */
 function PickerMenu({
   worn,
+  held,
   options,
   onChoose,
   onCreate,
 }: {
   worn: NamedClass | undefined;
+  /** Whether the block's text style can't be changed here. */
+  held: boolean;
   options: readonly TextStyleOption[];
   onChoose: (id: string) => void;
   onCreate: (() => void) | undefined;
@@ -279,6 +306,7 @@ function PickerMenu({
         <button
           type="button"
           className="nx-fonts__choice nx-text-style-picker__button"
+          disabled={held}
           aria-label={`${LABEL}, ${shown}`}
           title={shown}
         >
@@ -377,49 +405,84 @@ function TextStyleItem({
 
 /**
  * Makes a text style from a block's text look and dresses the block in it:
- * the site's class write first, as one step of the site's design, then the
- * page edit that wears it, as one page step. Answers the style made, or why
- * not.
+ * the site's class write first, as one step of the site's design, then,
+ * once the canvas draws the new style, the page edit that wears it, as one
+ * page step. The page edit is tried before anything is written, so a block
+ * that can't wear another style never leaves one behind. Answers the style
+ * made, or why not.
  */
 async function makeFromBlock({
   editor,
   nodeId,
   library,
   worn,
+  order,
   editClasses,
+  drawnIn,
 }: {
   /** The editor as it is now. */
   editor: () => EditorState;
   nodeId: string;
   library: readonly NamedClass[];
   worn: NamedClass | undefined;
+  /** The site's screen sizes, widest first. */
+  order: readonly string[];
   editClasses: EditClasses;
+  /** Resolves once the canvas draws with a style, or after a wait. */
+  drawnIn: (id: string) => Promise<void>;
 }): Promise<{ readonly id: string } | { readonly reason: string }> {
-  const node = findNode(editor().document.nodes, nodeId);
-  if (node === undefined)
+  const before = editor();
+  const node = findNode(before.document.nodes, nodeId);
+  if (node === undefined) {
     return { reason: "This block is no longer on the page." };
-  const look = blockTextLook(node.styles, worn?.styles);
+  }
+  const look = blockTextLook(node.styles, worn?.styles, order);
   const title = blockLabelFrom(node.type, getBlock(node.type));
+  const fluid = fluidSizesKept(worn, look);
   const id = newId();
-  let classes: readonly NamedClass[] = library;
+  const make = (existing: readonly NamedClass[]) =>
+    textStyleFromBlockPlan(existing, title, look, () => id, fluid);
+  // The page edit, asked first against the library as it would be.
+  const tried = make(library);
+  if (!tried.ok) return { reason: tried.reason };
+  const first = planWearMadeTextStyle(
+    before.document,
+    nodeId,
+    tried.classes,
+    id,
+    look,
+    lockViewOf(before)
+  );
+  if (!first.ok) return { reason: first.reason };
+  let label = "";
   const refused = await editClasses(existing => {
-    const plan = textStyleFromBlockPlan(existing, title, look, () => id);
+    const plan = make(existing);
     if (!plan.ok) return { reason: plan.reason };
-    classes = plan.classes;
+    label = plan.classes.find(entry => entry.id === id)?.label ?? "";
     return { classes: plan.classes };
   });
   if (refused !== undefined) return { reason: refused };
+  // Worn only once drawn, so the block never shows without its look.
+  await drawnIn(id);
   const now = editor();
   const plan = planWearMadeTextStyle(
     now.document,
     nodeId,
-    classes,
+    [...library.filter(entry => entry.id !== id), ...madeIn(tried.classes, id)],
     id,
+    look,
     lockViewOf(now)
   );
-  if (!plan.ok) return { reason: plan.reason };
-  if (plan.ops.length > 0 && now.applyAll(plan.ops) === null) {
-    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notMade };
+  if (!plan.ok || (plan.ops.length > 0 && now.applyAll(plan.ops) === null)) {
+    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
   }
   return { id };
+}
+
+/** The made style, alone, from the list a plan made. */
+function madeIn(
+  classes: readonly NamedClass[],
+  id: string
+): readonly NamedClass[] {
+  return classes.filter(entry => entry.id === id);
 }

@@ -342,7 +342,7 @@ function WearersPart({
         type="button"
         className="nx-text-styles__wearers-toggle"
         aria-expanded={shown}
-        aria-controls={listId}
+        {...(shown ? { "aria-controls": listId } : {})}
         onClick={() => setShown(open => !open)}
       >
         {TEXT_STYLE_FROM_BLOCK_WORDS.showBlocks}

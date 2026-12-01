@@ -433,9 +433,11 @@ export const TEXT_STYLE_FROM_BLOCK_WORDS = {
   noName:
     "Every name for a text style from this block is taken. Rename one first.",
   edit: "Edit",
-  /** The tag's name: "Open Display in Design › Text". */
-  open: (name: string): string => `Open ${name} in Design › Text`,
-  notMade: "The text style could not be made.",
+  /** The tag's name, its word first: "Edit Display in Design › Text". */
+  open: (name: string): string => `Edit ${name} in Design › Text`,
+  /** Made, but the block could not be changed to wear it. */
+  notWorn: (name: string): string =>
+    `${name} was saved, but this block could not be changed to use it.`,
   showBlocks: "Show blocks that use it",
   /** The list's name: "Blocks that use Display". */
   listOf: (name: string): string => `Blocks that use ${name}`,

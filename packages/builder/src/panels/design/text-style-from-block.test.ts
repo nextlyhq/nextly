@@ -71,6 +71,27 @@ describe("a block's text look", () => {
     });
   });
 
+  it("drops what the worn style sets on a narrower screen where the block's own value wins there", () => {
+    // The block's own 48px at Desktop beats the style's Mobile 40px on a
+    // phone, as a block's own value beats a class's at every width it
+    // reaches: the made style must say 48px there too, by saying nothing.
+    const worn = {
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "64px", fontWeight: "700" },
+        [MOBILE]: { fontSize: "40px", fontWeight: "600" },
+      },
+    } as NodeStyles;
+    const own = {
+      base: { [BASE_BREAKPOINT]: { fontSize: "48px" } },
+    } as NodeStyles;
+    expect(blockTextLook(own, worn, [BASE_BREAKPOINT, MOBILE])).toEqual({
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "48px", fontWeight: "700" },
+        [MOBILE]: { fontWeight: "600" },
+      },
+    });
+  });
+
   it("is the text style it wears with its own values over it", () => {
     const own = {
       base: { [BASE_BREAKPOINT]: { fontSize: "40px" } },
@@ -145,7 +166,8 @@ describe("the block wearing the text style made from it", () => {
       pageOf(node),
       "h",
       [display, made],
-      "t-new"
+      "t-new",
+      blockTextLook(headingStyles, undefined)
     );
     expect(plan.ok ? "" : plan.reason).toBe("");
     if (!plan.ok) return;
@@ -167,6 +189,80 @@ describe("the block wearing the text style made from it", () => {
     ]);
   });
 
+  it("keeps its own value where a shared style it wears would win over the text style", () => {
+    const shared: NamedClass = {
+      id: "c-card",
+      slug: "card",
+      label: "Card",
+      orderIndex: 3,
+      styles: { base: { [BASE_BREAKPOINT]: { fontSize: "16px" } } },
+    };
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      classes: ["c-card"],
+      styles: {
+        base: { [BASE_BREAKPOINT]: { fontSize: "48px", fontWeight: "800" } },
+      },
+    } as BlockNode;
+    const look = blockTextLook(node.styles, undefined);
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [shared, made],
+      "t-new",
+      look
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: {
+          classes: ["c-card", "t-new"],
+          styles: { base: { [BASE_BREAKPOINT]: { fontSize: "48px" } } },
+        },
+      },
+    ]);
+  });
+
+  it("keeps a value changed since the look was read", () => {
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontSize: "48px", letterSpacing: "0.2em" },
+        },
+      },
+    } as BlockNode;
+    const look = {
+      base: { [BASE_BREAKPOINT]: { fontSize: "48px", letterSpacing: "0.1em" } },
+    } as NodeStyles;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      look
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: {
+          classes: ["t-new"],
+          styles: { base: { [BASE_BREAKPOINT]: { letterSpacing: "0.2em" } } },
+        },
+      },
+    ]);
+  });
+
   it("keeps no empty styles behind", () => {
     const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
     const node = {
@@ -176,7 +272,13 @@ describe("the block wearing the text style made from it", () => {
       props: {},
       styles: { base: { [BASE_BREAKPOINT]: { fontSize: "48px" } } },
     } as BlockNode;
-    const plan = planWearMadeTextStyle(pageOf(node), "h", [made], "t-new");
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      blockTextLook(node.styles, undefined)
+    );
     expect(plan.ok && plan.ops).toEqual([
       {
         kind: "update",
