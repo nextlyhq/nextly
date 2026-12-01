@@ -396,3 +396,18 @@ export function fontRoleNamed(
   const name = FONT_ROLE_WORDS[role];
   return font === undefined || font === "" ? name : `${name} (${font})`;
 }
+
+/**
+ * The starter spacing steps and corner sizes a new site starts with: the
+ * empty Radius group's one-click add for a site that has none, the import
+ * preview's offer to drop them while they are unchanged and unused, and how
+ * a corner large enough to round any block reads.
+ */
+export const STARTER_VALUE_WORDS = {
+  add: "Add the starter spacing and radius",
+  removeOnImport: "Remove the starter spacing steps and corners",
+  removeOnImportNote:
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+  startersHeading: "Starter values",
+  pill: "pill",
+} as const;

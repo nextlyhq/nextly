@@ -18,7 +18,11 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
-import { typeScaleProperty } from "../panels/design/tokens-studio";
+import { STARTER_VALUE_WORDS } from "../editor-words";
+import {
+  lengthFamilyOf,
+  typeScaleProperty,
+} from "../panels/design/tokens-studio";
 
 import { lengthInPx } from "./fluid-size";
 import { variableLabel, variablesFor, type SiteVariable } from "./style-colour";
@@ -96,14 +100,38 @@ function isFluidLength(variable: ValueOfKind): boolean {
  * {@link SiteVariable}, so the Variables tab, which lists the site's tokens
  * rather than picker records, words its rows through the same rule.
  */
-export type ValueOfKind = Pick<SiteVariable, "kind" | "value">;
+export type ValueOfKind = Pick<SiteVariable, "kind" | "value"> & {
+  /** The code name, which says a radius from another length. */
+  readonly name?: string;
+};
 
 /**
- * A variable's value in words short enough for a row: the value itself, or
+ * The smallest corner that rounds any block into a pill, as the starter
+ * "Round" is stored.
+ */
+const PILL_RADIUS_PX = 9999;
+
+/** Whether a variable is a radius large enough to round any block. */
+function isPillRadius(variable: ValueOfKind): boolean {
+  if (variable.name === undefined || variable.kind !== "dimension") {
+    return false;
+  }
+  if (
+    lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius"
+  ) {
+    return false;
+  }
+  return (lengthInPx(variable.value) ?? 0) >= PILL_RADIUS_PX;
+}
+
+/**
+ * A variable's value in words short enough for a row: the value itself,
  * "Fluid" for a length that changes with the page, whose whole text crowded
- * the name out of a list row. The whole value stays in the row's tooltip.
+ * the name out of a list row, or "pill" for a radius large enough to round
+ * any block. The whole value stays in the row's tooltip.
  */
 export function variableValueText(variable: ValueOfKind): string {
+  if (isPillRadius(variable)) return STARTER_VALUE_WORDS.pill;
   return isFluidLength(variable) ? "Fluid" : variable.value;
 }
 

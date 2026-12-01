@@ -67,6 +67,7 @@ import {
   unique,
   type SourceSite,
 } from "./transfer-harness";
+import { withoutStarterValues } from "./site-without-starter";
 
 /** Everything an import of the source site's items writes. */
 const WRITES_EVERYTHING = [
@@ -275,6 +276,8 @@ describe.each(getConfiguredTestDialects())(
       // The instance's first user is its super admin, so it is made here and
       // never acts: every author below holds only what it is granted.
       await person(current, "owner");
+      // Judged against a record holding no variables.
+      await withoutStarterValues(current);
       return current;
     }
 
