@@ -91,6 +91,8 @@
 @import "./format-bar.css";
 
 @import "./variables.css";
+/* A colour's editor and the add editor: apart only for length. */
+@import "./colour-editor.css";
 @import "./variables-import.css";
 
 @import "./colour-groups.css";

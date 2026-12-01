@@ -195,7 +195,11 @@ test("opening the template from a post's Design card previews that post, under t
     await expect(show.or(panel)).toBeVisible({ timeout: 30_000 });
     if (await show.isVisible()) await show.click();
     const card = panel.getByRole("region", { name: "Design", exact: true });
-    await card.getByRole("button", { name: /^Open the .+ template$/ }).click();
+    // The card's one line keeps its actions in its menu.
+    await card.getByRole("button", { name: "More design actions" }).click();
+    await page
+      .getByRole("menuitem", { name: /^Open the .+ template$/ })
+      .click();
 
     await expect(page).toHaveURL(/\/collections\/templates\/[^/]+\/builder/, {
       timeout: 60_000,

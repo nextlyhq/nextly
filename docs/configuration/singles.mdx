@@ -245,9 +245,9 @@ A Single's editor has a side panel that reads, top to bottom:
 2. **Status**, **Publishing** and **Language**, where the Single has drafts or languages.
 3. **Last changed**: how long ago, and who made the change, named as their account names them now and never by email. **History** opens the Single's history, where it keeps versions and you may read them.
 4. Any sections plugins add to the Single's page.
-5. **For developers**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button.
+5. **Details**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button. It is always last, and folds from its heading; the fold is remembered for each person.
 
-"For developers" takes the place of a collection entry's Details, under the same name, `details`. A plugin section placed `before: "details"` sits above it, and one placed `after: "details"` (the SEO plugin's search lines) sits straight under it, as it does under an entry's Details.
+A Single's Details is placed as a collection entry's is, under the same name, `details`. A plugin section placed `before: "details"` or `after: "details"` (the SEO plugin's search lines) sits above it, so the panel ends on Details either way. "Copy ID" in the title's menu copies the ID too.
 
 ## Access control
 
