@@ -9,8 +9,12 @@
  *   "Add the starter spacing and radius" in its empty Radius group: one
  *   press adds the twelve, and one Undo takes them all back.
  *
- * Captures of both in light and dark go to the test's output folder.
+ * Captures of both in light and dark, each in a fresh browser context in
+ * that scheme with the theme left on System, go to the test's output
+ * folder, with what each drew in words beside them.
  */
+import { writeFileSync } from "node:fs";
+
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
@@ -112,23 +116,6 @@ async function commit(
   await saved;
 }
 
-/** The Design panel captured in light and then in dark, as `name`. */
-async function capture(
-  page: Page,
-  panel: Locator,
-  name: string
-): Promise<void> {
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    // Settle the panel's colours before the capture.
-    await page.waitForTimeout(300);
-    await panel.screenshot({
-      path: test.info().outputPath(`starter-${name}-${scheme}.png`),
-    });
-  }
-  await page.emulateMedia({ colorScheme: "light" });
-}
-
 test("a new site lists the starter steps and corners, and keeps a rename, a change and a removal", async ({
   page,
 }) => {
@@ -148,7 +135,6 @@ test("a new site lists the starter steps and corners, and keeps a rename, a chan
       panel.locator('[data-variable-key="radius.round"] .nx-vars__chip')
     ).toHaveText("pill");
     await expect(panel.getByRole("button", { name: ADD })).toHaveCount(0);
-    await capture(page, panel, "new-site");
 
     const editor = page.getByRole("dialog");
     // Rename M.
@@ -223,7 +209,6 @@ test("a site with no starter values adds all twelve in one click, and one Undo t
     await expect(
       panel.getByRole("button", { name: "Add radius" })
     ).toBeVisible();
-    await capture(page, panel, "empty-radius");
 
     await add.click();
     await expect.poll(() => names(panel, "spacing-steps")).toEqual(STEPS);
@@ -252,5 +237,111 @@ test("a site with no starter values adds all twelve in one click, and one Undo t
       .toEqual([]);
   } finally {
     await seed(page, before);
+  }
+});
+
+/**
+ * The Spacing tab drawn in a fresh context in `scheme`, its theme left on
+ * System: a capture, and what it drew in words (names, the Round chip, the
+ * button, and the colours computed for each).
+ */
+async function captureIn(
+  page: Page,
+  scheme: "light" | "dark",
+  name: string
+): Promise<Record<string, unknown>> {
+  const browser = page.context().browser();
+  if (browser === null) throw new Error("No browser for the capture.");
+  const context = await browser.newContext({
+    baseURL: test.info().project.use.baseURL,
+    storageState: await page.context().storageState(),
+    colorScheme: scheme,
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    const shot = await context.newPage();
+    await openEditorWith(shot, NODES, "starter-text");
+    const panel = await openSpacing(shot);
+    await expect
+      .poll(() => names(panel, "radius"))
+      .toEqual(name === "new-site" ? CORNERS : []);
+    const theme = await shot.evaluate(() =>
+      window.localStorage.getItem("nextly-theme")
+    );
+    await panel.screenshot({
+      path: test.info().outputPath(`starter-${name}-${scheme}.png`),
+    });
+    const described = await panel.evaluate(root => {
+      const style = (el: Element | null) =>
+        el === null
+          ? null
+          : {
+              color: getComputedStyle(el).color,
+              background: getComputedStyle(el).backgroundColor,
+            };
+      const listed = (fold: string) =>
+        [
+          ...root.querySelectorAll(
+            `[data-fold="${fold}"] .nx-vars__row .nx-vars__name`
+          ),
+        ].map(el => el.textContent);
+      const add = [...root.querySelectorAll("button")].find(
+        el => el.textContent === "Add the starter spacing and radius"
+      );
+      return {
+        panel: style(root),
+        spacingSteps: listed("spacing-steps"),
+        radius: listed("radius"),
+        roundChip: root.querySelector(
+          '[data-variable-key="radius.round"] .nx-vars__chip'
+        )?.textContent,
+        emptyLine: root.querySelector('[data-group="radius"] .nx-vars__empty')
+          ?.textContent,
+        addButton:
+          add === undefined ? null : { text: add.textContent, ...style(add) },
+      };
+    });
+    return { scheme, storedTheme: theme, ...described };
+  } finally {
+    await context.close();
+  }
+}
+
+test("captures the new site's steps and corners and the empty Radius group's add, in light and dark", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const before = await storedTokens(page);
+  const report: Record<string, unknown>[] = [];
+  try {
+    for (const scheme of ["light", "dark"] as const) {
+      report.push({
+        state: "new-site",
+        ...(await captureIn(page, scheme, "new-site")),
+      });
+    }
+    await seed(page, {
+      ...before,
+      tokens: (before?.tokens ?? []).filter(
+        token => !STARTER_NAMES.includes(token.name)
+      ),
+      order: (before?.order ?? []).filter(id => !STARTER_NAMES.includes(id)),
+    });
+    for (const scheme of ["light", "dark"] as const) {
+      report.push({
+        state: "empty-radius",
+        ...(await captureIn(page, scheme, "empty-radius")),
+      });
+    }
+  } finally {
+    await seed(page, before);
+    await test.info().attach("captures.json", {
+      body: JSON.stringify(report, null, 2),
+      contentType: "application/json",
+    });
+    writeFileSync(
+      test.info().outputPath("captures.json"),
+      JSON.stringify(report, null, 2)
+    );
   }
 });

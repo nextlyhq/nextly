@@ -180,7 +180,12 @@ async function importing(
       target: { files: [chosen] },
     });
   });
-  await screen.findByRole("dialog", { name: "Import variables" });
+  // The use read gives up after a few seconds: wait past it.
+  await screen.findByRole(
+    "dialog",
+    { name: "Import variables" },
+    { timeout: 6_000 }
+  );
   return onChange;
 }
 
@@ -230,6 +235,15 @@ describe("the offer to remove the starter values on import", () => {
     });
     expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
   });
+
+  it("is not made, and the preview still opens, when the use read doesn't answer", async () => {
+    const silent: VariablesAccess = {
+      ...counts(),
+      usage: () => new Promise(() => undefined),
+    };
+    await importing(GUTTER, { starter: { values: STARTER, usage: silent } });
+    expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
+  }, 15_000);
 
   it("is not made for a file with no spacing or radius, nor where use can't be read", async () => {
     await importing(COLOURS_ONLY);

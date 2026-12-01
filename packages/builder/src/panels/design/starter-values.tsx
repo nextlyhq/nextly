@@ -240,13 +240,34 @@ export async function offersStarterRemoval(
   if (!bringsSpacingOrRadius(incoming, starter.values)) return false;
   if (!startersUnchanged(tokens, starter.values)) return false;
   const ids = starter.values.map(tokenIdentity);
+  // A read that takes too long makes no offer, rather than holding the
+  // preview back.
+  const gaveUp = new AbortController();
+  signal.addEventListener("abort", () => gaveUp.abort(), { once: true });
+  const timer = setTimeout(() => gaveUp.abort(), USAGE_READ_MS);
   try {
-    const read = await starter.usage.usage(ids, signal);
+    const read = await Promise.race([
+      starter.usage.usage(ids, gaveUp.signal),
+      new Promise<never>((_, reject) => {
+        gaveUp.signal.addEventListener(
+          "abort",
+          () => reject(new Error("abort")),
+          {
+            once: true,
+          }
+        );
+      }),
+    ]);
     return ids.every(id => usageState(read.variables.get(id)) === "unused");
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+/** How long the import preview waits for the starter values' use. */
+const USAGE_READ_MS = 3_000;
 
 /**
  * The set without the starter values an import was told to remove: only

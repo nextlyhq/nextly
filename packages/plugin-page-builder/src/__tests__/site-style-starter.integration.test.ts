@@ -190,6 +190,14 @@ describe.each(getConfiguredTestDialects())(
       // in it.
       await new Promise(resolve => setTimeout(resolve, 500));
       expect(tokensOf(await storedRecord(t))).toEqual([]);
+      // A first save that leaves the variables out keeps them as they are:
+      // none.
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: { fonts: [], _overwrite: true },
+        overrideAccess: true,
+      } as never);
+      expect(tokensOf(await storedRecord(t))).toEqual([]);
 
       await t.nextly.updateSingle({
         slug: SITE_STYLE_SLUG,
