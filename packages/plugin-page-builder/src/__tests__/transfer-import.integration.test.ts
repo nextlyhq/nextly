@@ -845,6 +845,9 @@ describe.each(getConfiguredTestDialects())(
       const file = fileOf([
         { id: "w", nodes: [{ id: "x", type: WIDGET, version: 1, props: {} }] },
       ]);
+      // A new site starts with its starter header and footer, so what the
+      // import adds is counted from what is already there.
+      const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
 
       const missing = blocksOf(builder).has(WIDGET) ? [] : [WIDGET];
       const seen = await preview(cookie, file);
@@ -856,14 +859,16 @@ describe.each(getConfiguredTestDialects())(
           expect: seen.fingerprint,
         });
         expect(refused.status).toBe(422);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       }
 
       // The plugin providing it is installed.
       registerWidget(t);
       const answer = await apply(cookie, file);
       expect(answer.status).toBe(201);
-      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(1);
+      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(
+        componentsBefore + 1
+      );
     });
 
     describe("breakpoints", () => {
@@ -1049,6 +1054,8 @@ describe.each(getConfiguredTestDialects())(
         const choices: ImportChoices = {
           breakpoints: { phone: "drop", tiny: "drop", watch: "drop" },
         };
+        // Counted from the starter header and footer a new site starts with.
+        const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
         const seen = await preview(cookie, file, choices);
         expect(seen.ready).toBe(true);
 
@@ -1077,7 +1084,7 @@ describe.each(getConfiguredTestDialects())(
         const fresh = await preview(cookie, file, choices);
         expect(fresh.breakpoints.matched).toEqual([]);
         expect(fresh.fingerprint).not.toBe(seen.fingerprint);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       });
     });
 
