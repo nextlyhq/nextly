@@ -262,7 +262,7 @@ export function BuilderShell({
     if (!loadedFromCurrentStore) return;
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
-    const { panel, view, unlessHidden = false } = openPanelRequest;
+    const { panel, view, unlessHidden = false, keepViews } = openPanelRequest;
     update(current =>
       // The author's own hiding outranks a request the editor made itself.
       unlessHidden && current.leftPanelHidden
@@ -271,7 +271,11 @@ export function BuilderShell({
             ...current,
             leftPanel: panel,
             leftPanelHidden: false,
-            leftPanelView: view ?? current.leftPanelView,
+            leftPanelView: requestedView(
+              current.leftPanelView,
+              view,
+              keepViews
+            ),
           }
     );
   }, [openPanelRequest, update, loadedFromCurrentStore]);
@@ -660,3 +664,20 @@ function ShellProviders({
 }
 
 export { DEFAULT_PREFERENCES };
+
+/**
+ * The view a panel request leaves showing: the one remembered where the
+ * request keeps it (no view asked for, or one of `keepViews` remembered),
+ * else the one asked for.
+ */
+function requestedView(
+  remembered: string | null,
+  asked: string | undefined,
+  keepViews: readonly string[] | undefined
+): string | null {
+  if (asked === undefined) return remembered;
+  if (remembered !== null && keepViews?.includes(remembered) === true) {
+    return remembered;
+  }
+  return asked;
+}

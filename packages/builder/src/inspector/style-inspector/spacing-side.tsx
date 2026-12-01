@@ -41,7 +41,9 @@ import {
   type LogicalSide,
   type SideBox,
 } from "../../styles/style-sides";
+import { FieldHintWords, HintContent, OWN_TOOLTIP } from "../css-hint";
 
+import { InheritedSource } from "./inherited-value";
 import { variableRead } from "./site-default-source";
 import { SpacingSidePopover, type SideClose } from "./spacing-side-popover";
 import {
@@ -230,6 +232,12 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
   const [opened, setOpened] = React.useState<Opened>(false);
   const button = React.useRef<HTMLButtonElement>(null);
   const truncated = useTruncated();
+  // The field's own words, so the side's tooltip leads with what the setting
+  // does, and where an inherited value comes from.
+  const hint = React.useContext(FieldHintWords);
+  const inheritedFrom = React.useContext(InheritedSource);
+  const source = shown.unset ? inheritedFrom : undefined;
+  const ownTip = truncated.is || source !== undefined;
   const valueId = `${id}-value`;
   const reset = (): void => {
     props.onCommit(null);
@@ -254,7 +262,16 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
     >
       <ContextMenu>
         <TooltipProvider delayDuration={300}>
-          <ChromeTooltip content={shown.text} disabled={!truncated.is}>
+          <ChromeTooltip
+            content={
+              <HintContent
+                summary={hint?.summary}
+                details={sideDetails(shown, truncated.is, source)}
+                writes={hint?.writes}
+              />
+            }
+            disabled={!ownTip}
+          >
             <PopoverAnchor asChild>
               <ContextMenuTrigger asChild>
                 <button
@@ -264,6 +281,9 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
                   className="nx-spacing-side"
                   data-bound={shown.bound ? "" : undefined}
                   data-unset={shown.unset ? "" : undefined}
+                  // Its own tooltip says the field's words, so the field's
+                  // stays closed over it.
+                  {...{ [OWN_TOOLTIP]: ownTip ? "" : undefined }}
                   data-open={opened === false ? undefined : ""}
                   aria-labelledby={`${labelledBy} ${valueId}`}
                   aria-describedby={describedBy}
@@ -318,6 +338,22 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
       )}
     </Popover>
   );
+}
+
+/**
+ * What a side's tooltip says between the setting's words and its CSS: the
+ * whole value where the side cuts it short, and where an inherited value
+ * comes from ("Comes from Site default: Section spacing").
+ */
+function sideDetails(
+  shown: SideText,
+  truncated: boolean,
+  source: string | undefined
+): string[] {
+  return [
+    ...(truncated ? [shown.text] : []),
+    ...(source === undefined ? [] : [source]),
+  ];
 }
 
 /**
