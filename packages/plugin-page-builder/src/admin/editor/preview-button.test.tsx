@@ -22,7 +22,9 @@ type Outcome =
   | { ok: false; reason: string; message: string; reported?: true };
 type Step = () => Promise<boolean>;
 
-let preview: { open: (before?: Step) => void } | null = null;
+let preview: {
+  open: (before?: Step, options?: { embeddedDrafts?: boolean }) => void;
+} | null = null;
 let actions: {
   saveState: { kind: string };
   actions?: { id: string; disabledReason?: string }[];
@@ -45,6 +47,10 @@ vi.mock("@nextlyhq/ui", async importOriginal => ({
 
 const { PreviewButton } = await import("./preview-button");
 type Visitor = Parameters<typeof PreviewButton>[0]["visitor"];
+type Region = NonNullable<Parameters<typeof PreviewButton>[0]["region"]>;
+
+/** What every press asks of the preview beside its step. */
+const WITH_EMBEDDED_DRAFTS = { embeddedDrafts: true };
 
 // What Radix's menu reaches for and jsdom lacks.
 Element.prototype.hasPointerCapture ??= () => false;
@@ -69,10 +75,13 @@ afterEach(() => {
 });
 
 /** Presses the button and hands back the step it gave the preview, if any. */
-function press(name = "Preview"): { open: ReturnType<typeof vi.fn> } {
+function press(
+  name = "Preview",
+  region?: Region
+): { open: ReturnType<typeof vi.fn> } {
   const open = vi.fn();
   preview = { open };
-  render(<PreviewButton visitor={visitorView()} />);
+  render(<PreviewButton visitor={visitorView()} region={region} />);
   fireEvent.click(screen.getByRole("button", { name }));
   expect(open).toHaveBeenCalledTimes(1);
   return { open };
@@ -94,7 +103,7 @@ describe("PreviewButton", () => {
     actions = { saveState: { kind: "saved" }, saveWithoutPublishing };
     const { open } = press();
     // No step: the saved version already is what the canvas shows.
-    expect(open.mock.calls[0]).toEqual([]);
+    expect(open.mock.calls[0]).toEqual([undefined, WITH_EMBEDDED_DRAFTS]);
     expect(saveWithoutPublishing).not.toHaveBeenCalled();
   });
 
@@ -253,7 +262,7 @@ describe("PreviewButton", () => {
     it("opens the saved version without saving", () => {
       actions = { saveState: { kind: "unsaved" } };
       const { open } = press();
-      expect(open.mock.calls[0]).toEqual([]);
+      expect(open.mock.calls[0]).toEqual([undefined, WITH_EMBEDDED_DRAFTS]);
     });
 
     it("names it Preview the saved version, on the press and in the menu", async () => {
@@ -272,6 +281,118 @@ describe("PreviewButton", () => {
       expect(item.textContent).toBe("Preview the saved version");
       expect(screen.queryByText("Saves a draft first")).toBeNull();
     });
+  });
+});
+
+describe("Preview and what the page embeds", () => {
+  it("asks the preview to show the saved drafts of the header, footer and components", async () => {
+    // The canvas draws them as their latest saved drafts, so the preview
+    // does too; which of them the author may see is the site's to judge.
+    const saveWithoutPublishing = vi.fn(() => Promise.resolve({ ok: true }));
+    actions = { saveState: { kind: "unsaved" }, saveWithoutPublishing };
+    const { open } = press();
+    expect(open.mock.calls[0]?.[1]).toEqual(WITH_EMBEDDED_DRAFTS);
+  });
+});
+
+describe("Preview while the header is edited", () => {
+  // The page's own save waits for Done, so the header's draft is what is
+  // saved first: never the page's, and never a publish.
+  it("saves the header's draft first, not the page, then lets the preview open", async () => {
+    const saveWithoutPublishing = vi.fn(() => Promise.resolve({ ok: true }));
+    const saveFirst = vi.fn(() => Promise.resolve(true));
+    actions = { saveState: { kind: "unsaved" }, saveWithoutPublishing };
+    const { open } = press("Preview", {
+      draftable: true,
+      busy: false,
+      saveFirst,
+    });
+
+    expect(open.mock.calls[0]?.[1]).toEqual(WITH_EMBEDDED_DRAFTS);
+    expect(saveFirst).not.toHaveBeenCalled();
+    expect(await runStep(open)).toBe(true);
+    expect(saveFirst).toHaveBeenCalledTimes(1);
+    expect(saveWithoutPublishing).not.toHaveBeenCalled();
+  });
+
+  it("stops the preview when the header's save fails, saying nothing twice", async () => {
+    // The header's own Save says why, with Try again.
+    actions = { saveState: { kind: "saved" } };
+    const { open } = press("Preview", {
+      draftable: true,
+      busy: false,
+      saveFirst: () => Promise.resolve(false),
+    });
+    expect(await runStep(open)).toBe(false);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("opens at once, saving nothing, when the header holds no unsaved work", () => {
+    const saveWithoutPublishing = vi.fn(() => Promise.resolve({ ok: true }));
+    actions = { saveState: { kind: "unsaved" }, saveWithoutPublishing };
+    const { open } = press("Preview", {
+      draftable: true,
+      busy: false,
+      saveFirst: undefined,
+    });
+    expect(open.mock.calls[0]).toEqual([undefined, WITH_EMBEDDED_DRAFTS]);
+    expect(saveWithoutPublishing).not.toHaveBeenCalled();
+  });
+
+  it("says a draft is saved first only while the header holds unsaved work", async () => {
+    preview = { open: vi.fn() };
+    actions = { saveState: { kind: "saved" } };
+    render(
+      <PreviewButton
+        visitor={visitorView()}
+        region={{
+          draftable: true,
+          busy: false,
+          saveFirst: () => Promise.resolve(true),
+        }}
+      />
+    );
+    await openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Preview this version" })
+    ).toBeTruthy();
+    expect(screen.getByText("Saves a draft first")).toBeTruthy();
+  });
+
+  it("is unavailable while the header is being saved or published", () => {
+    // A second store of the header would race the one under way.
+    preview = { open: vi.fn() };
+    actions = { saveState: { kind: "saved" } };
+    render(
+      <PreviewButton
+        visitor={visitorView()}
+        region={{
+          draftable: true,
+          busy: true,
+          saveFirst: () => Promise.resolve(true),
+        }}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Preview" }).hasAttribute("disabled")
+    ).toBe(true);
+  });
+
+  it("names it Preview the saved version where the header keeps no drafts", () => {
+    preview = { open: vi.fn() };
+    actions = {
+      saveState: { kind: "unsaved" },
+      saveWithoutPublishing: () => Promise.resolve({ ok: true }),
+    };
+    render(
+      <PreviewButton
+        visitor={visitorView()}
+        region={{ draftable: false, busy: false, saveFirst: undefined }}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Preview" }).getAttribute("title")
+    ).toBe("Preview the saved version");
   });
 });
 

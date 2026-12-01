@@ -39,6 +39,7 @@ import {
 } from "vitest";
 
 import type { EditorState } from "../../editor-state";
+import { CHOICE_WORDS } from "../../glossary/words";
 import { InspectorPanel } from "../inspector-panel";
 import {
   BuilderNoticeRegion,
@@ -156,8 +157,29 @@ const headings = (tab: HTMLElement): string[] =>
     label => label.firstChild?.textContent ?? ""
   );
 
+describe("a block style no longer offered", () => {
+  it("says Not offered on the tile of the block still wearing it", () => {
+    const worn = lookId("core/section", "hero");
+    render(
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel
+          editor={editorFor(nodeOf("core/section", [worn]))}
+          classLibrary={LIBRARY.map(entry =>
+            entry.id === worn ? { ...entry, hidden: true } : entry
+          )}
+        />
+      </NoticeSinkProvider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    expect(chosen.querySelector(".nx-look-tile__tag")?.textContent).toBe(
+      "Not offered"
+    );
+  });
+});
+
 describe("the Block style section", () => {
-  it("is the Style tab's first section on a Section: Plain, marked the default, and Hero", () => {
+  it("is the Style tab's first section on a Section: Plain, marked the default, Hero and Dark", () => {
     const tab = mountStyle(nodeOf("core/section"));
     expect(headings(tab)[0]).toBe("Block style");
     // The tiles sit in the section, and the section is above the editing
@@ -173,7 +195,9 @@ describe("the Block style section", () => {
           Node.DOCUMENT_POSITION_FOLLOWING) !==
           0
     ).toBe(true);
-    expect(tileNames()).toEqual(["PlainDefault", "Hero"]);
+    // A Section's looks: its own Plain, the Hero band, and the Dark band in
+    // the site's own colors.
+    expect(tileNames()).toEqual(["PlainDefault", "Hero", "Dark"]);
     // Wearing no style is wearing the default.
     expect(
       within(tiles()).getByRole("radio", { checked: true }).textContent
@@ -195,7 +219,7 @@ describe("the Block style section", () => {
       "PrimaryDefault",
       "Secondary",
       "Outline",
-      "Text",
+      "Link style",
     ]);
     expect(
       within(tiles())
@@ -208,7 +232,7 @@ describe("the Block style section", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
     const line = tab.querySelector(".nx-block-style__line");
     expect(line?.textContent).toBe(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     // After the tiles, in the same section.
     expect(
@@ -234,7 +258,7 @@ describe("the Block style section", () => {
       within(tab).queryByRole("button", { name: "Edit block styles" })
     ).toBeNull();
     expect(tab.querySelector(".nx-block-style__line")?.textContent).toBe(
-      "A saved style for every Section."
+      "A block style for every Section."
     );
   });
 
@@ -546,9 +570,9 @@ describe("a Quote's block styles, drawn as that Quote", () => {
 });
 
 describe("a Section's block styles, drawn as a section band", () => {
-  it("shows Plain and Hero as a band of the page in each style", () => {
+  it("shows Plain, Hero and Dark as a band of the page in each style", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
-    expectBlockStylesFirst(tab, ["PlainDefault", "Hero"]);
+    expectBlockStylesFirst(tab, ["PlainDefault", "Hero", "Dark"]);
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("band");
       // A band holding a heading and its lines, not a word standing in.
@@ -564,6 +588,11 @@ describe("a Section's block styles, drawn as a section band", () => {
     expect(sampleOf("Hero").style.minHeight).toBe("60cqh");
     expect(sampleOf("Hero").style.paddingBlockStart).toBe("6rem");
     expect(sampleOf("Hero").style.backgroundColor).not.toBe("");
+    // Dark is a band in the site's Text color with its words in the site's
+    // Background color: here the page colours a site without its own gets,
+    // Text #111827 and Background #ffffff, so swapped tokens would fail.
+    expect(sampleOf("Dark").style.backgroundColor).toBe("rgb(17, 24, 39)");
+    expect(sampleOf("Dark").style.color).toBe("rgb(255, 255, 255)");
   });
 });
 
@@ -761,9 +790,7 @@ describe("a block style changed from the keyboard", () => {
   });
 
   it("swaps only the block style back, keeping the block's other classes", () => {
-    const onApply = mountWithNotices(
-      nodeOf("core/button", ["shared-brand"])
-    );
+    const onApply = mountWithNotices(nodeOf("core/button", ["shared-brand"]));
     fireEvent.click(tile("Secondary"), { detail: 0 });
 
     undo();
@@ -783,7 +810,9 @@ describe("a block style changed from the keyboard", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
 
-    expect(screen.queryByRole("radiogroup", { name: "Block style" })).toBeNull();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Block style" })
+    ).toBeNull();
     expect(notice().textContent).toBe("");
   });
 
@@ -792,5 +821,16 @@ describe("a block style changed from the keyboard", () => {
     fireEvent.click(tile("Hero"), { detail: 1 });
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(notice().textContent).toBe("");
+  });
+});
+
+describe("the Button's link-drawn style", () => {
+  it("is named with the glossary's word, which the block library spells on its own", () => {
+    // The block library cannot read the builder's glossary, so the two
+    // spellings are held to each other here.
+    const text = LIBRARY.find(
+      entry => entry.id === lookId("core/button", "text")
+    );
+    expect(text?.label).toBe(CHOICE_WORDS.linkStyle);
   });
 });

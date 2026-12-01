@@ -71,6 +71,7 @@ import { isFluidRange } from "./site-fluid-range";
 import {
   BUILT_IN_NAME_FIELDS,
   configuredClassesAt,
+  isFormerBuiltInLabel,
   resolveSiteStyle,
   siteStyleOf,
   withBuiltInNames,
@@ -1229,7 +1230,10 @@ function builtInRenameIssues(
   const same = BUILT_IN_NAME_FIELDS.every(
     field =>
       entry[field] === code[field] ||
-      (field === "label" && entry.label === undefined)
+      // Left out, or the name the code gave it before: no rename either way.
+      (field === "label" &&
+        (entry.label === undefined ||
+          isFormerBuiltInLabel(entry.id, entry.label)))
   );
   return same
     ? []

@@ -749,18 +749,19 @@ ${EMPTY_LIST}[data-nx-list-visitors]:not([data-nx-list-still])::before {
    page: the outline as its own pseudo-element on its edge, and its tag at its
    top left (bottom left where the top is scrolled away, by data-placement).
    Neither takes the pointer, so leaving the region is leaving its marks.
-   The marks take the select hue for the page's ground, as the block marks
-   over the page do, from the tokens the frame hands the region alone. */
+   The marks take the component purple for the page's ground, since a region
+   is a component shared by many pages, from the tokens the frame hands the
+   region alone. */
 .nx-canvas-region {
   position: relative;
   cursor: default;
-  --nx-region-mark: var(--nx-builder-select-on-light);
-  --nx-region-mark-text: var(--nx-builder-select-text-on-light);
+  --nx-region-mark: var(--nx-builder-component-on-light);
+  --nx-region-mark-text: var(--nx-builder-component-text-on-light);
 }
 
 .nx-canvas-region[data-nx-page-scheme="dark"] {
-  --nx-region-mark: var(--nx-builder-select-on-dark);
-  --nx-region-mark-text: var(--nx-builder-select-text-on-dark);
+  --nx-region-mark: var(--nx-builder-component-on-dark);
+  --nx-region-mark-text: var(--nx-builder-component-text-on-dark);
 }
 
 .nx-canvas-region__content {

@@ -3,15 +3,17 @@
 /**
  * The two questions header editing asks: Done's, when the header holds
  * changes not saved ("Publish your header changes?" with "Publish to N
- * pages", "Save as draft", "Discard" and "Keep editing"), and a publish's,
- * which confirms how far it reaches ("Publish the header to N pages?").
+ * pages" as the main answer, "Save draft" and a quiet "Discard"), and a
+ * publish's, which confirms how far it reaches ("Publish the header to N
+ * pages?").
  *
  * Someone who may not publish components is offered no publish: Done then
- * asks with "Save as draft", "Discard" and "Keep editing" alone.
+ * asks with "Save draft" as the main answer and "Discard".
  *
- * "Keep editing" is the dialog's own cancel, so it takes the first focus and
- * Escape or a click outside answers it: nothing is published, saved or
- * thrown away by a key pressed without reading.
+ * Keeping on editing is the dialog's own cancel, its close button (named
+ * "Keep editing"), so it takes the first focus and Escape answers it:
+ * nothing is published, saved or thrown away by a key pressed without
+ * reading.
  *
  * @module admin/editor/region-done-dialog
  */
@@ -38,7 +40,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@nextlyhq/ui";
-import { Check, Loader2, TriangleAlert } from "lucide-react";
+import { Check, Loader2, TriangleAlert, X } from "lucide-react";
 import type { JSX } from "react";
 
 import {
@@ -51,7 +53,7 @@ import {
   publishToLabel,
   PUBLISHED,
   PUBLISHING,
-  SAVE_AS_DRAFT,
+  SAVE_DRAFT,
   type RegionReach,
 } from "./region-editing-words";
 
@@ -99,45 +101,76 @@ export function RegionDoneDialog({
       }}
     >
       <AlertDialogContent className="max-w-lg" data-region-done={area}>
-        <AlertDialogHeader className="text-left sm:text-left">
+        {/* Keep editing, the dialog's cancel: first in the tree, so it takes
+            the first focus, and drawn as the corner's close button. */}
+        <AlertDialogCancel
+          className="absolute right-3 top-3 mt-0 size-8 border-transparent bg-transparent p-0 text-muted-foreground shadow-none sm:mt-0"
+          aria-label={KEEP_EDITING}
+          title={KEEP_EDITING}
+          disabled={busy}
+        >
+          <X className="size-4" aria-hidden="true" />
+        </AlertDialogCancel>
+        <AlertDialogHeader className="pr-8 text-left sm:text-left">
           <AlertDialogTitle>{doneQuestion(area)}</AlertDialogTitle>
           <AlertDialogDescription>
             {doneDescription(area, mayPublish)}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="gap-2 sm:justify-between">
-          <AlertDialogCancel className="mt-0" disabled={busy}>
-            {KEEP_EDITING}
-          </AlertDialogCancel>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+        {/* One row where the three fit, the main answer last and Discard
+            set apart on the left; stacked full-width, the main answer on
+            top, where they don't. Labels may wrap rather than overflow. */}
+        <AlertDialogFooter
+          className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:space-x-0"
+          data-region-done-answers=""
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-auto min-h-9 whitespace-normal text-muted-foreground sm:mr-auto"
+            data-answer="quiet"
+            disabled={busy}
+            onClick={() => onAnswer("discard")}
+          >
+            {DISCARD}
+          </Button>
+          {draftable ? (
             <Button
               type="button"
-              variant="outline"
+              variant={mayPublish ? "outline" : "default"}
+              className="h-auto min-h-9 whitespace-normal"
+              data-answer={mayPublish ? "secondary" : "main"}
               disabled={busy}
-              onClick={() => onAnswer("discard")}
+              onClick={() => onAnswer("save")}
             >
-              {DISCARD}
+              {SAVE_DRAFT}
             </Button>
-            {draftable ? (
-              <Button
-                type="button"
-                variant={mayPublish ? "outline" : "default"}
-                disabled={busy}
-                onClick={() => onAnswer("save")}
-              >
-                {SAVE_AS_DRAFT}
-              </Button>
-            ) : null}
-            {mayPublish ? (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => onAnswer("publish")}
-              >
-                {publishToLabel(reach)}
-              </Button>
-            ) : null}
-          </div>
+          ) : null}
+          {mayPublish ? (
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              data-answer="main"
+              disabled={busy}
+              onClick={() => onAnswer("publish")}
+            >
+              {publishToLabel(reach)}
+            </Button>
+          ) : null}
+          {/* Neither a draft nor a publish can be made: Keep editing is the
+              main answer in words, so the quiet Discard is never the only
+              thing offered beside the corner's close button. */}
+          {!draftable && !mayPublish ? (
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              data-answer="main"
+              disabled={busy}
+              onClick={() => onAnswer("keep")}
+            >
+              {KEEP_EDITING}
+            </Button>
+          ) : null}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -48,7 +48,6 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
-import { DESIGN_ORDER_WORDS } from "../../editor-words";
 
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
@@ -79,6 +78,7 @@ import {
 } from "./design-group-toggle";
 import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
+import type { ColoursShared } from "./paste-colours";
 import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
 import {
   StarterValues,
@@ -87,9 +87,8 @@ import {
   useStarterView,
 } from "./starter-values";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
+import { sectionsOf, type ListPart } from "./tokens-panel-sections";
 import {
-  SPACING_STEPS_GROUP,
-  isSpacingStep,
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
@@ -106,6 +105,7 @@ import { VariablePreview } from "./variable-value-controls";
 import { useVariablesTransfer } from "./variables-transfer";
 
 export { colourGroupFoldKey } from "./colours-tab-foot"; // for the style guide
+export { SPACING_STEPS_FOLD } from "./tokens-panel-sections"; // for the style guide
 
 /** A save's note to the author, and the way to read the variables again. */
 export interface TokensPanelNotice {
@@ -248,6 +248,8 @@ export interface VariablesHeader {
   readonly controls: React.JSX.Element;
   /** What an import or an export reports, and the import's preview. */
   readonly overlays: React.JSX.Element;
+  /** The group last opened, and Paste colors, for the Colours tab. */
+  readonly colours: ColoursShared;
 }
 
 /**
@@ -282,6 +284,7 @@ export function useVariablesHeader({
     mode,
     controls: <div className="nx-vars__controls">{transfer.menu}</div>,
     overlays: transfer.overlays,
+    colours: transfer.colours,
   };
 }
 
@@ -357,7 +360,13 @@ function VariablesView({
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
   // The pinned "Add color", starting on the group last opened or added to.
-  const pinned = usePinnedAdd(hosted.folds, tokens, add, commitFrom);
+  const pinned = usePinnedAdd(
+    hosted.folds,
+    tokens,
+    add,
+    commitFrom,
+    header.colours
+  );
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
   // A row just added stays shown while its editor is open, though the
@@ -481,6 +490,7 @@ function VariablesView({
               searching={searching}
               suppliedOf={identity => suppliedFor(supplied, identity)}
               startGroup={pinned.startGroup}
+              colours={header.colours}
               onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
               onAdd={pinned.onAdd}
             />
@@ -790,142 +800,8 @@ const COLOUR_GROUPS_KEY = "colour-groups";
 /** What a value dropped on its list's heading commits under. */
 const VALUE_ORDER_KEY = "value-order";
 
-/** What the Spacing steps keep their fold under. */
-export const SPACING_STEPS_FOLD = "spacing-steps";
-
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
-
-/** One section of the list: a group, or one named group of colours. */
-interface ListSection {
-  readonly key: string;
-  readonly group: VariableGroup;
-  readonly heading: string;
-  readonly entries: readonly VariableEntry[];
-  readonly named?: { readonly name: string };
-  /** A list of a group drawn apart from the rest of it: Spacing steps. */
-  readonly part?: ListPart;
-}
-
-/**
- * One of a group's lists drawn apart: what its fold is kept under, the
- * display group its add row puts a new variable in, and what it says empty.
- */
-interface ListPart {
-  readonly foldKey: string;
-  readonly addTo: string;
-  readonly empty: string;
-  /**
-   * What its add row is named for, beside the words it draws ("Add spacing
-   * to Spacing steps"), so it is told apart from the group's own.
-   */
-  readonly into: string;
-}
-
-/**
- * The sections a group is listed in: the Colours group as its named groups,
- * in the site's order, each holding its own colours; any other group whole.
- * A search lists only the named groups it matches in.
- */
-function sectionsOf(
-  group: {
-    readonly group: VariableGroup;
-    readonly heading: string;
-    readonly entries: readonly VariableEntry[];
-  },
-  tokens: SiteTokenSet,
-  searching: boolean,
-  /** Groups made with "+ New group" that hold no colour yet. */
-  pending: readonly string[] = [],
-  /** The built-in colours the site hides: a group of only these is left out. */
-  hidden: ReadonlySet<string> = new Set()
-): ListSection[] {
-  const whole: ListSection = { ...group, key: group.group };
-  if (group.group === "spacing") {
-    return spacingSections(group, tokens, searching);
-  }
-  if (group.group !== "colours") return [whole];
-  if (group.entries.length === 0) {
-    // With no colour yet, a group just made with "New group" is still drawn,
-    // so it can be named; otherwise the empty line.
-    if (searching || pending.length === 0) return [whole];
-    return pending.map(name => ({
-      key: colourGroupFoldKey(name),
-      group: group.group,
-      heading: name,
-      entries: [],
-      named: { name },
-    }));
-  }
-  const byIdentity = new Map(
-    group.entries.map(entry => [entry.row.identity, entry])
-  );
-  const named = colourGroups(tokens)
-    .map(colourGroup => ({
-      name: colourGroup.name,
-      identities: colourGroup.identities,
-      entries: colourGroup.identities.flatMap(identity => {
-        const entry = byIdentity.get(identity);
-        return entry === undefined ? [] : [entry];
-      }),
-    }))
-    .filter(colourGroup => !searching || colourGroup.entries.length > 0)
-    .filter(
-      colourGroup =>
-        colourGroup.identities.length === 0 ||
-        !colourGroup.identities.every(identity => hidden.has(identity))
-    )
-    .concat(
-      searching
-        ? []
-        : pending.map(name => ({ name, identities: [], entries: [] }))
-    );
-  return named.map(colourGroup => ({
-    key: colourGroupFoldKey(colourGroup.name),
-    group: group.group,
-    heading: colourGroup.name,
-    entries: colourGroup.entries,
-    named: { name: colourGroup.name },
-  }));
-}
-
-/**
- * Spacing as two lists: the site's spacing, flat as it always was, then the
- * Spacing steps, the values whose display group says so. The steps show
- * while empty too, so the first can be added there; a search lists only the
- * ones it matches in.
- */
-function spacingSections(
-  group: {
-    readonly group: VariableGroup;
-    readonly heading: string;
-    readonly entries: readonly VariableEntry[];
-  },
-  tokens: SiteTokenSet,
-  searching: boolean
-): ListSection[] {
-  const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
-  const sections: ListSection[] = [
-    {
-      ...group,
-      key: group.group,
-      entries: group.entries.filter(e => !step(e)),
-    },
-    {
-      key: SPACING_STEPS_FOLD,
-      group: group.group,
-      heading: DESIGN_ORDER_WORDS.spacingSteps,
-      entries: group.entries.filter(step),
-      part: {
-        foldKey: SPACING_STEPS_FOLD,
-        addTo: SPACING_STEPS_GROUP,
-        empty: DESIGN_ORDER_WORDS.noSpacingSteps,
-        into: DESIGN_ORDER_WORDS.spacingSteps,
-      },
-    },
-  ];
-  return sections.filter(section => !searching || section.entries.length > 0);
-}
 
 /** What a named group with no colour in it says. */
 const NEW_GROUP_EMPTY = "Drag a color here, or use Move to group…";

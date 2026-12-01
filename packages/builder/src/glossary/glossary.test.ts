@@ -312,6 +312,7 @@ describe("the glossary", () => {
     expect(DESIGN_ACTION_WORDS.copyCss).toBe("Copy CSS variables");
     expect(IMAGE_FIT_WORDS).toEqual({
       imageFit: "Image fit",
+      mediaFit: "Fit",
       cover: "Cover",
       contain: "Contain",
       stretch: "Stretch",

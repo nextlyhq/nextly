@@ -94,6 +94,8 @@
 /* A colour's editor and the add editor: apart only for length. */
 @import "./colour-editor.css";
 @import "./variables-import.css";
+/* Paste colors: the box that reads a list of colors before adding them. */
+@import "./paste-colours.css";
 
 @import "./colour-groups.css";
 

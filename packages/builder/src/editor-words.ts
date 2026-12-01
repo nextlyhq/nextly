@@ -353,6 +353,42 @@ export const IMPORT_COLOR_WORDS = {
   dismiss: "Dismiss",
 } as const;
 
+/** "s" after a count other than one. */
+const plural = (n: number): string => (n === 1 ? "" : "s");
+
+/**
+ * Paste colors: the box that takes a list of colors, one per line, reads
+ * each back with what will happen to it, and adds them in one step.
+ */
+export const PASTE_COLOR_WORDS = {
+  open: "Paste colors…",
+  title: "Paste colors",
+  onePerLine: "One color per line",
+  hint: "A name and a value, or a value alone. Values as hex, rgb() or hsl().",
+  putInto: "Put new colors in:",
+  isNew: "New",
+  unreadable: "Can't read this line",
+  cancel: "Cancel",
+  undo: "Undo",
+  notLoaded: "This site's variables are not loaded, so nothing can be added.",
+  updates: (name: string): string => `Updates ${name}`,
+  linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
+  nameFor: (value: string): string => `Name for ${value}`,
+  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  summary: (adds: number, updates: number, skipped: number): string =>
+    [
+      `${String(adds)} new`,
+      `${String(updates)} update${plural(updates)}`,
+      ...(skipped === 0 ? [] : [`${String(skipped)} skipped`]),
+    ].join(" · "),
+  added: (adds: number, updates: number): string =>
+    adds === 0
+      ? `Updated ${String(updates)} color${plural(updates)}.`
+      : `Added ${String(adds)} color${plural(adds)}${
+          updates === 0 ? "" : ` and updated ${String(updates)}`
+        }.`,
+} as const;
+
 /**
  * A style editor's sample: the style drawn on its block in each state, under
  * a header naming the device and the page's mode it is drawn at.

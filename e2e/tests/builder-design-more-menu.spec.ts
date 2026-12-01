@@ -485,6 +485,8 @@ for (const scheme of ["light", "dark"] as const) {
       /^Export variables \(\.json\)\s*DTCG 2025\.10$/,
       "Export for Figma",
       "Copy CSS variables",
+      "Paste colors…",
+      "Style guide",
     ]);
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await page.keyboard.press("ArrowDown");

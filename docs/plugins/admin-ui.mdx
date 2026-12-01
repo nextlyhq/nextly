@@ -376,8 +376,10 @@ that draws a button on every page, or one that draws nothing and only registers 
 page needs. The bar puts it at the top bar's right end; the rail's foot puts it just above
 the Inbox, where it moves into the navigation drawer on a narrow window and into the bar
 while a screen hides the rail, without remounting. Choose the **menu** for a simple link
-or action: it is drawn under "Help and community" in the person's menu, after the
-built-in links.
+or action: the person's menu draws the first two plugins' items under their own divider,
+after the Theme row. A third and later item is offered in the rail's Help menu, under a
+divider after the help links, and in the command palette's Actions, and the app says once,
+when it starts in development, which items moved there.
 
 The bar, as plugins have always declared it (nothing changes for an existing plugin, and
 the deprecated `headerSlot` still means the bar):
@@ -444,8 +446,10 @@ the compiler too. An `action` is checked as a row action's is: `open` names a co
 and `run` names one of your own staff routes by method, path and mount. An item that fails
 any of this, as one written in plain JavaScript can, is left out of the menu and reported
 when the app starts in development. `hideDefaults` and `hide` work alongside any place,
-and hide only the built-in buttons. Several plugins in one place are ordered by their
-admin `order`, then, in the menu, by label.
+and hide only the built-in buttons: hiding `docs`, `github` or `discord` takes that link out
+of Help and the command palette, and Help is left out when nothing is left in it. Several
+plugins in one place are ordered by their admin `order`, then in the order they are
+registered.
 
 ### Pages that look like core pages
 
