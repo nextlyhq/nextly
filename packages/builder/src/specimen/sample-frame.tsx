@@ -39,6 +39,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { SRCDOC_FRAME_SOURCE } from "../canvas/canvas-frame";
+import { boxInFrameViewport } from "../canvas/geometry-dom";
 
 import {
   useCanvasSheets,
@@ -156,7 +157,7 @@ function useContentHeight(content: HTMLElement | null): number | undefined {
     if (content === null) return;
     // Rounded up, so a part of a pixel never scrolls the frame.
     const read = (): void =>
-      setHeight(Math.ceil(content.getBoundingClientRect().height));
+      setHeight(Math.ceil(boxInFrameViewport(content).height));
     read();
     const view = content.ownerDocument.defaultView;
     if (view?.ResizeObserver === undefined) return;

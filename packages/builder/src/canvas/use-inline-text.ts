@@ -57,6 +57,7 @@ import {
   exposedTextOp,
   type ExposedTextTarget,
 } from "./exposed-inline";
+import { layoutFragments } from "./geometry-dom";
 import {
   INLINE_EDIT_DISCARDED,
   type InlineEditOutcome,
@@ -302,9 +303,7 @@ export function editableElement(
     });
     if (found === null && copies.length > 0) {
       found =
-        copies.find(copy => copy.getClientRects().length > 0) ??
-        copies[0] ??
-        null;
+        copies.find(copy => layoutFragments(copy) > 0) ?? copies[0] ?? null;
     }
   });
   return found;
@@ -355,7 +354,7 @@ function elementForEdit(
  * draws it, and a browser that can't say is taken to draw it.
  */
 function hiddenInShutPopover(element: Element): boolean {
-  return element.getClientRects().length === 0 && insideShutPopover(element);
+  return layoutFragments(element) === 0 && insideShutPopover(element);
 }
 
 /** Whether an element sits in a popover that is shut. */
