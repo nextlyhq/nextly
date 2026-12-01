@@ -249,6 +249,28 @@ describe("the offer to remove the starter values on import", () => {
     expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
   });
 
+  it("is not made while the open page uses a starter value it hasn't saved", async () => {
+    // Counted unused: the use is on the open page, not yet saved.
+    await importing(GUTTER, {
+      starter: {
+        values: STARTER,
+        usage: counts(),
+        onPage: () => new Set(["space.m"]),
+      },
+    });
+    expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
+    cleanup();
+    // CONTROL: an open page using none of them.
+    await importing(GUTTER, {
+      starter: {
+        values: STARTER,
+        usage: counts(),
+        onPage: () => new Set(["color.brand"]),
+      },
+    });
+    expect(screen.getByRole("checkbox", { name: OFFER })).toBeDefined();
+  });
+
   it("is not made while a block type's own defaults read a starter value", async () => {
     const withDefaults: VariablesAccess = {
       ...counts(),

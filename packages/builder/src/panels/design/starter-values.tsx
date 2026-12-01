@@ -204,6 +204,12 @@ export interface StarterValuesSource {
   readonly values: readonly SiteToken[];
   /** Absent: their use can't be read, so an import never offers to drop them. */
   readonly usage?: VariablesAccess | undefined;
+  /**
+   * The variables the open page uses now, read from the editor's document,
+   * so a use not yet saved (and so not counted) holds them too. Absent: no
+   * page is open.
+   */
+  readonly onPage?: (() => ReadonlySet<string>) | undefined;
 }
 
 /**
@@ -248,7 +254,8 @@ function bringsSpacingOrRadius(
  * Whether an import of `incoming` into `tokens` offers to remove the
  * starter values: the file brings spacing or radius of its own, and the
  * site still holds every starter value unchanged, and nothing uses any of
- * them, as the host counts it whole. Read when the preview opens.
+ * them, as the host counts it whole and on the open page as it is now.
+ * Read when the preview opens.
  */
 export async function offersStarterRemoval(
   incoming: readonly SiteToken[],
@@ -260,6 +267,9 @@ export async function offersStarterRemoval(
   if (!bringsSpacingOrRadius(incoming, starter.values)) return false;
   if (!startersUnchanged(tokens, starter.values)) return false;
   const ids = starter.values.map(tokenIdentity);
+  // The open page's uses, saved or not: the counts know only the saved.
+  const onPage = starter.onPage?.();
+  if (ids.some(id => onPage?.has(id) === true)) return false;
   // A read that takes too long makes no offer, rather than holding the
   // preview back.
   const gaveUp = new AbortController();
