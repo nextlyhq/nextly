@@ -52,10 +52,17 @@ export interface ColoursShared {
   readonly lastGroup: string | undefined;
   readonly noteGroup: (group: string) => void;
   /**
-   * Opens Paste colors beside the element pressed, which focus goes back to
-   * when it closes. Absent for a role that may not change the design.
+   * Opens Paste colors beside `at`, and gives focus back to `returnTo` (else
+   * `at`) when it closes. Absent for a role that may not change the design.
    */
-  readonly openPaste: ((from: HTMLElement | null) => void) | undefined;
+  readonly openPaste:
+    | ((at: HTMLElement | null, returnTo?: HTMLElement | null) => void)
+    | undefined;
+  /**
+   * The Colours tab's own "Paste colors…", while the tab is drawn: the ⋯
+   * menu opens the box beside it there, where the colours are listed.
+   */
+  readonly foot: React.RefObject<HTMLButtonElement | null>;
   /**
    * The group a paste last added to, for the tab to open, and how many
    * pastes have been added, so one into the same group opens it again.
@@ -85,6 +92,8 @@ export function usePasteColours({
   const [open, setOpen] = React.useState(false);
   const [pasted, setPasted] = React.useState<ColoursShared["pasted"]>(null);
   const opener = React.useRef<HTMLElement | null>(null);
+  const returnTo = React.useRef<HTMLElement | null>(null);
+  const foot = React.useRef<HTMLButtonElement | null>(null);
   // The toast whose Undo builds on the variables as they are when pressed.
   // It goes with the header: past that, no write of its reaches the site.
   const offered = React.useRef<string | number | undefined>(undefined);
@@ -94,10 +103,14 @@ export function usePasteColours({
     },
     []
   );
-  const openPaste = React.useCallback((from: HTMLElement | null) => {
-    opener.current = from;
-    setOpen(true);
-  }, []);
+  const openPaste = React.useCallback(
+    (at: HTMLElement | null, back?: HTMLElement | null) => {
+      opener.current = at;
+      returnTo.current = back ?? at;
+      setOpen(true);
+    },
+    []
+  );
   const add = (plan: PastePlan, group: string): void => {
     onChange(plan.tokens);
     setOpen(false);
@@ -116,6 +129,7 @@ export function usePasteColours({
     lastGroup,
     noteGroup: setLastGroup,
     openPaste: readOnly ? undefined : openPaste,
+    foot,
     pasted,
   };
   const box = (
@@ -128,7 +142,7 @@ export function usePasteColours({
           // Back to the button that opened it, which isn't the popover's
           // own trigger, so nothing else would put focus there.
           event.preventDefault();
-          opener.current?.focus();
+          returnTo.current?.focus();
         }}
       >
         {open ? (

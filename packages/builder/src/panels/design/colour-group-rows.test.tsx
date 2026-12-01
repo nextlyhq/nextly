@@ -458,6 +458,37 @@ describe("a group's fold, kept by its name", () => {
     ).toBe(3);
   });
 
+  it("starts Paste colors on the group last opened, and opens it, folded, for the colours pasted", async () => {
+    render(<OpenListHost />);
+    // Opened, then folded again: still the group last opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    expect(
+      within(box).getByRole("combobox", { name: "Put new colors in:" })
+        .textContent
+    ).toBe("Text and surfaces");
+    fireEvent.change(within(box).getByLabelText("One color per line"), {
+      target: { value: "Mist #e5e7eb\nFog #d1d5db" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Add 2 colors" }));
+    await waitFor(() => expect(expanded("Text and surfaces")).toBe("true"));
+    const group = colourGroups(saved).find(
+      each => each.name === "Text and surfaces"
+    );
+    expect(
+      group?.identities.slice(-2).map(
+        identity => saved.tokens.find(token => token.name === identity)?.label
+      )
+    ).toEqual(["Mist", "Fog"]);
+  });
+
   it("opens a group just made with + New group", async () => {
     render(<OpenListHost />);
     fireEvent.click(screen.getByRole("button", { name: "New group" }));

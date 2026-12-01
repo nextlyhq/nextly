@@ -1,7 +1,7 @@
 /**
  * The Colours tab's foot, pinned under its list: "+ Add color", which opens
- * the add editor beside it, "New group", and the "Show built-in colors"
- * switch. "+ Add color" here adds to any group, folded or not, as each
+ * the add editor beside it, "New group", "Paste colors…", which opens the
+ * box that adds a whole list, and the "Show built-in colors" switch. "+ Add color" here adds to any group, folded or not, as each
  * group's own add row adds to that group.
  *
  * Drawn inside the colour groups' host, which "New group" and the groups'
@@ -15,12 +15,15 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { Popover } from "@nextlyhq/ui";
-import { Plus } from "lucide-react";
+import { ClipboardPaste, Plus } from "lucide-react";
 import * as React from "react";
+
+import { PASTE_COLOR_WORDS } from "../../editor-words";
 
 import { ColourGroupHostContext, NewGroupButton } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
 import { ColoursTabEnd } from "./colours-of-view";
+import type { ColoursShared } from "./paste-colours";
 import type { OnAddTo } from "./tokens-panel-open-variable";
 import type { VariableGroup } from "./tokens-studio";
 import { ColourAddEditor } from "./variable-adds";
@@ -42,6 +45,7 @@ export function ColoursTabFoot({
   searching,
   suppliedOf,
   startGroup,
+  colours,
   onSetting,
   onAdd,
 }: {
@@ -58,6 +62,8 @@ export function ColoursTabFoot({
   suppliedOf: (identity: string) => SiteToken | undefined;
   /** The group the add editor's menu starts on. */
   startGroup: string | undefined;
+  /** What the header shares: Paste colors, which this foot opens too. */
+  colours: ColoursShared;
   /** Writes the built-in colours setting, saved at once. */
   onSetting: (tokens: SiteTokenSet) => void;
   onAdd: (added: PinnedAdd) => void;
@@ -76,6 +82,18 @@ export function ColoursTabFoot({
           />
           {searching ? null : <NewGroupButton />}
         </div>
+      )}
+      {colours.openPaste === undefined ? null : (
+        <button
+          ref={colours.foot}
+          type="button"
+          className="nx-vars__add-row nx-colours-foot__paste"
+          aria-haspopup="dialog"
+          onClick={event => colours.openPaste?.(event.currentTarget)}
+        >
+          <ClipboardPaste aria-hidden="true" size={14} />
+          {PASTE_COLOR_WORDS.open}
+        </button>
       )}
       <ColoursTabEnd
         groups={groups}
@@ -242,15 +260,31 @@ export function usePinnedAdd<Folds extends FoldsHost>(
   /** The site's colours, or nothing while they load. */
   tokens: SiteTokenSet | undefined,
   add: OnAddTo,
-  commitFrom: (key: string) => (next: SiteTokenSet) => void
+  commitFrom: (key: string) => (next: SiteTokenSet) => void,
+  /**
+   * The header's: the group last opened or added to, kept there so Paste
+   * colors and an import start on it too, and the group a paste added to.
+   */
+  colours: ColoursShared
 ): {
   readonly folds: FoldsHost | undefined;
   readonly addTo: OnAddTo;
   readonly startGroup: string | undefined;
   readonly onAdd: (added: PinnedAdd) => void;
 } {
-  const [last, setLast] = React.useState<string | undefined>();
+  const { lastGroup: last, noteGroup: setLast, pasted } = colours;
   const folds = useNotedFolds(hosted, setLast);
+  // A paste's group opens, so its new colours are in view.
+  const pastedInto = pasted?.group;
+  const pastes = pasted?.count;
+  const foldsNow = React.useRef(folds);
+  foldsNow.current = folds;
+  React.useEffect(() => {
+    if (pastedInto === undefined) return;
+    const key = colourGroupFoldKey(pastedInto);
+    const now = foldsNow.current;
+    if (now?.folded.has(key) === true) now.onFold(key, false);
+  }, [pastedInto, pastes]);
   return {
     folds,
     addTo: (what, from, group) => {

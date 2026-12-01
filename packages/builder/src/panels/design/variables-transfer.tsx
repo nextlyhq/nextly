@@ -56,6 +56,7 @@ import { ChromeTooltip } from "../../chrome-tooltip";
 import {
   DESIGN_ACTION_WORDS as WORDS,
   EDITOR_WORDS,
+  PASTE_COLOR_WORDS,
   STYLE_GUIDE_WORDS,
 } from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
@@ -68,6 +69,7 @@ import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
+import { usePasteColours, type ColoursShared } from "./paste-colours";
 import {
   StarterRemovalOffer,
   applyWithoutStarters,
@@ -149,6 +151,8 @@ export interface VariablesTransfer {
    * dialogs drawn over the editor, so where a host mounts this draws nothing.
    */
   overlays: React.JSX.Element;
+  /** The group last opened, and Paste colors, shared with the Colours tab. */
+  colours: ColoursShared;
 }
 
 /**
@@ -507,6 +511,13 @@ export function useVariablesTransfer({
   };
 
   const guide = useStyleGuide();
+  // Paste colors, through the same write an import makes, and the group
+  // last opened, which it, the import and the Colours tab's add start on.
+  const paste = usePasteColours({
+    currentTokens: () => latest.current.currentTokens(),
+    onChange: next => latest.current.onChange(next),
+    readOnly,
+  });
   const menu = (
     <>
       <TooltipProvider delayDuration={300}>
@@ -562,6 +573,20 @@ export function useVariablesTransfer({
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={copy}>{WORDS.copyCss}</DropdownMenuItem>
             <DropdownMenuSeparator />
+            {paste.shared.openPaste === undefined ? null : (
+              <DropdownMenuItem
+                // Once the menu has closed: beside the Colours tab's own
+                // button where that tab is drawn, else beside ⋯.
+                onSelect={() => {
+                  const { openPaste, foot } = paste.shared;
+                  window.setTimeout(() => {
+                    openPaste?.(foot.current ?? trigger.current, trigger.current);
+                  }, 0);
+                }}
+              >
+                {PASTE_COLOR_WORDS.open}
+              </DropdownMenuItem>
+            )}
             {/* The whole kit on the canvas, as Design's header opens it. */}
             <DropdownMenuItem
               data-style-guide-toggle=""
@@ -598,6 +623,7 @@ export function useVariablesTransfer({
           }}
         />
       )}
+      {paste.box}
     </>
   );
 
@@ -622,6 +648,7 @@ export function useVariablesTransfer({
         <ImportPreview
           plan={plan.plan}
           groups={plan.groups}
+          startGroup={paste.shared.lastGroup}
           {...(plan.without === undefined ? {} : { without: plan.without })}
           onCancel={() => setPlan(null)}
           onApply={apply}
@@ -631,7 +658,7 @@ export function useVariablesTransfer({
     </>
   );
 
-  return { menu, overlays };
+  return { menu, overlays, colours: paste.shared };
 }
 
 /**
@@ -664,6 +691,7 @@ async function offeredWithoutStarters(
 function ImportPreview({
   plan: whole,
   groups,
+  startGroup,
   without,
   onCancel,
   onApply,
@@ -672,6 +700,8 @@ function ImportPreview({
   plan: ReadyPlan;
   /** The site's color groups, in the order the panel lists them. */
   groups: readonly string[];
+  /** The group last opened in the Colours tab, which the question starts on. */
+  startGroup: string | undefined;
   /**
    * The plan without the starter spacing and radius, where the preview
    * offers to remove them. Absent: not offered.
@@ -694,7 +724,7 @@ function ImportPreview({
   const plan = dropStarters && without !== undefined ? without : whole;
   // Where the colors without a group go, once the author has said; a new
   // group's name while it is being typed.
-  const colours = useImportColours(plan, groups);
+  const colours = useImportColours(plan, groups, startGroup);
   const styles = plan.extras.textStyles;
   const counts = [
     count(plan.added.length, "to add"),

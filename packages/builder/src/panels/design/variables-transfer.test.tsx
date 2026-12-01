@@ -41,12 +41,15 @@ function Host({
   readOnly = false,
   onChange = () => undefined,
   toaster = true,
+  lastGroup,
 }: {
   tokens: SiteTokenSet;
   readOnly?: boolean;
   onChange?: (tokens: SiteTokenSet) => void;
   /** Off where the toaster lives above the panel, as in the editor. */
   toaster?: boolean;
+  /** The colour group the author last opened in the Colours tab. */
+  lastGroup?: string;
 }): React.JSX.Element {
   const latest = React.useRef(tokens);
   const transfer = useVariablesTransfer({
@@ -57,6 +60,10 @@ function Host({
     currentTokens: () => latest.current,
     readOnly,
   });
+  const { noteGroup } = transfer.colours;
+  React.useEffect(() => {
+    if (lastGroup !== undefined) noteGroup(lastGroup);
+  }, [lastGroup, noteGroup]);
   return (
     <>
       <div data-testid="header">{transfer.menu}</div>
@@ -190,7 +197,7 @@ describe("the More design actions menu", () => {
     expect(button.querySelector("svg")).not.toBeNull();
   });
 
-  it("holds the four actions in order, then Style guide, the export's format drawn as a hint and said in its name", async () => {
+  it("holds the four actions in order, then Paste colors… and Style guide, the export's format drawn as a hint and said in its name", async () => {
     render(<Host tokens={WITH_DARK} />);
     const menu = await openMenu();
     const items = within(menu).getAllByRole("menuitem");
@@ -199,6 +206,7 @@ describe("the More design actions menu", () => {
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
+      "Paste colors…",
       "Style guide",
     ]);
     const tokensItem = items[1] as HTMLElement;
@@ -230,7 +238,21 @@ describe("the More design actions menu", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("leaves Import out for an author who may not change the design", async () => {
+  it("opens Paste colors beside the menu, and gives focus back to the menu's button when it closes", async () => {
+    render(<Host tokens={WITH_DARK} />);
+    const button = screen.getByRole("button", { name: MORE });
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    expect(within(box).getByLabelText("One color per line")).toBeDefined();
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paste colors" })).toBeNull()
+    );
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it("leaves Import and Paste colors out for an author who may not change the design", async () => {
     render(<Host tokens={WITH_DARK} readOnly />);
     const menu = await openMenu();
     expect(within(menu).getAllByRole("menuitem").map(nameOf)).toEqual([
@@ -661,6 +683,16 @@ describe("importing a kit with grouped colors", () => {
       "Brand",
       "New group…",
     ]);
+  });
+
+  it("starts the question on the group last opened in the Colours tab", async () => {
+    render(<Host tokens={GROUPED} lastGroup="Basics" />);
+    const preview = await previewOf(KIT);
+    expect(
+      within(preview).getByRole("combobox", {
+        name: "Put colors without a group in:",
+      }).textContent
+    ).toBe("Basics");
   });
 
   it("puts them in the group chosen, as one change", async () => {
