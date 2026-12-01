@@ -51,6 +51,24 @@ const WHEN_LEAD: Record<ReleaseRowStatus, string> = {
 };
 
 /**
+ * What a release's time is called before it, by where the release stands:
+ * a stopped one stopped before its time (the server stops a release as soon
+ * as a problem appears) is still due then, so "Was due" only once that time
+ * has passed. The board, the strip above the Releases page and a release's
+ * own page all ask this, so they call one moment the same thing.
+ */
+export function releaseWhenLead(
+  status: ReleaseRowStatus,
+  scheduledAt: string | null | undefined,
+  now: number
+): string {
+  if (status === "stopped" && scheduledAt && Date.parse(scheduledAt) > now) {
+    return "Due";
+  }
+  return WHEN_LEAD[status];
+}
+
+/**
  * A tile's time line: what happens or happened, and when, in the zone chosen
  * above the board ("Goes live 28 Nov 2026, 09:00"), with the release's own
  * zone beside it where its clock reads differently, as the list's row says
@@ -78,7 +96,7 @@ export function releaseBoardWhen(
     now,
   });
   return text
-    ? `${WHEN_LEAD[status]} ${releaseTimeSentence(text, zoneChoiceLabel(zone))}`
+    ? `${releaseWhenLead(status, release.scheduledAt, now)} ${releaseTimeSentence(text, zoneChoiceLabel(zone))}`
     : "Not scheduled";
 }
 
