@@ -19,7 +19,13 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import {
+  HoveredBlockProvider,
+  useMenuShownHolders,
+  type MenuShown,
+} from "../../canvas/hovered-block";
 import { OPEN_ITEM_EVENT } from "../asked-setting";
+import { MenuPanelContext } from "./menu-phone-control";
 import type { EditableProp } from "../inspector";
 
 import type {
@@ -819,6 +825,55 @@ describe("Add link", () => {
   });
 });
 
+describe("typing that starts on Add link before its search has focus", () => {
+  // Typing the moment "Add link" is pressed can land before the list's
+  // search has focus; those letters belong in the search.
+  const addLink = () =>
+    screen.getByRole("button", { name: MENU_LINKS_WORDS.addLink });
+
+  it("starts the search with every letter, rather than losing one", () => {
+    render(
+      <Host initial={[]} services={{ findLinkTargets: async () => [] }} />
+    );
+    addLink().focus();
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
+    React.act(() => {
+      addLink().dispatchEvent(slash);
+    });
+    // Taken here, so no shortcut on the page acts on it as well.
+    expect(slash.defaultPrevented).toBe(true);
+    const field = screen.getByRole("combobox") as HTMLInputElement;
+    // The search has focus with the caret after the letter, not the letter
+    // selected for the next one to replace.
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 1]);
+  });
+
+  it("takes a character typed with Option or AltGr, not a Cmd or Ctrl shortcut", () => {
+    render(
+      <Host initial={[]} services={{ findLinkTargets: async () => [] }} />
+    );
+    addLink().focus();
+    fireEvent.keyDown(addLink(), { key: "c", metaKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.keyDown(addLink(), { key: "@", ctrlKey: true, altKey: true });
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("@");
+  });
+
+  it("leaves Space and a modified key to the button and the page", () => {
+    render(
+      <Host initial={[]} services={{ findLinkTargets: async () => [] }} />
+    );
+    addLink().focus();
+    fireEvent.keyDown(addLink(), { key: "a", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
 describe("an ask naming a row", () => {
   it("opens that row", async () => {
     const { container } = render(
@@ -828,5 +883,46 @@ describe("an ask naming a row", () => {
     item?.dispatchEvent(new CustomEvent(OPEN_ITEM_EVENT));
     const opened = await screen.findByLabelText("Label");
     expect(opened.closest("li")).toBe(item);
+  });
+});
+
+describe("the row open in the panel, for the canvas", () => {
+  let holders: MenuShown | undefined;
+  function Holders(): null {
+    holders = useMenuShownHolders();
+    return null;
+  }
+
+  it("says which link's row is open, so its dropdown shows open on the canvas", () => {
+    const { unmount } = render(
+      <HoveredBlockProvider>
+        <Holders />
+        <MenuPanelContext.Provider value={{ nodeId: "m", sizes: undefined }}>
+          <Host
+            initial={[
+              named("home"),
+              page("services", {
+                label: "services",
+                children: [named("repairs")],
+              }),
+            ]}
+          />
+        </MenuPanelContext.Provider>
+      </HoveredBlockProvider>
+    );
+    expect(holders?.link.get()).toBeNull();
+    const title = (name: string) =>
+      within(row(name)).getAllByRole("button", { expanded: false })[0]!;
+    fireEvent.click(title("services"));
+    expect(holders?.link.get()).toEqual({ menu: "m", link: "services" });
+    fireEvent.click(
+      within(row("services")).getAllByRole("button", { expanded: true })[0]!
+    );
+    expect(holders?.link.get()).toBeNull();
+    fireEvent.click(title("home"));
+    expect(holders?.link.get()).toEqual({ menu: "m", link: "home" });
+    // Nothing stays open once the panel goes.
+    unmount();
+    expect(holders?.link.get()).toBeNull();
   });
 });

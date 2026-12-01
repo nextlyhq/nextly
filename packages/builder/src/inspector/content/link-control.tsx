@@ -566,27 +566,7 @@ function LinkControl({
     setOpen(next);
   };
 
-  // The list, and whether a letter typed on the trigger is waiting for the
-  // list's search to take focus.
-  const content = React.useRef<HTMLDivElement | null>(null);
-  const searchWaits = React.useRef(false);
-  // Focus goes into the search with the caret after what was typed, where
-  // the popover's own focusing would select it all and let the next letter
-  // replace it. Whether the list opens with the letter (below, as it mounts)
-  // or was already open (here, once the letter is drawn).
-  const focusSearchAtEnd = (): boolean => {
-    const field = content.current?.querySelector<HTMLInputElement>(
-      'input[role="combobox"]'
-    );
-    if (field === null || field === undefined) return false;
-    searchWaits.current = false;
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-    return true;
-  };
-  useIsomorphicLayoutEffect(() => {
-    if (open && searchWaits.current) focusSearchAtEnd();
-  });
+  const early = useEarlyLetters(open, openWith, setTyped);
 
   const choose = (option: LinkOption): void => {
     const pick = pickOf(option, byReference);
@@ -624,13 +604,7 @@ function LinkControl({
                 // A letter typed here, as when typing starts the moment the
                 // field is clicked and before its search has focus, starts
                 // the search rather than being lost or taken as a shortcut.
-                if (typesALetter(event)) {
-                  event.preventDefault();
-                  const letter = event.key;
-                  if (!open) openWith(true);
-                  setTyped(was => (open ? was + letter : letter));
-                  searchWaits.current = true;
-                }
+                early.onTriggerKey(event);
               }}
             >
               <TriggerContent words={words} />
@@ -652,13 +626,11 @@ function LinkControl({
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
       <BuilderPopoverContent
-        ref={content}
+        ref={early.content}
         align="end"
         sideOffset={4}
         className="nx-link-pick__popover"
-        onOpenAutoFocus={event => {
-          if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
-        }}
+        onOpenAutoFocus={early.onOpenAutoFocus}
       >
         <LinkList
           label={label}
@@ -671,6 +643,59 @@ function LinkControl({
       </BuilderPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Letters typed on a picker's trigger before its search has focus, as when
+ * typing starts the moment the trigger is pressed: they start the search
+ * rather than being lost or taken as a shortcut, and focus goes into the
+ * search with the caret after them. `content` goes on the list's popover,
+ * `onTriggerKey` on the trigger and `onOpenAutoFocus` on the popover.
+ */
+function useEarlyLetters(
+  open: boolean,
+  openWith: (next: boolean) => void,
+  setTyped: React.Dispatch<React.SetStateAction<string>>
+): {
+  readonly content: React.RefObject<HTMLDivElement | null>;
+  readonly onTriggerKey: (event: React.KeyboardEvent) => void;
+  readonly onOpenAutoFocus: (event: Event) => void;
+} {
+  // The list, and whether a letter typed on the trigger is waiting for the
+  // list's search to take focus.
+  const content = React.useRef<HTMLDivElement | null>(null);
+  const searchWaits = React.useRef(false);
+  // Focus goes into the search with the caret after what was typed, where
+  // the popover's own focusing would select it all and let the next letter
+  // replace it. Whether the list opens with the letter (below, as it mounts)
+  // or was already open (here, once the letter is drawn).
+  const focusSearchAtEnd = (): boolean => {
+    const field = content.current?.querySelector<HTMLInputElement>(
+      'input[role="combobox"]'
+    );
+    if (field === null || field === undefined) return false;
+    searchWaits.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    return true;
+  };
+  useIsomorphicLayoutEffect(() => {
+    if (open && searchWaits.current) focusSearchAtEnd();
+  });
+  return {
+    content,
+    onTriggerKey: event => {
+      if (!typesALetter(event)) return;
+      event.preventDefault();
+      const letter = event.key;
+      if (!open) openWith(true);
+      setTyped(was => (open ? was + letter : letter));
+      searchWaits.current = true;
+    },
+    onOpenAutoFocus: event => {
+      if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
+    },
+  };
 }
 
 /**
@@ -725,21 +750,25 @@ export function LinkPicker({
   readonly children: React.ReactElement;
 }): React.JSX.Element {
   const [typed, setTyped] = React.useState("");
+  const openWith = (next: boolean): void => {
+    if (next) setTyped("");
+    onOpenChange(next);
+  };
+  // A letter typed on the trigger before the search has focus starts the
+  // search, as on the Link field.
+  const early = useEarlyLetters(open, openWith, setTyped);
   return (
-    <Popover
-      open={open}
-      onOpenChange={next => {
-        if (next) setTyped("");
-        onOpenChange(next);
-      }}
-      modal={false}
-    >
+    <Popover open={open} onOpenChange={openWith} modal={false}>
       {asTrigger ? (
-        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverTrigger asChild onKeyDown={early.onTriggerKey}>
+          {children}
+        </PopoverTrigger>
       ) : (
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
       <BuilderPopoverContent
+        ref={early.content}
+        onOpenAutoFocus={early.onOpenAutoFocus}
         align="start"
         sideOffset={4}
         className="nx-link-pick__popover"

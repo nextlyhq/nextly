@@ -19,18 +19,8 @@
     "It was written as given, and will do nothing where the token is used.",
     "The selector these tokens would be written under is longer than {…} characters, so none were written."
   ],
-  "packages/builder/src/bindings/binding-controls.tsx": [
-    "The binding changed while the unbind was planned. Unbind it again.",
-    "The unbind could not be planned. Try again."
-  ],
-  "packages/builder/src/canvas/spacing-drag.ts": [
-    "This side is set to a token. Change it in the Style panel."
-  ],
   "packages/builder/src/canvas/turn-into-verb.ts": [
     "Its bound field is removed"
-  ],
-  "packages/builder/src/inspector/advanced-panel.tsx": [
-    "Another block on this page already uses that id. Two elements with one id give a link, a label and a style rule two possible targets."
   ],
   "packages/builder/src/inspector/component-variants-panel.tsx": [
     "Add a field first. A variant is a named set of values for the fields each use of the component can change.",
@@ -48,18 +38,13 @@
   ],
   "packages/builder/src/inspector/make-component-setting-section.tsx": [
     "{…}. A new setting keeps showing what each one shows now, until a page binds it or sets it.",
-    "“{…}” is a setting of {…} now, bound to that field here. The change to {…} is saved with the page.",
-    "Make {…} a setting, bound to a field",
-    "Make {…} a setting, bound to a field"
+    "“{…}” is a setting of {…} now, bound to that field here. The change to {…} is saved with the page."
   ],
   "packages/builder/src/inspector/style-inspector/editing-bar.tsx": [
     "You are editing the {…} look. Normal stays as it is."
   ],
   "packages/builder/src/inspector/style-inspector/editing-chips.tsx": [
     "Keep the look on this block only"
-  ],
-  "packages/builder/src/inspector/style-inspector/style-inspector.ts": [
-    "How solid the element is, from 0 (clear) to 100 percent."
   ],
   "packages/builder/src/page-checks/heading-check.ts": ["Bound heading"],
   "packages/builder/src/page-checks/image-alt-check.ts": [
@@ -86,16 +71,13 @@
     "Another token is already called \"{…}\"."
   ],
   "packages/builder/src/panels/design/tokens-transfer.ts": [
-    "That file is not valid JSON, so nothing in it could be read. It may be truncated or may not be a token file at all.",
     "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
     "No tokens in that file could be used by this site. Nothing was changed.",
-    "{…} is not valid JSON, so nothing was imported. It may be truncated or may not be a token file at all.",
     "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
     "\"{…}\" and \"{…}\" are one token in that file — both carry the identity \"{…}\" — so \"{…}\" was dropped in favour of \"{…}\".",
     "\"{…}\" and another token here both become \"{…}\", so it was not imported. Two tokens cannot share one custom property.",
     "\"{…}\" is already the name of a different token on this site, so it was not imported. Rename one of them and try again.",
     "\"{…}\" cannot be imported beside \"{…}\", which is a token on this site too. A design-token file writes \"{…}\" as either a token or a group holding others, never both, so a file exported with these two would lose one of them.",
-    "This site's tokens carry vendor data that cannot be written to a file — a value JSON has no form for, such as a very large number or a structure that refers to itself. Nothing was exported.",
     "\"{…}\" carries vendor data that a file cannot hold, so the exported token is missing it. Importing this file back would give that token a different identity."
   ],
   "packages/builder/src/panels/design/variable-usage-view.tsx": ["{…} look"],

@@ -4,7 +4,7 @@
  * order) with "Site settings ▸" apart for a role that may manage the site;
  * General's title and address, header & footer and sharing; Fields through
  * the form's renderer, with another builder field as a line; the line every
- * tab ends with and "Open as form"; read-only said once; "Show me" opening
+ * tab ends with and "Open in the content editor"; read-only said once; "Show me" opening
  * the field's tab; Enter and Escape that stay with the field. Then Site
  * settings in its own dialog: live at once, and asking before a draft goes.
  */
@@ -542,7 +542,7 @@ describe("Page settings", () => {
     expect(screen.queryByRole("button", { name: "Site settings" })).toBeNull();
   });
 
-  it("ends every tab with the line saying it saves with the page, and Open as form", async () => {
+  it("ends every tab with the line saying it saves with the page, and Open in the content editor", async () => {
     const openAsForm = vi.fn();
     delivered = [placeTab("acme-reviews.tab", "Reviews")];
     show({ openAsForm });
@@ -551,9 +551,13 @@ describe("Page settings", () => {
       expect(
         screen.getByText("Saved with the page when you Save or Publish.")
       ).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Open as form" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Open in the content editor" })
+      ).toBeTruthy();
     }
-    await userEvent.click(screen.getByRole("button", { name: "Open as form" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open in the content editor" })
+    );
     expect(openAsForm).toHaveBeenCalledTimes(1);
   });
 

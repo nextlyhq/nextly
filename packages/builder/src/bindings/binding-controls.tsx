@@ -50,6 +50,7 @@ import * as React from "react";
 import type { UnbindAnswer } from "../composition-actions";
 import {
   CONNECT_WORDS,
+  MESSAGE_WORDS,
   connectToAField,
   disconnectKeeping,
   settingConnectedTo,
@@ -480,9 +481,7 @@ function useUnbind(args: {
     const now = latest.current;
     const still = findNode(now.nodes, nodeId)?.bindings?.[prop.name];
     if (!sameJsonValue(still, binding)) {
-      args.onRefused(
-        "The binding changed while the unbind was planned. Unbind it again."
-      );
+      args.onRefused(MESSAGE_WORDS.connectionChanged);
       return;
     }
     const op = unbindOp(now, nodeId, prop.name, plan.kept);
@@ -520,7 +519,7 @@ async function planOf(
   try {
     return await services?.planUnbind?.(ask);
   } catch {
-    return { refusal: "The unbind could not be planned. Try again." };
+    return { refusal: MESSAGE_WORDS.disconnectFailed };
   }
 }
 

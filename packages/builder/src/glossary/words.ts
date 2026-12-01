@@ -52,6 +52,9 @@ export const SIZE_WORDS = {
   insideItsParent: "Inside its parent",
   // A container's width for its content, on a block that is not a Section.
   contentWidth: "Content width",
+  // A shrink so large the block gives way before anything beside it in a
+  // Row, said in place of the number.
+  givesWayFirst: "Gives way first",
 } as const;
 
 /**
@@ -101,6 +104,53 @@ export function propertyCount(componentName: string, count: number): string {
 /** "Let each page change Title". */
 export function letEachPageChange(propertyName: string): string {
   return `Let each page change ${propertyName}`;
+}
+
+/**
+ * A component's block style property: a copy wearing another of its block's
+ * styles. A component varies a block's look through its block style only.
+ */
+export const STYLE_PROPERTY_WORDS = {
+  // The property's name, as "Let each page change Style" and the copy's
+  // panel say it.
+  style: "Style",
+  // In the component's own view, beside the toggle.
+  sameOnEveryPage: "Same on every page",
+  eachUseChooses: "Each use chooses",
+  turnOnTip:
+    "Turn this on to let each use of the component, on any page, choose its own block style.",
+  turnOffTip:
+    "Each use can choose its block style. Turn off to use the component’s style everywhere.",
+  // On a copy's panel, for people who may edit the component.
+  noVariants: "No variants yet · Add one in the component",
+} as const;
+
+/**
+ * What a copy's Style says when the style it names is gone, or isn't one of
+ * its block's: it shows the component's own.
+ */
+export function styleNoLongerOffered(componentStyle: string): string {
+  return `This style no longer exists for this block, so it shows the component’s style, ${componentStyle}.`;
+}
+
+/**
+ * The one line under a copy's Style row when the style it holds isn't
+ * worn; why, in `styleNoLongerOffered` or `styleCannotBeWornHere`, is its
+ * detail.
+ */
+export function styleShownInstead(componentStyle: string): string {
+  return `Shows the component’s style, ${componentStyle}.`;
+}
+
+/**
+ * What a copy's Style says when the style it names can't be added: the
+ * block already wears as many styles as a block can.
+ */
+export function styleCannotBeWornHere(
+  style: string,
+  componentStyle: string
+): string {
+  return `${style} can’t be added: this block already wears as many styles as it can, so it shows the component’s style, ${componentStyle}.`;
 }
 
 /** A block's value read from a content field. */
@@ -487,6 +537,27 @@ export const MESSAGE_WORDS = {
   duplicateAnchor:
     "Two blocks have the same anchor name. Change one in Advanced.",
   connectionChanged: "This connection changed. Try disconnecting again.",
+  // When the host could not say what disconnecting keeps.
+  disconnectFailed: "Couldn't disconnect it. Try again.",
+  // An anchor name copied or saved that still clashes after renaming.
+  anchorClashes:
+    "An anchor name here clashes with another. Change it in Advanced and try again.",
+  // Typed into Advanced › Anchor, when another block on the page has it.
+  anchorTaken:
+    "Another block already uses this anchor. Pick another so links jump to the right place.",
+  // Turning a selection that already holds the new component into it.
+  componentInSelection:
+    "This selection already uses the component being made. Remove that component from your selection first.",
+  // A stored value this build of the editor draws no field for.
+  settingNotEditable: "This setting can't be edited here. You can clear it.",
+  // The editor's ⋯ menu: the way to the page's content editor.
+  openInContentEditor: "Open in the content editor",
+  // Where a template being made falls back to typing the collection: named
+  // where an author can see it, the admin's address for its entries.
+  typeCollectionAddressName:
+    "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again.",
+  // A component's slot, where each copy adds its own blocks.
+  slotWhereEachPageAdds: "Space where each page adds its own blocks",
 } as const;
 
 /**
@@ -507,3 +578,24 @@ export const INDUSTRY_KEYWORDS: Readonly<
   [EDITOR_WORDS.variables]: { keywords: ["token"] },
   [EDITOR_WORDS.add]: { keywords: ["insert"] },
 };
+
+/**
+ * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * "All screen sizes" are the Menu's own setting and choice labels, read from
+ * its block; a screen size is called by the site's own name for it.
+ */
+export const MENU_WORDS = {
+  // "Tablet and smaller": a screen size with every smaller one.
+  andSmaller: "and smaller",
+  // The phone menu as the canvas shows it, never stored.
+  preview: "Preview",
+  closed: "Closed",
+  open: "Open",
+  noLinks: "No links",
+} as const;
+
+/** "5 links", "1 link", "No links": how many links a Menu holds. */
+export function menuLinkCount(count: number): string {
+  if (count === 0) return MENU_WORDS.noLinks;
+  return count === 1 ? "1 link" : `${String(count)} links`;
+}

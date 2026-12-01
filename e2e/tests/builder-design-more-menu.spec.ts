@@ -304,7 +304,7 @@ test("a design token file carries text styles, Site text and the fluid range int
       preview.getByRole("heading", { name: "Text styles" })
     ).toBeVisible();
     await expect(preview).toContainText("Eyebrow");
-    await expect(preview).toContainText("Site text: Body, Heading 3");
+    await expect(preview).toContainText("Default text: Body, Heading 3");
     await expect(preview).toContainText(
       "Fluid sizes grow from 320px to 1440px wide"
     );

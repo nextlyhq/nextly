@@ -217,6 +217,9 @@ export { sameJsonValue, sameSiteToken } from "../style/same-token";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
+// The code name a name as written makes: the one rule for the Design
+// panel's new variable and an imported name with spaces. @experimental
+export { codeNameOf } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {

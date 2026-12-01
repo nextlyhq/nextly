@@ -131,7 +131,7 @@ test.describe("Page settings", () => {
         .getByRole("textbox", { name: "Title", exact: true })
     ).toHaveCount(0);
     await expect(
-      dialog.getByRole("button", { name: "Open as form" })
+      dialog.getByRole("button", { name: "Open in the content editor" })
     ).toBeVisible();
     await expectNoAxeViolations(page);
 

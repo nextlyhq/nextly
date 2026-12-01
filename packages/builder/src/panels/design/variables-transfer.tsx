@@ -53,7 +53,7 @@ import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { DESIGN_ACTION_WORDS as WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS as WORDS, EDITOR_WORDS } from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
 import type {
   ClassListEdit,
@@ -61,6 +61,7 @@ import type {
 } from "../../styles/block-style-actions";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
+import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   applyImport,
@@ -74,9 +75,20 @@ import {
   type ImportPlan,
 } from "./tokens-transfer";
 import { siteDataLines, type ImportContext } from "./tokens-transfer-extras";
+import {
+  ImportColours,
+  ImportNotice,
+  useImportColours,
+} from "./variables-transfer-colours";
 import { MissingFonts, type ImportCatalogue } from "./variables-transfer-fonts";
 
 type ReadyPlan = Extract<ImportPlan, { ok: true }>;
+
+/** What an import said: a headline, and each value it names. */
+interface Notice {
+  readonly head: string;
+  readonly lines: readonly string[];
+}
 
 /** One of the menu's exports: what it makes, and how its toast names it. */
 interface ExportKind {
@@ -195,7 +207,15 @@ export function useVariablesTransfer({
   // The site's fonts, from the host's Design frame: a font the file names
   // and none of these provide is listed as missing.
   const fonts = React.useContext(FontChoicesContext);
-  const [plan, setPlan] = React.useState<ReadyPlan | null>(null);
+  // The plan shown in the preview, with the site's color groups when it
+  // was read, which the preview offers for colors without a group.
+  const [plan, setPlan] = React.useState<{
+    plan: ReadyPlan;
+    groups: readonly string[];
+  } | null>(null);
+  // What the last import said, kept in the panel until the author dismisses
+  // it or starts the next import.
+  const [notice, setNotice] = React.useState<Notice | null>(null);
   const [notExported, setNotExported] = React.useState<NotExported | null>(
     null
   );
@@ -243,10 +263,13 @@ export function useVariablesTransfer({
     []
   );
 
-  const refuse = (headline: string, detail: readonly string[] = []): void =>
-    sayUntilDismissed("error", headline, detail);
+  const refuse = (headline: string, detail: readonly string[] = []): void => {
+    setNotice({ head: headline, lines: detail });
+  };
 
   const read = async (files: readonly File[]): Promise<void> => {
+    // A new import: the last one's messages go.
+    setNotice(null);
     const mine = reads.current + 1;
     reads.current = mine;
     let texts: { name: string; text: string }[];
@@ -277,10 +300,16 @@ export function useVariablesTransfer({
       refuse(planned.error, planned.skipped);
       return;
     }
-    setPlan(planned);
+    setPlan({
+      plan: planned,
+      groups: colourGroups(into).map(group => group.name),
+    });
   };
 
-  const apply = (choices: ReadonlyMap<string, ConflictChoice>): void => {
+  const apply = (
+    choices: ReadonlyMap<string, ConflictChoice>,
+    ungroupedInto: string | undefined
+  ): void => {
     if (plan === null) return;
     setPlan(null);
     const into = latest.current.currentTokens();
@@ -288,7 +317,12 @@ export function useVariablesTransfer({
       refuse("This site's variables are not loaded, so nothing was imported.");
       return;
     }
-    const result = applyImport(plan, into, choices);
+    const result = applyImport(
+      plan.plan,
+      into,
+      choices,
+      ungroupedInto === undefined ? {} : { ungroupedInto }
+    );
     if (!result.ok) {
       refuse(result.error, result.skipped);
       return;
@@ -296,18 +330,15 @@ export function useVariablesTransfer({
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {
       const imported = importedWords(result.imported, textStyles);
-      if (result.skipped.length === 0) {
-        toast(imported);
-        return;
-      }
-      // Refused in part: what did not arrive is named, and stays named
-      // until the author has read it.
-      const refused = result.skipped.length;
-      sayUntilDismissed(
-        "warning",
-        `${imported} ${counted(refused, "value was", "values were")} refused:`,
-        result.skipped
-      );
+      toast(imported);
+      if (result.skipped.length === 0) return;
+      // Skipped in part: what did not arrive is named in the panel, and
+      // stays named until the author has read it.
+      const skipped = result.skipped.length;
+      setNotice({
+        head: `${imported} ${counted(skipped, "value was", "values were")} skipped:`,
+        lines: result.skipped,
+      });
     };
     const { onEditClasses: edit, storeTokensNow: storeNow } = latest.current;
     if (storeNow === undefined) {
@@ -457,7 +488,13 @@ export function useVariablesTransfer({
           <DropdownMenuContent align="end" className="nx-vars__menu">
             {readOnly ? null : (
               <>
-                <DropdownMenuItem onSelect={() => input.current?.click()}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    // A new import starts: the last one's messages go.
+                    setNotice(null);
+                    input.current?.click();
+                  }}
+                >
                   {VARIABLE_WORDS.import}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -510,6 +547,14 @@ export function useVariablesTransfer({
 
   const overlays = (
     <>
+      <ImportNotice
+        notice={notice}
+        onDismiss={() => {
+          setNotice(null);
+          // Back to the menu the import started from, not the page.
+          trigger.current?.focus();
+        }}
+      />
       {notExported === null ? null : (
         <NotExportedList
           list={notExported}
@@ -519,7 +564,8 @@ export function useVariablesTransfer({
       )}
       {plan === null ? null : (
         <ImportPreview
-          plan={plan}
+          plan={plan.plan}
+          groups={plan.groups}
           onCancel={() => setPlan(null)}
           onApply={apply}
           {...(catalogue === undefined ? {} : { catalogue })}
@@ -539,18 +585,27 @@ export function useVariablesTransfer({
  */
 function ImportPreview({
   plan,
+  groups,
   onCancel,
   onApply,
   catalogue,
 }: {
   plan: ReadyPlan;
+  /** The site's color groups, in the order the panel lists them. */
+  groups: readonly string[];
   onCancel: () => void;
-  onApply: (choices: ReadonlyMap<string, ConflictChoice>) => void;
+  onApply: (
+    choices: ReadonlyMap<string, ConflictChoice>,
+    ungroupedInto: string | undefined
+  ) => void;
   catalogue?: ImportCatalogue;
 }): React.JSX.Element {
   const [choices, setChoices] = React.useState<Map<string, ConflictChoice>>(
     () => new Map()
   );
+  // Where the colors without a group go, once the author has said; a new
+  // group's name while it is being typed.
+  const colours = useImportColours(plan, groups);
   const styles = plan.extras.textStyles;
   const counts = [
     count(plan.added.length, "to add"),
@@ -578,7 +633,7 @@ function ImportPreview({
           <DialogDescription>{counts.join(" · ")}</DialogDescription>
         </DialogHeader>
         <div className="nx-vars-import__body">
-          <NameList title="New" names={plan.added.map(tokenDisplayLabel)} />
+          <ImportColours plan={plan} groups={groups} choice={colours} />
           <NameList
             title="Updated (a dark value, a name or a note this site lacks, or another tool's data)"
             names={plan.changed.map(tokenDisplayLabel)}
@@ -679,7 +734,11 @@ function ImportPreview({
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => onApply(choices)}>
+          <Button
+            type="button"
+            disabled={!colours.ready}
+            onClick={() => onApply(choices, colours.into)}
+          >
             Import
           </Button>
         </DialogFooter>
@@ -742,16 +801,17 @@ async function importInSteps(steps: {
     writers.storeNow,
     steps.variables,
     refuse,
-    "Only some of the variables were saved, so the text styles and Site text weren't imported."
+    `Only some of the variables were saved, so the text styles and ${EDITOR_WORDS.siteText} weren't imported.`
   );
   if (!stored) return "nothing";
   const refusal = await writers
     .edit(steps.classes)
     .catch(() => "The text styles couldn't be saved.");
   if (refusal !== undefined) {
-    refuse("The text styles weren't imported, so neither was Site text.", [
-      refusal,
-    ]);
+    refuse(
+      `The text styles weren't imported, so neither was ${EDITOR_WORDS.siteText}.`,
+      [refusal]
+    );
     return "variables";
   }
   const rows = steps.rows();
