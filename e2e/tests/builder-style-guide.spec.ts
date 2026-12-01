@@ -228,13 +228,13 @@ test.describe("the style guide", () => {
     }
     const outline = item(page, "Button style Outline");
     await expect(outline).toHaveCount(1);
-    // Its tiles beside its name, one per state.
-    const outlineRow = kit(page).locator(".nx-guide__stretch", {
-      has: outline,
-    });
+    // Its tiles beside its name, one per state, in a frame of its own.
+    const outlineTiles = kit(page)
+      .locator(".nx-guide__stretch", { has: outline })
+      .frameLocator("iframe");
     for (const state of ["Normal", "Hover", "Focus", "Pressed"]) {
       await expect(
-        outlineRow.getByRole("img", { name: `Outline, ${state}` })
+        outlineTiles.getByRole("img", { name: `Outline, ${state}` })
       ).toHaveCount(1);
     }
     // A block type's own look, drawn in a frame of its own so the ★ look
