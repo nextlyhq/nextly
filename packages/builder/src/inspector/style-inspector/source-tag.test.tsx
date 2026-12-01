@@ -98,7 +98,7 @@ describe("the source tag's words", () => {
         },
         { property: "min-height", value: "60vh" }
       )
-    ).toEqual({ tag: "Hero", full: "Comes from Hero block style" });
+    ).toEqual({ tag: "Hero style", full: "Comes from Hero block style" });
   });
 
   it("says a site default, and which setting in full", () => {
@@ -204,7 +204,7 @@ describe("a source tag naming a variable", () => {
     expect(described).toMatchObject({ kind: "inherited", fromSite: false });
   });
 
-  it("names a block style after the variable", () => {
+  it("names a block style after the variable, said to be a style", () => {
     expect(
       withVariable(
         {
@@ -216,7 +216,96 @@ describe("a source tag naming a variable", () => {
         { property: "background-color", value: "var(--site-color-surface)" },
         "Surface"
       ).tag
-    ).toBe("Surface · Hero");
+    ).toBe("Surface · Hero style");
+  });
+
+  it("names the variable once: not on the tag of a field that names it", () => {
+    const hero = {
+      kind: "class",
+      id: "look-hero",
+      slug: "section-hero",
+      blockType: "core/section",
+    };
+    const entry = {
+      property: "background-color",
+      value: "var(--site-color-surface)",
+    };
+    const described = describeProvenance(
+      {
+        kind: "inherited",
+        entry: { state: "base", breakpoint: BASE_BREAKPOINT, ...entry },
+        from: hero,
+      } as never,
+      editing as never,
+      undefined,
+      DEFAULT_TOKEN_PREFIX
+    );
+    if (described?.kind !== "inherited") throw new Error("not inherited");
+    expect(sourceWords(described, "Surface", true)).toEqual({
+      tag: "Hero style",
+      full: "Comes from Hero block style, as the Surface variable",
+    });
+    // One of the site's own settings, named in the field: the tag says
+    // which, as it does for a value reading no variable.
+    const site = describeProvenance(
+      {
+        kind: "inherited",
+        entry: {
+          state: "base",
+          breakpoint: BASE_BREAKPOINT,
+          property: "font-family",
+          value: "var(--site-font-body)",
+        },
+        from: { kind: "element", tag: "root" },
+      } as never,
+      editing as never,
+      undefined,
+      DEFAULT_TOKEN_PREFIX
+    );
+    if (site?.kind !== "inherited") throw new Error("not inherited");
+    expect(sourceWords(site, "Body font", true).tag).toBe(site.source);
+  });
+});
+
+describe("a source tag in a state other than Normal", () => {
+  const hovering = { ...editing, state: "hover" as never };
+  /** The tag for a Normal value reaching a field edited in Hover. */
+  function inHover(from: unknown): string {
+    const described = describeProvenance(
+      {
+        kind: "inherited",
+        entry: {
+          state: "base",
+          breakpoint: BASE_BREAKPOINT,
+          property: "background-color",
+          value: "#123456",
+        },
+        from,
+      } as never,
+      hovering as never,
+      undefined,
+      DEFAULT_TOKEN_PREFIX
+    );
+    if (described?.kind !== "inherited") throw new Error("not inherited");
+    return described.source;
+  }
+
+  it("says Normal for the block's own Normal value", () => {
+    expect(inHover({ kind: "node", id: "a" })).toBe("Normal");
+  });
+
+  it("names another tier as the tier, the state left to the tooltip", () => {
+    expect(inHover({ kind: "blockType", type: "core/heading" })).toBe(
+      "Block defaults"
+    );
+    expect(
+      inHover({
+        kind: "class",
+        id: "look-hero",
+        slug: "section-hero",
+        blockType: "core/section",
+      })
+    ).toBe("Hero style");
   });
 });
 
@@ -333,14 +422,15 @@ describe("a value that comes from a variable", () => {
     }
   }
 
-  it("names a Hero's background by its variable and its source, never as code", () => {
+  it("names a Hero's background by its variable in the field and its source on the tag, never as code", () => {
     mountHero();
     const field = document.querySelector<HTMLElement>(
       '[data-property="backgroundColor"]'
     );
     if (field === null) throw new Error("no Background color");
     const tag = field.querySelector("[data-source-tag]");
-    expect(tag?.textContent).toBe("Surface · Hero");
+    expect(tag?.textContent).toBe("Hero style");
+    expect(field.querySelector("input")?.placeholder).toBe("Surface");
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from Hero block style, as the Surface variable"
     );
