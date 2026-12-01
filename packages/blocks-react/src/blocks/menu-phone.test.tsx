@@ -294,7 +294,7 @@ describe("core/menu's phone menu on the published page", () => {
     expect(css).toContain('[data-nx-menu-opens="below"]');
   });
 
-  it("places the panel under the header's own bar, which a floating bar draws outside its landmark, or under the landmark where that ends lower", async () => {
+  it("places the panel under the block holding the menu, the header's top block or its landmark, whichever ends lowest", async () => {
     // A Sticky, Fixed or Absolute bar at the header's top leaves the
     // `<header>` landmark 0px tall, or only as tall as the bar while the
     // bar has moved on: the panel is placed under the header's top block
@@ -314,7 +314,17 @@ describe("core/menu's phone menu on the published page", () => {
           },
         },
       },
-      slots: { children: documentOf().nodes },
+      slots: {
+        children: [
+          {
+            id: "links",
+            type: "core/box",
+            version: 1,
+            props: { as: "div", contained: false },
+            slots: { children: documentOf().nodes },
+          },
+        ],
+      },
     };
     const notice = {
       id: "notice",
@@ -362,29 +372,29 @@ describe("core/menu's phone menu on the published page", () => {
       held.remove();
     }
     const css = phoneRules(window.document.body);
-    const anchored = [
-      ...css.matchAll(/([^{}]+)\{anchor-name:--nx-site-header\}/g),
-    ].map(match => match[1]!);
-    expect(anchored, "one rule names the header's anchor").toHaveLength(1);
-    const named = [...window.document.querySelectorAll(anchored[0]!)];
-    // The bar: the header's top block holding the menu, not the landmark
-    // and not the notice beside it.
-    expect(named).toEqual([
-      window.document.querySelector("header nav")!.closest(".nx-bt-core--box"),
+    const namedBy = (name: string): Element[] => {
+      const rules = [
+        ...css.matchAll(new RegExp(`([^{}]+)\\{anchor-name:${name}\\}`, "g")),
+      ].map(match => match[1]!);
+      expect(rules, `one rule names ${name}`).toHaveLength(1);
+      return [...window.document.querySelectorAll(rules[0]!)];
+    };
+    const nav = window.document.querySelector("header nav")!;
+    // The panel's own anchor: the block the menu sits in.
+    expect(namedBy("--nx-site-header")).toEqual([nav.parentElement]);
+    // The header's top block holding it, not the notice beside it.
+    expect(namedBy("--nx-site-header-bar")).toEqual([
+      nav.parentElement!.parentElement,
     ]);
-    // The landmark is still read, by name, for a host that pads it.
-    const region = [
-      ...css.matchAll(/([^{}]+)\{anchor-name:--nx-site-header-region\}/g),
-    ].map(match => match[1]!);
-    expect(region).toHaveLength(1);
-    expect([...window.document.querySelectorAll(region[0]!)]).toEqual([
+    // And the landmark, for a host that pads it.
+    expect(namedBy("--nx-site-header-region")).toEqual([
       window.document.querySelector("header[data-nextly-region]"),
     ]);
-    // From under the bar, and never above the window's top: a header
-    // scrolled away would otherwise put "Close" and the first links off
+    // From under whichever ends lowest, and never above the window's top:
+    // a header scrolled away would put "Close" and the first links off
     // screen.
     expect(css).toContain(
-      "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
+      "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-bar bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
     );
   });
 
@@ -458,7 +468,7 @@ describe("core/menu's panel on its own background", () => {
   it("reaches from under the header to the window's bottom, so every link can be scrolled to", async () => {
     const css = phoneRules(await drawn(documentOf()));
     expect(css).toContain(
-      "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
+      "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-bar bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
     );
     expect(css).toContain("max-height:100dvh");
   });
