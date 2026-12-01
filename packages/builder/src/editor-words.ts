@@ -332,6 +332,17 @@ export const IMPORT_COLOR_WORDS = {
 } as const;
 
 /**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
+} as const;
+
+/**
  * The starter spacing steps and corner sizes a new site starts with: the
  * empty Radius group's one-click add for a site that has none, the import
  * preview's offer to drop them while they are unchanged and unused, and how

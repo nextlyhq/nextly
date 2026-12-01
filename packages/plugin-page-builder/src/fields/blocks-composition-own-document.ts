@@ -14,18 +14,19 @@ import {
   MAX_COMPOSED_DEPTH,
   placementValueIssues,
   placementVariantIssues,
+  variantStyleIssues,
   type BlockDocument,
   type ComponentLookup,
   type compositionFaults,
   type CompositionFault,
   type DocumentLimits,
+  type NamedClass,
   type PlacementValueProblem,
   type WorkAllowance,
 } from "@nextlyhq/blocks-engine";
 import type { PluginFieldWrite } from "@nextlyhq/plugin-sdk";
 
 import {
-  composeWithReads,
   heldLibrary,
   type BoundedReader,
   type HeldLibrary,
@@ -47,6 +48,7 @@ import type {
   LayersLockUnjudged,
 } from "./blocks-composition-setup";
 import { isForest } from "./blocks-document";
+import { composedAsDrawn, stylesFor } from "./composed-as-drawn";
 import { LAYERS_LOCK_CHANGED, placedLockMessage } from "./layers-lock-wording";
 import {
   composedConditionIssues,
@@ -89,17 +91,18 @@ export async function judgeOwnComposition(args: {
   const library = heldLibrary(
     self === undefined ? undefined : new Map([[self, document]])
   );
-  const composed = await composeWithReads({
+  const { composed, namedClasses } = await composedAsDrawn({
     host: document,
     library,
     read,
-    limits: setup.limits,
+    setup,
     work,
   });
   if (read.exhausted() || work.left <= 0) {
     report.add("COMPOSITION_UNCHECKED", OUTGROWN);
     return;
   }
+  const reading = { library, read, limits: setup.limits, work, namedClasses };
   // Composed again only once a lock or a placement is found broken, so a save
   // breaking neither composes nothing more.
   const faults = await measuredAgainstStored(
@@ -110,7 +113,7 @@ export async function judgeOwnComposition(args: {
       document,
       composition: composed.composition,
       setup,
-      reading: { library, read, limits: setup.limits, work },
+      reading,
       stored: args.stored,
       field: args.field,
       writtenTo: args.writtenTo,
@@ -123,7 +126,7 @@ export async function judgeOwnComposition(args: {
     document,
     composed: composed.composition.document,
     setup,
-    reading: { library, read, limits: setup.limits, work },
+    reading,
     stored: args.stored,
     write: args.write,
     data: args.data,
@@ -139,10 +142,15 @@ export async function judgeOwnComposition(args: {
     report.add("COMPOSITION_UNCHECKED", OUTGROWN);
     return;
   }
+  // Asked again: a definition a condition gates, read just now, may be the
+  // one with a style property.
   await judgePlacedLocks({
     document,
     composed: composed.composition.document,
-    reading: { library, read, limits: setup.limits, work },
+    reading: {
+      ...reading,
+      namedClasses: namedClasses ?? (await stylesFor(library, setup)),
+    },
     stored: args.stored,
     report,
     setup,
@@ -153,6 +161,14 @@ export async function judgeOwnComposition(args: {
     library,
     limits: setup.limits,
     stored: args.stored,
+    report,
+  });
+  await judgeStyleValues({
+    document,
+    library,
+    limits: setup.limits,
+    stored: args.stored,
+    siteClasses: async () => (await setup.siteDefinitions?.())?.classes,
     report,
   });
   await judgePlacementVariants({
@@ -382,7 +398,69 @@ const PLACEMENT_VALUE_CODES: Readonly<Record<PlacementValueProblem, string>> = {
   "unknown-field": "PLACEMENT_VALUE_UNKNOWN_FIELD",
   "wrong-type": "PLACEMENT_VALUE_WRONG_TYPE",
   "too-many-values": "PLACEMENT_VALUE_TOO_MANY",
+  "unknown-style": "PLACEMENT_STYLE_UNKNOWN",
 };
+
+/** Nothing: what a style value is first judged against, to find any at all. */
+const NO_STYLES: readonly NamedClass[] = [];
+
+/**
+ * Refuse a block style a write newly sets that its block can't wear: one the
+ * site no longer has, or one bound to another block type, on a placement's
+ * Style or a component's variant. Judged against the site's styles as pages
+ * are drawn with them, so a page saves only a style it draws.
+ *
+ * The site's styles are read only once a style value is found (judged first
+ * against none, every style value but the block's own look is one), and a
+ * value a stored form already holds is kept, as a placement's other values
+ * are: a style deleted in Design leaves its copies drawing the component's
+ * own, and must not make their pages unsavable. Where the styles or the
+ * stored forms cannot be read, none is refused.
+ */
+async function judgeStyleValues(args: {
+  document: BlockDocument;
+  library: HeldLibrary;
+  limits: DocumentLimits;
+  stored: () => Promise<StoredRead>;
+  siteClasses: () => Promise<readonly NamedClass[] | undefined>;
+  report: Report;
+}): Promise<void> {
+  const { document, limits, report } = args;
+  const components = lookupOf(args.library);
+  const found = styleIssues(document, components, NO_STYLES, [], limits);
+  if (found.length === 0) return;
+  const classes = await args.siteClasses();
+  if (classes === undefined) return;
+  const stored = await args.stored();
+  if (!stored.readable) return;
+  for (const message of styleIssues(
+    document,
+    components,
+    classes,
+    stored.forms,
+    limits
+  )) {
+    report.add("PLACEMENT_STYLE_UNKNOWN", message);
+  }
+}
+
+/** The style values a write sets that its blocks can't wear, as sentences. */
+function styleIssues(
+  document: BlockDocument,
+  components: ComponentLookup,
+  classes: readonly NamedClass[],
+  stored: readonly unknown[],
+  limits: DocumentLimits
+): string[] {
+  return [
+    ...placementValueIssues(document, components, stored, limits, classes)
+      .filter(issue => issue.problem === "unknown-style")
+      .map(issue => issue.message),
+    ...variantStyleIssues(document, classes, stored, limits).map(
+      issue => issue.message
+    ),
+  ];
+}
 
 /**
  * Refuse a value the write sets on a placement that its component does not
@@ -482,6 +560,8 @@ export async function measuredAgainstStored(
       read: BoundedReader;
       limits: DocumentLimits;
       work: WorkAllowance;
+      /** The site's styles, so the baselines wear a copy's block style. */
+      namedClasses?: readonly NamedClass[] | undefined;
     };
     stored: () => Promise<StoredRead>;
     field: string | undefined;
