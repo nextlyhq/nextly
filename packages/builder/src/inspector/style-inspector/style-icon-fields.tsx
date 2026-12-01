@@ -39,14 +39,19 @@ export interface StyleIconEditing {
   /** Why the style can't be changed here, when it can't. */
   readonly readOnly: boolean;
   /**
-   * Store the style's icon and place; an icon of `undefined` removes both.
-   * Resolves to the refusal in words, or `undefined` once stored.
+   * Store one change to the style's icon: a new icon (`undefined` removes it
+   * and its place), or a new place. Each is laid on the style as the host's
+   * queue holds it, so a place chosen while a new icon is still being saved
+   * keeps that icon. Resolves to the refusal in words, or `undefined` once
+   * stored.
    */
-  readonly write: (next: {
-    readonly icon: string | undefined;
-    readonly iconPlace: IconPlace | undefined;
-  }) => Promise<string | undefined>;
+  readonly write: (change: StyleIconChange) => Promise<string | undefined>;
 }
+
+/** One change to a style's icon: the icon, or where it sits. */
+export type StyleIconChange =
+  | { readonly icon: string | undefined }
+  | { readonly iconPlace: IconPlace | undefined };
 
 /** The style editor's icon, while one edits a style; absent everywhere else. */
 export const StyleIconEditingContext: React.Context<
@@ -92,11 +97,8 @@ export function StyleIconFields(): React.JSX.Element | null {
   const Icon = contentControlFor("icon");
   const Place = contentControlFor("select");
   if (Icon === undefined || Place === undefined) return null;
-  const store = (next: {
-    icon: string | undefined;
-    iconPlace: IconPlace | undefined;
-  }): void => {
-    void editing.write(next).then(setRefusal);
+  const store = (change: StyleIconChange): void => {
+    void editing.write(change).then(setRefusal);
   };
   return (
     <div className="nx-style-icon-fields" data-style-icon-fields="">
@@ -108,7 +110,6 @@ export function StyleIconFields(): React.JSX.Element | null {
         onCommit={(_name, value) =>
           store({
             icon: typeof value === "string" && value !== "" ? value : undefined,
-            iconPlace: editing.iconPlace,
           })
         }
       />
@@ -124,7 +125,6 @@ export function StyleIconFields(): React.JSX.Element | null {
           disabled={editing.readOnly}
           onCommit={(_name, value) =>
             store({
-              icon: editing.icon,
               iconPlace:
                 value === "before" || value === "after" ? value : undefined,
             })
@@ -140,20 +140,20 @@ export function StyleIconFields(): React.JSX.Element | null {
   );
 }
 
-/** A class entry with this icon and place, or with neither for none. */
-function withIcon(
+/**
+ * A class entry with one change to its icon laid on it: a new icon keeps the
+ * entry's place, no icon takes the place too, and a place is kept only with
+ * an icon. After the text is what no place means, so it is not stored.
+ */
+function withIconChange(
   entry: NamedClass,
-  icon: string | undefined,
-  iconPlace: IconPlace | undefined
+  change: StyleIconChange
 ): NamedClass {
-  const { icon: _icon, iconPlace: _place, ...rest } = entry;
+  const { icon: held, iconPlace: heldPlace, ...rest } = entry;
+  const icon = "icon" in change ? change.icon : held;
+  const iconPlace = "iconPlace" in change ? change.iconPlace : heldPlace;
   if (icon === undefined) return rest;
-  return {
-    ...rest,
-    icon,
-    // After the text is what no place means, so it is not stored.
-    ...(iconPlace === "before" ? { iconPlace } : {}),
-  };
+  return { ...rest, icon, ...(iconPlace === "before" ? { iconPlace } : {}) };
 }
 
 /** Why a style's icon can't be written: it is gone from the site's styles. */
@@ -183,7 +183,7 @@ export function useStyleIconEditing(args: {
   const icon = classIconOf(entry);
   const offered = iconSettingsOf(blockType) !== undefined;
   const write = React.useCallback<StyleIconEditing["write"]>(
-    async next => {
+    async change => {
       if (editClasses === undefined) return STYLE_GONE;
       return await editClasses(existing => {
         if (!existing.some(each => each.id === id)) {
@@ -191,7 +191,7 @@ export function useStyleIconEditing(args: {
         }
         return {
           classes: existing.map(each =>
-            each.id === id ? withIcon(each, next.icon, next.iconPlace) : each
+            each.id === id ? withIconChange(each, change) : each
           ),
         };
       });

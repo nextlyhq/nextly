@@ -236,6 +236,51 @@ describe("a button style's Icon, in its editor", () => {
     expect(result.classes).toEqual([plain, bare, boxStyle]);
   });
 
+  it("lays a place on the icon the queue holds, never the one last read", async () => {
+    const { editClasses } = mount(withArrow);
+    const section = openIconSection();
+    fireEvent.click(within(section).getByRole("combobox", { name: "Place" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Before the text" })
+    );
+    expect(editClasses).toHaveBeenCalledTimes(1);
+    const compose = editClasses.mock.calls[0]?.[0] as ClassListEdit;
+    // A new icon chosen just before is still on its way: the queue holds it,
+    // the read the editor drew from does not.
+    const result = compose([
+      plain,
+      { ...withArrow, icon: "lucide:map-pin" },
+      boxStyle,
+    ]);
+    if (!("classes" in result)) throw new Error(result.reason);
+    expect(result.classes[1]).toEqual({
+      ...withArrow,
+      icon: "lucide:map-pin",
+      iconPlace: "before",
+    });
+  });
+
+  it("keeps the place the queue holds when a new icon is chosen", async () => {
+    const { editClasses } = mount(withArrow);
+    const section = openIconSection();
+    fireEvent.click(
+      await within(section).findByRole("button", { name: "Icon: Arrow right" })
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "Map pin" }));
+    const compose = editClasses.mock.calls[0]?.[0] as ClassListEdit;
+    const result = compose([
+      plain,
+      { ...withArrow, iconPlace: "before" },
+      boxStyle,
+    ]);
+    if (!("classes" in result)) throw new Error(result.reason);
+    expect(result.classes[1]).toEqual({
+      ...withArrow,
+      icon: "lucide:map-pin",
+      iconPlace: "before",
+    });
+  });
+
   it("says why, and writes nothing, when the style is gone meanwhile", async () => {
     const { editClasses } = mount(withArrow);
     openIconSection();
