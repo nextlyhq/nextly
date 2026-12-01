@@ -25,7 +25,7 @@ import { singleKeys } from "./useSingles";
 const CONTENT_MENU_STALE_MS = 5 * 60 * 1000;
 
 /** The cache keys of the content menu's two halves. */
-export const contentMenuKeys = {
+const contentMenuKeys = {
   collections: () => [...collectionKeys.all(), "content-menu"] as const,
   singles: () => [...singleKeys.all(), "content-menu"] as const,
 };
