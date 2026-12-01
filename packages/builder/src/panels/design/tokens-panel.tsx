@@ -390,7 +390,7 @@ function VariablesView({
         overlays={placedOverlays(placed, header)}
       >
         {/* The Text tab's sections after its fonts and text styles, which
-            other parts draw above this view: Site text, then the screen
+            other parts draw above this view: Default text, then the screen
             sizes fluid text grows between, then the type sizes and the
             font and weight values. */}
         <TypeTabSiteText

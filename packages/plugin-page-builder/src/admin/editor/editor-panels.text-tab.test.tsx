@@ -3,7 +3,7 @@
 /**
  * The Design panel's Text tab as the editor puts it together, top to
  * bottom: the Fonts section (the Body and Headings fonts), then the text
- * styles, then the variables view (Site text, the screen sizes fluid text
+ * styles, then the variables view (Default text, the screen sizes fluid text
  * grows between, the type sizes, the font and weight values).
  *
  * The tab's parts are read from what the editor hands the Design panel, not
@@ -41,7 +41,7 @@ function designPanel(): React.ReactElement<{
 }
 
 describe("the Text tab", () => {
-  it("lists Fonts, then Text styles, then Site text and the values", () => {
+  it("lists Fonts, then Text styles, then Default text and the values", () => {
     const tab = designPanel().props.tabs.type?.() as React.ReactElement<{
       children: React.ReactElement<Record<string, unknown>>[];
     }>;

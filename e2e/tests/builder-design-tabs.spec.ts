@@ -15,8 +15,8 @@
  * - F2 on a row opens its editor with the name ready to type over; Escape
  *   closes it back to the row, and neither press moves the canvas selection.
  * - At the panel's narrowest, the last row's editor opens whole in the window.
- * - At the panel's narrowest, Type reads top to bottom: Fonts ("Manage
- *   fonts…" on its header), Text styles, Site text ("How text works" on its
+ * - At the panel's narrowest, Text reads top to bottom: Fonts ("Manage
+ *   fonts…" on its header), Text styles, Default text ("How text works" on its
  *   header), the screen sizes for fluid text, the type scale, then the font
  *   and weight values.
  */
@@ -38,7 +38,7 @@ const NODES = [
   },
 ];
 
-const TABS = ["Colors", "Type", "Spacing", "Styles"] as const;
+const TABS = ["Colors", "Text", "Spacing", "Styles"] as const;
 
 async function openDesign(page: Page): Promise<void> {
   const panel = page.getByRole("region", { name: "Design panel" });
@@ -101,7 +101,7 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
-test("lists Type top to bottom at the panel's narrowest: fonts, text styles, site text, screen sizes, then the values", async ({
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -113,7 +113,7 @@ test("lists Type top to bottom at the panel's narrowest: fonts, text styles, sit
   await expect
     .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
     .toBeLessThanOrEqual(240);
-  await switchTo(page, "Type");
+  await switchTo(page, "Text");
   // Every part drawn, the text styles' read included.
   await expect(
     panel.getByRole("button", { name: /^Text styles, \d+$/ })
@@ -141,12 +141,12 @@ test("lists Type top to bottom at the panel's narrowest: fonts, text styles, sit
     headOf("Fonts").getByRole("button", { name: "Manage fonts…" })
   ).toBeVisible();
   await expect(
-    headOf("Site text").getByRole("link", { name: "How text works" })
+    headOf("Default text").getByRole("link", { name: "How text works" })
   ).toBeVisible();
   // A first visit opens Fonts alone; the others say what they hold.
   for (const name of [
     "Text styles",
-    "Site text",
+    "Default text",
     "Screen sizes for fluid text",
   ]) {
     await expect(
@@ -173,7 +173,7 @@ test("names its four tabs in order, each holding its own kind", async ({
   ).toBeVisible();
   // Type: the Fonts header, with the way to the site's fonts, over the Body
   // and Headings fonts, then the type sizes.
-  await switchTo(page, "Type");
+  await switchTo(page, "Text");
   await expect(
     panel.getByRole("region", { name: /^Fonts, \d+$/ })
   ).toBeVisible();
@@ -212,7 +212,7 @@ test("says in each tab's search what that tab lists", async ({ page }) => {
     .getByRole("searchbox", { name: "Search Design" });
   for (const [name, words] of [
     ["Colors", "Search colors"],
-    ["Type", "Search text"],
+    ["Text", "Search text"],
     ["Spacing", "Search spacing"],
     ["Styles", "Search styles"],
   ] as const) {
@@ -358,11 +358,11 @@ test("keeps the rows' columns where they were across all four tabs, at the defau
     const before = await firstRowColumns(page);
     // Measured while each tab is open: every variable row spans the same
     // room, and every tab's body is as wide as Colours'.
-    for (const name of ["Type", "Spacing", "Styles"]) {
+    for (const name of ["Text", "Spacing", "Styles"]) {
       await switchTo(page, name);
-      // A first visit opens only Type's Fonts: open its type scale, whose
+      // A first visit opens only Text's Fonts: open its type scale, whose
       // rows are the variable rows measured.
-      if (name === "Type") {
+      if (name === "Text") {
         await openTextTabGroup(
           page.getByRole("region", { name: "Design panel" }),
           "Type scale"

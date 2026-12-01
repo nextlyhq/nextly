@@ -1161,7 +1161,7 @@ export function editorPanelRenderer({
         <DesignPanel
           view={view}
           {...(designFolds === undefined ? {} : { foldStore: designFolds })}
-          // Type's first group is Fonts, whose code arrives after the rest of
+          // Text's first group is Fonts, whose code arrives after the rest of
           // the tab: named, so a first visit opens it and nothing below it.
           firstGroups={{ type: "font-roles" }}
           // A block type's styles asked for by "Edit block styles", shown
@@ -1283,10 +1283,10 @@ export function editorPanelRenderer({
                 limits={documentLimits}
               />
             ),
-            // Type, top to bottom: the Fonts header ("Manage fonts…" at its
+            // Text, top to bottom: the Fonts header ("Manage fonts…" at its
             // end, where focus returns when the Fonts screen closes) over
             // the Body and Headings fonts; the text styles, near the top
-            // where they are reached for; then Site text, the screen sizes
+            // where they are reached for; then Default text, the screen sizes
             // fluid text grows between, the type sizes and the font and
             // weight variables.
             type: () => (

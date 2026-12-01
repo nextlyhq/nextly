@@ -73,7 +73,7 @@ export async function openDesignGroups(scope: Page | Locator): Promise<void> {
 }
 
 /**
- * Opens a section of the Type tab, once the tab's first group, Fonts, is
+ * Opens a section of the Text tab, once the tab's first group, Fonts, is
  * drawn: before then the first group drawn may be the section itself, which
  * a first visit opens and folds again as Fonts arrives.
  */

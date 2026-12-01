@@ -658,7 +658,7 @@ test.describe("block styles in the Styles tab", () => {
     const bar = page.getByRole("group", { name: "Editing Outline" });
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-      "Changes every Button using Outline on every page"
+      "Changes every Button using Outline, on every page"
     );
     await bar.getByRole("button", { name: /^State: Normal/ }).click();
     await page.getByRole("menuitemradio", { name: /^Hover/ }).click();
@@ -757,7 +757,9 @@ test.describe("block styles in the Styles tab", () => {
       .getByRole("list", { name: "Image styles" })
       .getByRole("button", { name: /^Framed(,|$)/ })
       .click();
-    await expect(page.getByRole("group", { name: "Editing Framed" })).toBeVisible();
+    await expect(
+      page.getByRole("group", { name: "Editing Framed" })
+    ).toBeVisible();
     await openSize();
     await expect(row("objectFit")).toBeVisible();
     await expect(row("objectPosition")).toBeVisible();

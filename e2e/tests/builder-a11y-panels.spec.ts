@@ -114,7 +114,7 @@ const SURFACES: ReadonlyArray<{
       await expect(page.getByRole("tree", { name: "Layers" })).toBeVisible();
     },
   },
-  ...["Colors", "Type", "Spacing", "Styles"].map(tab => ({
+  ...["Colors", "Text", "Spacing", "Styles"].map(tab => ({
     name: `Design, ${tab}`,
     open: async (page: Page) => {
       await railButton(page, "Design").click();

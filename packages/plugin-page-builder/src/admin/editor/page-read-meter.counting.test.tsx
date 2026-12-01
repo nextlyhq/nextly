@@ -181,17 +181,17 @@ describe("a count that could not be made", () => {
       <Counted editor={editor} drawnWith={drawnWith} regions={NO_REGIONS} />
     );
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     await wait(2000);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     // Said, in the meter's place, its name and its tooltip the same words.
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     expect(meter().getAttribute("title")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     expect(meter().getAttribute("data-standing")).toBe("failed");
     // It stays said: no count is made again on its own.
@@ -201,14 +201,14 @@ describe("a count that could not be made", () => {
 
     fireEvent.click(meter());
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     // At once, not after the moment the page is given to settle.
     await wait(0);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(2);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 });
@@ -226,17 +226,17 @@ describe("a count that never answers", () => {
     // Still counting well into its while: a slow count is not a failed one.
     await wait(15_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     await wait(5_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     fireEvent.click(meter());
     await wait(0);
     await settle();
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 });
@@ -259,7 +259,7 @@ describe("an editor that renders more often than the count waits", () => {
     // Two seconds after the page was drawn, once.
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 
@@ -283,7 +283,7 @@ describe("an editor that renders more often than the count waits", () => {
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 
@@ -342,14 +342,14 @@ describe("a page changing all the while its counts are slow", () => {
     await changingMeter()(20_000);
     expect(countWithStages).not.toHaveBeenCalled();
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     // Once it rests, the count is made.
     await wait(2000);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 
@@ -379,7 +379,7 @@ describe("a page changing all the while its counts are slow", () => {
     expect(draws[1]?.signal?.aborted).toBe(false);
     await wait(5000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 
@@ -394,11 +394,11 @@ describe("a page changing all the while its counts are slow", () => {
     expect(countWithStages).toHaveBeenCalledTimes(1);
     await wait(19_900);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     await wait(100);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
   });
 
@@ -421,7 +421,7 @@ describe("a page changing all the while its counts are slow", () => {
     expect(draws[0]?.ended).toBe("drawing");
     await wait(20_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     return { drawing, ended };
   }
@@ -461,7 +461,7 @@ describe("a page changing all the while its counts are slow", () => {
     await expect(drawing).rejects.toThrow();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     fireEvent.click(meter());
     await wait(0);
@@ -488,12 +488,12 @@ describe("a count given up on that answers after all", () => {
     // Begun at two seconds, given up on at twenty-two.
     await wait(22_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     // It answers at twenty-seven, the page unchanged since it began.
     await wait(5000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 
@@ -505,7 +505,7 @@ describe("a count given up on that answers after all", () => {
     );
     await wait(27_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
     view.rerender(
       <Counted editor={editor} drawnWith={fresh()} regions={NO_REGIONS} />
@@ -529,7 +529,7 @@ describe("a count given up on that answers after all", () => {
     await wait(10_000);
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
   });
 });
@@ -582,7 +582,7 @@ describe("the count's request to the bindings route", () => {
     await vi.waitFor(() => expect(routeAsks.made).toHaveLength(1));
     await wait(20_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     expect(routeAsks.made[0]?.signal?.aborted).toBe(false);
     expect(ended).not.toHaveBeenCalled();
@@ -633,16 +633,16 @@ describe("a count stopped by a change that then fails", () => {
     );
     await settle();
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     await wait(2000);
     expect(countWithStages).toHaveBeenCalledTimes(2);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: counting. What's this?"
+      "Content this page loads: counting. What's this?"
     );
     await wait(1000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 3 of 500, within the limit. What's this?"
     );
   });
 });
@@ -674,12 +674,12 @@ describe("a count stopped by an edit that answers anyway", () => {
     await wait(22_100);
     expect(countWithStages).toHaveBeenCalledTimes(2);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     // The first answers at 27, of a page that has changed since: not shown.
     await wait(3000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
   });
 });

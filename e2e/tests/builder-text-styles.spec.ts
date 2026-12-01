@@ -137,7 +137,7 @@ async function openTextStyles(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   // A first visit opens only the tab's first section: open Text styles.
   await openTextTabGroup(panel, "Text styles");
   const section = panel.getByRole("region", { name: "Text styles" });
@@ -397,13 +397,13 @@ test("Heading 1 follows Display, and every H1 draws it", async ({ page }) => {
     await openTextStyles(page);
     await openTextTabGroup(
       page.getByRole("region", { name: "Design panel" }),
-      "Site text"
+      "Default text"
     );
     const siteText = page
       .getByRole("region", { name: "Design panel" })
-      .getByRole("region", { name: "Site text" });
+      .getByRole("region", { name: "Default text" });
     await siteText
-      .getByRole("button", { name: /^Site text: Heading 1,/ })
+      .getByRole("button", { name: /^Default text: Heading 1,/ })
       .click();
     const popup = page.getByRole("dialog", { name: "Edit Heading 1" });
     await popup.getByRole("radio", { name: "Text style: Display" }).click();
@@ -414,7 +414,7 @@ test("Heading 1 follows Display, and every H1 draws it", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(
       siteText.getByRole("button", {
-        name: "Site text: Heading 1 uses Display",
+        name: "Default text: Heading 1 uses Display",
       })
     ).toBeVisible();
     await expect

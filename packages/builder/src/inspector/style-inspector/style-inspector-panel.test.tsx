@@ -1871,7 +1871,7 @@ describe("controls", () => {
     // "Justify", its CSS name in the label's tooltip: "Justify content" was cut
     // short in the 7rem label column.
     const group = screen.getByRole("radiogroup", { name: "Justify" });
-    expect(await hintOf("Justify")).toMatch(/^Justify content/);
+    expect(await hintOf("Justify")).toMatch(/^How .*justify-content$/);
     const start = within(group).getByRole("radio", { name: "Start" });
     expect(start.getAttribute("data-icon")).toBe("AlignVerticalJustifyStart");
 
@@ -4851,7 +4851,7 @@ describe("naming the place a value came from", () => {
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("H2 · site text");
+      ).toBe("H2 · default text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4860,7 +4860,7 @@ describe("naming the place a value came from", () => {
         } as never,
         editing as never
       )?.text;
-      expect(text).toBe("From Site text: Body");
+      expect(text).toBe("From Default text: Body");
       // A heading's weight is the element's own default, not a row's.
       expect(
         sourceFor(
@@ -6157,7 +6157,7 @@ describe("an image's fit", () => {
     )!;
     fireEvent.pointerMove(row.querySelector(".nx-inspector__field")!);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toMatch(/^Object fit/);
+    expect(tip.textContent).toMatch(/^How the picture fills .*object-fit/);
   });
 });
 

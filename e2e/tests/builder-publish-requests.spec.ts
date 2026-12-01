@@ -177,7 +177,7 @@ async function surveysSince(cdp: CDPSession): Promise<number> {
 async function editLead(page: Page, text: string): Promise<void> {
   await canvasBlock(page, LEAD).click();
   const field = page
-    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("complementary", { name: "Right panel" })
     .getByRole("textbox", { name: "Text" });
   await field.fill(text);
   await page.keyboard.press("Tab");

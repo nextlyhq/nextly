@@ -42,7 +42,7 @@ async function openType(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: "Type" }).click();
+  await panel.getByRole("tab", { name: "Text" }).click();
   return panel;
 }
 
@@ -111,7 +111,7 @@ test("the Fonts header lines up with the other headers, with Manage fonts… at 
   const back = panel.getByRole("button", { name: "Back to Design" });
   await expect(back).toBeFocused();
   await back.click();
-  await expect(panel.getByRole("tab", { name: "Type" })).toHaveAttribute(
+  await expect(panel.getByRole("tab", { name: "Text" })).toHaveAttribute(
     "aria-selected",
     "true"
   );

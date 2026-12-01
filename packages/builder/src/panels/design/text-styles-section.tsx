@@ -529,7 +529,7 @@ function TextStyleRow({
               {row.locked ? <Lock aria-hidden="true" size={11} /> : null}
               {option.pair}
             </span>
-            {/* The row's name, in one element, as a Site text row's is: text
+            {/* The row's name, in one element, as a Default text row's is: text
                 rather than an aria-label, which would have to hold every
                 drawn word, the sample included, wherever the row is seen. */}
             <span className="nx-sr-only">{named}</span>

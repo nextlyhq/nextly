@@ -1056,7 +1056,8 @@ function GridRows({
                 ? arrange.columns.min
                 : String(arrange.columns.count)
           }
-          placeholder={fit ? "12rem" : "Auto"}
+          // Emptied, either way it reads Auto: no made-up width.
+          placeholder="Auto"
           onCommit={text => {
             const columns = columnsTyped(text, fit);
             if (columns !== "refused") {

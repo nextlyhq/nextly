@@ -111,13 +111,13 @@ const SITE: SiteTokenSet = resolveSiteTokens({
 
 /** The Site text section of the Type tab. */
 function section(): HTMLElement {
-  return screen.getByRole("region", { name: "Site text" });
+  return screen.getByRole("region", { name: "Default text" });
 }
 
 /** A Site text row's button, by its name after "Site text: ". */
 function siteRow(name: RegExp): HTMLElement {
   return within(section()).getByRole("button", {
-    name: new RegExp(`^Site text: ${name.source.replace(/^\^/, "")}`),
+    name: new RegExp(`^Default text: ${name.source.replace(/^\^/, "")}`),
   });
 }
 
@@ -137,7 +137,7 @@ describe("the Site text rows", () => {
   it("names each row by its own text, with no label laid over the sample it draws", () => {
     render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
     const rows = within(section()).getAllByRole("button", {
-      name: /^Site text: /,
+      name: /^Default text: /,
     });
     expect(rows).toHaveLength(10);
     for (const row of rows) {
@@ -154,7 +154,7 @@ describe("the Site text rows", () => {
   it("has one row each for Body, the six headings, Links, Buttons and Captions, each with its pair", () => {
     render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
     const rows = within(section()).getAllByRole("button", {
-      name: /^Site text: (Body|Heading [1-6]|Links|Buttons|Captions)\b/,
+      name: /^Default text: (Body|Heading [1-6]|Links|Buttons|Captions)\b/,
     });
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringContaining("Body"),
@@ -195,7 +195,7 @@ describe("the Site text rows", () => {
 
   it("is only on the Type tab", () => {
     render(<Hosted tokens={SITE} groups={["colours"]} />);
-    expect(screen.queryByRole("region", { name: "Site text" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Default text" })).toBeNull();
   });
 });
 
@@ -434,7 +434,7 @@ describe("removing a type size a row uses", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "Remove" }));
     expect(
       await within(editor).findByText(
-        "Display is used by Site text: Heading 1, so it can't be removed. Point that row at another type size first."
+        "Display is used by Default text: Heading 1, so it can't be removed. Point that row at another type size first."
       )
     ).toBeDefined();
     expect(
@@ -511,7 +511,7 @@ describe("a row following a text style", () => {
     await waitFor(() =>
       expect(
         within(section()).getByRole("button", {
-          name: "Site text: Heading 1 uses Display",
+          name: "Default text: Heading 1 uses Display",
         })
       ).toBe(siteRow(/^Heading 1/))
     );

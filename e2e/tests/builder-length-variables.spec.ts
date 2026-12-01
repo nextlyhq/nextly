@@ -201,7 +201,7 @@ test("a type size picked for a heading is stored as a reference, and follows the
     await openDesign(page);
     await page
       .getByRole("region", { name: "Design panel" })
-      .getByRole("tab", { name: /^Type/ })
+      .getByRole("tab", { name: /^Text/ })
       .click();
     // A first visit opens only the tab's first section: open the type scale.
     await openTextTabGroup(

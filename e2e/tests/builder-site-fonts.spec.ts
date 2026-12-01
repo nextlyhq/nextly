@@ -183,7 +183,7 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   // Named by its fold button, "Fonts, 2", as every folding section is.
   const fonts = panel.getByRole("region", { name: /^Fonts, \d+$/ });
   await expect(fonts).toBeVisible({ timeout: 30_000 });

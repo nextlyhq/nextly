@@ -48,6 +48,7 @@ import {
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
+import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { HeldByLock } from "../held-by-lock";
 import {
@@ -419,7 +420,9 @@ function pickKey(pick: LinkPick): string | undefined {
 function triggerLabel(label: string, words: ChipWords | undefined): string {
   // The placeholder's own words, so someone who says what they see
   // reaches it; the search field it opens says it in full.
-  if (words === undefined) return `${label}: search or paste a link`;
+  if (words === undefined) {
+    return `${label}: ${LINK_WORDS.linkPlaceholder.toLowerCase()}`;
+  }
   const detail = words.detail === undefined ? "" : `, ${words.detail}`;
   return `${label}: ${words.title}${detail}. Change`;
 }
@@ -436,11 +439,11 @@ function TriggerContent({
         <Link2 aria-hidden="true" size={14} className="nx-link-pick__icon" />
         <span
           className="nx-link-pick__placeholder"
-          // Short enough for the control column; the search field it opens
-          // says it in full.
-          title="Search pages or paste a link"
+          // The link box's one placeholder; cut with an ellipsis where the
+          // control column is narrow, and said in full as its tooltip.
+          title={LINK_WORDS.linkPlaceholder}
         >
-          Search or paste a link
+          {LINK_WORDS.linkPlaceholder}
         </span>
       </>
     );
@@ -563,27 +566,7 @@ function LinkControl({
     setOpen(next);
   };
 
-  // The list, and whether a letter typed on the trigger is waiting for the
-  // list's search to take focus.
-  const content = React.useRef<HTMLDivElement | null>(null);
-  const searchWaits = React.useRef(false);
-  // Focus goes into the search with the caret after what was typed, where
-  // the popover's own focusing would select it all and let the next letter
-  // replace it. Whether the list opens with the letter (below, as it mounts)
-  // or was already open (here, once the letter is drawn).
-  const focusSearchAtEnd = (): boolean => {
-    const field = content.current?.querySelector<HTMLInputElement>(
-      'input[role="combobox"]'
-    );
-    if (field === null || field === undefined) return false;
-    searchWaits.current = false;
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-    return true;
-  };
-  useIsomorphicLayoutEffect(() => {
-    if (open && searchWaits.current) focusSearchAtEnd();
-  });
+  const early = useEarlyLetters(open, openWith, setTyped);
 
   const choose = (option: LinkOption): void => {
     const pick = pickOf(option, byReference);
@@ -621,13 +604,7 @@ function LinkControl({
                 // A letter typed here, as when typing starts the moment the
                 // field is clicked and before its search has focus, starts
                 // the search rather than being lost or taken as a shortcut.
-                if (typesALetter(event)) {
-                  event.preventDefault();
-                  const letter = event.key;
-                  if (!open) openWith(true);
-                  setTyped(was => (open ? was + letter : letter));
-                  searchWaits.current = true;
-                }
+                early.onTriggerKey(event);
               }}
             >
               <TriggerContent words={words} />
@@ -649,13 +626,11 @@ function LinkControl({
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
       <BuilderPopoverContent
-        ref={content}
+        ref={early.content}
         align="end"
         sideOffset={4}
         className="nx-link-pick__popover"
-        onOpenAutoFocus={event => {
-          if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
-        }}
+        onOpenAutoFocus={early.onOpenAutoFocus}
       >
         <LinkList
           label={label}
@@ -668,6 +643,59 @@ function LinkControl({
       </BuilderPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Letters typed on a picker's trigger before its search has focus, as when
+ * typing starts the moment the trigger is pressed: they start the search
+ * rather than being lost or taken as a shortcut, and focus goes into the
+ * search with the caret after them. `content` goes on the list's popover,
+ * `onTriggerKey` on the trigger and `onOpenAutoFocus` on the popover.
+ */
+function useEarlyLetters(
+  open: boolean,
+  openWith: (next: boolean) => void,
+  setTyped: React.Dispatch<React.SetStateAction<string>>
+): {
+  readonly content: React.RefObject<HTMLDivElement | null>;
+  readonly onTriggerKey: (event: React.KeyboardEvent) => void;
+  readonly onOpenAutoFocus: (event: Event) => void;
+} {
+  // The list, and whether a letter typed on the trigger is waiting for the
+  // list's search to take focus.
+  const content = React.useRef<HTMLDivElement | null>(null);
+  const searchWaits = React.useRef(false);
+  // Focus goes into the search with the caret after what was typed, where
+  // the popover's own focusing would select it all and let the next letter
+  // replace it. Whether the list opens with the letter (below, as it mounts)
+  // or was already open (here, once the letter is drawn).
+  const focusSearchAtEnd = (): boolean => {
+    const field = content.current?.querySelector<HTMLInputElement>(
+      'input[role="combobox"]'
+    );
+    if (field === null || field === undefined) return false;
+    searchWaits.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    return true;
+  };
+  useIsomorphicLayoutEffect(() => {
+    if (open && searchWaits.current) focusSearchAtEnd();
+  });
+  return {
+    content,
+    onTriggerKey: event => {
+      if (!typesALetter(event)) return;
+      event.preventDefault();
+      const letter = event.key;
+      if (!open) openWith(true);
+      setTyped(was => (open ? was + letter : letter));
+      searchWaits.current = true;
+    },
+    onOpenAutoFocus: event => {
+      if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
+    },
+  };
 }
 
 /**
@@ -722,21 +750,25 @@ export function LinkPicker({
   readonly children: React.ReactElement;
 }): React.JSX.Element {
   const [typed, setTyped] = React.useState("");
+  const openWith = (next: boolean): void => {
+    if (next) setTyped("");
+    onOpenChange(next);
+  };
+  // A letter typed on the trigger before the search has focus starts the
+  // search, as on the Link field.
+  const early = useEarlyLetters(open, openWith, setTyped);
   return (
-    <Popover
-      open={open}
-      onOpenChange={next => {
-        if (next) setTyped("");
-        onOpenChange(next);
-      }}
-      modal={false}
-    >
+    <Popover open={open} onOpenChange={openWith} modal={false}>
       {asTrigger ? (
-        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverTrigger asChild onKeyDown={early.onTriggerKey}>
+          {children}
+        </PopoverTrigger>
       ) : (
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
       <BuilderPopoverContent
+        ref={early.content}
+        onOpenAutoFocus={early.onOpenAutoFocus}
         align="start"
         sideOffset={4}
         className="nx-link-pick__popover"
@@ -798,15 +830,13 @@ function listStatus(
   typed: string,
   listed: boolean
 ): string | undefined {
-  if (find === undefined) return "Type or paste an address.";
+  if (find === undefined) return `${LINK_WORDS.pasteLink}.`;
   if (targets.kind === "loading") return listed ? undefined : "Searching…";
   if (targets.kind === "failed") {
     return "Pages couldn't be searched. Try again in a moment.";
   }
   if (targets.kind !== "found" || targets.targets.length > 0) return undefined;
-  return typed.trim() === ""
-    ? "No pages yet. Type or paste an address."
-    : "No pages match.";
+  return typed.trim() === "" ? LINK_WORDS.noPagesPasteLink : "No pages match.";
 }
 
 /** Where an arrow key moves the active row, or `undefined` for any other key. */
@@ -816,14 +846,14 @@ function stepFrom(key: string, at: number, last: number): number | undefined {
   return undefined;
 }
 
-/** A row's words: "Use … as a URL", or a page's title and its address or the reason it can't be used. */
+/** A row's words: "Use … as the link", or a page's title and its address or the reason it can't be used. */
 function OptionWords({ option }: { option: LinkOption }): React.JSX.Element {
   if (option.kind === "address") {
     return (
       <>
         <AddressIcon kind={linkKindOf(option.href) ?? "web"} />
         <span className="nx-link-pick__option-title">
-          Use &ldquo;{option.href}&rdquo; as a URL
+          {offerAsTheLink(option.href)}
         </span>
       </>
     );
@@ -973,7 +1003,9 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? "Paste a link" : "Search pages or paste a link"
+            find === undefined
+              ? LINK_WORDS.pasteLink
+              : LINK_WORDS.linkPlaceholder
           }
           autoComplete="off"
           spellCheck={false}
@@ -1055,6 +1087,7 @@ function LinkOptions({
   onRel: (next: string | undefined) => void;
 }): React.JSX.Element {
   const bodyId = React.useId();
+  const headingId = React.useId();
   const [open, setOpen] = React.useState(() => relTokens(rel).length > 0);
   const others = relOthers(rel);
   const set = REL_FLAGS.filter(flag => relHas(rel, flag.token));
@@ -1083,14 +1116,18 @@ function LinkOptions({
         <div
           id={bodyId}
           role="group"
-          aria-label="Link options"
+          aria-labelledby={headingId}
           className="nx-link-options__body"
         >
+          <p id={headingId} className="nx-link-options__heading">
+            {LINK_WORDS.tellSearchEngines}
+          </p>
           <div className="nx-link-options__flags">
             {REL_FLAGS.map(flag => (
               <RelFlag
                 key={flag.token}
                 label={flag.label}
+                hint={flag.hint}
                 checked={relHas(rel, flag.token)}
                 disabled={disabled}
                 onChange={on => onRel(relWith(rel, flag.token, on))}
@@ -1100,7 +1137,7 @@ function LinkOptions({
           {others.length === 0 ? null : (
             <ul
               className="nx-link-options__others"
-              aria-label="Other link relationships"
+              aria-label={LINK_WORDS.alsoTells}
             >
               {others.map(token => (
                 <li key={token} className="nx-link-options__token">
@@ -1123,28 +1160,38 @@ function LinkOptions({
   );
 }
 
-/** One `rel` flag: a checkbox and the word that names it. */
+/**
+ * One `rel` flag: a checkbox, the words that name it, and the line under
+ * them saying what it tells search engines, read with the checkbox.
+ */
 function RelFlag({
   label,
+  hint,
   checked,
   disabled,
   onChange,
 }: {
   label: string;
+  hint: string;
   checked: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;
 }): React.JSX.Element {
   const id = React.useId();
+  const hintId = React.useId();
   return (
     <div className="nx-link-options__flag">
       <Checkbox
         id={id}
         checked={checked}
         disabled={disabled}
+        aria-describedby={hintId}
         onCheckedChange={next => onChange(next === true)}
       />
       <Label htmlFor={id}>{label}</Label>
+      <p id={hintId} className="nx-inspector__note nx-link-options__hint">
+        {hint}
+      </p>
     </div>
   );
 }

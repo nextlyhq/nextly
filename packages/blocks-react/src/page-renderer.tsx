@@ -794,6 +794,12 @@ export function PageRenderer({
   // tree that renders — which reads those states rather than recomputing them.
   // One pass for the whole render, shared by the page's bindings and every
   // list item's, so each formatter is built once.
+  // Every site-level input BOTH compiles read, resolved once. See
+  // `sharedStyleInputs` for why one resolution rather than one per consumer.
+  // Before the read: a component copy wears the block style its style
+  // property names from the same styles the page is compiled with.
+  const siteInput = siteStyles === false ? undefined : siteStyles;
+  const shared = sharedStyleInputs(styleContext, siteInput);
   const { bindingRun, stages } = rendererReading(
     {
       document,
@@ -805,6 +811,7 @@ export function PageRenderer({
       prepared,
       itemHiddenAs,
       entryJudged,
+      namedClasses: shared.namedClasses ?? undefined,
     },
     pageContext,
     resolver
@@ -989,10 +996,6 @@ export function PageRenderer({
   // the scope lives on the artifact, the caps come from this prop, and a
   // caller's own fetch predicate needs an identity before a stored sheet can be
   // judged against it.
-  const siteInput = siteStyles === false ? undefined : siteStyles;
-  // Every site-level input BOTH compiles read, resolved once. See
-  // `sharedStyleInputs` for why one resolution rather than one per consumer.
-  const shared = sharedStyleInputs(styleContext, siteInput);
   const pageStyleContext = withCustomCss(
     pageCompileContext(styleContext, siteInput, shared),
     customCss
@@ -1247,7 +1250,10 @@ type ReadingProps = Pick<
   | "prepared"
   | "itemHiddenAs"
   | "entryJudged"
->;
+> & {
+  /** The site's styles the page is drawn with, for a copy's block style. */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
+};
 
 /**
  * What a renderer reads its document into: its binding pass and the read
@@ -1276,6 +1282,9 @@ function rendererReading(
       resolver,
       limits: props.limits,
       styleContext: props.styleContext,
+      ...(props.namedClasses === undefined
+        ? {}
+        : { namedClasses: props.namedClasses }),
       definitions: props.definitions,
       ...(bindingRun === undefined ? {} : { bindings: bindingRun }),
       // An editor drawing a list item's hidden block keeps such blocks for

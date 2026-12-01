@@ -328,7 +328,7 @@ describe("a Form's After sending", () => {
     // address.
     expect(
       screen.getByRole("button", {
-        name: "Page: search or paste a link",
+        name: "Page: search pages or paste a link",
       })
     ).toBeDefined();
     expect(screen.queryByLabelText("Message")).toBeNull();
