@@ -322,7 +322,10 @@ test("at the panel's narrowest the bar fits, and the tab with a selection passes
       await expectNoAxeViolations(page, {
         include: '[aria-label="Design panel"]',
       });
-      await panel.screenshot({
+      // The bar sits pinned at the panel's foot: the capture is the window,
+      // with the bar scrolled into it.
+      await bar(panel).scrollIntoViewIfNeeded();
+      await page.screenshot({
         path: test.info().outputPath(`colour-select-1440-${theme}.png`),
       });
 
@@ -351,7 +354,10 @@ test("at the panel's narrowest the bar fits, and the tab with a selection passes
           panelBox.x + panelBox.width + 1
         );
       }
-      await panel.screenshot({
+      // The bar sits pinned at the panel's foot: the capture is the window,
+      // with the bar scrolled into it.
+      await bar(panel).scrollIntoViewIfNeeded();
+      await page.screenshot({
         path: test.info().outputPath(`colour-select-240-${theme}.png`),
       });
       await page.keyboard.press("Escape");
