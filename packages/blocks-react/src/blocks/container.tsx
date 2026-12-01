@@ -27,6 +27,7 @@ import {
   CONTENT_WIDTH_PROPERTY,
 } from "@nextlyhq/blocks-engine";
 import type {
+  AnyBlockDefinition,
   ContentModel,
   PropSchema,
   RemotePatternInput,
@@ -324,6 +325,21 @@ function linkPropsOf(props: ContainerProps) {
  */
 function isLinked(props: ContainerProps): boolean {
   return canLink(linkPropsOf(props));
+}
+
+/**
+ * Whether a block draws a stretched link: a linkable preset (one drawn by
+ * {@link renderLinkableContainer}, so Box, Card, Column and any preset built
+ * the same way) holding a link it would draw. The page's compile asks it to
+ * keep the container the box its link fills, whatever Position it stores
+ * (`styles-linked-position`), and the editor asks it to say so beside
+ * Position, so the page and the panel agree on which blocks those are.
+ */
+export function drawsStretchedLink(
+  definition: AnyBlockDefinition | undefined,
+  props: ContainerProps
+): boolean {
+  return definition?.render === renderLinkableContainer && isLinked(props);
 }
 
 /**

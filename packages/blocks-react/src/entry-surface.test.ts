@@ -35,6 +35,7 @@ import * as typographyDefaultsModule from "./blocks/typography-defaults";
 import * as formModule from "./blocks/form";
 import * as formFieldsModule from "./blocks/form-fields";
 import * as headingAnchorsModule from "./blocks/heading-anchors";
+import * as containerModule from "./blocks/container";
 import * as containerRootModule from "./blocks/container-root";
 import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
@@ -199,6 +200,28 @@ const SOURCE_MODULES: ReadonlyArray<{
     // host assembling its own compile context reaches the same answer the
     // renderer does rather than spreading the record in by hand.
     internal: [],
+  },
+  {
+    name: "blocks/container",
+    module: containerModule,
+    // Whether a block draws a stretched link is public, for the editor to say
+    // that a linked container's Default Position is drawn as Relative. The
+    // presets' props, styles and renderers are the core blocks' own.
+    internal: [
+      "CONTAINER_CHILD_GAP",
+      "CONTAINER_SUPPORTS",
+      "CONTAINER_TAGS",
+      "CONTENT_WIDTH_CLASS",
+      "CONTENT_WIDTH_PROPS",
+      "LINKABLE_BASE_STYLE",
+      "containerContentModel",
+      "containerLinkProps",
+      "linkableContentModel",
+      "renderContainer",
+      "renderLinkableContainer",
+      "rootTagOf",
+      "withContentWidth",
+    ],
   },
   {
     name: "blocks/container-root",
@@ -804,6 +827,10 @@ describe("the root entry", () => {
       // Which provider an Embed's link is from, by the block's own table:
       // the editor says what it found and the thumbnail copy fetches from it.
       "detectEmbed",
+      // Added deliberately: whether a block draws a stretched link, so the
+      // editor says a linked container's Default Position is drawn as
+      // Relative, as the page's compile draws it.
+      "drawsStretchedLink",
       "emptyDataProvider",
       "fetchPolicyLabel",
       // The image and embed blocks' one filter on an address, public so a
