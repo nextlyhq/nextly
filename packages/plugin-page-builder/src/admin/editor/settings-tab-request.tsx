@@ -31,7 +31,7 @@ export interface SettingsTabRequest {
   readonly takeSite: () => boolean;
   /** How many times Page settings has closed. */
   readonly closed: number;
-  /** Counts a close of Page settings. */
+  /** Counts a close of Page settings, and ends an ask for Site settings. */
   readonly noteClosed: () => void;
 }
 
@@ -67,7 +67,13 @@ export function useSettingsTabRequestState(
         return asked;
       },
       closed,
-      noteClosed: () => setClosed(count => count + 1),
+      noteClosed: () => {
+        // An ask for Site settings ends with the Page settings it opened, so
+        // one closed before the site's settings were read is never taken by
+        // a later opening.
+        pendingSite.current = false;
+        setClosed(count => count + 1);
+      },
     }),
     [openSettings, closed]
   );
