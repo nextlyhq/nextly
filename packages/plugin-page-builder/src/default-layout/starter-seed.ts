@@ -102,9 +102,8 @@ export async function removeStarterComponents(
  * The pages a starter header's Menu links to: the site's published pages,
  * at most as many as the header shows, oldest first (ties in id order), as
  * a visitor read them in the list of pages the starter held before. Read
- * as the system, ids only: a header made by someone who may not read pages
- * still links what visitors see, and each link's title and address are
- * read as the visitor when the page is drawn.
+ * as the system, ids only, whoever makes the header: each link's title and
+ * address are read as the visitor when the page is drawn.
  */
 export async function starterHeaderPageIds(
   nextly: Pick<DefaultLayoutDirectApi, "find">,

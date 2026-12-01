@@ -4,8 +4,9 @@
  * header's place, and only on the canvas, never on the published page.
  * "Create a header" makes one from the starter's design (the site's name, a
  * Menu of its published pages and "Contact us", as a new site's starter
- * header), puts it in the default and opens it in place; "Use a component" puts a chosen one there;
- * an author who may not publish sets is told who can.
+ * header), puts it in the default and opens it in place; "Use a component"
+ * puts a chosen one there; an author who may not publish sets is told who
+ * can.
  *
  * Each case makes a set holding nothing the default, made before any header
  * is published here, so a first published header never fills the fresh

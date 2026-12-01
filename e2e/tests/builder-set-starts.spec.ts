@@ -161,9 +161,12 @@ for (const [label, expectHeader] of [
     await expect(
       settings(page).getByRole("textbox", { name: "Name", exact: true })
     ).toHaveValue(name);
-    await expect(await region(page, "header")).toHaveCount(
-      expectHeader ? 1 : 0
-    );
+    const header = await region(page, "header");
+    await expect(header).toHaveCount(expectHeader ? 1 : 0);
+    // The starter header's design: its page links one Menu.
+    if (expectHeader) {
+      await expect(header.locator("nav")).toHaveCount(1, { timeout: 30_000 });
+    }
     // Back to the page it was asked from.
     await expect(
       page.getByRole("button", { name: `Back to Harbour page ${STAMP}` })

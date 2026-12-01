@@ -653,7 +653,7 @@ describe.each(getConfiguredTestDialects())(
         expect(JSON.stringify(content)).toContain('"label":"Contact us"');
       });
 
-      it("links the site's published pages from its Menu, oldest first, by reference, for a creator who may not read pages", async () => {
+      it("links the site's published pages from its Menu, oldest first, by reference", async () => {
         const first = await page("Create first", "published");
         await page("Create draft", "draft");
         const second = await page("Create second", "published");
