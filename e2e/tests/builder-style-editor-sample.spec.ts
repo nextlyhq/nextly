@@ -12,6 +12,9 @@
  * - The sample follows the page preview's mode and the device edited.
  * - "Back to block editing" is reached and pressed from the keyboard.
  * - The editor, sample shown, passes the accessibility check in both themes.
+ * - A shared style opened from Design's Shared styles shows its sample on a
+ *   Box holding a heading and text while nothing on the page wears it, and
+ *   its ⋯ menu's Duplicate makes a copy one Undo takes away again.
  */
 import {
   expect,
@@ -59,6 +62,31 @@ async function storeClasses(
   });
   expect(stored.ok(), `storing the block styles: ${stored.status()}`).toBe(
     true
+  );
+}
+
+/** A shared style the site made, worn by nothing on the page. */
+const CARD_LOOK = {
+  id: "e2e-card-look",
+  slug: "card-look",
+  label: "Card look",
+  orderIndex: 200,
+  styles: { base: { base: { opacity: 0.6 } } },
+};
+
+/** A shared style's row in Design's Styles tab. */
+const sharedRow = (page: Page, name: string) =>
+  page
+    .getByRole("region", { name: "Design panel" })
+    .getByRole("button", { name: new RegExp(`^${name},`) });
+
+/** The next stored write of the site style. */
+function styleWrite(page: Page) {
+  return page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname === SITE_STYLE &&
+      ["PATCH", "PUT"].includes(response.request().method()) &&
+      response.ok()
   );
 }
 
@@ -237,7 +265,10 @@ test.describe("a block style's sample", () => {
     expect(now.focus).toBe(was.focus);
     expect(now.active).toBe(was.active);
     expect(now.disabled).toBe(was.disabled);
+    // Let the held write land before the stored styles are put back.
+    const stored = styleWrite(page);
     release();
+    await stored;
   });
 
   test("a typed border width is the sample's border before it is stored, and is stored on all four sides", async ({
@@ -386,4 +417,69 @@ test.describe("a block style's sample", () => {
       await expectNoAxeViolations(page, { include: ".nx-look-inspector" });
     });
   }
+
+  test("a shared style opens in the style editor from Styles, drawn on a Box with a heading and text", async ({
+    page,
+  }) => {
+    await storeClasses(page.request, [...before, CARD_LOOK]);
+    await openEditorWith(page, [heading], heading.id);
+    await openStyles(page);
+    await sharedRow(page, "Card look").click();
+    const bar = page.getByRole("group", { name: "Editing Card look" });
+    await expect(bar).toContainText(
+      "Changes every block using Card look, on every page"
+    );
+    const frame = page.frameLocator(
+      'iframe[title="Sample of Card look in each state"]'
+    );
+    const box = frame
+      .locator('[data-sample-state="base"] [data-nx-node]')
+      .first();
+    await expect(box.locator("h2")).toHaveText("A section title");
+    await expect(box.locator("p")).toHaveText("A paragraph of text.");
+    expect(
+      await box.evaluate(element => getComputedStyle(element).opacity)
+    ).toBe("0.6");
+    // Back from the keyboard, as a block style's editor goes back.
+    await bar.getByRole("button", { name: /^Back to block editing/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(bar).toHaveCount(0);
+  });
+
+  test("Duplicate in a shared style's ⋯ menu makes a copy, and one Undo takes it away", async ({
+    page,
+  }) => {
+    const copy: Stored = { label: "Card look copy" };
+    await storeClasses(page.request, [
+      ...before,
+      CARD_LOOK,
+      // A copy's name already taken: the next one is made.
+      { ...CARD_LOOK, id: "e2e-card-copy", slug: "card-look-copy", ...copy },
+    ]);
+    await openEditorWith(page, [heading], heading.id);
+    await openStyles(page);
+    await page
+      .getByRole("button", { name: "More actions for Card look", exact: true })
+      .click();
+    const made = styleWrite(page);
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    await made;
+    const copies = async () =>
+      (await storedClasses(page.request)).filter(entry =>
+        String(entry.label).startsWith("Card look copy")
+      );
+    await expect
+      .poll(async () =>
+        (await copies()).map(entry => [entry.label, entry.slug])
+      )
+      .toEqual([
+        ["Card look copy", "card-look-copy"],
+        ["Card look copy 2", "card-look-copy-2"],
+      ]);
+
+    const undone = styleWrite(page);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await undone;
+    await expect.poll(async () => (await copies()).length).toBe(1);
+  });
 });
