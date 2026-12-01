@@ -82,6 +82,7 @@ import {
 } from "./design-group-toggle";
 import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
+import type { ColoursShared } from "./paste-colours";
 import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
 import {
   StarterValues,
@@ -251,6 +252,8 @@ export interface VariablesHeader {
   readonly controls: React.JSX.Element;
   /** What an import or an export reports, and the import's preview. */
   readonly overlays: React.JSX.Element;
+  /** The group last opened, and Paste colors, for the Colours tab. */
+  readonly colours: ColoursShared;
 }
 
 /**
@@ -285,6 +288,7 @@ export function useVariablesHeader({
     mode,
     controls: <div className="nx-vars__controls">{transfer.menu}</div>,
     overlays: transfer.overlays,
+    colours: transfer.colours,
   };
 }
 
@@ -360,7 +364,13 @@ function VariablesView({
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
   // The pinned "Add color", starting on the group last opened or added to.
-  const pinned = usePinnedAdd(hosted.folds, tokens, add, commitFrom);
+  const pinned = usePinnedAdd(
+    hosted.folds,
+    tokens,
+    add,
+    commitFrom,
+    header.colours
+  );
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
   // A row just added stays shown while its editor is open, though the
@@ -494,6 +504,7 @@ function VariablesView({
                   searching={searching}
                   suppliedOf={identity => suppliedFor(supplied, identity)}
                   startGroup={pinned.startGroup}
+                  colours={header.colours}
                   onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
                   onAdd={pinned.onAdd}
                 />

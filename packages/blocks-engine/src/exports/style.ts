@@ -226,6 +226,9 @@ export { isRawColour } from "../style/raw-colour";
 // The code name a name as written makes: the one rule for the Design
 // panel's new variable and an imported name with spaces. @experimental
 export { codeNameOf } from "../style/colour-text";
+// One pasted line read as a colour, the reader an imported string goes
+// through too, so Paste colors and import accept the same. @experimental
+export { readColourLine, type ColourLine } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {

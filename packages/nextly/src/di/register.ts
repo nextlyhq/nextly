@@ -239,7 +239,10 @@ import {
   installedBuilderEntities,
   publishBuilderExtensions,
 } from "../plugins/extended-types";
-import { reportUserMenuItemProblems } from "../plugins/header-item";
+import {
+  reportUserMenuItemProblems,
+  reportUserMenuOverflow,
+} from "../plugins/header-item";
 import { setInitializedPlugins } from "../plugins/initialized-plugins";
 import {
   collectCustomPermissions,
@@ -2041,6 +2044,12 @@ function logRegisteredPlugins(
   // Beside it for the same reason: a malformed person's-menu item is left
   // out of the menu without a word otherwise.
   reportUserMenuItemProblems(transformedConfig.plugins, logger);
+  // And which well-formed ones the admin moves to Help, past the menu's two.
+  reportUserMenuOverflow(
+    transformedConfig.plugins,
+    transformedConfig.admin?.pluginOverrides,
+    logger
+  );
 
   // Once per start, here rather than in the admin metadata, which is built on
   // every request. Reported in development only and never thrown: the value

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The Colours tab's foot: "+ Add color", "New group" and the "Show built-in
- * colors" switch, in that order, after the last group; on the Colours tab
- * only.
+ * The Colours tab's foot: "+ Add color", "New group", "Paste colors…" and
+ * the "Show built-in colors" switch, in that order, after the last group; on
+ * the Colours tab only. "Paste colors…" isn't offered to a reader.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
@@ -50,8 +50,10 @@ const SITE: SiteTokenSet = {
 
 function Panel({
   groups,
+  readOnly = false,
 }: {
   groups: readonly VariableGroup[];
+  readOnly?: boolean;
 }): React.JSX.Element {
   return (
     <TokensPanel
@@ -59,6 +61,7 @@ function Panel({
       currentTokens={() => SITE}
       onChange={() => undefined}
       groups={groups}
+      readOnly={readOnly}
     />
   );
 }
@@ -67,7 +70,7 @@ const follows = (a: Element, b: Element): boolean =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 describe("the Colours tab's foot", () => {
-  it("holds Add color, New group and the switch, in order, after the last group", () => {
+  it("holds Add color, New group, Paste colors… and the switch, in order, after the last group", () => {
     render(<Panel groups={["colours"]} />);
     const foot = document.querySelector(".nx-colours-foot");
     expect(foot).not.toBeNull();
@@ -76,14 +79,22 @@ describe("the Colours tab's foot", () => {
     const setting = screen.getByRole("switch", {
       name: "Show built-in colors",
     });
-    for (const part of [add, group, setting]) {
+    const paste = screen.getByRole("button", { name: "Paste colors…" });
+    for (const part of [add, group, paste, setting]) {
       expect(foot?.contains(part)).toBe(true);
     }
     expect(follows(add, group)).toBe(true);
-    expect(follows(group, setting)).toBe(true);
+    expect(follows(group, paste)).toBe(true);
+    expect(follows(paste, setting)).toBe(true);
+    expect(paste.getAttribute("aria-haspopup")).toBe("dialog");
     const last = screen.getByRole("button", { name: "Add color to Text" });
     expect(follows(last, add)).toBe(true);
     expect(add.getAttribute("aria-haspopup")).toBe("dialog");
+  });
+
+  it("offers no Paste colors to a reader", () => {
+    render(<Panel groups={["colours"]} readOnly />);
+    expect(screen.queryByRole("button", { name: "Paste colors…" })).toBeNull();
   });
 
   it("is not drawn on another tab", () => {

@@ -62,7 +62,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { propertyTip } from "../../glossary/property-tips";
-import { GAP_WORDS } from "../../glossary/words";
+import { GAP_WORDS, IMAGE_FIT_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -126,6 +126,13 @@ export interface StyleInspectionOptions extends StyleControlOptions {
    * element drawn); before that, every property is treated as applying.
    */
   readonly media?: boolean;
+  /**
+   * Whether that media is a picture (an image, or a picture element the block
+   * draws), which names its fit "Image fit". Otherwise it is plainly "Fit":
+   * on an Embed's frame or a video, and wherever nothing says what the block
+   * draws, as a block style edited from Design, with no block on the canvas.
+   */
+  readonly picture?: boolean;
   /**
    * The styles the controls read, when they are not the node's own: a shared
    * style the block wears, chosen as the target. The node's own otherwise.
@@ -1027,7 +1034,7 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   justifyContent: "Justify",
   alignItems: "Align",
   textTransform: "Letter case",
-  objectFit: "Fit",
+  objectFit: IMAGE_FIT_WORDS.imageFit,
   // Which part of the picture stays in view: what an author is choosing.
   objectPosition: "Focal point",
   // In an Accordion's own Icon section, where "Disclosure" says nothing an
@@ -1134,7 +1141,11 @@ function inspectProperty(
     // told only the path would answer for whichever asked first.
     variantAt: path => options.variantAt?.(property, path),
   });
-  const short = SHORT_LABELS[property];
+  // The fit is named for a picture only where the block is known to draw one.
+  const short =
+    property === "objectFit" && options.picture !== true
+      ? IMAGE_FIT_WORDS.mediaFit
+      : SHORT_LABELS[property];
   const label = short ?? fieldLabel(property);
   return {
     property,

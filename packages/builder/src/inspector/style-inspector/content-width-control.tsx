@@ -28,6 +28,7 @@ import {
 import { Input } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { changeForThis, SIZE_WORDS } from "../../glossary/words";
 import {
   focusAfterUnlink,
   VariableChip,
@@ -117,6 +118,11 @@ export interface ContentWidthControlProps {
   readonly variables: readonly SiteVariable[];
   /** Why it can't be changed here, when it can't. */
   readonly held: string | undefined;
+  /**
+   * The block's name, as the line under the choices names it: "this box",
+   * "Change for this box", and on a Section "this section".
+   */
+  readonly blockName: string;
   readonly onContained: (contained: boolean) => void;
   /** A width of its own, or `undefined` to use the site's. */
   readonly onWidth: (width: StoredWidth | undefined) => void;
@@ -339,6 +345,7 @@ export function ContentWidthControl({
   tokens,
   variables,
   held,
+  blockName,
   onContained,
   onWidth,
 }: ContentWidthControlProps): React.JSX.Element {
@@ -360,7 +367,7 @@ export function ContentWidthControl({
     >
       <div className="nx-inspector__field">
         <span className="nx-inspector__field-name" id={labelId}>
-          Content width
+          {SIZE_WORDS.contentWidth}
         </span>
         <WidthChoices
           contained={contained}
@@ -375,7 +382,9 @@ export function ContentWidthControl({
         ) : (
           <>
             Boxed to <b>{own ? widthWords(width, variables) : siteWords}</b>
-            {own ? " · this section · " : " · site default · "}
+            {own
+              ? ` · this ${blockName.toLowerCase()} · `
+              : " · site default · "}
             <button
               type="button"
               className="nx-content-width__action"
@@ -389,7 +398,7 @@ export function ContentWidthControl({
                 }
               }}
             >
-              {own ? "Use site default" : "Change for this section"}
+              {own ? "Use site default" : changeForThis(blockName)}
             </button>
           </>
         )}
