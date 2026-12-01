@@ -70,6 +70,7 @@ export const PAGES_SEARCH_PARAMS = {
   q: "q",
   limit: "limit",
   exclude: "exclude",
+  refs: "refs",
   before: "before",
   order: "order",
   locale: "locale",
@@ -95,6 +96,12 @@ export const PAGES_SEARCH_CURSOR_MAX = 4096;
  * never holds one, so the FIRST one splits the value and an id may hold more.
  */
 export const PAGES_SEARCH_EXCLUDE_SEPARATOR = ":";
+
+/**
+ * What separates the pages `refs` names. A collection slug never holds one,
+ * nor do the ids a page collection gives its rows.
+ */
+export const PAGES_SEARCH_REFS_SEPARATOR = ",";
 
 /** A page's lifecycle state, sent only for a collection with Draft/Published. */
 export type PageStatus = "draft" | "published";
@@ -129,6 +136,13 @@ export interface PageItem {
    */
   readonly path?: string;
   readonly title: string;
+  /**
+   * Present where the page has no readable title of its own, and `title` is
+   * the neutral {@link PAGES_UNTITLED}: a menu link to it shows no words.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly untitled?: true;
   /** Present only when the collection has the Draft/Published lifecycle. */
   readonly status?: PageStatus;
   /**
@@ -193,6 +207,16 @@ export interface PagesSearchQuery {
   /** A page to leave out, ordinarily the one being edited. */
   readonly exclude?: PageReference;
   /**
+   * Only these pages, each named as `exclude` names one, at most
+   * {@link PAGES_SEARCH_LIMIT_MAX} of them: how the editor reads where the
+   * pages a block links to stand, in one read rather than one per page. A
+   * page the answer leaves out is one this caller cannot open, or one that
+   * is gone, and the two read alike.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly refs?: readonly PageReference[];
+  /**
    * Where to continue from: the previous answer's `meta.nextBefore`, sent with
    * the same `q`, `limit`, `exclude` and `order`.
    */
@@ -224,6 +248,16 @@ export function pagesSearchPath(query: PagesSearchQuery = {}): string {
     params.set(
       PAGES_SEARCH_PARAMS.exclude,
       `${query.exclude.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${query.exclude.id}`
+    );
+  }
+  if (query.refs !== undefined && query.refs.length > 0) {
+    params.set(
+      PAGES_SEARCH_PARAMS.refs,
+      query.refs
+        .map(
+          ref => `${ref.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${ref.id}`
+        )
+        .join(PAGES_SEARCH_REFS_SEPARATOR)
     );
   }
   if (query.before !== undefined && query.before !== "") {

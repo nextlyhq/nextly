@@ -93,6 +93,29 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// A Menu's stored links as the page reads them, for the editor's panel and
+// page checks to read and write the same links, ids and one level of
+// dropdowns; and the name a link's label goes by on the canvas, which the
+// editor reads its link back from. `@experimental`.
+export {
+  menuLabelProp,
+  menuLinkOfLabelProp,
+  menuLinksOf,
+  type MenuLink,
+} from "./blocks/menu-links";
+// What marks an empty Menu's box on the editor's canvas, and why it is
+// empty, which the editor draws its empty state over. `@experimental`.
+export { MENU_EMPTY_ATTRIBUTE } from "./blocks/menu";
+// Where a Menu shows "☰": its choices that name no screen size, and the
+// width a choice shows it at, for the editor's panel to ask the rule the
+// Menu's own rules are written from. `@experimental`.
+export {
+  PHONE_MENU_ALWAYS,
+  PHONE_MENU_NEVER,
+  phoneMenuSizeOf,
+  phoneMenuWidthOf,
+  type PhoneMenuWidth,
+} from "./blocks/menu-phone";
 // Binding sources read on a server, carried to the editor's canvas and read
 // back there. `@experimental` with the editor's binding sources.
 export {
@@ -526,6 +549,9 @@ export type {
   BlockOrigin,
   BlockPart,
   BlockRenderResult,
+  // Reachable from `BlockDefinition.replacedContent`, the picture, video or
+  // embedded frame a block says it renders.
+  BlockReplacedContent,
   BlockSeoContribution,
   BlockSeoImage,
   BlockSupportValue,

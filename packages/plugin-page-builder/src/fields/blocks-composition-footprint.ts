@@ -25,7 +25,6 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import {
-  composeWithReads,
   heldLibrary,
   hostPlacing,
   type BoundedReader,
@@ -37,6 +36,7 @@ import {
   LOCK_FAULTS,
 } from "./blocks-composition-faults";
 import type { CompositionSetup } from "./blocks-composition-setup";
+import { composedAsDrawn } from "./composed-as-drawn";
 
 /**
  * What a host's composition can see of a component: for EACH selection a
@@ -106,11 +106,13 @@ export async function footprintOf(
   let complete = true;
   for (const variant of [undefined, ...(variantNamesIn(document) ?? [])]) {
     const host = hostPlacing(self, variant);
-    const composed = await composeWithReads({
+    // As the page draws it, so a variant's block style inside a locked slot
+    // is a lock fault the footprint counts.
+    const { composed } = await composedAsDrawn({
       host,
       library,
       read,
-      limits: setup.limits,
+      setup,
       work,
     });
     const componentDepth = componentDepthOf(

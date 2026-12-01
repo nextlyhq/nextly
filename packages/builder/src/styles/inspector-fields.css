@@ -131,6 +131,16 @@
 }
 
 /*
+ * A placement row's notes (a copy's Style saying the style it holds is not
+ * worn), in the note room a colour's notes keep, under the row across its
+ * whole width.
+ */
+.nx-inspector__field--exposed > .nx-style-inspector__colour-notes {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+/*
  * Where a row's value came from, as a quiet line under the field ("From the
  * component", "Set on this page") in sentence case at the panel's small size,
  * where a 10px capitalised tag read as an internal term. Muted for the
@@ -1095,6 +1105,18 @@
 
 .nx-align-grid__point[aria-checked="true"]::after {
   background: var(--nx-background);
+}
+
+/* A point whose place along the axis Spread holds is not used while Spread
+   is on: drawn as a ring, not a dot, and still chosen by a press. */
+.nx-align-grid__point[data-not-in-use]::after {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--nx-muted-foreground);
+}
+
+/* Chosen as well: the ring in the chosen point's inverted color. */
+.nx-align-grid__point[aria-checked="true"][data-not-in-use]::after {
+  box-shadow: inset 0 0 0 1px var(--nx-background);
 }
 
 .nx-align-grid__point:focus-visible {

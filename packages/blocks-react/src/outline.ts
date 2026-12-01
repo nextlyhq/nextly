@@ -46,11 +46,13 @@
  * @module outline
  */
 import {
+  asOneLine,
   BASE_BREAKPOINT,
   deviceVisibility,
   renderedDomId,
   walkNodes,
   type BlockNode,
+  type BreakpointDef,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
@@ -217,7 +219,7 @@ function headingsOfBlock(node: BlockNode): readonly Found[] {
   const props = node.props ?? {};
   if (node.type === HEADING_BLOCK) {
     // Its words as `core/heading` draws them, spaces as a reader sees them.
-    const words = text(props.text).replace(/\s+/g, " ").trim();
+    const words = asOneLine(text(props.text));
     if (words === "") return [];
     return [
       {
@@ -306,7 +308,7 @@ function countEntryPassage(
   if (!passageInList.has(key)) passageInList.set(key, passageInList.size + 1);
 }
 
-/** What an outline keeps beside its headings, for this module alone. */
+/** What an outline keeps beside its headings (`recordOf`). */
 interface OutlineRecord {
   /** Each part's blocks' anchors, by node id: ids are unique within a part. */
   readonly byPart: ReadonlyMap<OutlineArea, ReadonlyMap<string, string[]>>;
@@ -320,6 +322,11 @@ interface OutlineRecord {
    * from 1, in page order.
    */
   readonly passageInList: ReadonlyMap<string, number>;
+  /**
+   * The site's screen sizes (its viewport breakpoints) each part's styles
+   * are compiled under, by part, for the parts that were given them.
+   */
+  readonly screenSizes: ReadonlyMap<OutlineArea, readonly BreakpointDef[]>;
   /** The part a view of the outline answers for; the page's content if none. */
   readonly area?: OutlineArea;
 }
@@ -329,8 +336,46 @@ function passageKey(area: OutlineArea | undefined, nodeId: string): string {
   return `${area ?? "content"}\u0000${nodeId}`;
 }
 
-/** The record of each outline this module made, and of each part's view. */
-const RECORDS = new WeakMap<PageOutline, OutlineRecord>();
+/**
+ * Where an outline this module made keeps its record: a property of the
+ * outline value itself, under a key from the runtime's shared symbol registry.
+ *
+ * Not a map held by this module. A host's bundler can load this package more
+ * than once in one render (Next.js loads its shared chunk many times over), and
+ * the copy that outlines a page in parts is then not always the copy a block
+ * reading the outline runs in. A map would be each copy's own, so a Menu in
+ * the site header would find no record and read itself as part of the page,
+ * with no screen sizes. A property travels with the value to every copy, and
+ * `Symbol.for` gives every copy the same key.
+ *
+ * Not enumerable, so the outline's own shape (its headings and `anchorsOf`)
+ * is all a spread, `Object.keys` or JSON sees.
+ */
+const RECORD_KEY: unique symbol = Symbol.for("@nextlyhq/blocks-react/outline");
+
+/** An outline with the record this module keeps on it. */
+type RecordedOutline = PageOutline & { readonly [RECORD_KEY]?: OutlineRecord };
+
+/** `outline`, with `record` kept on it (`RECORD_KEY`). */
+function recorded<T extends PageOutline>(outline: T, record: OutlineRecord): T {
+  Object.defineProperty(outline, RECORD_KEY, {
+    value: record,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return outline;
+}
+
+/**
+ * The record of an outline this module made, or of a part's view of one, in
+ * whichever copy of the module made it. The one reader of `RECORD_KEY`.
+ */
+function recordOf(
+  outline: RecordedOutline | undefined
+): OutlineRecord | undefined {
+  return outline?.[RECORD_KEY];
+}
 
 /**
  * The outline of a page drawn in these parts, in this order.
@@ -350,7 +395,11 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
   const byPart = new Map<OutlineArea, Map<string, string[]>>();
   const firstById = new Map<string, string[]>();
   const passageInList = new Map<string, number>();
+  const screenSizes = new Map<OutlineArea, readonly BreakpointDef[]>();
   for (const part of parts) {
+    if (part.breakpoints !== undefined && !screenSizes.has(part.area)) {
+      screenSizes.set(part.area, part.breakpoints.viewport);
+    }
     const byNode = byPart.get(part.area) ?? new Map<string, string[]>();
     byPart.set(part.area, byNode);
     const placeOf = placeReader(part.breakpoints);
@@ -378,17 +427,16 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
       }
     });
   }
-  const outline: PageOutline = {
-    headings,
-    anchorsOf: nodeId => firstById.get(nodeId) ?? NONE,
-  };
-  RECORDS.set(outline, {
-    byPart,
-    taken,
-    drawn: new Set([...taken, ...headings.map(heading => heading.anchor)]),
-    passageInList,
-  });
-  return outline;
+  return recorded<PageOutline>(
+    { headings, anchorsOf: nodeId => firstById.get(nodeId) ?? NONE },
+    {
+      byPart,
+      taken,
+      drawn: new Set([...taken, ...headings.map(heading => heading.anchor)]),
+      passageInList,
+      screenSizes,
+    }
+  );
 }
 
 /**
@@ -402,15 +450,16 @@ export function outlineForPart(
   outline: PageOutline,
   area: OutlineArea
 ): PageOutline {
-  const record = RECORDS.get(outline);
+  const record = recordOf(outline);
   if (record === undefined) return outline;
   const byNode = record.byPart.get(area);
-  const view: PageOutline = {
-    headings: outline.headings,
-    anchorsOf: nodeId => byNode?.get(nodeId) ?? NONE,
-  };
-  RECORDS.set(view, { ...record, area });
-  return view;
+  return recorded<PageOutline>(
+    {
+      headings: outline.headings,
+      anchorsOf: nodeId => byNode?.get(nodeId) ?? NONE,
+    },
+    { ...record, area }
+  );
 }
 
 /**
@@ -423,8 +472,28 @@ export function outlineForPart(
  * @experimental
  */
 export function outlineAreaOf(outline: PageOutline | undefined): OutlineArea {
-  if (outline === undefined) return "content";
-  return RECORDS.get(outline)?.area ?? "content";
+  return recordOf(outline)?.area ?? "content";
+}
+
+/**
+ * The site's screen sizes (its viewport breakpoints, widest first as the
+ * site lists them) that the part a view of the outline answers for is
+ * compiled under, else those any other part of the page is compiled under:
+ * one site, one set. `undefined` where no part was given any, as on a
+ * document drawn on its own, so a block asking (a Menu choosing where "☰"
+ * shows) says what it does with no sizes known rather than guessing some.
+ *
+ * @experimental
+ */
+export function outlineScreenSizesOf(
+  outline: PageOutline | undefined
+): readonly BreakpointDef[] | undefined {
+  const record = recordOf(outline);
+  if (record === undefined) return undefined;
+  return (
+    record.screenSizes.get(record.area ?? "content") ??
+    record.screenSizes.values().next().value
+  );
 }
 
 /**
@@ -444,7 +513,7 @@ export function outlineAnchors(
   const anchors = outline?.anchorsOf(nodeId) ?? NONE;
   const place = ctx.itemPosition;
   if (place === undefined || anchors.length === 0) return anchors;
-  const taken = outline === undefined ? undefined : RECORDS.get(outline)?.taken;
+  const taken = recordOf(outline)?.taken;
   return anchors.map(anchor => entryId(`${anchor}--${place}`, taken));
 }
 
@@ -505,7 +574,7 @@ function entryAnchors(
   nodeId: string,
   drawn: readonly string[]
 ): readonly string[] {
-  const record = RECORDS.get(outline);
+  const record = recordOf(outline);
   const area = record?.area ?? "content";
   const read = outline.headings.filter(
     heading => heading.node.id === nodeId && heading.area === area
@@ -535,7 +604,8 @@ export function headingAnchors(
   words: string
 ): readonly string[] {
   const place = ctx.itemPosition;
-  const drawn = words.replace(/\s+/g, " ").trim();
+  // One line, as every reader of a heading reads it.
+  const drawn = asOneLine(words);
   // Inside a list's entry the words may be the entry's own, bound to an
   // item field and filled after the outline.
   if (ctx.outline !== undefined && place !== undefined) {
@@ -569,7 +639,7 @@ export function anchorsWithin(
   node: BlockNode
 ): readonly string[] {
   if (ctx.outline === undefined) return NONE;
-  const record = RECORDS.get(ctx.outline);
+  const record = recordOf(ctx.outline);
   const anchors: string[] = [];
   let holdsPassage = false;
   walkNodes([node], each => {

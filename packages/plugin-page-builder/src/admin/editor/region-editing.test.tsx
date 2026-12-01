@@ -58,6 +58,10 @@ const hoisted = vi.hoisted(() => ({
       },
   hold: vi.fn(),
   offer: vi.fn(),
+  /** How many saved pages the opened component reaches. */
+  reach: 11,
+  /** The regions drawn, when a test draws other ones. */
+  cards: undefined as undefined | readonly unknown[],
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -84,7 +88,7 @@ vi.mock("../component-facts-client", () => ({
       ? undefined
       : {
           reserved: { properties: [], slots: [] },
-          pages: { count: 11, complete: true },
+          pages: { count: hoisted.reach, complete: true },
         },
 }));
 vi.mock("../pattern-capability-client", () => ({
@@ -98,7 +102,11 @@ vi.mock("../removal-hold-client", () => ({
   useRemovalQuestion: () => ({ hold: hoisted.hold, dialog: null }),
 }));
 
-import type { RegionCardFacts } from "../page-layout";
+import {
+  rememberMadeHeader,
+  setUnsavedPageChoice,
+  type RegionCardFacts,
+} from "../page-layout";
 
 import { offeredSelfOf } from "./offered-library";
 import {
@@ -222,7 +230,7 @@ function Host(): React.JSX.Element {
     editing,
     inline: hoisted.inline ?? INLINE,
     definitions: new Map(),
-    cards: CARDS,
+    cards: (hoisted.cards as readonly RegionCardFacts[] | undefined) ?? CARDS,
     selection,
     canvas: null,
     requestLayers: () => undefined,
@@ -281,6 +289,81 @@ function sentIds(store: ReturnType<typeof vi.fn>, call: number): string[] {
   };
   return changes.content.nodes.map(node => node.id);
 }
+
+describe("editing a header made for the open page", () => {
+  afterEach(() => {
+    hoisted.reach = 11;
+    hoisted.cards = undefined;
+    act(() => setUnsavedPageChoice(null));
+  });
+
+  it("names it for its header & footer and counts the open page, which no saved page names yet", async () => {
+    hoisted.reach = 0;
+    hoisted.cards = [
+      {
+        area: "header",
+        componentId: "h1",
+        setId: "own",
+        setTitle: "Pricing",
+        isDefault: false,
+        starter: false,
+      },
+    ];
+    rememberMadeHeader("own", "h1");
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "own", noHeaderFooter: false },
+      })
+    );
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the Pricing header · changes show on 1 page"
+    );
+  });
+
+  it("does not count the open page again for a part its saved header & footer shares", async () => {
+    // The made header & footer's footer is the site's own: its saved pages
+    // already hold the open page.
+    rememberMadeHeader("own", "h-made");
+    hoisted.cards = [
+      {
+        area: "header",
+        componentId: "h1",
+        setId: "own",
+        setTitle: "Pricing",
+        isDefault: false,
+        starter: false,
+      },
+    ];
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "own", noHeaderFooter: false },
+      })
+    );
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the Pricing header · changes show on 11 pages"
+    );
+  });
+
+  it("counts the site header's saved pages only, the open page among them already", async () => {
+    hoisted.cards = [{ ...CARDS[0], isDefault: true }];
+    // The page is saved on the site's own and its menu still says so.
+    act(() => setUnsavedPageChoice(null));
+    render(<Host />);
+    await enterHeader();
+    const target = current().editing.target;
+    expect(target.kind === "region" ? target.words.bar : "").toBe(
+      "Editing the site header · changes show on 11 pages"
+    );
+  });
+});
 
 describe("entering header editing", () => {
   it("opens the header's component and says how far a change reaches", async () => {
@@ -432,10 +515,49 @@ describe("saving the header", () => {
     expect(options.action.label).toBe("Try again");
     expect(current().host.area).toBe("header");
     expect(current().host.dirty).toBe(true);
+    // The bar's Save says the reason alone; it adds its own "Not saved:".
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "The server is down.",
+    });
 
     act(() => options.action.onClick());
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(current().host.dirty).toBe(false));
+    expect(current().host.topBar?.saveState.kind).toBe("saved");
+  });
+
+  it("keeps a failed save said when a publish after it is called off", async () => {
+    const saveDraft = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      reason: "refused",
+      message: "The server is down.",
+    });
+    const publish = vi.fn(() => Promise.resolve(STORED));
+    hoisted.session = sessionWith({ saveDraft, publish });
+    hoisted.offer.mockRejectedValue(
+      new DOMException("Publishing was cancelled.", "AbortError")
+    );
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.save());
+    await waitFor(() =>
+      expect(current().host.topBar?.saveState.kind).toBe("failed")
+    );
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+    await waitFor(() => expect(hoisted.offer).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(current().host.topBar?.busy).toBe(false));
+    expect(publish).not.toHaveBeenCalled();
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "The server is down.",
+    });
   });
 
   it("writes the held component settings before saving the header, and saves nothing when one is refused", async () => {
@@ -457,10 +579,36 @@ describe("saving the header", () => {
     await act(async () => undefined);
     expect(saveDraft).not.toHaveBeenCalled();
     expect(current().host.dirty).toBe(true);
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "a setting in the header couldn't be saved first.",
+    });
 
     act(() => current().host.topBar?.save());
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
     expect(held).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads Retry save when a held component setting is refused on the way to a publish", async () => {
+    const publish = vi.fn(() => Promise.resolve(STORED));
+    hoisted.session = sessionWith({ publish });
+    const held = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+    writeHeld = held;
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+    await waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(current().host.topBar?.busy).toBe(false));
+    expect(publish).not.toHaveBeenCalled();
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "a setting in the header couldn't be saved first.",
+    });
   });
 
   it("is busy while the held component settings are written, so a second Save or a Discard waits", async () => {
@@ -568,6 +716,12 @@ describe("saving the header", () => {
     expect(hoisted.hold).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
     expect(current().host.area).toBe("header");
+    // A write the header depends on failed: Save reads Retry save with it,
+    // as a page's does when its Publish waits on one.
+    expect(current().host.topBar?.saveState).toEqual({
+      kind: "failed",
+      message: "Site colours wasn't saved: The server is down.",
+    });
   });
 
   it("tries again with the header as it is now, not as the failed save sent it", async () => {

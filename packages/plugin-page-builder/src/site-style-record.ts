@@ -35,7 +35,9 @@ import {
   isLook,
   isTextStyle,
   isUsableNamedClass,
-  // The colour order's one rule, which a design token file's is read by too.
+  // The stored order's one rule (colours, the other variables and text
+  // styles, each list reading its own), which a design token file's is read
+  // by too.
   isColourOrder,
   ownLooksRead,
   namedClassesRead,
@@ -331,7 +333,7 @@ const SETTING_READERS: readonly ((
       : {
           kept: {},
           issue:
-            "The colour order must be a list of different code names, each used once.",
+            "The order must be a list of different code names, each used once.",
         };
   },
   ({ builtInColoursShown }) => {

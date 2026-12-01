@@ -36,7 +36,7 @@ import {
 import { colourHexOf } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
 
-import { useColourRowDrag, useColourRowMove } from "./colour-group-ui";
+import { useRowMoves } from "./colour-move-items";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
 import { usePanelFont } from "./panel-fonts";
@@ -123,15 +123,14 @@ export function VariableRow({
   const handOff = useHandOff(opened);
   const shown = shownName(entry);
   const changing = !readOnly && token !== undefined;
-  // A colour row moves with Alt+Up and Alt+Down.
-  const move = useColourRowMove(entry.row, tokens, onChange);
+  // Every row moves with Alt+Up and Alt+Down and can be dragged: a colour
+  // in the colour order, any other value within its own list.
+  const { move, drag } = useRowMoves(entry.row, tokens, onChange, changing);
   const onKeyDown = rowKeys(changing, {
     rename: setRenaming,
     menu: setMenuOpen,
     move,
   });
-  // A colour row can be dragged to another place in the colour order.
-  const drag = useColourRowDrag(entry.row);
   return (
     <li className="nx-vars__item" data-open={markOf(open)} {...drag}>
       <Popover open={open} onOpenChange={opened} modal>
@@ -346,7 +345,7 @@ function rowKeys(
     rename: (renaming: true) => void;
     /** Opens the row's ⋯ menu; called with `true`. */
     menu: (open: true) => void;
-    /** A colour's move one place up or down, by Alt+Up and Alt+Down. */
+    /** A row's move one place up or down, by Alt+Up and Alt+Down. */
     move?: ((by: -1 | 1) => void) | undefined;
   }
 ): ((event: React.KeyboardEvent) => void) | undefined {
@@ -855,7 +854,11 @@ function chipText(
   const text =
     form === "raw"
       ? own
-      : variableValueText({ kind: entry.row.kind, value: own });
+      : variableValueText({
+          name: entry.row.name,
+          kind: entry.row.kind,
+          value: own,
+        });
   if (entry.lineHeight === undefined) return text;
   return `${bare(text)} / ${bare(entry.lineHeight.value)}`;
 }

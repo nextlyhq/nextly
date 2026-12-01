@@ -22,6 +22,19 @@ describe("the settings tab request", () => {
     expect(result.current.take()).toBeUndefined();
   });
 
+  it("opens Page settings and hands Site settings' ask to the dialog, once", () => {
+    const openSettings = vi.fn();
+    const { result } = renderHook(() =>
+      useSettingsTabRequestState(openSettings)
+    );
+    expect(result.current.takeSite()).toBe(false);
+    act(() => result.current.askSite());
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    expect(result.current.takeSite()).toBe(true);
+    // Opened again some other way, Page settings comes up alone.
+    expect(result.current.takeSite()).toBe(false);
+  });
+
   it("counts each close of Page settings", () => {
     const { result } = renderHook(() => useSettingsTabRequestState(vi.fn()));
     expect(result.current.closed).toBe(0);

@@ -79,6 +79,7 @@ import {
 import { layerLabel } from "../../panels/layers/layers";
 import {
   breakpointQueries,
+  compiledViewportOrder,
   matchedBreakpoints,
 } from "../../styles/breakpoints";
 import type { SideOrientation } from "../../styles/side-orientation";
@@ -87,7 +88,10 @@ import { CssNamesProvider } from "../css-names-context";
 import { PanelFoldsProvider } from "../panel-folds-context";
 
 import { FocalFrame } from "./focal-frame";
-import { ParentArrangementContext } from "./plain-parent-controls";
+import {
+  BlockFamilyContext,
+  ParentArrangementContext,
+} from "./plain-parent-controls";
 import { SpacingApplyToProvider } from "./spacing-side";
 import {
   BLOCK_TARGET,
@@ -97,6 +101,7 @@ import {
   tokenPrefixOf,
   type StyleFieldSurroundings,
   AppliedAtTier,
+  AppliedToBlocks,
   BeneathAtTier,
   type EditedAddress,
 } from "./style-field-surroundings";
@@ -111,6 +116,7 @@ import {
 import { inspectStyle, type StyleInspection } from "./style-inspector";
 import {
   appliedAtReader,
+  appliedOnDevicesReader,
   beneathAtReader,
   selectedSubject,
   cascadeFor,
@@ -506,6 +512,8 @@ function StyleInspectorBody({
     // A shared target's values are the style's own, so the controls show
     // and offer what the style stores rather than what the block does.
     styles: targetStyles(target),
+    // And judged by the block types wearing it rather than by this block.
+    styledTypes: targetWearers(target),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>
@@ -551,6 +559,7 @@ function StyleInspectorBody({
       const node = findNode(editor.document.nodes, id);
       return node === undefined ? undefined : layerLabel(node);
     },
+    ...ownNameOf(target),
   };
   const blockProvenance = provenanceReader({
     cascade,
@@ -566,7 +575,11 @@ function StyleInspectorBody({
    * a shared target's values are the style's, which say where they come
    * from in their own line (set on this block, Move to) instead.
    */
-  const provenanceOf = targetProvenance(target, blockProvenance);
+  const provenanceOf = targetProvenance(target, blockProvenance, {
+    nodeId: inspected.nodeId,
+    state: inspected.state,
+    breakpoint: inspected.breakpoint,
+  });
 
   /*
    * Why the design is read-only, read from the document's own locks: the
@@ -604,17 +617,9 @@ function StyleInspectorBody({
       <TypesLiveContext.Provider value={true}>
         <TokenPrefixContext.Provider value={tokenPrefixOf(cascade)}>
           <ParentArrangementContext.Provider value={inspection?.parentLayout}>
-            <AppliedAtTier.Provider
-              value={appliedAtReader({
-                cascade,
-                subject,
-                state: inspected.state,
-                breakpoints,
-                nodeId: inspected.nodeId,
-              })}
-            >
-              <BeneathAtTier.Provider
-                value={beneathAtReader({
+            <BlockFamilyContext.Provider value={inspection?.family}>
+              <AppliedAtTier.Provider
+                value={appliedAtReader({
                   cascade,
                   subject,
                   state: inspected.state,
@@ -622,44 +627,85 @@ function StyleInspectorBody({
                   nodeId: inspected.nodeId,
                 })}
               >
-                <CanvasTokenModeProvider value={tokenMode}>
-                  {/*
-                   * Spell-check off for the tab's fields: they hold numbers,
-                   * lengths, colours and keywords, which a spell-checker marks as
-                   * misspelt with the same red line an error would show. Set once
-                   * here because the attribute is inherited by every field inside,
-                   * including the ones other components draw and any added later.
-                   * The Content tab is a different element and keeps its own.
-                   */}
-                  <div
-                    className="nx-style-inspector"
-                    data-style-target={target.kind}
-                    spellCheck={false}
+                <BeneathAtTier.Provider
+                  value={beneathAtReader({
+                    cascade,
+                    subject,
+                    state: inspected.state,
+                    breakpoints,
+                    nodeId: inspected.nodeId,
+                  })}
+                >
+                  <AppliedToBlocks.Provider
+                    value={{
+                      devices: compiledViewportOrder(breakpoints),
+                      applied: appliedOnDevicesReader({ cascade, breakpoints }),
+                    }}
                   >
-                    {showReadOnlyReason ? (
-                      <ReadOnlyNote target={target} reason={readOnlyReason} />
-                    ) : null}
-                    <NoStyleProperties count={inspected.sections.length} />
-                    <StyleSections
-                      sections={inspected.sections}
-                      readOnlyReason={readOnlyReason}
-                      surroundings={surroundings}
-                      fit={inspected.objectFit}
-                      report={{
-                        shared: target.kind === "shared",
-                        styles: editedStyles(target, editor),
-                        parent: inspected.parent,
-                      }}
-                    />
-                  </div>
-                </CanvasTokenModeProvider>
-              </BeneathAtTier.Provider>
-            </AppliedAtTier.Provider>
+                    <CanvasTokenModeProvider value={tokenMode}>
+                      {/*
+                       * Spell-check off for the tab's fields: they hold numbers,
+                       * lengths, colours and keywords, which a spell-checker marks as
+                       * misspelt with the same red line an error would show. Set once
+                       * here because the attribute is inherited by every field inside,
+                       * including the ones other components draw and any added later.
+                       * The Content tab is a different element and keeps its own.
+                       */}
+                      <div
+                        className="nx-style-inspector"
+                        data-style-target={target.kind}
+                        spellCheck={false}
+                      >
+                        {showReadOnlyReason ? (
+                          <ReadOnlyNote
+                            target={target}
+                            reason={readOnlyReason}
+                          />
+                        ) : null}
+                        <NoStyleProperties count={inspected.sections.length} />
+                        <StyleSections
+                          sections={inspected.sections}
+                          readOnlyReason={readOnlyReason}
+                          surroundings={surroundings}
+                          fit={inspected.objectFit}
+                          report={{
+                            shared: target.kind === "shared",
+                            styles: editedStyles(target, editor),
+                            parent: inspected.parent,
+                            family: inspected.family,
+                          }}
+                        />
+                      </div>
+                    </CanvasTokenModeProvider>
+                  </AppliedToBlocks.Provider>
+                </BeneathAtTier.Provider>
+              </AppliedAtTier.Provider>
+            </BlockFamilyContext.Provider>
           </ParentArrangementContext.Provider>
         </TokenPrefixContext.Provider>
       </TypesLiveContext.Provider>
     </StyleTargetContext.Provider>
   );
+}
+
+/**
+ * What the edited values are called in a source's words: over a stand-in
+ * carrying a style's values, they are the style's ("Comes from this style
+ * in its base state"); else the block's, the default.
+ */
+function ownNameOf(target: StyleTarget): { ownName?: string } {
+  return target.kind === "shared" && target.standIn !== undefined
+    ? { ownName: "this style" }
+    : {};
+}
+
+/**
+ * The block types a shared target is judged by: those wearing it on the
+ * page, or `undefined` for the block's own values and for a block style,
+ * which is judged by its own type.
+ */
+function targetWearers(target: StyleTarget): readonly string[] | undefined {
+  return target.kind === "shared" ? target.wornBy : undefined;
 }
 
 /**

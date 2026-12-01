@@ -21,6 +21,9 @@
  *   its writes are refused.
  * - Undo and Redo reverse a block style's rename.
  * - The style editor's State switch moves to Hover, with no block selected.
+ * - A Button style offers no picture settings and no "Inside its parent",
+ *   whose settings stay under "+ Add CSS property"; an Image style offers
+ *   the picture's fit and focal point.
  *
  * Safe to write against: the suite owns its database. The homepage and the
  * site's stored styles are put back after each test.
@@ -655,7 +658,7 @@ test.describe("block styles in the Styles tab", () => {
     const bar = page.getByRole("group", { name: "Editing Outline" });
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-      "Changes every Button using Outline on every page"
+      "Changes every Button using Outline, on every page"
     );
     await bar.getByRole("button", { name: /^State: Normal/ }).click();
     await page.getByRole("menuitemradio", { name: /^Hover/ }).click();
@@ -696,6 +699,68 @@ test.describe("block styles in the Styles tab", () => {
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await redone;
     await expect.poll(labelOf).toBe("Soft ghost");
+  });
+
+  test("a Button style offers only what fits a Button, and an Image style a picture's fit and focal point", async ({
+    page,
+  }) => {
+    const photo = {
+      id: "e2e-image-framed",
+      slug: "image-framed",
+      label: "Framed",
+      orderIndex: 100,
+      blockType: "core/image",
+      styles: { base: { base: { borderRadius: "8px" } } },
+    };
+    await storeClasses(page.request, [photo]);
+    await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
+    await openStyles(page);
+    const inspector = page.getByTestId("inspector");
+    const size = inspector.locator('.nx-style-inspector [data-section="size"]');
+    /** Opens Size, if it is closed. */
+    const openSize = async (): Promise<void> => {
+      if ((await size.getAttribute("data-state")) !== "open") {
+        await size.locator("button").first().click();
+      }
+      await expect(size).toHaveAttribute("data-state", "open");
+    };
+    const row = (property: string) =>
+      size.locator(`[data-property="${property}"]`);
+
+    await styleRow(page, "Outline").click();
+    await expect(
+      page.getByRole("group", { name: "Editing Outline" })
+    ).toBeVisible();
+    await openSize();
+    await expect(row("width")).toBeVisible();
+    await expect(row("objectFit")).toHaveCount(0);
+    await expect(row("objectPosition")).toHaveCount(0);
+    // A style has no parent to sit in: no "Inside its parent", and what it
+    // held is one click away under "+ Add CSS property".
+    await expect(
+      inspector.locator('[data-section="inside-parent"]')
+    ).toHaveCount(0);
+    const css = inspector.locator(
+      '.nx-style-inspector [data-section="css-properties"]'
+    );
+    if ((await css.getAttribute("data-state")) !== "open") {
+      await css.locator("button").first().click();
+    }
+    await page.getByRole("button", { name: "+ Add CSS property" }).click();
+    const list = page.getByRole("listbox");
+    await expect(list.locator('[data-css-id="flexGrow"]')).toBeVisible();
+    await expect(list.locator('[data-css-id="alignSelf"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await openDesignGroup(blockStyles(page), "Image");
+    await blockStyles(page)
+      .getByRole("list", { name: "Image styles" })
+      .getByRole("button", { name: /^Framed(,|$)/ })
+      .click();
+    await expect(page.getByRole("group", { name: "Editing Framed" })).toBeVisible();
+    await openSize();
+    await expect(row("objectFit")).toBeVisible();
+    await expect(row("objectPosition")).toBeVisible();
   });
 });
 

@@ -282,6 +282,7 @@ export function DesignPanel({
   frame = noFrame,
   fonts,
   foldStore,
+  firstGroups,
   revealRequest,
   onRevealed,
 }: {
@@ -302,6 +303,13 @@ export function DesignPanel({
   tabs: Record<DesignView, () => React.ReactNode>;
   /** Where the author's folded groups are kept. Absent: they are not kept. */
   foldStore?: PreferenceStore;
+  /**
+   * The group a first visit opens in a tab whose first group is drawn by a
+   * part fetched later than the rest, by tab: named here, the choice is made
+   * once, rather than first falling on a group drawn below it and then moving
+   * when the part arrives. Absent for a tab: the group it draws first.
+   */
+  firstGroups?: Partial<Record<DesignView, string>>;
   /**
    * What surrounds every tab, mounted for as long as the panel is: the place
    * for state the header and the tabs share, so changing tab neither drops
@@ -326,7 +334,7 @@ export function DesignPanel({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
-  const first = useFirstGroup(root, current, fontsOpen);
+  const first = useFirstGroup(root, current, fontsOpen, firstGroups?.[current]);
   const folds = useDesignFolds(foldStore, current, first);
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
@@ -458,7 +466,9 @@ export function DesignPanel({
 function useFirstGroup(
   root: React.RefObject<HTMLElement | null>,
   tab: DesignView,
-  fontsOpen: boolean
+  fontsOpen: boolean,
+  /** The tab's first group as its host names it, which then always is. */
+  declared: string | undefined
 ): FirstGroup {
   const [found, setFound] = React.useState<{
     readonly tab: DesignView;
@@ -480,13 +490,18 @@ function useFirstGroup(
   // Read again when asked, as a reveal sent from another tab asks before
   // this tab's first look has landed.
   const now = React.useCallback(
-    () => (root.current === null ? undefined : firstGroupIn(root.current)),
-    [root]
+    () =>
+      declared ??
+      (root.current === null ? undefined : firstGroupIn(root.current)),
+    [root, declared]
   );
   // Only what was found in this tab: one found in the tab before is not it.
   return React.useMemo(
-    () => ({ shown: found.tab === tab ? found.group : undefined, now }),
-    [found, tab, now]
+    () => ({
+      shown: declared ?? (found.tab === tab ? found.group : undefined),
+      now,
+    }),
+    [found, tab, now, declared]
   );
 }
 

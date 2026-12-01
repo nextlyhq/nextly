@@ -38,6 +38,7 @@ import { Canvas, CANVAS_ROOT_CLASS } from "./canvas";
 import { DEFAULT_SWITCH_PX, DropIndicator, useCanvasDrag } from "./canvas-drag";
 import { useEditorState, type EditorState } from "../editor-state";
 import { registrySlotSource } from "../panels/add/inserter";
+import { readChildWidth, type LayoutValues } from "../styles/plain-layout";
 
 afterEach(async () => {
   // Let a pending click-suppression teardown run before the next case starts.
@@ -56,6 +57,7 @@ afterEach(async () => {
   inserted = [];
   clicks = 0;
   buildsType = "test/heading";
+  dragsType = "test/heading";
   buildsProps = {};
 });
 
@@ -69,6 +71,8 @@ let inserted: string[] = [];
 let clicks = 0;
 /** What the palette's thunk answers with, so a test can make it disagree. */
 let buildsType = "test/heading";
+/** The block type the palette's row says it drags. */
+let dragsType = "test/heading";
 /**
  * The props the palette's thunk builds with: a variation's, which the block
  * type's own defaults do not carry.
@@ -165,7 +169,7 @@ function Host({ document: doc }: { document: BlockDocument }) {
         }}
         onPointerDown={event =>
           drag.beginInsertDrag(event, {
-            blockName: "test/heading",
+            blockName: dragsType,
             makeNode: () => {
               built += 1;
               return { ...node(INSERTED, buildsType), props: buildsProps };
@@ -944,5 +948,72 @@ describe("a palette drag judged by the one placement rule", () => {
     // refusal above is the built node's props.
     const { drawn } = aimAtCard();
     expect(drawn).toBe(true);
+  });
+});
+
+/** A node's own base values as text, as the Style panel reads them. */
+function asText(node: BlockNode | undefined): LayoutValues {
+  const values: Record<string, string> = {};
+  for (const [property, value] of Object.entries(
+    node?.styles?.base?.base ?? {}
+  )) {
+    values[property] =
+      typeof value === "string" ? value : JSON.stringify(value);
+  }
+  return values as LayoutValues;
+}
+
+describe("a Box dragged from the palette into a row", () => {
+  /** A Box, as the core one is: a region an author fills. */
+  const BOX: AnyBlockDefinition[] = [
+    {
+      name: "core/box",
+      version: 1,
+      description: "A container.",
+      example: { props: {} },
+      editor: { label: "Box" },
+      slots: { children: {} },
+      render: () => React.createElement("div", null),
+    },
+  ] as never;
+
+  /** Drops a palette Box into an empty Box laid out as `styles` say. */
+  function dropInto(styles: BlockNode["styles"]): BlockNode | undefined {
+    registerBlocks(BOX, { source: "insert-drag-test" });
+    dragsType = "core/box";
+    buildsType = "core/box";
+    const outer = {
+      ...node("outer", "core/box"),
+      ...(styles === undefined ? {} : { styles }),
+      slots: { children: [] },
+    } as BlockNode;
+    const { container, getByTestId } = render(
+      <Host document={documentOf([outer])} />
+    );
+    layout(container, { outer: 100 });
+    pressRow(getByTestId("palette-row"), 300, 500);
+    moveTo(200, 50);
+    release(200, 50);
+    return editorRef?.document.nodes[0]?.slots?.children?.[0];
+  }
+
+  it("starts as Fill there, as a click adds it", () => {
+    const dropped = dropInto({ base: { base: { display: "flex" } } });
+    // CONTROL: the drop landed inside the row.
+    expect(dropped?.id).toBe(INSERTED);
+    const values = asText(dropped);
+    expect(
+      readChildWidth(
+        { order: ["base"], own: () => values, inForce: () => values },
+        "base",
+        "row"
+      )
+    ).toEqual({ choice: "fill" });
+  });
+
+  it("starts as it was made inside a Stack", () => {
+    const dropped = dropInto(undefined);
+    expect(dropped?.id).toBe(INSERTED);
+    expect(dropped?.styles).toBeUndefined();
   });
 });

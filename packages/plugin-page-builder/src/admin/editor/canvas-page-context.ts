@@ -46,7 +46,7 @@ import {
 } from "@nextlyhq/blocks-react";
 import { listShownCount, readList } from "@nextlyhq/blocks-react/blocks";
 import { useCurrentUserId, useMediaResolver } from "@nextlyhq/plugin-sdk/admin";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { rowPreviews } from "../../binding-preview";
 import type { ListEntriesVisitor } from "../../list-entries-contract";
@@ -55,6 +55,7 @@ import { canvasNamedQueriesIn } from "../named-queries-client";
 
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { canvasForms } from "./canvas-forms";
+import { canvasEntryLinksIn } from "./site-pages-client";
 
 /**
  * An icon as the canvas draws it, from the set a published page draws with.
@@ -228,6 +229,8 @@ export function useCanvasPageContext(
     { entryCollection, entryId },
     drawn.seen
   );
+  // A Menu's picked pages, read as visitors read them, kept for this canvas.
+  const entryLinks = useMemo(() => canvasEntryLinksIn(locale), [locale]);
   const base = useMemo(
     () =>
       createStandaloneContext({
@@ -239,6 +242,8 @@ export function useCanvasPageContext(
         diagnostics: true,
         // The canvas acts on a note's action: see `onListSortField`.
         listNoteActions: true,
+        // Blocks are selected by a click here: see `PageContext.canvas`.
+        canvas: true,
         ...(entryCollection === undefined || entryId === undefined
           ? {}
           : { entry: { id: entryId }, entryCollection }),
@@ -246,8 +251,11 @@ export function useCanvasPageContext(
         ...(drawn.report === undefined ? {} : { listShown: drawn.report }),
         // A picked form, as the person editing reads it.
         forms: canvasForms(locale, userId),
+        // A Menu's picked pages, so its links draw with their titles.
+        resolveEntryLinks: entryLinks,
       }),
     [
+      entryLinks,
       locale,
       userId,
       readMedia,
@@ -295,6 +303,20 @@ export function useCanvasPageContext(
           }),
     };
   }, [base, listsShowingEmpty, listsStillShowing, pagedList, visitorNotes]);
+}
+
+/**
+ * What the canvas reads through (its page context and its bindings' values),
+ * as the canvas draws with them. The first are drawn at once, the async
+ * blocks drawing their waiting marks. Later ones (the kept reads dropped by
+ * a save, a new round of picked forms, another language) are drawn in the
+ * background: what the canvas shows stays until every block reading through
+ * them has answered, so a header's links or a list never blink back to
+ * waiting after a save. Only these reads wait; the document an author edits
+ * is never held back by them.
+ */
+export function useDrawnCanvasReads<Reads>(reads: Reads): Reads {
+  return useDeferredValue(reads);
 }
 
 /**

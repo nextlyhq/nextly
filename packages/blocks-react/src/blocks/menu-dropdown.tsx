@@ -172,8 +172,8 @@ export const MENU_DROPDOWN_PARTS = {
             },
             style: "none",
           },
-          backgroundColor: "transparent",
-          color: "inherit",
+          // Its colour and background are the Menu's Links values
+          // (`menu-looks.tsx`), read as a link's.
           fontFamily: "inherit",
           fontSize: "inherit",
           fontWeight: "inherit",
@@ -189,19 +189,13 @@ export const MENU_DROPDOWN_PARTS = {
       base: { base: { minHeight: "24px", gap: "0.25rem" } },
     },
   },
-  // The open list: the site's page colours over the page, a hairline edge,
-  // rounded corners and room inside.
+  // The open list: the site's text colour over the page, and a hairline
+  // edge.
   dropdown: {
     baseStyles: {
       base: {
         base: {
           listStyleType: "none",
-          padding: {
-            blockStart: "0.375rem",
-            blockEnd: "0.375rem",
-            inlineStart: "0.375rem",
-            inlineEnd: "0.375rem",
-          },
           border: {
             width: {
               blockStart: "1px",
@@ -212,8 +206,10 @@ export const MENU_DROPDOWN_PARTS = {
             style: "solid",
             color: { $token: "color.border" },
           },
-          borderRadius: "8px",
-          backgroundColor: { $token: "color.background" },
+          // The site's text on the Menu's Dropdown background, whatever
+          // colour the menu's own text is; its corners, shadow and padding
+          // are the Menu's Dropdown values too (`menu-looks.tsx`).
+          backgroundColor: "var(--nx-pb-menu-dropdown-background)",
           color: { $token: "color.text" },
         },
       },
@@ -260,16 +256,28 @@ function markedClass(
   return base;
 }
 
+/**
+ * What the canvas marks a link's label with, by its link's id, so the editor
+ * can open its row and edit its words in place; `undefined` wherever no
+ * addresses are asked for, as on the published page, which carries none.
+ */
+export type MenuLabelMark =
+  | ((id: string) => Readonly<Record<string, string>>)
+  | undefined;
+
 function MenuAnchor({
   drawn,
   partClass,
+  labelMark,
 }: {
   readonly drawn: DrawnMenuLink;
   readonly partClass: (name: string) => string;
+  readonly labelMark: MenuLabelMark;
 }): ReactElement {
   return (
     <a
       {...drawn.link}
+      {...labelMark?.(drawn.id)}
       className={markedClass(partClass("link"), drawn.mark, partClass)}
       // The page being read, for a screen reader; "Current area" is a look
       // only, since the page is not the one the link leads to.
@@ -293,16 +301,18 @@ export function MenuItem({
   stem,
   index,
   partClass,
+  labelMark,
 }: {
   readonly item: DrawnMenuItem;
   readonly stem: string;
   readonly index: number;
   readonly partClass: (name: string) => string;
+  readonly labelMark: MenuLabelMark;
 }): ReactElement {
   if (children.length === 0) {
     return (
       <li className={partClass("item")}>
-        <MenuAnchor drawn={top} partClass={partClass} />
+        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
       </li>
     );
   }
@@ -328,7 +338,9 @@ export function MenuItem({
       <style href={MENU_DROPDOWN_STYLE_KEY} precedence="default">
         {MENU_DROPDOWN_CSS}
       </style>
-      {hasLink ? <MenuAnchor drawn={top} partClass={partClass} /> : null}
+      {hasLink ? (
+        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+      ) : null}
       <button
         type="button"
         className={toggleClass}
@@ -338,11 +350,25 @@ export function MenuItem({
         {...(hasLink ? { "aria-label": moreIn } : {})}
         {...{ [TOGGLE_ATTRIBUTE]: "" }}
       >
-        {hasLink ? null : top.label}
+        {/* A label-only top's words, marked on the canvas in a span of
+            their own, so they are edited in place without its caret. */}
+        {hasLink ? null : labelMark === undefined ? (
+          top.label
+        ) : (
+          <span {...labelMark(top.id)}>{top.label}</span>
+        )}
         <span aria-hidden="true" {...{ [CARET_ATTRIBUTE]: "" }} />
       </button>
       <details {...{ [FOLD_ATTRIBUTE]: "" }}>
-        <summary className={foldClass}>{hasLink ? moreIn : top.label}</summary>
+        <summary className={foldClass}>
+          {hasLink ? (
+            moreIn
+          ) : labelMark === undefined ? (
+            top.label
+          ) : (
+            <span {...labelMark(top.id)}>{top.label}</span>
+          )}
+        </summary>
       </details>
       <ul
         id={id}
@@ -353,7 +379,11 @@ export function MenuItem({
       >
         {children.map(child => (
           <li key={child.id} className={partClass("item")}>
-            <MenuAnchor drawn={child} partClass={partClass} />
+            <MenuAnchor
+              drawn={child}
+              partClass={partClass}
+              labelMark={labelMark}
+            />
           </li>
         ))}
       </ul>

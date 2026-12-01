@@ -64,6 +64,13 @@ export type { OpenPreferenceStore } from "./shell-state";
  * and no React.
  */
 export { lockViewOf, selectionIsInspectable } from "./inspector/inspector";
+/**
+ * Whether the selected block offers an interaction state (Disabled only on a
+ * block that may be disabled): the State menu's own rule, for the host that
+ * keeps the chosen state across selections.
+ * @experimental
+ */
+export { stateOfferedAt } from "./inspector/style-inspector/state-switcher";
 export { pageStyleTrace } from "./styles/style-trace";
 
 /**
@@ -458,6 +465,8 @@ export type { TurnIntoChoice } from "./canvas/toolbar-actions";
  */
 export { EditorCommandPalette } from "./shell/editor-command-palette";
 export type { EditorCommandPaletteProps } from "./shell/editor-command-palette";
+/** The editor's places the search opens, by the host's openers. @experimental */
+export type { EditorPlace, GoToPlaces } from "./shell/go-to-commands";
 
 /**
  * The right-click menu over the canvas.
@@ -555,6 +564,22 @@ export { useFormsShownAgain } from "./inspector/content/form-source-control";
 export { FirstAddChoosers } from "./canvas/first-add-choosers";
 export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
 /**
+ * Where the pages a page's menus pick stand, read through a host's
+ * `findSitePages` in one read per answer's worth of them, never one per
+ * page: the one reader the Menu's panel and Page checks' fact both use.
+ *
+ * @experimental
+ */
+export { readPickedPages } from "./inspector/content/menu-pages";
+/**
+ * The most pages one `findSitePages` answer holds, and so one read by
+ * reference names: a host's pages read must take at least this many.
+ *
+ * @experimental
+ */
+export { SITE_PAGES_MAX } from "./inspector/content/content-services";
+export type { PickedPages, PickedRef } from "./inspector/content/menu-pages";
+/**
  * "+ Add a question" under a selected Accordion's last question, drawn over
  * the canvas: it adds the next numbered question, opens it and types its
  * title, through the host's way into a block's text.
@@ -563,6 +588,8 @@ export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
  */
 export { AccordionAddQuestion } from "./canvas/accordion-add-question";
 export type { AccordionAddQuestionProps } from "./canvas/accordion-add-question";
+export { LightTextHint } from "./canvas/light-text-hint";
+export type { LightTextHintProps } from "./canvas/light-text-hint";
 /**
  * The badge on a block whose bound value a visitor will not see, drawn in the
  * canvas's overlay from the host's `visitorUnreadableBindings` answer.

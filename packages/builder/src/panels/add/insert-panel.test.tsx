@@ -165,6 +165,22 @@ function popoverName(): string | null {
   );
 }
 
+/**
+ * The Inside / After switch the line becomes with a block that holds blocks
+ * selected: its pressed half, and the place its live region says.
+ */
+function placeSwitch(): { pressed: string | null; status: string | null } {
+  const group = screen.queryByRole("group", {
+    name: "Where the next block goes",
+  });
+  return {
+    pressed: group?.querySelector('[aria-pressed="true"]')?.textContent ?? null,
+    status:
+      document.querySelector(".nx-insert-panel__placement [aria-live]")
+        ?.textContent ?? null,
+  };
+}
+
 /** The sentence under the search that says where the next block goes. */
 function placementLine(): string | null {
   return (
@@ -997,31 +1013,32 @@ describe("InsertPanel", () => {
     );
     render(<InsertPanel editor={editor} />);
 
-    // At rest the line names where a content block goes: after the
+    // At rest the switch shows where a content block goes: after the
     // Columns, since they hold only Column blocks.
-    expect(placementLine()).toBe("Adding after Columns");
+    expect(placeSwitch()).toEqual({
+      pressed: "After it",
+      status: "Adding after Columns",
+    });
     expect(tile("Column").getAttribute("data-refused")).toBeNull();
     expect(describedBy(tile("Column"))).toContain(
       "Goes inside Columns, at the end."
     );
 
-    // The line names the highlighted tile and where it goes, before the click.
+    // The switch follows the highlighted tile, before the click.
     const search = screen.getByRole("combobox", { name: "Insert a block" });
-    const live = () =>
-      document
-        .querySelector(".nx-insert-panel__placement")
-        ?.getAttribute("aria-live");
-    expect(live()).toBe("polite");
     fireEvent.keyDown(search, { key: "Home" });
     expect(popoverName()).toBe("Column");
-    expect(placementLine()).toBe("Column goes inside Columns, at the end");
-    // The tile's own description says it; the line is not announced twice.
-    expect(live()).toBe("off");
+    // The tile's own description says where it goes; the live region keeps
+    // to the switch's resting state, so nothing is announced twice.
+    expect(placeSwitch()).toEqual({
+      pressed: "Inside Columns",
+      status: "Adding after Columns",
+    });
     for (let step = 0; step < 6 && popoverName() !== "Text"; step++) {
       fireEvent.keyDown(search, { key: "ArrowDown" });
     }
     expect(popoverName()).toBe("Text");
-    expect(placementLine()).toBe("Text goes after Columns");
+    expect(placeSwitch().pressed).toBe("After it");
 
     fireEvent.click(tile("Column"));
     fireEvent.click(tile("Text"));
@@ -1092,9 +1109,9 @@ describe("InsertPanel", () => {
     render(<InsertPanel editor={editor} />);
 
     expect(placementLine()).toBe("Adding after Text, inside Column");
-    // Every tile says where it goes to a screen reader; one that goes
-    // further than the line's place also says so in its popover. The Text,
-    // the control, goes where the line says.
+    // Every tile says where it goes, to a screen reader and on its card,
+    // whether it goes further than the line's place (the Image) or where
+    // the line says (the Text).
     expect(describedBy(tile("Image"))).toContain("Goes after Columns.");
     expect(describedBy(tile("Text"))).toContain(
       "Goes after Text, inside Column."
@@ -1111,7 +1128,9 @@ describe("InsertPanel", () => {
       fireEvent.keyDown(search, { key: "ArrowDown" });
     }
     expect(popoverName()).toBe("Text");
-    expect(popover()?.querySelector(".nx-insert-popover__place")).toBeNull();
+    expect(
+      popover()?.querySelector(".nx-insert-popover__place")?.textContent
+    ).toBe("Goes after Text, inside Column");
 
     fireEvent.click(tile("Image"));
     fireEvent.click(tile("Text"));
@@ -1281,7 +1300,10 @@ describe("the line that says where the next block goes", () => {
     );
     render(<InsertPanel editor={editor} />);
 
-    expect(placementLine()).toBe("Adding inside Section, at the end");
+    expect(placeSwitch()).toEqual({
+      pressed: "Inside Section",
+      status: "Adding inside Section, at the end",
+    });
     fireEvent.click(tile("Heading"));
     expect(editor.apply.mock.calls[0][0].at).toEqual({
       parentId: "s",

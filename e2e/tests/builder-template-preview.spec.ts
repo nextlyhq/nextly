@@ -287,7 +287,7 @@ test.describe("previewing a template with a real entry", () => {
     });
     const notice = page.locator(".nx-preview-notice");
     await expect(notice).toContainText(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     await expect(
       notice.getByRole("button", { name: "New post" })
@@ -337,7 +337,7 @@ test.describe("previewing a template with a real entry", () => {
         timeout: 30_000,
       });
       await expect(page.locator(".nx-preview-notice")).toContainText(
-        "No posts to preview. Bound text shows its fallback until there is one."
+        "No posts to preview. Connected text shows its fallback until there is one."
       );
       await expect(page.getByRole("button", { name: "New post" })).toHaveCount(
         0

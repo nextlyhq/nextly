@@ -399,10 +399,14 @@ function useOfferedLibrary(
 
 /** What `usePanelRequests` returns. */
 type PanelRequests = {
-  openPanelRequest:
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined;
+  openPanelRequest: OpenPanelRequest | undefined;
   requestPanel: RequestPanel;
+  /**
+   * Opens Design on the variables tab the author last used (Colors, Type or
+   * Spacing), or on Colors where they last used another part of it: the
+   * command search's "Variables".
+   */
+  openVariables: () => void;
   /**
    * Open Add; given a place a "+" chose, add there whatever the block: inside
    * a container (its empty-container "+"), or in the gap right after a block
@@ -441,6 +445,72 @@ type PanelRequests = {
   /** Told by Design each reveal request it has answered. */
   onDesignRevealed: (count: number) => void;
 };
+
+/** A request to open a panel, counted so the same one twice is two. */
+type OpenPanelRequest = {
+  panel: LeftPanel;
+  view?: string;
+  count: number;
+  unlessHidden?: boolean;
+  /** Views the author's own last choice stands at; see the shell's request. */
+  keepViews?: readonly string[];
+};
+
+/** Design's tabs that list the site's variables, Colors first. */
+const VARIABLES_VIEWS: readonly [DesignView, ...DesignView[]] = [
+  "colours",
+  "type",
+  "spacing",
+];
+
+/**
+ * Design on the variables tab the author last used, or Colors, as the
+ * request after `current`.
+ */
+function variablesRequest(
+  current: OpenPanelRequest | undefined
+): OpenPanelRequest {
+  return {
+    panel: "design",
+    view: VARIABLES_VIEWS[0],
+    keepViews: VARIABLES_VIEWS,
+    count: (current?.count ?? 0) + 1,
+  };
+}
+
+/** The editor's one request to open a panel, and the ways to make it. */
+function useOpenPanelRequest(): Pick<
+  PanelRequests,
+  "openPanelRequest" | "requestPanel" | "openVariables" | "openAddUnlessHidden"
+> {
+  /*
+   * A request to open one panel, carrying its own count so the shell can tell a
+   * second press from the first. One piece of state for every panel that asks:
+   * the appender opens Add, and the fonts tab sends an author to Design's
+   * variables to fix a typeface the site does not provide.
+   */
+  const [openPanelRequest, setOpenPanelRequest] = useState<
+    OpenPanelRequest | undefined
+  >(undefined);
+  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
+    setOpenPanelRequest(current => ({
+      panel,
+      ...(view === undefined ? {} : { view }),
+      count: (current?.count ?? 0) + 1,
+    }));
+  }, []);
+  const openVariables = useCallback((): void => {
+    setOpenPanelRequest(variablesRequest);
+  }, []);
+  const openAddUnlessHidden = useCallback((): void => {
+    setOpenPanelRequest(current => ({
+      panel: "add",
+      count: (current?.count ?? 0) + 1,
+      unlessHidden: true,
+    }));
+  }, []);
+  return { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden };
+}
 
 /**
  * Asks the shell for a panel, and for Design names one of its own tabs, so
@@ -505,23 +575,8 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
    * nothing the second time. Starts `undefined` rather than `0` so mounting
    * the editor is not itself a press.
    */
-  /*
-   * A request to open one panel, carrying its own count so the shell can tell a
-   * second press from the first. One piece of state for every panel that asks:
-   * the appender opens Add, and the fonts tab sends an author to Design's
-   * variables to fix a typeface the site does not provide.
-   */
-  const [openPanelRequest, setOpenPanelRequest] = useState<
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined
-  >(undefined);
-  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
-    setOpenPanelRequest(current => ({
-      panel,
-      ...(view === undefined ? {} : { view }),
-      count: (current?.count ?? 0) + 1,
-    }));
-  }, []);
+  const { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden } =
+    useOpenPanelRequest();
   const [placeRequest, setPlaceRequest] = useState<
     InsertPlaceRequest | undefined
   >(undefined);
@@ -544,13 +599,6 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     },
     [requestPanel]
   );
-  const openAddUnlessHidden = useCallback((): void => {
-    setOpenPanelRequest(current => ({
-      panel: "add",
-      count: (current?.count ?? 0) + 1,
-      unlessHidden: true,
-    }));
-  }, []);
   /*
    * A "+"'s choice lasts while its block stays selected. Selecting anything
    * else, the block just added included, ends it, so selecting the block
@@ -567,6 +615,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
   return {
     openPanelRequest,
     requestPanel,
+    openVariables,
     openInsertPanel,
     ...heldPlaces(held),
     addSummon: addPresses > answeredPress ? addPresses : undefined,
@@ -1161,6 +1210,9 @@ export function editorPanelRenderer({
         <DesignPanel
           view={view}
           {...(designFolds === undefined ? {} : { foldStore: designFolds })}
+          // Text's first group is Fonts, whose code arrives after the rest of
+          // the tab: named, so a first visit opens it and nothing below it.
+          firstGroups={{ type: "font-roles" }}
           // A block type's styles asked for by "Edit block styles", shown
           // once the Styles tab is open.
           {...(designReveal === undefined
@@ -1252,7 +1304,12 @@ export function editorPanelRenderer({
                   onClose={() => close()}
                   // A font's "Body font" or "Headings font": back to Type,
                   // onto that role's picker.
-                  onOpenRole={role => close(`[data-font-role="${role}"]`)}
+                  onOpenRole={role => {
+                    // Opened first, as a folded Fonts section draws no
+                    // rows to land on.
+                    reveal("font-roles");
+                    close(`[data-font-role="${role}"]`);
+                  }}
                   // A font variable is changed in the Type tab's variables:
                   // the screen closes onto it, its group opened and in view.
                   onOpenTokens={() => {
@@ -1275,20 +1332,21 @@ export function editorPanelRenderer({
                 limits={documentLimits}
               />
             ),
-            // Type: the Fonts header ("Manage fonts…" at its end, where
-            // focus returns when the Fonts screen closes) over the Body and
-            // Headings fonts, then the type sizes and the font and weight
-            // variables.
+            // Text, top to bottom: the Fonts header ("Manage fonts…" at its
+            // end, where focus returns when the Fonts screen closes) over
+            // the Body and Headings fonts; the text styles, near the top
+            // where they are reached for; then Default text, the screen sizes
+            // fluid text grows between, the type sizes and the font and
+            // weight variables.
             type: () => (
               <>
                 <FontRolesTab />
-                <VariablesTab tab="type" />
-                {/* After the type sizes they are built on. */}
                 <TextStylesTab
                   classes={classes}
                   breakpoints={classSummaryContext.breakpoints}
                   pageBlocks={pageClassBlocks}
                 />
+                <VariablesTab tab="type" />
               </>
             ),
             spacing: () => <VariablesTab tab="spacing" />,
