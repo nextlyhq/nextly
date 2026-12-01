@@ -3,7 +3,8 @@
 /**
  * The questions header editing asks: Done's three answers, "Publish to N
  * pages" the main one, "Save draft" and a quiet "Discard" (two, "Save
- * draft" the main one, for someone who may not publish components), with
+ * draft" the main one, for someone who may not publish components, and
+ * "Keep editing" the main one where neither can be made), with
  * its close button keeping on editing and taking the first focus; a
  * publish's question, which names how far it reaches; and the top bar's
  * Save and Publish for the header and the footer, each saying where the
@@ -100,6 +101,30 @@ describe("Done's question", () => {
     );
 
     expect(answers()).toEqual(["Discard (quiet)", "Save draft (main)"]);
+  });
+
+  it('makes "Keep editing" the main answer where neither a draft nor a publish can be made', () => {
+    const onAnswer = vi.fn();
+    render(
+      <RegionDoneDialog
+        open
+        area="header"
+        reach={ELEVEN}
+        busy={false}
+        mayPublish={false}
+        draftable={false}
+        onAnswer={onAnswer}
+      />
+    );
+
+    expect(answers()).toEqual(["Discard (quiet)", "Keep editing (main)"]);
+    const main = screen
+      .getByRole("alertdialog")
+      .querySelector<HTMLElement>('button[data-answer="main"]');
+    if (main === null) throw new Error("no main answer");
+    fireEvent.click(main);
+    expect(onAnswer).toHaveBeenCalledWith("keep");
+    expect(onAnswer).toHaveBeenCalledTimes(1);
   });
 
   it("keeps on editing when closed with Escape", () => {

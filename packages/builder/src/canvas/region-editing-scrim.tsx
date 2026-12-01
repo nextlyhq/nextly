@@ -55,7 +55,7 @@ export function RegionEditingScrim({
   const layer = useRef<HTMLDivElement | null>(null);
   const [boxes, setBoxes] = useState<readonly Rect[]>([]);
   // The edited region's own box, ringed in the warning amber while it is
-  // edited: its selection ring is the select hue's, and gone meanwhile.
+  // edited: its selection ring is the component purple's, and gone meanwhile.
   const [ring, setRing] = useState<Rect | null>(null);
   const measure = useCallback(() => {
     const element = layer.current;

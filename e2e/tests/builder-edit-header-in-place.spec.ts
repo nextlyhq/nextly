@@ -15,6 +15,7 @@
  *
  * @module tests/builder-edit-header-in-place.spec
  */
+import AxeBuilder from "@axe-core/playwright";
 import {
   expect,
   type APIRequestContext,
@@ -28,7 +29,7 @@ import {
   clickBlock,
   openLayers,
 } from "./canvas/editor-driver";
-import { gotoAdmin } from "./support/admin";
+import { gotoAdmin, type Theme } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
@@ -180,8 +181,16 @@ test.afterAll(async ({ browser }) => {
   }
 });
 
-async function openBuilder(page: Page, id: string): Promise<void> {
-  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+async function openBuilder(
+  page: Page,
+  id: string,
+  theme: Theme = "light"
+): Promise<void> {
+  await gotoAdmin(
+    page,
+    `/collections/pages/${id}/builder?field=content`,
+    theme
+  );
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 30_000,
   });
@@ -513,6 +522,28 @@ test("the header's outline is the component purple while selected, amber while e
   expect(await ringShadow(header, "::after")).toContain(purple);
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test(`the bar's words and Done read at AA on the amber, ${theme}`, async ({
+    page,
+  }) => {
+    await openBuilder(page, await pageFor(page, `contrast-${theme}`), theme);
+    await editFromCard(page);
+    await expect(bar(page)).toBeVisible();
+    // The amber pair is mixed from the admin's warning, so its contrast is
+    // only known as the browser computes it: axe's colour-contrast rule over
+    // the bar alone, its words and Done.
+    const results = await new AxeBuilder({ page })
+      .include(".nx-region-bar")
+      .withRules(["color-contrast"])
+      .analyze();
+    expect(results.violations).toEqual([]);
+    // A rule that measured nothing reports no violations too: it has to
+    // have passed on the bar's own text.
+    const measured = results.passes.find(rule => rule.id === "color-contrast");
+    expect(measured?.nodes.length ?? 0).toBeGreaterThan(0);
+  });
+}
+
 test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
   page,
 }) => {
@@ -540,8 +571,8 @@ test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
       if (
         box === null ||
         dialog === null ||
-        box.x < dialog.x ||
-        box.y < dialog.y ||
+        box.x < dialog.x - 0.5 ||
+        box.y < dialog.y - 0.5 ||
         box.x + box.width > dialog.x + dialog.width + 0.5 ||
         box.y + box.height > dialog.y + dialog.height + 0.5
       ) {

@@ -97,8 +97,9 @@ function contrast(a: string, b: string): number {
 describe("the bar over a region edited in place", () => {
   it("is the warning amber: the amber plate and its amber words", () => {
     // The pair the editor's other warnings read in, whose words hold 4.5:1
-    // on the plate in both themes (measured in the browser's contrast check,
-    // since the pair is mixed from the admin's warning and no literal here).
+    // on the plate in both themes. Measured in the browser, by axe's
+    // colour-contrast rule over the bar in builder-edit-header-in-place.spec,
+    // since the pair is mixed from the admin's warning and no literal here.
     expect(lookup("--nx-builder-region-bar", "light")).toBe(
       "var(--nx-builder-warning-ground)"
     );
@@ -125,6 +126,15 @@ describe("the bar over a region edited in place", () => {
     const done = ruleBody(/^\.nx-region-bar__done\s*\{/m);
     expect(done).toMatch(/background:\s*var\(--nx-builder-region-bar-text\)/);
     expect(done).toMatch(/color:\s*var\(--nx-builder-region-bar\)/);
+  });
+});
+
+describe("the ring on the region edited", () => {
+  it("is the warning amber, with the halo inside it so it reads over any site", () => {
+    const ring = ruleBody(/^\.nx-region-scrim__ring\s*\{/m);
+    expect(ring.replace(/\s+/g, " ")).toMatch(
+      /box-shadow: inset 0 0 0 2px var\(--nx-builder-warning\), inset 0 0 0 4px var\(--nx-builder-halo\)/
+    );
   });
 });
 
@@ -232,9 +242,9 @@ describe("the ring and tag on a selected header or footer", () => {
     ],
   ] as const)(
     "reads its tag at AA on the purple, %s",
-    (_theme, ground, words) => {
+    (theme, ground, words) => {
       expect(
-        contrast(hexOf(words, "light"), hexOf(ground, "light"))
+        contrast(hexOf(words, theme), hexOf(ground, theme))
       ).toBeGreaterThanOrEqual(4.5);
     }
   );

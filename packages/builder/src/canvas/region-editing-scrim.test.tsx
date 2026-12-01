@@ -63,8 +63,8 @@ describe("the dim over the page", () => {
 });
 
 describe("the ring on the edited region", () => {
-  /** A canvas drawing a site header, and the dim for it. */
-  function withHeader(area: "header" | undefined) {
+  /** A canvas drawing a site header, and the dim for the area edited. */
+  function withHeader(area: "header" | "footer" | undefined) {
     render(
       <Canvas
         document={page}
@@ -84,7 +84,7 @@ describe("the ring on the edited region", () => {
     );
   }
 
-  it("rings the region in the warning amber while it is edited", () => {
+  it("rings the region while it is edited (its amber is the ring rule's, pinned in region-editing-tokens)", () => {
     withHeader("header");
     expect(document.querySelector('[data-nx-region="header"]')).not.toBeNull();
     const ring = document.querySelector(".nx-region-scrim__ring");
@@ -95,6 +95,14 @@ describe("the ring on the edited region", () => {
 
   it("draws no ring while the region is only selected, or nothing is edited", () => {
     withHeader(undefined);
+    expect(document.querySelector(".nx-region-scrim__ring")).toBeNull();
+  });
+
+  it("rings only the region edited: the dim is drawn, and no ring where that region isn't on the page", () => {
+    // The footer is edited on a page drawing only a header: the scrim is up,
+    // dimming everything, yet nothing on the page is the edited region.
+    withHeader("footer");
+    expect(dims().length).toBeGreaterThan(0);
     expect(document.querySelector(".nx-region-scrim__ring")).toBeNull();
   });
 });

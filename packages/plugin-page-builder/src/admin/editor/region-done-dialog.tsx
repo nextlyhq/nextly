@@ -157,6 +157,20 @@ export function RegionDoneDialog({
               {publishToLabel(reach)}
             </Button>
           ) : null}
+          {/* Neither a draft nor a publish can be made: Keep editing is the
+              main answer in words, so the quiet Discard is never the only
+              thing offered beside the corner's close button. */}
+          {!draftable && !mayPublish ? (
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              data-answer="main"
+              disabled={busy}
+              onClick={() => onAnswer("keep")}
+            >
+              {KEEP_EDITING}
+            </Button>
+          ) : null}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
