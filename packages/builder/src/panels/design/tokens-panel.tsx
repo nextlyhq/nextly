@@ -58,6 +58,10 @@ import {
 } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
 import { ValueOrderContext, useValueListDrop } from "./colour-move-items";
+import {
+  ColourSelectionFoot,
+  ColourSelectionScope,
+} from "./colour-selection-bar";
 import { useColoursOfView } from "./colours-of-view";
 import {
   ColoursTabFoot,
@@ -442,49 +446,61 @@ function VariablesView({
           readOnly={readOnly}
           onCleanUp={hosted.onCleanUp}
         />
-        <VariableGroups
-          shown={shown}
-          searching={searching}
-          folds={pinned.folds}
-          onAdd={pinned.addTo}
-          rows={rowsHostOf({
-            tokens,
-            mode,
-            readOnly,
-            openKey,
-            supplied,
-            toggle,
-            commitFrom,
-            duplicate,
+        <ColourSelectionScope
+          tokens={tokens}
+          readOnly={readOnly}
+          removal={{
             usage,
-            held,
-            fresh,
-            forget,
-            search,
-            focus,
-            hidden,
-            marksBuiltIn,
-            starter: {
-              starter: hosted.starter,
-              usedOnPage: hosted.usedOnPage,
-              currentTokens,
-              onChange,
-            },
-          })}
-          foot={
-            <ColoursTabFoot
-              groups={groups}
-              tokens={tokens}
-              current={() => currentTokens() ?? tokens}
-              readOnly={readOnly}
-              searching={searching}
-              suppliedOf={identity => suppliedFor(supplied, identity)}
-              startGroup={pinned.startGroup}
-              onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-              onAdd={pinned.onAdd}
-            />
-          }
-        />
+            builtIn: identity => suppliedFor(supplied, identity) !== undefined,
+            onCleanUp: hosted.onCleanUp,
+          }}
+        >
+          <VariableGroups
+            shown={shown}
+            searching={searching}
+            folds={pinned.folds}
+            onAdd={pinned.addTo}
+            rows={rowsHostOf({
+              tokens,
+              mode,
+              readOnly,
+              openKey,
+              supplied,
+              toggle,
+              commitFrom,
+              duplicate,
+              usage,
+              held,
+              fresh,
+              forget,
+              search,
+              focus,
+              hidden,
+              marksBuiltIn,
+              starter: {
+                starter: hosted.starter,
+                usedOnPage: hosted.usedOnPage,
+                currentTokens,
+                onChange,
+              },
+            })}
+            foot={
+              <ColourSelectionFoot>
+                <ColoursTabFoot
+                  groups={groups}
+                  tokens={tokens}
+                  current={() => currentTokens() ?? tokens}
+                  readOnly={readOnly}
+                  searching={searching}
+                  suppliedOf={identity => suppliedFor(supplied, identity)}
+                  startGroup={pinned.startGroup}
+                  onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+                  onAdd={pinned.onAdd}
+                />
+              </ColourSelectionFoot>
+            }
+          />
+        </ColourSelectionScope>
       </ViewBody>
     </div>
   );

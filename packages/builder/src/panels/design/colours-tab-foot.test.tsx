@@ -6,7 +6,13 @@
  * only.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -84,4 +90,27 @@ describe("the Colours tab's foot", () => {
     render(<Panel groups={["spacing"]} />);
     expect(document.querySelector(".nx-colours-foot")).toBeNull();
   });
+
+  it.each(["Used on this page", "Unused"])(
+    "draws a group made with New group while %s lists no colour, so it can be named",
+    filterName => {
+      render(
+        <TokensPanel
+          tokens={SITE}
+          currentTokens={() => SITE}
+          onChange={() => undefined}
+          groups={["colours"]}
+          usedOnPage={new Set()}
+        />
+      );
+      const filter = screen.getByRole("radiogroup", { name: "Show colors" });
+      fireEvent.click(within(filter).getByRole("radio", { name: filterName }));
+      expect(
+        document.querySelectorAll(".nx-vars__row[data-variable-key]")
+      ).toHaveLength(0);
+      expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "New group" }));
+      expect(screen.getByRole("textbox", { name: "Group name" })).toBeDefined();
+    }
+  );
 });

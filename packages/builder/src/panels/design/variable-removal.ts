@@ -9,15 +9,21 @@
  */
 import {
   sameSiteToken,
+  tokenDisplayLabel,
+  tokenIdentity,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { VARIABLE_LOSS_WORDS } from "../../editor-words";
+import {
+  COLOUR_SELECTION_WORDS,
+  VARIABLE_LOSS_WORDS,
+} from "../../editor-words";
 
 import { removeToken, type VariableEntry } from "./tokens-studio";
 import {
   variableRemoval,
+  variableStatus,
   type VariableReach,
   type VariableRemoval,
 } from "./variable-usage";
@@ -155,4 +161,61 @@ export function withoutParts(
     .map(part => part.at)
     .sort((a, b) => b - a)
     .reduce(removeToken, tokens);
+}
+
+/** One chosen colour, by identity, with the name an author knows it by. */
+export interface NamedColour {
+  readonly identity: string;
+  readonly name: string;
+}
+
+/** A chosen colour Remove… keeps, with why in words that name it. */
+export interface ColourStays extends NamedColour {
+  readonly why: string;
+}
+
+/**
+ * What "Remove…" does with several chosen colours, as far as the editor can
+ * tell before it asks: a built-in colour is never removed, and one known to
+ * be used stays, named with how widely; the rest go. The clean-up that
+ * removes them judges each again just before its write, so one found used
+ * then is kept as well, and one whose use is still unread is left to it.
+ */
+export function removalOfSeveral(
+  tokens: SiteTokenSet,
+  identities: readonly string[],
+  builtIn: (identity: string) => boolean,
+  reachOf: ((identity: string) => VariableReach | undefined) | undefined
+): { readonly go: NamedColour[]; readonly stay: ColourStays[] } {
+  const byIdentity = new Map(
+    tokens.tokens.map(token => [tokenIdentity(token), token])
+  );
+  const go: NamedColour[] = [];
+  const stay: ColourStays[] = [];
+  for (const identity of identities) {
+    const token = byIdentity.get(identity);
+    if (token === undefined) continue;
+    const name = tokenDisplayLabel(token);
+    const reach = reachOf?.(identity);
+    if (builtIn(identity)) {
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.builtInStays(name),
+      });
+    } else if (variableRemoval(reach) === "in-use") {
+      const used = variableStatus(reach);
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.usedStays(
+          name,
+          used.charAt(0).toLowerCase() + used.slice(1)
+        ),
+      });
+    } else {
+      go.push({ identity, name });
+    }
+  }
+  return { go, stay };
 }

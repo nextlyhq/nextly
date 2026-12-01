@@ -226,6 +226,37 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/** Several colours chosen on the Colors tab, and the bar that acts on them. */
+export const COLOUR_SELECTION_WORDS = {
+  region: "Selected colors",
+  clear: "Clear",
+  moveToGroup: "Move to group ▸",
+  remove: "Remove…",
+  newGroup: "New group…",
+  groupName: "Group name",
+  move: "Move",
+  cancel: "Cancel",
+  close: "Close",
+  hintMac: "Shift-click for a range · Cmd-click for one more",
+  hint: "Shift-click for a range · Ctrl-click for one more",
+  selected: (count: number): string => `${String(count)} selected`,
+  moveHeading: (count: number): string => `Move ${String(count)} colors to`,
+  moveNewHeading: (count: number): string =>
+    `Move ${String(count)} colors to a new group`,
+  allIn: (group: string): string => `They're all in ${group} already`,
+  moved: (count: number, group: string): string =>
+    `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
+  undo: "Undo",
+  removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  removeGo: (count: number): string =>
+    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+  builtInStays: (name: string): string => `${name} is built in, so it stays.`,
+  usedStays: (name: string, used: string): string =>
+    `${name} is ${used}, so it stays.`,
+  removed: (count: number): string =>
+    `Removed ${String(count)} ${count === 1 ? "color" : "colors"}.`,
+} as const;
+
 /**
  * The WCAG detail behind a block's contrast readout, in its tooltip: the
  * readout itself says the Design panel's words and the ratio ("Readable as
