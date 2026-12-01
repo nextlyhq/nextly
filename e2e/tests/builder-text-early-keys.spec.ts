@@ -124,10 +124,13 @@ async function trial(page: Page, id: string): Promise<string> {
         timeout: 30_000,
       })
       .toBeGreaterThan(0);
-    // Still loading, and saying so: the keys below are typed before it attaches.
-    await expect(box).toHaveAttribute("aria-busy", "true");
-    // No wait between the click and the keys, nor between keys.
+    // Focus starts the attach, which waits for the held editor: the box says
+    // it is loading only from then on. Checked after the click and before the
+    // keys, which is safe because nothing can attach while the editor's code
+    // is held, so the keys below are typed before it attaches.
     await box.click();
+    await expect(box).toHaveAttribute("aria-busy", "true");
+    // No wait between keys.
     await page.keyboard.type(TYPED, { delay: 0 });
     hold.release();
     // The keys are shown once the editor attaches, or never; the expectation
