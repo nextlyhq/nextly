@@ -16,6 +16,7 @@ import {
   type BlockDocument,
   type NamedClass,
   type NodeStyles,
+  type SiteTextMap,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -40,7 +41,7 @@ import {
 
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 import type { EditorState } from "../editor-state";
-import { SAMPLE_STYLE_ID } from "../specimen/sample-document";
+import type { SampleRender } from "../specimen/sample-document";
 import type { SharedStyleChange } from "../styles/shared-style-target";
 
 import { InspectorPanel } from "./inspector-panel";
@@ -109,11 +110,36 @@ function editor(): EditorState {
 /** The host's state binding, which a look editor leaves at Normal. */
 const STAYS_NORMAL: StyleStateBinding = { state: "base", onChange: () => {} };
 
+/** The canvas's render inputs over a library, as the host hands them. */
+function canvasInputs(
+  library: NamedClass[],
+  siteText?: SiteTextMap
+): SampleRender {
+  return {
+    siteStyles: { breakpoints: SITE, classes: library },
+    render: {
+      styleContext: {
+        breakpoints: SITE,
+        namedClasses: library,
+        previewStates: true,
+        ...(siteText === undefined ? {} : { siteText }),
+      },
+    },
+  };
+}
+
 /**
- * The editor open on Outline, its writes held open (never stored), so what
- * the sample shows is the edit on its way.
+ * The editor open on a Button style, Outline unless named, its writes held
+ * open (never stored), so what the sample shows is the edit on its way.
  */
-function mount(library: NamedClass[] = [outline]) {
+function mount(
+  library: NamedClass[] = [outline],
+  options: {
+    lookId?: string;
+    siteText?: SiteTextMap;
+    canvasRoot?: HTMLElement;
+  } = {}
+) {
   const writeStyles = vi.fn(
     (_id: string, _change: SharedStyleChange) =>
       new Promise<string | undefined>(() => {})
@@ -128,10 +154,14 @@ function mount(library: NamedClass[] = [outline]) {
         writeStyles: writeStyles as unknown as SharedStylesHost["writeStyles"],
       }}
       lookEditing={{
-        look: { id: outline.id, blockType: "core/button" },
+        look: { id: options.lookId ?? outline.id, blockType: "core/button" },
         onExit: () => {},
       }}
       styleState={STAYS_NORMAL}
+      sampleRender={canvasInputs(library, options.siteText)}
+      {...(options.canvasRoot === undefined
+        ? {}
+        : { canvasRoot: options.canvasRoot })}
     />
   );
   return { writeStyles, container: view.container };
@@ -159,11 +189,18 @@ const frameCss = (doc: Document): string =>
     .map(style => style.textContent)
     .join("\n");
 
-/** The sample's rules for its own class: the style's working values. */
+/** The sample's rules for Outline's class: the style's working values. */
 const sampleRules = (doc: Document): string =>
   frameCss(doc)
     .split("\n")
-    .filter(line => line.includes(`.nx-l-${SAMPLE_STYLE_ID}`))
+    .filter(line => line.includes(`.nx-l-${outline.slug}`))
+    .join("\n");
+
+/** The sample's rules for the Button type's own defaults. */
+const buttonDefaults = (doc: Document): string =>
+  frameCss(doc)
+    .split("\n")
+    .filter(line => line.includes(".nx-bt-core--button"))
     .join("\n");
 
 /** The Border section's rows, opened. */
@@ -216,7 +253,7 @@ describe("a Button style's editor", () => {
     ]);
     await waitFor(() =>
       expect(
-        frame.querySelectorAll("button.nx-l-" + SAMPLE_STYLE_ID)
+        frame.querySelectorAll(`button.nx-l-${outline.slug}`)
       ).toHaveLength(5)
     );
   });
@@ -278,6 +315,66 @@ describe("a Button style's editor", () => {
       screen.getByRole("region", { name: "Sample of Outline in each state" })
     ).toBeTruthy();
     expect(document.querySelector('[data-section="inside-parent"]')).toBeNull();
+  });
+
+  it("draws the Button's own defaults and Site text's Buttons row, on a page with no button", async () => {
+    const { container } = mount([outline], {
+      siteText: { button: { fontSize: "19px" } },
+    });
+    const frame = sampleFrame(container);
+    // The Button's base look: its corners and its padding from the site's
+    // button variables, compiled for the sample's own block.
+    await waitFor(() =>
+      expect(buttonDefaults(frame)).toContain("border-radius: 8px")
+    );
+    expect(buttonDefaults(frame)).toContain("--site-button-padding-x");
+    // Site text's Buttons row, laid over the base.
+    expect(buttonDefaults(frame)).toContain("font-size: 19px");
+  });
+
+  it("shows a reset own-look value at once, before the write is stored", async () => {
+    const primary: NamedClass = {
+      id: "look:core/button:primary",
+      slug: "button-primary",
+      label: "Primary",
+      orderIndex: 0,
+      blockType: "core/button",
+      isDefault: true,
+      styles: {
+        base: { [BASE_BREAKPOINT]: { opacity: 0.4 } },
+      } as NodeStyles,
+    };
+    // The canvas, its page compiled from the stored own look.
+    const canvasFrame = document.createElement("iframe");
+    document.body.append(canvasFrame);
+    const canvasDoc = canvasFrame.contentDocument;
+    if (canvasDoc === null) throw new Error("no canvas frame");
+    const canvasRoot = canvasDoc.createElement("div");
+    const stored = canvasDoc.createElement("style");
+    stored.textContent =
+      ".nx-pb-page :where(.nx-bt-core--button) { opacity: 0.4 }";
+    canvasRoot.append(stored);
+    canvasDoc.body.append(canvasRoot);
+    const { container } = mount([primary, outline], {
+      lookId: primary.id,
+      canvasRoot,
+    });
+    const frame = sampleFrame(container);
+    await waitFor(() =>
+      expect(buttonDefaults(frame)).toContain("opacity: 0.4")
+    );
+    // Reset Opacity: the stored value goes from the sample before the store
+    // answers.
+    const effects = screen.getByRole("button", { name: /^Effects/ });
+    if (effects.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(effects);
+    }
+    fireEvent.click(screen.getByRole("button", { name: /^Reset Opacity/ }));
+    await waitFor(() => expect(frameCss(frame)).not.toContain("opacity: 0.4"));
+    // The own look's block wears no style: its sample is the type's own look.
+    expect(
+      frame.querySelector("[data-sample-state] button")?.className
+    ).not.toMatch(/nx-l-/);
   });
 
   it("draws a background of None as no colour, and Not set as the base button's", async () => {

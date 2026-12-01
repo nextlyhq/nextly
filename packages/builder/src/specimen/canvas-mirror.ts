@@ -66,14 +66,17 @@ function styleText(element: Element): string {
 }
 
 /**
- * Every stylesheet of a document that applies, in document order, which is
- * the cascade's order. A link is carried by its resolved address, so it
- * loads the same file from the sample's frame, and each keeps the media it
- * is limited to, so a dark or print sheet stays one there too.
+ * Every stylesheet of the canvas's document that applies, in document
+ * order, which is the cascade's order, apart from those the page draws
+ * inside the canvas root: the sample compiles its own from the same inputs.
+ * What is left is the frame's own (the canvas frame's sheet, and a page the
+ * site serves: its layout's sheets and fonts). A link is carried by its
+ * resolved address, so it loads the same file from the sample's frame, and
+ * each keeps the media it is limited to, so a dark or print sheet stays one.
  */
-function canvasSheetsOf(doc: Document): CanvasSheet[] {
+function canvasSheetsOf(doc: Document, canvasRoot: Element): CanvasSheet[] {
   return Array.from(doc.querySelectorAll(SHEET_SELECTOR))
-    .filter(element => !isSwitchedOff(element))
+    .filter(element => !isSwitchedOff(element) && !canvasRoot.contains(element))
     .map((element, at): CanvasSheet => {
       const media = element.getAttribute("media") ?? undefined;
       return element.tagName === "LINK"
@@ -94,7 +97,8 @@ function holdsSheet(node: Node): boolean {
 /**
  * Whether a batch of mutations changed a stylesheet: a sheet's text, or a
  * sheet added or removed. Anything else the canvas changes (a block's text,
- * its selection marks) leaves the copied sheets as they are.
+ * its selection marks) leaves the copied sheets as they are. A sheet inside
+ * the canvas root counts too, and is then left out by the read.
  */
 function touchesSheets(records: readonly MutationRecord[]): boolean {
   return records.some(record => {
@@ -128,20 +132,21 @@ function sheetsKey(sheets: readonly CanvasSheet[]): string {
   return JSON.stringify(sheets);
 }
 
-/** The canvas frame's stylesheets, kept current as they change. */
+/** The canvas frame's own stylesheets, kept current as they change. */
 export function useCanvasSheets(
   canvasRoot: HTMLElement | null | undefined
 ): readonly CanvasSheet[] {
   const doc = canvasDocumentOf(canvasRoot);
+  const root = canvasRoot ?? null;
   const [sheets, setSheets] = React.useState<readonly CanvasSheet[]>([]);
   React.useEffect(() => {
-    if (doc === undefined) {
+    if (doc === undefined || root === null) {
       setSheets([]);
       return;
     }
     let seen = "";
     const read = (): void => {
-      const next = canvasSheetsOf(doc);
+      const next = canvasSheetsOf(doc, root);
       const key = sheetsKey(next);
       if (key === seen) return;
       seen = key;
@@ -160,7 +165,7 @@ export function useCanvasSheets(
       attributeFilter: ["media", "href", "disabled", "rel"],
     });
     return () => observer.disconnect();
-  }, [doc]);
+  }, [doc, root]);
   return sheets;
 }
 

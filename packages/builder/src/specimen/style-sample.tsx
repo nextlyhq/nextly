@@ -11,9 +11,11 @@
  * being edited. The canvas's sheet and the sample's are both compiled with
  * those classes, and neither reaches a published page.
  *
- * The sample wears the style's working values, so it changes as a value is
- * typed, before the store answers. The tile of the state being edited is
- * outlined and marked current.
+ * The sample is compiled from the canvas's own render inputs (the site's
+ * sheet, its style context, the host's policy) with the style's working
+ * values in place of its stored ones, so it is the block the canvas would
+ * draw, and it changes as a value is typed, before the store answers. The
+ * tile of the state being edited is outlined and marked current.
  *
  * @module specimen/style-sample
  */
@@ -22,7 +24,6 @@ import {
   BASE_BREAKPOINT,
   type BreakpointId,
   type BreakpointSet,
-  type NodeStyles,
   previewStateClass,
   statePropagatesToAncestors,
   type StyleState,
@@ -40,27 +41,29 @@ import { stateLabel } from "../inspector/style-inspector/state-switcher";
 import { deviceOptions, tierIcon } from "../shell/breakpoint-switcher";
 
 import { useCanvasMode } from "./canvas-mirror";
-import { sampleDocument, sampleNodeId, sampleStyle } from "./sample-document";
+import {
+  sampleDocument,
+  sampleInputs,
+  sampleNodeId,
+  type SampleEdit,
+  type SampleRender,
+} from "./sample-document";
 import { SampleFrame } from "./sample-frame";
 import { sampleStates } from "./sample-states";
 
 export interface StyleSampleProps {
   /** The style's name: "Outline". */
   readonly name: string;
-  /** The block type the style is drawn on. */
-  readonly blockType: string;
-  /** The style's values, the edits not stored yet included. */
-  readonly styles: NodeStyles;
+  /** The style, by id and type, with the values being edited. */
+  readonly edit: SampleEdit;
   /** The state the State menu is editing, whose tile is outlined. */
   readonly state: StyleState;
-  /** The site's breakpoints, which the sample compiles under. */
-  readonly breakpoints: BreakpointSet | undefined;
   /** The device being edited. */
   readonly breakpoint: BreakpointId | undefined;
   /** The device's name, as the top bar's switcher names it. */
   readonly device: string;
-  /** The prefix the site's variables are written under. */
-  readonly tokenPrefix?: string | undefined;
+  /** The canvas's render inputs, which the sample compiles from. */
+  readonly inputs: SampleRender;
   /** The canvas root, whose frame the sample is drawn like. */
   readonly canvasRoot?: HTMLElement | null | undefined;
 }
@@ -160,23 +163,25 @@ const SAMPLE_CONTEXT = createStandaloneContext({ diagnostics: true });
 /** One state's tile: the block in that state, and the state's name. */
 function SampleTile({
   name,
-  blockType,
+  edit,
   state,
   current,
-  siteStyles,
+  inputs,
 }: {
   readonly name: string;
-  readonly blockType: string;
+  readonly edit: SampleEdit;
   readonly state: StyleState;
   readonly current: boolean;
-  readonly siteStyles: React.ComponentProps<typeof PageRenderer>["siteStyles"];
+  readonly inputs: SampleRender;
 }): React.JSX.Element {
   const [tile, setTile] = React.useState<HTMLDivElement | null>(null);
   useForcedState(tile, state);
+  const { id, blockType, own } = edit;
   const document = React.useMemo(
-    () => sampleDocument(blockType, [state]),
-    [blockType, state]
+    () => sampleDocument({ id, blockType, own }, [state]),
+    [id, blockType, own, state]
   );
+  const context = inputs.render?.context;
   return (
     <div
       ref={setTile}
@@ -189,9 +194,14 @@ function SampleTile({
       {/* Looked at, never used: no pointer, key or reader reaches it. */}
       <div className="nx-sample-tile__block" inert>
         <PageRenderer
+          {...inputs.render}
           document={document}
-          siteStyles={siteStyles}
-          context={SAMPLE_CONTEXT}
+          siteStyles={inputs.siteStyles}
+          context={
+            context === undefined
+              ? SAMPLE_CONTEXT
+              : { ...context, diagnostics: true }
+          }
           nodeAttribute
         />
       </div>
@@ -202,37 +212,39 @@ function SampleTile({
   );
 }
 
+/** The prefix the site's variables are written under, as its sheet says. */
+function tokenPrefixOf(inputs: SampleRender): string | undefined {
+  const { siteStyles } = inputs;
+  if (siteStyles === false) return undefined;
+  return siteStyles.tokens?.prefix ?? siteStyles.tokenPrefix;
+}
+
 export function StyleSample({
   name,
-  blockType,
-  styles,
+  edit,
   state,
-  breakpoints,
   breakpoint,
   device,
-  tokenPrefix,
+  inputs,
   canvasRoot,
 }: StyleSampleProps): React.JSX.Element {
   const [head, setHead] = React.useState<HTMLDivElement | null>(null);
   const accent = useAccent(head);
   const mode = useCanvasMode(canvasRoot);
+  const breakpoints = inputs.render?.styleContext?.breakpoints;
   const states = sampleStates({
-    blockType,
-    styles,
+    blockType: edit.blockType,
+    styles: edit.styles,
     editing: state,
     breakpoints,
   });
-  // The sample's own sheet: the style's working values, under the sample's
-  // class, with every state forceable, compiled once per change of value.
-  const siteStyles = React.useMemo(
-    () => ({
-      classes: [sampleStyle(blockType, styles)],
-      breakpoints: breakpoints ?? { viewport: [], container: [] },
-      previewStates: true,
-      ...(tokenPrefix === undefined ? {} : { tokenPrefix }),
-    }),
-    [blockType, styles, breakpoints, tokenPrefix]
+  // The canvas's inputs with the working values, compiled once per change.
+  const { siteStyles, render } = inputs;
+  const working = React.useMemo(
+    () => sampleInputs({ siteStyles, render }, edit),
+    [siteStyles, render, edit]
   );
+  const tokenPrefix = tokenPrefixOf(inputs);
   const Icon = deviceIcon(breakpoints, breakpoint);
   const modeWord = mode.dark
     ? STYLE_SAMPLE_WORDS.dark
@@ -268,10 +280,10 @@ export function StyleSample({
             <SampleTile
               key={shown}
               name={name}
-              blockType={blockType}
+              edit={edit}
               state={shown}
               current={shown === state}
-              siteStyles={siteStyles}
+              inputs={working}
             />
           ))}
         </div>

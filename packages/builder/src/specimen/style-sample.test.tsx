@@ -16,6 +16,7 @@ import {
   DARK_MODE_ATTRIBUTE,
   previewStateClass,
   registerBlocks,
+  type NamedClass,
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -26,7 +27,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 
-import { SAMPLE_STYLE_ID, sampleNodeId } from "./sample-document";
+import { sampleNodeId, type SampleRender } from "./sample-document";
 import { StyleSample, type StyleSampleProps } from "./style-sample";
 
 /** A block that says which document it measures in. */
@@ -70,14 +71,45 @@ const outline: NodeStyles = {
   hover: { [BASE_BREAKPOINT]: { opacity: 0.75 } },
 } as NodeStyles;
 
+/** The stored Outline, as the site's library holds it. */
+const stored: NamedClass = {
+  id: "look:core/button:outline",
+  slug: "button-outline",
+  label: "Outline",
+  orderIndex: 1,
+  blockType: "core/button",
+  styles: {
+    base: { [BASE_BREAKPOINT]: { opacity: 0.9 } },
+  } as NodeStyles,
+};
+
+/** The canvas's render inputs, as the host hands them. */
+const inputs: SampleRender = {
+  siteStyles: { breakpoints: SITE, classes: [stored] },
+  render: {
+    styleContext: {
+      breakpoints: SITE,
+      namedClasses: [stored],
+      previewStates: true,
+    },
+  },
+};
+
+/** The sample of Outline, its values being edited as `styles`. */
+function sampleOf(
+  styles: NodeStyles,
+  blockType = "core/button"
+): StyleSampleProps["edit"] {
+  return { id: stored.id, blockType, own: false, styles };
+}
+
 const props: StyleSampleProps = {
   name: "Outline",
-  blockType: "core/button",
-  styles: outline,
+  edit: sampleOf(outline),
   state: "hover",
-  breakpoints: SITE,
   breakpoint: BASE_BREAKPOINT,
   device: "Desktop",
+  inputs,
 };
 
 /** The sample's frame, its page loaded as a browser loads it. */
@@ -147,7 +179,7 @@ describe("a style's sample", () => {
     ).toEqual([tiles[1]]);
   });
 
-  it("draws the real block, its state forced on it, wearing the sample's class", async () => {
+  it("draws the real block, its state forced on it, wearing the style", async () => {
     const { container } = render(<StyleSample {...props} />);
     const frame = loadedFrame(container);
     // The renderer draws a block once its parts have resolved.
@@ -165,7 +197,7 @@ describe("a style's sample", () => {
     expect(hover?.tagName).toBe("BUTTON");
     expect(hover?.textContent).toBe("Get started");
     expect(hover?.classList.contains(previewStateClass("hover"))).toBe(true);
-    expect(hover?.classList.contains(`nx-l-${SAMPLE_STYLE_ID}`)).toBe(true);
+    expect(hover?.classList.contains(`nx-l-${stored.slug}`)).toBe(true);
     expect(normal?.classList.contains(previewStateClass("hover"))).toBe(false);
   });
 
@@ -177,38 +209,40 @@ describe("a style's sample", () => {
         .map(style => style.textContent)
         .join("\n");
     await waitFor(() => expect(sheetText()).toContain("opacity: 0.75"));
+    // The stored value is never drawn: the working one replaces it.
+    expect(sheetText()).not.toContain("opacity: 0.9");
     rerender(
       <StyleSample
         {...props}
-        styles={{
+        edit={sampleOf({
           ...outline,
           hover: { [BASE_BREAKPOINT]: { opacity: 0.25 } },
-        }}
+        })}
       />
     );
     await waitFor(() => expect(sheetText()).toContain("opacity: 0.25"));
     expect(sheetText()).not.toContain("opacity: 0.75");
   });
 
-  it("repeats the canvas frame's sheets after its own, and follows them as they change", async () => {
+  it("copies the canvas frame's own sheets before the tiles, never the page's, and follows them", async () => {
     const canvas = canvasInFrame(".site-rule { color: red }");
+    // The page's own sheet, which the renderer draws inside the canvas root:
+    // the sample compiles its own instead.
+    const pageSheet = canvas.doc.createElement("style");
+    pageSheet.textContent = ".stale-page-rule { opacity: 0.1 }";
+    canvas.root.append(pageSheet);
     const { container } = render(
       <StyleSample {...props} canvasRoot={canvas.root} />
     );
     const frame = loadedFrame(container);
-    const styles = (): string[] =>
-      Array.from(frame.querySelectorAll("style")).map(
-        style => style.textContent ?? ""
-      );
-    await waitFor(() =>
-      expect(styles().at(-1)).toBe(".site-rule { color: red }")
-    );
+    const first = (): string | null | undefined =>
+      frame.body.querySelector("style")?.textContent;
+    await waitFor(() => expect(first()).toBe(".site-rule { color: red }"));
+    expect(frame.body.innerHTML).not.toContain("stale-page-rule");
     act(() => {
       canvas.sheet.textContent = ".site-rule { color: blue }";
     });
-    await waitFor(() =>
-      expect(styles().at(-1)).toBe(".site-rule { color: blue }")
-    );
+    await waitFor(() => expect(first()).toBe(".site-rule { color: blue }"));
   });
 
   it("keeps the media a canvas sheet is limited to, and leaves out one switched off", async () => {
@@ -257,7 +291,7 @@ describe("a style's sample", () => {
 
   it("gives its blocks the sample frame's own document to measure in", async () => {
     const { container } = render(
-      <StyleSample {...props} blockType="acme/probe" />
+      <StyleSample {...props} edit={sampleOf(outline, "acme/probe")} />
     );
     const frame = loadedFrame(container);
     await waitFor(() =>
@@ -269,7 +303,11 @@ describe("a style's sample", () => {
 
   it("draws an Image with no picture as the box the canvas draws for it", async () => {
     const { container } = render(
-      <StyleSample {...props} name="Rounded" blockType="core/image" />
+      <StyleSample
+        {...props}
+        name="Rounded"
+        edit={sampleOf(outline, "core/image")}
+      />
     );
     const frame = loadedFrame(container);
     await waitFor(() =>

@@ -343,6 +343,7 @@ export function InspectorPanel({
           onExit={panel.lookEditing.onExit}
           library={panel.classLibrary ?? []}
           canvasRoot={panel.canvasRoot}
+          sampleRender={panel.sampleRender}
           policy={panel.policy}
           breakpoint={panel.breakpoint}
           cascade={panel.cascade}

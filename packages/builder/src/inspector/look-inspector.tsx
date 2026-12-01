@@ -46,6 +46,7 @@ import {
   type LookKey,
 } from "../panels/design/block-look-rows";
 import { deviceLabel } from "../shell/breakpoint-switcher";
+import type { SampleRender } from "../specimen/sample-document";
 import { StyleSample } from "../specimen/style-sample";
 
 import { stateLookLine } from "./style-inspector/editing-bar";
@@ -85,6 +86,11 @@ export interface LookInspectorProps
    * says which way the site runs.
    */
   readonly canvasRoot?: HTMLElement | null;
+  /**
+   * The canvas's render inputs, which the look's sample is compiled from.
+   * Absent, no sample is drawn.
+   */
+  readonly sampleRender?: SampleRender | undefined;
 }
 
 /** Why an own look whose id another entry in the library carries is held. */
@@ -233,6 +239,7 @@ export function LookInspector({
   onExit,
   library,
   canvasRoot,
+  sampleRender,
   ...style
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
@@ -268,6 +275,22 @@ export function LookInspector({
     previewContainer: style.previewContainer,
   });
   const title = blockLabel(look.blockType);
+  // The style the sample draws, one value per change of the values edited,
+  // so the sample compiles again only when they change.
+  const workingStyles =
+    target?.kind === "shared" ? target.style.styles : undefined;
+  const sampleEdit = React.useMemo(
+    () =>
+      workingStyles === undefined
+        ? undefined
+        : {
+            id: look.id,
+            blockType: look.blockType,
+            own: look.own,
+            styles: workingStyles,
+          },
+    [look.id, look.blockType, look.own, workingStyles]
+  );
   return (
     <div className="nx-inspector nx-look-inspector" data-look={look.id}>
       <div className="nx-look-inspector__head">
@@ -294,16 +317,14 @@ export function LookInspector({
       />
       {/* Under the bar, the look drawn on its block in each state, from the
           values being edited, before the controls that change them. */}
-      {target?.kind !== "shared" ? null : (
+      {sampleEdit === undefined || sampleRender === undefined ? null : (
         <StyleSample
           name={look.name}
-          blockType={look.blockType}
-          styles={target.style.styles}
+          edit={sampleEdit}
           state={state}
-          breakpoints={style.breakpoints}
           breakpoint={style.breakpoint}
           device={editedDevice(style.breakpoints, style.breakpoint)}
-          tokenPrefix={style.tokens?.prefix}
+          inputs={sampleRender}
           canvasRoot={canvasRoot}
         />
       )}

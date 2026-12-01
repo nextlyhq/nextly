@@ -1,13 +1,14 @@
 /**
- * What a style's sample draws: one block of the style's block type per
- * state, each wearing the style.
+ * What a style's sample draws, and what it draws it with: one block of the
+ * style's block type per state, compiled from the canvas's own render
+ * inputs with the style's WORKING values in place of its stored ones.
  *
- * The blocks wear the style's WORKING values, the edits not stored yet
- * included, under a class only the sample uses. The canvas's sheet, copied
- * into the sample's frame for the site's fonts, variables and block
- * defaults, also holds the stored style's rules; under its own name, none
- * of those reach a tile, so a value just reset is gone from the sample at
- * once rather than once the store answers.
+ * The working values replace the style in the site's library the sample
+ * compiles, so the sample's sheet is the one the canvas would compile once
+ * the edit is stored: a value just set shows at once, and one just reset is
+ * gone at once, the block's own look included (its values are laid over
+ * the type's defaults, which the sample compiles for its own block, on a
+ * page with no block of the type as on one with several).
  *
  * @module specimen/sample-document
  */
@@ -21,32 +22,11 @@ import {
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 
-/**
- * The id and class name of the style a sample wears: one no site's style is
- * given, since the builder names a site's styles after their labels and
- * never with this prefix.
- */
-export const SAMPLE_STYLE_ID = "nx-builder-sample";
+import type { CanvasProps } from "../canvas/canvas-props";
 
 /** The id of the block drawn for one state. */
 export function sampleNodeId(state: StyleState): string {
-  return `${SAMPLE_STYLE_ID}-${state}`;
-}
-
-/**
- * The style the sample's blocks wear: the working values, as a look of the
- * block type so it sits where a block style does in the cascade (above the
- * type's defaults, below a shared style). Only what the compile reads is
- * carried: a stored style's star, lock or hidden mark says nothing here.
- */
-export function sampleStyle(blockType: string, styles: NodeStyles): NamedClass {
-  return {
-    id: SAMPLE_STYLE_ID,
-    slug: SAMPLE_STYLE_ID,
-    orderIndex: 0,
-    blockType,
-    styles,
-  };
+  return `nx-builder-sample-${state}`;
 }
 
 /**
@@ -77,17 +57,96 @@ export function standInBlock(blockType: string, id: string): BlockNode {
   };
 }
 
-/** One block of the type per state, in the order given. */
+/** The style a sample shows: by id, with the values being edited. */
+export interface SampleEdit {
+  /** The style's id in the site's library. */
+  readonly id: string;
+  /** The block type it is a style of. */
+  readonly blockType: string;
+  /** Whether it is the type's own look, which no block wears by name. */
+  readonly own: boolean;
+  /** Its values, the edits not stored yet included. */
+  readonly styles: NodeStyles;
+}
+
+/**
+ * One block of the type per state, in the order given, each wearing the
+ * style; a block of an own look wears no style, which is how a block shows
+ * its type's own look.
+ */
 export function sampleDocument(
-  blockType: string,
+  edit: Pick<SampleEdit, "id" | "blockType" | "own">,
   states: readonly StyleState[]
 ): BlockDocument {
   return {
     formatVersion: 1,
     kind: "page",
     nodes: states.map(state => ({
-      ...standInBlock(blockType, sampleNodeId(state)),
-      classes: [SAMPLE_STYLE_ID],
+      ...standInBlock(edit.blockType, sampleNodeId(state)),
+      ...(edit.own ? {} : { classes: [edit.id] }),
     })),
+  };
+}
+
+/**
+ * The site's library with the style's working values in place of its stored
+ * ones. For an own look, the type's ★ mark is left off its other looks too,
+ * since a block wearing no look wears the ★ one: the sample block then
+ * shows the own look it was drawn for.
+ */
+function withWorking(
+  library: readonly NamedClass[] | undefined,
+  edit: SampleEdit
+): NamedClass[] | undefined {
+  return library?.map(entry => {
+    if (entry.id === edit.id) return { ...entry, styles: edit.styles };
+    if (!edit.own || entry.blockType !== edit.blockType || !entry.starred) {
+      return entry;
+    }
+    const unstarred: NamedClass = { ...entry };
+    delete unstarred.starred;
+    return unstarred;
+  });
+}
+
+/** The canvas's render inputs, as a style editor's sample is handed them. */
+export type SampleRender = Pick<CanvasProps, "siteStyles" | "render">;
+
+/**
+ * The canvas's render inputs with the style's working values, every other
+ * input as the canvas has it: the site's sheet, its style context (block
+ * defaults, Site text, breakpoints, forceable states), the host's policy.
+ */
+export function sampleInputs(
+  inputs: SampleRender,
+  edit: SampleEdit
+): SampleRender {
+  const { siteStyles, render } = inputs;
+  const styleContext = render?.styleContext;
+  return {
+    siteStyles:
+      siteStyles === false
+        ? false
+        : {
+            ...siteStyles,
+            ...(siteStyles.classes === undefined
+              ? {}
+              : { classes: withWorking(siteStyles.classes, edit) }),
+          },
+    ...(render === undefined
+      ? {}
+      : {
+          render: {
+            ...render,
+            ...(styleContext?.namedClasses === undefined
+              ? {}
+              : {
+                  styleContext: {
+                    ...styleContext,
+                    namedClasses: withWorking(styleContext.namedClasses, edit),
+                  },
+                }),
+          },
+        }),
   };
 }

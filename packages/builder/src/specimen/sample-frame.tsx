@@ -6,15 +6,16 @@
  * does, and the page's mode and the device's width answer as they do on
  * the canvas.
  *
- * - **The canvas's sheets, repeated.** Every stylesheet of the canvas
- *   frame's document follows the sample, in its order, so the site's fonts,
- *   variables, block defaults and own CSS draw the sample as they draw the
- *   page. They come after the sample's own sheet, so the site's variables
- *   win over the defaults the sample's compile writes.
+ * - **The canvas frame's own sheets, repeated.** The sheets of the canvas
+ *   frame's document outside the canvas root (the frame's sheet, and on a
+ *   page the site serves, its layout's sheets and fonts) come first, in
+ *   their order; the tiles' renderer compiles the page's own sheet from the
+ *   canvas's inputs, after them, as a page's sheet follows its layout's.
  * - **The device's width.** The frame is laid out at the canvas frame's
  *   width, so the site's `@media` tiers and `vw` answer for the device being
  *   edited, and clipped to the panel: the sample sits in the frame's first
- *   panel-wide strip.
+ *   panel-wide strip, on its physical left edge whichever way the site runs,
+ *   since the clip keeps the frame's left.
  * - **The page's mode.** The canvas's nearest mode marker is stated on the
  *   frame's root, and its scheme on the frame element.
  *
@@ -264,6 +265,10 @@ function contentStyle(
       : Math.min(panelWidth, deviceWidth);
   return {
     ...(width === undefined ? {} : { width: `${width}px` }),
+    // On the left the clip keeps, also on a right-to-left page, where a
+    // block of its width would otherwise sit at the right of the frame.
+    marginLeft: 0,
+    marginRight: "auto",
     ...(accent === undefined
       ? {}
       : ({ "--nx-sample-accent": accent } as React.CSSProperties)),
@@ -292,10 +297,11 @@ export function SampleFrame({
   const panelWidth = usePanelWidth(view);
   const height = useContentHeight(content);
   usePageMarks(body, mode);
-  // The sample's own sheet first, the tiles, then the canvas's sheets, so
-  // the site's variables win over the defaults the sample's compile writes.
+  // The frame's own sheets first, as a page's layout sheets come before the
+  // page, then the tiles, each with the sheet the renderer compiles for it.
   const page = (
     <>
+      <CopiedSheets sheets={sheets} />
       <style>{sampleFrameSheet(tokenPrefix)}</style>
       <div
         ref={setContent}
@@ -308,7 +314,6 @@ export function SampleFrame({
           {children}
         </BlockEnvironmentProvider>
       </div>
-      <CopiedSheets sheets={sheets} />
     </>
   );
   return (

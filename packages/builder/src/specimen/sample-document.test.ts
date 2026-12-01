@@ -1,7 +1,6 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
-  compileSiteSheet,
   registerBlocks,
   type NamedClass,
   type NodeStyles,
@@ -9,17 +8,17 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  SAMPLE_STYLE_ID,
   sampleDocument,
+  sampleInputs,
   sampleNodeId,
-  sampleStyle,
   standInBlock,
+  type SampleRender,
 } from "./sample-document";
 
 /*
  * What a sample draws: one block of the style's type per state, started
- * from the type's own example, each wearing the style's working values
- * under a name only the sample uses.
+ * from the type's own example, compiled from the canvas's inputs with the
+ * style's working values in place of its stored ones.
  */
 
 beforeAll(() => {
@@ -49,37 +48,79 @@ beforeAll(() => {
 });
 afterAll(clearBlocks);
 
+const SITE = { viewport: [], container: [] };
+
+const styles = (opacity: number): NodeStyles =>
+  ({ base: { [BASE_BREAKPOINT]: { opacity } } }) as NodeStyles;
+
+const own: NamedClass = {
+  id: "look:acme/button:primary",
+  slug: "button-primary",
+  label: "Primary",
+  orderIndex: 0,
+  blockType: "acme/button",
+  isDefault: true,
+  styles: styles(1),
+};
 const outline: NamedClass = {
   id: "look:acme/button:outline",
-  slug: "outline",
+  slug: "button-outline",
   label: "Outline",
-  orderIndex: 3,
+  orderIndex: 1,
   blockType: "acme/button",
   starred: true,
-  styles: {
-    base: { [BASE_BREAKPOINT]: { opacity: 0.5 } },
-  } as NodeStyles,
+  styles: styles(0.5),
+};
+const card: NamedClass = {
+  id: "card",
+  slug: "card",
+  orderIndex: 2,
+  starred: true,
+  blockType: "acme/card",
+  styles: styles(0.9),
+};
+
+/** The canvas's inputs, as a host hands them: one library in two places. */
+const canvas: SampleRender = {
+  siteStyles: { breakpoints: SITE, classes: [own, outline, card] },
+  render: {
+    styleContext: {
+      breakpoints: SITE,
+      namedClasses: [own, outline, card],
+    },
+  },
 };
 
 describe("a style's sample document", () => {
-  it("draws one block per state, from the type's example, wearing the sample style", () => {
-    const document = sampleDocument("acme/button", ["base", "hover"]);
+  it("draws one block per state, from the type's example, wearing the style", () => {
+    const document = sampleDocument(
+      { id: outline.id, blockType: "acme/button", own: false },
+      ["base", "hover"]
+    );
     expect(document.nodes).toEqual([
       {
         id: sampleNodeId("base"),
         type: "acme/button",
         version: 1,
         props: { label: "Get started", kind: "button" },
-        classes: [SAMPLE_STYLE_ID],
+        classes: [outline.id],
       },
       {
         id: sampleNodeId("hover"),
         type: "acme/button",
         version: 1,
         props: { label: "Get started", kind: "button" },
-        classes: [SAMPLE_STYLE_ID],
+        classes: [outline.id],
       },
     ]);
+  });
+
+  it("draws an own look's block wearing no style, as a block shows its type's own look", () => {
+    const document = sampleDocument(
+      { id: own.id, blockType: "acme/button", own: true },
+      ["base"]
+    );
+    expect(document.nodes[0]?.classes).toBeUndefined();
   });
 
   it("draws a stand-in at its type's current version, from the type's example", () => {
@@ -90,35 +131,48 @@ describe("a style's sample document", () => {
       props: { title: "A card" },
     });
   });
+});
 
-  it("carries the working values under the sample's own name, as a look of the type", () => {
-    const working = {
-      base: { [BASE_BREAKPOINT]: { opacity: 0.8 } },
-    } as NodeStyles;
-    const style = sampleStyle("acme/button", working);
-    expect(style).toEqual({
-      id: SAMPLE_STYLE_ID,
-      slug: SAMPLE_STYLE_ID,
-      orderIndex: 0,
+describe("the inputs a sample compiles from", () => {
+  it("are the canvas's, with the working values in place of the stored ones, in both places", () => {
+    const working = sampleInputs(canvas, {
+      id: outline.id,
       blockType: "acme/button",
-      styles: working,
+      own: false,
+      styles: styles(0.25),
     });
-    // Never the stored style's class: a rule the canvas compiled from the
-    // stored values can't reach a sample tile.
-    expect(style.slug).not.toBe(outline.slug);
+    const sheet =
+      working.siteStyles === false ? [] : working.siteStyles.classes;
+    expect(sheet?.find(entry => entry.id === outline.id)?.styles).toEqual(
+      styles(0.25)
+    );
+    expect(
+      working.render?.styleContext?.namedClasses?.find(
+        entry => entry.id === outline.id
+      )?.styles
+    ).toEqual(styles(0.25));
+    // Every other input as the canvas has it, and the canvas's own untouched.
+    expect(sheet?.find(entry => entry.id === own.id)).toBe(own);
+    expect(working.render?.styleContext?.breakpoints).toBe(SITE);
+    expect(outline.styles).toEqual(styles(0.5));
   });
 
-  it("compiles a sheet whose rules select the sample's class alone", () => {
-    const css = compileSiteSheet(
-      {
-        classes: [sampleStyle("acme/button", outline.styles)],
-        breakpoints: { viewport: [], container: [] },
-        previewStates: true,
-      },
-      {}
-    ).css;
-    expect(css).toContain(`.nx-l-${SAMPLE_STYLE_ID}`);
-    expect(css).toContain("opacity: 0.5");
-    expect(css).not.toContain(".nx-l-outline");
+  it("for an own look, take the type's star off its other styles, so the block shows the own look", () => {
+    const working = sampleInputs(canvas, {
+      id: own.id,
+      blockType: "acme/button",
+      own: true,
+      styles: styles(0.75),
+    });
+    const sheet =
+      working.siteStyles === false ? [] : working.siteStyles.classes;
+    expect(
+      sheet?.find(entry => entry.id === outline.id)?.starred
+    ).toBeUndefined();
+    expect(sheet?.find(entry => entry.id === own.id)?.styles).toEqual(
+      styles(0.75)
+    );
+    // Another type's star stays.
+    expect(sheet?.find(entry => entry.id === card.id)?.starred).toBe(true);
   });
 });
