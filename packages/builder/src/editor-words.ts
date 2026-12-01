@@ -255,6 +255,9 @@ export const COLOUR_SELECTION_WORDS = {
     `${name} is ${used}, so it stays.`,
   removed: (count: number): string =>
     `Removed ${String(count)} ${count === 1 ? "color" : "colors"}.`,
+  removeFailed: "The colors could not be removed. Try again.",
+  /** Said after a chosen row's name, as a screen reader reads it. */
+  chosenSuffix: ", selected",
 } as const;
 
 /**

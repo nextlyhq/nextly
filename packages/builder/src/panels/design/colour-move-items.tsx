@@ -33,6 +33,7 @@ import {
 import {
   colourGroups,
   colourOrder,
+  laidOut,
   moveColour,
   moveColourToGroup,
   placeColour,
@@ -89,38 +90,66 @@ export interface ColourPlace {
   readonly before: string | undefined;
 }
 
+/**
+ * What a move's Undo needs: where each moved colour was, and the groups in
+ * the order they were listed, so a group the move emptied comes back in its
+ * place rather than last.
+ */
+export interface ColourMoveRecord {
+  readonly places: readonly ColourPlace[];
+  readonly groups: readonly string[];
+}
+
 /** Where each of these colours is listed now, kept for a move's Undo. */
 export function placesOf(
   tokens: SiteTokenSet,
   identities: readonly string[]
-): ColourPlace[] {
+): ColourMoveRecord {
   const chosen = new Set(identities);
-  return colourGroups(tokens).flatMap(group =>
-    group.identities.flatMap((identity, at) =>
-      chosen.has(identity)
-        ? [{ identity, group: group.name, before: group.identities[at + 1] }]
-        : []
-    )
-  );
+  const groups = colourGroups(tokens);
+  return {
+    places: groups.flatMap(group =>
+      group.identities.flatMap((identity, at) =>
+        chosen.has(identity)
+          ? [{ identity, group: group.name, before: group.identities[at + 1] }]
+          : []
+      )
+    ),
+    groups: groups.map(group => group.name),
+  };
 }
 
 /**
  * The set with moved colours put back where they were, on the set as it is
  * now, so a change made since to anything else stays. The last is put back
  * first, so each lands before the colour that followed it, which is back
- * already or never moved. A colour removed since is skipped.
+ * already or never moved. A colour removed since is skipped. The groups are
+ * then listed in their recorded order, any made since after them.
  */
 export function putBack(
   tokens: SiteTokenSet,
-  places: readonly ColourPlace[]
+  record: ColourMoveRecord
 ): SiteTokenSet {
-  return [...places]
+  const placed = [...record.places]
     .reverse()
     .reduce(
       (set, place) =>
         placeColour(set, place.identity, place.group, place.before),
       tokens
     );
+  const rank = (name: string): number => {
+    const at = record.groups.indexOf(name);
+    return at === -1 ? record.groups.length : at;
+  };
+  const groups = colourGroups(placed).map((group, at) => ({ group, at }));
+  const ordered = [...groups].sort(
+    (a, b) => rank(a.group.name) - rank(b.group.name) || a.at - b.at
+  );
+  if (ordered.every((each, at) => each.at === at)) return placed;
+  return laidOut(
+    placed,
+    ordered.map(each => each.group)
+  );
 }
 
 /**

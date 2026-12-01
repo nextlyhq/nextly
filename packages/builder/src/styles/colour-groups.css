@@ -187,3 +187,10 @@
   font-size: var(--text-xs);
   color: var(--nx-muted-foreground);
 }
+
+/* Why a new group's name cannot be used, under its field. */
+.nx-colour-selection__issue {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--nx-builder-danger);
+}

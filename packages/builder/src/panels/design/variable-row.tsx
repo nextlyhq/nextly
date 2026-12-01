@@ -27,6 +27,7 @@ import * as React from "react";
 
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
+import { COLOUR_SELECTION_WORDS } from "../../editor-words";
 import {
   fluidRange,
   previewTextPx,
@@ -432,7 +433,7 @@ function rowLabel({
 }): string {
   const fresh = marked ? ", new" : "";
   const supplied = builtIn ? ", built-in" : "";
-  const selected = chosen ? ", selected" : "";
+  const selected = chosen ? COLOUR_SELECTION_WORDS.chosenSuffix : "";
   return `${shownName(entry)}${selected}${fresh}${supplied}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
 }
 

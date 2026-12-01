@@ -92,7 +92,25 @@ function Host({
       readOnly={readOnly}
       groups={["colours"]}
       {...(supplied === undefined ? {} : { supplied })}
-      {...(onCleanUp === undefined ? {} : { onCleanUp })}
+      {...(onCleanUp === undefined
+        ? {}
+        : {
+            // As the host does: the site's answer is shown before it returns.
+            onCleanUp: async ids => {
+              const result = await onCleanUp(ids);
+              if (result.kind === "done") {
+                const next = {
+                  ...latest.current,
+                  tokens: latest.current.tokens.filter(
+                    token => !result.removed.includes(token.name)
+                  ),
+                };
+                latest.current = next;
+                setSet(next);
+              }
+              return result;
+            },
+          })}
       onChange={next => {
         latest.current = next;
         writes.push(next);
@@ -186,7 +204,13 @@ describe("choosing several colours", () => {
     const shown = bar();
     expect(shown).not.toBeNull();
     const words = within(shown ?? document.body);
-    expect(words.getByRole("status").textContent).toContain("2 selected");
+    expect(words.getByText("2 selected")).toBeTruthy();
+    // Said to a screen reader from a live region drawn before the bar.
+    expect(
+      screen
+        .getAllByRole("status")
+        .some(each => each.textContent === "2 selected")
+    ).toBe(true);
     expect(words.getByRole("button", { name: "Move to group ▸" })).toBeTruthy();
     expect(words.getByRole("button", { name: "Clear" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
@@ -201,7 +225,7 @@ describe("choosing several colours", () => {
     expect(row("color.a1").textContent).toContain(", selected");
   });
 
-  it("lets the selection go with Escape on a row, or with Clear", () => {
+  it("lets the selection go with Escape on a row, or with Clear", async () => {
     render(<Host />);
     fireEvent.click(row("color.a1"), { metaKey: true });
     fireEvent.click(row("color.a2"), { metaKey: true });
@@ -212,6 +236,8 @@ describe("choosing several colours", () => {
     fireEvent.click(row("color.a2"), { metaKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(chosen()).toEqual([]);
+    // The bar went with the selection: the focus is on a chosen row now.
+    await waitFor(() => expect(document.activeElement).toBe(row("color.a1")));
   });
 
   it("lets a plain click open the colour as before, and end the selection", () => {
@@ -299,6 +325,32 @@ describe("moving the chosen colours", () => {
   });
 });
 
+describe("naming a new group to move into", () => {
+  it("refuses a name the site could not store, says why, and moves nothing", async () => {
+    writes = [];
+    render(<Host />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.b1"), { metaKey: true });
+    const menu = await openMenu(
+      screen.getByRole("button", { name: "Move to group ▸" })
+    );
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "New group…" }));
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Brand\tColors" } });
+    expect(
+      (screen.getByRole("button", { name: "Move" }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const said = document.getElementById(
+      field.getAttribute("aria-describedby") ?? ""
+    );
+    expect(said?.textContent ?? "").not.toBe("");
+    fireEvent.submit(field.closest("form") ?? field);
+    expect(writes).toHaveLength(0);
+  });
+});
+
 describe("removing the chosen colours", () => {
   it("names what stays before asking, sends only the rest, and says what the site kept", async () => {
     const onCleanUp = vi.fn<CleanUpColours>(async ids => ({
@@ -331,6 +383,51 @@ describe("removing the chosen colours", () => {
     expect(settled.closest("[role=alertdialog]")?.textContent).toContain(
       "A2 is used on Home."
     );
+  });
+
+  it("keeps the bar and the answer up when the removal leaves fewer than two chosen", async () => {
+    const onCleanUp = vi.fn<CleanUpColours>(async ids => ({
+      kind: "done" as const,
+      removed: [...ids],
+      kept: [],
+    }));
+    const supplied: SiteTokenSet = { tokens: [colour("color.a1", "Alpha")] };
+    render(<Host supplied={supplied} onCleanUp={onCleanUp} />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.a2"), { metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Remove 1 color" })
+    );
+    await screen.findByText("Removed 1 color.");
+    expect(
+      document.querySelector('[data-colour-identity="color.a2"]')
+    ).toBeNull();
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "A1 is built in, so it stays."
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it("says the colors could not be removed when the clean-up fails, and lets it be closed", async () => {
+    const onCleanUp = vi.fn<CleanUpColours>(async () => {
+      throw new Error("offline");
+    });
+    render(<Host onCleanUp={onCleanUp} />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.a2"), { metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Remove 2 colors" })
+    );
+    expect(
+      await screen.findByText("The colors could not be removed. Try again.")
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(bar()).toBeNull());
   });
 
   it("is not offered where the host cannot clean up", () => {

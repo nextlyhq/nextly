@@ -172,14 +172,17 @@ export interface NamedColour {
 /** A chosen colour Remove… keeps, with why in words that name it. */
 export interface ColourStays extends NamedColour {
   readonly why: string;
+  /** Built in, so never sent to be removed; otherwise known to be used. */
+  readonly builtIn: boolean;
 }
 
 /**
  * What "Remove…" does with several chosen colours, as far as the editor can
  * tell before it asks: a built-in colour is never removed, and one known to
- * be used stays, named with how widely; the rest go. The clean-up that
- * removes them judges each again just before its write, so one found used
- * then is kept as well, and one whose use is still unread is left to it.
+ * be used stays, named with how widely; the rest go. Every colour but a
+ * built-in one is still sent to the clean-up, which judges each again just
+ * before its write: one found used is kept and named with where it is used,
+ * and one whose use is still unread is left to it.
  */
 export function removalOfSeveral(
   tokens: SiteTokenSet,
@@ -202,6 +205,7 @@ export function removalOfSeveral(
         identity,
         name,
         why: COLOUR_SELECTION_WORDS.builtInStays(name),
+        builtIn: true,
       });
     } else if (variableRemoval(reach) === "in-use") {
       const used = variableStatus(reach);
@@ -212,6 +216,7 @@ export function removalOfSeveral(
           name,
           used.charAt(0).toLowerCase() + used.slice(1)
         ),
+        builtIn: false,
       });
     } else {
       go.push({ identity, name });

@@ -16,6 +16,7 @@
  */
 import {
   MAX_TOKEN_LABEL_LENGTH,
+  tokenLabelIssue,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -47,7 +48,7 @@ import {
   moveColoursToGroup,
   placesOf,
   putBack,
-  type ColourPlace,
+  type ColourMoveRecord,
 } from "./colour-move-items";
 import {
   CHOOSABLE_ROW,
@@ -77,12 +78,18 @@ export interface SelectionRemoval {
 interface ScopeActions {
   readonly removal: SelectionRemoval;
   /**
+   * Whether the bar is held up whatever is chosen: while a removal runs and
+   * until its answer is read, which removed colours may leave fewer than two.
+   */
+  readonly holding: boolean;
+  readonly hold: (holding: boolean) => void;
+  /**
    * Says a move happened, with its Undo: put back on the colours as they
    * are when Undo is pressed, so nothing changed since is lost.
    */
   readonly moved: (
     words: string,
-    places: readonly ColourPlace[],
+    places: ColourMoveRecord,
     commit: (next: SiteTokenSet) => void
   ) => void;
 }
@@ -108,6 +115,7 @@ export function ColourSelectionScope({
   children: React.ReactNode;
 }): React.JSX.Element {
   const [held, choose] = React.useState<ColourSelection>(NO_COLOURS);
+  const [holding, hold] = React.useState(false);
   const present = React.useMemo(() => new Set(colourOrder(tokens)), [tokens]);
   const selection = pruned(held, present);
   const latest = React.useRef(tokens);
@@ -127,6 +135,8 @@ export function ColourSelectionScope({
   );
   const actions: ScopeActions = {
     removal,
+    holding,
+    hold,
     moved: (words, places, commit) => {
       if (notice.current !== undefined) toast.dismiss(notice.current);
       notice.current = toast.success(words, {
@@ -159,15 +169,47 @@ export function ColourSelectionFoot({
   const choice = React.useContext(ColourChoiceContext);
   const actions = React.useContext(ScopeActionsContext);
   const host = React.useContext(ColourGroupHostContext);
-  if (
-    choice === undefined ||
-    actions === undefined ||
-    host === undefined ||
-    !showsBar(choice.selection)
-  ) {
+  if (choice === undefined || actions === undefined || host === undefined) {
     return <>{children}</>;
   }
-  return <ColourSelectionBar choice={choice} actions={actions} host={host} />;
+  const shown = showsBar(choice.selection);
+  return (
+    <>
+      {shown || actions.holding ? (
+        <ColourSelectionBar choice={choice} actions={actions} host={host} />
+      ) : (
+        children
+      )}
+      {/* Always drawn, so a screen reader hears the count as it changes,
+          the first one included. */}
+      <span className="nx-sr-only" role="status">
+        {shown ? WORDS.selected(choice.selection.chosen.size) : ""}
+      </span>
+    </>
+  );
+}
+
+/**
+ * Ends the selection from the bar, which goes with it: the focus moves to
+ * the first chosen row first, so it is not lost with the bar.
+ */
+function endFromBar(
+  from: Element | null,
+  chosen: readonly string[],
+  choose: (next: ColourSelection) => void
+): void {
+  const first = chosen[0];
+  choose(NO_COLOURS);
+  if (from === null || first === undefined) return;
+  const doc = from.ownerDocument;
+  window.setTimeout(() => {
+    // That row, or, where it went (removed), the first colour row left.
+    (
+      doc.querySelector<HTMLElement>(
+        `[${CHOOSABLE_ROW}="${CSS.escape(first)}"]`
+      ) ?? doc.querySelector<HTMLElement>(`.nx-vars [${CHOOSABLE_ROW}]`)
+    )?.focus();
+  }, 0);
 }
 
 /** Whether the author is on a Mac, where Cmd-click adds one more. */
@@ -219,18 +261,18 @@ function ColourSelectionBar({
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
-        choose(NO_COLOURS);
+        endFromBar(bar.current, chosen, choose);
       }}
     >
       <div className="nx-colour-selection__top">
-        <span className="nx-colour-selection__count" role="status">
+        <span className="nx-colour-selection__count" aria-hidden="true">
           {WORDS.selected(chosen.length)}
         </span>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => choose(NO_COLOURS)}
+          onClick={() => endFromBar(bar.current, chosen, choose)}
         >
           {WORDS.clear}
         </Button>
@@ -243,17 +285,8 @@ function ColourSelectionBar({
             chosen={chosen}
             removal={actions.removal}
             onCleanUp={actions.removal.onCleanUp}
-            onDone={() => {
-              const from = bar.current;
-              choose(NO_COLOURS);
-              // The bar goes with the selection: focus on the first row left.
-              window.setTimeout(() => {
-                const row = from?.ownerDocument.querySelector<HTMLElement>(
-                  `.nx-vars [${CHOOSABLE_ROW}]`
-                );
-                row?.focus();
-              }, 0);
-            }}
+            hold={actions.hold}
+            onDone={() => endFromBar(bar.current, chosen, choose)}
           />
         )}
       </div>
@@ -289,6 +322,10 @@ function MoveMenu({
   );
   const only = inOne.size === 1 ? [...inOne][0] : undefined;
   const typed = name.trim();
+  // The rule the site stores a group's name by, as a rename in place keeps.
+  const issue = typed === "" ? undefined : tokenLabelIssue(typed);
+  const usable = typed !== "" && issue === undefined;
+  const said = React.useId();
   const opened = (next: boolean): void => {
     setOpen(next);
     if (!next) {
@@ -312,9 +349,14 @@ function MoveMenu({
         {asking ? (
           <form
             className="nx-colour-selection__new"
+            // The menu keeps Tab to itself; in the form, Tab moves between
+            // the name, Cancel and Move.
+            onKeyDown={event => {
+              if (event.key === "Tab") event.stopPropagation();
+            }}
             onSubmit={event => {
               event.preventDefault();
-              if (typed === "") return;
+              if (!usable) return;
               opened(false);
               onMove(typed);
             }}
@@ -328,6 +370,8 @@ function MoveMenu({
               placeholder={WORDS.groupName}
               value={name}
               maxLength={MAX_TOKEN_LABEL_LENGTH}
+              aria-invalid={issue === undefined ? undefined : true}
+              aria-describedby={issue === undefined ? undefined : said}
               onChange={event => setName(event.target.value)}
               // The menu reads typed letters as a jump to an item: the field
               // keeps them, and Escape still closes the menu.
@@ -335,6 +379,11 @@ function MoveMenu({
                 if (event.key !== "Escape") event.stopPropagation();
               }}
             />
+            {issue === undefined ? null : (
+              <p id={said} className="nx-colour-selection__issue">
+                {issue}
+              </p>
+            )}
             <div className="nx-colour-selection__new-acts">
               <Button
                 type="button"
@@ -344,7 +393,7 @@ function MoveMenu({
               >
                 {WORDS.cancel}
               </Button>
-              <Button type="submit" size="sm" disabled={typed === ""}>
+              <Button type="submit" size="sm" disabled={!usable}>
                 {WORDS.move}
               </Button>
             </div>
@@ -387,11 +436,21 @@ function MoveMenu({
   );
 }
 
-/** Where a removal stands: asked, running, or what the site answered. */
+/**
+ * Where a removal stands: asked, running, or what the site answered, with
+ * what stayed as it was asked, since the colours removed leave the
+ * selection as they go.
+ */
 type RemoveStep =
   | { readonly kind: "asking" }
   | { readonly kind: "removing" }
-  | { readonly kind: "settled"; readonly result: ColourCleanUpResult };
+  | {
+      readonly kind: "settled";
+      readonly result: ColourCleanUpResult;
+      readonly stayed: readonly ColourStays[];
+      /** How many were chosen when it was asked. */
+      readonly asked: number;
+    };
 
 /**
  * "Remove…": asks first, naming what stays (built-in colours, and the ones
@@ -403,12 +462,15 @@ function RemoveChosen({
   chosen,
   removal,
   onCleanUp,
+  hold,
   onDone,
 }: {
   tokens: SiteTokenSet;
   chosen: readonly string[];
   removal: SelectionRemoval;
   onCleanUp: CleanUpColours;
+  /** Holds the bar up while the removal runs and its answer is shown. */
+  hold: (holding: boolean) => void;
   onDone: () => void;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
@@ -420,27 +482,44 @@ function RemoveChosen({
     removal.usage?.reachOf
   );
   const close = (): void => {
+    if (step.kind === "removing") return;
     const settled = step.kind === "settled";
     setOpen(false);
     setStep({ kind: "asking" });
-    if (settled) onDone();
+    if (!settled) return;
+    hold(false);
+    onDone();
   };
   const remove = async (): Promise<void> => {
+    const stayed = plan.stay;
+    const asked = chosen.length;
     setStep({ kind: "removing" });
-    const result = await onCleanUp(plan.go.map(each => each.identity));
+    hold(true);
+    // Every chosen colour but a built-in one: the site judges each again and
+    // names where a used one is used, which the editor's count cannot.
+    const sent = [...plan.go, ...plan.stay.filter(each => !each.builtIn)].map(
+      each => each.identity
+    );
+    let result: ColourCleanUpResult;
+    try {
+      result = await onCleanUp(sent);
+    } catch {
+      result = { kind: "refused", reason: WORDS.removeFailed };
+    }
     if (
       result.kind === "done" &&
       result.kept.length === 0 &&
-      plan.stay.length === 0
+      stayed.length === 0
     ) {
       // All went: nothing more to say than the count.
       setOpen(false);
       setStep({ kind: "asking" });
+      hold(false);
       toast.success(WORDS.removed(result.removed.length));
       onDone();
       return;
     }
-    setStep({ kind: "settled", result });
+    setStep({ kind: "settled", result, stayed, asked });
   };
   return (
     <Popover
@@ -456,13 +535,15 @@ function RemoveChosen({
         side="top"
         align="end"
         role="alertdialog"
-        aria-label={WORDS.removeHeading(chosen.length)}
+        aria-label={WORDS.removeHeading(
+          step.kind === "settled" ? step.asked : chosen.length
+        )}
         className="nx-colour-selection__confirm"
       >
         {step.kind === "settled" ? (
           <RemoveSettled
             result={step.result}
-            stayed={plan.stay}
+            stayed={step.stayed}
             onClose={close}
           />
         ) : (
@@ -528,7 +609,7 @@ function RemoveSettled({
       {result.kind === "done" ? (
         <StaysList
           stays={[
-            ...stayed.map(each => each.why),
+            ...stayed.filter(each => each.builtIn).map(each => each.why),
             ...result.kept.map(each => each.reason),
           ]}
         />

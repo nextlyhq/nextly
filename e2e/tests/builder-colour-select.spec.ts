@@ -133,6 +133,10 @@ const row = (panel: Locator, name: string): Locator =>
 const bar = (panel: Locator): Locator =>
   panel.getByRole("region", { name: "Selected colors" });
 
+/** The bar's "N selected", as drawn. */
+const count = (panel: Locator): Locator =>
+  bar(panel).locator(".nx-colour-selection__count");
+
 test("moves 17 colours to another group in one action, in their order, and one Undo puts them back", async ({
   page,
 }) => {
@@ -147,11 +151,11 @@ test("moves 17 colours to another group in one action, in their order, and one U
 
     await row(panel, "Source 1").click({ modifiers: ["ControlOrMeta"] });
     await row(panel, "Source 17").click({ modifiers: ["Shift"] });
-    await expect(bar(panel).getByRole("status")).toHaveText("17 selected");
+    await expect(count(panel)).toHaveText("17 selected");
     // The bar takes the foot's place: its Add color is gone meanwhile.
-    await expect(panel.getByRole("button", { name: "Add color" })).toHaveCount(
-      0
-    );
+    await expect(
+      panel.getByRole("button", { name: "Add color", exact: true })
+    ).toHaveCount(0);
 
     await bar(panel).getByRole("button", { name: "Move to group ▸" }).click();
     const menu = page.getByRole("menu");
@@ -218,13 +222,14 @@ test("removes only what may go: a used colour is kept and named with where, and 
     await row(panel, "Spare").click({ modifiers: ["ControlOrMeta"] });
     await row(panel, "Used").click({ modifiers: ["ControlOrMeta"] });
     await row(panel, "Primary").click({ modifiers: ["ControlOrMeta"] });
-    await expect(bar(panel).getByRole("status")).toHaveText("3 selected");
+    await expect(count(panel)).toHaveText("3 selected");
 
     await bar(panel).getByRole("button", { name: "Remove…" }).click();
     const confirm = page.getByRole("alertdialog", { name: "Remove 3 colors?" });
     await expect(confirm).toContainText("Primary is built in, so it stays.");
     await confirm.getByRole("button", { name: /^Remove \d colors?$/ }).click();
 
+    // The site judges it again and names where it is used.
     await expect(confirm.getByText(`Used is used on ${title}.`)).toBeVisible({
       timeout: 30_000,
     });
@@ -253,7 +258,7 @@ test("from the keyboard alone, Shift+Down chooses four and the bar moves them", 
     for (let step = 0; step < 3; step += 1) {
       await page.keyboard.press("Shift+ArrowDown");
     }
-    await expect(bar(panel).getByRole("status")).toHaveText("4 selected");
+    await expect(count(panel)).toHaveText("4 selected");
     await expect(row(panel, "Source 4")).toBeFocused();
 
     const move = bar(panel).getByRole("button", { name: "Move to group ▸" });
@@ -313,7 +318,7 @@ test("at the panel's narrowest the bar fits, and the tab with a selection passes
       const panel = await openColours(page);
       await row(panel, "Source 1").click({ modifiers: ["ControlOrMeta"] });
       await row(panel, "Source 3").click({ modifiers: ["Shift"] });
-      await expect(bar(panel).getByRole("status")).toHaveText("3 selected");
+      await expect(count(panel)).toHaveText("3 selected");
       await expectNoAxeViolations(page, {
         include: '[aria-label="Design panel"]',
       });
@@ -389,9 +394,16 @@ test("a role that may read Design but not change it chooses nothing, and the bar
     const panel = await openColours(view);
     // The control: the rows are drawn, so nothing chosen is the role's doing.
     await expect(row(panel, "Source 1")).toBeVisible();
-    await row(panel, "Source 1").click({ modifiers: ["ControlOrMeta"] });
-    await row(panel, "Source 3").click({ modifiers: ["Shift"] });
-    await expect(bar(panel)).toHaveCount(0);
+    // Read-only, a click with Cmd, Ctrl or Shift opens the color as any
+    // click does, and nothing is chosen.
+    for (const [name, modifier] of [
+      ["Source 1", "ControlOrMeta"],
+      ["Source 3", "Shift"],
+    ] as const) {
+      await row(panel, name).click({ modifiers: [modifier] });
+      await expect(bar(panel)).toHaveCount(0);
+      await view.keyboard.press("Escape");
+    }
 
     const set = await storedTokens(page.request);
     const moved = await reader.context.request.patch(SITE_STYLE, {

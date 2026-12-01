@@ -88,6 +88,17 @@ describe("putting moved colours back", () => {
     expect(shape(putBack(moved, places))).toEqual(shape(SET));
   });
 
+  it("puts a group the move emptied back in its old place, not last", () => {
+    const chosen = ["color.a1", "color.a2", "color.a3"];
+    const record = placesOf(SET, chosen);
+    const moved = moveColoursToGroup(SET, chosen, "C");
+    expect(shape(moved)).toEqual([
+      "B: color.b1 color.b2",
+      "C: color.c1 color.a1 color.a2 color.a3",
+    ]);
+    expect(shape(putBack(moved, record))).toEqual(shape(SET));
+  });
+
   it("puts back two neighbours that moved together, in their order", () => {
     const chosen = ["color.a2", "color.a3"];
     const places = placesOf(SET, chosen);
