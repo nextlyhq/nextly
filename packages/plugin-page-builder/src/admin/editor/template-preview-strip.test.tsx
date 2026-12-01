@@ -56,9 +56,8 @@ vi.mock("../template-preview-client", () => ({
   readPreviewEntry: vi.fn(),
 }));
 
-const { TemplatePreviewStrip, repeatedTextEntryOf } = await import(
-  "./template-preview-strip"
-);
+const { TemplatePreviewStrip, repeatedTextEntryOf, typedValueOf } =
+  await import("./template-preview-strip");
 
 // What Radix's popover and cmdk's list reach for and jsdom lacks.
 Element.prototype.hasPointerCapture ??= () => false;
@@ -603,5 +602,34 @@ describe("where the repeated-text hint is drawn", () => {
 
   it("not outside a template", () => {
     expect(repeatedTextEntryOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("which typing the repeated-text hint hears", () => {
+  const plain = { nodeId: "h", prop: "text" };
+  const line = { nodeId: "t", prop: "text" };
+
+  it("a Text block's line, which the rich-text editor edits, as well as plain text", () => {
+    expect(typedValueOf({ editing: null, editingRich: line }, "page")).toBe(
+      line
+    );
+    expect(typedValueOf({ editing: plain, editingRich: null }, "page")).toBe(
+      plain
+    );
+  });
+
+  it("nothing while a header or footer is edited in place", () => {
+    expect(
+      typedValueOf({ editing: null, editingRich: line }, "region")
+    ).toBeNull();
+    expect(
+      typedValueOf({ editing: plain, editingRich: null }, "region")
+    ).toBeNull();
+  });
+
+  it("nothing while nothing is typed into", () => {
+    expect(
+      typedValueOf({ editing: null, editingRich: null }, "page")
+    ).toBeNull();
   });
 });

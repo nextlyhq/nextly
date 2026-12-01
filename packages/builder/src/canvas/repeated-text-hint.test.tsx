@@ -268,6 +268,28 @@ describe("the repeated-text hint", () => {
     ).toBe(true);
   });
 
+  it("hears typing inside the rich-text editor a Text block's line is edited in", () => {
+    render(
+      <div className={CANVAS_ROOT_CLASS}>
+        <div
+          dangerouslySetInnerHTML={{
+            __html:
+              '<div data-nx-node="t"><div data-nx-editing="text"><div data-testid="typed" contenteditable="true"></div></div></div>',
+          }}
+        />
+        <RepeatedTextHint
+          editor={editorAt(DOCUMENT, "t")}
+          editing={typingIn()}
+          entry="post"
+          seen={storeOf()}
+          services={SERVICES}
+        />
+      </div>
+    );
+    type("Written by the team");
+    expect(hint()).not.toBeNull();
+  });
+
   it("says nothing for typing that leaves the text empty", () => {
     render(
       <Canvas

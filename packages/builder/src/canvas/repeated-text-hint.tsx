@@ -45,11 +45,7 @@ import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isElement } from "./dom-kind";
 import { onScreenOf, overlaySpaceOf } from "./geometry-dom";
-import {
-  EDITING_ATTRIBUTE,
-  elementWords,
-  type InlineTextEditing,
-} from "./use-inline-text";
+import { EDITING_ATTRIBUTE, elementWords } from "./use-inline-text";
 
 /** The hint's words, with the collection's word for one of its entries. */
 export const REPEATED_TEXT_WORDS: {
@@ -77,8 +73,12 @@ const SEEN = "seen";
 export interface RepeatedTextHintProps {
   /** The editor the connection is made through. */
   readonly editor: EditorState;
-  /** The plain value open for typing on the canvas, or `null`. */
-  readonly editing: InlineTextEditing | null;
+  /**
+   * The value open for typing on the canvas, or `null`: plain text, or a
+   * line or passage the rich-text editor holds, which marks its element the
+   * same way (`EDITING_ATTRIBUTE`).
+   */
+  readonly editing: TypedValue | null;
   /** How the template's collection names one entry, as a sentence reads it: "post". */
   readonly entry: string;
   /**
@@ -134,6 +134,16 @@ function remember(store: PreferenceStore | undefined): void {
   }
 }
 
+/**
+ * A value open for typing on the canvas, from either inline editor: its
+ * block and prop, and the component exposure it is stored under, if any.
+ */
+export interface TypedValue {
+  readonly nodeId: string;
+  readonly prop: string;
+  readonly exposure?: unknown;
+}
+
 /** The text a hint is for: the block and the prop typed into. */
 interface Offered {
   readonly nodeId: string;
@@ -160,7 +170,7 @@ function connectableProp(
  */
 function useFirstTyping(
   editor: EditorState,
-  editing: InlineTextEditing | null,
+  editing: TypedValue | null,
   seen: PreferenceStore | undefined,
   /** Nothing would be drawn: typing meanwhile does not use the hint up. */
   hidden: boolean

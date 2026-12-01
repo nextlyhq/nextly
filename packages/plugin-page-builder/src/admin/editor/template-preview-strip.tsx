@@ -403,6 +403,20 @@ export function repeatedTextEntryOf(
 }
 
 /**
+ * The value open for typing on the canvas that the repeated-text hint hears:
+ * plain text, as a heading's, or a line the rich-text editor edits, as a
+ * Text block's; none while a header or footer is edited in place, whose text
+ * is the site's, not the template's.
+ */
+export function typedValueOf<T>(
+  inline: { readonly editing: T | null; readonly editingRich: T | null },
+  target: string
+): T | null {
+  if (target !== "page") return null;
+  return inline.editing ?? inline.editingRich;
+}
+
+/**
  * The one-time hint on plain text typed into a collection template, for the
  * canvas's overlay: drawn on a collection's template only, and remembered
  * for the author signed in.

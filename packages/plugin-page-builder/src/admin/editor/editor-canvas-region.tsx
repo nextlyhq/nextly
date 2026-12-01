@@ -49,7 +49,7 @@ import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
-import { TemplateTextHint } from "./template-preview-strip";
+import { TemplateTextHint, typedValueOf } from "./template-preview-strip";
 
 /**
  * What stands where the canvas will be, while a read it cannot draw without is
@@ -475,11 +475,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                     that text is the site's, not the template's. */}
                 <TemplateTextHint
                   editor={editor}
-                  editing={
-                    view.editing.target.kind === "page"
-                      ? view.inline.editing
-                      : null
-                  }
+                  editing={typedValueOf(view.inline, view.editing.target.kind)}
                   hidden={dragging || view.editing.target.kind !== "page"}
                   // The right panel's own services, so the hint's picker
                   // lists the fields its bind button does.
