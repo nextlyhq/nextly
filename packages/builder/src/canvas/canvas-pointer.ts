@@ -260,8 +260,14 @@ export function useCanvasPointer(
         return;
       }
       // A note's own button, pressed or activated from the keyboard: the
-      // host does what it offers, in place of a plain selection.
-      if (id !== null && noteActionTaken(event.target, id, notes)) return;
+      // host does what it offers, in place of a plain selection, and the
+      // click goes no further. What it offers may remove the button, and a
+      // framed canvas hears a click on an element no longer in the page as a
+      // click on its ground, which would let go of the block just selected.
+      if (id !== null && noteActionTaken(event.target, id, notes)) {
+        event.stopPropagation();
+        return;
+      }
       // A click on the canvas background resolves to null, which CLEARS the
       // selection rather than being ignored. Ignoring it leaves an inspector
       // showing a node the author believes they have deselected. The list

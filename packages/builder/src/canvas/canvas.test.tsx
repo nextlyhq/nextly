@@ -2881,6 +2881,24 @@ describe("an Entry content note's action", () => {
     expect(onUseRichText).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the press from the document, where a framed canvas hears a click on its ground", () => {
+    // The press replaces the block, so the button is gone by the time the
+    // click reaches the document: heard there, it reads as a click beside
+    // the page, which lets go of the block just selected.
+    const heard = vi.fn();
+    document.addEventListener("click", heard);
+    try {
+      drawn(richPosts, { onSelect: vi.fn(), onUseRichText: vi.fn() });
+      fireEvent.click(button());
+      expect(heard).not.toHaveBeenCalled();
+      // The control: a click elsewhere in the note reaches the document.
+      fireEvent.click(screen.getByTestId("words"));
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("click", heard);
+    }
+  });
+
   it("selects the block where the collection's rich-text fields are not known", () => {
     const onSelect = vi.fn();
     const onUseRichText = vi.fn();

@@ -116,6 +116,24 @@ test("puts a Rich text block connected to the collection's rich-text field in En
     // Entry content's place, and the note is gone.
     await expect(canvas.getByText(words)).toBeVisible();
     await expect(note).toHaveCount(0);
+    // The new block is selected: its toolbar shows, and the panel no longer
+    // shows the template's own settings.
+    await expect(
+      page.getByRole("toolbar", { name: "Block actions" })
+    ).toBeVisible();
+    await expect(page.getByText("Collection template settings")).toHaveCount(0);
+
+    // One undo brings Entry content and its note back; pressed again, the
+    // Rich text block returns.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(note).toBeVisible();
+    await expect(canvas.getByText(words)).toHaveCount(0);
+    await canvas
+      .getByRole("button", {
+        name: "Replace with Rich text connected to Content",
+      })
+      .click();
+    await expect(canvas.getByText(words)).toBeVisible();
 
     // Saved, the template holds the Rich text block with its connection, in
     // the place and under the id Entry content had.
