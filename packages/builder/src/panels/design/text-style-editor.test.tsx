@@ -50,7 +50,10 @@ import type { SampleRender } from "../../specimen/sample-document";
 import type { SharedStyleChange } from "../../styles/shared-style-target";
 
 import { FontChoicesContext } from "./font-family-field";
-import { TextStyleEditor, type TextStyleEditorProps } from "./text-style-editor";
+import {
+  TextStyleEditor,
+  type TextStyleEditorProps,
+} from "./text-style-editor";
 import { textStyleDevices } from "./text-style-parts";
 
 beforeAll(() => {
@@ -230,9 +233,7 @@ describe("the editor's parts", () => {
         .getAllByRole("radio")
         .map(radio => radio.textContent)
     ).toEqual(["Desktop", "Tablet", "Mobile"]);
-    expect(
-      screen.getByRole("textbox", { name: "Line height" })
-    ).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Line height" })).toBeDefined();
     expect(
       screen.getByRole("textbox", { name: "Letter spacing" })
     ).toBeDefined();
@@ -275,9 +276,13 @@ describe("each control writes the stored style", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^Font, / }));
     fireEvent.click(
-      await screen.findByRole("option", { name: /^Headings font \(Bebas Neue\)/ })
+      await screen.findByRole("option", {
+        name: /^Headings font \(Bebas Neue\)/,
+      })
     );
-    expect(lastBase()).toMatchObject({ fontFamily: { $token: "font.heading" } });
+    expect(lastBase()).toMatchObject({
+      fontFamily: { $token: "font.heading" },
+    });
   });
 
   it("Size on Desktop", () => {
@@ -316,7 +321,9 @@ describe("each control writes the stored style", () => {
   it("keeps Lighter and Bolder among the weights", async () => {
     mount();
     openSelect(screen.getByRole("combobox", { name: /^Weight, / }));
-    expect(await screen.findByRole("option", { name: "Lighter" })).toBeDefined();
+    expect(
+      await screen.findByRole("option", { name: "Lighter" })
+    ).toBeDefined();
     expect(screen.getByRole("option", { name: "Bolder" })).toBeDefined();
   });
 
@@ -337,9 +344,9 @@ describe("each control writes the stored style", () => {
       )
     ).toEqual(["Aa", "AA", "aa", "Aa Bb"]);
     expect(
-      within(group).getByRole("radio", { name: "Uppercase" }).getAttribute(
-        "aria-checked"
-      )
+      within(group)
+        .getByRole("radio", { name: "Uppercase" })
+        .getAttribute("aria-checked")
     ).toBe("true");
     fireEvent.click(within(group).getByRole("radio", { name: "Capitalize" }));
     expect(lastBase()).toMatchObject({ textTransform: "capitalize" });
@@ -378,8 +385,11 @@ describe("a device with no size of its own", () => {
     typeInto(own, "");
     expect(last()?.base?.tablet?.fontSize).toBeUndefined();
     expect(
-      (screen.getByRole("textbox", { name: "Size on Tablet" }) as HTMLInputElement)
-        .placeholder
+      (
+        screen.getByRole("textbox", {
+          name: "Size on Tablet",
+        }) as HTMLInputElement
+      ).placeholder
     ).toBe("Same as Desktop (13)");
   });
 
@@ -394,8 +404,11 @@ describe("a device with no size of its own", () => {
     });
     pickDevice("Mobile");
     expect(
-      (screen.getByRole("textbox", { name: "Size on Mobile" }) as HTMLInputElement)
-        .placeholder
+      (
+        screen.getByRole("textbox", {
+          name: "Size on Mobile",
+        }) as HTMLInputElement
+      ).placeholder
     ).toBe("Same as Tablet (14)");
   });
 });
@@ -489,7 +502,10 @@ describe("read-only", () => {
     for (const radio of within(
       screen.getByRole("radiogroup", { name: "Case" })
     ).getAllByRole("radio")) {
-      expect((radio as HTMLButtonElement).disabled || radio.closest("fieldset:disabled") !== null).toBe(true);
+      expect(
+        (radio as HTMLButtonElement).disabled ||
+          radio.closest("fieldset:disabled") !== null
+      ).toBe(true);
     }
     // The device switch still moves, so each device's size can be read.
     expect(

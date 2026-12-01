@@ -106,7 +106,9 @@ export interface TextStyleEditorProps {
   readonly mode?: TokenMode | undefined;
   readonly devices: readonly TextStyleDevice[];
   /** Rename the style: the refusal in words, or nothing. Absent: shown only. */
-  readonly onRename?: ((name: string) => Promise<string | undefined>) | undefined;
+  readonly onRename?:
+    | ((name: string) => Promise<string | undefined>)
+    | undefined;
   /**
    * What the sample is drawn from. Absent, there is no canvas to draw it
    * like, and no sample is drawn.
@@ -754,7 +756,12 @@ function weightKey(value: StyleValue | undefined): string {
   if (typeof value === "number" && NAMED_WEIGHTS.includes(value)) {
     return String(value);
   }
-  if (RELATIVE_WEIGHTS.some(([key]) => key === value)) return String(value);
+  if (
+    typeof value === "string" &&
+    RELATIVE_WEIGHTS.some(([key]) => key === value)
+  ) {
+    return value;
+  }
   return `${STORED_WEIGHT}${plain(value)}`;
 }
 
