@@ -30,6 +30,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { EditorState } from "../../editor-state";
 import type { DesignTab } from "../../panels/design/tokens-studio";
+import { SAVE_AS_DRAWN_WAIT_MS } from "../../panels/design/shared-style-save-dialog";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 import {
   StyleGuideHost,
@@ -494,6 +495,40 @@ describe("a text style made from the block", () => {
     );
     expect(editor.applyAll).not.toHaveBeenCalled();
     expect(asked()).toBe("");
+  });
+});
+
+describe("a text style made from a block the canvas never draws", () => {
+  it("leaves the block as it was and says the style was saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // Stored, but the library the panel draws from never gains it.
+      const editClasses = vi.fn(async (edit: ClassListEdit) => {
+        const answer = edit([card, display, eyebrow]);
+        return "reason" in answer ? answer.reason : undefined;
+      });
+      const editor = mount({
+        editClasses,
+        styles: base({ fontSize: "40px" }),
+      });
+      const item = within(openPicker()).getByRole("menuitem", {
+        name: "Create text style from this block",
+      });
+      await act(async () => {
+        fireEvent.click(item);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SAVE_AS_DRAWN_WAIT_MS + 100);
+      });
+      expect(editClasses).toHaveBeenCalledTimes(1);
+      expect(editor.applyAll).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Text text was saved, but this block could not be changed to use it."
+      );
+      expect(asked()).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

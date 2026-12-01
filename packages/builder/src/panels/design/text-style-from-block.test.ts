@@ -297,6 +297,88 @@ describe("the block wearing the text style made from it", () => {
     ]);
   });
 
+  it("keeps every copy of a property when one copy stays", () => {
+    // Desktop changed while the style was saved, so it stays; Mobile's own
+    // 32px must stay too, or the kept Desktop value would reach Mobile.
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontSize: "60px" },
+          [MOBILE]: { fontSize: "32px" },
+        },
+      },
+    } as BlockNode;
+    const look = {
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "48px" },
+        [MOBILE]: { fontSize: "32px" },
+      },
+    } as NodeStyles;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      look
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: { classes: ["t-new"], styles: node.styles },
+      },
+    ]);
+  });
+
+  it("keeps its own narrower value where the look holds a container size for it", () => {
+    // A block's own Mobile value outranked the worn style's container size
+    // where both applied; the made style would put the container size after
+    // its Mobile one, so the block keeps its own.
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontWeight: "800" },
+          [MOBILE]: { fontSize: "32px" },
+        },
+      },
+    } as BlockNode;
+    const look = {
+      base: {
+        [BASE_BREAKPOINT]: { fontWeight: "800" },
+        [MOBILE]: { fontSize: "32px" },
+        card: { fontSize: "24px" },
+      },
+    } as NodeStyles;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      look,
+      [BASE_BREAKPOINT, MOBILE]
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: {
+          classes: ["t-new"],
+          styles: { base: { [MOBILE]: { fontSize: "32px" } } },
+        },
+      },
+    ]);
+  });
+
   it("keeps no empty styles behind", () => {
     const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
     const node = {

@@ -230,8 +230,11 @@ export function planTextStyle(
  * pick's class write, with the block's own copies of that look taken off at
  * rest, so the style draws it, in one page step. A value changed since the
  * look was read stays, and so does one a shared style the block wears would
- * otherwise win over (a shared style outranks a text style). Its other
- * values stay, and so do its values in other states.
+ * otherwise win over (a shared style outranks a text style), and one the
+ * made style can't say as the page drew it (a narrower screen size against
+ * a container size). Every copy of a property one copy of which stays,
+ * stays, so a kept wider value never reaches a narrower screen in place of
+ * the style. Its other values stay, and so do its values in other states.
  */
 export function planWearMadeTextStyle(
   document: BlockDocument,
@@ -239,12 +242,17 @@ export function planWearMadeTextStyle(
   library: readonly NamedClass[],
   id: string,
   look: NodeStyles,
+  /** The site's screen sizes, widest first. */
+  order: readonly string[] = [BASE_BREAKPOINT],
   view?: LockView
 ): TextStylePlan {
   const worn = planTextStyle(document, nodeId, library, id, view);
   if (!worn.ok) return worn;
   const node = findNode(document.nodes, nodeId);
-  const kept = sharedStyleProperties(library, node?.classes ?? []);
+  const kept = new Set([
+    ...sharedStyleProperties(library, node?.classes ?? []),
+    ...containerOverlaps(node?.styles, look, order),
+  ]);
   const styles =
     node?.styles === undefined
       ? undefined
@@ -296,24 +304,71 @@ function textLookPropertiesOf(entry: NamedClass): string[] {
 }
 
 /**
- * Styles without the text look at rest: a value equal to the look's at its
- * device, unless `kept` names it. A device left with nothing is taken out;
- * `undefined` where nothing is left.
+ * The properties a block sets at a narrower screen size (`order`'s devices
+ * past the widest) that the look also sets at a container size: the block's
+ * own value outranked the container size where both applied, which the made
+ * style, writing container sizes after screen sizes, would turn round.
+ */
+function containerOverlaps(
+  own: NodeStyles | undefined,
+  look: NodeStyles,
+  order: readonly string[]
+): string[] {
+  const narrower = order.slice(1);
+  const atContainers = new Set(
+    Object.entries(look.base ?? {})
+      .filter(([device]) => !order.includes(device))
+      .flatMap(([, values]) => Object.keys(values ?? {}))
+  );
+  return narrower
+    .flatMap(device => Object.keys(own?.base?.[device] ?? {}))
+    .filter(property => atContainers.has(property));
+}
+
+/** The look's values at rest on one device. */
+function lookAt(look: NodeStyles, device: string): Record<string, unknown> {
+  return look.base?.[device] ?? {};
+}
+
+/**
+ * The text look's properties a block keeps a copy of: those `kept` names,
+ * and those one copy of which differs from the look at its device.
+ */
+function stayingProperties(
+  styles: NodeStyles,
+  look: NodeStyles,
+  kept: ReadonlySet<string>
+): ReadonlySet<string> {
+  const staying = new Set(kept);
+  for (const [device, values] of Object.entries(styles.base ?? {})) {
+    const made = lookAt(look, device);
+    for (const [property, value] of Object.entries(values ?? {})) {
+      if (!TEXT_STYLE_PROPERTIES.has(property)) continue;
+      if (!(property in made) || !sameStyleValue(value, made[property])) {
+        staying.add(property);
+      }
+    }
+  }
+  return staying;
+}
+
+/**
+ * Styles without the text look at rest: every copy of a look property
+ * unless one copy stays ({@link stayingProperties}). A device left with
+ * nothing is taken out; `undefined` where nothing is left.
  */
 function withoutTextLook(
   styles: NodeStyles,
   look: NodeStyles,
   kept: ReadonlySet<string>
 ): NodeStyles | undefined {
+  const staying = stayingProperties(styles, look, kept);
   const base: Record<string, Record<string, unknown>> = {};
   for (const [device, values] of Object.entries(styles.base ?? {})) {
-    const made = (look.base?.[device] ?? {}) as Record<string, unknown>;
     const left = Object.fromEntries(
       Object.entries((values ?? {}) as Record<string, unknown>).filter(
-        ([property, value]) =>
-          kept.has(property) ||
-          !(property in made) ||
-          !sameStyleValue(value, made[property])
+        ([property]) =>
+          !TEXT_STYLE_PROPERTIES.has(property) || staying.has(property)
       )
     );
     if (Object.keys(left).length > 0) base[device] = left;

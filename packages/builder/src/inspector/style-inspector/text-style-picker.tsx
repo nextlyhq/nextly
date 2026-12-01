@@ -29,6 +29,7 @@ import {
   newId,
   type BreakpointSet,
   type NamedClass,
+  type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
@@ -138,7 +139,18 @@ export function TextStylePicker({
   // when the menu item was chosen.
   const latest = React.useRef(editor);
   latest.current = editor;
-  const drawnIn = useDrawnIn(library);
+  const waitDrawn = useDrawnIn(library);
+  // The library as it last arrived, so a wait that ends on its timer is told
+  // apart from one that saw the style drawn.
+  const drawnFrom = React.useRef(library);
+  drawnFrom.current = library;
+  const drawnIn = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      await waitDrawn(id);
+      return drawnFrom.current?.some(entry => entry.id === id) === true;
+    },
+    [waitDrawn]
+  );
   // One text style made at a time: a second press while the first is
   // stored would make a second.
   const making = React.useRef(false);
@@ -271,7 +283,7 @@ function createOffer(
     readonly library: readonly NamedClass[];
     readonly worn: NamedClass | undefined;
     readonly order: readonly string[];
-    readonly drawnIn: (id: string) => Promise<void>;
+    readonly drawnIn: (id: string) => Promise<boolean>;
     readonly making: React.MutableRefObject<boolean>;
     readonly say: (reason: string | undefined) => void;
     readonly open: (id: string) => void;
@@ -440,8 +452,8 @@ async function makeFromBlock({
   /** The site's screen sizes, widest first. */
   order: readonly string[];
   editClasses: EditClasses;
-  /** Resolves once the canvas draws with a style, or after a wait. */
-  drawnIn: (id: string) => Promise<void>;
+  /** Whether the canvas draws with a style, once it does or after a wait. */
+  drawnIn: (id: string) => Promise<boolean>;
 }): Promise<{ readonly id: string } | { readonly reason: string }> {
   const before = editor();
   const node = findNode(before.document.nodes, nodeId);
@@ -463,6 +475,7 @@ async function makeFromBlock({
     tried.classes,
     id,
     look,
+    order,
     lockViewOf(before)
   );
   if (!first.ok) return { reason: first.reason };
@@ -474,27 +487,48 @@ async function makeFromBlock({
     return { classes: plan.classes };
   });
   if (refused !== undefined) return { reason: refused };
-  // Worn only once drawn, so the block never shows without its look.
-  await drawnIn(id);
-  const now = editor();
+  // Worn only once drawn, so the block never shows without its look; a
+  // style not drawn by the end of the wait leaves the block as it was.
+  if (!(await drawnIn(id))) {
+    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
+  }
+  const dressed = wearMade(
+    editor(),
+    nodeId,
+    [
+      ...library.filter(entry => entry.id !== id),
+      ...tried.classes.filter(entry => entry.id === id),
+    ],
+    id,
+    look,
+    order
+  );
+  return dressed
+    ? { id }
+    : { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
+}
+
+/**
+ * The block dressed in the style made from it, as the page stands now:
+ * whether the page took the edit.
+ */
+function wearMade(
+  now: EditorState,
+  nodeId: string,
+  library: readonly NamedClass[],
+  id: string,
+  look: NodeStyles,
+  order: readonly string[]
+): boolean {
   const plan = planWearMadeTextStyle(
     now.document,
     nodeId,
-    [...library.filter(entry => entry.id !== id), ...madeIn(tried.classes, id)],
+    library,
     id,
     look,
+    order,
     lockViewOf(now)
   );
-  if (!plan.ok || (plan.ops.length > 0 && now.applyAll(plan.ops) === null)) {
-    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
-  }
-  return { id };
-}
-
-/** The made style, alone, from the list a plan made. */
-function madeIn(
-  classes: readonly NamedClass[],
-  id: string
-): readonly NamedClass[] {
-  return classes.filter(entry => entry.id === id);
+  if (!plan.ok) return false;
+  return plan.ops.length === 0 || now.applyAll(plan.ops) !== null;
 }

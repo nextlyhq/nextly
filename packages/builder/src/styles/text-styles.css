@@ -123,7 +123,7 @@
 /*
  * "Show blocks that use it", at the editor's foot: a quiet text button, and
  * under it the blocks on the open page wearing the style, each selecting its
- * block, a long name cut with an ellipsis.
+ * block, a long name wrapped whole.
  */
 .nx-text-styles__wearers {
   display: grid;
@@ -147,6 +147,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* A block's whole name, wrapped, so two long names are told apart. */
+.nx-text-styles__wearer {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
 }
 
 /* Says it is a button that shows more, as a link would. */
