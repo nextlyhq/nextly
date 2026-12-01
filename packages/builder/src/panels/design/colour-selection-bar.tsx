@@ -179,14 +179,6 @@ function onMac(): boolean {
   return /mac/i.test(agent?.platform ?? navigator.platform ?? "");
 }
 
-/** Focus on a colour's row, wherever it is drawn now. */
-function focusRow(from: Element | null, identity: string | undefined): void {
-  if (from === null || identity === undefined) return;
-  from.ownerDocument
-    .querySelector<HTMLElement>(`[${CHOOSABLE_ROW}="${CSS.escape(identity)}"]`)
-    ?.focus();
-}
-
 function ColourSelectionBar({
   choice,
   actions,
