@@ -37,6 +37,7 @@ import {
   ColourContrastTable,
   contrastPartnersOf,
 } from "./colour-contrast-table";
+import { ColourLargeSwatch, useLightDraft } from "./colour-large-swatch";
 import type { FluidHook } from "./fluid-popover";
 import { useRecentColours } from "./recent-colours";
 import { siteTextUseWords } from "./site-text-rows";
@@ -147,6 +148,8 @@ export function VariableEditor({
     tokens,
     onChange
   );
+  // The light value under way, which the large swatch paints as typed.
+  const { lightDraft, preview } = useLightDraft(row.at, token, previewValue);
 
   const commitName = (value: string): void => {
     if (readOnly || value.trim() === entry.label) {
@@ -181,11 +184,9 @@ export function VariableEditor({
           {token?.kind === "color" ? (
             // A colour leads with a large swatch of itself, for sight: the
             // field beside it names the colour, and its values are below.
-            <span
-              className="nx-vars__swatch nx-vars-editor__swatch-large"
-              data-colour-swatch=""
-              aria-hidden="true"
-              style={swatchStyle(colourHexOf(token.values.light, tokens))}
+            <ColourLargeSwatch
+              value={lightDraft ?? token.values.light}
+              tokens={tokens}
             />
           ) : null}
           <Input
@@ -218,7 +219,7 @@ export function VariableEditor({
           readOnly={readOnly}
           onChange={onChange}
           write={writeValue}
-          preview={previewValue}
+          preview={preview}
           refused={refused}
         />
       )}
