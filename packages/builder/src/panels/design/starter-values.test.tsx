@@ -17,7 +17,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   addStarterValues,
+  applyWithoutStarters,
   listedWhileUsed,
+  planWithoutStarters,
   withoutStartersIf,
 } from "./starter-values";
 import { TokensPanel } from "./tokens-panel";
@@ -529,6 +531,51 @@ describe("removing the starter values on import", () => {
     expect(names).toContain("space.m");
     expect(names).toContain("space.gutter");
     expect(names).not.toContain("space.l");
+  });
+
+  it("applies a ticked import without them, keeping in its place one the file's text style names", () => {
+    const lead: NamedClass = {
+      id: "ts-lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 0,
+      role: "text",
+      styles: { base: { base: { letterSpacing: { $token: "space.m" } } } },
+    };
+    const files = exportDtcgWithTheme(
+      {
+        tokens: [
+          {
+            name: "space.gutter",
+            kind: "dimension",
+            values: { light: "20px" },
+          },
+        ],
+      },
+      [lead]
+    ).map(file => ({ name: file.filename, text: file.text }));
+    const into: SiteTokenSet = {
+      tokens: [
+        { name: "color.brand", kind: "color", values: { light: "#123456" } },
+        ...STARTER,
+      ],
+      order: ["space.m", "radius.round"],
+    };
+    const whole = planImport(files, into, { textStyles: [] });
+    if (!whole.ok) throw new Error(whole.error);
+    const plan = planWithoutStarters(whole, into, STARTER, bare =>
+      planImport(files, bare, { textStyles: [] })
+    );
+    if (!plan.ok) throw new Error(plan.error);
+
+    const applied = applyWithoutStarters(plan, into, new Map(), {}, STARTER);
+    if (!applied.ok) throw new Error(applied.error);
+    expect(applied.tokens.tokens.map(token => token.name)).toEqual([
+      "color.brand",
+      "space.m",
+      "space.gutter",
+    ]);
+    expect(applied.tokens.order).toEqual(["space.m"]);
   });
 
   it("removes nothing unticked", () => {
