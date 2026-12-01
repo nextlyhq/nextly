@@ -280,6 +280,7 @@ describe("the glossary", () => {
       insideItsParent: "Inside its parent",
       contentWidth: "Content width",
       givesWayFirst: "Gives way first",
+      size: "Size",
     });
     expect(changeForThis("Box")).toBe("Change for this box");
     expect(HEADER_FOOTER_WORDS).toEqual({

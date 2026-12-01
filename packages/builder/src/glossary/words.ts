@@ -55,6 +55,8 @@ export const SIZE_WORDS = {
   // A shrink so large the block gives way before anything beside it in a
   // Row, said in place of the number.
   givesWayFirst: "Gives way first",
+  // How big a part is drawn, such as a Button's icon, beside its own Gap.
+  size: "Size",
 } as const;
 
 /**

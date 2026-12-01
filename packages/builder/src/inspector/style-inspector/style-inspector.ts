@@ -62,7 +62,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { propertyTip } from "../../glossary/property-tips";
-import { GAP_WORDS } from "../../glossary/words";
+import { GAP_WORDS, SIZE_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -1034,9 +1034,10 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   // author does not already see.
   disclosureIcon: "Icon",
   disclosurePosition: "Icon position",
-  // In a Button's own Icon section, where "Icon" already says whose they are.
-  iconSize: "Size",
-  iconGap: "Gap",
+  // In a Button's own Icon section, where "Icon" already says whose they are:
+  // the glossary's words, as everywhere else these two are said.
+  iconSize: SIZE_WORDS.size,
+  iconGap: GAP_WORDS.gap,
   // In a Menu's own sections ("Links", "Dropdown"…), which say whose they
   // are; a link's states as their own rows, named for the state.
   menuGap: GAP_WORDS.gap,

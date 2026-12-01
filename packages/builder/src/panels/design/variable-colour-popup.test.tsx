@@ -136,6 +136,30 @@ describe("a colour's popup", () => {
     expect(space.querySelector("[data-colour-swatch]")).toBeNull();
   });
 
+  it("paints the large swatch with the light value being typed, as the small one, before it is saved", async () => {
+    render(<Hosted tokens={SITE} />);
+    const editor = await open(/^Muted/);
+    const large = (): string | undefined =>
+      editor
+        .querySelector<HTMLElement>("[data-colour-swatch]")
+        ?.style.getPropertyValue("--nx-swatch");
+    const small = within(editor).getByRole("button", {
+      name: /^Pick the light color/,
+    });
+    fireEvent.change(within(editor).getByRole("textbox", { name: /Light/ }), {
+      target: { value: "#ff0000" },
+    });
+    // Not written yet: the saved value is still the old one.
+    expect(small.style.getPropertyValue("--nx-swatch")).toBe("#ff0000");
+    expect(large()).toBe("#ff0000");
+    // Emptied, the field draws the saved value again, and so does the large one.
+    fireEvent.change(within(editor).getByRole("textbox", { name: /Light/ }), {
+      target: { value: "" },
+    });
+    expect(large()).toBe("#6b7280");
+    expect(large()).toBe(small.style.getPropertyValue("--nx-swatch"));
+  });
+
   it("has its name, ☀ Light with its value and picker, and ☾ Dark with its value and picker", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Brand/);
