@@ -119,8 +119,10 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
   }
 
   // Back to Light, then across the theme group with Right, wrapping.
-  for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowUp");
-  await expectFocusOn("Light");
+  for (const name of ["What's new", "System", "Dark", "Light"]) {
+    await page.keyboard.press("ArrowUp");
+    await expectFocusOn(name);
+  }
   await page.keyboard.press("ArrowRight");
   await expectFocusOn("Dark");
   // Enter applies the theme at once and keeps the menu open.
@@ -131,6 +133,7 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
     menu.getByRole("menuitemradio", { name: "Dark" })
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("ArrowRight");
+  await expectFocusOn("System");
   await page.keyboard.press("ArrowRight");
   await expectFocusOn("Light");
   await page.keyboard.press("Enter");

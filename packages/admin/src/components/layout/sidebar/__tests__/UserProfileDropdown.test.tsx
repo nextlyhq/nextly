@@ -105,6 +105,22 @@ describe("the person's menu", () => {
     expect(rowsOf(who)).toEqual([]);
   });
 
+  it("cuts a long email short before the role, so the role stays in view", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    const menu = await openMenu(user);
+
+    // The browser cuts what is marked to truncate, and nothing that may not
+    // shrink. jsdom draws no layout, so this reads the marks that decide it:
+    // the email alone truncates, and the role sits outside it, unshrinkable.
+    const email = within(menu).getByText("ada@example.com");
+    const role = within(menu).getByText(/· Admin$/);
+    expect(email).toHaveClass("truncate");
+    expect(email.contains(role)).toBe(false);
+    expect(role.closest(".truncate")).toBeNull();
+    expect(role).toHaveClass("shrink-0");
+  });
+
   it("offers no interface language, Documentation, GitHub or Discord", async () => {
     const user = userEvent.setup();
     renderMenu();
@@ -172,6 +188,28 @@ describe("the person's menu's theme row", () => {
         .getByRole("menuitemradio", { name: "System" })
         .getAttribute("aria-checked")
     ).toBe("false");
+  });
+});
+
+describe("the theme row's look", () => {
+  it("marks the chosen theme with the admin's neutral tokens, never the site's brand colours", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await openMenu(user);
+    const theme = screen.getByRole("group", { name: "Theme" });
+    const buttons = within(theme).getAllByRole("menuitemradio");
+    // POSITIVE CONTROL: one button is chosen, and it is drawn raised.
+    const chosen = buttons.filter(
+      button => button.getAttribute("aria-checked") === "true"
+    );
+    expect(chosen).toHaveLength(1);
+    expect(chosen[0]).toHaveClass("bg-background", "shadow-sm");
+    // A site's branding sets the accent and primary colours; no button's
+    // fill or text reads them.
+    const brand = /(^|\s)(bg|text)-(accent|primary)(\/|\s|$)/;
+    for (const button of [...buttons, theme]) {
+      expect(button.className).not.toMatch(brand);
+    }
   });
 });
 
