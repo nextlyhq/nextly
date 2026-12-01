@@ -36,6 +36,7 @@ import {
   type DefinitionsById,
 } from "./resolve-instances";
 import { boundedOwnKeys, ownEntry } from "./safe-record";
+import type { NamedClass } from "./style/named-class";
 import { walkNodes, type SlotDefaultSource } from "./tree";
 
 /**
@@ -134,6 +135,8 @@ export type ReferenceAnswer = "yes" | "no" | "unknown";
  * @param nesting - the site's nesting rules
  * @param blocks - the block definitions, for their slot locks
  * @param limits - the caps the converted document must stay within
+ * @param namedClasses - the site's styles, so each converted copy keeps the
+ *   block style its style property wore (experimental)
  * @returns the converted document and how many copies were converted, or the
  *   refusal
  *
@@ -145,7 +148,8 @@ export function inlineComponentInstances(
   definitions: DefinitionsById,
   nesting: NestingSource,
   blocks: SlotDefaultSource,
-  limits: DocumentLimits = DEFAULT_LIMITS
+  limits: DocumentLimits = DEFAULT_LIMITS,
+  namedClasses?: readonly NamedClass[]
 ): InlineResult {
   // A document the op layer would not edit cannot be converted, and one it
   // would not read may hold copies the walk below cannot see.
@@ -155,7 +159,7 @@ export function inlineComponentInstances(
     componentId,
     definitions,
     nesting,
-    limits
+    { limits, namedClasses }
   );
   if (inlined.problem !== undefined) return inlined;
 
@@ -210,8 +214,9 @@ function everyCopyInlined(
   componentId: string,
   definitions: DefinitionsById,
   nesting: NestingSource,
-  limits: DocumentLimits
+  under: InlineTerms
 ): InlineResult {
+  const { limits } = under;
   let current = document;
   let copies = copiesIn(current, componentId, limits.maxNodes);
   let converted = 0;
@@ -220,7 +225,7 @@ function everyCopyInlined(
     const copyId = copies[0];
     if (copyId === undefined) return { document: current, converted };
 
-    const step = oneCopyInlined(current, copyId, definitions, nesting, limits);
+    const step = oneCopyInlined(current, copyId, definitions, nesting, under);
     if (step.problem !== undefined) return step;
     const left = copiesIn(step.document, componentId, limits.maxNodes);
     // A pass that leaves as many copies as it found is a definition drawing
@@ -234,17 +239,31 @@ function everyCopyInlined(
   }
 }
 
+/** The caps a conversion stays within, and the site's styles copies keep. */
+interface InlineTerms {
+  readonly limits: DocumentLimits;
+  readonly namedClasses: readonly NamedClass[] | undefined;
+}
+
 /** One copy detached, refused when that removes a node the host exposes. */
 function oneCopyInlined(
   document: BlockDocument,
   copyId: string,
   definitions: DefinitionsById,
   nesting: NestingSource,
-  limits: DocumentLimits
+  under: InlineTerms
 ): InlineResult {
   // The page the planner already applied for its limit check, rather than a
   // second apply of the same ops, which measures the whole page once per op.
-  const detached = detachedPage(document, copyId, definitions, nesting, limits);
+  // With the site's styles, so the blocks keep the style the copy wore.
+  const detached = detachedPage(
+    document,
+    copyId,
+    definitions,
+    nesting,
+    under.limits,
+    under.namedClasses
+  );
   if (detached.problem !== undefined) {
     return { problem: detached.problem, nodeId: copyId };
   }

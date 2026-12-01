@@ -53,6 +53,10 @@ import {
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
+  STYLE_PROPERTY_WORDS,
+  styleCannotBeWornHere,
+  styleNoLongerOffered,
+  styleShownInstead,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -74,6 +78,7 @@ const GROUPS = {
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
+  STYLE_PROPERTY_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
 };
@@ -96,6 +101,9 @@ function glossaryTexts(): string[] {
     parentIsNowItsFrame("Section"),
     parentLockedNotFrame("Section"),
     parentOffersNoPosition("Section"),
+    styleNoLongerOffered("Dark"),
+    styleCannotBeWornHere("Yellow", "Dark"),
+    styleShownInstead("Dark"),
     menuLinkCount(5),
     menuLinkCount(1),
   ];
@@ -194,6 +202,22 @@ describe("the glossary", () => {
     );
     expect(propertyCount("Feature card", 1)).toBe("Feature card · 1 property");
     expect(letEachPageChange("Title")).toBe("Let each page change Title");
+  });
+
+  it("says Style for a component's block style property, and what a copy shows when its style is gone", () => {
+    expect(letEachPageChange(STYLE_PROPERTY_WORDS.style)).toBe(
+      "Let each page change Style"
+    );
+    expect(STYLE_PROPERTY_WORDS.noVariants).toBe(
+      "No variants yet · Add one in the component"
+    );
+    expect(styleNoLongerOffered("Dark")).toBe(
+      "This style no longer exists for this block, so it shows the component’s style, Dark."
+    );
+    // The line under the row; the sentence above is its detail.
+    expect(styleShownInstead("Dark")).toBe(
+      "Shows the component’s style, Dark."
+    );
   });
 
   it("says whether a reusable thing is linked or a copy, in one word and one line", () => {

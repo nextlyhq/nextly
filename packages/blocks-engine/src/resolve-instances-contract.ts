@@ -7,6 +7,7 @@
  */
 import type { BlockDocument, BlockNode, ExposedPropertyType } from "./document";
 import type { DocumentLimits } from "./limits";
+import type { NamedClass } from "./style/named-class";
 
 /**
  * Why an instance was left standing instead of being replaced by its
@@ -207,6 +208,21 @@ export interface ResolveComponentOptions {
    */
   exposures?: boolean;
   /**
+   * The site's style library (its shared styles and block styles), for a
+   * component's style properties: a copy wears the block style its variant
+   * or its own value names, with its shared style kept.
+   *
+   * Without it nothing is guessed: every block of a component keeps the
+   * block style the component gave it, which is the component's default. A
+   * reader that draws a page passes the library its stylesheet is compiled
+   * from, so the canvas, a preview and the published page wear the same
+   * style. A stored style the library no longer has, or one bound to another
+   * block type, also draws the default.
+   *
+   * @experimental Settles with the component style property.
+   */
+  namedClasses?: readonly NamedClass[];
+  /**
    * What happens to an instance carrying visibility conditions. `"stand"`,
    * the default, leaves it standing, gate and all, for the pass that prunes
    * hidden nodes to remove: a reader that decides no condition composes
@@ -264,6 +280,15 @@ export interface ResolvedComposition {
    * loop in it. A caller asking whether the definitions loop at all reads this.
    */
   loopsClosed: readonly string[];
+  /**
+   * Set when a copy's style property asked for a block style: what the
+   * result draws then depends on the site's styles it was given, so a
+   * reader holding this result may reuse it only under the same styles.
+   * Absent when no copy asked.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readsBlockStyles?: true;
 }
 
 /**
