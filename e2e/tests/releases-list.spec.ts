@@ -416,6 +416,13 @@ test.describe("the Releases list, under a brand colour", () => {
           // draw each badge on a different surface.
           for (const width of [1440, 390]) {
             await page.setViewportSize({ width, height: 900 });
+            // In view first: contrast is measured only on screen, and at a
+            // phone's width the page above the list can be taller than it.
+            await page
+              .locator(STATE_BADGES)
+              .filter({ visible: true })
+              .first()
+              .scrollIntoViewIfNeeded();
             await expectNoAxeViolations(page, { include: STATE_BADGES });
           }
           await page.setViewportSize({ width: 1440, height: 900 });
