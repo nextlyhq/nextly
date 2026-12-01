@@ -47,6 +47,7 @@ import {
 } from "./resolve-instances";
 import { defineEntry, ownKeys } from "./safe-record";
 import { contiguousRun } from "./sibling-run";
+import type { NamedClass } from "./style/named-class";
 import { mapForest, newId, reidForestWithMap } from "./tree";
 import { isConditionGated } from "./visibility";
 
@@ -108,14 +109,22 @@ export function planDetach(
   instanceId: string,
   definitions: DefinitionsById,
   nesting: NestingSource,
-  limits: DocumentLimits = DEFAULT_LIMITS
+  limits: DocumentLimits = DEFAULT_LIMITS,
+  /**
+   * The site's style library, so the blocks keep the block style the copy
+   * wore through a style property. Without it they take the component's.
+   *
+   * @experimental Settles with the component style property.
+   */
+  namedClasses?: readonly NamedClass[]
 ): PlanResult<never> {
   const detached = detachedPage(
     document,
     instanceId,
     definitions,
     nesting,
-    limits
+    limits,
+    namedClasses
   );
   return detached.problem === undefined ? detached.plan : detached;
 }
@@ -141,7 +150,13 @@ export function detachedPage(
   instanceId: string,
   definitions: DefinitionsById,
   nesting: NestingSource,
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  /**
+   * The site's style library, as {@link planDetach} takes it.
+   *
+   * @experimental Settles with the component style property.
+   */
+  namedClasses?: readonly NamedClass[]
 ): DetachedPage | PlanRefusal {
   // Everything `applyOp` asks before it looks at an op, asked exactly as the
   // other planners ask it: the envelope, then the whole forest, because a
@@ -182,7 +197,8 @@ export function detachedPage(
     located.node,
     definitions,
     remaining.nodes,
-    limits
+    limits,
+    namedClasses
   );
   if (inlined.problem !== undefined) return inlined;
 
@@ -265,7 +281,8 @@ function resolvedDefinition(
   instance: BlockNode,
   componentId: string,
   definitions: DefinitionsById,
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  namedClasses: readonly NamedClass[] | undefined
 ): ResolvedDefinition | PlanRefusal {
   // The page's OWN envelope, with only this instance in it. Built from the
   // document rather than assembled, so the resolver reads the format version
@@ -274,9 +291,11 @@ function resolvedDefinition(
     ...document,
     nodes: [instance],
   };
+  // With the site's styles, so a block keeps the style the copy wore.
   const resolved = resolveComponentInstances(probe, definitions, {
     maxComposedDepth: 1,
     limits,
+    ...(namedClasses === undefined ? {} : { namedClasses }),
   });
   // THIS instance left standing means there is nothing to inline: the
   // definition is missing, unpublished, or refused. Detaching to nothing would
@@ -399,7 +418,8 @@ function detachedRoots(
   instance: BlockNode,
   definitions: DefinitionsById,
   remaining: readonly BlockNode[],
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  namedClasses: readonly NamedClass[] | undefined
 ): DetachedRoots | PlanRefusal {
   const componentId = instance.props?.componentId;
   if (typeof componentId !== "string" || componentId === "") {
@@ -435,7 +455,8 @@ function detachedRoots(
     withoutConditions({ ...instance, slots: held.slots }),
     componentId,
     definitions,
-    limits
+    limits,
+    namedClasses
   );
   if (inlined.problem !== undefined) return inlined;
   const { nodes: inlinedNodes, renamedDomIds } = inlined;
