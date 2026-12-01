@@ -6256,15 +6256,15 @@ describe("text decoration", () => {
 });
 
 describe("letter case", () => {
-  it("is named by its CSS name in CSS properties, its plain words in the tooltip", async () => {
-    // Added in "CSS properties", where the CSS name is what a developer
-    // looks for; "Letter case" says what it is.
+  it("is up front in Text as Letter case, its plain words in the tooltip", async () => {
+    // Drawn in Text without being added, named as a text style's editor
+    // names its choices.
     mount(
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textTransform: "uppercase" } } }
     );
-    const group = screen.getByRole("radiogroup", { name: "text-transform" });
-    expect(await hintOf("text-transform")).toMatch(/^Letter case/);
+    const group = screen.getByRole("radiogroup", { name: /^Letter case/ });
+    expect(await hintOf("Letter case")).toMatch(/^Show the text in capitals/);
     expect(
       within(group).getByRole("radio", { name: "Uppercase" })
     ).toBeDefined();

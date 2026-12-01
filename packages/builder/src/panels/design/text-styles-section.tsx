@@ -27,6 +27,7 @@
 import {
   newId,
   orderWithMove,
+  type BlockDocument,
   textStylesOf,
   type OrderMove,
   type BreakpointSet,
@@ -45,6 +46,7 @@ import * as React from "react";
 import { useCanvasInputs } from "../../canvas/canvas-inputs";
 import { EDITOR_WORDS } from "../../editor-words";
 import {
+  styleWearers,
   useQueuedStyles,
   type SharedStylesHost,
 } from "../../inspector/style-inspector/style-target";
@@ -56,6 +58,7 @@ import {
   USED_ON_THIS_PAGE_REMOVAL,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import { blockNameOf } from "../layers/layers";
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
 import { dragHandle, dropPlace, UpAndDown } from "./colour-move-items";
@@ -76,7 +79,7 @@ import {
   textStyleOrderKey,
   type TextStyleOption,
 } from "./text-style-choice";
-import { TextStyleEditor } from "./text-style-editor";
+import { TextStyleEditor, type TextStyleWearer } from "./text-style-editor";
 import { textStyleDevices, textStyleTiers } from "./text-style-parts";
 import {
   duplicateTextStylePlan,
@@ -126,6 +129,42 @@ export interface TextStylesSectionProps {
   readonly folds?: GroupFolds | undefined;
   /** Whether the panel's search is on, which opens the section. */
   readonly searching?: boolean | undefined;
+  /**
+   * The open page, whose blocks wearing a text style its editor lists
+   * ("Show blocks that use it"), and the selection of one of them. Both
+   * absent where no page is open: no list is offered.
+   */
+  readonly pageDocument?: BlockDocument | undefined;
+  readonly onSelectBlock?: ((nodeId: string) => void) | undefined;
+}
+
+/**
+ * What a text style's editor lists as the blocks using it, where the panel
+ * has an open page and a way to select one of its blocks.
+ */
+function wearersFor(
+  panel: TextStylesSectionProps,
+  id: string
+): React.ComponentProps<typeof TextStyleEditor>["wearers"] {
+  const { pageDocument, onSelectBlock } = panel;
+  if (pageDocument === undefined || onSelectBlock === undefined)
+    return undefined;
+  return {
+    blocks: wearersOn(pageDocument, panel.library ?? [], id),
+    onSelect: onSelectBlock,
+  };
+}
+
+/** The blocks on a page wearing a text style, by their Layers names. */
+function wearersOn(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  id: string
+): TextStyleWearer[] {
+  return [...styleWearers(document, library, id).ids].map(nodeId => ({
+    id: nodeId,
+    name: blockNameOf(document, nodeId) ?? nodeId,
+  }));
 }
 
 /** What the section's fold is kept under in the author's folds. */
@@ -643,6 +682,7 @@ function RowEditor({
           fluidTextStyleSizePlan(existing, row.id, device, sizes, value)
         ).then(answer => ("refused" in answer ? answer.refused : undefined))
       }
+      wearers={wearersFor(panel, row.id)}
     />
   );
 }

@@ -21,18 +21,19 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
 import type { EditorState } from "../../editor-state";
+import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import {
   activeTokenMode,
   contrastObscuredAbove,
   contrastObscuredIn,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
+import { measurementOfText } from "../../styles/style-numeric";
 import type {
   BreakpointBadge,
   BreakpointSource,
 } from "../../styles/style-provenance";
 import type { StyleAddress, StylePolicy } from "../../styles/style-values";
-import { measurementOfText } from "../../styles/style-numeric";
 import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
@@ -488,30 +489,34 @@ export function StyleControlField({
                 >
                   <InheritedSource.Provider value={fullSource(inheritedFrom)}>
                     {/* The tag again, for a field drawing it in its box. */}
-                    <InheritedTag.Provider value={tagInBox(answer, inheritedFrom)}>
-                    <InheritedNoteId.Provider value={noteIdOf(plain, id)}>
-                    {/* Several paths in one edit, for a control that sets more than its own. */}
-                    <FieldPathWrites.Provider value={writes.commitPaths}>
-                      <FieldValue
-                        asSide={asSide}
-                        id={id}
-                        labelledBy={labelId}
-                        control={control}
-                        stored={stored}
-                        inherited={inheritedValue}
-                        actionName={actionName}
-                        clearOnly={clearOnly}
-                        tokens={tokens}
-                        prefersDark={prefersDark}
-                        pairedColour={pairedColour}
-                        obscuredBy={obscuredBy}
-                        describedBy={describedBy}
-                        onCommit={commit}
-                        onCommitSides={writes.commitSides}
-                        refusal={issue}
-                      />
-                    </FieldPathWrites.Provider>
-                    </InheritedNoteId.Provider>
+                    <InheritedTag.Provider
+                      value={tagInBox(answer, inheritedFrom)}
+                    >
+                      <InheritedNoteId.Provider value={noteIdOf(plain, id)}>
+                        {/* Several paths in one edit, for a control that sets more than its own. */}
+                        <InheritedFontVariable.Provider value={variable}>
+                          <FieldPathWrites.Provider value={writes.commitPaths}>
+                            <FieldValue
+                              asSide={asSide}
+                              id={id}
+                              labelledBy={labelId}
+                              control={control}
+                              stored={stored}
+                              inherited={inheritedValue}
+                              actionName={actionName}
+                              clearOnly={clearOnly}
+                              tokens={tokens}
+                              prefersDark={prefersDark}
+                              pairedColour={pairedColour}
+                              obscuredBy={obscuredBy}
+                              describedBy={describedBy}
+                              onCommit={commit}
+                              onCommitSides={writes.commitSides}
+                              refusal={issue}
+                            />
+                          </FieldPathWrites.Provider>
+                        </InheritedFontVariable.Provider>
+                      </InheritedNoteId.Provider>
                     </InheritedTag.Provider>
                   </InheritedSource.Provider>
                 </InheritedName.Provider>

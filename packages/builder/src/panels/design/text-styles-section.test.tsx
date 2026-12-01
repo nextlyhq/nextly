@@ -10,6 +10,8 @@
 import {
   BASE_BREAKPOINT,
   compileSiteSheet,
+  DOCUMENT_FORMAT_VERSION,
+  type BlockDocument,
   fluidValue,
   type BreakpointSet,
   type FontFaceDef,
@@ -113,6 +115,9 @@ function mount(
     searching?: boolean;
     /** A canvas drawn beside the panel, handing over what it draws with. */
     canvas?: boolean;
+    /** The open page, and the selection of one of its blocks. */
+    pageDocument?: BlockDocument;
+    onSelectBlock?: (nodeId: string) => void;
   } = {}
 ) {
   let library: readonly NamedClass[] = options.library ?? [card, eyebrow];
@@ -162,6 +167,8 @@ function mount(
         onSettle={onSettle}
         folds={options.folds}
         searching={options.searching}
+        pageDocument={options.pageDocument}
+        onSelectBlock={options.onSelectBlock}
       />
     </FontChoicesContext.Provider>
   );
@@ -1111,6 +1118,69 @@ describe("putting text styles in order", () => {
       row(/^Text styles: Eyebrow/)
         .closest(".nx-vars__line")
         ?.getAttribute("draggable")
+    ).toBeNull();
+  });
+});
+
+describe("the blocks that use a text style", () => {
+  const openParts = () => fireEvent.click(row(/^Text styles: Eyebrow/));
+
+  const page = {
+    formatVersion: DOCUMENT_FORMAT_VERSION,
+    kind: "page",
+    nodes: [
+      {
+        id: "h1",
+        type: "core/heading",
+        version: 1,
+        name: "Hero title",
+        props: { text: "Hello", level: "h2" },
+        classes: ["t-eyebrow"],
+      },
+      {
+        id: "p1",
+        type: "core/heading",
+        version: 1,
+        name: "Plain title",
+        props: { text: "Plain", level: "h2" },
+      },
+    ],
+  } as unknown as BlockDocument;
+
+  it("are listed by name on request, and pressing one selects it", () => {
+    const onSelectBlock = vi.fn();
+    mount({ pageDocument: page, onSelectBlock });
+    openParts();
+    const show = screen.getByRole("button", {
+      name: "Show blocks that use it",
+    });
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(show);
+    expect(show.getAttribute("aria-expanded")).toBe("true");
+    const list = screen.getByRole("list", { name: "Blocks that use Eyebrow" });
+    const blocks = within(list).getAllByRole("button");
+    expect(blocks.map(each => each.textContent)).toEqual(["Hero title"]);
+    fireEvent.click(blocks[0] as HTMLElement);
+    expect(onSelectBlock).toHaveBeenCalledWith("h1");
+  });
+
+  it("says so where no block on the page uses it", () => {
+    mount({
+      pageDocument: { ...page, nodes: [page.nodes[1]] } as BlockDocument,
+      onSelectBlock: vi.fn(),
+    });
+    openParts();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show blocks that use it" })
+    );
+    expect(screen.getByText("No block on this page uses it.")).toBeDefined();
+  });
+
+  it("is not offered where there is no open page", () => {
+    mount();
+    openParts();
+    expect(
+      screen.queryByRole("button", { name: "Show blocks that use it" })
     ).toBeNull();
   });
 });

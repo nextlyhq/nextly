@@ -704,6 +704,16 @@
   border-inline-start: 1px solid var(--nx-builder-border);
 }
 
+/* Letter case drawn as the letters it makes: as wide as its letters. */
+.nx-icon-choice__option--letters {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.375rem;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* A value from the list, shown by its own spelling, widens the segment. */
 .nx-icon-choice .nx-icon-choice__more:not([data-placeholder]) {
   inline-size: auto;

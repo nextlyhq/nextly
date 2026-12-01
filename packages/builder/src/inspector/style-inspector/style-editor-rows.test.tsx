@@ -19,6 +19,7 @@ import {
   type BlockNode,
   type NamedClass,
   type NodeStyles,
+  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -159,7 +160,8 @@ const insideItsParent = () =>
 /** A block style of a type, edited on its own from Design › Styles. */
 function editBlockStyle(
   blockType: string,
-  values: Record<string, unknown> = {}
+  values: Record<string, unknown> = {},
+  tokens?: SiteTokenSet
 ): void {
   const look = lookOf(blockType, values);
   const page = pageOf([nodeOf("other", "core/button")]);
@@ -183,6 +185,7 @@ function editBlockStyle(
       editor={editor}
       classLibrary={[look]}
       sharedStyles={host()}
+      {...(tokens === undefined ? {} : { tokens })}
       lookEditing={{
         look: { id: look.id, blockType },
         onExit: () => {},
@@ -236,7 +239,13 @@ describe("a block style, edited on its own", () => {
     editBlockStyle("core/button");
     expect(insideItsParent()).toBeNull();
     expect(addable()).toEqual(
-      expect.arrayContaining(["flexGrow", "flexShrink", "flexBasis", "alignSelf", "order"])
+      expect.arrayContaining([
+        "flexGrow",
+        "flexShrink",
+        "flexBasis",
+        "alignSelf",
+        "order",
+      ])
     );
   });
 });
@@ -397,5 +406,93 @@ describe("the block types wearing a shared style", () => {
     ]);
     expect(wearerTypes(page, [CARD], "c-card")).toEqual(["core/button"]);
     expect(wearerTypes(page, [CARD], "c-other")).toEqual([]);
+  });
+});
+
+/**
+ * Letter case's four choices, as the Text section draws them: each named in
+ * the text style editor's words, drawn as the letters it makes.
+ */
+function letterCase(): { name: string; drawn: string }[] {
+  const section = document.querySelector('[data-section="typography"]');
+  const group = within(section as HTMLElement).getByRole("radiogroup", {
+    name: /^Letter case/,
+  });
+  return within(group)
+    .getAllByRole("radio")
+    .map(radio => ({
+      name: radio.getAttribute("aria-label") ?? "",
+      drawn: radio.textContent ?? "",
+    }));
+}
+
+const CASES = [
+  { name: "As typed", drawn: "Aa" },
+  { name: "Uppercase", drawn: "AA" },
+  { name: "Lowercase", drawn: "aa" },
+  { name: "Capitalize", drawn: "Aa Bb" },
+];
+
+describe("Letter case and Letter spacing, up front in Text", () => {
+  it("in a Button's block style editor", () => {
+    editBlockStyle("core/button");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+    expect(letterCase()).toEqual(CASES);
+  });
+
+  it("in a Heading's block style editor", () => {
+    editBlockStyle("core/heading");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+  });
+
+  it("in a shared style's editor", () => {
+    editSharedStyle(pageOf([nodeOf("b1", "core/button", ["c-card"])]), "b1");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+    expect(letterCase()).toEqual(CASES);
+  });
+});
+
+describe("Letter spacing in a block style editor", () => {
+  /** A site with type sizes and spacing saved, which other fields offer. */
+  const SAVED: SiteTokenSet = {
+    tokens: [
+      { name: "font-size.lead", kind: "dimension", values: { light: "20px" } },
+      { name: "space.4", kind: "dimension", values: { light: "1rem" } },
+    ],
+  };
+  const rowOf = (property: string) =>
+    within(
+      document.querySelector(
+        `[data-section="typography"] [data-property="${property}"]`
+      ) as HTMLElement
+    );
+  const savedButton = /^Saved .+: \d+$/;
+
+  it("offers no saved values, where Font size offers its type sizes", () => {
+    editBlockStyle("core/heading", {}, SAVED);
+    rowsOf("typography");
+    // The control: the site's type sizes reach Font size's ◇.
+    expect(
+      rowOf("fontSize").getAllByRole("button", { name: savedButton })
+    ).not.toHaveLength(0);
+    expect(
+      rowOf("letterSpacing").queryAllByRole("button", { name: savedButton })
+    ).toHaveLength(0);
+  });
+
+  it("starts in em", () => {
+    editBlockStyle("core/heading", {}, SAVED);
+    rowsOf("typography");
+    expect(
+      rowOf("letterSpacing").getByRole("combobox", {
+        name: "Unit for Letter spacing",
+      }).textContent
+    ).toBe("em");
   });
 });

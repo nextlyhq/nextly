@@ -53,6 +53,7 @@ import {
   StyleTargetBar,
   useStyleTarget,
 } from "./style-inspector/style-target";
+import { TextStyleWrites } from "./style-inspector/text-style-picker";
 
 /** No sizes read: the block isn't drawn, or not yet. */
 const NO_LENGTHS: RenderedLengthsValue = {};
@@ -235,27 +236,31 @@ export function StyleTab({
             {/* The sizes the block is drawn at, for a size field a variable
                 reaches (Site text's): shown as that size, never as its CSS. */}
             <RenderedLengths.Provider value={rendered.lengths ?? NO_LENGTHS}>
-              <StyleInspectorPanel
-                editor={editor}
-                tokenMode={tokenMode}
-                // The block card above says why a held block can't be changed.
-                showReadOnlyReason={false}
-                renderedTag={renderedTag}
-                sideOrientation={sideOrientation}
-                policy={policy}
-                state={state}
-                breakpoint={breakpoint}
-                cascade={cascade}
-                breakpoints={breakpoints}
-                previewContainer={previewContainer}
-                liveBreakpoints={liveBreakpoints}
-                onJumpToBreakpoint={onJumpToBreakpoint}
-                tokens={tokens}
-                target={target}
-                fonts={fonts}
-                // The Text section's "Text style" picker lists from it.
-                classLibrary={shared.classLibrary}
-              />
+              {/* The site's class write, for "Create text style from this
+                  block" in the Text section's picker. */}
+              <TextStyleWrites.Provider value={shared.sharedStyles}>
+                <StyleInspectorPanel
+                  editor={editor}
+                  tokenMode={tokenMode}
+                  // The block card above says why a held block can't be changed.
+                  showReadOnlyReason={false}
+                  renderedTag={renderedTag}
+                  sideOrientation={sideOrientation}
+                  policy={policy}
+                  state={state}
+                  breakpoint={breakpoint}
+                  cascade={cascade}
+                  breakpoints={breakpoints}
+                  previewContainer={previewContainer}
+                  liveBreakpoints={liveBreakpoints}
+                  onJumpToBreakpoint={onJumpToBreakpoint}
+                  tokens={tokens}
+                  target={target}
+                  fonts={fonts}
+                  // The Text section's "Text style" picker lists from it.
+                  classLibrary={shared.classLibrary}
+                />
+              </TextStyleWrites.Provider>
             </RenderedLengths.Provider>
           </FocalFrame.Provider>
         </StateTinted>
