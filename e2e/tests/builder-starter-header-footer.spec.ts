@@ -141,7 +141,7 @@ test("tags the starter on the canvas, in the builder only", async ({
 });
 
 for (const width of [375, 1280]) {
-  test(`draws the starter around a published page at ${width}px, its links wrapping on a phone`, async ({
+  test(`draws the starter around a published page at ${width}px: the name and Contact us, and no menu while the site had no pages`, async ({
     page,
   }) => {
     await seedPage(page);
@@ -151,20 +151,22 @@ for (const width of [375, 1280]) {
     await expect(
       header.getByRole("link", { name: "Contact us" })
     ).toHaveAttribute("href", "/contact");
-    // The site's name, then its pages (the oldest five), then Contact us.
+    // The boot seeded the starter before the site had a page, so its Menu
+    // holds no links and draws nothing: the site's name, then Contact us.
     const links = header.getByRole("link");
-    expect(await links.count()).toBeGreaterThanOrEqual(3);
+    await expect(links).toHaveCount(2);
+    await expect(header.getByRole("navigation")).toHaveCount(0);
     // Nothing runs off the side of the screen.
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(overflow).toBeLessThanOrEqual(0);
     const nameBox = await links.nth(0).boundingBox();
-    const firstPage = links.nth(1);
-    const pageBox = await firstPage.boundingBox();
-    expect(nameBox !== null && pageBox !== null).toBe(true);
-    // The rows the name and the links sit in wrap onto more lines.
-    const wraps = await firstPage.evaluate(link => {
+    const contact = links.nth(1);
+    const contactBox = await contact.boundingBox();
+    expect(nameBox !== null && contactBox !== null).toBe(true);
+    // The rows the name and Contact us sit in wrap onto more lines.
+    const wraps = await contact.evaluate(link => {
       const rows: string[] = [];
       for (let at = link.parentElement; at !== null; at = at.parentElement) {
         if (at.tagName === "HEADER") break;
@@ -175,9 +177,9 @@ for (const width of [375, 1280]) {
     });
     expect(wraps.length).toBeGreaterThan(0);
     expect(wraps.every(value => value === "wrap")).toBe(true);
-    if (width === 1280 && nameBox !== null && pageBox !== null) {
-      // On a laptop the links sit beside the name.
-      expect(Math.abs(pageBox.y - nameBox.y)).toBeLessThan(nameBox.height);
+    if (width === 1280 && nameBox !== null && contactBox !== null) {
+      // On a laptop Contact us sits beside the name.
+      expect(Math.abs(contactBox.y - nameBox.y)).toBeLessThan(nameBox.height);
     }
     await page.screenshot({
       path: test.info().outputPath(`starter-${width}-light.png`),

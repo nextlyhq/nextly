@@ -2,14 +2,21 @@
  * The starter header and footer's content, as stored.
  *
  * What a site draws from them is checked through the real published route in
- * `__tests__/starter-header-footer.integration.test.ts`; this pins what makes
- * them follow the site: only core blocks, every colour and spacing step a
- * design variable, the name and year bound to the site, the links a list of
- * the site's own pages collection.
+ * `starter-seed.integration.test.ts`; this pins what makes them follow the
+ * site: only core blocks, every colour and spacing step a design variable,
+ * the name and year bound to the site, the links a list of the site's own
+ * pages collection; and what a new site's seed stores in its header: one
+ * Menu holding the pages it found, by reference.
  */
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
-import { SITE_NAME_FALLBACK, starterDocument } from "./starter-documents";
+import {
+  SITE_NAME_FALLBACK,
+  seededStarterDocument,
+  starterDocument,
+} from "./starter-documents";
 
 type Json = Record<string, unknown>;
 
@@ -46,8 +53,19 @@ function styleValues(node: Json): [string, unknown][] {
 const COLOUR_PROPERTIES = new Set(["color", "backgroundColor", "border"]);
 const SPACING_PROPERTIES = new Set(["padding", "margin", "gap", "rowGap"]);
 
-describe.each(["header", "footer"] as const)("the starter %s", area => {
-  const document = starterDocument(area, "pages");
+describe.each([
+  ["header", starterDocument("header", "pages")],
+  ["footer", starterDocument("footer", "pages")],
+  [
+    "header a new site's seed makes",
+    seededStarterDocument("header", "pages", ["p1", "p2"]),
+  ],
+  [
+    "header a new site's seed makes with no pages",
+    seededStarterDocument("header", "pages", []),
+  ],
+] as const)("the starter %s", (label, document) => {
+  const area = label.startsWith("header") ? "header" : "footer";
   const nodes = nodesOf(document);
 
   it("is a component built only from core blocks", () => {
@@ -91,18 +109,21 @@ describe.each(["header", "footer"] as const)("the starter %s", area => {
     }
   });
 
-  it("lists the site's own pages collection as links, oldest first", () => {
-    const lists = nodes.filter(node => node.type === "core/collection-loop");
-    expect(lists).toHaveLength(1);
-    expect(lists[0]?.props).toMatchObject({
-      collection: "pages",
-      sort: "createdAt",
-      limit: area === "header" ? 5 : 4,
-    });
-    expect(JSON.stringify(starterDocument(area, "site-pages"))).toContain(
-      '"collection":"site-pages"'
-    );
-  });
+  it.skipIf(label.includes("seed"))(
+    "lists the site's own pages collection as links, oldest first",
+    () => {
+      const lists = nodes.filter(node => node.type === "core/collection-loop");
+      expect(lists).toHaveLength(1);
+      expect(lists[0]?.props).toMatchObject({
+        collection: "pages",
+        sort: "createdAt",
+        limit: area === "header" ? 5 : 4,
+      });
+      expect(JSON.stringify(starterDocument(area, "site-pages"))).toContain(
+        '"collection":"site-pages"'
+      );
+    }
+  );
 });
 
 describe("what the starter says", () => {
@@ -114,5 +135,114 @@ describe("what the starter says", () => {
     expect(footer).toContain('"text":"Pages"');
     expect(footer).toContain('"text":"©"');
     expect(footer).toContain('"$bind":"currentYear","source":"site"');
+  });
+});
+
+describe("the header a new site's seed makes", () => {
+  const pageIds = ["p1", "p2", "p3"];
+  const header = seededStarterDocument("header", "site-pages", pageIds);
+  const nodes = nodesOf(header);
+  const menus = nodes.filter(node => node.type === "core/menu");
+
+  it("draws its page links with one Menu, holding the pages it was given as picked links, in order", () => {
+    expect(menus).toHaveLength(1);
+    // No list of pages: the Menu holds them.
+    expect(nodes.some(node => node.type === "core/collection-loop")).toBe(
+      false
+    );
+    const links = (menus[0]?.props as { links?: Json[] }).links;
+    // Picked by reference only: no label (the page's title shows) and no
+    // typed address.
+    expect(links).toEqual(
+      pageIds.map(id => ({
+        id: expect.any(String),
+        entryCollection: "site-pages",
+        entryId: id,
+      }))
+    );
+    expect(new Set(links?.map(link => link.id)).size).toBe(pageIds.length);
+  });
+
+  it("sits between the site's name on the left and Contact us on the right", () => {
+    const bar = nodes.find(node => node.id === "starter-header-bar");
+    const order = (node: Json | undefined): unknown[] =>
+      (((node?.slots as Json | undefined)?.children ?? []) as Json[]).map(
+        child => child.id
+      );
+    const [start, contact] = order(bar);
+    expect(contact).toBe("starter-header-contact");
+    expect(order(nodes.find(node => node.id === start))).toEqual([
+      "starter-header-name",
+      menus[0]?.id,
+    ]);
+  });
+
+  it("takes the Menu's own defaults: no style, no phone setting, so ☰ shows at the first screen size below Desktop", () => {
+    const menu = menus[0];
+    expect(menu?.styles).toBeUndefined();
+    expect(Object.keys((menu?.props ?? {}) as Json)).toEqual(["links"]);
+  });
+
+  it("holds at most five pages", () => {
+    const many = seededStarterDocument("header", "pages", [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
+    const menu = nodesOf(many).find(node => node.type === "core/menu");
+    expect(
+      ((menu?.props as { links: Json[] }).links ?? []).map(link => link.entryId)
+    ).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("with no pages yet, holds no links and asks the builder for samples: its links never written", () => {
+    const empty = seededStarterDocument("header", "pages", []);
+    const menu = nodesOf(empty).find(node => node.type === "core/menu");
+    expect(menu?.props).toEqual({ samplesWhenEmpty: true });
+    // Nothing saved as a sample link.
+    expect(JSON.stringify(empty)).not.toMatch(/Page 1|"Sample/);
+  });
+
+  it("keeps everything else of the starter header as it was: only the page links change", () => {
+    const today = starterDocument("header", "site-pages");
+    const list = nodesOf(today).find(
+      node => node.id === "starter-header-pages"
+    );
+    // The seeded header with its Menu put back as today's list of pages.
+    const swapped = JSON.parse(
+      JSON.stringify(header),
+      (_key, value: unknown) =>
+        typeof value === "object" &&
+        value !== null &&
+        (value as Json).type === "core/menu"
+          ? list
+          : value
+    ) as unknown;
+    expect(list).toBeDefined();
+    expect(swapped).toEqual(today);
+  });
+
+  it("leaves the footer exactly as the starter footer is", () => {
+    expect(seededStarterDocument("footer", "pages", pageIds)).toEqual(
+      starterDocument("footer", "pages")
+    );
+  });
+});
+
+describe("the starter design every site seeded before now holds, which Create a header still makes", () => {
+  it("is unchanged, byte for byte", () => {
+    const hash = (area: "header" | "footer") =>
+      createHash("sha256")
+        .update(JSON.stringify(starterDocument(area, "pages")))
+        .digest("hex");
+    expect(hash("header")).toBe(
+      "f9745c82904fec165640c123a3cfde27384c5d78ab3c599a2dbb6bd47d4aa108"
+    );
+    expect(hash("footer")).toBe(
+      "04d3bfeb74dd961c6396b1eb3cb99db0579bc1cf8a9d34179d3900134de9637c"
+    );
   });
 });

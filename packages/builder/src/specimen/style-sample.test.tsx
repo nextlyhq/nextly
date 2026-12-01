@@ -361,6 +361,20 @@ describe("a style's sample", () => {
     expect(sampleContext(createStandaloneContext({}))).not.toBe(first);
   });
 
+  it("draws in the canvas's fallback face, at no weight, and leaves room for a block's shadow", () => {
+    const { container } = render(<StyleSample {...props} />);
+    const frame = loadedFrame(container);
+    const own = frame.body.querySelector("style")?.textContent ?? "";
+    // The canvas's blank page face, which any site sheet overrides.
+    expect(own).toContain(
+      ":where(body) { font-family: system-ui, sans-serif; }"
+    );
+    // The block's clip has room for a shadow inside it.
+    expect(own).toMatch(
+      /\.nx-sample-tile__block \{[^}]*padding: 12px;[^}]*overflow: hidden;/
+    );
+  });
+
   it("is drawn in the mode the canvas shows the page in", async () => {
     const canvas = canvasInFrame("");
     canvas.doc.documentElement.setAttribute(DARK_MODE_ATTRIBUTE, "dark");

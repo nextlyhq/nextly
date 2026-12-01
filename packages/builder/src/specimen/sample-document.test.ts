@@ -68,8 +68,18 @@ beforeAll(() => {
       {
         name: "acme/column",
         version: 1,
-        description: "A column.",
+        description: "A column taking any block.",
         example: { props: {} },
+        slots: { children: {} },
+        props: {},
+        render: () => null,
+      },
+      {
+        name: "acme/nest",
+        version: 1,
+        description: "A box that starts with another of itself.",
+        example: { props: {} },
+        slots: { children: { defaultBlock: [{ type: "acme/nest" }] } },
         props: {},
         render: () => null,
       },
@@ -182,6 +192,10 @@ describe("a style's sample document", () => {
     expect(
       row?.slots?.children?.map(child => [child.type, child.props])
     ).toEqual([["acme/column", { span: 6 }]]);
+    // The column it starts with is filled too.
+    expect(
+      row?.slots?.children?.[0]?.slots?.children?.map(child => child.type)
+    ).toEqual(["core/heading", "core/text"]);
     const [strip] = sampleDocument(
       { id: "strip-look", blockType: "acme/strip", own: false },
       ["base"]
@@ -193,6 +207,19 @@ describe("a style's sample document", () => {
       ["base"]
     ).nodes;
     expect(button?.slots).toBeUndefined();
+  });
+
+  it("fills a type that starts with itself a few levels down, and stops", () => {
+    let depth = 0;
+    let node = sampleDocument(
+      { id: "nest-look", blockType: "acme/nest", own: false },
+      ["base"]
+    ).nodes[0];
+    while (node?.slots?.children?.[0] !== undefined) {
+      depth += 1;
+      node = node.slots.children[0];
+    }
+    expect(depth).toBe(3);
   });
 
   it("draws a stand-in at its type's current version, from the type's example", () => {

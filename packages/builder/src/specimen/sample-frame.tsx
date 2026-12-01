@@ -56,6 +56,12 @@ import {
  * editor's accent, which the host hands in as a property because the
  * editor's tokens don't reach the frame. Its name is bold, not tinted: the
  * accent on the site's ground may not be readable as text.
+ *
+ * The page's face is the canvas's own fallback, the one its blank page
+ * draws a site with no Body font in, at no weight, so a site's own sheet
+ * still sets it. A tile's block is capped in height with room around it,
+ * so a shadow or an outline paints inside the cap rather than being cut at
+ * the block's edge.
  */
 function sampleFrameSheet(tokenPrefix: string | undefined): string {
   const { prefix } = resolveTokenPrefix(tokenPrefix);
@@ -63,6 +69,7 @@ function sampleFrameSheet(tokenPrefix: string | undefined): string {
   const ink = `var(${tokenCustomProperty("color.text", prefix)}, CanvasText)`;
   return `
 html, body { margin: 0; background: transparent; }
+:where(body) { font-family: system-ui, sans-serif; }
 .nx-sample-tiles {
   display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
   background: color-mix(in srgb, ${ink} 14%, ${ground});
@@ -70,13 +77,14 @@ html, body { margin: 0; background: transparent; }
 .nx-sample-tile {
   position: relative; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 8px;
-  min-height: 84px; padding: 14px 6px 8px; box-sizing: border-box;
+  min-height: 84px; padding: 2px 0 8px; box-sizing: border-box;
   overflow: hidden; pointer-events: none;
   background: ${ground}; color: ${ink};
 }
 .nx-sample-tile__block {
   display: flex; justify-content: center; max-width: 100%;
-  max-height: 160px; overflow: hidden;
+  box-sizing: border-box; max-height: 184px; padding: 12px;
+  overflow: hidden;
 }
 .nx-sample-tile__state { font: 500 10.5px/1.2 system-ui, sans-serif; }
 .nx-sample-tile[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--nx-sample-accent, Highlight); }

@@ -2920,6 +2920,53 @@ describe("a copy's block style on a write", () => {
     ).toEqual([]);
   });
 
+  it("refuses a component's new variant style on a block inside a slot locked to its content, where a page wears that variant", async () => {
+    // Stored with the Style exposed and a variant wearing the block's own
+    // look, as the slot starts, and the slot locked since: a page wearing
+    // that variant draws the block in whatever style the variant names.
+    const sealedChip = (style: string) =>
+      component(
+        [
+          {
+            ...node("s", "acme/sealed"),
+            slots: { body: [node("t")] },
+          },
+        ],
+        {
+          exposed: chip.exposed,
+          variants: {
+            active: { label: "Active", overrides: { look: style } },
+          },
+        }
+      );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: sealedChip("") } },
+      pages: {
+        home: {
+          published: page([
+            placing("p", "chip", {
+              props: { componentId: "chip", variant: "active" },
+            }),
+          ]),
+        },
+      },
+    });
+    const { hostsOf } = listing([
+      { slug: "pages", id: "home", field: FIELD, localized: false },
+    ]);
+    const saving = (style: string) =>
+      judge(sealedChip(style), write(readStored, COMPONENTS, "chip"), {
+        hostsOf,
+        status: "published",
+        siteDefinitions,
+      });
+    expect(codes(await saving("text-yellow"))).toEqual([
+      "COMPONENT_HOST_BROKEN",
+    ]);
+    // The variant's style kept is no change to the page.
+    expect(await saving("")).toEqual([]);
+  });
+
   it("refuses a component's new variant style its block can't wear", async () => {
     const { readStored } = storeOf({});
     const withVariant = component(chip.nodes, {
