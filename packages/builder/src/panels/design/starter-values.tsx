@@ -102,7 +102,8 @@ export function addStarterValues(
   const identities = new Set(base.tokens.map(tokenIdentity));
   const shown = new Set(
     base.tokens.map(
-      token => `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
+      token =>
+        `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
     )
   );
   const added = starter.filter(
@@ -192,7 +193,9 @@ export function startersUnchanged(
   tokens: SiteTokenSet,
   starter: readonly SiteToken[]
 ): boolean {
-  const held = new Map(tokens.tokens.map(token => [tokenIdentity(token), token]));
+  const held = new Map(
+    tokens.tokens.map(token => [tokenIdentity(token), token])
+  );
   return starter.every(value => {
     const mine = held.get(tokenIdentity(value));
     return (
@@ -258,7 +261,9 @@ export function withoutStarters(
     tokens.tokens
       .filter(token => {
         const value = kept.get(tokenIdentity(token));
-        return value !== undefined && startersUnchanged({ tokens: [token] }, [value]);
+        return (
+          value !== undefined && startersUnchanged({ tokens: [token] }, [value])
+        );
       })
       .map(tokenIdentity)
   );

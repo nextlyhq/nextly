@@ -145,7 +145,9 @@ describe.each(getConfiguredTestDialects())(
       // The sheet the published page compiles writes every one of them, and
       // still writes the built-in `space.4` the Pricing starter reads.
       // Over the engine's own variables, as the page renderer layers them.
-      const sheet = siteSheet(await loadSiteStyle({ nextly: t.nextly as never }));
+      const sheet = siteSheet(
+        await loadSiteStyle({ nextly: t.nextly as never })
+      );
       const { css } = compileSiteSheet(
         { ...sheet, tokens: resolveSiteTokens(sheet.tokens) },
         {}
@@ -206,9 +208,9 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       } as never);
 
-      expect(tokensOf(await storedRecord(t)).map(token => token.name)).toEqual(
-        ["color.brand"]
-      );
+      expect(tokensOf(await storedRecord(t)).map(token => token.name)).toEqual([
+        "color.brand",
+      ]);
     });
 
     it("leaves a stored design record exactly as it was, row for row", async () => {

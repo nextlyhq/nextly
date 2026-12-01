@@ -569,7 +569,11 @@ describe("a corner large enough to round any block", () => {
       })
     ).toBe("16px");
     expect(
-      variableValueText({ name: "space.huge", kind: "dimension", value: "9999px" })
+      variableValueText({
+        name: "space.huge",
+        kind: "dimension",
+        value: "9999px",
+      })
     ).toBe("9999px");
     expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
       "9999px"

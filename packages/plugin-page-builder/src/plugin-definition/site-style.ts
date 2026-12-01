@@ -30,10 +30,7 @@ import {
   siteStyleRoute,
 } from "../site-style-route";
 import { judgeStarterAtStart } from "../site-style-starter";
-import {
-  SITE_STYLE_SLUG,
-  suppliedVariableIds,
-} from "../site-style-storage";
+import { SITE_STYLE_SLUG, suppliedVariableIds } from "../site-style-storage";
 import { storedDocumentsOnTransaction } from "../stored-documents-on-transaction";
 import { tokenUsageIndex } from "../token-usage";
 import {

@@ -74,6 +74,12 @@ import {
 import { FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
 import { SiteTextSection } from "./site-text-panel";
+import {
+  StarterValues,
+  StarterValuesAdd,
+  useListedWhileUsed,
+  useStarterValuesHost,
+} from "./starter-values";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
   SPACING_STEPS_GROUP,
@@ -82,12 +88,6 @@ import {
   type VariableEntry,
   type VariableGroup,
 } from "./tokens-studio";
-import {
-  StarterValues,
-  StarterValuesAdd,
-  useListedWhileUsed,
-  useStarterValuesHost,
-} from "./starter-values";
 import { ADDS, AddRows, EmptyGroup, type OnAdd } from "./variable-adds";
 import { VariableRow } from "./variable-row";
 import { useReachTogether } from "./variable-together-reads";

@@ -116,7 +116,9 @@ function isPillRadius(variable: ValueOfKind): boolean {
   if (variable.name === undefined || variable.kind !== "dimension") {
     return false;
   }
-  if (lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius") {
+  if (
+    lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius"
+  ) {
     return false;
   }
   return (lengthInPx(variable.value) ?? 0) >= PILL_RADIUS_PX;

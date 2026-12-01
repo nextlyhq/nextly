@@ -143,9 +143,10 @@ describe("space.4, listed only while used", () => {
     expect(
       ids(listedWhileUsed(groups, () => "unused", new Set(["space.4"])))
     ).toEqual(["space.4", "space.m"]);
-    expect(ids(listedWhileUsed(groups, () => "counting", undefined))).toEqual(
-      ["space.4", "space.m"]
-    );
+    expect(ids(listedWhileUsed(groups, () => "counting", undefined))).toEqual([
+      "space.4",
+      "space.m",
+    ]);
   });
 
   it("leaves any other unused variable listed", () => {
@@ -183,7 +184,11 @@ function counts(used: readonly string[] = []): VariablesAccess {
         ids.map(id => [
           id,
           used.includes(id)
-            ? { ...UNUSED, documents: 1, byKind: { ...UNUSED.byKind, pages: 1 } }
+            ? {
+                ...UNUSED,
+                documents: 1,
+                byKind: { ...UNUSED.byKind, pages: 1 },
+              }
             : UNUSED,
         ])
       ),
@@ -327,7 +332,11 @@ describe("the one-click add in an empty Radius group", () => {
         tokens={{
           tokens: [
             ...defaultSiteTokens(),
-            { name: "radius.card", kind: "dimension", values: { light: "6px" } },
+            {
+              name: "radius.card",
+              kind: "dimension",
+              values: { light: "6px" },
+            },
           ],
         }}
       />

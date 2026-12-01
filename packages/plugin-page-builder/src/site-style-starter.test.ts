@@ -4,6 +4,7 @@
  * creation carries them, and that a boot that cannot judge the site seeds
  * nothing.
  */
+import { dtcgToTokens, tokensToDtcg } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,7 +24,8 @@ describe("the starter values", () => {
   it("are eight spacing steps under Spacing steps and four radius values, Round a pill", () => {
     expect(
       STARTER_DESIGN_VALUES.map(
-        token => `${token.label ?? ""} ${token.values.light} ${token.group ?? ""}`
+        token =>
+          `${token.label ?? ""} ${token.values.light} ${token.group ?? ""}`
       )
     ).toEqual([
       "2XS 4px Spacing steps",
@@ -61,6 +63,26 @@ describe("the starter values", () => {
 
   it("leave the Pricing starter on the built-in space.4", () => {
     expect(JSON.stringify(PRICING_STARTER)).toContain('"space.4"');
+  });
+});
+
+describe("the starter values in an export", () => {
+  it("are written as ordinary variables, and read back as they were", () => {
+    const { document, issues } = tokensToDtcg({
+      tokens: [...STARTER_DESIGN_VALUES],
+    });
+    expect(issues).toEqual([]);
+    const space = document.space as Record<string, Record<string, unknown>>;
+    const radius = document.radius as Record<string, Record<string, unknown>>;
+    expect(space.m?.$type).toBe("dimension");
+    expect(space.m?.$value).toEqual({ value: 16, unit: "px" });
+    expect(radius.round?.$value).toEqual({ value: 9999, unit: "px" });
+    // The names, and the spacing steps' group, come back with an import.
+    const back = dtcgToTokens(document);
+    expect(back.issues).toEqual([]);
+    expect(back.tokens).toEqual(
+      STARTER_DESIGN_VALUES.map(token => expect.objectContaining(token))
+    );
   });
 });
 
@@ -142,7 +164,11 @@ describe("the new-site rule", () => {
     const radius = {
       tokens: {
         tokens: [
-          { name: "radius.card", kind: "dimension" as const, values: { light: "8px" } },
+          {
+            name: "radius.card",
+            kind: "dimension" as const,
+            values: { light: "8px" },
+          },
         ],
       },
     };
@@ -161,7 +187,11 @@ describe("the new-site rule", () => {
     const colour = {
       tokens: {
         tokens: [
-          { name: "color.brand", kind: "color" as const, values: { light: "#123456" } },
+          {
+            name: "color.brand",
+            kind: "color" as const,
+            values: { light: "#123456" },
+          },
         ],
       },
     };
@@ -169,6 +199,8 @@ describe("the new-site rule", () => {
     expect(firstTokensOf(key, radius)()).toBeUndefined();
     expect(firstTokensOf(key, steps)()).toBeUndefined();
     // CONTROL: a host supplying other variables still seeds.
-    expect(firstTokensOf(key, colour)()).toEqual({ tokens: STARTER_DESIGN_VALUES });
+    expect(firstTokensOf(key, colour)()).toEqual({
+      tokens: STARTER_DESIGN_VALUES,
+    });
   });
 });

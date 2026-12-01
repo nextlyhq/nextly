@@ -84,7 +84,11 @@ function counts(used: readonly string[] = []): VariablesAccess {
         ids.map(id => [
           id,
           used.includes(id)
-            ? { ...UNUSED, documents: 1, byKind: { ...UNUSED.byKind, pages: 1 } }
+            ? {
+                ...UNUSED,
+                documents: 1,
+                byKind: { ...UNUSED.byKind, pages: 1 },
+              }
             : UNUSED,
         ])
       ),

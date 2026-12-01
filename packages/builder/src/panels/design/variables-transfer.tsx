@@ -61,13 +61,13 @@ import type {
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
+import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   StarterRemovalOffer,
   offersStarterRemoval,
   withoutStarters,
   type StarterValuesSource,
 } from "./starter-values";
-import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   applyImport,
   exportDtcgWithTheme,

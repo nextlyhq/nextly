@@ -98,9 +98,13 @@ test("a size is a number with a unit menu, saves a bare number as pixels, and it
     await openDesign(page, "Spacing");
     const panel = page.getByRole("region", { name: "Design panel" });
 
-    await panel.getByRole("button", { name: /^Space 4/ }).click();
+    // Space 2, not the built-in Space 4, which Design lists only while
+    // something uses it.
+    await panel.getByRole("button", { name: /^Space 2/ }).click();
     const editor = page.locator(".nx-vars-editor");
-    await expect(editor.getByLabel("Light", { exact: true })).toHaveValue("1");
+    await expect(editor.getByLabel("Light", { exact: true })).toHaveValue(
+      "0.5"
+    );
     await editor.getByLabel("Unit for Light").click();
     for (const unit of ["px", "rem", "em", "%", "vw", "vh"]) {
       await expect(
@@ -111,7 +115,7 @@ test("a size is a number with a unit menu, saves a bare number as pixels, and it
     const light = editor.getByLabel("Light", { exact: true });
     await light.fill("16");
     await light.press("Enter");
-    await expect.poll(() => storedValue(page, "space.4")).toBe("16px");
+    await expect.poll(() => storedValue(page, "space.2")).toBe("16px");
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
 
