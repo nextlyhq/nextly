@@ -273,6 +273,38 @@ describe("UserAccountService", () => {
       expect(user.email).toBe("current@example.com");
     });
 
+    // The account page offers a password change only to an account that has
+    // a password; one that signs in only through single sign-on is told how
+    // it signs in instead. The answer says which, never the hash itself.
+    it.each([
+      ["a password", "$2b$10$validhash", true],
+      ["no password", null, false],
+      ["an empty password", "", false],
+    ])(
+      "says whether the account has a password (%s)",
+      async (_, passwordHash, expected) => {
+        getUserByIdData = [
+          {
+            id: "user-1",
+            email: "current@example.com",
+            emailVerified: null,
+            name: "Current User",
+            image: null,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        ];
+        mockDb.query.users.findFirst.mockResolvedValue({ passwordHash });
+
+        const user = await service.getCurrentUser("user-1");
+
+        expect(user.hasPassword).toBe(expected);
+        expect(user).not.toHaveProperty("passwordHash");
+        expect(JSON.stringify(user)).not.toContain("validhash");
+      }
+    );
+
     it("should throw NextlyError(NOT_FOUND) when user does not exist", async () => {
       getUserByIdData = [];
 
