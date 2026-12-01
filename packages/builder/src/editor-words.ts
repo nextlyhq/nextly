@@ -341,3 +341,13 @@ export const STYLE_SAMPLE_WORDS = {
   dark: "Dark",
   placeHint: "The device being edited and the page preview",
 } as const;
+
+/**
+ * A shared style opened in the style editor from Design: what it is, and
+ * what its edit reaches, as the bar says it ("Changes every block using
+ * Card look, on every page").
+ */
+export const SHARED_STYLE_EDITOR_WORDS = {
+  kind: "A shared style",
+  block: "block",
+} as const;

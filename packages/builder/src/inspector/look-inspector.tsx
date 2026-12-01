@@ -33,12 +33,14 @@ import {
   type BreakpointSet,
   type NamedClass,
   type StyleState,
+  walkNodes,
 } from "@nextlyhq/blocks-engine";
 import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
 import { useSiteOrientation } from "../canvas/use-canvas-reading";
 import type { EditorState } from "../editor-state";
+import { SHARED_STYLE_EDITOR_WORDS } from "../editor-words";
 import { blockLabel } from "../panels/add/inserter";
 import {
   lookReachWords,
@@ -46,7 +48,12 @@ import {
   type LookKey,
 } from "../panels/design/block-look-rows";
 import { deviceLabel } from "../shell/breakpoint-switcher";
-import type { SampleRender } from "../specimen/sample-document";
+import {
+  SHARED_SAMPLE_TYPE,
+  type SampleRender,
+} from "../specimen/sample-document";
+import { appliedClasses } from "../styles/class-library";
+import { sharedStyleRows } from "../styles/shared-style-library";
 import { StyleSample } from "../specimen/style-sample";
 
 import { stateLookLine } from "./style-inspector/editing-bar";
@@ -59,6 +66,7 @@ import {
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
   useLookTarget,
+  wearerTypes,
   type SharedStylesHost,
 } from "./style-inspector/style-target";
 
@@ -91,6 +99,70 @@ export interface LookInspectorProps
    * Absent, no sample is drawn.
    */
   readonly sampleRender?: SampleRender | undefined;
+}
+
+/**
+ * The block type a key names for a shared style, which no block type owns:
+ * opened from Design's Shared styles, it is edited here as a look is.
+ *
+ * @experimental Settles with the style editors' samples.
+ */
+export const SHARED_LOOK_TYPE = "";
+
+/** Whether a look, or a key, names a shared style rather than a block style. */
+export function isSharedLook(look: Pick<LookKey, "blockType">): boolean {
+  return look.blockType === SHARED_LOOK_TYPE;
+}
+
+/**
+ * A shared style as the style editor edits it: its row, as a look of no
+ * block type, or `undefined` once it is gone from the site's styles.
+ */
+export function sharedLookRow(
+  library: readonly NamedClass[],
+  id: string
+): BlockLookRow | undefined {
+  const row = sharedStyleRows(library, new Set()).find(
+    each => each.id === id && each.look !== true && each.text !== true
+  );
+  return row === undefined
+    ? undefined
+    : {
+        ...row,
+        blockType: SHARED_LOOK_TYPE,
+        own: false,
+        sharedId: false,
+        starred: false,
+        hidden: false,
+      };
+}
+
+/** What a shared style's edit reaches, in the bar's words: "every block". */
+const SHARED_LOOK_TITLE = SHARED_STYLE_EDITOR_WORDS.block;
+
+/** What a shared style is, under its name. */
+const SHARED_LOOK_KIND = SHARED_STYLE_EDITOR_WORDS.kind;
+
+/**
+ * The blocks in `document` wearing a shared style, as the page renders a
+ * block's classes, so the canvas marks the blocks an edit to it reaches.
+ */
+function sharedReach(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  styleId: string
+): Set<string> {
+  const reached = new Set<string>();
+  walkNodes(document.nodes, node => {
+    if (
+      appliedClasses(library, node.classes ?? []).some(
+        choice => choice.id === styleId
+      )
+    ) {
+      reached.add(node.id);
+    }
+  });
+  return reached;
 }
 
 /** Why an own look whose id another entry in the library carries is held. */
@@ -250,20 +322,41 @@ export function LookInspector({
     read !== undefined && read.kind === "shared" && look.sharedId
       ? { ...read, readOnly: SHARED_ID_REASON }
       : read;
+  // A shared style, opened from Design's Shared styles: judged, and drawn,
+  // by the blocks on the page wearing it, as one edited from a block is.
+  const shared = isSharedLook(look);
+  const page = editor.composed() ?? editor.document;
+  const wornBy = React.useMemo(
+    () => (shared ? wearerTypes(page, library, look.id) : undefined),
+    [shared, page, library, look.id]
+  );
+  const judged =
+    wornBy !== undefined && target?.kind === "shared"
+      ? { ...target, wornBy }
+      : target;
   // The blocks on this page the edit reaches, marked while the look is edited.
   // Over the page as the canvas draws it, components composed in, so a block
   // a placement draws is marked too. Keyed as JSON, which spells any id.
   const reachKey = JSON.stringify([
-    ...lookReach(editor.composed() ?? editor.document, library, look),
+    ...(shared
+      ? sharedReach(page, library, look.id)
+      : lookReach(page, library, look)),
   ]);
   React.useEffect(() => {
     if (canvasRoot === null || canvasRoot === undefined) return;
     markLookReach(canvasRoot, new Set(JSON.parse(reachKey) as string[]));
     return () => markLookReach(canvasRoot, null);
   }, [canvasRoot, reachKey]);
+  // The block the controls are drawn over, and the sample drawn on: the
+  // look's type; for a shared style, a block wearing it, or a Box holding a
+  // heading and text while none does.
+  const sampleType = shared
+    ? (wornBy?.[0] ?? SHARED_SAMPLE_TYPE)
+    : look.blockType;
+  const withContent = shared && wornBy?.length === 0;
   const stand = React.useMemo(
-    () => standInEditor(editor, look.blockType),
-    [editor, look.blockType]
+    () => standInEditor(editor, sampleType),
+    [editor, sampleType]
   );
   // The site's direction names the look's sides, as a block's box names its
   // own. Re-read on the signals that can restyle the page.
@@ -274,7 +367,7 @@ export function LookInspector({
     cascade: style.cascade,
     previewContainer: style.previewContainer,
   });
-  const title = blockLabel(look.blockType);
+  const title = shared ? SHARED_LOOK_TITLE : blockLabel(look.blockType);
   // The style the sample draws, one value per change of the values edited,
   // so the sample compiles again only when they change.
   const workingStyles =
@@ -285,18 +378,19 @@ export function LookInspector({
         ? undefined
         : {
             id: look.id,
-            blockType: look.blockType,
+            blockType: sampleType,
             own: look.own,
             styles: workingStyles,
+            ...(withContent ? { withContent: true as const } : {}),
           },
-    [look.id, look.blockType, look.own, workingStyles]
+    [look.id, sampleType, look.own, workingStyles, withContent]
   );
   return (
     <div className="nx-inspector nx-look-inspector" data-look={look.id}>
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
         <span className="nx-look-inspector__kind">
-          {`A look for ${title} blocks`}
+          {shared ? SHARED_LOOK_KIND : `A look for ${title} blocks`}
         </span>
       </div>
       <LookBar
@@ -340,7 +434,7 @@ export function LookInspector({
             {...style}
             state={state}
             editor={stand}
-            target={target}
+            target={judged}
             sideOrientation={sideOrientation}
           />
         </StateTint>
