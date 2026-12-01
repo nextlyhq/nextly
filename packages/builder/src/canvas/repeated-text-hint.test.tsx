@@ -41,7 +41,11 @@ import type { ContentServices } from "../inspector/content/content-controls";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
-import { REPEATED_TEXT_WORDS, RepeatedTextHint } from "./repeated-text-hint";
+import {
+  hintBox,
+  REPEATED_TEXT_WORDS,
+  RepeatedTextHint,
+} from "./repeated-text-hint";
 import type { InlineTextEditing } from "./use-inline-text";
 
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -488,5 +492,34 @@ describe("its two answers", () => {
       />
     );
     expect(hint()).toBeNull();
+  });
+});
+
+describe("where the hint is drawn", () => {
+  /** A canvas on screen 640 wide and 800 tall, at the overlay's origin. */
+  const SCREEN = { x: 0, y: 0, width: 640, height: 800 };
+
+  it("under a wide block, its right edge at the block's", () => {
+    const box = hintBox({ x: 40, y: 100, width: 500, height: 40 }, SCREEN);
+    expect(box.left + box.width).toBe(540);
+    expect(box.top).toBeGreaterThan(140);
+  });
+
+  it("inside the canvas for a narrow block near its right edge", () => {
+    const box = hintBox({ x: 560, y: 100, width: 60, height: 40 }, SCREEN);
+    expect(box.left).toBeGreaterThanOrEqual(SCREEN.x);
+    expect(box.left + box.width).toBeLessThanOrEqual(SCREEN.x + SCREEN.width);
+  });
+
+  it("no wider than a canvas narrower than the hint", () => {
+    const narrow = { x: 20, y: 0, width: 240, height: 800 };
+    const box = hintBox({ x: 30, y: 100, width: 200, height: 40 }, narrow);
+    expect(box.width).toBe(240);
+    expect(box.left).toBe(20);
+  });
+
+  it("above a block at the foot of the canvas", () => {
+    const box = hintBox({ x: 40, y: 740, width: 500, height: 40 }, SCREEN);
+    expect(box.transform).toBe("translateY(-100%)");
   });
 });

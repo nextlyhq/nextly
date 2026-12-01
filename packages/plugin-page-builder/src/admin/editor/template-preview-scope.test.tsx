@@ -232,6 +232,7 @@ beforeEach(() => {
   usePluginRoute.mockReset();
   usePluginRoute.mockImplementation(({ enabled }: { enabled: boolean }) => ({
     data: enabled ? PANEL : undefined,
+    error: null,
     refetch: vi.fn(),
   }));
 });
@@ -285,6 +286,20 @@ describe("a template holding Entry content, previewed with an entry", () => {
     expect(usePluginRoute).toHaveBeenCalledWith(
       expect.objectContaining({ path: "/templates/panel", enabled: true })
     );
+  });
+
+  it("leaves the reach out once a later read of it fails, rather than an old count", async () => {
+    // The admin's cache keeps the last answer beside the error.
+    usePluginRoute.mockImplementation(() => ({
+      data: PANEL,
+      error: new Error("refused"),
+      refetch: vi.fn(),
+    }));
+    render(<Editor />);
+    await waitFor(() =>
+      expect(seen.previewed).toMatchObject({ kind: "entry", id: "a1" })
+    );
+    expect(seen.preview?.reach).toBeUndefined();
   });
 
   it("asks nothing of how far an own design reaches: its one entry", async () => {

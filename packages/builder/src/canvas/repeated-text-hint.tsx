@@ -232,9 +232,11 @@ function useHintPlace(
 /**
  * Where the hint is drawn: under the block, its right edge at the block's;
  * above the block where the canvas shows too little below it and enough
- * above.
+ * above. Always inside what of the canvas is on screen, which clips what is
+ * drawn past it, so its buttons can always be pressed: moved in from either
+ * edge, and no wider than the canvas shows.
  */
-function hintBox(
+export function hintBox(
   block: Rect,
   screen: Rect
 ): {
@@ -243,7 +245,14 @@ function hintBox(
   readonly width: number;
   readonly transform?: string;
 } {
-  const left = Math.max(block.x, block.x + block.width - HINT_WIDTH_PX);
+  const width = Math.min(HINT_WIDTH_PX, screen.width);
+  const aligned = Math.max(block.x, block.x + block.width - width);
+  // Moved in from the right edge first, then the left, so a canvas
+  // narrower than the hint keeps its start, where the words begin.
+  const left = Math.max(
+    screen.x,
+    Math.min(aligned, screen.x + screen.width - width)
+  );
   const below = block.y + block.height + GAP_PX;
   if (
     below + HINT_ROOM_PX > screen.y + screen.height &&
@@ -252,11 +261,11 @@ function hintBox(
     return {
       left,
       top: block.y - GAP_PX,
-      width: HINT_WIDTH_PX,
+      width,
       transform: "translateY(-100%)",
     };
   }
-  return { left, top: below, width: HINT_WIDTH_PX };
+  return { left, top: below, width };
 }
 
 /**

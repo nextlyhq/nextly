@@ -342,8 +342,10 @@ function useTemplateReach(
     staleTime: 0,
     enabled: templateId !== undefined,
   });
+  // A failed read keeps its last answer beside the error: that count may be
+  // out of date, so none is said rather than an old one.
   const use =
-    templateId === undefined
+    templateId === undefined || read.error !== null
       ? undefined
       : read.data?.items.find(item => item.id === templateId)?.use;
   const { refetch } = read;
