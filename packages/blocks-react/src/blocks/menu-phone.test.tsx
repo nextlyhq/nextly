@@ -26,6 +26,7 @@ import { createStandaloneContext } from "../context";
 import { drawWithRegions } from "../page-read-stages";
 import { PageRenderer } from "../page-renderer";
 import { createBlockResolver } from "../resolver";
+import { routeSiteStyles } from "../route-site-styles";
 
 import { coreBlocks } from ".";
 import { menu } from "./menu";
@@ -235,6 +236,26 @@ describe("core/menu's phone menu on the published page", () => {
     const nav = within(body).getByRole("navigation", { name: "Menu" });
     expect(within(nav).queryByRole("button", { name: "Menu" })).toBeNull();
     expect(nav.querySelector(":scope > ul")).not.toBeNull();
+  });
+
+  it('draws "☰" below Tablet on a published page of a site that states no screen sizes', async () => {
+    // Drawn as the published route draws it: the site style the route hands
+    // its renderer, which for a site stating none carries the built-in sizes.
+    const html = await renderToHtml(
+      <PageRenderer
+        document={documentOf()}
+        blocks={blocks}
+        context={createStandaloneContext({})}
+        siteStyles={routeSiteStyles(undefined, undefined)}
+      />
+    );
+    window.document.body.innerHTML = html;
+    const body = window.document.body;
+    const nav = within(body).getByRole("navigation", { name: "Menu" });
+    expect(nav.getAttribute("data-nx-menu-phone")).toBe("1024");
+    // Read before `menuButton`, which takes the menu's rules out of the page.
+    expect(phoneRules(body)).toContain("@media (max-width:1024px)");
+    expect(menuButton(body)).toBeTruthy();
   });
 
   it('opens over the whole screen with "Full screen"', async () => {

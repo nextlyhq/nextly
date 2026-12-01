@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { BUILT_IN_BREAKPOINTS } from "@nextlyhq/blocks-engine";
+
 import type { BreakpointRun, HoldingRun } from "./breakpoint-removal/run-store";
 import type { BreakpointRemovalService } from "./breakpoint-removal/service";
 import { LAYOUTS_SLUG } from "./collections/layouts";
@@ -200,6 +202,40 @@ describe("the breakpoints route", () => {
   });
 });
 
+describe("emptying the site's screen sizes through the route", () => {
+  it("is refused before anything is read or stored, on a dry run, a save and a confirmed removal alike", async () => {
+    // A site whose code states no sizes: an empty stored set reads back as
+    // "not configured", and the built-in Tablet and Mobile would return after
+    // a save that said it removed every size.
+    const stored = vi.fn(async () => ({ breakpoints: SET, version: "v1" }));
+    const removal = {
+      stored,
+      count: async () => ({ removed: [], unreadable: 0, complete: true }),
+      cascade: { service: () => ({}), walkMs: 1000, countMs: 1000 },
+    } as unknown as BreakpointRemoval;
+    const updateSingle = vi.fn(async () => ({}));
+    const empty = { viewport: [], container: [] };
+    for (const body of [
+      { breakpoints: empty, dryRun: true },
+      { breakpoints: empty },
+      { breakpoints: empty, confirmRemoval: true, version: "v1" },
+    ]) {
+      await expect(
+        writeSiteBreakpoints(
+          post(body),
+          route({
+            caller: holding("manage-page-builder-site").caller,
+          }) as never,
+          { updateSingle } as never,
+          removal
+        )
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+    expect(stored).not.toHaveBeenCalled();
+    expect(updateSingle).not.toHaveBeenCalled();
+  });
+});
+
 describe("a confirmed removal's write of the shared styles", () => {
   it("is not made when what it takes out cannot be kept, and the removal is dropped", async () => {
     const stored = {
@@ -303,6 +339,20 @@ function siteData(
 }
 
 describe("what the Site tab reads", () => {
+  it("shows the built-in screen sizes to a site that states none", async () => {
+    const { caller } = holding("manage-page-builder-site");
+    const data = siteData("main");
+    const nextly = {
+      ...data.nextly,
+      findSingle: async (args: { slug: string }) =>
+        args.slug === "site_style" ? {} : { defaultLayout: "main" },
+    } as unknown as Parameters<typeof readSiteSettings>[1];
+    const read = await readSiteSettings(route({ caller }), nextly);
+    // The set the canvas and the published page draw with, so the list of
+    // screen sizes names the ones the pages use.
+    expect(read.breakpoints).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
   it("tells a caller without the site permission nothing, whatever else it holds", async () => {
     const { caller } = holding("update-site_layouts", "publish-site_layouts");
     const data = siteData("main");
