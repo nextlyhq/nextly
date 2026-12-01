@@ -57,6 +57,9 @@ export function standInBlock(blockType: string, id: string): BlockNode {
   };
 }
 
+/** How many levels of starting blocks a sample fills. */
+const MAX_SAMPLE_DEPTH = 3;
+
 /** What a container a sample draws holds when its type says nothing. */
 const SAMPLE_CONTENT = ["core/heading", "core/text"] as const;
 
@@ -65,12 +68,16 @@ const SAMPLE_CONTENT = ["core/heading", "core/text"] as const;
  * and its text shows: the children its type's example gives; else the
  * blocks its type starts a new one with; else, where it takes any block, a
  * heading and text. Nothing for a block with no children, or one that takes
- * only certain blocks and names none to start with.
+ * only certain blocks and names none to start with. A block it starts with
+ * is filled the same way (a Columns' Column holds a heading and text), a
+ * few levels down at most, so a type that starts with itself still ends.
  */
 function sampleSlots(
   blockType: string,
-  id: string
+  id: string,
+  depth = 0
 ): Record<string, BlockNode[]> | undefined {
+  if (depth >= MAX_SAMPLE_DEPTH) return undefined;
   const definition = getBlock(blockType);
   const example = definition?.example.slots;
   if (example !== undefined) return structuredClone(example);
@@ -87,10 +94,16 @@ function sampleSlots(
   if (starts.length === 0) return undefined;
   return {
     children: starts.map((start, at) => {
-      const block = standInBlock(start.type, `${id}-${at}`);
-      return start.props === undefined
-        ? block
-        : { ...block, props: { ...block.props, ...start.props } };
+      const childId = `${id}-${at}`;
+      const block = standInBlock(start.type, childId);
+      const slots = sampleSlots(start.type, childId, depth + 1);
+      return {
+        ...block,
+        ...(start.props === undefined
+          ? {}
+          : { props: { ...block.props, ...start.props } }),
+        ...(slots === undefined ? {} : { slots }),
+      };
     }),
   };
 }
