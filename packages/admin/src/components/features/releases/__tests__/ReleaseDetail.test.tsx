@@ -644,6 +644,23 @@ describe("where a release stands", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
+  it("gives an overdue release no guidance until its documents are read", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // The checks found a document to fix, which the documents not yet read
+    // cannot count: "Publish it now" would be wrong guidance.
+    for (const read of [
+      { data: undefined, isPending: true, isError: false },
+      { data: undefined, isPending: false, isError: true },
+    ]) {
+      setUp({ ...past, readiness: ONE_HARD });
+      mocks.members.mockReturnValue(read);
+      const { unmount } = render(<ReleaseDetail id="r1" />);
+      expect(screen.queryByText(/Publish it now/)).toBeNull();
+      expect(screen.queryByText(/missed its time/)).toBeNull();
+      unmount();
+    }
+  });
+
   it("says Scheduled when the read does not hold it", () => {
     mocks.overdue.mockReturnValue({ data: ["someone-else"], isError: false });
     setUp(past);

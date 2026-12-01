@@ -191,8 +191,14 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       className="flex flex-col gap-4"
     >
       {/* Drawn while there is something to check, and for an overdue
-          release even with nothing in it: its panel says it missed its time. */}
-      {readiness.ahead && (view.total > 0 || readiness.status === "overdue") ? (
+          release even with nothing in it: its panel says it missed its time.
+          Only once its documents are read: until then nothing counts as in
+          it, and what to do next would be said of an empty release. */}
+      {readiness.ahead &&
+      (view.total > 0 ||
+        (readiness.status === "overdue" &&
+          !props.membersPending &&
+          !props.membersFailed)) ? (
         <ReadinessPanel
           release={release}
           total={view.total}

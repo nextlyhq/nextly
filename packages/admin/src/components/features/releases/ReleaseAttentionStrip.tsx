@@ -83,11 +83,12 @@ function attentionReason(
   checks: ReleaseReadinessEntry | undefined
 ): string | null {
   if (status === "overdue") return "Missed its time";
+  // A release left holding nothing, the hidden counted too, has no document
+  // to stop it, so needs no checks to say so.
+  const total = release.memberCounts?.total;
+  if (total === 0) return "Nothing stops it now";
   if (checks === undefined || !checks.checked) return null;
-  const { needFix } = summariseReadiness(
-    release.memberCounts?.total ?? 0,
-    checks
-  );
+  const { needFix } = summariseReadiness(total ?? 0, checks);
   if (needFix === 0) return "Nothing stops it now";
   return `${needFix} ${needFix === 1 ? "document needs" : "documents need"} a fix`;
 }

@@ -189,6 +189,23 @@ describe("the Releases page's needs-attention strip", () => {
     );
   });
 
+  it("says a stopped release left with no documents has nothing stopping it", async () => {
+    mocks.fetchReleases.mockResolvedValue(
+      answer([
+        {
+          ...release("r-1", "Autumn launch", "blocked"),
+          memberCounts: { total: 0, goLive: 0, comeDown: 0 },
+        },
+      ])
+    );
+    render(<ReleaseAttentionStrip zoneChoice={LONDON} />);
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    expect(strip).toHaveTextContent("Nothing stops it now");
+  });
+
   it("names the zone beside the time when the page is read on another clock", async () => {
     mocks.fetchReleases.mockResolvedValue(
       answer([release("r-1", "Autumn launch", "blocked")])
