@@ -22,8 +22,8 @@ import {
 import { blockNameOf } from "../panels/layers/layers";
 import {
   pageDataCount,
+  pageDataParts,
   readBudgetStanding,
-  readCount,
   READ_KIND_WORDS,
   unreadBlocks,
   type PageReadReport,
@@ -105,7 +105,7 @@ function overLimit(
   page: ResolvedPage,
   report: PageReadReport
 ): PageCheckResult[] {
-  const why = `${PAGE_LOADS_WORDS.overLimit} (${readCount(report.used)} of ${readCount(report.cap)}), so on the live page this block shows empty.`;
+  const why = `${PAGE_LOADS_WORDS.overLimit} (${pageDataParts(report).count}), so on the live page this block shows empty.`;
   const todo =
     "Show fewer entries in a list, or move some blocks to another page.";
   const rows = unreadBlocks(report);

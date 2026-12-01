@@ -22,7 +22,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { PageReadReport } from "./read-budget";
+import {
+  pageDataCount,
+  pageDataParts,
+  type PageReadReport,
+} from "./read-budget";
 import {
   ReadBudgetMeter,
   type ReadBudgetMeterProps,
@@ -224,6 +228,21 @@ describe("the top bar meter's words where the bar is crowded", () => {
     const line = screen.getByRole("button");
     expect(line.querySelectorAll("[data-topbar-word]")).toHaveLength(0);
     expect(line.textContent).toBe("Content this page loads: 12 of 500");
+  });
+});
+
+describe("the count's words", () => {
+  it("draws the bar's count from the same phrase its name and Page settings say", () => {
+    for (const report of [
+      counted(160),
+      counted(12, Number.POSITIVE_INFINITY),
+    ]) {
+      const { prefix, count } = pageDataParts(report);
+      expect(`${prefix}${count}`).toBe(pageDataCount(report));
+    }
+    expect(pageDataParts(counted(12, Number.POSITIVE_INFINITY)).count).toBe(
+      "12 (no limit)"
+    );
   });
 });
 

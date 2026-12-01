@@ -48,8 +48,8 @@ import { BUILDER_TOKENS_CLASS } from "../shell-state";
 
 import {
   COUNT_FAILED_NAME,
-  countWords,
   pageDataCount,
+  pageDataParts,
   READ_KIND_WORDS,
   READ_KINDS,
   readBudgetName,
@@ -243,11 +243,12 @@ function MeterWords({
   // In the top bar, "Content this page loads: " steps aside where the bar
   // is crowded (`top-bar-room`), leaving the count; the button's name and
   // tooltip keep the whole words. Page settings always draws them whole.
+  const parts = pageDataParts(report);
   const count =
     place === "bar" ? (
       <span className="nx-read-meter__label">
-        <span data-topbar-word="">{`${PAGE_LOADS_WORDS.name}: `}</span>
-        {countWords(report)}
+        <span data-topbar-word="">{parts.prefix}</span>
+        {parts.count}
       </span>
     ) : (
       <span className="nx-read-meter__label">{pageDataCount(report)}</span>

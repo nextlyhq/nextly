@@ -507,17 +507,31 @@ export const PAGE_LOADS_WORDS = {
   overLimit: "This page loads more content than the site allows",
 } as const;
 
-/** "Content this page loads: 430 of 500". */
-export function contentThisPageLoads(
+/**
+ * "Content this page loads: 430 of 500" in its two parts: the words before
+ * the count, and the count, "430 of 500" or, on a site with no limit,
+ * "12 (no limit)". A place that draws the count alone reads it from here.
+ */
+export function pageLoadsParts(
   count: number | string,
-  limit: number | string
-): string {
-  return `${PAGE_LOADS_WORDS.name}: ${count} of ${limit}`;
+  limit?: number | string
+): { readonly prefix: string; readonly count: string } {
+  return {
+    prefix: `${PAGE_LOADS_WORDS.name}: `,
+    count: limit === undefined ? `${count} (no limit)` : `${count} of ${limit}`,
+  };
 }
 
-/** "Content this page loads: 12 (no limit)", on a site with no limit. */
-export function contentThisPageLoadsNoLimit(count: number | string): string {
-  return `${PAGE_LOADS_WORDS.name}: ${count} (no limit)`;
+/**
+ * "Content this page loads: 430 of 500", or with no limit given,
+ * "Content this page loads: 12 (no limit)".
+ */
+export function contentThisPageLoads(
+  count: number | string,
+  limit?: number | string
+): string {
+  const parts = pageLoadsParts(count, limit);
+  return `${parts.prefix}${parts.count}`;
 }
 
 /**

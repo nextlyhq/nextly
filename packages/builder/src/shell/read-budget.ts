@@ -24,11 +24,7 @@ import {
   type UnreadBlock,
 } from "@nextlyhq/blocks-react";
 
-import {
-  PAGE_LOADS_WORDS,
-  contentThisPageLoads,
-  contentThisPageLoadsNoLimit,
-} from "../glossary/words";
+import { PAGE_LOADS_WORDS, pageLoadsParts } from "../glossary/words";
 
 // The report and its kinds are the renderer's own, so the meter reads
 // exactly what the page's budget counted, by the same names.
@@ -113,19 +109,23 @@ export function readCount(value: number): string {
  * or for a site with no limit, "Content this page loads: 12 (no limit)".
  */
 export function pageDataCount(report: PageReadReport): string {
-  return Number.isFinite(report.cap)
-    ? contentThisPageLoads(readCount(report.used), readCount(report.cap))
-    : contentThisPageLoadsNoLimit(readCount(report.used));
+  const { prefix, count } = pageDataParts(report);
+  return `${prefix}${count}`;
 }
 
 /**
- * The count alone, "430 of 500": what a crowded top bar keeps once the
- * words before it step aside.
+ * The count in its two parts, "Content this page loads: " and "430 of 500",
+ * read from the glossary's one phrase: a crowded top bar draws the count
+ * alone once the words before it step aside.
  */
-export function countWords(report: PageReadReport): string {
-  return Number.isFinite(report.cap)
-    ? `${readCount(report.used)} of ${readCount(report.cap)}`
-    : `${readCount(report.used)} (no limit)`;
+export function pageDataParts(report: PageReadReport): {
+  readonly prefix: string;
+  readonly count: string;
+} {
+  return pageLoadsParts(
+    readCount(report.used),
+    Number.isFinite(report.cap) ? readCount(report.cap) : undefined
+  );
 }
 
 /** Where a page stands, as the meter's accessible name says it. */

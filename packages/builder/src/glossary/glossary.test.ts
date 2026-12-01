@@ -38,7 +38,7 @@ import {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
-  contentThisPageLoadsNoLimit,
+  pageLoadsParts,
   disconnectKeeping,
   disconnectNamed,
   headerAndFooterLabel,
@@ -107,7 +107,7 @@ function glossaryTexts(): string[] {
     connectionNoLongerFits("Heading › Text"),
     offerAsTheLink("https://example.com"),
     contentThisPageLoads(430, 500),
-    contentThisPageLoadsNoLimit(12),
+    contentThisPageLoads(12),
     overTheLoadLimit("Its list doesn't load"),
     headerAndFooterNamed("Landing"),
     headerAndFooterLabel("Main", true),
@@ -388,9 +388,19 @@ describe("the glossary", () => {
     expect(contentThisPageLoads("1,200", "1,500")).toBe(
       "Content this page loads: 1,200 of 1,500"
     );
-    expect(contentThisPageLoadsNoLimit(12)).toBe(
+    expect(contentThisPageLoads(12)).toBe(
       "Content this page loads: 12 (no limit)"
     );
+    // One phrase in two parts, so a place drawing the count alone reads it
+    // from the same words.
+    expect(pageLoadsParts(430, 500)).toEqual({
+      prefix: "Content this page loads: ",
+      count: "430 of 500",
+    });
+    expect(pageLoadsParts(12)).toEqual({
+      prefix: "Content this page loads: ",
+      count: "12 (no limit)",
+    });
     expect(overTheLoadLimit("Its list doesn't load")).toBe(
       "Over the limit of content this page loads: Its list doesn't load"
     );
