@@ -473,6 +473,22 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     expect(hover?.map(entry => entry.value)).toEqual(["#0000ff"]);
   });
 
+  it("reads as the own style's only the sides it sets of a property with several", async () => {
+    // Primary sets only the top padding: the other three sides are still
+    // the type's defaults, laid under it.
+    styleEditor(
+      PRIMARY,
+      looks({
+        base: { [BASE_BREAKPOINT]: { padding: { blockStart: "20px" } } },
+      })
+    );
+    expect(field("Padding top").tag).toBeNull();
+    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+    await chooseState("Hover");
+    expect(field("Padding top").tag).toBe("Normal");
+    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+  });
+
   it("draws no inherited value while the host lends no render inputs", () => {
     const page = pageOf({ id: "page-block", type: "core/text" });
     render(

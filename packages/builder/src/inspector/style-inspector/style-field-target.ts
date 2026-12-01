@@ -247,8 +247,8 @@ export function targetProvenance(
   if (target.standIn === undefined) return () => undefined;
   // A style edited over a stand-in: the stand-in's provenance is the
   // style's, the type's own style's values read as its own.
-  return target.standIn === "own"
-    ? ownStyleProvenance(block, target.style.styles, editing)
+  return target.standIn.kind === "own"
+    ? ownStyleProvenance(block, target.standIn.writes, editing)
     : block;
 }
 

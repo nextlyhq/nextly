@@ -5,17 +5,13 @@
  */
 import type {
   BreakpointId,
-  NodeStyles,
   StyleState,
   StyleTraceEntry,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { SIZE_WORDS } from "../../glossary/words";
-import {
-  propertiesWriting,
-  type StyleProvenance,
-} from "../../styles/style-provenance";
+import type { StyleProvenance } from "../../styles/style-provenance";
 
 import type { ProvenanceOf } from "./style-field-surroundings";
 
@@ -114,7 +110,7 @@ export interface OwnStyleAddress {
  */
 export function ownStyleProvenance(
   block: ProvenanceOf,
-  styles: NodeStyles | undefined,
+  writes: ReadonlySet<string>,
   editing: OwnStyleAddress
 ): ProvenanceOf {
   return leaf => {
@@ -122,7 +118,7 @@ export function ownStyleProvenance(
     if (answer === undefined) return answer;
     const provenance = asOwnStyle(
       answer.provenance,
-      styles,
+      writes,
       editing,
       leaf.descendant
     );
@@ -132,13 +128,26 @@ export function ownStyleProvenance(
   };
 }
 
+/**
+ * One declaration as the compile wrote it, by where it applies: its state,
+ * device, CSS property and the element inside the block it styles.
+ */
+export function declarationKey(entry: StyleTraceEntry): string {
+  return JSON.stringify([
+    entry.state,
+    entry.breakpoint,
+    entry.property,
+    (entry.descendant ?? "").trim(),
+  ]);
+}
+
 function asOwnStyle(
   provenance: StyleProvenance,
-  styles: NodeStyles | undefined,
+  writes: ReadonlySet<string>,
   editing: OwnStyleAddress,
   descendant: string | undefined
 ): StyleProvenance {
-  if (!fromOwnStyle(provenance, styles)) return provenance;
+  if (!fromOwnStyle(provenance, writes)) return provenance;
   const { entry } = provenance;
   return isHere(entry, editing, descendant)
     ? { kind: "authored", entry }
@@ -148,12 +157,12 @@ function asOwnStyle(
 /** Whether a value is the type's defaults' and the own style writes it. */
 function fromOwnStyle(
   provenance: StyleProvenance,
-  styles: NodeStyles | undefined
+  writes: ReadonlySet<string>
 ): provenance is Extract<StyleProvenance, { kind: "inherited" }> {
   if (provenance.kind !== "inherited") return false;
   const { from } = provenance;
   if (from.kind !== "blockType" || from.part !== undefined) return false;
-  return writesIt(styles, provenance.entry);
+  return writes.has(declarationKey(provenance.entry));
 }
 
 /** Whether a declaration sits where the field is edited: state, device, element. */
@@ -166,21 +175,5 @@ function isHere(
     entry.state === editing.state &&
     entry.breakpoint === editing.breakpoint &&
     (entry.descendant ?? "").trim() === (descendant ?? "").trim()
-  );
-}
-
-/** Whether a style sets the declaration's property at its state and device. */
-function writesIt(
-  styles: NodeStyles | undefined,
-  entry: StyleTraceEntry
-): boolean {
-  const values = (
-    styles as
-      | Record<string, Record<string, Record<string, unknown>>>
-      | undefined
-  )?.[entry.state]?.[entry.breakpoint];
-  if (values === undefined) return false;
-  return propertiesWriting(entry.property, entry.descendant).some(
-    property => values[property] !== undefined
   );
 }

@@ -48,6 +48,9 @@ import {
   type CanvasSheet,
 } from "./canvas-mirror";
 
+/** The sample's frame, by its class: what a style's editor reads its sizes from. */
+export const SAMPLE_FRAME_CLASS = "nx-style-sample__frame";
+
 /**
  * The sample's own rules inside its frame: the tiles side by side, on the
  * site's ground in the site's ink (the variables the canvas's page surface
@@ -339,7 +342,7 @@ export function SampleFrame({
     >
       <iframe
         ref={setFrame}
-        className="nx-style-sample__frame"
+        className={SAMPLE_FRAME_CLASS}
         title={title}
         srcDoc={SRCDOC_FRAME_SOURCE.srcDoc}
         tabIndex={-1}

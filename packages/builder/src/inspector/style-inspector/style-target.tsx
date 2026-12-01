@@ -117,7 +117,13 @@ export type StyleTarget =
        * style, whose values the compile lays over the type's defaults, as
        * it does for every block of the type.
        */
-      readonly standIn?: "own" | "worn";
+      readonly standIn?:
+        | { readonly kind: "worn" }
+        | {
+            readonly kind: "own";
+            /** Each declaration the own style writes, by `declarationKey`. */
+            readonly writes: ReadonlySet<string>;
+          };
       /** Apply a change to its styles and store it; resolves to the refusal, or nothing. */
       readonly write: (
         change: SharedStyleChange

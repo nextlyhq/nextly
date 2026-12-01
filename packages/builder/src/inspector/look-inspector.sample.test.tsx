@@ -216,6 +216,51 @@ function border() {
 }
 
 describe("a Button style's editor", () => {
+  it("shows a size the style reads from a variable in another state as its block draws it", async () => {
+    // Outline's Normal size reads the site's H2 size, which only a drawn
+    // block can say in pixels: the sample's block, in the edited state.
+    const sized: NamedClass = {
+      ...outline,
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontSize: { $token: "font-size.h2" } },
+        },
+      } as NodeStyles,
+    };
+    const { container } = mount([sized]);
+    const frame = sampleFrame(container);
+    const view = frame.defaultView as Window;
+    const computed = view.getComputedStyle.bind(view);
+    vi.spyOn(view, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element.getAttribute("data-nx-node") !== "nx-builder-sample-hover")
+        return style;
+      return new Proxy(style, {
+        get: (target, key) =>
+          key === "fontSize" ? "28px" : Reflect.get(target, key),
+      });
+    });
+    const bar = screen.getByRole("group", { name: "Editing Outline" });
+    fireEvent.pointerDown(
+      within(bar).getByRole("button", { name: /^State: / }),
+      { button: 0, pointerType: "mouse" }
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Hover/ })
+    );
+    const text = screen.getByRole("button", { name: /^Text/ });
+    if (text.getAttribute("aria-expanded") !== "true") fireEvent.click(text);
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: /^Font size/,
+          }) as HTMLInputElement
+        ).placeholder
+      ).toBe("28")
+    );
+  });
+
   it("says what an edit changes, and the way back, in the bar's words", () => {
     mount();
     const bar = screen.getByRole("group", { name: "Editing Outline" });

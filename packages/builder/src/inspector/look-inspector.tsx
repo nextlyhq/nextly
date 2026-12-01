@@ -53,9 +53,11 @@ import {
   overStandIn,
   STAND_IN_ID,
   useSampleEdit,
+  useSampleLengths,
   useStandInCascade,
 } from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
+import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { StyleStateField } from "./style-inspector/state-switcher";
 import {
@@ -306,8 +308,15 @@ export function LookInspector({
   // What each empty field inherits: the canvas's compile of a block of the
   // look's type, with the values being edited, as the sample is drawn.
   const standIn = useStandInCascade(sampleRender, sampleEdit);
+  // The sizes the sample's block is drawn at, for a size read from a variable.
+  const [root, setRoot] = React.useState<HTMLElement | null>(null);
+  const lengths = useSampleLengths(root, state);
   return (
-    <div className="nx-inspector nx-look-inspector" data-look={look.id}>
+    <div
+      ref={setRoot}
+      className="nx-inspector nx-look-inspector"
+      data-look={look.id}
+    >
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
         <span className="nx-look-inspector__kind">
@@ -351,13 +360,15 @@ export function LookInspector({
         </p>
       ) : (
         <StateTint state={state}>
-          <StyleInspectorPanel
-            {...style}
-            state={state}
-            editor={stand}
-            {...overStandIn(target, standIn, look.own)}
-            sideOrientation={sideOrientation}
-          />
+          <RenderedLengths.Provider value={lengths}>
+            <StyleInspectorPanel
+              {...style}
+              state={state}
+              editor={stand}
+              {...overStandIn(target, standIn)}
+              sideOrientation={sideOrientation}
+            />
+          </RenderedLengths.Provider>
         </StateTint>
       )}
     </div>

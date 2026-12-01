@@ -11,22 +11,51 @@
  *
  * @module look-stand-in
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import type { PageStyleCascade } from "@nextlyhq/blocks-react";
+import type {
+  BlockDocument,
+  StyleState,
+  StyleTraceEntry,
+} from "@nextlyhq/blocks-engine";
+import {
+  NODE_ID_ATTRIBUTE,
+  type PageStyleCascade,
+} from "@nextlyhq/blocks-react";
 import * as React from "react";
 
+import { lengthsOf, sameLengths } from "../canvas/use-canvas-reading";
 import {
   sampleInputs,
+  sampleNodeId,
   standInBlock,
   type SampleEdit,
   type SampleRender,
 } from "../specimen/sample-document";
+import { SAMPLE_FRAME_CLASS } from "../specimen/sample-frame";
 import { pageStyleTrace } from "../styles/style-trace";
 
+import { declarationKey } from "./style-inspector/inherited-value";
+import type { RenderedLengthsValue } from "./style-inspector/rendered-lengths";
 import type { StyleTarget } from "./style-inspector/style-target";
 
 /** The stand-in block's id, which no document block can share. */
 export const STAND_IN_ID = "nx-look-stand-in";
+
+/**
+ * A second block compiled beside an own look's stand-in, carrying the look's
+ * values as its own, read only for which declarations the look writes.
+ */
+const OWN_PROBE_ID = "nx-look-own-probe";
+
+/** What the look's controls read: the stand-in's cascade, and an own look's writes. */
+export interface StandIn {
+  readonly cascade: PageStyleCascade;
+  /**
+   * For the type's own look, each declaration its values write, by
+   * `declarationKey`: the compile lays them into the type's defaults, where
+   * only these are the look's own. `undefined` for a worn look.
+   */
+  readonly ownWrites: ReadonlySet<string> | undefined;
+}
 
 /**
  * The one block compiled for a look: of its type, as a new block is. A worn
@@ -40,10 +69,17 @@ export const STAND_IN_ID = "nx-look-stand-in";
  */
 function standInDocument(edit: SampleEdit): BlockDocument {
   const block = standInBlock(edit.blockType, STAND_IN_ID);
+  // An own look's values, on a block of their own beside the stand-in, so
+  // the compile says which declarations they write: a value that sets one
+  // side of a property sets that side alone.
+  const probe = {
+    ...standInBlock(edit.blockType, OWN_PROBE_ID),
+    styles: edit.styles,
+  };
   return {
     formatVersion: 1,
     kind: "page",
-    nodes: [edit.own ? block : { ...block, styles: edit.styles }],
+    nodes: edit.own ? [block, probe] : [{ ...block, styles: edit.styles }],
   };
 }
 
@@ -58,7 +94,7 @@ function standInDocument(edit: SampleEdit): BlockDocument {
 export function useStandInCascade(
   inputs: SampleRender | undefined,
   edit: SampleEdit | undefined
-): PageStyleCascade | undefined {
+): StandIn | undefined {
   return React.useMemo(
     () =>
       inputs === undefined || edit === undefined
@@ -72,7 +108,7 @@ export function useStandInCascade(
 function standInCascade(
   inputs: SampleRender,
   edit: SampleEdit
-): PageStyleCascade | undefined {
+): StandIn | undefined {
   const { siteStyles, render } = sampleInputs(inputs, edit);
   const traced = pageStyleTrace(
     standInDocument(edit),
@@ -81,9 +117,18 @@ function standInCascade(
     traceOptions(render)
   );
   if (traced === undefined) return undefined;
+  const probed = (entry: StyleTraceEntry): boolean =>
+    entry.origin.kind === "node" && entry.origin.id === OWN_PROBE_ID;
   return {
-    ...traced,
-    entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
+    cascade: {
+      ...traced,
+      entries: traced.entries.filter(
+        entry => entry.origin.kind !== "class" && !probed(entry)
+      ),
+    },
+    ownWrites: edit.own
+      ? new Set(traced.entries.filter(probed).map(declarationKey))
+      : undefined,
   };
 }
 
@@ -131,12 +176,67 @@ export function useSampleEdit(
  */
 export function overStandIn(
   target: StyleTarget,
-  standIn: PageStyleCascade | undefined,
-  own: boolean
+  standIn: StandIn | undefined
 ): { target: StyleTarget; cascade?: PageStyleCascade } {
   if (standIn === undefined || target.kind !== "shared") return { target };
   return {
-    target: { ...target, standIn: own ? "own" : "worn" },
-    cascade: standIn,
+    target: {
+      ...target,
+      standIn:
+        standIn.ownWrites === undefined
+          ? { kind: "worn" }
+          : { kind: "own", writes: standIn.ownWrites },
+    },
+    cascade: standIn.cascade,
   };
+}
+
+/** No sizes read, as one value. */
+const NO_LENGTHS: RenderedLengthsValue = Object.freeze({});
+
+/**
+ * The sizes the look's sample block is drawn at in the edited state, read
+ * from the sample's frame as the canvas's selected block is read: what a
+ * size the look reads from a variable (a type size) comes to, which the
+ * stored values can't say. Read again as the sample redraws; nothing while
+ * no sample is drawn.
+ */
+export function useSampleLengths(
+  root: HTMLElement | null,
+  state: StyleState
+): RenderedLengthsValue {
+  const [lengths, setLengths] =
+    React.useState<RenderedLengthsValue>(NO_LENGTHS);
+  React.useEffect(() => {
+    const view = root?.ownerDocument.defaultView;
+    if (root === null || view === null || view === undefined) return;
+    const watched = new Set<Node>();
+    const observer = new view.MutationObserver(() => read());
+    const watch = (node: Node): void => {
+      if (watched.has(node)) return;
+      watched.add(node);
+      observer.observe(node, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "style"],
+      });
+    };
+    function read(): void {
+      const frame = root?.querySelector<HTMLIFrameElement>(
+        `iframe.${SAMPLE_FRAME_CLASS}`
+      );
+      const doc = frame?.contentDocument ?? undefined;
+      if (doc !== undefined) watch(doc);
+      const block = doc?.querySelector(
+        `[${NODE_ID_ATTRIBUTE}="${sampleNodeId(state)}"]`
+      );
+      const next = lengthsOf(block) ?? NO_LENGTHS;
+      setLengths(current => (sameLengths(current, next) ? current : next));
+    }
+    watch(root);
+    read();
+    return () => observer.disconnect();
+  }, [root, state]);
+  return lengths;
 }
