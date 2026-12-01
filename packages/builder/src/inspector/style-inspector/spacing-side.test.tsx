@@ -220,6 +220,10 @@ describe("a spacing-box side", () => {
     // smallest first; a radius is not a spacing preset.
     const presets = radios("Presets");
     expect(presets[0]).toBe("None 0");
+    // Present before ordered: a missing preset's -1 would pass the order.
+    expect(presets).toEqual(
+      expect.arrayContaining(["Sm 8px", "Md 16px", "Xl 64px"])
+    );
     expect(presets.indexOf("Sm 8px")).toBeLessThan(presets.indexOf("Md 16px"));
     // Smallest first; a radius is not a spacing preset.
     expect(presets.indexOf("Md 16px")).toBeLessThan(presets.indexOf("Xl 64px"));

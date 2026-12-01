@@ -614,7 +614,16 @@ export function BuilderShell({
                     <PanelFoldsContext.Provider value={panelFolds}>
                       {/* "Manage in Design › Spacing" under a field's saved
                           values opens Design at that tab, shown if hidden. */}
-                      <OpenDesignTabContext.Provider value={showDesignTab}>
+                      <OpenDesignTabContext.Provider
+                        value={
+                          // Only where the host draws Design: elsewhere the
+                          // list has no Manage row to send an author nowhere.
+                          props.availablePanels === undefined ||
+                          props.availablePanels.includes("design")
+                            ? showDesignTab
+                            : undefined
+                        }
+                      >
                         <CssNamesContext.Provider value={cssNames}>
                           <StyleGuideHost showTab={showDesignTab}>
                             <ShellRegions

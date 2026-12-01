@@ -294,6 +294,23 @@ describe("the variables menu of a field with no menu of its own", () => {
     ).toHaveLength(Number(count));
   });
 
+  it("is described by the field it fills, so like buttons are told apart", () => {
+    // Four padding sides' buttons share their name, "Saved spacing (n)".
+    render(
+      <VariableChoice
+        leaf={GAP}
+        tokens={TOKENS}
+        current={undefined}
+        label="Row gap"
+        onPick={vi.fn()}
+      />
+    );
+    const id = trigger().getAttribute("aria-describedby");
+    expect(id === null ? null : document.getElementById(id)?.textContent).toBe(
+      "Row gap"
+    );
+  });
+
   it("is not drawn where no saved value fits the field", () => {
     const { container } = render(
       <VariableChoice

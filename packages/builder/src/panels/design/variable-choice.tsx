@@ -356,6 +356,7 @@ export function VariableChoice({
   const openDesignTab = React.useContext(OpenDesignTabContext);
   const [open, setOpen] = React.useState(false);
   const trigger = React.useRef<HTMLButtonElement>(null);
+  const fieldNameId = React.useId();
   // The trigger's ancestors at the moment of a pick, nearest first; `null`
   // while no pick is waiting for the list to close.
   const pickedFrom = React.useRef<readonly Element[] | null>(null);
@@ -373,6 +374,9 @@ export function VariableChoice({
         type="button"
         className="nx-variable-menu nx-saved-values"
         aria-label={savedName}
+        // The field it fills, said after its name, so four sides' buttons,
+        // each "Saved spacing (4)", are told apart: "Padding block start".
+        aria-describedby={fieldNameId}
       >
         <span aria-hidden="true">
           {SAVED_VALUES_WORDS.button(offered.length)}
@@ -391,58 +395,67 @@ export function VariableChoice({
       </button>
     );
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <VariableTipped tip={tip ?? savedName}>
-        <PopoverTrigger asChild>{button}</PopoverTrigger>
-      </VariableTipped>
-      <BuilderPopoverContent
-        align="end"
-        className="nx-style-inspector__picker"
-        // The list puts focus on its search or its entries itself.
-        onOpenAutoFocus={event => event.preventDefault()}
-        /*
-         * Where focus goes once a pick closes the list.
-         *
-         * A pick usually REPLACES the field that drew this trigger — a typed
-         * value becomes a held variable — so the trigger focus would return
-         * to is gone and focus would fall to the page. It is handed instead
-         * to the trigger the field draws now, found from the nearest ancestor
-         * still on the page, after that field has drawn. A close without a
-         * pick returns to the trigger as usual.
-         */
-        onCloseAutoFocus={event => {
-          const chain = pickedFrom.current;
-          pickedFrom.current = null;
-          if (chain === null) return;
-          event.preventDefault();
-          requestAnimationFrame(() => focusAfterPick(trigger.current, chain));
-        }}
-      >
-        <VariableList
-          offered={offered}
-          current={current}
-          cssProperty={leaf.cssProperty}
-          onPick={identity => {
-            pickedFrom.current = ancestorsOf(trigger.current);
-            onPick(identity);
-            setOpen(false);
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <VariableTipped tip={tip ?? savedName}>
+          <PopoverTrigger asChild>{button}</PopoverTrigger>
+        </VariableTipped>
+        <BuilderPopoverContent
+          align="end"
+          className="nx-style-inspector__picker"
+          // The list puts focus on its search or its entries itself.
+          onOpenAutoFocus={event => event.preventDefault()}
+          /*
+           * Where focus goes once a pick closes the list.
+           *
+           * A pick usually REPLACES the field that drew this trigger — a typed
+           * value becomes a held variable — so the trigger focus would return
+           * to is gone and focus would fall to the page. It is handed instead
+           * to the trigger the field draws now, found from the nearest ancestor
+           * still on the page, after that field has drawn. A close without a
+           * pick returns to the trigger as usual.
+           */
+          onCloseAutoFocus={event => {
+            const chain = pickedFrom.current;
+            pickedFrom.current = null;
+            if (chain === null) return;
+            event.preventDefault();
+            requestAnimationFrame(() => focusAfterPick(trigger.current, chain));
           }}
-        />
-        {/* Last, the way to where these values are kept and edited. */}
-        {openDesignTab === undefined || manageTab === undefined ? null : (
-          <button
-            type="button"
-            className="nx-saved-values__manage"
-            onClick={() => {
+        >
+          <VariableList
+            offered={offered}
+            current={current}
+            cssProperty={leaf.cssProperty}
+            onPick={identity => {
+              pickedFrom.current = ancestorsOf(trigger.current);
+              onPick(identity);
               setOpen(false);
-              openDesignTab(manageTab);
             }}
-          >
-            {SAVED_VALUES_WORDS.manage(EDITOR_WORDS[manageTab])}
-          </button>
-        )}
-      </BuilderPopoverContent>
-    </Popover>
+          />
+          {/* Last, the way to where these values are kept and edited. */}
+          {openDesignTab === undefined || manageTab === undefined ? null : (
+            <button
+              type="button"
+              className="nx-saved-values__manage"
+              onClick={() => {
+                setOpen(false);
+                openDesignTab(manageTab);
+              }}
+            >
+              {SAVED_VALUES_WORDS.manage(EDITOR_WORDS[manageTab])}
+            </button>
+          )}
+        </BuilderPopoverContent>
+      </Popover>
+      {/* Beside the button, not in it, so its words are the button's
+        description and never part of its name or text. */}
+      {named === undefined ? (
+        <span id={fieldNameId} hidden>
+          {label}
+        </span>
+      ) : null}
+    </>
   );
 }
 

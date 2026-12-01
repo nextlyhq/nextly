@@ -228,8 +228,10 @@ describe("a field whose property takes a variable", () => {
     const more = within(within(list).getByRole("group", { name: "More" }))
       .getAllByRole("option")
       .map(option => option.textContent);
-    // The built-in gaps suit a gap; a step named for neither follows.
-    expect(suggested.length).toBeGreaterThan(0);
+    // The two built-in gaps (between blocks, between columns) suit a gap and
+    // are Suggested; a step named for neither follows under More.
+    expect(suggested).toHaveLength(2);
+    expect(more.filter(text => suggested.includes(text))).toEqual([]);
     expect(more).toContain("Sm 8px");
     expect(suggested).not.toContain("Sm 8px");
   });

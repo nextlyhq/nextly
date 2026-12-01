@@ -98,7 +98,9 @@ const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
 /** The use a field's property is for, by the property it writes. */
 function fieldUseOf(cssProperty: string): SpacingUse | undefined {
   if (/(^|-)gap$/.test(cssProperty)) return "gap";
-  return /^padding(-|$)/.test(cssProperty) ? "padding" : undefined;
+  // A padding wherever the property names one, as the field's offer reads
+  // it: a block's own padding written as a custom property is one too.
+  return /(^|-)padding(-|$)/.test(cssProperty) ? "padding" : undefined;
 }
 
 /**

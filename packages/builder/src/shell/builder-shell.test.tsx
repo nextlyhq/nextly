@@ -1118,6 +1118,27 @@ describe("Manage in Design from a field's saved values", () => {
   });
 });
 
+describe("Manage in Design where the host draws no Design", () => {
+  it("lends no way to open it, so the list offers no Manage row", () => {
+    let lent: unknown = "unread";
+    function Reads(): null {
+      lent = React.useContext(OpenDesignTabContext);
+      return null;
+    }
+    stubContainerFits(true);
+    render(
+      <BuilderShell
+        onExit={vi.fn()}
+        store={memoryStore()}
+        availablePanels={["add", "layers"]}
+        inspector={<Reads />}
+        renderPanel={panel => <p>{panel} panel</p>}
+      />
+    );
+    expect(lent).toBeUndefined();
+  });
+});
+
 describe("opening the Add panel from outside the shell", () => {
   // `rerender` rather than `renderShell` throughout: these assert what
   // happens BETWEEN two renders holding the same store, and `renderShell`

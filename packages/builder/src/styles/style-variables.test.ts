@@ -586,6 +586,7 @@ describe("suitsField", () => {
     ["space.md", "gap", false],
     ["space.md", "padding-block-start", false],
     ["space.card", "margin-block-start", false],
+    ["space.card", "--nx-pb-menu-dropdown-padding", true],
   ] as const)("%s suits %s: %s", (name, css, suits) => {
     expect(suitsField(named(name), css)).toBe(suits);
   });

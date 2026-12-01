@@ -74,6 +74,8 @@ async function sideOf(
     expect(opened.y + opened.height).toBeLessThanOrEqual(WINDOW.height);
     return "below";
   }
+  // Wholly above the field, never over it, and with no room below it.
+  expect(opened.y + opened.height).toBeLessThanOrEqual(from.y + 1);
   expect(from.y + from.height + opened.height).toBeGreaterThan(WINDOW.height);
   return "above";
 }
