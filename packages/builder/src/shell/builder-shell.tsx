@@ -28,14 +28,13 @@ import {
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
 } from "../shell-state";
+import { CanvasInputsHost } from "../style-guide/canvas-inputs";
 
 import {
   BuilderNoticeRegion,
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
-import { CanvasInputsHost } from "../style-guide/canvas-inputs";
-
 import { ShellActiveContext, useShellIsActive } from "./shell-active";
 import { usePreferences } from "./shell-preferences";
 import type { BuilderShellProps } from "./shell-props";

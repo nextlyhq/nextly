@@ -70,9 +70,7 @@ export function CanvasInputsHost({
 }: {
   readonly children: React.ReactNode;
 }): React.JSX.Element {
-  const [inputs, publish] = React.useState<CanvasInputs | undefined>(
-    undefined
-  );
+  const [inputs, publish] = React.useState<CanvasInputs | undefined>(undefined);
   const slot = React.useMemo(() => ({ inputs, publish }), [inputs]);
   return (
     <CanvasInputsContext.Provider value={slot}>

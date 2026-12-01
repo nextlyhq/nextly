@@ -40,15 +40,15 @@ function Reader(): React.JSX.Element {
         ? "nothing"
         : [
             `nodes ${String(inputs.document.nodes.length)}`,
-            `css ${inputs.siteStyles === false ? "none" : inputs.siteStyles.css}`,
-            `prefix ${inputs.render?.context?.locale ?? "none"}`,
+            `prefix ${inputs.siteStyles === false ? "none" : (inputs.siteStyles.tokenPrefix ?? "none")}`,
+            `locale ${inputs.render?.context?.locale ?? "none"}`,
             `root ${root?.classList.contains(CANVAS_ROOT_CLASS) === true ? "canvas" : "other"}`,
           ].join(" · ")}
     </p>
   );
 }
 
-function shellWith(css: string, canvas = true): React.JSX.Element {
+function shellWith(prefix: string, canvas = true): React.JSX.Element {
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
@@ -62,7 +62,7 @@ function shellWith(css: string, canvas = true): React.JSX.Element {
       {canvas ? (
         <Canvas
           document={PAGE}
-          siteStyles={{ css, classes: [] } as never}
+          siteStyles={{ tokenPrefix: prefix, breakpoints: [] } as never}
           render={{ context: { locale: "en" } } as never}
         />
       ) : null}
@@ -72,21 +72,21 @@ function shellWith(css: string, canvas = true): React.JSX.Element {
 
 describe("what the canvas draws the page with", () => {
   it("reaches a view elsewhere in the editor: the page, the site's sheet, the render inputs and the canvas root", () => {
-    render(shellWith(".a{}"));
+    render(shellWith("acme"));
     expect(screen.getByTestId("read").textContent).toBe(
-      "nodes 1 · css .a{} · prefix en · root canvas"
+      "nodes 1 · prefix acme · locale en · root canvas"
     );
   });
 
   it("follows the canvas: a changed site sheet reaches the view as the canvas redraws", () => {
-    const { rerender } = render(shellWith(".a{}"));
-    rerender(shellWith(".b{}"));
-    expect(screen.getByTestId("read").textContent).toContain("css .b{}");
+    const { rerender } = render(shellWith("acme"));
+    rerender(shellWith("other"));
+    expect(screen.getByTestId("read").textContent).toContain("prefix other");
   });
 
   it("is taken back when the canvas goes", () => {
-    const { rerender } = render(shellWith(".a{}"));
-    rerender(shellWith(".a{}", false));
+    const { rerender } = render(shellWith("acme"));
+    rerender(shellWith("acme", false));
     expect(screen.getByTestId("read").textContent).toBe("nothing");
   });
 
