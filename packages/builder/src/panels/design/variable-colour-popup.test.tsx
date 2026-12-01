@@ -160,6 +160,30 @@ describe("a colour's popup", () => {
     expect(large()).toBe(small.style.getPropertyValue("--nx-swatch"));
   });
 
+  it("paints the saved light value again once a typed one is let go, and never a dark one", async () => {
+    render(<Hosted tokens={SITE} />);
+    const editor = await open(/^Muted/);
+    const large = (): string | undefined =>
+      editor
+        .querySelector<HTMLElement>("[data-colour-swatch]")
+        ?.style.getPropertyValue("--nx-swatch");
+    const light = within(editor).getByRole("textbox", { name: /Light/ });
+    // A value the write refuses, let go: nothing is written, and the large
+    // swatch is back on the saved value rather than on the text.
+    fireEvent.change(light, { target: { value: "#ff0000;color:blue" } });
+    expect(large()).not.toBe("#6b7280");
+    fireEvent.blur(light);
+    expect((light as HTMLInputElement).value).toBe("#ff0000;color:blue");
+    expect(large()).toBe("#6b7280");
+    // A dark value being typed is not the light one the swatch paints.
+    fireEvent.click(
+      within(editor).getByRole("button", { name: /dark value/i })
+    );
+    const dark = await within(editor).findByRole("textbox", { name: /Dark/ });
+    fireEvent.change(dark, { target: { value: "#00ff00" } });
+    expect(large()).toBe("#6b7280");
+  });
+
   it("has its name, ☀ Light with its value and picker, and ☾ Dark with its value and picker", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Brand/);
