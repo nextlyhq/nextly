@@ -40,6 +40,7 @@ import {
   type TemplateAction,
   type TemplateActionResult,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 export type { EntryDesignItem, EntryDesignsResponse };
 
@@ -280,7 +281,10 @@ export const TEMPLATE_CREATE_WORDS = {
   /** The part of an entry's address its own value fills. */
   entryPart: (singular: string): string => `/<${inSentence(singular)} address>`,
   setInCode: "Set in code by your developer.",
-  onlyRouting: "Only people who manage template routing can change it.",
+  // Who may change it, by the permission's name, as every place says it.
+  get onlyRouting(): string {
+    return TEMPLATE_ROUTING_WORDS.onlyTheyCanChange;
+  },
   savedAs: (address: string): string => `Will be saved as ${address}.`,
   leaveEmpty: (plural: string): string =>
     `Leave it empty to set it later. ${capitalized(inSentence(plural))} won't get pages until it's set.`,
@@ -344,7 +348,9 @@ export const OWN_DESIGN_WORDS = {
     `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
   setAddress: "Set the address",
   /** Said instead of "Set the address" to someone who may not set it. */
-  whoSetsAddress: "Someone who manages template routing can set the address.",
+  get whoSetsAddress(): string {
+    return TEMPLATE_ROUTING_WORDS.theyCanSetTheAddress;
+  },
   preview: "Preview",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",

@@ -31,6 +31,7 @@ import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
+import { PROP_ATTRIBUTE } from "../editor-markers";
 import { outlineAreaOf, outlineScreenSizesOf } from "../outline";
 
 import { INTERACTIVE } from "./categories";
@@ -44,6 +45,7 @@ import {
 import {
   everyLink,
   MENU_LINKS_PROP,
+  menuLabelProp,
   menuLinksOf,
   type MenuLink,
 } from "./menu-links";
@@ -359,6 +361,7 @@ async function renderMenu({
   partClass,
   ctx,
   node,
+  markProp,
 }: BlockRenderArgs<MenuProps>): Promise<ReactElement | null> {
   const links = menuLinksOf(props.links);
   // An empty menu draws nothing on the page: no empty landmark, and no
@@ -404,6 +407,12 @@ async function renderMenu({
   const name = menuNameOf(props, ctx);
   // What the menu's dropdowns and panel are named by, unique on the page.
   const stem = menuStemOf(node.id, ctx.itemPosition);
+  // Where the editor asked for node addresses (its canvas), each link's
+  // label is named by its link, as the canvas's own values are; nowhere else.
+  const labelMark =
+    markProp === undefined
+      ? undefined
+      : (id: string) => ({ [PROP_ATTRIBUTE]: menuLabelProp(id) });
   const list = (
     <ul className={partClass("list")}>
       {items.map((item, index) => (
@@ -413,6 +422,7 @@ async function renderMenu({
           stem={stem}
           index={index}
           partClass={partClass}
+          labelMark={labelMark}
         />
       ))}
     </ul>
@@ -560,6 +570,8 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
       section: "Phone menu",
       label: "Show ☰ menu on",
       type: "select",
+      // Drawn by the editor with the site's own screen sizes among these.
+      display: "menu-phone-on",
       // The site's own screen sizes join these where the editor offers them;
       // left unset, the first screen size below Desktop.
       options: [PHONE_MENU_NEVER, PHONE_MENU_ALWAYS],

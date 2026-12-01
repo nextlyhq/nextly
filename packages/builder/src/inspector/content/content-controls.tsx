@@ -74,6 +74,7 @@ import { EntryFieldControl } from "./entry-field-control";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
 import { MenuLinksControl } from "./menu-links-control";
+import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
@@ -365,6 +366,19 @@ function SelectControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A Menu's "Show ☰ menu on", which its block asks to offer the site's
+  // own screen sizes.
+  if (prop.schema.display === "menu-phone-on") {
+    return (
+      <MenuPhoneMenuOnControl
+        id={id}
+        prop={prop}
+        disabled={disabled}
+        onCommit={onCommit}
+        Segmented={SegmentedChoice}
+      />
+    );
+  }
   const name = label ?? propLabel(prop.name, prop.schema);
   const labels = prop.options.map(option => optionLabel(prop.schema, option));
   // The stored choice, or the block's default while none is stored.

@@ -20,7 +20,7 @@ import { isElement } from "../canvas/dom-kind";
 import type { ParentArrangement } from "../styles/plain-layout";
 
 import {
-  filterEntries,
+  filterSettings,
   filtering,
   resultsAnnouncement,
   SETTING_TABS,
@@ -113,7 +113,7 @@ export function settingsMatch(
   filter: SettingsFilter
 ): SettingsMatch {
   if (!filtering(filter)) return NO_MATCH;
-  const kept = filterEntries(entries, filter);
+  const kept = filterSettings(entries, filter);
   const byTab = (key: (entry: SettingEntry) => string) =>
     new Map(
       SETTING_TABS.map(tab => [

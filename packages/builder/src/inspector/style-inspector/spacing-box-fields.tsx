@@ -263,7 +263,8 @@ function SpacingRing({
                 control={control}
                 side={sideOf(box, control)}
                 label={name}
-                summary={undefined}
+                // What the ring does, then what the side writes, on hover.
+                summary={property.summary}
                 // The side's whole name, so its actions say "Reset Margin top"
                 // rather than naming the property twice.
                 propertyLabel={name}

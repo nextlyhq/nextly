@@ -18,6 +18,7 @@ import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from ".";
 import { menu } from "./menu";
+import { menuLabelProp, menuLinkOfLabelProp } from "./menu-links";
 
 const blocks = createBlockResolver(coreBlocks);
 
@@ -238,5 +239,120 @@ describe("a new site's starter Menu, made before the site had pages", () => {
 
   it("is not a setting an author sees in the panel", () => {
     expect(Object.keys(menu.props ?? {})).not.toContain("samplesWhenEmpty");
+  });
+});
+
+describe("core/menu's links where an author is looking", () => {
+  /** A site whose every picked page is there, titled by its id. */
+  const liveSite = {
+    resolveEntryLinks: async (refs: readonly { id: string }[]) =>
+      refs.map(ref => ({ path: `/${ref.id}`, title: ref.id })),
+  };
+
+  async function drawnLinks(nodeAttribute: boolean): Promise<string> {
+    return html(
+      <PageRenderer
+        document={menuDocument([
+          { id: "home", label: "Home", href: "/" },
+          {
+            id: "services",
+            label: "Services",
+            href: "/services",
+            children: [{ id: "repairs", label: "Repairs", href: "/repairs" }],
+          },
+          // A top with no link of its own: its label opens its dropdown.
+          {
+            id: "more",
+            label: "More",
+            children: [{ id: "parts", label: "Parts", href: "/parts" }],
+          },
+        ])}
+        blocks={blocks}
+        nodeAttribute={nodeAttribute}
+        context={createStandaloneContext({ ...liveSite, diagnostics: true })}
+      />
+    );
+  }
+
+  it("names each link's label by its link on the canvas, so the editor can open its row and edit it in place", async () => {
+    window.document.body.innerHTML = await drawnLinks(true);
+    const named = (id: string) =>
+      window.document.body.querySelector(
+        `[data-nx-prop="${menuLabelProp(id)}"]`
+      );
+    expect(named("home")?.tagName).toBe("A");
+    expect(named("home")?.textContent).toBe("Home");
+    expect(named("services")?.tagName).toBe("A");
+    expect(named("repairs")?.textContent).toBe("Repairs");
+    // A label-only top's words, inside the button that opens its dropdown,
+    // and inside the fold the phone menu shows in its place.
+    const more = [
+      ...window.document.body.querySelectorAll(
+        `[data-nx-prop="${menuLabelProp("more")}"]`
+      ),
+    ];
+    expect(more.map(each => each.textContent)).toEqual(["More", "More"]);
+    expect(more[0]?.closest("button")).not.toBeNull();
+    expect(more[1]?.closest("summary")).not.toBeNull();
+    // Each inside the Menu's own node.
+    expect(
+      named("home")?.closest("[data-nx-node]")?.getAttribute("data-nx-node")
+    ).toBe("menu");
+  });
+
+  it("writes none of it where no addresses are asked for, as on the published page", async () => {
+    const published = await drawnLinks(false);
+    expect(published).not.toContain("data-nx-prop");
+    expect(published).not.toContain(menuLabelProp(""));
+    // The label-only top's words sit in the button as before, unwrapped.
+    window.document.body.innerHTML = published;
+    const toggle = window.document.body.querySelector(
+      "[data-nx-menu-toggle]:not([aria-label])"
+    );
+    expect(toggle?.firstChild?.nodeType).toBe(3);
+    const summaries = [
+      ...window.document.body.querySelectorAll("[data-nx-menu-fold] summary"),
+    ].map(summary => summary.innerHTML);
+    expect(summaries).toEqual(["More in Services", "More"]);
+  });
+
+  it("starts closed on the published page: nothing open, nothing to open it", async () => {
+    window.document.body.innerHTML = await drawnLinks(false);
+    const body = window.document.body;
+    expect(body.querySelector("details[open]")).toBeNull();
+    for (const popover of body.querySelectorAll("[popover]")) {
+      expect(popover.getAttribute("popover")).toBe("auto");
+    }
+    // No element carries a state of its own: the rules' `:popover-open`
+    // is the browser's, set only when a visitor opens one.
+    for (const element of body.querySelectorAll("*")) {
+      for (const name of element.getAttributeNames()) {
+        expect(name).not.toMatch(/open|preview|expanded/);
+      }
+    }
+  });
+});
+
+describe("a link's label name", () => {
+  it("gives back the link id it was made from, whatever characters the id holds", () => {
+    for (const id of [
+      "home",
+      "2",
+      "2.0",
+      "2-1",
+      "links#3",
+      "a b",
+      "é/ü",
+      "#",
+      "",
+    ]) {
+      expect(menuLinkOfLabelProp(menuLabelProp(id))).toBe(id);
+    }
+  });
+
+  it("names no link for any other value's name", () => {
+    for (const name of ["links", "items.2", "text", "label", "linksx#1"]) {
+      expect(menuLinkOfLabelProp(name)).toBeUndefined();
+    }
   });
 });

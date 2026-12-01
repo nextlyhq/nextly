@@ -26,6 +26,7 @@
  *
  * @module admin/TemplateCollectionField
  */
+import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {
   useDocumentIdentity,
   usePluginRoute,
@@ -168,8 +169,7 @@ export const LIST_FAILED_NOTE =
   "Couldn't list the collections. Reload the page to try again.";
 
 /** Said where a template being made falls back to typing the slug. */
-export const TYPE_SLUG_NOTE =
-  "Couldn't list the collections. Type the collection's slug, or reload the page to try again.";
+export const TYPE_SLUG_NOTE: string = MESSAGE_WORDS.typeCollectionAddressName;
 
 /**
  * The control's state from the form's flags, whether the template is saved,

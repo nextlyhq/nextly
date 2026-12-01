@@ -38,6 +38,7 @@
  */
 import {
   checkTokenKind,
+  codeNameOf,
   emitTokenBlocks,
   inStoredOrder,
   tokenDisplayLabel,
@@ -1344,7 +1345,8 @@ export function labelNewVariable(
     return relabelToken(tokens, at, label);
   }
   const relabelled = relabelToken(tokens, at, label);
-  const slug = slugOf(label);
+  // The engine's one code-name rule, which an imported name follows too.
+  const slug = codeNameOf(label);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);
@@ -1412,7 +1414,7 @@ export function duplicateVariable(
   const words = freeWords(
     tokens,
     prefix,
-    slugOf(copyLabel) || "copy",
+    codeNameOf(copyLabel) || "copy",
     partner !== undefined
   );
   const copies: SiteToken[] = [
@@ -1454,15 +1456,6 @@ function copyLabelFor(tokens: SiteTokenSet, label: string): string {
 function withoutId(token: SiteToken): SiteToken {
   const { id: _id, ...rest } = token;
   return rest;
-}
-
-/** A label as code-name words: lowercase letters, digits and dashes. */
-function slugOf(label: string): string {
-  return label
-    .normalize("NFKD")
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "");
 }
 
 /**

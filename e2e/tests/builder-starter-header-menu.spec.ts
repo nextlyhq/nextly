@@ -420,7 +420,9 @@ test("the starter header with three pages, on a published page with JavaScript o
       script: false,
     });
     await wide.goto(path);
-    const wideNav = siteHeader(wide).getByRole("navigation");
+    const wideNav = siteHeader(wide).getByRole("navigation", {
+      name: "Main menu",
+    });
     for (const title of titles) {
       await expect(
         wideNav.getByRole("link", { name: `${title} ${STAMP}` })
@@ -455,14 +457,6 @@ test("the starter header with three pages, on a published page with JavaScript o
   browser,
   baseURL,
 }) => {
-  // On a host built with Cache Components, a Menu in a Layout's header is
-  // drawn without its place in the page's outline: it is named "Menu"
-  // rather than "Main menu" and finds no screen size to fold at, so no ☰
-  // shows. The links and the page are right; this waits on that fix.
-  test.fixme(
-    true,
-    "a Menu in a Layout's header loses its outline on a Cache Components host"
-  );
   test.setTimeout(240_000);
   const path = await menuCheckPath(page);
   const titles = TITLES;
