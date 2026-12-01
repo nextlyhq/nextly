@@ -346,6 +346,18 @@ describe("a Button's Size and Full width", () => {
     expect(tip.textContent).toContain("padding-inline-end: 30px");
   });
 
+  it("draws its choices in a row that moves them under the label when they don't fit", () => {
+    // Custom makes four choices, too wide beside the label in a narrow
+    // panel; the row's rule moves them under it rather than cutting the
+    // label to a few letters (styles/panel-room-styles.test.ts).
+    mount("core/button", { base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } } });
+    open("Size");
+    const row = screen
+      .getByRole("radio", { name: "Custom" })
+      .closest(".nx-inspector__field");
+    expect(row?.classList.contains("nx-inspector__field--choices")).toBe(true);
+  });
+
   it("draws no Custom choice while a size is chosen", () => {
     mount("core/button");
     open("Size");
