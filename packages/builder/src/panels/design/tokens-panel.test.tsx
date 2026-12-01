@@ -31,6 +31,14 @@ import {
 } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, type VariableGroup } from "./tokens-studio";
 
+/** The last colour group's own add row, which adds at the end of its list. */
+function lastAddRow(): HTMLElement {
+  const rows = screen.getAllByRole("button", { name: /^Add color to / });
+  const row = rows[rows.length - 1];
+  if (row === undefined) throw new Error("no colour add row");
+  return row;
+}
+
 /**
  * An element's accessible name, as a screen reader hears it: from its content
  * where it has no label of its own. Read through the role query, which
@@ -1134,7 +1142,7 @@ describe("a variable added past the first page", () => {
       })),
     };
     render(<Hosted tokens={many} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     const editor = await screen.findByRole("dialog");
     expect(editor.getAttribute("aria-label")).toBe("Edit New colour");
     // Its row is mounted too (the open editor hides the rest of the page
@@ -1606,7 +1614,7 @@ describe("a new variable's code name follows its name", () => {
     // the rename was lost for good.
     const onChange = vi.fn();
     render(<Hosted tokens={SITE} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     const editor = await screen.findByRole("dialog");
     const name = within(editor).getByLabelText("Name");
     name.focus();
@@ -1884,21 +1892,22 @@ describe("a Design tab's view of the variables", () => {
     ).toBeTruthy();
   });
 
-  it("keeps Add color and New group at the colours' end while the last group is folded", () => {
+  it("keeps the foot's Add color and New group while the last group is folded", () => {
     render(<Folding />);
     const toggle = screen.getByRole("button", { name: "Colors, 2" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
-    // Folded: its rows are gone, its end stays.
+    // Folded: its rows and its own add row are gone; the tab's foot stays.
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("button", { name: /^Brand/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add color to / })).toBeNull();
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });
 
   it("keeps the host's search when a variable is added, its row held in view", async () => {
     render(<Folding search="brand" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     expect(await screen.findByRole("dialog")).toBeTruthy();
     // Still narrowed: Text, which the search hides, is not drawn.
     expect(
@@ -1929,7 +1938,7 @@ describe("a Design tab's view of the variables", () => {
   it("opens a folded group for what is added during a search, once the search is cleared", () => {
     const { rerender } = render(<Folding initiallyFolded={["colours"]} />);
     rerender(<Folding initiallyFolded={["colours"]} search="brand" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     // The search is the host's to clear; cleared, the group stays open.
     rerender(<Folding initiallyFolded={["colours"]} search="" />);
     expect(

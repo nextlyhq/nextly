@@ -199,7 +199,7 @@ test("+ Add color keeps the search and the list's place, and opens the new colou
   await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
   const body = panel.locator(".nx-vars__body").first();
   // Part way down, where the add row is in view.
-  const add = panel.getByRole("button", { name: "Add color" });
+  const add = panel.getByRole("button", { name: /^Add color to / }).last();
   await add.scrollIntoViewIfNeeded();
   const scrolled = await body.evaluate(
     element => element.scrollTop,
@@ -258,7 +258,10 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
     await openDesign(page, "Colors");
     const panel = page.getByRole("region", { name: "Design panel" });
 
-    await panel.getByRole("button", { name: "Add color" }).click();
+    await panel
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
     const editor = page.getByRole("dialog", { name: "Edit New colour" });
     await expect(editor).toBeVisible();
     const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
