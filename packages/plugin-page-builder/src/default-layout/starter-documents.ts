@@ -12,6 +12,13 @@
  * site settings without anyone editing the starter. The page links are a
  * Collection list of the pages collection, so they follow the pages.
  *
+ * A new site's seed makes its header with a Menu in place of that list
+ * ({@link seededStarterDocument}): the pages the site has when the seed
+ * runs, picked by reference, so phones get "☰". With no pages yet the Menu
+ * holds no links and asks the builder for grey samples. The list design
+ * stays what "Create a header" makes, and what every starter seeded before
+ * the Menu holds; nothing stored is rewritten.
+ *
  * Every colour, padding and gap is a design variable (`$token`), never a
  * value, so the starter follows the site's light and dark values and its
  * spacing. Type is left to each block's own defaults, which the site's
@@ -42,7 +49,7 @@ const CONTACT_LABEL = "Contact us";
 const CONTACT_ADDRESS = "/contact";
 
 /** How many pages the header links to. */
-const HEADER_PAGE_LINKS = 5;
+export const HEADER_PAGE_LINKS = 5;
 
 /** How many pages the footer's Pages column links to. */
 const FOOTER_PAGE_LINKS = 4;
@@ -145,8 +152,37 @@ function pageLinks(
   );
 }
 
-/** The starter header's tree. */
-function headerNodes(pagesCollection: string): Node[] {
+/**
+ * The pages a new site has when its seed runs, as one Menu: each a picked
+ * page link by reference, so its title and address are read when the page
+ * is drawn, at most `HEADER_PAGE_LINKS`, in the order given (oldest first).
+ * With none, it holds no links and asks the builder for sample links while
+ * its links are never written. No style of its own: the Menu's defaults,
+ * which follow the site's values, and "☰" at its default screen size.
+ */
+function starterMenu(
+  id: string,
+  pagesCollection: string,
+  pageIds: readonly string[]
+): Node {
+  const picked = pageIds.slice(0, HEADER_PAGE_LINKS);
+  return node(
+    id,
+    "core/menu",
+    picked.length === 0
+      ? { samplesWhenEmpty: true }
+      : {
+          links: picked.map((entryId, index) => ({
+            id: `${id}-${String(index + 1)}`,
+            entryCollection: pagesCollection,
+            entryId,
+          })),
+        }
+  );
+}
+
+/** The starter header's tree, around the node that draws its page links. */
+function headerNodes(pages: Node): Node[] {
   const name = node(
     "starter-header-name",
     "core/button",
@@ -155,12 +191,6 @@ function headerNodes(pagesCollection: string): Node[] {
       bindings: { label: siteNameBinding },
       styles: styled({ ...textLink("color.text"), fontWeight: 700 }),
     }
-  );
-  const pages = pageLinks(
-    "starter-header-pages",
-    pagesCollection,
-    HEADER_PAGE_LINKS,
-    row("space.stack")
   );
   const contact = node("starter-header-contact", "core/button", {
     label: CONTACT_LABEL,
@@ -302,10 +332,40 @@ export function starterDocument(
   area: StarterArea,
   pagesCollection: string
 ): BlockDocument {
-  const nodes =
+  return componentOf(
     area === "header"
-      ? headerNodes(pagesCollection)
-      : footerNodes(pagesCollection);
+      ? headerNodes(
+          pageLinks(
+            "starter-header-pages",
+            pagesCollection,
+            HEADER_PAGE_LINKS,
+            row("space.stack")
+          )
+        )
+      : footerNodes(pagesCollection)
+  );
+}
+
+/**
+ * The starter component's document for `area` as a new site's seed makes
+ * it: the header's page links one Menu holding `pageIds` (the published
+ * pages the site has, oldest first), the footer as {@link starterDocument}.
+ */
+export function seededStarterDocument(
+  area: StarterArea,
+  pagesCollection: string,
+  pageIds: readonly string[]
+): BlockDocument {
+  return area === "header"
+    ? componentOf(
+        headerNodes(
+          starterMenu("starter-header-menu", pagesCollection, pageIds)
+        )
+      )
+    : starterDocument(area, pagesCollection);
+}
+
+function componentOf(nodes: Node[]): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "component",
