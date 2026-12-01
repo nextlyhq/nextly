@@ -331,8 +331,8 @@ function useEditedStyle(
   readonly judged: StyleTarget | undefined;
   readonly sampleType: string;
   readonly title: string;
-  /** What the style is, under its name. */
-  readonly kind: string;
+  /** What a shared style is, under its name; a block style says its type. */
+  readonly kind: string | undefined;
 } {
   const shared = isSharedLook(look);
   const page = editor.composed() ?? editor.document;
@@ -347,12 +347,11 @@ function useEditedStyle(
       : lookReach(page, library, look)
   );
   if (!shared) {
-    const title = blockLabel(look.blockType);
     return {
       judged: target,
       sampleType: look.blockType,
-      title,
-      kind: `A look for ${title} blocks`,
+      title: blockLabel(look.blockType),
+      kind: undefined,
     };
   }
   return {
@@ -432,7 +431,9 @@ export function LookInspector({
     <div className="nx-inspector nx-look-inspector" data-look={look.id}>
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
-        <span className="nx-look-inspector__kind">{kind}</span>
+        <span className="nx-look-inspector__kind">
+          {kind ?? `A look for ${title} blocks`}
+        </span>
       </div>
       <LookBar
         look={look}

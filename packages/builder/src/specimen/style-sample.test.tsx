@@ -375,6 +375,28 @@ describe("a style's sample", () => {
     );
   });
 
+  it("reads the site sheet's breakpoints where the host passes no render inputs", () => {
+    const sheetOnly: SampleRender = {
+      siteStyles: { breakpoints: SITE, classes: [stored] },
+    };
+    // A Box style with Hover values, Normal edited: Hover's tile is drawn,
+    // which only the site's breakpoints can say.
+    const { container } = render(
+      <StyleSample
+        {...props}
+        state="base"
+        edit={sampleOf(outline, "core/box")}
+        inputs={sheetOnly}
+      />
+    );
+    const frame = loadedFrame(container);
+    expect(
+      Array.from(frame.querySelectorAll("[data-sample-state]")).map(tile =>
+        tile.getAttribute("data-sample-state")
+      )
+    ).toEqual(["base", "hover"]);
+  });
+
   it("is drawn in the mode the canvas shows the page in", async () => {
     const canvas = canvasInFrame("");
     canvas.doc.documentElement.setAttribute(DARK_MODE_ATTRIBUTE, "dark");

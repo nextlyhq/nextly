@@ -265,7 +265,10 @@ test.describe("a block style's sample", () => {
     expect(now.focus).toBe(was.focus);
     expect(now.active).toBe(was.active);
     expect(now.disabled).toBe(was.disabled);
+    // Let the held write land before the stored styles are put back.
+    const stored = styleWrite(page);
     release();
+    await stored;
   });
 
   test("a typed border width is the sample's border before it is stored, and is stored on all four sides", async ({
