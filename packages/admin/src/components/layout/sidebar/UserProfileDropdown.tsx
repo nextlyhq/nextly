@@ -61,7 +61,7 @@ function Identity({
 }: {
   user: UserProfileDropdownProps["user"];
 }): JSX.Element {
-  const details = [user?.email, user?.roleNames?.join(", ")].filter(Boolean);
+  const role = user?.roleNames?.join(", ");
   return (
     <div
       className="mb-1 border-b border-border px-3 py-2.5"
@@ -70,10 +70,16 @@ function Identity({
       <p className="truncate text-sm font-semibold leading-tight text-foreground">
         {user?.name || "Super Admin"}
       </p>
-      {/* Drawn only with something to say: no placeholder address. */}
-      {details.length > 0 && (
-        <p className="mt-0.5 truncate text-xs leading-tight text-muted-foreground">
-          {details.join(" · ")}
+      {/* Drawn only with something to say: no placeholder address. A long
+          address is cut short before the role is, so the role stays read. */}
+      {(user?.email || role) && (
+        <p className="mt-0.5 flex min-w-0 text-xs leading-tight text-muted-foreground">
+          {user?.email && <span className="truncate">{user.email}</span>}
+          {role && (
+            <span className="shrink-0 whitespace-pre">
+              {user?.email ? ` · ${role}` : role}
+            </span>
+          )}
         </p>
       )}
     </div>

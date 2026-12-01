@@ -107,27 +107,22 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
         document.activeElement?.getAttribute("aria-label") ??
         document.activeElement?.textContent?.trim()
     );
+  /** Waits for focus to land on `name`: the menu moves it after the key. */
+  const expectFocusOn = (name: string) =>
+    expect.poll(focusedName, { timeout: 2_000 }).toBe(name);
   // Opened from the keyboard, the first row has focus; Down walks the rest,
   // the fixture plugin's item included.
-  const walked: (string | undefined)[] = [await focusedName()];
-  for (let step = 0; step < 5; step += 1) {
+  await expectFocusOn("Account settings");
+  for (const name of ["Light", "Dark", "System", "What's new", "Sign out"]) {
     await page.keyboard.press("ArrowDown");
-    walked.push(await focusedName());
+    await expectFocusOn(name);
   }
-  expect(walked).toEqual([
-    "Account settings",
-    "Light",
-    "Dark",
-    "System",
-    "What's new",
-    "Sign out",
-  ]);
 
   // Back to Light, then across the theme group with Right, wrapping.
   for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowUp");
-  expect(await focusedName()).toBe("Light");
+  await expectFocusOn("Light");
   await page.keyboard.press("ArrowRight");
-  expect(await focusedName()).toBe("Dark");
+  await expectFocusOn("Dark");
   // Enter applies the theme at once and keeps the menu open.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
@@ -137,7 +132,7 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
-  expect(await focusedName()).toBe("Light");
+  await expectFocusOn("Light");
   await page.keyboard.press("Enter");
   await expect(page.locator(".nextly-admin").first()).not.toHaveClass(
     /\bdark\b/

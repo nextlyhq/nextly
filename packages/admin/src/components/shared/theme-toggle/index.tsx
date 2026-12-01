@@ -56,7 +56,9 @@ export function ThemeChoice(): ReactElement {
         ref={row}
         role="group"
         aria-labelledby={labelId}
-        className="flex rounded-md border border-border p-0.5"
+        // The admin's compact segmented choice: a muted track, the chosen
+        // one raised on it.
+        className="flex h-7 gap-0.5 rounded-md bg-muted p-0.5"
         onKeyDown={event => moveWithinRow(event, row.current)}
       >
         {OPTIONS.map(({ value, label, icon: Icon }) => {
@@ -76,13 +78,15 @@ export function ThemeChoice(): ReactElement {
                 event.preventDefault();
                 setTheme(value);
               }}
-              // The chosen one keeps its fill and an outline while focused,
-              // so the current theme reads apart from the focused one in
-              // both schemes, and not by colour alone.
+              // As the admin's compact segmented choice draws it: the chosen
+              // one raised (a fill and a shadow, not colour alone), and the
+              // keyboard's place a ring of its own, so the current theme and
+              // the focused one never read as one in either scheme.
               className={cn(
-                "flex h-7 w-8 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground",
-                chosen &&
-                  "bg-accent text-foreground ring-1 ring-inset ring-ring data-[highlighted]:bg-accent"
+                "flex h-full w-8 cursor-pointer items-center justify-center rounded-sm p-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                chosen
+                  ? "bg-background text-foreground shadow-sm data-[highlighted]:bg-background"
+                  : "text-muted-foreground data-[highlighted]:bg-transparent data-[highlighted]:text-foreground"
               )}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
