@@ -135,9 +135,11 @@ export function reportUserMenuItemProblems(
 
 /**
  * How many plugins' items the person's menu draws; the admin moves the rest
- * to its Help menu and its command palette.
+ * to its Help menu and its command palette. The admin keeps the same number
+ * (`splitPluginUserMenuItems`), and a parity test there holds the two to one
+ * answer, since the admin cannot import this module.
  */
-const USER_MENU_PLUGIN_ROWS = 2;
+export const USER_MENU_PLUGIN_ROWS = 2;
 
 /** The admin's order for a plugin with none of its own or its host's. */
 const DEFAULT_PLUGIN_ORDER = 100;
@@ -174,7 +176,7 @@ export function reportUserMenuOverflow(
     .map(({ plugin, item }) => `"${item.label}" (${plugin.name})`)
     .join(", ");
   logger.warn?.(
-    `The person's menu shows two plugins' items; these are offered in Help and the command palette instead: ${named}.`,
+    `The person's menu shows ${USER_MENU_PLUGIN_ROWS} plugins' items; these are offered in Help and the command palette instead: ${named}.`,
     { kind: "plugin-user-menu-items-moved-to-help" }
   );
 }

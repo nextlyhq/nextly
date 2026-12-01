@@ -114,8 +114,10 @@ export function pluginUserMenuItems(
 }
 
 /**
- * How many plugin items the person's menu draws. It keeps the menu short; the
- * server's development note on start-up counts the same two.
+ * How many plugin items the person's menu draws. It keeps the menu short. The
+ * server's development note on start-up names the items past it, with its own
+ * copy of the number, which `header-visibility.parity.test.ts` holds to this
+ * one by comparing what both name.
  */
 const USER_MENU_PLUGIN_ROWS = 2;
 
