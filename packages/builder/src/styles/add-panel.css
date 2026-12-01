@@ -1077,7 +1077,7 @@
   color: var(--nx-muted-foreground);
 }
 
-/* Where a tile goes when that is past the place the panel's line names. */
+/* Where a click on the tile puts the block, said on every card that has a place. */
 .nx-insert-popover__place {
   display: flex;
   align-items: center;
@@ -1101,9 +1101,13 @@
   color: var(--nx-muted-foreground);
 }
 
-/* A refused tile's reason is what the author came to read, so it is not muted. */
+/*
+ * A refused tile's reason is what the author came to read, so it is not
+ * muted: it is drawn in the editor's warning amber, the text half of the
+ * warning pair, which holds 4.5:1 on the panel in both themes.
+ */
 .nx-insert-popover__hint[data-refused="true"] {
-  color: var(--nx-foreground);
+  color: var(--nx-builder-warning-text);
 }
 
 /*

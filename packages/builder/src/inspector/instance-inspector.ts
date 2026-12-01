@@ -53,7 +53,11 @@ import {
 
 import { composedHolds, composedHoldWording } from "../canvas/component-holds";
 import type { RefusalWording } from "../canvas/drag-refusal";
-import { styleCannotBeWornHere, styleNoLongerOffered } from "../glossary/words";
+import {
+  styleCannotBeWornHere,
+  styleNoLongerOffered,
+  styleShownInstead,
+} from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import type { SavedComponent } from "../panels/add/inserter";
@@ -399,6 +403,8 @@ export interface StyleChoice {
   readonly shown: string;
   /** Why a stored style isn't worn, when it isn't. */
   readonly gone?: string;
+  /** The one line saying so, the style shown instead; `gone` is its detail. */
+  readonly goneNote?: string;
 }
 
 /**
@@ -450,6 +456,7 @@ export function styleChoiceOf(
     gone: valid
       ? styleCannotBeWornHere(name(stored), name(own))
       : styleNoLongerOffered(name(own)),
+    goneNote: styleShownInstead(name(own)),
   };
 }
 

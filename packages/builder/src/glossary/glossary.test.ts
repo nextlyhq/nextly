@@ -48,12 +48,15 @@ import {
   turnedIntoComponent,
 } from "./index";
 import {
+  MENU_WORDS,
+  menuLinkCount,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
   STYLE_PROPERTY_WORDS,
   styleCannotBeWornHere,
   styleNoLongerOffered,
+  styleShownInstead,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -65,6 +68,7 @@ const GROUPS = {
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
   LINK_WORDS,
+  MENU_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
   PANEL_TOGGLE_WORDS,
@@ -99,6 +103,9 @@ function glossaryTexts(): string[] {
     parentOffersNoPosition("Section"),
     styleNoLongerOffered("Dark"),
     styleCannotBeWornHere("Yellow", "Dark"),
+    styleShownInstead("Dark"),
+    menuLinkCount(5),
+    menuLinkCount(1),
   ];
 }
 
@@ -206,6 +213,10 @@ describe("the glossary", () => {
     );
     expect(styleNoLongerOffered("Dark")).toBe(
       "This style no longer exists for this block, so it shows the component’s style, Dark."
+    );
+    // The line under the row; the sentence above is its detail.
+    expect(styleShownInstead("Dark")).toBe(
+      "Shows the component’s style, Dark."
     );
   });
 

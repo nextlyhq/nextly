@@ -11,12 +11,13 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clickBlock, openEditorWith } from "./canvas/editor-driver";
+import { block, clickBlock, openEditorWith } from "./canvas/editor-driver";
 import {
   createSignedInUser,
   superAdminRoleId,
   uniqueTag,
 } from "./support/accounts";
+import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
@@ -260,10 +261,13 @@ test("values and text styles move by drag, menu and keys, kept for every author 
       .toEqual(["space.step-l", "space.step-m", "space.step-s"]);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
-      .poll(() => names(panel, "spacing-steps"))
+      // Undo writes the order back, which can take a while on a busy server.
+      .poll(() => names(panel, "spacing-steps"), { timeout: 30_000 })
       .toEqual(["Step L", "Step S", "Step M"]);
     await page.getByRole("button", { name: "Redo", exact: true }).click();
-    await expect.poll(() => names(panel, "spacing-steps")).toEqual(SPACING);
+    await expect
+      .poll(() => names(panel, "spacing-steps"), { timeout: 30_000 })
+      .toEqual(SPACING);
 
     // A radius by its keys and its menu; a shadow by a drag.
     await altMove(page, row(panel, "Large"), "ArrowUp");
@@ -317,7 +321,6 @@ test("values and text styles move by drag, menu and keys, kept for every author 
       .allTextContents();
     expect(offered.map(text => text.match(/Step [SML]/)?.[0])).toEqual(SPACING);
     await page.keyboard.press("Escape");
-
     // A second author's own session lists the same order.
     if (!baseURL) throw new Error("The suite configures no baseURL.");
     const tag = uniqueTag();
@@ -335,7 +338,11 @@ test("values and text styles move by drag, menu and keys, kept for every author 
     try {
       const other = await second.newPage();
       await other.setViewportSize({ width: 1440, height: 900 });
-      await openEditorWith(other, NODES, BOX);
+      // The first author still holds the page: the second takes it over to
+      // open the builder, as a colleague arriving would.
+      await gotoAdmin(other, "/singles/homepage/builder?field=layout");
+      await other.getByRole("button", { name: "Take over" }).click();
+      await expect(await block(other, BOX)).toBeVisible({ timeout: 30_000 });
       await expectOrders(other);
     } finally {
       await second.close();

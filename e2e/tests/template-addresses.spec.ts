@@ -172,7 +172,7 @@ test("shows the address read-only to someone who may update templates but not ch
       await expect(input).not.toBeEditable();
       await expect(
         other.getByText(
-          "Only someone allowed to manage template routing can set or change this address."
+          "Only someone with the “Manage template routing” permission can set or change this address."
         )
       ).toBeVisible();
     } finally {

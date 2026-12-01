@@ -57,6 +57,7 @@ import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
 import {
   letEachPageChange,
+  MESSAGE_WORDS,
   PROPERTY_WORDS,
   propertyCount,
   STYLE_PROPERTY_WORDS,
@@ -857,8 +858,8 @@ function ExposedSlotRow({
       <span
         className="nx-component-field__type"
         role="img"
-        aria-label="Blocks each use adds"
-        title="Blocks each use adds"
+        aria-label={MESSAGE_WORDS.slotWhereEachPageAdds}
+        title={MESSAGE_WORDS.slotWhereEachPageAdds}
       >
         <SquareDashed size={15} aria-hidden="true" />
       </span>

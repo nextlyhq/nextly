@@ -63,6 +63,8 @@ const SCREENS: readonly string[] = [
   "plugin-seo/src/admin/previews.tsx",
   "plugin-seo/src/tab/contributions.ts",
   "builder/src/editor-words.ts",
+  // The glossary's words, which the ⋯ menu and Page settings read.
+  "builder/src/glossary/words.ts",
   "builder/src/inspector/style-inspector/block-style-words.ts",
   "builder/src/canvas/page-start-words.ts",
   "builder/src/shell",
@@ -90,8 +92,9 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     file: "plugin-page-builder/src/admin/PageBuilderCard.tsx",
   },
   {
-    word: "Open as form",
-    file: "plugin-page-builder/src/admin/editor/editor-more-menu.tsx",
+    // The ⋯ menu and Page settings read it from the builder's glossary.
+    word: "Open in the content editor",
+    file: "builder/src/glossary/words.ts",
   },
   {
     word: "Edit details",
@@ -175,7 +178,6 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   // find and type then.
   "plugin-page-builder/src/admin/TemplateCollectionField.tsx": [
     '"{…}" isn\'t among the collections you can see, so it is shown by its slug.',
-    "Couldn't list the collections. Type the collection's slug, or reload the page to try again.",
   ],
 };
 

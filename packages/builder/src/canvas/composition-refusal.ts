@@ -32,6 +32,8 @@
 
 import type { PlanProblem, PlanRefusal } from "@nextlyhq/blocks-engine";
 
+import { MESSAGE_WORDS } from "../glossary/words";
+
 import { asPermittedList, permittedLabel } from "./permitted-prose";
 
 /**
@@ -56,10 +58,8 @@ const REFUSAL_COPY: Record<PlanProblem, string> = {
 
   // From the shape of what would be stored.
   "invalid-node": "Part of this selection cannot be copied. Try a smaller one.",
-  "duplicate-dom-id":
-    "Two of these blocks share one HTML id. Give one of them a different id.",
-  "dom-id-collision":
-    "An HTML id here keeps colliding. Change it and try again.",
+  "duplicate-dom-id": MESSAGE_WORDS.duplicateAnchor,
+  "dom-id-collision": MESSAGE_WORDS.anchorClashes,
   "unusable-document":
     "This page cannot be read well enough to copy from. Reload and try again.",
   "exceeds-limits": "This selection is too large to save. Try a smaller one.",
@@ -79,8 +79,7 @@ const REFUSAL_COPY: Record<PlanProblem, string> = {
     "One of the values chosen can’t be changed per use. Untick it and try again.",
   "ambiguous-exposure":
     "Two blocks here answer to one name. Rename one and try again.",
-  "self-reference":
-    "This selection already uses the component being created. Remove that instance first.",
+  "self-reference": MESSAGE_WORDS.componentInSelection,
   "not-a-component": "That library entry is not a component.",
   "condition-gated":
     "This selection is shown conditionally and holds conditions of its own. Simplify one of them first.",

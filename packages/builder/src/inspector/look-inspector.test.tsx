@@ -64,6 +64,18 @@ beforeAll(() => {
         render: () => null,
       },
       {
+        // A button that can be disabled, so its styles offer Disabled.
+        name: "acme/push",
+        version: 1,
+        description: "A button that can be disabled.",
+        example: { props: {} },
+        editor: { label: "Push" },
+        props: {},
+        supports: { typography: true, color: true },
+        mayBeDisabled: true,
+        render: () => null,
+      },
+      {
         name: "acme/hero",
         version: 1,
         description: "A hero with a background image.",
@@ -639,6 +651,47 @@ describe("a block style's states and devices, in the style editor", () => {
       expect.stringContaining("Focus"),
       expect.stringContaining("Pressed"),
     ]);
+  });
+
+  it("offers Disabled too in the style of a block that can be disabled", async () => {
+    const plain: NamedClass = {
+      ...ghost,
+      id: "look:acme/push:plain",
+      slug: "push-plain",
+      label: "Plain",
+      blockType: "acme/push",
+    };
+    render(
+      <InspectorPanel
+        editor={editorFor(null)}
+        classLibrary={[plain]}
+        sharedStyles={{ mayChange: true, writeStyles: vi.fn() }}
+        lookEditing={{
+          look: { id: plain.id, blockType: "acme/push" },
+          onExit: () => {},
+        }}
+        styleState={STAYS_NORMAL}
+      />
+    );
+    const bar = screen.getByRole("group", { name: "Editing Plain" });
+    fireEvent.pointerDown(
+      within(bar).getByRole("button", { name: /^State: / }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const items = await screen.findAllByRole("menuitemradio");
+    expect(items.map(item => item.textContent)).toEqual([
+      "Normal",
+      "Hover",
+      "Focus",
+      "Pressed",
+      "Disabled",
+    ]);
+    fireEvent.click(items[4] as HTMLElement);
+    expect(
+      await screen.findByText(
+        "You are editing the Disabled look. Normal stays as it is."
+      )
+    ).toBeTruthy();
   });
 
   it("offers the switch with no state choice from the host at all", () => {

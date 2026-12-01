@@ -93,12 +93,17 @@ function openItem(element: HTMLElement): Element | null {
 
 /**
  * Put the cursor in the setting's field once it is drawn, looking again
- * while its section opens; `done` is called either way, and the returned
- * function stops the looking.
+ * while its section opens, or only bring it into view where the ask leaves
+ * focus where it is; `done` is called either way, and the returned function
+ * stops the looking.
  */
 function focusWhenDrawn(
   root: React.RefObject<HTMLElement | null>,
-  asked: { readonly setting: string; readonly item?: string | undefined },
+  asked: {
+    readonly setting: string;
+    readonly item?: string | undefined;
+    readonly focus?: false | undefined;
+  },
   done: () => void
 ): () => void {
   const { setting, item } = asked;
@@ -128,7 +133,8 @@ function focusWhenDrawn(
     const field = root.current === null ? null : find(root.current);
     if (field !== null) {
       field.scrollIntoView({ block: "nearest" });
-      field.focus();
+      // Shown, and focus left where it is, where the ask says so.
+      if (asked.focus !== false) field.focus();
       done();
       return;
     }

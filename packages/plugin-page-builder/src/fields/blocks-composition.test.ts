@@ -2886,6 +2886,40 @@ describe("a copy's block style on a write", () => {
     ).toContain("layers-lock-changed");
   });
 
+  it("refuses a new style on a block inside a slot locked to its content", async () => {
+    // Stored with the Style already exposed, and the slot locked since.
+    const sealedChip = component(
+      [
+        {
+          ...node("s", "acme/sealed"),
+          slots: { body: [{ ...node("t"), classes: ["text-dark"] }] },
+        },
+      ],
+      { exposed: chip.exposed }
+    );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: sealedChip } },
+      pages: { home: { published: page([placing("p", "chip")]) } },
+    });
+    expect(
+      codes(
+        await judge(
+          page([styled("text-yellow")]),
+          write(readStored, "pages", "home"),
+          { siteDefinitions }
+        )
+      )
+    ).toEqual(["locked-slot-content-only"]);
+    // Its own style, unchanged, is no change.
+    expect(
+      await judge(
+        page([styled("text-dark")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
   it("refuses a component's new variant style its block can't wear", async () => {
     const { readStored } = storeOf({});
     const withVariant = component(chip.nodes, {

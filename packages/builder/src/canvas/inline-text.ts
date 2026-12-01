@@ -26,7 +26,9 @@ import {
   type PropSchema,
   takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
+import { menuLinkOfLabelProp, menuLinksOf } from "@nextlyhq/blocks-react";
 
+import { editLink } from "../inspector/content/menu-link-edits";
 import { propPatch } from "../inspector/inspector";
 import type { BuilderOp } from "../op-vocabulary";
 
@@ -88,6 +90,13 @@ function targetFor(
  */
 function valueAt(node: BlockNode, name: string): unknown {
   const props = node.props as Record<string, unknown> | undefined;
+  // A Menu link's label, as stored: empty where it shows its page's title.
+  const link = menuLinkOfLabelProp(name);
+  if (link !== undefined) {
+    return menuLinksOf(props?.links)
+      .flatMap(each => [each, ...each.children])
+      .find(each => each.id === link)?.label;
+  }
   const item = itemOfPropName(name);
   if (item === null) return props?.[name];
   const items = props?.[item.prop];
@@ -184,6 +193,17 @@ export function inlineTextOp(
   if (target === null || target.value === next) return null;
   const node = findNode(document.nodes, nodeId);
   if (node === undefined) return null;
+  // A Menu link's label, written as the panel writes it: the whole list
+  // once, with that link's label changed, so it is one step to undo.
+  const link = menuLinkOfLabelProp(prop);
+  if (link !== undefined) {
+    const links = editLink(node.props?.links, link, { label: next });
+    return {
+      kind: "update",
+      id: nodeId,
+      patch: propPatch(node, "links", links),
+    };
+  }
   const item = itemOfPropName(prop);
   if (item !== null) {
     return itemsOp(node, item.prop, items => {

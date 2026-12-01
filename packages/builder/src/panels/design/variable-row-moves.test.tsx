@@ -227,6 +227,87 @@ const settledAfterEach = (events: readonly string[]): boolean[] =>
     event === "change" ? [events[at + 1] === "settle"] : []
   );
 
+describe("a long list, drawn a page at a time", () => {
+  it("keeps a value moved past the page's end drawn and focused, so the next key moves it on", async () => {
+    const many: SiteTokenSet = {
+      tokens: Array.from({ length: 52 }, (_, at) =>
+        dim(
+          `radius.r${String(at + 1)}`,
+          `${String(at + 1)}px`,
+          `R${String(at + 1)}`
+        )
+      ),
+    };
+    function Long(): React.JSX.Element {
+      const [set, setSet] = React.useState(many);
+      const latest = React.useRef(set);
+      return (
+        <TokensPanel
+          tokens={set}
+          currentTokens={() => latest.current}
+          groups={["radius"]}
+          onChange={next => {
+            latest.current = next;
+            setSet(next);
+          }}
+        />
+      );
+    }
+    render(<Long />);
+    // The first page draws 50: R50 is its last row, R51 and R52 wait.
+    expect(screen.queryByRole("button", { name: /^R51,/ })).toBeNull();
+    fireEvent.keyDown(rowButton("R50"), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(rowButton("R50")));
+    fireEvent.keyDown(rowButton("R50"), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(rowButton("R50")));
+    const names = [
+      ...document.querySelectorAll(
+        '[data-group="radius"] .nx-vars__row .nx-vars__name'
+      ),
+    ].map(name => name.textContent);
+    expect(names.indexOf("R50")).toBeGreaterThan(names.indexOf("R49"));
+  });
+});
+
+describe("a long list after a move, then an add", () => {
+  it("draws the new variable's row past the page, though a row moved on the first page is kept too", async () => {
+    const many: SiteTokenSet = {
+      tokens: Array.from({ length: 52 }, (_, at) =>
+        dim(
+          `radius.r${String(at + 1)}`,
+          `${String(at + 1)}px`,
+          `R${String(at + 1)}`
+        )
+      ),
+    };
+    function Long(): React.JSX.Element {
+      const [set, setSet] = React.useState(many);
+      const latest = React.useRef(set);
+      return (
+        <TokensPanel
+          tokens={set}
+          currentTokens={() => latest.current}
+          groups={["radius"]}
+          onChange={next => {
+            latest.current = next;
+            setSet(next);
+          }}
+        />
+      );
+    }
+    render(<Long />);
+    // A move on the first page, which stays there.
+    fireEvent.keyDown(rowButton("R1"), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(rowButton("R1")));
+    fireEvent.click(screen.getByRole("button", { name: "Add radius" }));
+    await screen.findByRole("dialog", { name: "Edit New radius" });
+    expect(
+      document.querySelector('[data-variable-key="radius.new-radius"]')
+    ).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+});
+
 describe("undoing moves", () => {
   it("ends the author's work after each move, so two quick moves are two steps to undo", () => {
     // As each move of a block in Layers and each move of a menu link is its
