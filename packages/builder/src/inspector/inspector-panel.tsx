@@ -74,6 +74,10 @@ import {
   ComponentVariantsContext,
   ComponentVariantsSection,
 } from "./component-variants-panel";
+import {
+  blockStyleIcon,
+  BlockStyleIconContext,
+} from "./content/block-style-icon";
 import { ContentServicesContext } from "./content/content-controls";
 import { galleryPictureOf } from "./content/gallery-pictures";
 import { CssNamesProvider } from "./css-names-context";
@@ -801,24 +805,34 @@ function SelectionInspector({
           accessibility tree as unmounting did. A block without a Content tab
           mounts none.
         */}
-            <ContentTabPanel
-              tabs={tabs}
-              shown={shown}
-              onChoose={choose}
-              status={<HiddenStatus {...hidden} onChoose={choose} />}
-              block={block}
-              editor={editor}
-              onCommit={commit}
-              inspectors={inspectors}
-              services={contentServices}
-              reasonId={reasonId}
-              fields={fields}
-              around={{
-                breakpoints: styleOnly.breakpoints,
-                cascade,
-                renderedTag: canvas.tag,
-              }}
-            />
+            {/* The icon the block's styles give it, which its Icon's "No
+                icon" removes. */}
+            <BlockStyleIconContext.Provider
+              value={blockStyleIcon(
+                editor.document,
+                block.nodeId,
+                styleOnly.classLibrary
+              )}
+            >
+              <ContentTabPanel
+                tabs={tabs}
+                shown={shown}
+                onChoose={choose}
+                status={<HiddenStatus {...hidden} onChoose={choose} />}
+                block={block}
+                editor={editor}
+                onCommit={commit}
+                inspectors={inspectors}
+                services={contentServices}
+                reasonId={reasonId}
+                fields={fields}
+                around={{
+                  breakpoints: styleOnly.breakpoints,
+                  cascade,
+                  renderedTag: canvas.tag,
+                }}
+              />
+            </BlockStyleIconContext.Provider>
 
             <TabsContent value="style" tabIndex={-1}>
               <HiddenStatus {...hidden} onChoose={choose} />

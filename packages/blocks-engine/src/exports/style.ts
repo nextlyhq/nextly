@@ -62,6 +62,10 @@ export {
   // builder's shadow fields read a shadow the same way, so the fields and
   // the check agree on what a part is.
   shadowLayerParts,
+  // A layer colour at an opacity, read and written one way for the fields,
+  // the export and the check alike.
+  shadowColourOpacity,
+  writeShadowColourOpacity,
   // The other direction, public for the same reason. A caller that decoded a
   // name to compare it has to escape it again before writing it back, or a name
   // holding a space or a quote is emitted as tokens the parser reads apart.
@@ -98,6 +102,8 @@ export {
 export type {
   CssValueRejection,
   MayFetchUrl,
+  // What `shadowColourOpacity` returns, named so a caller can hold it.
+  ShadowColourOpacity,
   ShadowPart,
   ShadowPartKind,
 } from "../style/css-value";
@@ -457,6 +463,20 @@ export {
   TEXT_STYLE_PROPERTIES,
   textStylesOf,
 } from "../style/named-class";
+// A block style's icon: what a block draws beside its text when the style
+// it wears carries one, and the one rule its own icon goes over it by.
+// `@experimental` until button styles with an icon settle.
+export type { IconPlace, IconWearer, StyleIcon } from "../style/style-icon";
+export {
+  classIconOf,
+  drawnIcon,
+  ICON_PLACES,
+  MAX_ICON_ID_LENGTH,
+  NO_ICON,
+  styleIconIssue,
+  styleIconsKey,
+  styleIconsOf,
+} from "../style/style-icon";
 /**
  * @experimental A block type's looks (its named variants: a button's Outline), as the shared
  * styles a site receives, bound to the block type and written before every other shared style.

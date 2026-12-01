@@ -15,6 +15,7 @@ import {
   isLinkableUrl,
   walkNodes,
   type BlockNode,
+  type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import { writtenLinkName } from "@nextlyhq/blocks-react";
 
@@ -98,7 +99,10 @@ const ICON_UNLABELLED = {
 } as const;
 
 /** A Button with no words, or only vague ones. */
-function buttonFindings(node: BlockNode): PageCheckResult[] {
+function buttonFindings(
+  node: BlockNode,
+  classes: readonly NamedClass[] | undefined
+): PageCheckResult[] {
   if (bound(node, "ariaLabel")) return [];
   // A Screen reader label is what screen readers say in place of the words,
   // so it is the one judged where it is set.
@@ -122,7 +126,7 @@ function buttonFindings(node: BlockNode): PageCheckResult[] {
   // A Button showing only an icon, chosen or bound to a field: the icon is
   // hidden from screen readers, so only a Screen reader label can name it,
   // and that is where it opens.
-  if (label === "" && iconChosen(node)) {
+  if (label === "" && iconChosen(node, classes)) {
     return [
       {
         nodeId: node.id,
@@ -312,8 +316,9 @@ export const LINK_TEXT_CHECK: PageCheck = {
   run: page => {
     const found: PageCheckResult[] = [];
     walkNodes(page.drawn as BlockNode[], node => {
-      if (node.type === "core/button") found.push(...buttonFindings(node));
-      else if (node.type === "core/icon") found.push(...iconFindings(node));
+      if (node.type === "core/button") {
+        found.push(...buttonFindings(node, page.classes));
+      } else if (node.type === "core/icon") found.push(...iconFindings(node));
       else if (Object.hasOwn(LINKABLE_CONTAINERS, node.type)) {
         found.push(...containerFindings(node));
       } else found.push(...linkFindings(node));
