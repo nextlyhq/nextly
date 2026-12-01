@@ -315,7 +315,7 @@ export function RichTextButtonGroupPlugin({
       >
         <DialogHeader>
           <DialogTitle>
-            {editingNodeKey ? "Edit Button Group" : "Insert Button Group"}
+            {editingNodeKey ? "Edit button group" : "Add button group"}
           </DialogTitle>
           <DialogDescription>
             {editingNodeKey
@@ -479,7 +479,7 @@ export function RichTextButtonGroupPlugin({
           onCancel={() => handleOpenChange(false)}
           onConfirm={insertButtonGroup}
           confirmLabel={
-            editingNodeKey ? "Update Button Group" : "Insert Button Group"
+            editingNodeKey ? "Update button group" : "Add button group"
           }
           confirmDisabled={buttons.some(b => !b.text.trim() || !b.url.trim())}
         />

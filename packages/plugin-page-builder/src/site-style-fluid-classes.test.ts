@@ -159,7 +159,7 @@ describe("text styles following a change of the site's fluid range", () => {
         user: USER,
       });
     expect(run).toThrow(
-      "The fluid range wasn't changed, and nothing was saved: the text styles Lead and Big are locked, and their sizes follow the range. Unlock them first (Design → Type → Text styles, each style's menu → Unlock), then change the range again."
+      "The fluid range wasn't changed, and nothing was saved: the text styles Lead and Big are locked, and their sizes follow the range. Unlock them first (Design → Text → Text styles, each style's menu → Unlock), then change the range again."
     );
   });
 

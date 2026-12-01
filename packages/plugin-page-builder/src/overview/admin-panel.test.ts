@@ -132,7 +132,7 @@ describe("the Page Builder's panel", () => {
     );
     const checks = menu.filter(item => item.group === "checks");
 
-    expect(checks.map(item => item.label)).toEqual(["Bindings to fix"]);
+    expect(checks.map(item => item.label)).toEqual(["Connected fields to fix"]);
     const [bindings] = checks;
     expect(bindings?.badge).toEqual({
       attention: "page-builder/bindings-to-fix",
@@ -152,7 +152,7 @@ describe("the Page Builder's panel", () => {
       "Components",
       "Header & footer",
       "Collection templates",
-      "Bindings to fix",
+      "Connected fields to fix",
       "Fonts",
     ]);
     const fonts = menu.at(-1);

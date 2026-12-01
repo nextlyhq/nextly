@@ -10,7 +10,13 @@
  *
  * @module next-blocks-route
  */
-import { hashId, mayPaginateList } from "@nextlyhq/blocks-engine";
+import {
+  hashId,
+  mayPaginateList,
+  type NamedClass,
+  type SiteSheetInput,
+  type StyleCompileContext,
+} from "@nextlyhq/blocks-engine";
 import {
   cacheComponentsEnabled,
   cachedFind,
@@ -95,7 +101,7 @@ import {
   type PageRendererElementProps,
   type SharedRendererProps,
 } from "./page-read-stages";
-import { PageRenderer } from "./page-renderer";
+import { PageRenderer, sharedStyleInputs } from "./page-renderer";
 import { pageBindingRun } from "./prepare-document";
 
 /**
@@ -259,6 +265,24 @@ async function configuredSiteStylesFor(
     revalidate: await releaseBoundedRevalidate(window),
   });
   return read ?? undefined;
+}
+
+/**
+ * The read terms a page is drawn under: with the site's styles reconciled as
+ * the renderer reconciles them, so the preparation it reuses has each
+ * component copy wearing the block style its style property names.
+ */
+function drawnTermsOf(
+  terms: ReturnType<typeof readTermsOf>,
+  styleContext: StyleCompileContext | undefined,
+  siteStyles: SiteSheetInput | undefined
+): ReturnType<typeof readTermsOf> & {
+  readonly namedClasses?: readonly NamedClass[];
+} {
+  const namedClasses = sharedStyleInputs(styleContext, siteStyles).namedClasses;
+  return namedClasses === undefined || namedClasses === null
+    ? terms
+    : { ...terms, namedClasses };
 }
 
 /**
@@ -757,7 +781,11 @@ export function blocksRouteConfig(
       // route serves later pages (a Single's gives no addresses, so its list
       // shows one page and claims its own read); a list whose read cannot be
       // claimed draws no links, as the route serves none of its later pages.
-      const terms = readTermsOf(config, resolver);
+      const terms = drawnTermsOf(
+        readTermsOf(config, resolver),
+        styleContext,
+        siteStyles
+      );
       const staged = await readPageStages({
         terms,
         sources: routeReadSources({

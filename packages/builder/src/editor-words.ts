@@ -23,16 +23,16 @@ export const EDITOR_WORDS = {
   design: "Design",
   // The Design panel's tabs, by kind.
   colours: "Colors",
-  type: "Type",
+  type: "Text",
   spacing: "Spacing",
   styles: "Styles",
   variables: "Variables",
   sharedStyles: "Shared styles",
   blockStyles: "Block styles",
   fonts: "Fonts",
-  // The Type tab's section setting every page's text.
-  siteText: "Site text",
-  // The Type tab's named looks of text, which any block can wear.
+  // The Text tab's section setting every page's text.
+  siteText: "Default text",
+  // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
   sections: "Saved sections",
   content: "Content",
@@ -146,8 +146,7 @@ export const VARIABLE_LOSS_WORDS: Readonly<
  */
 export const DESIGN_ACTION_WORDS = {
   more: "More design actions",
-  importTokens: "Import design tokens…",
-  exportTokens: "Export design tokens (.json)",
+  // Import and export are the glossary's VARIABLE_WORDS.
   exportTokensHint: "DTCG 2025.10",
   exportFigma: "Export for Figma",
   copyCss: "Copy CSS variables",
@@ -325,3 +324,129 @@ export function fluidExampleParts(
     ` on a ${String(range.max)}px screen`,
   ];
 }
+
+/**
+ * The import preview's words for a file's colors: the groups it adds, the
+ * question where its colors without a group go, and the panel's message
+ * about what an import skipped, which stays until dismissed.
+ */
+export const IMPORT_COLOR_WORDS = {
+  newGroup: "New group",
+  withoutGroup: "Colors without a group",
+  putInto: "Put colors without a group in:",
+  newGroupOption: "New group…",
+  groupName: "Group name",
+  dismiss: "Dismiss",
+} as const;
+
+/**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
+} as const;
+
+/**
+ * A text style's editor in Design: its parts' names, the four cases as
+ * their buttons are named on hover and to assistive technology, and what a
+ * device with no size of its own says it draws.
+ */
+export const TEXT_STYLE_EDITOR_WORDS = {
+  name: "Name",
+  size: "Size",
+  lineHeight: "Line height",
+  letterSpacing: "Letter spacing",
+  weight: "Weight",
+  font: "Font",
+  case: "Case",
+  asTyped: "As typed",
+  uppercase: "Uppercase",
+  lowercase: "Lowercase",
+  capitalize: "Capitalize",
+  sample: "Sample",
+} as const;
+
+/**
+ * What a device's empty size field says it draws: "Same as Desktop (13)",
+ * or "Same as Desktop" where that device sets no size either.
+ */
+export function sameAsDevice(device: string, size: string | undefined): string {
+  return size === undefined || size === ""
+    ? `Same as ${device}`
+    : `Same as ${device} (${size})`;
+}
+
+/**
+ * A shared style opened in the style editor from Design: what it is, and
+ * what its edit reaches, as the bar says it ("Changes every block using
+ * Card look, on every page").
+ */
+export const SHARED_STYLE_EDITOR_WORDS = {
+  kind: "A shared style",
+  block: "block",
+} as const;
+
+/**
+ * A shared style row's ⋯ menu in Design. Rename, Lock, Where it's used and
+ * Remove open the style's details beside the row, where each is done.
+ */
+export const SHARED_STYLE_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  lock: "Lock",
+  unlock: "Unlock",
+  duplicate: "Duplicate",
+  whereUsed: "Where it’s used…",
+  remove: "Remove…",
+} as const;
+
+/**
+ * The word a copy of a style is named with: "Card look copy", then "Card
+ * look copy 2"; one for block styles, shared styles and text styles alike.
+ */
+export const STYLE_COPY_WORDS = {
+  copy: "copy",
+} as const;
+
+/**
+ * Design's font pickers and weight menus: the sections every font picker
+ * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
+ * a weight menu says of a weight the chosen font has no file for.
+ */
+export const FONT_PICK_WORDS = {
+  onThisSite: "On this site",
+  system: "System",
+  search: "Search fonts",
+  noMatch: "No fonts match this search.",
+  manage: "Manage fonts…",
+  notInFont: "Not in this font",
+  fakedWeight: "Browsers fake this weight",
+} as const;
+
+/** A site-wide font named with the font it is: "Body font (Inter)". */
+export function fontRoleNamed(
+  role: keyof Pick<typeof FONT_ROLE_WORDS, "body" | "heading">,
+  font: string | undefined
+): string {
+  const name = FONT_ROLE_WORDS[role];
+  return font === undefined || font === "" ? name : `${name} (${font})`;
+}
+
+/**
+ * The starter spacing steps and corner sizes a new site starts with: the
+ * empty Radius group's one-click add for a site that has none, the import
+ * preview's offer to drop them while they are unchanged and unused, and how
+ * a corner large enough to round any block reads.
+ */
+export const STARTER_VALUE_WORDS = {
+  add: "Add the starter spacing and radius",
+  removeOnImport: "Remove the starter spacing steps and corners",
+  removeOnImportNote:
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+  startersHeading: "Starter values",
+  pill: "pill",
+} as const;

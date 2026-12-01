@@ -21,7 +21,9 @@
  * A Menu with no link to draw draws nothing on the page a visitor is
  * served. Where an author is looking (the editor's canvas), it draws an empty
  * landmark box instead, which the editor draws its first question and its
- * empty state over.
+ * empty state over. A new site's starter Menu, made before the site had any
+ * page, draws grey sample links there instead, until its links are first
+ * written.
  *
  * @module blocks/menu
  */
@@ -29,6 +31,7 @@ import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
+import { PROP_ATTRIBUTE } from "../editor-markers";
 import { outlineAreaOf, outlineScreenSizesOf } from "../outline";
 
 import { INTERACTIVE } from "./categories";
@@ -42,6 +45,7 @@ import {
 import {
   everyLink,
   MENU_LINKS_PROP,
+  menuLabelProp,
   menuLinksOf,
   type MenuLink,
 } from "./menu-links";
@@ -107,6 +111,91 @@ function emptyMenu(
   );
 }
 
+/**
+ * The attribute on the sample links' list, which the editor's canvas greys
+ * and tags "Sample" by the rule it keeps for a Collection list's samples. Spelled
+ * as that block spells it; the canvas sheet's test draws both blocks to find
+ * it, so the spellings cannot drift apart unseen.
+ */
+const SAMPLE_ATTRIBUTE = "data-nx-list-sample";
+
+/** The room above the sample links that the canvas's "Sample" tag takes. */
+const SAMPLE_TAG_ROOM = "1.125rem";
+
+/** What the sample links read: stand-ins for the pages a site will have. */
+const SAMPLE_LABELS = ["Page 1", "Page 2", "Page 3"] as const;
+
+/**
+ * Whether a Menu draws sample links where an author is looking: one stored
+ * asking for them, whose links were never written. Any write of its links,
+ * even one that empties them, stores the list, so a Menu an author emptied
+ * shows the empty state, not samples.
+ */
+function drawsSamples(props: MenuProps): boolean {
+  return props.samplesWhenEmpty === true && props.links === undefined;
+}
+
+/**
+ * A starter Menu's sample links, where an author is looking: three grey
+ * stand-ins in a list laid out as the menu's links are, tagged "Sample" once
+ * by the canvas, as one stand-in menu. The list's top padding is the room
+ * the tag takes, so it never covers a word. Not links: there is nothing to
+ * follow and nothing is saved. Their layout is written on them, because the
+ * block's own rules are left out of the stylesheet while it holds no links.
+ * Only on the editor's canvas (`canvas` on the page's context), the page
+ * and its header alike: nothing on a page a visitor is served, and nothing
+ * in a working-draft preview, which shows the page as it will be published.
+ */
+function sampleMenu(
+  onCanvas: boolean,
+  className: string,
+  partClass: (part: string) => string,
+  name: string
+): ReactElement | null {
+  if (!onCanvas) return null;
+  return (
+    <nav className={className} aria-label={name}>
+      <ul
+        className={partClass("list")}
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: "1rem",
+          rowGap: "0.5rem",
+          listStyleType: "none",
+          margin: 0,
+          padding: 0,
+          paddingBlockStart: SAMPLE_TAG_ROOM,
+        }}
+        {...{ [SAMPLE_ATTRIBUTE]: "" }}
+      >
+        {SAMPLE_LABELS.map(label => (
+          <li key={label} className={partClass("item")}>
+            <span
+              className={partClass("link")}
+              style={{ display: "inline-flex", minHeight: "24px" }}
+            >
+              {label}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/**
+ * The menu's name for screen readers: the author's, else "Main menu" in the
+ * site header and "Menu" anywhere else.
+ */
+function menuNameOf(props: MenuProps, ctx: PageContext): string {
+  return (
+    text(props.ariaLabel).trim() ||
+    (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME)
+  );
+}
+
 /** A Menu's props, as stored. @experimental */
 export interface MenuProps {
   /** Its links, each a record `menuLinksOf` reads. */
@@ -125,6 +214,14 @@ export interface MenuProps {
   phoneMenuOpens?: "below" | "full";
   /** How its links are laid out: across (the default), or down. */
   direction?: "across" | "down";
+  /**
+   * Set by a new site's starter header on a Menu it made before the site had
+   * any page: while its links were never written, the editor's canvas draws
+   * grey sample links in its place, as a starter list of pages did. Never
+   * shown in the panel; the published page draws nothing for it.
+   * @experimental
+   */
+  samplesWhenEmpty?: boolean;
 }
 
 /** An entry a link names, by reference. */
@@ -264,11 +361,22 @@ async function renderMenu({
   partClass,
   ctx,
   node,
+  markProp,
 }: BlockRenderArgs<MenuProps>): Promise<ReactElement | null> {
   const links = menuLinksOf(props.links);
   // An empty menu draws nothing on the page: no empty landmark, and no
-  // sample link stands in. The canvas gets its box.
-  if (links.length === 0) return emptyMenu(ctx, className, "none");
+  // sample link stands in. The canvas gets its box, or a starter Menu's
+  // samples.
+  if (links.length === 0) {
+    return drawsSamples(props)
+      ? sampleMenu(
+          ctx.canvas === true,
+          className,
+          partClass,
+          menuNameOf(props, ctx)
+        )
+      : emptyMenu(ctx, className, "none");
+  }
   const pageRef = pageRefOf(ctx);
   // Every picked entry and the page's own, in one ask: the page's address
   // is what a typed link and the "Current area" look compare with.
@@ -296,11 +404,15 @@ async function renderMenu({
   );
   // Every link gone (each to a deleted or hidden page): nothing, as empty.
   if (items.length === 0) return emptyMenu(ctx, className, "hidden");
-  const name =
-    text(props.ariaLabel).trim() ||
-    (outlineAreaOf(ctx.outline) === "header" ? HEADER_MENU_NAME : MENU_NAME);
+  const name = menuNameOf(props, ctx);
   // What the menu's dropdowns and panel are named by, unique on the page.
   const stem = menuStemOf(node.id, ctx.itemPosition);
+  // Where the editor asked for node addresses (its canvas), each link's
+  // label is named by its link, as the canvas's own values are; nowhere else.
+  const labelMark =
+    markProp === undefined
+      ? undefined
+      : (id: string) => ({ [PROP_ATTRIBUTE]: menuLabelProp(id) });
   const list = (
     <ul className={partClass("list")}>
       {items.map((item, index) => (
@@ -310,6 +422,7 @@ async function renderMenu({
           stem={stem}
           index={index}
           partClass={partClass}
+          labelMark={labelMark}
         />
       ))}
     </ul>
@@ -457,6 +570,8 @@ export const menu: BlockDefinition<MenuProps, PageContext> = defineBlock({
       section: "Phone menu",
       label: "Show ☰ menu on",
       type: "select",
+      // Drawn by the editor with the site's own screen sizes among these.
+      display: "menu-phone-on",
       // The site's own screen sizes join these where the editor offers them;
       // left unset, the first screen size below Desktop.
       options: [PHONE_MENU_NEVER, PHONE_MENU_ALWAYS],

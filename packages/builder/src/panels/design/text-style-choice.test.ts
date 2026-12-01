@@ -154,6 +154,12 @@ describe("the site's text styles, as the picker lists them", () => {
     expect(second?.pair).toBe("12 / 1.4");
   });
 
+  it("says each one's Desktop size alone, read through its variables", () => {
+    const [first, second] = textStyleOptions(library, tokens, "light");
+    expect(first?.size).toBe("40");
+    expect(second?.size).toBe("12");
+  });
+
   it("lists nothing for a site with no text styles", () => {
     expect(textStyleOptions([card, outline], tokens, "light")).toEqual([]);
     expect(textStyleOptions(undefined, tokens, "light")).toEqual([]);

@@ -165,11 +165,16 @@ export async function openWithMeter(
 ): Promise<{ count: number; limit: number }> {
   await openBuilder(page, id, options);
   const settingsLine = page.locator('.nx-read-meter[data-place="settings"]');
-  await expect(settingsLine).toHaveText(/^Page data: \d+ of \d+/, {
-    timeout: 60_000,
-  });
+  await expect(settingsLine).toHaveText(
+    /^Content this page loads: \d+ of \d+/,
+    {
+      timeout: 60_000,
+    }
+  );
   const count = Number(
-    /Page data: (\d+) of/.exec((await settingsLine.textContent()) ?? "")?.[1]
+    /Content this page loads: (\d+) of/.exec(
+      (await settingsLine.textContent()) ?? ""
+    )?.[1]
   );
   // One past the count: near the limit (80% or more of it), with every read
   // the page makes still allowed, so the meter is "near", never "over".

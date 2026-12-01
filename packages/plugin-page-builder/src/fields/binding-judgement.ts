@@ -103,7 +103,7 @@ const MAX_SOURCES = 32;
 /** The issue a document binding more sources than one save reads gets. */
 const OVER_LIMIT = {
   code: "binding-sources-over-limit",
-  message: `This document binds more than ${String(MAX_SOURCES)} collections and Singles, more than one save can check. Bind fewer sources, or split the page.`,
+  message: `This document connects to more than ${String(MAX_SOURCES)} collections and Singles, more than one save can check. Connect to fewer sources, or split the page.`,
 } as const;
 
 /**
@@ -499,7 +499,7 @@ export async function composedBindingIssues(
     const component = componentOf.get(placedNodes.get(issue.nodeId) ?? "");
     return {
       code: issue.code,
-      message: `${component === undefined ? "A component" : `Component "${component}"`}, as this page places it, holds a binding this page can't fill. ${issue.message}`,
+      message: `${component === undefined ? "A component" : `Component "${component}"`}, as this page places it, holds a connection this page can't fill. ${issue.message}`,
     };
   });
 }

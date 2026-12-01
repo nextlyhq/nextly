@@ -148,6 +148,10 @@ const ITEM = `.${blockTypeClassName("core/accordion-item")}`;
 const GAP = `.${CHILD_GAP_CLASS}`;
 const WRAPPER = `.${blockPartClassName("core/accordion-item", "disclosure")}`;
 const BODY = `.${blockPartClassName("core/accordion-item", "body")}`;
+const DIVIDER = `:where(.${blockTypeClassName("core/divider")})`;
+/** The Divider's line, as its defaults draw it then and now. */
+const DIVIDER_LINE =
+  "border-color: var(--site-color-border); border-style: solid; border-block-end-width: 0; border-block-start-width: 1px; border-inline-end-width: 0; border-inline-start-width: 0";
 
 describe("a page stored before the standard groups", () => {
   it("compiles as it did, the blocks in a question's body spaced as they were", () => {
@@ -172,11 +176,22 @@ describe("a page stored before the standard groups", () => {
       .replace(
         `:where(${ITEM})`,
         `:where(${ITEM}, ${ITEM}${WRAPPER} > ${BODY})`
+      )
+      // Since the sheet was held, the Divider's defaults fill its parent's
+      // width and give way first in a Row (\`divider-fills.test.tsx\`).
+      .replace(
+        `${DIVIDER} { ${DIVIDER_LINE}; margin-block-end: 0; margin-block-start: 0 }`,
+        `${DIVIDER} { ${DIVIDER_LINE}; flex-shrink: 1000000; margin-block-end: 0; margin-block-start: 0; width: 100%; --nx-sized-width: 1 }`
       );
     // Each rewritten rule is in the old sheet exactly once, so the rewrite
     // reaches the one rule it means and none goes missing.
     expect(BEFORE.split(flowBefore)).toHaveLength(2);
     expect(BEFORE.split(`:where(${ITEM})`)).toHaveLength(2);
+    expect(
+      BEFORE.split(
+        `${DIVIDER} { ${DIVIDER_LINE}; margin-block-end: 0; margin-block-start: 0 }`
+      )
+    ).toHaveLength(2);
     expect(sheetOf(STORED_PAGE)).toBe(expected);
   });
 });

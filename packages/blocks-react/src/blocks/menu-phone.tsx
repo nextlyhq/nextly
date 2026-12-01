@@ -23,13 +23,20 @@
  * `@supports selector(:popover-open)` block turns the list into the panel.
  *
  * "Below the header" places the panel under the site header with CSS anchor
- * positioning, for a menu in it. A menu elsewhere, which may sit anywhere
+ * positioning, for a menu in it: under the block holding the menu, the
+ * header's top block or its landmark, whichever ends lowest, so under the
+ * bar whichever block is Sticky, Fixed or Absolute, and never above the
+ * window's top. A menu elsewhere, which may sit anywhere
  * down the screen, and a browser without anchor positioning (Safari 18),
  * open the panel from the window's top.
  *
  * @module blocks/menu-phone
  */
-import type { BlockPart, BreakpointDef } from "@nextlyhq/blocks-engine";
+import {
+  PAGE_ROOT_CLASS,
+  type BlockPart,
+  type BreakpointDef,
+} from "@nextlyhq/blocks-engine";
 import type { ReactElement, ReactNode } from "react";
 
 import { ANCHOR_SUPPORT, POPOVER_SUPPORT } from "./menu-dropdown";
@@ -47,9 +54,10 @@ function usableWidth(width: number | undefined): width is number {
 }
 
 /**
- * Where "☰" shows, from the author's choice and the site's screen sizes:
+ * The screen size "☰" shows at and below, from the author's choice and the
+ * site's screen sizes:
  * - "Never" and "All screen sizes" as they say;
- * - a screen size the site has, at its width and below;
+ * - a screen size the site has;
  * - none chosen, or one the site no longer has: the default, the first
  *   screen size below Desktop (the widest that has a width), so a menu
  *   follows a site that changes its sizes;
@@ -57,19 +65,43 @@ function usableWidth(width: number | undefined): width is number {
  *   drawn on its own): never, so the links show at every width rather than
  *   at a width made up here.
  *
+ * The one rule: the width the rules are written at ({@link phoneMenuWidthOf}),
+ * the choice the editor shows, and where a removed size's Menus go are all
+ * read from it.
+ *
+ * @experimental
+ */
+export function phoneMenuSizeOf(
+  choice: unknown,
+  sizes: readonly BreakpointDef[] | undefined
+): BreakpointDef | "never" | "all" {
+  if (choice === PHONE_MENU_NEVER) return "never";
+  if (choice === PHONE_MENU_ALWAYS) return "all";
+  const widths = (sizes ?? []).filter(size => usableWidth(size.maxWidth));
+  const chosen = widths.find(size => size.id === choice);
+  if (chosen !== undefined) return chosen;
+  let widest: BreakpointDef | undefined;
+  for (const size of widths) {
+    if (widest === undefined || (size.maxWidth ?? 0) > (widest.maxWidth ?? 0)) {
+      widest = size;
+    }
+  }
+  return widest ?? "never";
+}
+
+/**
+ * Where "☰" shows: never, at every width, or at the width of the screen size
+ * {@link phoneMenuSizeOf} answers, and below.
+ *
  * @experimental
  */
 export function phoneMenuWidthOf(
   choice: unknown,
   sizes: readonly BreakpointDef[] | undefined
 ): PhoneMenuWidth {
-  if (choice === PHONE_MENU_NEVER) return "never";
-  if (choice === PHONE_MENU_ALWAYS) return "all";
-  const widths = (sizes ?? []).filter(size => usableWidth(size.maxWidth));
-  const chosen = widths.find(size => size.id === choice);
-  if (chosen?.maxWidth !== undefined) return chosen.maxWidth;
-  const widest = Math.max(0, ...widths.map(size => size.maxWidth ?? 0));
-  return widest > 0 ? widest : "never";
+  const size = phoneMenuSizeOf(choice, sizes);
+  if (size === "never" || size === "all") return size;
+  return size.maxWidth ?? "never";
 }
 
 /** The markers the rules select by. */
@@ -81,8 +113,35 @@ const CLOSE = "data-nx-menu-close";
 const PANEL = "data-nx-menu-panel";
 const BARS = "data-nx-menu-bars";
 
-/** The site header's anchor name, given by the rules below. */
+/**
+ * The anchors "Below the header" places the panel under, the lowest bottom of
+ * the three, given by the rules below. Not only the `<header>` landmark: a
+ * Fixed or Absolute bar takes no room in it, so it is 0px tall at the page's
+ * top, and a Fixed bar stays on screen while the landmark scrolls away.
+ *
+ * - The panel's own anchor: the block the menu sits in, the bar wherever a
+ *   header puts it, positioned or not. Firefox shifts a panel by its own
+ *   anchor's scroll, and places a Fixed anchor named in `anchor()` as if it
+ *   scrolled, so the block most likely to be Fixed is this one.
+ */
 const HEADER_ANCHOR = "--nx-site-header";
+
+/** The header's top block holding the menu: its whole bar, padding and all. */
+const BAR_ANCHOR = "--nx-site-header-bar";
+
+/**
+ * The landmark: a host's own padding or rule on it ends the header below
+ * the bar.
+ */
+const REGION_ANCHOR = "--nx-site-header-region";
+
+const BELOW = `[${OPENS}="below"]`;
+
+/** The block a menu that opens below the header sits in. */
+const MENU_HOLDER = `[data-nextly-region="header"] :has(>${BELOW})`;
+
+/** The header's top block holding such a menu. */
+const HEADER_BAR = `[data-nextly-region="header"]>.${PAGE_ROOT_CLASS}>:is(${BELOW},:has(${BELOW}))`;
 
 /**
  * The rules every menu shares, hoisted once per page:
@@ -91,8 +150,9 @@ const HEADER_ANCHOR = "--nx-site-header";
  *   passing on the menu's own text colour, not the one a browser gives a
  *   popover;
  *   Direction's "Down" lays the links in a column;
- * - with popover, the site header named as the anchor "Below the header"
- *   places the panel under. The rules that make the wrapper a panel at all
+ * - with popover, the block holding the menu, the header's top block holding
+ *   it and its landmark named as the anchors "Below the header" places the
+ *   panel under. The rules that make the wrapper a panel at all
  *   are each width's ({@link phoneWidthCss}).
  */
 const MENU_PHONE_CSS: string = [
@@ -100,7 +160,7 @@ const MENU_PHONE_CSS: string = [
   `[${PANEL}]{display:contents;color:inherit}`,
   `[${DOWN}] ul:not([popover]){flex-direction:column;align-items:flex-start}`,
   `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
-  `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
+  `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${REGION_ANCHOR}}${HEADER_BAR}{anchor-name:${BAR_ANCHOR}}${MENU_HOLDER}{anchor-name:${HEADER_ANCHOR}}}`,
 ].join("");
 
 /** A width's key: the hoisted rules are shared by every menu at one width. */
@@ -146,7 +206,11 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
         `${panel}{color:var(--nx-pb-menu-panel-color);--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial}`,
         `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
         `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;height:100dvh;max-height:none}`,
-        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);bottom:0;height:auto;max-height:none}}`,
+        // Under the block holding the menu, the header's top block or the
+        // landmark, whichever ends lowest, and never above the window's
+        // top: a header scrolled away would put "Close" and the first links
+        // off screen.
+        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:max(0px,anchor(bottom,0px),anchor(${BAR_ANCHOR} bottom,0px),anchor(${REGION_ANCHOR} bottom,0px));bottom:0;height:auto;max-height:none}}`,
         `${panel}>[${CLOSE}]{display:flex;align-items:center;margin-block:0 .5rem;margin-inline:auto 0;min-height:44px;min-width:44px}`,
         `${panel}>ul{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:0}`,
         `${panel} ul a,${panel} summary{min-height:44px}`,

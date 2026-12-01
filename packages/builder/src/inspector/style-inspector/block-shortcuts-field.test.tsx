@@ -232,7 +232,7 @@ describe("a Section's Min height, with Full screen", () => {
       breakpoint: BASE_BREAKPOINT,
     };
 
-    it("shows the Hero's 60 vh in Min height, from Hero", () => {
+    it("shows the Hero's 60 vh in Min height, from Hero style", () => {
       mountWorn(undefined, [fromHero]);
       open("Size");
       const field = document.querySelector('[data-property="minHeight"]')!;
@@ -241,9 +241,10 @@ describe("a Section's Min height, with Full screen", () => {
       expect(input.value).toBe("");
       expect(input.placeholder).toBe("60");
       expect(field.textContent).toContain("vh");
-      // "60 vh · Hero": the tag names the block style the value comes from.
+      // "60 vh · Hero style": the tag names the block style the value
+      // comes from.
       const tag = field.querySelector("[data-source-tag]");
-      expect(tag?.textContent).toBe("Hero");
+      expect(tag?.textContent).toBe("Hero style");
       expect(tag?.getAttribute("aria-label")).toBe(
         "Comes from Hero block style"
       );
@@ -343,6 +344,18 @@ describe("a Button's Size and Full width", () => {
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toContain("padding-block-start: 10px");
     expect(tip.textContent).toContain("padding-inline-end: 30px");
+  });
+
+  it("draws its choices in a row that moves them under the label when they don't fit", () => {
+    // Custom makes four choices, too wide beside the label in a narrow
+    // panel; the row's rule moves them under it rather than cutting the
+    // label to a few letters (styles/panel-room-styles.test.ts).
+    mount("core/button", { base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } } });
+    open("Size");
+    const row = screen
+      .getByRole("radio", { name: "Custom" })
+      .closest(".nx-inspector__field");
+    expect(row?.classList.contains("nx-inspector__field--choices")).toBe(true);
   });
 
   it("draws no Custom choice while a size is chosen", () => {

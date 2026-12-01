@@ -73,6 +73,14 @@ describe("a colour's notes", () => {
       )
     ).toContain("grid-column: 1 / -1");
   });
+
+  it("sit the same way under a copy's Style row, below its label and menu", () => {
+    const notes = ruleBody(
+      ".nx-inspector__field--exposed > .nx-style-inspector__colour-notes"
+    );
+    expect(notes).toContain("grid-column: 1 / -1");
+    expect(notes).toContain("grid-row: 2");
+  });
 });
 
 describe("the minimum and maximum of a dimension", () => {
@@ -94,5 +102,28 @@ describe("the minimum and maximum of a dimension", () => {
     expect(FLAT.split(WIDE)[0]).toContain(
       "> .nx-setting > * { flex: 1 1 100%;"
     );
+  });
+});
+
+describe("a shortcut's choices beside its label", () => {
+  const ROW =
+    ".nx-style-inspector .nx-inspector__field.nx-inspector__field--choices";
+
+  it("move under the label where they don't fit beside it", () => {
+    const row = ruleBody(ROW);
+    expect(row).toContain("display: flex");
+    expect(row).toContain("flex-wrap: wrap");
+  });
+
+  it("never cut the label to make room, and keep it to the label column", () => {
+    const label = ruleBody(`${ROW} > .nx-inspector__field-name`);
+    expect(label).toContain("flex: 1000 0 auto");
+    expect(label).toContain("max-inline-size: 7.5rem");
+  });
+
+  it("keep each choice's words whole, and end where a reset's slot begins", () => {
+    const choices = ruleBody(`${ROW} > .nx-segment`);
+    expect(choices).toContain("flex: 1 0 auto");
+    expect(choices).toContain("margin-inline-end: 2rem");
   });
 });

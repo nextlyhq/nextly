@@ -628,7 +628,7 @@ describe("a block style's states and devices, in the style editor", () => {
       screen
         .getByRole("group", { name: "Editing Ghost" })
         .querySelector(".nx-look-bar__note")?.textContent
-    ).toBe("Changes every Button using Ghost on every page");
+    ).toBe("Changes every Button using Ghost, on every page");
   });
 
   it("offers Normal, Hover, Focus and Pressed, and names the device the top bar edits", async () => {

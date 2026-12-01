@@ -130,7 +130,7 @@ describe("the rows", () => {
       .map(h => h.textContent);
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
-      "Site text",
+      "Default text",
       "Screen sizes for fluid text",
       "Colors",
       "Type scale",
@@ -695,7 +695,7 @@ describe("the read-only view", () => {
     expect(screen.queryByRole("menuitem", { name: /Import/ })).toBeNull();
     expect(
       screen.getByRole("menuitem", {
-        name: "Export design tokens (.json), DTCG 2025.10",
+        name: "Export variables (.json), DTCG 2025.10",
       })
     ).toBeDefined();
   });
@@ -803,8 +803,8 @@ describe("import and export", () => {
         .getAllByRole("menuitem")
         .map(item => item.getAttribute("aria-label") ?? item.textContent)
     ).toEqual([
-      "Import design tokens\u2026",
-      "Export design tokens (.json), DTCG 2025.10",
+      "Import variables\u2026",
+      "Export variables (.json), DTCG 2025.10",
       "Export for Figma",
       "Copy CSS variables",
     ]);
@@ -835,7 +835,7 @@ describe("import and export", () => {
       value: () => Promise.resolve(contents),
     });
     const input = screen.getByLabelText("Choose variable files to import");
-    // Reached only through the menu's "Import design tokens…": a reader browsing
+    // Reached only through the menu's "Import variables…": a reader browsing
     // the panel meets one way to import, not a second bare file control.
     expect(input.getAttribute("aria-hidden")).toBe("true");
     expect(input.tabIndex).toBe(-1);
@@ -1312,7 +1312,7 @@ describe("an export after an import's refusal", () => {
       </>
     );
     await chooseFile("broken.json", "{");
-    const refusal = await screen.findByText(/not valid JSON/);
+    const refusal = await screen.findByText(/can't be read/);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
       { key: "Enter" }
@@ -1689,17 +1689,58 @@ describe("a Design tab's view of the variables", () => {
     expect(screen.queryByRole("button", { name: /^Space 4/ })).toBeNull();
   });
 
-  it("links How text works from the Type tab, opening the docs page in a new tab", () => {
+  it("links How text works from Default text's header, opening the docs page in a new tab", () => {
     render(<Folding groups={DESIGN_TAB_GROUPS.type} />);
     const link = screen.getByRole("link", { name: "How text works" });
     expect(link.getAttribute("href")).toBe(HOW_TEXT_WORKS_DOCS_HREF);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noreferrer");
-    // First in the tab's own part, before Site text.
-    const siteText = screen.getByRole("region", { name: "Site text" });
+    // On the section's header row, after its heading: not a line of its own.
+    const head = link.parentElement;
+    expect(head?.classList.contains("nx-vars__group-head")).toBe(true);
+    expect(head?.closest("section")?.getAttribute("data-group")).toBe(
+      "site-text"
+    );
+    expect(head?.lastElementChild).toBe(link);
+  });
+
+  it("lists the Text tab's sections in order: Default text, the screen sizes, then the type sizes", () => {
+    render(<Folding groups={DESIGN_TAB_GROUPS.type} />);
     expect(
-      link.compareDocumentPosition(siteText) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+      [...document.querySelectorAll("section[data-group]")].map(section =>
+        section.getAttribute("data-group")
+      )
+    ).toEqual(["site-text", "fluid-range", "type"]);
+  });
+
+  it("folds Default text and the screen sizes, which say what they hold while folded", () => {
+    render(
+      <Folding
+        groups={DESIGN_TAB_GROUPS.type}
+        initiallyFolded={["site-text", "fluid-range"]}
+      />
+    );
+    const siteText = screen.getByRole("button", {
+      name: /^Default text, \d+$/,
+    });
+    expect(siteText.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByRole("button", { name: /^Default text: Body/ })
+    ).toBeNull();
+    // "How text works" stays on the header, in the summary's place.
+    expect(screen.getByRole("link", { name: "How text works" })).toBeTruthy();
+    const range = screen.getByRole("button", {
+      name: "Screen sizes for fluid text, 2",
+    });
+    expect(range.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Starts growing at")).toBeNull();
+    const box = range.closest("section")!;
+    expect(box.querySelector(".nx-vars__group-summary")?.textContent).toBe(
+      "360 → 1280px"
+    );
+    fireEvent.click(range);
+    expect(screen.getByLabelText("Starts growing at")).toBeTruthy();
+    expect(box.querySelector(".nx-vars__group-summary")).toBeNull();
   });
 
   it("links How text works from no other tab", () => {

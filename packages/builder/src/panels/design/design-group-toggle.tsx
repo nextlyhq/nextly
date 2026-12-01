@@ -23,6 +23,85 @@ import {
 import { swatchStyle } from "./variable-swatch";
 
 /**
+ * Which of the Design panel's groups the author folded, by group id, and
+ * the way to fold or open one. The host keeps it, so a group stays folded
+ * for that author across reloads.
+ */
+export interface GroupFolds {
+  /** Whether a group is folded, by its id: a set, or a rule over the ids. */
+  readonly folded: Pick<ReadonlySet<string>, "has">;
+  readonly onFold: (group: string, folded: boolean) => void;
+}
+
+/** A section's fold: whether it is folded, and the way to fold or open it. */
+export interface SectionFold {
+  readonly folded: boolean;
+  /** Absent while it cannot fold, as during a search. */
+  readonly onToggle: (() => void) | undefined;
+}
+
+/**
+ * A section's fold, kept under `key` in the author's folds: a search opens
+ * it and folds nothing, as it does every variable group. Without folds, the
+ * section doesn't fold.
+ */
+export function sectionFold(
+  folds: GroupFolds | undefined,
+  key: string,
+  searching = false
+): SectionFold | undefined {
+  if (folds === undefined) return undefined;
+  const folded = !searching && folds.folded.has(key);
+  return {
+    folded,
+    onToggle: searching ? undefined : () => folds.onFold(key, !folded),
+  };
+}
+
+/**
+ * The heading of a Design section another part of the panel draws (the
+ * fonts, the text styles, the site's text, the fluid screen sizes): its
+ * name, or, where it folds, the same fold button as a variable group's,
+ * and what it shows of itself while folded.
+ */
+export function SectionHeading({
+  id,
+  heading,
+  count,
+  fold,
+  summary,
+}: {
+  id: string;
+  heading: string;
+  count: number;
+  fold: SectionFold | undefined;
+  /** What it shows beside its name while folded; for sight only. */
+  summary?: string | undefined;
+}): React.JSX.Element {
+  return (
+    <>
+      <h3 className="nx-vars__group-name" id={id}>
+        {fold === undefined ? (
+          heading
+        ) : (
+          <GroupToggle
+            heading={heading}
+            count={count}
+            open={!fold.folded}
+            onToggle={fold.onToggle}
+          />
+        )}
+      </h3>
+      {fold?.folded === true && summary !== undefined ? (
+        <span className="nx-vars__group-summary" aria-hidden="true">
+          {summary}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/**
  * A Design group's heading as the button that folds it, with how many it
  * holds. Exported so every Design group folds the same way, the ones other
  * panels draw included.

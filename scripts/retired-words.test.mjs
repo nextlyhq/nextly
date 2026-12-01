@@ -95,6 +95,11 @@ const ALLOWED = [
     why: "The stored style record's checks, read by a developer writing the record, which name its stored keys (tokens, breakpoints, viewport, colour values).",
   },
   {
+    place: "packages/plugin-page-builder/src/site-style-storage.ts",
+    rules: ["token", "viewport"],
+    why: "The stored site style's field descriptions, read by a developer writing the record, which spell its stored keys (tokens, $token, viewport) in the shapes they document.",
+  },
+  {
     place: "packages/plugin-page-builder/src/default-layout/seed-names.ts",
     rules: ["header-footer-main"],
     why: "The seeded header & footer's stored title. Wherever the default is picked or listed it reads Site default; this name is shown only in its own settings.",

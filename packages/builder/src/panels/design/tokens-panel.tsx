@@ -49,7 +49,6 @@ import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
 import { DESIGN_ORDER_WORDS } from "../../editor-words";
-import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
 
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
@@ -66,14 +65,23 @@ import {
   GroupSummary,
   GroupToggle,
   OwnSearch,
+  sectionFold,
+  type GroupFolds,
+  type SectionFold,
   ViewBody,
   markOf,
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeBox } from "./fluid-range-box";
+import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
-import { SiteTextSection } from "./site-text-panel";
+import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
+import {
+  StarterValues,
+  StarterValuesAdd,
+  type StarterViewInputs,
+  useStarterView,
+} from "./starter-values";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
   SPACING_STEPS_GROUP,
@@ -217,18 +225,14 @@ export interface TokensPanelProps {
    * @experimental Settles with the Colours tab's clean-up.
    */
   onCleanUp?: CleanUpColours;
+  /**
+   * The host's starter spacing steps and corner sizes, which the empty
+   * Radius group offers to add in one click. Absent: not offered.
+   */
+  starter?: readonly SiteToken[];
 }
 
-/**
- * Which of the Design panel's groups the author folded, by group id, and
- * the way to fold or open one. The host keeps it, so a group stays folded
- * for that author across reloads.
- */
-export interface GroupFolds {
-  /** Whether a group is folded, by its id: a set, or a rule over the ids. */
-  readonly folded: Pick<ReadonlySet<string>, "has">;
-  readonly onFold: (group: string, folded: boolean) => void;
-}
+export type { GroupFolds } from "./design-group-toggle";
 
 /** The Design panel's header controls, and the mode its views show. */
 export interface VariablesHeader {
@@ -298,6 +302,9 @@ function OwnHeader(props: TokensPanelProps): React.JSX.Element {
     onChange: props.onChange,
     currentTokens: props.currentTokens,
     readOnly: props.readOnly ?? false,
+    ...(props.starter === undefined
+      ? {}
+      : { starter: { values: props.starter, usage: props.usage } }),
     ...(props.prefersDark === undefined
       ? {}
       : { prefersDark: props.prefersDark }),
@@ -396,9 +403,13 @@ function VariablesView({
         }
         overlays={placedOverlays(placed, header)}
       >
-        <TypeTabHelp groups={hosted.groups} />
+        {/* The Text tab's sections after its fonts and text styles, which
+            other parts draw above this view: Default text, then the screen
+            sizes fluid text grows between, then the type sizes and the
+            font and weight values. */}
         <TypeTabSiteText
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, SITE_TEXT_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
@@ -409,6 +420,7 @@ function VariablesView({
         />
         <TypeTabRange
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, FLUID_RANGE_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
@@ -445,6 +457,12 @@ function VariablesView({
             focus,
             hidden,
             marksBuiltIn,
+            starter: {
+              starter: hosted.starter,
+              usedOnPage: hosted.usedOnPage,
+              currentTokens,
+              onChange,
+            },
           })}
         />
         <ColoursTabEnd
@@ -455,29 +473,6 @@ function VariablesView({
         />
       </ViewBody>
     </div>
-  );
-}
-
-/**
- * "How text works", first where the view lists the type scale: the docs page
- * on how its parts fit together, in a new tab so the panel stays as it was.
- * Drawn as "Manage fonts…" above it is, a target at least 24px tall.
- */
-function TypeTabHelp({
-  groups,
-}: {
-  groups: readonly VariableGroup[] | undefined;
-}): React.JSX.Element | null {
-  if (groups !== undefined && !groups.includes("type")) return null;
-  return (
-    <a
-      className="nx-vars__link nx-fonts-manage"
-      href={HOW_TEXT_WORKS_DOCS_HREF}
-      target="_blank"
-      rel="noreferrer"
-    >
-      How text works
-    </a>
   );
 }
 
@@ -505,15 +500,22 @@ function TypeTabRange({
   tokens,
   onChange,
   readOnly,
+  fold,
 }: {
   groups: readonly VariableGroup[] | undefined;
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
+  fold: SectionFold | undefined;
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeBox tokens={tokens} onChange={onChange} readOnly={readOnly} />
+    <FluidRangeBox
+      tokens={tokens}
+      onChange={onChange}
+      readOnly={readOnly}
+      fold={fold}
+    />
   );
 }
 
@@ -570,6 +572,11 @@ function rowsHostOf({
 /** What every row of the view is drawn from, and what its editor reports to. */
 interface RowsHost {
   readonly tokens: SiteTokenSet;
+  /**
+   * What the rows take from the starter values: which built-ins are listed
+   * only while used, and the empty Radius group's one-click add.
+   */
+  readonly starter: StarterViewInputs;
   readonly mode: TokenMode;
   readonly readOnly: boolean;
   /** The row whose editor is open. */
@@ -597,7 +604,7 @@ interface RowsHost {
 
 /** The groups a search leaves, or that none match. */
 function VariableGroups({
-  shown,
+  shown: matched,
   searching,
   folds,
   onAdd,
@@ -613,6 +620,13 @@ function VariableGroups({
   onAdd: OnAddTo;
   rows: RowsHost;
 }): React.JSX.Element {
+  // Without the built-ins listed only while used, where nothing uses them.
+  const { listed: shown, starter } = useStarterView({
+    ...rows.starter,
+    matched,
+    usage: rows.usage,
+    open: rows.openKey,
+  });
   const colours = useColourGroupHost(
     rows.tokens,
     rows.readOnly,
@@ -631,86 +645,88 @@ function VariableGroups({
     return <p className="nx-vars__note">No variables match this search.</p>;
   }
   return (
-    <ColourGroupHostContext.Provider
-      value={{
-        ...colours,
-        onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
-        onNamed: (from, to) => namedOpen(folds, from, to),
-      }}
-    >
-      <ValueOrderContext.Provider
+    <StarterValues.Provider value={starter}>
+      <ColourGroupHostContext.Provider
         value={{
-          tokens: rows.tokens,
-          commit: rows.commitFrom(VALUE_ORDER_KEY),
-          dragging,
-          setDragging,
-          // A moved row stays in its list: focus follows it there.
-          onMoved: keepAndFocus,
+          ...colours,
+          onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
+          onNamed: (from, to) => namedOpen(folds, from, to),
         }}
       >
-        {shown
-          .flatMap(group =>
-            sectionsOf(
-              group,
-              rows.tokens,
-              searching,
-              colours.pending,
-              rows.hidden
+        <ValueOrderContext.Provider
+          value={{
+            tokens: rows.tokens,
+            commit: rows.commitFrom(VALUE_ORDER_KEY),
+            dragging,
+            setDragging,
+            // A moved row stays in its list: focus follows it there.
+            onMoved: keepAndFocus,
+          }}
+        >
+          {shown
+            .flatMap(group =>
+              sectionsOf(
+                group,
+                rows.tokens,
+                searching,
+                colours.pending,
+                rows.hidden
+              )
             )
-          )
-          .map(section => (
-            <React.Fragment key={section.key}>
-              <Group
-                group={section.group}
-                heading={section.heading}
-                entries={section.entries}
-                searching={searching}
-                folds={folds}
-                readOnly={rows.readOnly}
-                kept={[rows.openKey, moved]}
-                onAdd={onAdd}
-                named={section.named}
-                part={section.part}
-                summary={
-                  <GroupSummary
-                    group={section.group}
-                    entries={section.entries}
-                    tokens={rows.tokens}
-                    mode={rows.mode}
-                  />
-                }
-              >
-                {(entry: VariableEntry) => (
-                  <VariableRow
-                    key={entry.row.key}
-                    entry={entry}
-                    tokens={rows.tokens}
-                    mode={rows.mode}
-                    suppliedOf={rows.suppliedOf}
-                    readOnly={rows.readOnly}
-                    open={rows.openKey === entry.row.key}
-                    onOpenChange={open => rows.toggle(entry.row.key, open)}
-                    onChange={rows.commitFrom(entry.row.key)}
-                    onDuplicate={() => rows.duplicate(entry)}
-                    fresh={
-                      rows.fresh === entry.row.key
-                        ? { marked: rows.held === entry.row.key }
-                        : undefined
-                    }
-                    usage={rows.usage}
-                    reach={rowReach(entry, rows.usage)}
-                    builtIn={
-                      rows.marksBuiltIn &&
-                      rows.suppliedOf(entry.row.identity) !== undefined
-                    }
-                    onRemoved={() => rows.onRemoved(entry.row.key)}
-                  />
-                )}
-              </Group>
-            </React.Fragment>
-          ))}
-      </ValueOrderContext.Provider>
-    </ColourGroupHostContext.Provider>
+            .map(section => (
+              <React.Fragment key={section.key}>
+                <Group
+                  group={section.group}
+                  heading={section.heading}
+                  entries={section.entries}
+                  searching={searching}
+                  folds={folds}
+                  readOnly={rows.readOnly}
+                  kept={[rows.openKey, moved]}
+                  onAdd={onAdd}
+                  named={section.named}
+                  part={section.part}
+                  summary={
+                    <GroupSummary
+                      group={section.group}
+                      entries={section.entries}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                    />
+                  }
+                >
+                  {(entry: VariableEntry) => (
+                    <VariableRow
+                      key={entry.row.key}
+                      entry={entry}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                      suppliedOf={rows.suppliedOf}
+                      readOnly={rows.readOnly}
+                      open={rows.openKey === entry.row.key}
+                      onOpenChange={open => rows.toggle(entry.row.key, open)}
+                      onChange={rows.commitFrom(entry.row.key)}
+                      onDuplicate={() => rows.duplicate(entry)}
+                      fresh={
+                        rows.fresh === entry.row.key
+                          ? { marked: rows.held === entry.row.key }
+                          : undefined
+                      }
+                      usage={rows.usage}
+                      reach={rowReach(entry, rows.usage)}
+                      builtIn={
+                        rows.marksBuiltIn &&
+                        rows.suppliedOf(entry.row.identity) !== undefined
+                      }
+                      onRemoved={() => rows.onRemoved(entry.row.key)}
+                    />
+                  )}
+                </Group>
+              </React.Fragment>
+            ))}
+        </ValueOrderContext.Provider>
+      </ColourGroupHostContext.Provider>
+    </StarterValues.Provider>
   );
 }
 
@@ -1233,6 +1249,11 @@ function Group({
           {children}
         </GroupRows>
       )}
+      <StarterValuesAdd
+        group={group}
+        shown={!folded && !searching && entries.length === 0}
+        readOnly={readOnly}
+      />
       {readOnly ? null : (
         <GroupEnd
           group={group}

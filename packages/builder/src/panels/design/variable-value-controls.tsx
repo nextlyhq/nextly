@@ -29,7 +29,6 @@ import {
   Select,
   SelectContent,
   SelectItem,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
@@ -62,6 +61,7 @@ import {
   startingSizes,
   type FluidHook,
 } from "./fluid-popover";
+import { FontWeightItems } from "./font-choice-menu";
 import { FontChoicesContext, FontFamilyField } from "./font-family-field";
 import { NAMED_WEIGHTS, weightName, weightsDrawn } from "./font-library";
 import { typeScaleProperty } from "./tokens-studio";
@@ -520,6 +520,7 @@ export function SizeModes({
         <SizeInput
           label={field.label}
           value={field.value}
+          placeholder={field.placeholder}
           readOnly={field.readOnly}
           refusedBy={field.refusedBy}
           onCommit={field.onCommit}
@@ -990,22 +991,6 @@ function useManageFonts(
   };
 }
 
-/**
- * The named weights in the order a weight menu lists them: those some face on
- * the site draws, then the rest, each list lightest first. All of them, in
- * order, while the site's fonts are not known.
- */
-function weightOrder(drawn: ReadonlySet<number> | undefined): {
-  ours: readonly number[];
-  others: readonly number[];
-} {
-  if (drawn === undefined) return { ours: NAMED_WEIGHTS, others: [] };
-  return {
-    ours: NAMED_WEIGHTS.filter(weight => drawn.has(weight)),
-    others: NAMED_WEIGHTS.filter(weight => !drawn.has(weight)),
-  };
-}
-
 /** A stored weight in words: `Bold 700`, or the value itself when unnamed. */
 function shownWeight(value: string): string {
   const weight = Number(value);
@@ -1014,9 +999,11 @@ function shownWeight(value: string): string {
 
 /**
  * A weight variable, by name: "Thin 100" to "Black 900", the weights the
- * site's fonts have first and the others marked, since text set at one of
- * them is drawn by the browser from the nearest weight it has. A stored
- * weight with no name (`450`) still shows, and stays chosen.
+ * site's fonts have first and the others under "Not in this font", each
+ * marked as faked, since text set at one of them is drawn by the browser
+ * from the nearest weight it has. A weight variable names no font, so its
+ * fonts are the site's: a weight none of them has is in none of them. A
+ * stored weight with no name (`450`) still shows, and stays chosen.
  */
 function WeightValue({
   label,
@@ -1045,7 +1032,6 @@ function WeightValue({
     fonts?.faces === undefined
       ? undefined
       : weightsDrawn([...fonts.faces, ...fonts.fromCode]);
-  const { ours, others } = weightOrder(drawn);
   const unnamed = value !== "" && !NAMED_WEIGHTS.includes(Number(value));
   return (
     <div className="nx-vars-editor__field">
@@ -1073,30 +1059,12 @@ function WeightValue({
         </SelectTrigger>
         <SelectContent>
           {unnamed ? <SelectItem value={value}>{value}</SelectItem> : null}
-          {ours.map(weight => (
-            <SelectItem
-              key={weight}
-              value={String(weight)}
-              // The weight the keyboard or the pointer is on is drawn on
-              // the canvas, as the list moves.
-              onFocus={() => onPreview?.(String(weight))}
-            >
-              {weightName(weight)}
-            </SelectItem>
-          ))}
-          {ours.length > 0 && others.length > 0 ? <SelectSeparator /> : null}
-          {others.map(weight => (
-            <SelectItem
-              key={weight}
-              value={String(weight)}
-              onFocus={() => onPreview?.(String(weight))}
-            >
-              {weightName(weight)}
-              <span className="nx-vars-editor__weight-note">
-                No font on this site has this weight
-              </span>
-            </SelectItem>
-          ))}
+          {/* The weight the keyboard or the pointer is on is drawn on the
+              canvas, as the list moves. */}
+          <FontWeightItems
+            own={drawn}
+            {...(onPreview === undefined ? {} : { onActive: onPreview })}
+          />
         </SelectContent>
       </Select>
     </div>

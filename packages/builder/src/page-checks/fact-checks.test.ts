@@ -70,8 +70,9 @@ describe("bindings to fix", () => {
         nodeId: "h1",
         part: "text",
         group: "content",
-        what: "Binding no longer fits: Heading text, bound to Title",
+        what: "Connected field no longer fits: Heading text, bound to Title",
         why: "The Title field was removed. Visitors see its fallback.",
+        todo: "Reconnect it, or disconnect it.",
       },
     ]);
   });
@@ -85,24 +86,28 @@ describe("page data", () => {
     );
     expect(run.findings).toEqual([]);
     expect(run.notes).toEqual([
-      { check: "page-data", group: "content", text: "Page data: 12 of 500" },
+      {
+        check: "page-data",
+        group: "content",
+        text: "Content this page loads: 12 of 500",
+      },
     ]);
     expect(
       pageCheckGroups(run.findings, [PAGE_DATA_CHECK], run.notes).find(
         group => group.group === "content"
       )?.notes
-    ).toEqual(["Page data: 12 of 500"]);
+    ).toEqual(["Content this page loads: 12 of 500"]);
   });
 
   it("says so while counting, and when the count failed", () => {
     expect(
       checked({ pageData: { state: "counting" } }, [PAGE_DATA_CHECK]).notes[0]
         ?.text
-    ).toBe("Page data: counting…");
+    ).toBe("Content this page loads: counting…");
     expect(
       checked({ pageData: { state: "failed" } }, [PAGE_DATA_CHECK]).notes[0]
         ?.text
-    ).toBe("Page data: couldn’t count");
+    ).toBe("Content this page loads: couldn’t count");
   });
 
   it("says nothing where the page has no count, as a component has none", () => {
@@ -124,7 +129,7 @@ describe("page data", () => {
       PAGE_DATA_CHECK,
     ]);
     expect(run.findings).toEqual([]);
-    expect(run.notes[0]?.text).toBe("Page data: 500 of 500");
+    expect(run.notes[0]?.text).toBe("Content this page loads: 500 of 500");
   });
 
   it("names each block that shows empty over the limit, once each", () => {
@@ -145,14 +150,14 @@ describe("page data", () => {
     expect(findings.map(({ nodeId, what }) => ({ nodeId, what }))).toEqual([
       {
         nodeId: "h1",
-        what: "Over the page data limit: Its image doesn't load",
+        what: "Over the limit of content this page loads: Its image doesn't load",
       },
       {
         nodeId: "c2",
-        what: "Over the page data limit: Its entries don't load. Its image doesn't load",
+        what: "Over the limit of content this page loads: Its entries don't load. Its image doesn't load",
       },
     ]);
-    expect(findings[0]?.why).toContain("Page data: 500 of 500");
+    expect(findings[0]?.why).toContain("(500 of 500)");
   });
 
   it("names a header's block with its region, linking to where it is changed", () => {
@@ -202,13 +207,13 @@ describe("page data", () => {
       {
         nodeId: undefined,
         // Named as Layers names it; with no registry here, by its type.
-        what: "Over the page data limit in Site header · Main: Collection loop",
+        what: "Over the limit of content this page loads, in Site header · Main: Collection loop",
         opens: edit,
       },
       // Undone since the count: on neither, so the page's item, selecting nothing.
       {
         nodeId: undefined,
-        what: "Over the page data limit: Its image doesn't load",
+        what: "Over the limit of content this page loads: Its image doesn't load",
         opens: undefined,
       },
     ]);
@@ -220,7 +225,12 @@ describe("page data", () => {
       checked({ pageData: { state: "counted", report: over } }, [
         PAGE_DATA_CHECK,
       ]).findings.map(({ nodeId, what }) => ({ nodeId, what }))
-    ).toEqual([{ nodeId: undefined, what: "Page data over the limit" }]);
+    ).toEqual([
+      {
+        nodeId: undefined,
+        what: "This page loads more content than the site allows",
+      },
+    ]);
   });
 });
 
