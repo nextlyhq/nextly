@@ -182,6 +182,30 @@ describe("a header drawn around the page", () => {
     expect(landmark.textContent).toContain("Riverside");
   });
 
+  it("keeps the page root's sideways clip on the header's top-level blocks, at no weight, so a slide-in never widens the page", async () => {
+    const out = await html(
+      createElement(Fragment, null, ...drawn(documentOf([bar(sticky())])))
+    );
+    window.document.body.innerHTML = out;
+    const rules = [...window.document.querySelectorAll("style")]
+      .map(style => style.textContent ?? "")
+      .join("\n");
+    // The page root clips its sideways overflow only where its sheet slides
+    // something in; with no box it clips nothing, so its top-level blocks
+    // take that same value, whatever it is, and an author's own wins.
+    const inheriting = [
+      ...rules.matchAll(/([^{}]+)\{overflow-x:inherit\}/g),
+    ].map(match => match[1]!);
+    expect(inheriting).toHaveLength(1);
+    expect(inheriting[0]).toMatch(/^:where\(/);
+    const landmark = window.document.querySelector(
+      "header[data-nextly-region]"
+    )!;
+    expect([...window.document.querySelectorAll(inheriting[0]!)]).toEqual([
+      ...landmark.querySelectorAll(":scope > .nx-pb-page > :not(style)"),
+    ]);
+  });
+
   it("leaves the footer as it was, even with a Sticky block", async () => {
     const [, footer] = drawn(documentOf([bar(sticky())]), "footer");
     expect(Object.keys(footer!.props as object).sort()).toEqual([

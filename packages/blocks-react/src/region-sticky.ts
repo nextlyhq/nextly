@@ -50,8 +50,20 @@ export function holdsStickyBlock(document: BlockDocument): boolean {
   return document.nodes.some(node => stylesSticky(node.styles));
 }
 
-/** The rule that lets the header's Sticky block stick against the page. */
-const STICKY_REGION_CSS = `[${STICKY_REGION_ATTRIBUTE}],[${STICKY_REGION_ATTRIBUTE}]>.${PAGE_ROOT_CLASS}{display:contents}`;
+/**
+ * The rules that let the header's Sticky block stick against the page:
+ * - the landmark and its page root take no box;
+ * - the header's top-level blocks take the page root's sideways overflow,
+ *   at no weight. A sheet that slides a block in clips its page root's
+ *   sideways overflow (`overflow-x: clip`), so a block waiting to come in
+ *   never widens the page; with no box the page root clips nothing, so the
+ *   blocks clip in its place, and only where it would have. An author's own
+ *   overflow on a block still wins.
+ */
+const STICKY_REGION_CSS = [
+  `[${STICKY_REGION_ATTRIBUTE}],[${STICKY_REGION_ATTRIBUTE}]>.${PAGE_ROOT_CLASS}{display:contents}`,
+  `:where([${STICKY_REGION_ATTRIBUTE}]>.${PAGE_ROOT_CLASS}>:not(style)){overflow-x:inherit}`,
+].join("");
 
 /** That rule, hoisted and deduped to one copy per page. */
 export function StickyRegionRule(): ReactElement {

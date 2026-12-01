@@ -322,9 +322,60 @@ const ENGINES: readonly {
   { name: "webkit", type: webkit },
 ];
 
+/** A Sticky bar whose Menu slides in from the right as the page loads. */
+const SLIDING: Header = {
+  name: "a Sticky bar whose menu slides in",
+  nodes: [
+    {
+      id: "bar",
+      type: "core/box",
+      version: 1,
+      props: { as: "div", contained: false },
+      styles: styled({
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: {
+          blockStart: "12px",
+          blockEnd: "12px",
+          inlineStart: "20px",
+          inlineEnd: "20px",
+        },
+        backgroundColor: "#ffffff",
+        position: { type: "sticky", inset: { blockStart: "0" }, zIndex: 10 },
+      }),
+      slots: {
+        children: [
+          {
+            id: "brand",
+            type: "core/text",
+            version: 1,
+            props: { text: "Riverside" },
+          },
+          {
+            id: "main-menu",
+            type: "core/menu",
+            version: 1,
+            props: { links: LINKS },
+            styles: styled({
+              appear: {
+                effect: "slide-in-right",
+                start: "load",
+                duration: 4000,
+              },
+            }),
+          },
+        ],
+      },
+    },
+  ],
+  scroll: 0,
+};
+
 const pages = new Map<string, string>();
 test.beforeAll(async () => {
-  for (const header of HEADERS) {
+  for (const header of [...HEADERS, SLIDING]) {
     pages.set(header.name, await sitePage(header.nodes));
   }
 });
@@ -516,6 +567,23 @@ for (const engine of ENGINES) {
         await page.context().close();
       });
     }
+
+    test("a Sticky bar whose menu slides in never widens the page while it slides, and still holds at the top", async () => {
+      const page = await open(SLIDING, NARROW);
+      // CONTROL: the slide is running.
+      expect(
+        await page.evaluate(() => document.getAnimations().length)
+      ).toBeGreaterThan(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth
+        )
+      ).toBeLessThanOrEqual(0);
+      await page.evaluate(() => window.scrollTo(0, 600));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600);
+      expect(Math.round(await barTop(page))).toBe(0);
+      await page.context().close();
+    });
 
     test("a header holding a Sticky bar is still the page's banner, holding the menu, in the browser's own accessibility tree", async () => {
       // Only Chromium's own tree is readable from Playwright (through the
