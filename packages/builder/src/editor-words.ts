@@ -474,3 +474,31 @@ export const STARTER_VALUE_WORDS = {
   startersHeading: "Starter values",
   pill: "pill",
 } as const;
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only, from the
+ * Design panel's header and its ⋯ menu. Its sections are named as Design's
+ * tabs are, and its groups as Design's groups are.
+ */
+export const STYLE_GUIDE_WORDS = {
+  title: "Style guide",
+  /** The header button's tooltip. */
+  open: "Style guide: the whole kit on the canvas",
+  line: "Your whole kit, read-only. Click anything to edit it in Design.",
+  sections: "Style guide sections",
+  close: "Close",
+  closeHint: "Close style guide (Esc)",
+  typeSizes: "Type sizes",
+  radius: "Radius",
+  shadows: "Shadows",
+  sharedStyles: "Shared styles",
+  /** The ★ style a block of its type has until another is picked. */
+  default: "Default",
+  /** What a Default text row draws its sample in. */
+  bodySample: "Body text reads like this, at the size your page uses.",
+  /** Beside the Captions row, whose words are drawn without a picture. */
+  captionsNote: "Captions show under pictures",
+  /** Said while the canvas's inputs aren't drawn yet. */
+  loading: "Reading your kit…",
+  empty: "Nothing here yet.",
+} as const;

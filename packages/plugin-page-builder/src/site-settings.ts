@@ -87,6 +87,7 @@ import {
   type StoredSiteStyle,
 } from "./library-contract";
 import {
+  emptiedSetRefusal,
   resolveSiteStyle,
   siteBreakpoints,
   siteCssPrefix,
@@ -970,6 +971,14 @@ export async function writeSiteBreakpoints(
 ): Promise<Response> {
   const { breakpoints, dryRun, confirmRemoval, version } =
     await readBreakpoints(req);
+  // An emptied set, refused as the editor refuses it (`emptiedSetRefusal`),
+  // before anything is read or stored, where the installed plugin hands the
+  // config's set. A `null` clears the stored set on purpose.
+  const refused =
+    removal === undefined || breakpoints === null
+      ? undefined
+      : emptiedSetRefusal(breakpoints, removal.defaults);
+  if (refused !== undefined) throw invalidBreakpoints([refused]);
   if (dryRun) {
     // Counted only where the installed plugin can walk the site.
     if (removal === undefined) {
@@ -1417,11 +1426,12 @@ export async function readSiteSettings(
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
   });
   const record = readSiteStyleRecord(stored);
-  const { breakpoints } = resolveSiteStyle(defaults, record);
+  // Through `siteBreakpoints`: a site stating none lists the built-in sizes.
+  const breakpoints = siteBreakpoints(resolveSiteStyle(defaults, record));
   const read = await removalStatuses(removal);
   return {
     mayManageSite: true,
-    breakpoints: breakpoints ?? null,
+    breakpoints,
     prefix: siteCssPrefix(defaults, record),
     mayChooseDefaultLayout,
     defaultLayout,

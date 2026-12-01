@@ -1140,6 +1140,10 @@ describe("the next entry", () => {
       // reader a route passes, so the editor's canvas reads its binding
       // sources by the published page's own implementation.
       "readBindingSources",
+      // Added deliberately: the site style a route draws a page with, the
+      // built-in screen sizes where the site states none, so the editor's
+      // canvas can be checked against the published page's own answer.
+      "routeSiteStyles",
     ]);
   });
 });

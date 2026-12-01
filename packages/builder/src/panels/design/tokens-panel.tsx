@@ -771,7 +771,7 @@ const COLOUR_GROUPS_KEY = "colour-groups";
 const VALUE_ORDER_KEY = "value-order";
 
 /** What the Spacing steps keep their fold under. */
-const SPACING_STEPS_FOLD = "spacing-steps";
+export const SPACING_STEPS_FOLD = "spacing-steps";
 
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
@@ -911,7 +911,7 @@ function ColourGroupHeadIf({
 }
 
 /** What a named group of colours keeps its fold under. */
-function colourGroupFoldKey(name: string): string {
+export function colourGroupFoldKey(name: string): string {
   return `colour-group:${name}`;
 }
 

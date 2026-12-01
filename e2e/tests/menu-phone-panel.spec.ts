@@ -55,6 +55,7 @@ import {
 import { createStandaloneContext } from "../../packages/blocks-react/src/context";
 import { drawWithRegions } from "../../packages/blocks-react/src/page-read-stages";
 import { createBlockResolver } from "../../packages/blocks-react/src/resolver";
+import { routeSiteStyles } from "../../packages/blocks-react/src/route-site-styles";
 
 import { test } from "./support/test";
 
@@ -121,14 +122,17 @@ function menuDocument(
  */
 async function menuPage(
   props: Record<string, unknown> = {},
-  styles?: Record<string, unknown>
+  styles?: Record<string, unknown>,
+  sizes: "stated" | "none" = "stated"
 ): Promise<string> {
   const shared = {
     blocks: createBlockResolver([...coreBlocks, menu]),
     context: createStandaloneContext({}),
     // The site's screen sizes, as a host states them: with them the page
-    // carries the site sheet, and the Menu places "☰" at their widths.
-    styleContext: { breakpoints: SIZES },
+    // carries the site sheet, and the Menu places "☰" at their widths. A
+    // site stating none is drawn with the site style the published route
+    // hands its renderer, which carries the built-in sizes.
+    ...(sizes === "stated" ? { styleContext: { breakpoints: SIZES } } : {}),
   };
   const { prelude } = await prerender(
     createElement(
@@ -144,7 +148,10 @@ async function menuPage(
         ],
         page: { ...shared, document: menuDocument(null) as never },
         shared,
-        siteStyles: undefined,
+        siteStyles:
+          sizes === "stated"
+            ? undefined
+            : routeSiteStyles(undefined, undefined),
         definitions: new Map(),
       })
     ),
@@ -243,6 +250,7 @@ test.beforeAll(async () => {
   pages.plain = await menuPage();
   pages.noWord = await menuPage({ showMenuWord: false });
   pages.full = await menuPage({ phoneMenuOpens: "full" });
+  pages.noSizes = await menuPage({}, undefined, "none");
   for (const choice of CHOICES) {
     pages[choice.name] = await menuPage(choice.props);
   }
@@ -363,6 +371,28 @@ for (const engine of ENGINES) {
           }
         });
       }
+
+      test('a site stating no screen sizes: "☰" at 390px, the links at 1280px', async () => {
+        // The built-in Tablet and Mobile stand in, so a Menu left at the
+        // default shows "☰" on a phone from a new site's first day.
+        for (const [width, shows] of [
+          [390, true],
+          [1280, false],
+        ] as const) {
+          const page = await pageWith(pages.noSizes!, {
+            viewport: { width, height: 800 },
+          });
+          const { nav, menuButton } = parts(page);
+          await expect(menuButton, `${width}px`).toBeVisible({
+            visible: shows,
+          });
+          await expect(
+            nav.getByRole("link", { name: "Home" }),
+            `${width}px`
+          ).toBeVisible({ visible: !shows });
+          await page.context().close();
+        }
+      });
 
       test('"☰" shows the word Menu, or is named Menu with the word turned off', async () => {
         const page = await pageWith(pages.plain!);
