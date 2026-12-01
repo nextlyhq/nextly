@@ -680,14 +680,14 @@ describe("the Colours tab's pinned Add color", () => {
     fireEvent.keyDown(editor, { key: "Escape" });
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Add color", exact: true })
+        screen.getByRole("button", { name: "Add color" })
       )
     );
     editor = await openAdd();
     fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Add color", exact: true })
+        screen.getByRole("button", { name: "Add color" })
       )
     );
   });

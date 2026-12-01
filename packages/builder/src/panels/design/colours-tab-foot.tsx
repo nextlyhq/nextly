@@ -239,7 +239,8 @@ const PINNED_ADD_KEY = "pinned-colour-add";
  */
 export function usePinnedAdd<Folds extends FoldsHost>(
   hosted: Folds | undefined,
-  tokens: SiteTokenSet,
+  /** The site's colours, or nothing while they load. */
+  tokens: SiteTokenSet | undefined,
   add: OnAddTo,
   commitFrom: (key: string) => (next: SiteTokenSet) => void
 ): {
@@ -256,7 +257,8 @@ export function usePinnedAdd<Folds extends FoldsHost>(
       if (group !== undefined) setLast(group);
       add(what, from, group);
     },
-    startGroup: startGroupOf(last, tokens, folds),
+    startGroup:
+      tokens === undefined ? undefined : startGroupOf(last, tokens, folds),
     onAdd: added => {
       commitFrom(PINNED_ADD_KEY)(added.tokens);
       if (added.group === undefined) return;
