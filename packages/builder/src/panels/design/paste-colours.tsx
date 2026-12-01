@@ -11,7 +11,7 @@
  *
  * @module paste-colours
  */
-import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
+import { tokenLabelIssue, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   Button,
   DropdownMenuItem,
@@ -64,11 +64,14 @@ export interface ColoursShared {
    * menu opens the box beside it there, where the colours are listed.
    */
   readonly foot: React.RefObject<HTMLButtonElement | null>;
+  /** How many pastes have added colours, which the tab watches. */
+  readonly pastes: number;
   /**
-   * The group a paste last added to, for the tab to open, and how many
-   * pastes have been added, so one into the same group opens it again.
+   * The group the last paste added to, for the tab to open, once: asked
+   * again, as when the tab is drawn anew after a visit to another, it
+   * answers nothing, so a group the author has folded since stays folded.
    */
-  readonly pasted: { readonly group: string; readonly count: number } | null;
+  readonly takePasted: () => string | undefined;
 }
 
 /**
@@ -91,7 +94,12 @@ export function usePasteColours({
 }): { readonly shared: ColoursShared; readonly box: React.JSX.Element } {
   const [lastGroup, setLastGroup] = React.useState<string | undefined>();
   const [open, setOpen] = React.useState(false);
-  const [pasted, setPasted] = React.useState<ColoursShared["pasted"]>(null);
+  const [pasted, setPasted] = React.useState<{
+    readonly group: string;
+    readonly count: number;
+  } | null>(null);
+  // How many pastes the tab has opened its group for.
+  const opened = React.useRef(0);
   const opener = React.useRef<HTMLElement | null>(null);
   const returnTo = React.useRef<HTMLElement | null>(null);
   const foot = React.useRef<HTMLButtonElement | null>(null);
@@ -107,8 +115,11 @@ export function usePasteColours({
   const add = (plan: PastePlan, group: string): void => {
     onChange(plan.tokens);
     setOpen(false);
-    setLastGroup(group);
-    setPasted(was => ({ group, count: (was?.count ?? 0) + 1 }));
+    // Only a paste that adds colours lands in the group, which then opens.
+    if (plan.adds > 0) {
+      setLastGroup(group);
+      setPasted(was => ({ group, count: (was?.count ?? 0) + 1 }));
+    }
     offered.current = toast.success(WORDS.added(plan.adds, plan.updates), {
       action: {
         label: WORDS.undo,
@@ -123,7 +134,12 @@ export function usePasteColours({
     noteGroup: setLastGroup,
     openPaste: readOnly ? undefined : openPaste,
     foot,
-    pasted,
+    pastes: pasted?.count ?? 0,
+    takePasted: () => {
+      if (pasted === null || pasted.count <= opened.current) return undefined;
+      opened.current = pasted.count;
+      return pasted.group;
+    },
   };
   const box = (
     <Popover open={open} onOpenChange={setOpen} modal>
@@ -217,18 +233,29 @@ function PasteColoursBox({
   const tokens = current();
   const groups = colourGroups(tokens).map(group => group.name);
   const [text, setText] = React.useState("");
-  const [renamed, setRenamed] = React.useState<ReadonlyMap<number, string>>(
-    () => new Map()
-  );
+  // Names typed in the list, each with the line it was typed for: kept
+  // while that line reads the same, so fixing another line keeps them.
+  const [typedNames, setTypedNames] = React.useState<
+    ReadonlyMap<number, { readonly raw: string; readonly name: string }>
+  >(() => new Map());
+  const renamed = namesStill(typedNames, text);
   const [picked, pick] = React.useState(
     startGroup !== undefined && groups.includes(startGroup)
       ? startGroup
       : (groups[0] ?? NEW_GROUP)
   );
   const [typed, type] = React.useState("");
-  const group = picked === NEW_GROUP ? typed.trim() : picked;
+  // A new group's name only as one the site can store, as import takes it.
+  const named = typed.trim();
+  const usable = named !== "" && tokenLabelIssue(named) === undefined;
+  const group = picked === NEW_GROUP ? (usable ? named : "") : picked;
   const plan = planPaste(text, tokens, { renamed, group });
   const ready = plan.adds + plan.updates;
+  // Updates stay where they are, so only colours to add need a group.
+  // Nothing is added before the site's variables are read: a paste onto
+  // none would be saved as the whole set, in place of the stored one.
+  const unread = tokens === undefined;
+  const waiting = unread || ready === 0 || (plan.adds > 0 && group === "");
   return (
     <div className="nx-vars-editor__body nx-paste__body" spellCheck={false}>
       <div className="nx-vars-editor__field">
@@ -242,11 +269,7 @@ function PasteColoursBox({
           autoFocus
           value={text}
           aria-describedby={`${id}-hint`}
-          onChange={event => {
-            setText(event.currentTarget.value);
-            // Names typed in the list belong to the lines as they were.
-            setRenamed(new Map());
-          }}
+          onChange={event => setText(event.currentTarget.value)}
         />
         <p id={`${id}-hint`} className="nx-paste__hint">
           {WORDS.hint}
@@ -267,7 +290,9 @@ function PasteColoursBox({
                 row={row}
                 typed={renamed.get(row.line)}
                 onRename={name =>
-                  setRenamed(was => new Map(was).set(row.line, name))
+                  setTypedNames(was =>
+                    new Map(was).set(row.line, { raw: row.raw, name })
+                  )
                 }
               />
             ))}
@@ -308,6 +333,11 @@ function PasteColoursBox({
           />
         ) : null}
       </div>
+      {unread ? (
+        <p className="nx-vars-editor__issue" role="status">
+          {WORDS.notLoaded}
+        </p>
+      ) : null}
       <div className="nx-paste__foot">
         <span className="nx-paste__sum" role="status">
           {plan.rows.length === 0
@@ -320,9 +350,12 @@ function PasteColoursBox({
         <Button
           type="button"
           size="sm"
-          disabled={ready === 0 || group === ""}
+          disabled={waiting}
           onClick={() => {
-            onAdd(planPaste(text, current(), { renamed, group }), group);
+            const now = current();
+            if (now !== undefined) {
+              onAdd(planPaste(text, now, { renamed, group }), group);
+            }
           }}
         >
           {WORDS.add(ready)}
@@ -330,6 +363,22 @@ function PasteColoursBox({
       </div>
     </div>
   );
+}
+
+/**
+ * The names typed in the list for lines that still read as they did when
+ * each was typed, by line.
+ */
+function namesStill(
+  typed: ReadonlyMap<number, { readonly raw: string; readonly name: string }>,
+  text: string
+): ReadonlyMap<number, string> {
+  const lines = text.split(/\r\n|\r|\n/);
+  const kept = new Map<number, string>();
+  for (const [line, { raw, name }] of typed) {
+    if (lines[line] === raw) kept.set(line, name);
+  }
+  return kept;
 }
 
 /**

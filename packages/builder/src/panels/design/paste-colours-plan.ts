@@ -206,8 +206,9 @@ function keepBefore(working: Working, was: SiteToken): void {
 
 /**
  * The site's colours with a paste taken back, on the variables as they are
- * now: the colours it added removed and those it updated as they were, so
- * an edit made since to any other variable stays.
+ * now: the colours it added removed, and each colour it updated put back
+ * whole, as it was before the paste, an edit made to it since included.
+ * An edit made since to any other variable stays.
  */
 export function unpasted(
   now: SiteTokenSet,

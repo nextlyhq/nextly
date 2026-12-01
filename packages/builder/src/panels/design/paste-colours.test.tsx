@@ -68,20 +68,24 @@ function Host({
   tokens = KIT,
   onChange = () => undefined,
   lastGroup,
+  unread = false,
 }: {
   tokens?: SiteTokenSet;
+  /** The site's variables not read yet, or their read failed. */
+  unread?: boolean;
   onChange?: (tokens: SiteTokenSet) => void;
   lastGroup?: string;
 }): React.JSX.Element {
   const [set, setSet] = React.useState(tokens);
   const latest = React.useRef(set);
   latest.current = set;
+  const write = (next: SiteTokenSet): void => {
+    setSet(next);
+    onChange(next);
+  };
   const paste = usePasteColours({
-    currentTokens: () => latest.current,
-    onChange: next => {
-      setSet(next);
-      onChange(next);
-    },
+    currentTokens: () => (unread ? undefined : latest.current),
+    onChange: write,
     readOnly: false,
   });
   const { noteGroup } = paste.shared;
@@ -97,6 +101,22 @@ function Host({
         onClick={() => paste.shared.openPaste?.(opener.current)}
       >
         Open paste
+      </button>
+      {/* An edit made elsewhere after a paste: Brand's light value. */}
+      <button
+        type="button"
+        onClick={() =>
+          write({
+            ...latest.current,
+            tokens: latest.current.tokens.map(token =>
+              token.name === "color.brand"
+                ? { ...token, values: { light: "#ff0000" } }
+                : token
+            ),
+          })
+        }
+      >
+        Edit Brand
       </button>
       <p data-testid="last">{paste.shared.lastGroup ?? ""}</p>
       {paste.box}
@@ -285,8 +305,78 @@ describe("Paste colors", () => {
       options as { action: { label: string; onClick: () => void } }
     ).action;
     expect(action.label).toBe("Undo");
+    // Brand is changed after the paste: Undo keeps that change.
+    fireEvent.click(screen.getByRole("button", { name: "Edit Brand" }));
     action.onClick();
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(onChange.mock.calls[1]?.[0]).toEqual(KIT);
+    expect(onChange).toHaveBeenCalledTimes(3);
+    const undone = onChange.mock.calls[2]?.[0] as SiteTokenSet;
+    expect(undone.tokens.map(token => token.name)).toEqual([
+      "color.brand",
+      "color.yellow-50",
+    ]);
+    expect(undone.tokens[0]?.values.light).toBe("#ff0000");
+    expect(undone.tokens[1]).toEqual(KIT.tokens[1]);
+  });
+
+  it("adds nothing before the site's variables are read, and says so", async () => {
+    const onChange = vi.fn();
+    render(<Host unread onChange={onChange} />);
+    const box = await openBox();
+    type(box, "A #000001");
+    // With no groups read, it starts on New group…: named, it could add.
+    fireEvent.change(within(box).getByRole("textbox", { name: "Group name" }), {
+      target: { value: "Fresh" },
+    });
+    expect(
+      within(box).getByText(
+        "This site's variables are not loaded, so nothing can be added."
+      )
+    ).toBeDefined();
+    const add = within(box).getByRole("button", { name: "Add 1 color" });
+    expect(add).toHaveProperty("disabled", true);
+    fireEvent.click(add);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps names typed in the list while their lines read the same", async () => {
+    render(<Host />);
+    const box = await openBox();
+    type(box, "#111111\n#222222");
+    fireEvent.change(
+      within(box).getByRole("textbox", { name: "Name for #111111" }),
+      { target: { value: "Ink" } }
+    );
+    // Another line fixed: the typed name stays.
+    type(box, "#111111\n#333333");
+    expect(lines(box).map(line => line[0])).toEqual(["Ink", "Color 1"]);
+    // Its own line changed: the name goes back to the line's.
+    type(box, "#121212\n#333333");
+    expect(lines(box).map(line => line[0])).toEqual(["Color 1", "Color 2"]);
+  });
+
+  it("asks a new group for a name the site can store", async () => {
+    render(<Host />);
+    const box = await openBox();
+    type(box, "A #000001");
+    await pick(box, "New group…");
+    const add = within(box).getByRole("button", { name: "Add 1 color" });
+    fireEvent.change(within(box).getByRole("textbox", { name: "Group name" }), {
+      target: { value: "x".repeat(200) },
+    });
+    expect(add).toHaveProperty("disabled", true);
+    fireEvent.change(within(box).getByRole("textbox", { name: "Group name" }), {
+      target: { value: "Accents" },
+    });
+    expect(add).toHaveProperty("disabled", false);
+  });
+
+  it("updates without a group: a paste of updates alone needs no new group's name", async () => {
+    render(<Host />);
+    const box = await openBox();
+    type(box, "Brand #000000");
+    await pick(box, "New group…");
+    expect(
+      within(box).getByRole("button", { name: "Add 1 color" })
+    ).toHaveProperty("disabled", false);
   });
 });

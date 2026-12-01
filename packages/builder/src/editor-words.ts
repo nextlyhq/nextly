@@ -370,6 +370,7 @@ export const PASTE_COLOR_WORDS = {
   unreadable: "Can't read this line",
   cancel: "Cancel",
   undo: "Undo",
+  notLoaded: "This site's variables are not loaded, so nothing can be added.",
   updates: (name: string): string => `Updates ${name}`,
   linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
   nameFor: (value: string): string => `Name for ${value}`,

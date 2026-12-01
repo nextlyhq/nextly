@@ -272,19 +272,19 @@ export function usePinnedAdd<Folds extends FoldsHost>(
   readonly startGroup: string | undefined;
   readonly onAdd: (added: PinnedAdd) => void;
 } {
-  const { lastGroup: last, noteGroup: setLast, pasted } = colours;
+  const { lastGroup: last, noteGroup: setLast, pastes } = colours;
   const folds = useNotedFolds(hosted, setLast);
-  // A paste's group opens, so its new colours are in view.
-  const pastedInto = pasted?.group;
-  const pastes = pasted?.count;
-  const foldsNow = React.useRef(folds);
-  foldsNow.current = folds;
+  // A paste's group opens once, so its new colours are in view; the tab
+  // drawn again later leaves the groups as the author left them.
+  const latest = React.useRef({ folds, take: colours.takePasted });
+  latest.current = { folds, take: colours.takePasted };
   React.useEffect(() => {
-    if (pastedInto === undefined) return;
-    const key = colourGroupFoldKey(pastedInto);
-    const now = foldsNow.current;
+    const group = latest.current.take();
+    if (group === undefined) return;
+    const key = colourGroupFoldKey(group);
+    const now = latest.current.folds;
     if (now?.folded.has(key) === true) now.onFold(key, false);
-  }, [pastedInto, pastes]);
+  }, [pastes]);
   return {
     folds,
     addTo: (what, from, group) => {
