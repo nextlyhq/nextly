@@ -242,8 +242,14 @@ export function planWearMadeTextStyle(
   library: readonly NamedClass[],
   id: string,
   look: NodeStyles,
-  /** The site's screen sizes, widest first. */
-  order: readonly string[] = [BASE_BREAKPOINT],
+  /** The site's screen sizes, widest first, and its container sizes. */
+  sizes: {
+    readonly order: readonly string[];
+    readonly containers: readonly string[];
+  } = {
+    order: [BASE_BREAKPOINT],
+    containers: [],
+  },
   view?: LockView
 ): TextStylePlan {
   const worn = planTextStyle(document, nodeId, library, id, view);
@@ -251,7 +257,7 @@ export function planWearMadeTextStyle(
   const node = findNode(document.nodes, nodeId);
   const kept = new Set([
     ...sharedStyleProperties(library, node?.classes ?? []),
-    ...containerOverlaps(node?.styles, look, order),
+    ...containerOverlaps(node?.styles, look, sizes),
   ]);
   const styles =
     node?.styles === undefined
@@ -279,9 +285,9 @@ export function planWearMadeTextStyle(
 }
 
 /**
- * The text look's properties a shared style the block wears sets at rest,
- * on any device: a shared style outranks a text style, so the block's own
- * value is what keeps it from winning.
+ * The text look's properties a shared style the block wears sets, in any
+ * state and on any device: a shared style outranks a text style, so the
+ * block's own value is what keeps it from winning.
  */
 function sharedStyleProperties(
   library: readonly NamedClass[],
@@ -296,33 +302,47 @@ function sharedStyleProperties(
   return new Set(shared.flatMap(textLookPropertiesOf));
 }
 
-/** The text look's properties a class sets at rest, on any device. */
+/**
+ * The text look's properties a class sets in any state, on any device: a
+ * shared style's hover value outranks a text style's too.
+ */
 function textLookPropertiesOf(entry: NamedClass): string[] {
-  return Object.values(entry.styles.base ?? {})
+  return Object.values(entry.styles)
+    .flatMap(devices => Object.values(devices ?? {}))
     .flatMap(values => Object.keys(values ?? {}))
     .filter(property => TEXT_STYLE_PROPERTIES.has(property));
 }
 
 /**
- * The properties a block sets at a narrower screen size (`order`'s devices
- * past the widest) that the look also sets at a container size: the block's
- * own value outranked the container size where both applied, which the made
- * style, writing container sizes after screen sizes, would turn round.
+ * The properties whose order across devices the made style can't keep as
+ * the page drew it, so the block keeps its own copies:
+ * - those the block sets at a container size: the block's value there
+ *   outranked the worn style's at every
+ *   narrower container size, which the made style would turn round;
+ * - those it sets at a narrower screen size (past the widest) that the
+ *   look also sets at a container size, since the made
+ *   style writes container sizes after screen sizes.
  */
 function containerOverlaps(
   own: NodeStyles | undefined,
   look: NodeStyles,
-  order: readonly string[]
+  sizes: {
+    readonly order: readonly string[];
+    readonly containers: readonly string[];
+  }
 ): string[] {
-  const narrower = order.slice(1);
-  const atContainers = new Set(
-    Object.entries(look.base ?? {})
-      .filter(([device]) => !order.includes(device))
-      .flatMap(([, values]) => Object.keys(values ?? {}))
-  );
-  return narrower
+  const atContainers = (styles: NodeStyles | undefined): Set<string> =>
+    new Set(
+      sizes.containers.flatMap(device =>
+        Object.keys(styles?.base?.[device] ?? {})
+      )
+    );
+  const inLook = atContainers(look);
+  const narrower = sizes.order
+    .slice(1)
     .flatMap(device => Object.keys(own?.base?.[device] ?? {}))
-    .filter(property => atContainers.has(property));
+    .filter(property => inLook.has(property));
+  return [...atContainers(own), ...narrower];
 }
 
 /** The look's values at rest on one device. */

@@ -365,7 +365,7 @@ describe("the block wearing the text style made from it", () => {
       [made],
       "t-new",
       look,
-      [BASE_BREAKPOINT, MOBILE]
+      { order: [BASE_BREAKPOINT, MOBILE], containers: ["card"] }
     );
     expect(plan.ok && plan.ops).toEqual([
       {
@@ -374,6 +374,82 @@ describe("the block wearing the text style made from it", () => {
         patch: {
           classes: ["t-new"],
           styles: { base: { [MOBILE]: { fontSize: "32px" } } },
+        },
+      },
+    ]);
+  });
+
+  it("keeps its own value where a shared style it wears sets it on hover", () => {
+    const shared: NamedClass = {
+      id: "c-card",
+      slug: "card",
+      label: "Card",
+      orderIndex: 3,
+      styles: { hover: { [BASE_BREAKPOINT]: { fontSize: "24px" } } },
+    } as NamedClass;
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      classes: ["c-card"],
+      styles: { base: { [BASE_BREAKPOINT]: { fontSize: "48px" } } },
+    } as BlockNode;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [shared, made],
+      "t-new",
+      blockTextLook(node.styles, undefined)
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: { classes: ["c-card", "t-new"], styles: node.styles },
+      },
+    ]);
+  });
+
+  it("keeps its own value set at a container size", () => {
+    // Container sizes reach one another in ways a made style can't keep in
+    // order, so a value the block sets at one stays on the block.
+    const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontWeight: "800" },
+          wide: { fontSize: "48px" },
+        },
+      },
+    } as BlockNode;
+    const look = {
+      base: {
+        [BASE_BREAKPOINT]: { fontWeight: "800" },
+        wide: { fontSize: "48px" },
+        narrow: { fontSize: "24px" },
+      },
+    } as NodeStyles;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      look,
+      { order: [BASE_BREAKPOINT, MOBILE], containers: ["wide", "narrow"] }
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: {
+          classes: ["t-new"],
+          styles: { base: { wide: { fontSize: "48px" } } },
         },
       },
     ]);

@@ -185,7 +185,7 @@ export function TextStylePicker({
     nodeId,
     library,
     worn,
-    order: widestFirst(surroundings.breakpoints),
+    sizes: sizesOf(surroundings.breakpoints),
     drawnIn,
     making,
     say,
@@ -226,12 +226,18 @@ export function TextStylePicker({
 
 /**
  * The site's screen sizes on the viewport, widest first, as a block's own
- * value reaches down them.
+ * value reaches down them, and its container sizes.
  */
-function widestFirst(breakpoints: BreakpointSet | undefined): string[] {
-  return breakpointContexts(breakpoints)
-    .filter(context => context.axis === "viewport")
-    .map(context => context.id);
+function sizesOf(breakpoints: BreakpointSet | undefined): {
+  readonly order: readonly string[];
+  readonly containers: readonly string[];
+} {
+  const contexts = breakpointContexts(breakpoints);
+  const on = (axis: string) =>
+    contexts
+      .filter(context => context.axis === axis)
+      .map(context => context.id);
+  return { order: on("viewport"), containers: on("container") };
 }
 
 /**
@@ -282,7 +288,7 @@ function createOffer(
     readonly nodeId: string;
     readonly library: readonly NamedClass[];
     readonly worn: NamedClass | undefined;
-    readonly order: readonly string[];
+    readonly sizes: ReturnType<typeof sizesOf>;
     readonly drawnIn: (id: string) => Promise<boolean>;
     readonly making: React.MutableRefObject<boolean>;
     readonly say: (reason: string | undefined) => void;
@@ -440,7 +446,7 @@ async function makeFromBlock({
   nodeId,
   library,
   worn,
-  order,
+  sizes,
   editClasses,
   drawnIn,
 }: {
@@ -449,8 +455,8 @@ async function makeFromBlock({
   nodeId: string;
   library: readonly NamedClass[];
   worn: NamedClass | undefined;
-  /** The site's screen sizes, widest first. */
-  order: readonly string[];
+  /** The site's screen sizes, widest first, and its container sizes. */
+  sizes: ReturnType<typeof sizesOf>;
   editClasses: EditClasses;
   /** Whether the canvas draws with a style, once it does or after a wait. */
   drawnIn: (id: string) => Promise<boolean>;
@@ -460,7 +466,7 @@ async function makeFromBlock({
   if (node === undefined) {
     return { reason: "This block is no longer on the page." };
   }
-  const look = blockTextLook(node.styles, worn?.styles, order);
+  const look = blockTextLook(node.styles, worn?.styles, sizes.order);
   const title = blockLabelFrom(node.type, getBlock(node.type));
   const fluid = fluidSizesKept(worn, look);
   const id = newId();
@@ -475,7 +481,7 @@ async function makeFromBlock({
     tried.classes,
     id,
     look,
-    order,
+    sizes,
     lockViewOf(before)
   );
   if (!first.ok) return { reason: first.reason };
@@ -501,7 +507,7 @@ async function makeFromBlock({
     ],
     id,
     look,
-    order
+    sizes
   );
   return dressed
     ? { id }
@@ -518,7 +524,7 @@ function wearMade(
   library: readonly NamedClass[],
   id: string,
   look: NodeStyles,
-  order: readonly string[]
+  sizes: ReturnType<typeof sizesOf>
 ): boolean {
   const plan = planWearMadeTextStyle(
     now.document,
@@ -526,7 +532,7 @@ function wearMade(
     library,
     id,
     look,
-    order,
+    sizes,
     lockViewOf(now)
   );
   if (!plan.ok) return false;
