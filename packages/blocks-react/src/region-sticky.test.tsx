@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 import { coreBlocks } from "./blocks";
 import { createStandaloneContext } from "./context";
 import { drawWithRegions } from "./page-read-stages";
+import { prepareDocument } from "./prepare-document";
 import { holdsStickyBlock } from "./region-sticky";
 import { createBlockResolver } from "./resolver";
 
@@ -73,13 +74,23 @@ const sticky = (at = "base", state = "base") => ({
   },
 });
 
-/** A region's document placing the header, and the header's blocks. */
-function placed(header: BlockDocument) {
+/**
+ * A region's document placing the header, the header's blocks, and the
+ * region prepared as the route prepares it (placed components drawn as
+ * their blocks, under the renderer's budget).
+ */
+function placed(header: BlockDocument, more: [string, BlockDocument][] = []) {
+  const document = regionDocument([
+    { area: "header", componentId: "site-header" },
+  ]);
+  const definitions = new Map([
+    ["site-header", { ...header, kind: "component" } as BlockDocument],
+    ...more,
+  ]);
   return {
-    document: regionDocument([{ area: "header", componentId: "site-header" }]),
-    definitions: new Map([
-      ["site-header", { ...header, kind: "component" } as BlockDocument],
-    ]),
+    document,
+    definitions,
+    prepared: prepareDocument(document, { resolver: blocks, definitions }),
   };
 }
 
@@ -91,7 +102,13 @@ function drawn(header: BlockDocument, area: "header" | "footer" = "header") {
   const shared = { blocks, context: createStandaloneContext({}) };
   const region = { area, componentId: "site-header" } as const;
   return drawWithRegions({
-    regions: [{ region, document: regionDocument([region]), prepared: null }],
+    regions: [
+      {
+        region,
+        document: regionDocument([region]),
+        prepared: placed(header).prepared,
+      },
+    ],
     page: { ...shared, document: documentOf([text("intro", "Welcome")]) },
     shared,
     siteStyles: undefined,
@@ -101,8 +118,8 @@ function drawn(header: BlockDocument, area: "header" | "footer" = "header") {
 
 /** Whether a header placed as the site places it holds a Sticky block. */
 const sticks = (header: BlockDocument): boolean => {
-  const { document, definitions } = placed(header);
-  return holdsStickyBlock(document, definitions);
+  const { document, prepared } = placed(header);
+  return holdsStickyBlock(document, prepared);
 };
 
 describe("which headers hold a Sticky block", () => {
@@ -115,13 +132,13 @@ describe("which headers hold a Sticky block", () => {
     expect(sticks(documentOf([bar(sticky("base", "hover"))]))).toBe(true);
   });
 
-  it("reads the blocks of the component the region places, and of a component placed at its top", () => {
-    // The region's own document holds only the placed component.
+  it("reads the blocks of the component the region places, and of a component placed at its top, from the prepared tree", () => {
+    // Unprepared, the region's own document holds only the placed
+    // component, and nothing is expanded to look further.
     expect(
-      holdsStickyBlock(placed(documentOf([bar(sticky())])).document, new Map())
+      holdsStickyBlock(placed(documentOf([bar(sticky())])).document, null)
     ).toBe(false);
     // A header whose top block is itself a placed component.
-    const inner = documentOf([bar(sticky())]);
     const outer = documentOf([
       {
         id: "placed-bar",
@@ -130,16 +147,43 @@ describe("which headers hold a Sticky block", () => {
         props: { componentId: "bar-component" },
       },
     ]);
-    const { document, definitions } = placed(outer);
-    expect(
-      holdsStickyBlock(
-        document,
-        new Map([
-          ...definitions,
-          ["bar-component", { ...inner, kind: "component" } as BlockDocument],
-        ])
-      )
-    ).toBe(true);
+    const inner = {
+      ...documentOf([bar(sticky())]),
+      kind: "component",
+    } as BlockDocument;
+    const { document, prepared } = placed(outer, [["bar-component", inner]]);
+    expect(holdsStickyBlock(document, prepared)).toBe(true);
+  });
+
+  it("reads a header whose components place each other many times over no further than the renderer's own budget", () => {
+    // Eight components, each placing the next six times: expanded whole,
+    // millions of blocks. The prepared tree stops where the renderer does.
+    const level = (index: number): [string, BlockDocument] => [
+      `level-${index}`,
+      {
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "component",
+        nodes: Array.from({ length: 6 }, (_, copy) => ({
+          id: `copy-${copy}`,
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: `level-${index + 1}` },
+        })),
+      } as unknown as BlockDocument,
+    ];
+    const levels = Array.from({ length: 8 }, (_, index) => level(index));
+    const top = documentOf([
+      {
+        id: "top",
+        type: COMPONENT_INSTANCE_TYPE,
+        version: 1,
+        props: { componentId: "level-0" },
+      },
+    ]);
+    const started = performance.now();
+    const { document, prepared } = placed(top, levels);
+    expect(holdsStickyBlock(document, prepared)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it("is not a header with no Sticky block, nor one whose Sticky block sits deeper than its top level", () => {

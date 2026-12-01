@@ -18,14 +18,10 @@
  *
  * @module region-sticky
  */
-import {
-  COMPONENT_INSTANCE_TYPE,
-  PAGE_ROOT_CLASS,
-  type BlockDocument,
-  type BlockNode,
-  type DefinitionsById,
-} from "@nextlyhq/blocks-engine";
+import { PAGE_ROOT_CLASS, type BlockDocument } from "@nextlyhq/blocks-engine";
 import { createElement, type ReactElement } from "react";
+
+import type { PreparedDocument } from "./prepare-document";
 
 /** The landmark's mark for a header holding a Sticky block. */
 export const STICKY_REGION_ATTRIBUTE = "data-nextly-sticky";
@@ -47,40 +43,21 @@ function stylesSticky(styles: unknown): boolean {
   return false;
 }
 
-/** How many placed components deep a top-level block is looked for. */
-const MAX_PLACED_DEPTH = 8;
-
 /**
- * The header's top-level blocks as the page draws them: a placed component
- * stands for its own top-level blocks (the region's document is one placed
- * component, the header), as it does once the page is prepared.
- */
-function topLevelBlocks(
-  nodes: readonly BlockNode[],
-  definitions: DefinitionsById,
-  depth = 0
-): BlockNode[] {
-  return nodes.flatMap(node => {
-    if (node.type !== COMPONENT_INSTANCE_TYPE) return [node];
-    const id = isRecord(node.props) ? node.props.componentId : undefined;
-    const definition = typeof id === "string" ? definitions.get(id) : undefined;
-    if (definition === undefined || depth >= MAX_PLACED_DEPTH) return [];
-    return topLevelBlocks(definition.nodes, definitions, depth + 1);
-  });
-}
-
-/**
- * Whether a header's top-level blocks include a Sticky one. A Sticky block
- * deeper down sticks inside its own top-level block, as CSS says, and leaves
- * the header as it was.
+ * Whether a header's top-level blocks include a Sticky one, read as the page
+ * draws them: from the region's prepared tree, where the header component
+ * the region places is already drawn as its own blocks, under the renderer's
+ * budget and cycle checks. Unprepared, only the document's own top level is
+ * read, and nothing is expanded here. A Sticky block deeper down sticks
+ * inside its own top-level block, as CSS says, and leaves the header as it
+ * was.
  */
 export function holdsStickyBlock(
   document: BlockDocument,
-  definitions: DefinitionsById
+  prepared: PreparedDocument | null | undefined
 ): boolean {
-  return topLevelBlocks(document.nodes, definitions).some(node =>
-    stylesSticky(node.styles)
-  );
+  const nodes = prepared?.presented.nodes ?? document.nodes;
+  return nodes.some(node => stylesSticky(node.styles));
 }
 
 /**

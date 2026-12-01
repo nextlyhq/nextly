@@ -929,7 +929,7 @@ export function drawWithRegions(args: {
     if (area === "content") return drawn;
     // A header holding a Sticky block lets it stick against the page
     // (`region-sticky.ts`); every other region is drawn as it always was.
-    if (area === "header" && holdsStickyBlock(props.document, definitions)) {
+    if (area === "header" && holdsStickyBlock(props.document, props.prepared)) {
       return createElement(
         area,
         {
