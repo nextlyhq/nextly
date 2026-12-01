@@ -355,13 +355,16 @@ async function createPage(request: APIRequestContext): Promise<string> {
  */
 async function headerDrawn(page: Page): Promise<void> {
   const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
-  // Its name and its contact button, and its links to the site's pages: each
-  // is a Button block, and the page links are the ones that come late.
-  await expect
-    .poll(() => header.locator(".nx-bt-core--button").count(), {
-      timeout: 30_000,
-    })
-    .toBeGreaterThan(2);
+  // Its name and its contact button, then its links to the site's pages, the
+  // ones that come late. A new site's starter header draws them with one
+  // Menu, with its links, its sample links or its empty box; a header made
+  // by "Create a header" draws a Button block for each.
+  const linksDrawn = async (): Promise<boolean> =>
+    (await header.locator(".nx-bt-core--button").count()) > 2 ||
+    (await header
+      .locator(".nx-bt-core--menu li, .nx-bt-core--menu[data-nx-menu-empty]")
+      .count()) > 0;
+  await expect.poll(linksDrawn, { timeout: 30_000 }).toBe(true);
   // And no longer growing: the same height over half a second.
   const heights: number[] = [];
   await expect

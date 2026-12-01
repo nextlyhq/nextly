@@ -520,6 +520,7 @@ export function SizeModes({
         <SizeInput
           label={field.label}
           value={field.value}
+          placeholder={field.placeholder}
           readOnly={field.readOnly}
           refusedBy={field.refusedBy}
           onCommit={field.onCommit}
