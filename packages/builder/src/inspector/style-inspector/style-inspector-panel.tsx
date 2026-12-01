@@ -113,6 +113,7 @@ import {
   targetCascade,
   targetStyles,
 } from "./style-field-target";
+import { StyleIconEditingContext } from "./style-icon-fields";
 import { inspectStyle, type StyleInspection } from "./style-inspector";
 import {
   appliedAtReader,
@@ -431,6 +432,17 @@ export function StyleInspectorPanel(
   );
 }
 
+/** What the inspection reads of a block's icon, beyond the block. */
+function iconOptions(
+  classLibrary: readonly NamedClass[] | undefined,
+  iconOffered: boolean
+): { classLibrary?: readonly NamedClass[]; iconOffered?: true } {
+  return {
+    ...(classLibrary === undefined ? {} : { classLibrary }),
+    ...(iconOffered ? { iconOffered: true as const } : {}),
+  };
+}
+
 /** The panel reading its block's mode itself, where no caller hands it one. */
 function StyleInspectorOwnMode(
   props: StyleInspectorPanelProps
@@ -455,7 +467,11 @@ function StyleInspectorBody({
   target = BLOCK_TARGET,
   showReadOnlyReason = true,
   tokenMode,
+  classLibrary,
 }: StyleInspectorPanelProps & { tokenMode: TokenMode }): React.JSX.Element {
+  // A style editor offering its block's icon, which shows Style › Icon
+  // whether or not the style has one.
+  const iconEditing = React.useContext(StyleIconEditingContext);
   // The form an author chose at a union position, keyed by property and path.
   // Panel state rather than document state: it is only consulted where nothing
   // is stored, so there is nothing to persist — the moment a value exists, the
@@ -514,6 +530,9 @@ function StyleInspectorBody({
     styles: targetStyles(target),
     // And judged by the block types wearing it rather than by this block.
     styledTypes: targetWearers(target),
+    // The site's styles, whose icon a block wearing one draws, and whether a
+    // style editor offers the block's icon.
+    ...iconOptions(classLibrary, iconEditing !== undefined),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>

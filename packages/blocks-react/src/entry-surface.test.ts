@@ -179,6 +179,9 @@ const SOURCE_MODULES: ReadonlyArray<{
     // by `anchorsWithin`.
     internal: [
       "anchorsWithin",
+      // The renderer's own way to put a field on a host's context (the
+      // outline, a style's icon) without copying a class instance.
+      "contextWith",
       "contextBeforeOutline",
       "headingAnchors",
       "outlineAnchors",

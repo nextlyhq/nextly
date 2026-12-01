@@ -8,7 +8,13 @@
  *
  * @module blocks/button
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import {
+  type BlockDefinition,
+  type BlockNode,
+  defineBlock,
+  drawnIcon,
+  type StyleIcon,
+} from "@nextlyhq/blocks-engine";
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
@@ -77,18 +83,31 @@ export interface ButtonProps {
 }
 
 /**
- * The button's icon, or `null` for none: no icon chosen, a host with no icon
- * set, or one this host can't draw. A resolver that fails is the same as one
- * that draws no such icon, so the button still renders, as it would without.
+ * The icon the button draws, with its place, or `null` for none: its own,
+ * over the icon of the style it wears, by the one rule (`drawnIcon`); none
+ * where it is set to "No icon".
+ */
+function chosenIcon(
+  props: ButtonProps,
+  node: BlockNode,
+  ctx: PageContext
+): StyleIcon | null {
+  return drawnIcon(props, ctx.styleIcon?.(node));
+}
+
+/**
+ * The button's icon drawn, or `null` for none: no icon chosen, a host with
+ * no icon set, or one this host can't draw. A resolver that fails is the
+ * same as one that draws no such icon, so the button still renders, as it
+ * would without.
  */
 async function buttonIcon(
-  props: ButtonProps,
+  chosen: StyleIcon | null,
   ctx: PageContext,
   partClass: (name: string) => string
 ): Promise<ReactElement | null> {
-  const id = text(props.icon);
-  if (id === "" || ctx.resolveIcon === undefined) return null;
-  const resolved = await ctx.resolveIcon(id).catch(() => null);
+  if (chosen === null || ctx.resolveIcon === undefined) return null;
+  const resolved = await ctx.resolveIcon(chosen.icon).catch(() => null);
   // Drawn with no name, so it is hidden from screen readers: the label, or
   // the Screen reader label of an icon-only button, names the button.
   return resolved === null
@@ -97,16 +116,16 @@ async function buttonIcon(
 }
 
 /**
- * The label with the icon on its side, before or after it (after unless the
- * button says before), or the label alone where there is no icon.
+ * The label with the icon on its side, before or after it, or the label
+ * alone where there is no icon.
  */
 function beside(
   label: ReactNode,
   icon: ReactElement | null,
-  place: ButtonProps["iconPlace"]
+  place: StyleIcon["iconPlace"] | undefined
 ): ReactNode {
   if (icon === null) return label;
-  return oneOf(place, BUTTON_ICON_PLACES, "after") === "before" ? (
+  return place === "before" ? (
     <>
       {icon}
       {label}
@@ -158,7 +177,8 @@ export async function renderButton({
     ctx.resolveEntryPath(collection, id, readClaimOf(node))
   );
   const ariaLabel = text(props.ariaLabel);
-  const icon = await buttonIcon(props, ctx, partClass);
+  const chosen = chosenIcon(props, node, ctx);
+  const icon = await buttonIcon(chosen, ctx, partClass);
   const shared = {
     // With an icon, the button also wears the part that lays the icon and
     // the label out on one line. Without one, nothing is added, so a Button
@@ -167,7 +187,7 @@ export async function renderButton({
       icon === null ? className : `${className} ${partClass("with-icon")}`,
     ...(ariaLabel === "" ? {} : { "aria-label": ariaLabel }),
   };
-  const content = beside(label, icon, props.iconPlace);
+  const content = beside(label, icon, chosen?.iconPlace);
 
   if (link === undefined) {
     return (
