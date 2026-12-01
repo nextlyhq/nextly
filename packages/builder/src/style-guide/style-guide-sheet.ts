@@ -68,6 +68,14 @@ html, body { margin: 0; background: ${ground}; }
   align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};
 }
 .nx-guide__sample { min-width: 0; overflow: hidden; }
+.nx-guide__stretch { position: relative; }
+.nx-guide__stretch .nx-guide__stretch-item { position: static; outline: none; }
+.nx-guide__stretch-item::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.nx-guide__stretch-item:hover::after, .nx-guide__stretch-item:focus-visible::after {
+  outline: 2px solid var(--nx-sample-accent, Highlight); outline-offset: 1px;
+}
+.nx-guide__stretch iframe { pointer-events: none; }
+.nx-guide__card .nx-sample-tile__block { max-height: 140px; }
 .nx-guide__devices {
   display: grid; grid-template-columns: 120px repeat(var(--nx-guide-devices, 3), minmax(0, 1fr));
   gap: 10px; align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};

@@ -116,18 +116,6 @@ export function typeSizeNode(
   });
 }
 
-/** A line of text wearing a text style. */
-export function textStyleNode(
-  styleId: string,
-  id: string,
-  words: string
-): BlockNode {
-  return guideNode("core/text", id, {
-    props: { text: paragraph(words) },
-    classes: [styleId],
-  });
-}
-
 export function GuideBlock({
   node,
   inputs,

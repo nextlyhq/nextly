@@ -193,8 +193,20 @@ test.describe("the style guide", () => {
     await expect(item(page, "Guide display:")).toHaveCount(1);
     const headline = item(page, "Guide headline:");
     await expect(headline).toHaveCount(1);
-    // At each device: Desktop, Tablet and Mobile.
-    await expect(headline.locator("iframe")).toHaveCount(3);
+    // At each device: Desktop, Tablet and Mobile, each at its own size.
+    const row = kit(page).locator(".nx-guide__stretch", { has: headline });
+    await expect(row.locator("iframe")).toHaveCount(3);
+    for (const [device, size] of [
+      ["Desktop", "40px"],
+      ["Tablet", "32px"],
+      ["Mobile", "24px"],
+    ] as const) {
+      await expect(
+        row
+          .frameLocator(`iframe[title="Guide headline on ${device}"]`)
+          .locator("p")
+      ).toHaveCSS("font-size", size);
+    }
     const outline = item(page, "Button style Outline");
     await expect(outline).toHaveCount(1);
     for (const state of ["Normal", "Hover", "Focus", "Pressed"]) {

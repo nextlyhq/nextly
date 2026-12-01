@@ -42,14 +42,10 @@ import { tailWords } from "../panels/design/variable-row";
 import { deviceOptions } from "../shell/breakpoint-switcher";
 import { sampleStates } from "../specimen/sample-states";
 import { SampleTile } from "../specimen/style-sample";
+import { TextStyleSample } from "../specimen/text-style-sample";
 import { fluidRange, lengthInPx } from "../styles/fluid-size";
 
-import {
-  GuideBlock,
-  siteTextNode,
-  textStyleNode,
-  typeSizeNode,
-} from "./guide-block";
+import { GuideBlock, siteTextNode, typeSizeNode } from "./guide-block";
 import type { GuideKit } from "./style-guide-kit";
 import { useStyleGuide, type StyleGuideItem } from "./style-guide-state";
 
@@ -215,6 +211,11 @@ function Text({
     inputs.render?.styleContext?.breakpoints ??
     (inputs.siteStyles === false ? undefined : inputs.siteStyles.breakpoints);
   const devices = devicesOf(breakpoints);
+  const library =
+    inputs.siteStyles === false ? [] : (inputs.siteStyles.classes ?? []);
+  // A text style's values, as the site's library holds them.
+  const stylesOf = (id: string) =>
+    library.find(entry => entry.id === id)?.styles ?? {};
   return (
     <Section at={1}>
       <Group heading={EDITOR_WORDS.siteText} count={kit.siteText.length}>
@@ -270,23 +271,33 @@ function Text({
           ))}
         </div>
         {kit.textStyles.map(style => (
-          <Item
-            key={style.id}
-            item={{ kind: "text-style", id: style.id, fold: TEXT_STYLES_FOLD }}
-            label={`${style.name}: ${style.pair}`}
-            className="nx-guide__devices"
-          >
-            <span className="nx-guide__muted">{style.name}</span>
+          // The devices' samples are frames, which a button may not hold:
+          // the button is the style's name, stretched over its row.
+          <div className="nx-guide__devices nx-guide__stretch" key={style.id}>
+            <Item
+              item={{
+                kind: "text-style",
+                id: style.id,
+                fold: TEXT_STYLES_FOLD,
+              }}
+              label={`${style.name}: ${style.pair}`}
+              className="nx-guide__muted nx-guide__stretch-item"
+            >
+              {style.name}
+            </Item>
             {devices.map(device => (
               <span className="nx-guide__sample" key={device.id}>
                 <TextStyleSample
+                  name={`${style.name} on ${device.label}`}
                   id={style.id}
-                  name={style.name}
+                  styles={stylesOf(style.id)}
+                  width={device.width}
                   inputs={inputs}
+                  canvasRoot={inputs.canvasRoot}
                 />
               </span>
             ))}
-          </Item>
+          </div>
         ))}
       </Group>
     </Section>
@@ -323,22 +334,6 @@ function TypeSizeSample({
     () =>
       typeSizeNode(identity, line, `nx-guide-size-${identity}`, entry.label),
     [identity, line, entry.label]
-  );
-  return <GuideBlock node={node} inputs={inputs} />;
-}
-
-function TextStyleSample({
-  id,
-  name,
-  inputs,
-}: {
-  readonly id: string;
-  readonly name: string;
-  readonly inputs: CanvasInputs;
-}): React.JSX.Element {
-  const node = React.useMemo(
-    () => textStyleNode(id, `nx-guide-style-${id}`, name),
-    [id, name]
   );
   return <GuideBlock node={node} inputs={inputs} />;
 }
