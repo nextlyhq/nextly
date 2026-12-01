@@ -59,6 +59,7 @@ import {
 } from "react";
 
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import { usePublishCanvasInputs } from "../style-guide/canvas-inputs";
 
 import { conditionMarksOf, entryContentMarksOf } from "./canvas-block-marks";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
@@ -287,6 +288,8 @@ export function Canvas({
 }: CanvasProps): JSX.Element {
   const root = useRef<HTMLDivElement | null>(null);
   usePublishedRoot(root, rootRef, onRoot);
+  // What the page is drawn with, for the views drawing the site's look.
+  usePublishCanvasInputs(root, document, siteStyles, render);
   useFrameGroundClick(root, onSelect);
   const hover = useCanvasHover(
     dragHandlers?.onPointerMove,
