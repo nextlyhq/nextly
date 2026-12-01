@@ -7,9 +7,16 @@
 import { getTableConfig, pgTable, text } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
+import type { CoreIndex } from "../core-indexes";
 import { pgIndexes } from "../core-indexes-postgres";
 
 const columns = { image: text("image"), email: text("email") };
+
+/** A table whose indexes `pgIndexes` builds from `declared`, built in full. */
+const tableWith = (
+  name: string,
+  declared: readonly CoreIndex<keyof typeof columns>[]
+) => getTableConfig(pgTable(name, columns, t => pgIndexes(declared, t)));
 
 /** The path of the refusal `build` throws, or "built". */
 function refusal(build: () => unknown): string | undefined {
@@ -46,17 +53,14 @@ describe("the PostgreSQL core index builder", () => {
   it("refuses a unique hash index rather than build it without its uniqueness", () => {
     expect(
       refusal(() =>
-        pgIndexes(
-          [
-            {
-              name: "hash_core_image_uidx",
-              columns: ["image"],
-              unique: true,
-              method: "hash",
-            },
-          ],
-          { image: columns.image, email: columns.email }
-        )
+        tableWith("hash_core_unique", [
+          {
+            name: "hash_core_image_uidx",
+            columns: ["image"],
+            unique: true,
+            method: "hash",
+          },
+        ])
       )
     ).toBe("indexes.hash_core_image_uidx.method");
   });
@@ -64,16 +68,13 @@ describe("the PostgreSQL core index builder", () => {
   it("refuses a hash index over more than one column", () => {
     expect(
       refusal(() =>
-        pgIndexes(
-          [
-            {
-              name: "hash_core_pair_idx",
-              columns: ["image", "email"],
-              method: "hash",
-            },
-          ],
-          { image: columns.image, email: columns.email }
-        )
+        tableWith("hash_core_pair", [
+          {
+            name: "hash_core_pair_idx",
+            columns: ["image", "email"],
+            method: "hash",
+          },
+        ])
       )
     ).toBe("indexes.hash_core_pair_idx.method");
   });

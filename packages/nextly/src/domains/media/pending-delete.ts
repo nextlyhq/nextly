@@ -893,7 +893,11 @@ export function createBackgroundSweep(deps: BackgroundSweepDeps): {
     } catch {
       // The sweep logs its own failure; nothing here may reach a read.
     } finally {
-      if (runningSince === startedAt) runningSince = null;
+      // Only the run that still holds the reservation clears it: one started
+      // before a release, or replaced as stale, holds none.
+      if (runningSince === startedAt && releases() === released) {
+        runningSince = null;
+      }
     }
   };
 

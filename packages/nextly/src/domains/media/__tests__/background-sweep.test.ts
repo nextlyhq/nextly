@@ -220,6 +220,37 @@ describe("the library reads' background sweep", () => {
       expect(sweep).toHaveBeenCalledTimes(2);
     });
 
+    it("lets a run that finishes after a release leave the next registration's run its hold", async () => {
+      releases = 0;
+      let now = 1_000_000;
+      const finishes: Array<() => void> = [];
+      const sweep = vi.fn(
+        (_released: () => boolean) =>
+          new Promise<void>(resolve => finishes.push(resolve))
+      );
+      const background = createBackgroundSweep({
+        sweep,
+        loadAfter: () => null,
+        releases: () => releases,
+        now: () => now,
+      });
+
+      // The old registration's run, then a release and the next one's run, all
+      // in the same millisecond.
+      background.offer();
+      release();
+      background.offer();
+      expect(sweep).toHaveBeenCalledTimes(2);
+
+      // The old run finishes; the new one is still under way.
+      finishes[0]();
+      await settle();
+      now += BACKGROUND_SWEEP_INTERVAL_MS;
+      background.offer();
+
+      expect(sweep).toHaveBeenCalledTimes(2);
+    });
+
     it("tells a sweep under way that the services went, and starts the next one beside it", async () => {
       releases = 0;
       const told: Array<() => boolean> = [];
