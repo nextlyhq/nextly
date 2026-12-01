@@ -64,6 +64,7 @@
  * @module admin/EntryDesignSection
  */
 import {
+  useCurrentUserId,
   useDocumentPreview,
   usePluginRoute,
   type DocumentPanelSectionProps,
@@ -100,6 +101,10 @@ import {
 } from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
+import {
+  rememberEntry,
+  templatePreviewStore,
+} from "./editor/template-preview-memory";
 import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   builderHref,
@@ -464,6 +469,7 @@ function UsesTemplate({
   noAddress: boolean;
 }): JSX.Element {
   const showPreview = usePreviewOpener();
+  const openTemplate = useTemplateOpener(answer, entryId);
   const { meta } = answer;
   const template = meta.template;
   const title = template?.title ?? "";
@@ -498,15 +504,30 @@ function UsesTemplate({
           variant="link"
           size="sm"
           className="h-auto self-start px-0 text-xs"
-          onClick={() =>
-            openInAdmin(builderHref(meta.templatesCollection, template.id))
-          }
+          onClick={() => openTemplate(template.id)}
         >
           {WORDS.openTemplate(title)}
         </Button>
       )}
     </DesignCard>
   );
+}
+
+/**
+ * Open the collection's template in the builder, previewing the entry the
+ * card is on: remembered as the template's preview, as a choice in its
+ * Previewing picker is, so the builder opens on this entry.
+ */
+function useTemplateOpener(
+  answer: EntryDesignsResponse,
+  entryId: string
+): (templateId: string) => void {
+  const userId = useCurrentUserId();
+  const { templatesCollection } = answer.meta;
+  return templateId => {
+    rememberEntry(templatePreviewStore(userId), templateId, entryId);
+    openInAdmin(builderHref(templatesCollection, templateId));
+  };
 }
 
 /**
@@ -864,6 +885,7 @@ function TemplateOffer({
   primary?: boolean;
 }): JSX.Element | null {
   const [asking, setAsking] = useState(false);
+  const openTemplate = useTemplateOpener(answer, entryId);
   const { meta } = answer;
   const template = meta.template;
 
@@ -874,9 +896,7 @@ function TemplateOffer({
         variant="outline"
         size="sm"
         className={OFFER_BUTTON_CLASS}
-        onClick={() =>
-          openInAdmin(builderHref(meta.templatesCollection, template.id))
-        }
+        onClick={() => openTemplate(template.id)}
       >
         <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
         {WORDS.openTemplate(template.title)}

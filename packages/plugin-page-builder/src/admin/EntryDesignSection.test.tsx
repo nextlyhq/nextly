@@ -50,6 +50,9 @@ const toasts = { success: vi.fn(), error: vi.fn() };
 
 const asked: string[] = [];
 
+/** What the admin's preference store holds, by key, for this case. */
+const stored = new Map<string, string>();
+
 /** The surrounding editor's preview, as `useDocumentPreview` answers it. */
 let documentPreview: {
   open: ReturnType<typeof vi.fn>;
@@ -88,7 +91,12 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     error.message === "" ? fallback : error.message,
   useDocumentPreview: () => documentPreview,
   useCurrentUserId: () => "u1",
-  devicePreferenceStore: () => ({ read: () => null, write: () => undefined }),
+  devicePreferenceStore: (key: string) => ({
+    read: () => stored.get(key) ?? null,
+    write: (value: string) => {
+      stored.set(key, value);
+    },
+  }),
 }));
 
 vi.mock("@nextlyhq/ui", async importOriginal => {
@@ -100,6 +108,13 @@ const { EntryDesignSection, entryDesignStateOf } = await import(
   "./EntryDesignSection"
 );
 const { TemplateIntro } = await import("./TemplateIntro");
+const { rememberedEntry, templatePreviewStore } = await import(
+  "./editor/template-preview-memory"
+);
+
+/** The entry the builder will preview template `id` with, for this author. */
+const previewedWith = (id: string) =>
+  rememberedEntry(templatePreviewStore("u1"), id);
 
 /** A read's answer for Posts, with the template and own designs given. */
 function answer(
@@ -179,6 +194,7 @@ function section(actionsDisabled = false) {
 }
 
 beforeEach(() => {
+  stored.clear();
   asked.length = 0;
   writes.length = 0;
   dryRuns.length = 0;
@@ -245,10 +261,13 @@ describe("the entry's Design section", () => {
       "Own design created as a copy of Blog post"
     );
 
+    expect(previewedWith("t1")).toBeUndefined();
     fireEvent.click(
       screen.getByRole("button", { name: "Open the Blog post template" })
     );
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
+    // The builder previews the post it was opened from.
+    expect(previewedWith("t1")).toBe("p1");
   });
 
   it("draws nothing where the templates were withheld from the reader", () => {
@@ -416,10 +435,13 @@ describe("the entry's Design section", () => {
     expect(screen.queryByText("Design: none yet")).toBeNull();
     // Not a page on the site yet, so there is nothing of it to preview.
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    expect(previewedWith("t1")).toBeUndefined();
     fireEvent.click(
       screen.getByRole("button", { name: "Open the Blog post template" })
     );
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
+    // The builder previews the post it was opened from.
+    expect(previewedWith("t1")).toBe("p1");
   });
 
   it("explains collection templates where there is none, with the picture at the collection's address, and makes one", async () => {
