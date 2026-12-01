@@ -1,0 +1,211 @@
+/**
+ * The admin's frame (the rail, the side panel and the top bar) and what draws
+ * it re-render once for a change of screen, and again only when something the
+ * frame shows changes, on every admin screen.
+ *
+ * Renders are counted from React's own commits: before the page loads, a
+ * stand-in for the React DevTools hook receives every commit, and for each of
+ * the frame's parts finds the component that draws it (from its element on the
+ * page, as the built admin's component names are minified) and notes whether
+ * that component ran in the commit. React times each component it runs
+ * (`actualStartTime`, kept by development and profiling builds), so a later
+ * time than the last one seen is one more render.
+ */
+import { expect, type Page, type Route } from "@playwright/test";
+
+import { gotoAdmin } from "./support/admin";
+import { createEntry } from "./support/runtime-collection";
+import { uniqueTag } from "./support/accounts";
+import { waitForShellAnswers } from "./support/shell-geometry";
+import { test } from "./support/test";
+
+/** The frame's parts, each by the element the component drawing it renders. */
+const FRAME_PARTS = {
+  rail: "aside[data-shell-answers]",
+  panel: '[data-testid="sub-sidebar"]',
+  bar: "header:has([aria-label='Open the navigation menu'])",
+  frame: "main",
+} as const;
+type Part = keyof typeof FRAME_PARTS;
+type Counts = Record<Part, number>;
+
+declare global {
+  interface Window {
+    __frameRenders?: { counts: Counts; reset(): void };
+  }
+}
+
+/** Install the commit counter before the admin's React loads. */
+async function countFrameRenders(page: Page): Promise<void> {
+  await page.addInitScript(parts => {
+    const counts = Object.fromEntries(
+      Object.keys(parts).map(part => [part, 0])
+    ) as Record<string, number>;
+    const lastSeen = new Map<string, number>();
+    // Function, forward-ref and memo components: what a part's drawer is.
+    const COMPOSITE = new Set([0, 11, 14, 15]);
+    type Fiber = {
+      tag: number;
+      return: Fiber | null;
+      alternate: Fiber | null;
+      actualStartTime?: number;
+    };
+    const fiberOf = (node: Element): Fiber | null => {
+      const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
+      return key
+        ? ((node as unknown as Record<string, Fiber>)[key] ?? null)
+        : null;
+    };
+    const drawerOf = (fiber: Fiber | null): Fiber | null => {
+      let at = fiber?.return ?? null;
+      while (at && !COMPOSITE.has(at.tag)) at = at.return;
+      return at;
+    };
+    const onCommit = () => {
+      for (const [part, selector] of Object.entries(parts)) {
+        const node = document.querySelector(selector);
+        const drawer = node ? drawerOf(fiberOf(node)) : null;
+        if (!drawer) continue;
+        const ran = Math.max(
+          drawer.actualStartTime ?? -1,
+          drawer.alternate?.actualStartTime ?? -1
+        );
+        if (ran >= 0 && ran > (lastSeen.get(part) ?? -1)) {
+          counts[part] += 1;
+          lastSeen.set(part, ran);
+        }
+      }
+    };
+    let id = 0;
+    Object.defineProperty(window, "__REACT_DEVTOOLS_GLOBAL_HOOK__", {
+      configurable: true,
+      value: {
+        isDisabled: false,
+        supportsFiber: true,
+        renderers: new Map(),
+        inject: () => ++id,
+        onCommitFiberRoot: onCommit,
+        onCommitFiberUnmount: () => {},
+        onPostCommitFiberRoot: () => {},
+        onScheduleFiberRoot: () => {},
+        checkDCE: () => {},
+      },
+    });
+    window.__frameRenders = {
+      counts: counts as Counts,
+      reset: () => {
+        for (const part of Object.keys(counts)) counts[part] = 0;
+      },
+    };
+  }, FRAME_PARTS);
+}
+
+const readCounts = (page: Page): Promise<Counts> =>
+  page.evaluate(() => ({ ...window.__frameRenders!.counts }));
+const resetCounts = (page: Page): Promise<void> =>
+  page.evaluate(() => window.__frameRenders!.reset());
+
+const railLink = (page: Page, name: RegExp) =>
+  page.getByRole("navigation").first().getByRole("link", { name });
+
+/** Hold Media's list read until `release` is called. */
+async function holdMediaList(page: Page): Promise<() => void> {
+  const held: Route[] = [];
+  let releasing = false;
+  await page.route(/\/admin\/api\/media(\?|$)/, route => {
+    if (releasing) return route.continue();
+    held.push(route);
+  });
+  return () => {
+    releasing = true;
+    for (const route of held.splice(0)) void route.continue();
+  };
+}
+
+/** Each transition, with what the frame rendered during it. */
+const profile: Array<{ step: string; counts: Counts }> = [];
+async function step(page: Page, name: string, go: () => Promise<void>) {
+  await resetCounts(page);
+  await go();
+  await waitForShellAnswers(page);
+  // Let anything the screen's arrival sets off settle before reading.
+  await page.waitForTimeout(1_000);
+  const counts = await readCounts(page);
+  profile.push({ step: name, counts });
+  console.log(`FRAME_RENDERS ${name}: ${JSON.stringify(counts)}`);
+  return counts;
+}
+
+test("the frame re-renders once per change of screen, not once per thing a screen does", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const tag = uniqueTag();
+  const title = `Frame renders ${tag}`;
+  const postId = await createEntry(page.request, "posts", {
+    title,
+    slug: `frame-renders-${tag}`,
+    excerpt: "A post the frame is counted around.",
+  });
+
+  await countFrameRenders(page);
+  await gotoAdmin(page, "/dashboard");
+  await waitForShellAnswers(page);
+
+  const release = await holdMediaList(page);
+  await step(page, "dashboard → Media (list read held)", async () => {
+    await railLink(page, /^Media( Library)?$/).click();
+    await expect(page).toHaveURL(/\/admin\/media/);
+  });
+  await step(page, "Media's list released", async () => {
+    release();
+    await expect(
+      page.locator('div[role="button"][data-row-id]').first()
+    ).toBeVisible({ timeout: 30_000 });
+  });
+  await step(page, "Media → Settings", async () => {
+    await railLink(page, /^Settings$/).click();
+    await expect(page).toHaveURL(/\/admin\/settings/);
+  });
+  await step(page, "Settings → Users", async () => {
+    await page
+      .getByRole("link", { name: "Users", exact: true })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/admin\/users/);
+  });
+  await step(page, "Users → Content", async () => {
+    await railLink(page, /^Content$/).click();
+    await expect(
+      page.getByRole("link", { name: "Posts", exact: true }).first()
+    ).toBeVisible();
+  });
+  await step(page, "Content → Posts list", async () => {
+    await page
+      .getByRole("link", { name: "Posts", exact: true })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/admin\/collections\/posts$/);
+    await expect(page.getByRole("link", { name: title })).toBeVisible({
+      timeout: 30_000,
+    });
+  });
+  await step(page, "Posts list → a post", async () => {
+    await page.getByRole("link", { name: title }).first().click();
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/collections/posts/${postId}`)
+    );
+    await expect(page.getByRole("textbox").first()).toBeVisible({
+      timeout: 30_000,
+    });
+  });
+
+  console.log(`FRAME_RENDER_PROFILE ${JSON.stringify(profile)}`);
+  for (const { step: name, counts } of profile) {
+    for (const part of Object.keys(FRAME_PARTS) as Part[]) {
+      expect
+        .soft(counts[part], `${part} renders during "${name}"`)
+        .toBeLessThanOrEqual(2);
+    }
+  }
+});
