@@ -162,23 +162,34 @@ function endingWith(
   ];
 }
 
-/** `children` with `runs` at their deepest end, as {@link endingWith} says. */
+/**
+ * `children` with `runs` at their deepest end, as {@link endingWith} says.
+ * The spine of last children is walked with a loop and rebuilt from the
+ * bottom up, since a stored passage may nest without bound.
+ */
 function atEnd(
   children: readonly RichTextNode[],
   runs: RichTextNode[]
 ): RichTextNode[] {
-  const last = children.at(-1);
-  if (
-    last !== undefined &&
-    Array.isArray(last.children) &&
-    !ENDS_OUTSIDE.has(last.type)
-  ) {
-    return [
-      ...children.slice(0, -1),
-      { ...last, children: atEnd(last.children, runs) },
-    ];
+  const spine: { siblings: readonly RichTextNode[]; last: RichTextNode }[] = [];
+  let level = children;
+  for (;;) {
+    const last = level.at(-1);
+    if (
+      last === undefined ||
+      !Array.isArray(last.children) ||
+      ENDS_OUTSIDE.has(last.type)
+    ) {
+      break;
+    }
+    spine.push({ siblings: level, last });
+    level = last.children;
   }
-  return [...children, ...runs];
+  let rebuilt: RichTextNode[] = [...level, ...runs];
+  for (const { siblings, last } of spine.reverse()) {
+    rebuilt = [...siblings.slice(0, -1), { ...last, children: rebuilt }];
+  }
+  return rebuilt;
 }
 
 /**
@@ -226,7 +237,7 @@ export function withTyped(
  * method is composing, and every key that types nothing (Tab, arrows,
  * Escape), which go on as they did.
  */
-export function earlyKey(
+function earlyKey(
   typed: string,
   key: {
     key: string;
@@ -548,18 +559,25 @@ export function RichTextField({
   /**
    * Write the keys typed while the editor loaded, without it: the author
    * left, or the field went, before it arrived, or it could not be loaded.
-   * Nothing holds them open if the page refuses the write, so they go.
+   * Where the page refuses the write (a size cap, a lock), the keys are kept
+   * and shown, with the reason, as a refused passage's words are: focusing
+   * the field again hands them to the editor with the passage, to shorten or
+   * let go with Escape. A field that has gone has no one to keep them for.
    */
   const writeTyped = (): void => {
     const early = typed.current;
     if (early === "") return;
+    // Cleared before the write: a written passage is drawn as the stored
+    // one, and the keys shown after it again would show twice.
     typed.current = "";
-    const written = latestWrite.current(
-      withTyped(passageNow.current, early, oneParagraph)
-    );
-    if (written === null && field.current !== null) {
-      field.current.textContent = previewNow.current;
+    const next = withTyped(passageNow.current, early, oneParagraph);
+    if (latestWrite.current(next) !== null) return;
+    typed.current = early;
+    if (field.current !== null) {
+      field.current.textContent = previewNow.current + early;
     }
+    setRefused("unsaved");
+    setReason(refusalOf?.(next));
   };
 
   /**

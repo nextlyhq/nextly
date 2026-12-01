@@ -15,8 +15,9 @@
  * - Keys pressed anywhere but the field reach the builder's shortcuts as
  *   before, and the field's own keys do not.
  * - Leaving, or the field going, before the editor arrives writes the typed
- *   keys without it; an editor that will not take the passage drops them
- *   and says why.
+ *   keys without it; a write the page refuses keeps them, saying why, for the
+ *   editor once the author returns; an editor that will not take the passage
+ *   drops them and says why.
  */
 import {
   act,
@@ -84,7 +85,7 @@ function mount(
   props: {
     value?: unknown;
     oneParagraph?: boolean;
-    onCommit?: (value: unknown) => undefined;
+    onCommit?: (value: unknown) => undefined | null;
   },
   load: NonNullable<ContentServices["loadRichTextEditor"]>
 ) {
@@ -284,6 +285,30 @@ describe("keys typed into a rich-text field while its editor loads", () => {
     expect(attach).not.toHaveBeenCalled();
   });
 
+  it("keeps the typed keys, saying why, when the page refuses the write on leaving, and hands them to the editor", async () => {
+    const { load, arrive, attach } = slowEditor();
+    const { field, onCommit } = mount(
+      { value: "Stored", onCommit: () => null },
+      load
+    );
+    fireEvent.focus(field);
+    typeAtOnce(field, " words");
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(linesOf(onCommit.mock.calls[0]?.[0])).toBe("Stored words");
+    // Refused: the keys are still shown, and the field says it was not saved.
+    expect(field.textContent).toBe("Stored words");
+    expect(screen.getByRole("status").textContent ?? "").toMatch(
+      /could not be saved/
+    );
+    // Back in the field, the editor is given the passage with the keys.
+    fireEvent.focus(field);
+    await act(async () => {
+      arrive();
+    });
+    expect(linesOf(attachedValue(attach))).toBe("Stored words");
+  });
+
   it("writes the typed keys when the field goes before the editor arrives", () => {
     const { load } = slowEditor();
     const { field, onCommit, view } = mount({ value: undefined }, load);
@@ -397,6 +422,30 @@ describe("where kept keys go in a whole passage", () => {
     ).children[0];
     expect(words(inner)).toEqual(["Inner", "!"]);
     expect(next.root.children).toHaveLength(1);
+  });
+
+  it("reaches the end of a passage nested deeper than a call stack goes", () => {
+    // Nothing bounds how deep a stored passage nests, so the walk to its end
+    // is a loop: a recursive one runs out of stack long before this.
+    const depth = 50_000;
+    let node: Record<string, unknown> = {
+      type: "paragraph",
+      children: [{ type: "text", text: "End" }],
+    };
+    for (let at = 0; at < depth; at += 1) {
+      node = { type: "listitem", children: [node] };
+    }
+    const deep = { root: { type: "root", children: [node] } };
+    const next = withTyped(deep, "!", false) as RichTextValue;
+    let reached: unknown = next.root.children[0];
+    for (let at = 0; at < depth; at += 1) {
+      reached = (reached as { children: unknown[] }).children[0];
+    }
+    expect(
+      (reached as { children: { text?: string }[] }).children.map(
+        run => run.text
+      )
+    ).toEqual(["End", "!"]);
   });
 
   it("goes into a table's last cell rather than after the table", () => {
