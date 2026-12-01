@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 A new site starts with a small spacing scale and four corner sizes. On a site whose database held no account and no page when it first started, Design › Spacing lists eight spacing steps under "Spacing steps" (2XS 4px, XS 8px, S 12px, M 16px, L 24px, XL 32px, 2XL 48px, 3XL 64px) and four radius values (Small 4px, Medium 8px, Large 16px, and Round, which reads "pill"). They are the site's own variables, so an author can rename, change, reorder or remove each one, and no core block reads them. Existing sites get nothing written when they upgrade. While a site's Radius group is empty, it offers "Add the starter spacing and radius", which adds the twelve in one change that one Undo takes back, skipping any name the site already uses. An import that brings its own spacing or radius offers, unticked, to remove the starter values while they're unchanged and unused. The built-in "Space 4" is still written on every page, so pages that use it look the same, but Design lists it only while something uses it.
