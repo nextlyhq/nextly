@@ -277,19 +277,6 @@ function viewportOf(
 }
 
 /**
- * The viewport the frame is laid out in: the canvas's, or a device's width
- * asked for, at the canvas window's height (none without a canvas, so the
- * frame is then the tiles' height).
- */
-function viewportOf(
-  canvas: CanvasViewport | undefined,
-  width: number | undefined
-): CanvasViewport | undefined {
-  if (width === undefined) return canvas;
-  return { width, height: canvas?.height ?? 0 };
-}
-
-/**
  * The frame element's size and scheme: laid out in the canvas's viewport
  * (the device's width and the canvas window's height), so `vw` and `vh`
  * answer as they do on the canvas and never follow the sample's own
