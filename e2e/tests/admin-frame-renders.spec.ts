@@ -249,11 +249,20 @@ test("the frame re-renders once per change of screen, not once per thing a scree
     data: { rail: 1, panel: 1, bar: 1, frame: 1 },
   };
   for (const { step: name, counts } of profile) {
-    const bound = BOUNDS[name.includes("released") ? "data" : "screen"];
+    const onData = name.includes("released");
+    const bound = BOUNDS[onData ? "data" : "screen"];
     for (const part of Object.keys(FRAME_PARTS) as Part[]) {
       expect
         .soft(counts[part], `${part} renders during "${name}"`)
         .toBeLessThanOrEqual(bound[part]);
+      // The control: a change of screen does render every part, so a counter
+      // that stopped finding them (a change in React's internals) reads zero
+      // and fails here, rather than passing every bound above.
+      if (!onData) {
+        expect
+          .soft(counts[part], `${part} renders at all during "${name}"`)
+          .toBeGreaterThanOrEqual(1);
+      }
     }
   }
 });
