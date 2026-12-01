@@ -10,13 +10,17 @@
  * @module rich-text-body.test
  */
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  clearBlocks,
   ENTRY_CONTENT_TYPE,
   findNode,
+  registerBlocks,
   type BlockDocument,
+  type BlockNode,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import { useEditorState } from "../editor-state";
 
@@ -36,6 +40,13 @@ const template: BlockDocument = {
     { id: "after", type: "core/text", version: 1, props: { text: "End" } },
   ],
 };
+
+beforeAll(() => {
+  clearBlocks();
+  registerBlocks(coreBlocks as never, { source: "rich-text-body-test" });
+});
+
+afterAll(clearBlocks);
 
 /** The editor, started on the template. */
 function setUp() {
@@ -89,5 +100,52 @@ describe("Replace with Rich text connected to a field", () => {
     // The control: the same call on the Entry content block edits.
     act(() => replaceWithRichTextBody(editor.current, "ec", "content"));
     expect(editor.current.document).not.toBe(template);
+  });
+});
+
+describe("what the Entry content block keeps when it is replaced", () => {
+  /** An Entry content block an author named, conditioned and styled. */
+  const dressed: BlockNode = {
+    id: "ec",
+    type: ENTRY_CONTENT_TYPE,
+    version: 1,
+    props: { contained: true },
+    name: "Post body",
+    classes: ["shared-prose"],
+    visibility: {
+      conditions: [[{ field: "status", op: "eq", value: "vip" }]],
+      devices: { mobile: false },
+    } as never,
+    cssId: "post-body",
+    nosnippet: true,
+    styles: {
+      base: {
+        // Spacing, which Rich text supports, and a layout, which it doesn't.
+        desktop: { marginTop: "2rem", display: "grid" },
+      },
+    } as never,
+  };
+
+  it("keeps its name, classes, visibility, Advanced settings and the styles Rich text supports", () => {
+    const editor = renderHook(() =>
+      useEditorState({
+        initialDocument: { ...template, nodes: [dressed] },
+      })
+    ).result;
+    act(() => replaceWithRichTextBody(editor.current, "ec", "content"));
+    const replaced = editor.current.document.nodes[0];
+    expect(replaced).toMatchObject({
+      id: "ec",
+      type: "core/rich-text",
+      bindings: { content: { $bind: "content" } },
+      name: "Post body",
+      classes: ["shared-prose"],
+      visibility: dressed.visibility,
+      cssId: "post-body",
+      nosnippet: true,
+    });
+    expect(replaced?.styles?.base?.desktop).toEqual({ marginTop: "2rem" });
+    // Entry content's own props are not Rich text's.
+    expect(replaced?.props).toEqual({});
   });
 });
