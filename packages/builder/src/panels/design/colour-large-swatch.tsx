@@ -26,9 +26,9 @@ type ValuePreview = (at: number, mode: TokenMode, text: string | null) => void;
  * variable at `at`: each step the Light field draws is kept, and `null`,
  * said once it is written or let go, clears it.
  *
- * A step is kept with the saved value it was made over, and counts only
- * while that is still the saved one: a change from elsewhere, such as an
- * undo, ends it, as it resets the Light field itself.
+ * Any change to the saved value from elsewhere, such as an undo, ends the
+ * step for good, as it resets the Light field itself: a later return to
+ * the value the step began over does not bring it back.
  */
 export function useLightDraft(
   at: number,
@@ -36,17 +36,21 @@ export function useLightDraft(
   previewValue: ValuePreview
 ): { readonly lightDraft: string | null; readonly preview: ValuePreview } {
   const saved = token?.values.light ?? "";
-  const [draft, setDraft] = React.useState<{
-    readonly text: string;
-    readonly over: string;
-  } | null>(null);
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const [base, setBase] = React.useState(saved);
+  // Cleared in the render that sees the new saved value, so the swatch
+  // never paints the dropped step even for one frame.
+  if (base !== saved) {
+    setBase(saved);
+    setDraft(null);
+  }
   return {
-    lightDraft: draft !== null && draft.over === saved ? draft.text : null,
+    lightDraft: base === saved ? draft : null,
     preview: (where, mode, text) => {
       // An emptied field draws the saved value again, so it keeps no draft.
       if (where === at && mode === "light") {
         const next = text?.trim() ?? "";
-        setDraft(next === "" ? null : { text: next, over: saved });
+        setDraft(next === "" ? null : next);
       }
       previewValue(where, mode, text);
     },

@@ -223,6 +223,10 @@ describe("a colour's popup", () => {
       })
     );
     expect(swatches()).toEqual(["#123456", "#123456"]);
+    // Back to the value the edit began over, as a second undo would: the
+    // dropped edit stays dropped, so both paint the saved value again.
+    rerender(panel(SITE));
+    expect(swatches()).toEqual(["#6b7280", "#6b7280"]);
   });
 
   it("has its name, ☀ Light with its value and picker, and ☾ Dark with its value and picker", async () => {
