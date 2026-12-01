@@ -239,7 +239,7 @@ function useGuideUnfolds(
     ].find(
       element => element.dataset.fold === fold || element.dataset.group === fold
     );
-    section?.scrollIntoView({ block: "nearest" });
+    section?.scrollIntoView?.({ block: "nearest" });
   }, [request, current, folds, setSearch, root]);
 }
 

@@ -100,9 +100,10 @@ html, body { margin: 0; background: ${ground}; }
 .nx-guide__style-name { font-size: 12px; font-weight: 500; }
 .nx-guide__style-name small { display: block; font-weight: 400; font-size: 10.5px; color: ${muted}; }
 .nx-guide .nx-sample-tiles {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 1px; background: ${line};
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 1px; background: ${line}; border-radius: 6px; overflow: hidden;
 }
+.nx-guide .nx-sample-tile { min-height: 72px; }
 .nx-guide__cards {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px;
 }
