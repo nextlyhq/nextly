@@ -29,7 +29,12 @@ const KIT: SiteTokenSet = {
       values: { light: "#1d4ed8", dark: "#93c5fd" },
     }),
     colour("color.yellow-50", "Yellow 50", "#fffbe0", { group: "Yellow" }),
-    { name: "space.small", label: "Small", kind: "dimension", values: { light: "8px" } },
+    {
+      name: "space.small",
+      label: "Small",
+      kind: "dimension",
+      values: { light: "8px" },
+    },
   ],
 };
 
@@ -59,7 +64,9 @@ describe("planPaste", () => {
       KIT,
       { group: "Sun" }
     );
-    expect(plan.rows.map(row => [row.name, row.value, row.status.kind])).toEqual([
+    expect(
+      plan.rows.map(row => [row.name, row.value, row.status.kind])
+    ).toEqual([
       ["Sun 50", "#fffbe0", "new"],
       ["Sun 100", "#fff3b0", "new"],
       ["sun-200", "#ffe680", "new"],
@@ -86,7 +93,10 @@ describe("planPaste", () => {
     const plan = planPaste("Yellow 950 #422006", KIT, { group: "Yellow" });
     expect(plan.rows[0]?.name).toBe("Yellow 950");
     const added = plan.tokens.tokens.at(-1);
-    expect(added).toMatchObject({ label: "Yellow 950", name: "color.yellow-950" });
+    expect(added).toMatchObject({
+      label: "Yellow 950",
+      name: "color.yellow-950",
+    });
   });
 
   it("says a line it can't read, with the reader's reason, and skips it", () => {
@@ -106,11 +116,9 @@ describe("planPaste", () => {
   });
 
   it("updates a colour of the same name, by its name or code name, leaving its group and dark value", () => {
-    const plan = planPaste(
-      "yellow 50 #FFFFFF\n--brand: #000000;",
-      KIT,
-      { group: "Other" }
-    );
+    const plan = planPaste("yellow 50 #FFFFFF\n--brand: #000000;", KIT, {
+      group: "Other",
+    });
     expect(plan.rows.map(row => row.status)).toEqual([
       { kind: "updates", name: "Yellow 50" },
       { kind: "updates", name: "Brand" },
@@ -176,7 +184,9 @@ describe("planPaste", () => {
     const plan = planPaste("A #000001\nB #000002\nC #000003", KIT, {
       group: "Fresh",
     });
-    expect(colourGroups(plan.tokens).map(group => group.name)).toContain("Fresh");
+    expect(colourGroups(plan.tokens).map(group => group.name)).toContain(
+      "Fresh"
+    );
     expect(inGroup(plan.tokens, "Fresh")).toEqual(["A", "B", "C"]);
   });
 

@@ -483,9 +483,11 @@ describe("a group's fold, kept by its name", () => {
       each => each.name === "Text and surfaces"
     );
     expect(
-      group?.identities.slice(-2).map(
-        identity => saved.tokens.find(token => token.name === identity)?.label
-      )
+      group?.identities
+        .slice(-2)
+        .map(
+          identity => saved.tokens.find(token => token.name === identity)?.label
+        )
     ).toEqual(["Mist", "Fog"]);
   });
 

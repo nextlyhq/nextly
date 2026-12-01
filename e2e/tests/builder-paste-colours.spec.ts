@@ -289,7 +289,10 @@ test("a role that may read Design but not change it is offered no Paste colors, 
     created = ((await made.json()) as { item: { id: string } }).item.id;
     const view = await reader.context.newPage();
     await view.setViewportSize({ width: 1440, height: 900 });
-    await gotoAdmin(view, `/collections/pages/${created}/builder?field=content`);
+    await gotoAdmin(
+      view,
+      `/collections/pages/${created}/builder?field=content`
+    );
     await expect(view.getByRole("region", { name: "Canvas" })).toBeVisible({
       timeout: 30_000,
     });

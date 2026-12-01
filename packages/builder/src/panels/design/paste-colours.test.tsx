@@ -159,7 +159,9 @@ describe("Paste colors", () => {
       ],
     ]);
     // A swatch of each colour read; none for the line it can't read.
-    const swatches = [...box.querySelectorAll<HTMLElement>(".nx-paste__swatch")];
+    const swatches = [
+      ...box.querySelectorAll<HTMLElement>(".nx-paste__swatch"),
+    ];
     expect(
       swatches.map(swatch => swatch.style.getPropertyValue("--nx-swatch"))
     ).toEqual(["#fffbe0", "#ffffff", "#ffcc00", ""]);
@@ -175,9 +177,12 @@ describe("Paste colors", () => {
     render(<Host onChange={onChange} />);
     const box = await openBox();
     type(box, "#FFC800");
-    fireEvent.change(within(box).getByRole("textbox", { name: "Name for #ffc800" }), {
-      target: { value: "Yellow 400" },
-    });
+    fireEvent.change(
+      within(box).getByRole("textbox", { name: "Name for #ffc800" }),
+      {
+        target: { value: "Yellow 400" },
+      }
+    );
     expect(lines(box)[0]?.[0]).toBe("Yellow 400");
     fireEvent.click(within(box).getByRole("button", { name: "Add 1 color" }));
     const stored = onChange.mock.calls[0]?.[0] as SiteTokenSet;
@@ -191,9 +196,12 @@ describe("Paste colors", () => {
     render(<Host />);
     const box = await openBox();
     type(box, "#000000");
-    fireEvent.change(within(box).getByRole("textbox", { name: "Name for #000000" }), {
-      target: { value: "Brand" },
-    });
+    fireEvent.change(
+      within(box).getByRole("textbox", { name: "Name for #000000" }),
+      {
+        target: { value: "Brand" },
+      }
+    );
     expect(lines(box)[0]?.[2]).toBe("Updates Brand");
   });
 
@@ -273,8 +281,9 @@ describe("Paste colors", () => {
     expect(said).toHaveBeenCalledTimes(1);
     const [words, options] = said.mock.calls[0] ?? [];
     expect(words).toBe("Added 1 color and updated 1.");
-    const action = (options as { action: { label: string; onClick: () => void } })
-      .action;
+    const action = (
+      options as { action: { label: string; onClick: () => void } }
+    ).action;
     expect(action.label).toBe("Undo");
     action.onClick();
     expect(onChange).toHaveBeenCalledTimes(2);

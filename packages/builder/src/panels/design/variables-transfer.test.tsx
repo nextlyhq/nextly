@@ -242,7 +242,9 @@ describe("the More design actions menu", () => {
     render(<Host tokens={WITH_DARK} />);
     const button = screen.getByRole("button", { name: MORE });
     const menu = await openMenu();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Paste colors…" }));
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Paste colors…" })
+    );
     const box = await screen.findByRole("dialog", { name: "Paste colors" });
     expect(within(box).getByLabelText("One color per line")).toBeDefined();
     fireEvent.keyDown(box, { key: "Escape" });

@@ -80,6 +80,17 @@ function unnamed(n: number): string {
   return `Color ${String(n)}`;
 }
 
+/** A paste as it is worked out, line after line. */
+interface Working {
+  /** The set with every line so far in it. */
+  set: SiteTokenSet;
+  readonly rows: PasteRow[];
+  readonly added: string[];
+  readonly replaced: Map<string, SiteToken>;
+  /** The last "Color N" given. */
+  unnamed: number;
+}
+
 /**
  * A pasted text worked out over the site's colours.
  *
@@ -99,74 +110,98 @@ export function planPaste(
     group?: string | undefined;
   } = {}
 ): PastePlan {
-  let set = tokens ?? EMPTY;
-  const rows: PasteRow[] = [];
-  const added: string[] = [];
-  const replaced = new Map<string, SiteToken>();
-  let count = 0;
+  const working: Working = {
+    set: tokens ?? EMPTY,
+    rows: [],
+    added: [],
+    replaced: new Map(),
+    unnamed: 0,
+  };
   for (const [line, raw] of text.split(/\r\n|\r|\n/).entries()) {
-    const read = readColourLine(raw);
-    if (read === undefined) continue;
-    if (!read.ok) {
-      rows.push({
-        line,
-        raw,
-        name: "",
-        status: { kind: "unreadable", reason: read.reason },
-      });
-      continue;
-    }
-    let name = (renamed?.get(line) ?? "").trim() || (read.name ?? "");
-    if (name === "") {
-      // The next "Color N" no colour is called yet, so a line with no name
-      // never updates a colour by chance.
-      count += 1;
-      while (colourNamed(set, unnamed(count)) !== undefined) count += 1;
-      name = unnamed(count);
-    }
-    const done = pasted(set, name, read.value, group);
-    if ("issue" in done) {
-      rows.push({
-        line,
-        raw,
-        name,
-        value: read.value,
-        status: { kind: "refused", reason: done.issue },
-      });
-      continue;
-    }
-    set = done.tokens;
-    if ("added" in done) added.push(done.added);
-    else {
-      // As it was before the paste: an earlier line may have updated it, or
-      // added it, in which case removing it takes this line back too.
-      const identity = tokenIdentity(done.was);
-      if (!replaced.has(identity) && !added.includes(identity)) {
-        replaced.set(identity, done.was);
-      }
-    }
-    rows.push({
-      line,
-      raw,
-      name,
-      value: read.value,
-      status:
-        "added" in done
-          ? { kind: "new" }
-          : { kind: "updates", name: done.updated },
-    });
+    planLine(working, line, raw, renamed?.get(line), group);
   }
+  const { rows } = working;
   const adds = rows.filter(row => row.status.kind === "new").length;
   const updates = rows.filter(row => row.status.kind === "updates").length;
   return {
     rows,
-    tokens: set,
+    tokens: working.set,
     adds,
     updates,
     skipped: rows.length - adds - updates,
-    added,
-    replaced: [...replaced.values()],
+    added: working.added,
+    replaced: [...working.replaced.values()],
   };
+}
+
+/** One line read into the paste: a row, and the set with it in. */
+function planLine(
+  working: Working,
+  line: number,
+  raw: string,
+  typed: string | undefined,
+  group: string | undefined
+): void {
+  const read = readColourLine(raw);
+  if (read === undefined) return;
+  if (!read.ok) {
+    const status = { kind: "unreadable", reason: read.reason } as const;
+    working.rows.push({ line, raw, name: "", status });
+    return;
+  }
+  const name = nameOf(working, typed, read.name);
+  const row = { line, raw, name, value: read.value };
+  const done = pasted(working.set, name, read.value, group);
+  if ("issue" in done) {
+    working.rows.push({
+      ...row,
+      status: { kind: "refused", reason: done.issue },
+    });
+    return;
+  }
+  working.set = done.tokens;
+  if ("added" in done) {
+    working.added.push(done.added);
+    working.rows.push({ ...row, status: { kind: "new" } });
+    return;
+  }
+  keepBefore(working, done.was);
+  working.rows.push({
+    ...row,
+    status: { kind: "updates", name: done.updated },
+  });
+}
+
+/**
+ * A line's name: typed in the list, else as written, else the next "Color
+ * N" no colour is called yet, so a line with no name never updates a colour
+ * by chance.
+ */
+function nameOf(
+  working: Working,
+  typed: string | undefined,
+  written: string | undefined
+): string {
+  const name = (typed ?? "").trim() || (written ?? "");
+  if (name !== "") return name;
+  working.unnamed += 1;
+  while (colourNamed(working.set, unnamed(working.unnamed)) !== undefined) {
+    working.unnamed += 1;
+  }
+  return unnamed(working.unnamed);
+}
+
+/**
+ * Keeps an updated colour as it was before the paste, for an Undo: not as
+ * an earlier line of it left it, and not one an earlier line added, which
+ * removing takes back.
+ */
+function keepBefore(working: Working, was: SiteToken): void {
+  const identity = tokenIdentity(was);
+  if (working.replaced.has(identity) || working.added.includes(identity)) {
+    return;
+  }
+  working.replaced.set(identity, was);
 }
 
 /**
@@ -207,8 +242,8 @@ function colourNamed(
   name: string
 ): { readonly at: number; readonly label: string } | undefined {
   const colours =
-    variableGroups(tokens).find(group => group.group === "colours")
-      ?.entries ?? [];
+    variableGroups(tokens).find(group => group.group === "colours")?.entries ??
+    [];
   const wanted = name.trim().toLowerCase();
   const code = codeNameOf(name);
   const entry =

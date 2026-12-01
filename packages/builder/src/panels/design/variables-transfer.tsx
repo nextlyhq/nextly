@@ -56,7 +56,6 @@ import { ChromeTooltip } from "../../chrome-tooltip";
 import {
   DESIGN_ACTION_WORDS as WORDS,
   EDITOR_WORDS,
-  PASTE_COLOR_WORDS,
   STYLE_GUIDE_WORDS,
 } from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
@@ -69,7 +68,11 @@ import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
-import { usePasteColours, type ColoursShared } from "./paste-colours";
+import {
+  PasteColoursItem,
+  usePasteColours,
+  type ColoursShared,
+} from "./paste-colours";
 import {
   StarterRemovalOffer,
   applyWithoutStarters,
@@ -573,20 +576,7 @@ export function useVariablesTransfer({
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={copy}>{WORDS.copyCss}</DropdownMenuItem>
             <DropdownMenuSeparator />
-            {paste.shared.openPaste === undefined ? null : (
-              <DropdownMenuItem
-                // Once the menu has closed: beside the Colours tab's own
-                // button where that tab is drawn, else beside ⋯.
-                onSelect={() => {
-                  const { openPaste, foot } = paste.shared;
-                  window.setTimeout(() => {
-                    openPaste?.(foot.current ?? trigger.current, trigger.current);
-                  }, 0);
-                }}
-              >
-                {PASTE_COLOR_WORDS.open}
-              </DropdownMenuItem>
-            )}
+            <PasteColoursItem colours={paste.shared} menuButton={trigger} />
             {/* The whole kit on the canvas, as Design's header opens it. */}
             <DropdownMenuItem
               data-style-guide-toggle=""

@@ -14,6 +14,7 @@
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   Button,
+  DropdownMenuItem,
   Input,
   Popover,
   Select,
@@ -94,15 +95,7 @@ export function usePasteColours({
   const opener = React.useRef<HTMLElement | null>(null);
   const returnTo = React.useRef<HTMLElement | null>(null);
   const foot = React.useRef<HTMLButtonElement | null>(null);
-  // The toast whose Undo builds on the variables as they are when pressed.
-  // It goes with the header: past that, no write of its reaches the site.
-  const offered = React.useRef<string | number | undefined>(undefined);
-  React.useEffect(
-    () => () => {
-      if (offered.current !== undefined) toast.dismiss(offered.current);
-    },
-    []
-  );
+  const offered = useOfferedToast();
   const openPaste = React.useCallback(
     (at: HTMLElement | null, back?: HTMLElement | null) => {
       opener.current = at;
@@ -157,6 +150,51 @@ export function usePasteColours({
     </Popover>
   );
   return { shared, box };
+}
+
+/**
+ * The toast a paste raised, whose Undo builds on the variables as they are
+ * when pressed. It goes with the header: past that, no write of its would
+ * reach the site.
+ */
+function useOfferedToast(): React.RefObject<string | number | undefined> {
+  const offered = React.useRef<string | number | undefined>(undefined);
+  React.useEffect(() => {
+    const dismiss = (): void => {
+      const id = offered.current;
+      if (id !== undefined) toast.dismiss(id);
+    };
+    return dismiss;
+  }, []);
+  return offered;
+}
+
+/**
+ * "Paste colors…" in the Design ⋯ menu, for a role that may change the
+ * design. Once the menu has closed, it opens the box beside the Colours
+ * tab's own button where that tab is drawn, else beside ⋯, and gives focus
+ * back to ⋯.
+ */
+export function PasteColoursItem({
+  colours,
+  menuButton,
+}: {
+  colours: ColoursShared;
+  menuButton: React.RefObject<HTMLButtonElement | null>;
+}): React.JSX.Element | null {
+  const { openPaste, foot } = colours;
+  if (openPaste === undefined) return null;
+  return (
+    <DropdownMenuItem
+      onSelect={() => {
+        window.setTimeout(() => {
+          openPaste(foot.current ?? menuButton.current, menuButton.current);
+        }, 0);
+      }}
+    >
+      {WORDS.open}
+    </DropdownMenuItem>
+  );
 }
 
 /**

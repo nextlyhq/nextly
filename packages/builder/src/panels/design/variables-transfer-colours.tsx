@@ -98,17 +98,8 @@ export function useImportColours(
   // With no group anywhere to offer, the colors land as they always have,
   // in the panel's one list, and nothing is asked.
   const ungrouped = options.length === 0 ? [] : asked;
-  const opened = last === undefined ? -1 : groups.indexOf(last);
-  const start =
-    opened !== -1
-      ? opened
-      : groups.length > 0
-        ? groups.length - 1
-        : options.length > 0
-          ? 0
-          : undefined;
-  const [picked, pick] = React.useState(
-    start === undefined ? NEW_GROUP : String(start)
+  const [picked, pick] = React.useState(() =>
+    startingOption(groups, options, last)
   );
   const [typed, type] = React.useState("");
   const named = typed.trim();
@@ -132,6 +123,22 @@ export function useImportColours(
     into,
     ready: ungrouped.length === 0 || into !== undefined,
   };
+}
+
+/**
+ * Where the question starts, by the option's place: the group last opened
+ * while the site has it, else the site's last group, else the file's first,
+ * else "New group…".
+ */
+function startingOption(
+  groups: readonly string[],
+  options: readonly string[],
+  last: string | undefined
+): string {
+  const opened = last === undefined ? -1 : groups.indexOf(last);
+  if (opened !== -1) return String(opened);
+  if (groups.length > 0) return String(groups.length - 1);
+  return options.length > 0 ? "0" : NEW_GROUP;
 }
 
 /** The new variables, then the question about colors without a group. */
