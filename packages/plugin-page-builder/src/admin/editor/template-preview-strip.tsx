@@ -223,8 +223,7 @@ export function TemplatePreviewScope<TFieldValues extends FieldValues>({
   const userId = useCurrentUserId();
   // The language the editor edits, as the editor's own reads take it.
   const locale = useDocumentLocale()?.code ?? undefined;
-  const templateId =
-    identity?.kind === "collection" ? identity.documentId : undefined;
+  const templateId = templateIdOf(identity);
   const read = useTemplatePreview({
     collection,
     templateId,
@@ -232,8 +231,7 @@ export function TemplatePreviewScope<TFieldValues extends FieldValues>({
     locale,
     entry,
   });
-  // How far an edit reaches: a collection's template only.
-  const reach = useTemplateReach(entry === undefined ? templateId : undefined);
+  const reach = useTemplateReach(templateId, entry);
   // The canvas's own read of the entry, heard here and asked again with a
   // retry, so the strip and the seam name an entry only once both the entry
   // and the canvas's read of it have answered.
@@ -321,13 +319,22 @@ interface TemplateReachRead {
   readonly refetch: () => void;
 }
 
+/** The template's own id, from the document the editor edits. */
+function templateIdOf(identity: DocumentIdentity | null): string | undefined {
+  return identity?.kind === "collection" ? identity.documentId : undefined;
+}
+
 /**
  * How far an edit of the template reaches, from the Pages panel's own read
  * of the templates (one request between the two, by the admin's cache): its
- * use, found by the template's id. Nothing is asked without an id, which an
- * own design is not given here: it reaches its one entry.
+ * use, found by the template's id. Nothing is asked for an own design
+ * (`ownEntry`), which reaches its one entry, nor without an id.
  */
-function useTemplateReach(templateId: string | undefined): TemplateReachRead {
+function useTemplateReach(
+  id: string | undefined,
+  ownEntry: string | undefined
+): TemplateReachRead {
+  const templateId = ownEntry === undefined ? id : undefined;
   const read = usePluginRoute<TemplatesPanelResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: TEMPLATES_PANEL_ROUTE_PATH,

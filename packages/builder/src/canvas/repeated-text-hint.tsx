@@ -38,18 +38,12 @@ import { inspectSelection, type EditableProp } from "../inspector/inspector";
 import { blockNameOf } from "../panels/layers/layers";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 
-import { nodeElement } from "./canvas-addressing";
+import { shownRectOf } from "./block-shown-rect";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isElement } from "./dom-kind";
-import {
-  canvasContentRect,
-  layoutFragments,
-  onScreenOf,
-  overlaySpaceOf,
-  renderSkips,
-} from "./geometry-dom";
+import { onScreenOf, overlaySpaceOf } from "./geometry-dom";
 import {
   EDITING_ATTRIBUTE,
   elementWords,
@@ -208,36 +202,28 @@ function useHintPlace(
     readonly block: Rect;
     readonly screen: Rect;
   } | null>(null);
-  const measure = React.useCallback(() => {
-    const element = layer.current;
-    const space =
-      element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
-    const block =
-      space === null || shownId === undefined
-        ? null
-        : nodeElement(space.root, shownId);
-    const drawn =
-      space !== null &&
-      block !== null &&
-      layoutFragments(block) > 0 &&
-      !renderSkips(block);
-    setPlace(
-      drawn
-        ? {
-            block: space.place(canvasContentRect(block, space.root)),
-            screen: onScreenOf(space),
-          }
-        : null
-    );
-  }, [layer, shownId]);
   const canvasFrame = useCanvasFrame();
+  const { document } = editor;
+  // Measured as the canvas's other plates over a block are
+  // (`shownRectOf`), again whenever the page or the canvas moves.
   React.useLayoutEffect(() => {
+    const measure = () => {
+      const element = layer.current;
+      const shown =
+        element === null || shownId === undefined
+          ? null
+          : shownRectOf(element, shownId);
+      const space =
+        element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
+      setPlace(
+        shown === null || space === null
+          ? null
+          : { block: shown.rect, screen: onScreenOf(space) }
+      );
+    };
     measure();
-  }, [measure, editor.document, canvasFrame]);
-  React.useEffect(
-    () => watchCanvasFor(() => layer.current, measure),
-    [layer, measure, canvasFrame]
-  );
+    return watchCanvasFor(() => layer.current, measure);
+  }, [layer, shownId, document, canvasFrame]);
   return place;
 }
 
