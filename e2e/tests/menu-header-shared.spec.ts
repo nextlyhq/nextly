@@ -1,7 +1,7 @@
 /**
  * A Menu added to the site header while editing it in place, as an author
- * does it: "Edit header", Add › Menu, three pages ticked, one given its
- * sub-pages, "Publish header", Done. Then two pages that use that header,
+ * does it: "Edit header", Add › Menu, three pages ticked, one given a
+ * sub-link, "Publish header", Done. Then two pages that use that header,
  * opened by a visitor on the site's two public routes (`/<page>`, read as
  * the visitor, and `/site/<page>`, the cached posture), both draw the same
  * menu: "Main menu", its three links in a row and a dropdown on a laptop,
@@ -38,10 +38,7 @@ const BRAND = `Harbour Works ${STAMP}`;
 const LINKED = {
   home: { title: `Home ${STAMP}`, slug: `home-${STAMP}` },
   services: { title: `Services ${STAMP}`, slug: `services-${STAMP}` },
-  repairs: {
-    title: `Repairs ${STAMP}`,
-    slug: `services-${STAMP}/repairs`,
-  },
+  repairs: { title: `Repairs ${STAMP}`, slug: `repairs-${STAMP}` },
   about: { title: `About ${STAMP}`, slug: `about-${STAMP}` },
 } as const;
 
@@ -154,6 +151,7 @@ async function visitor(
     storageState: { cookies: [], origins: [] },
     viewport: { width, height: 800 },
   });
+  context.setDefaultTimeout(20_000);
   return context.newPage();
 }
 
@@ -187,7 +185,7 @@ test("a Menu added while editing the header in place, published, shows on every 
     .getByRole("button", { name: "Edit header" })
     .click();
   const bar = page.locator(".nx-region-bar");
-  await expect(bar).toContainText("Editing the site header");
+  await expect(bar).toContainText(/^Editing the .+ header · changes show on/);
 
   // Add › Menu, after the site's name, like any block.
   await clickBlock(page, "brand");
@@ -212,12 +210,18 @@ test("a Menu added while editing the header in place, published, shows on every 
   await question.getByRole("button", { name: "Add links" }).click();
   await expect(question).toHaveCount(0);
 
-  // Services gets its sub-page, in Content › Links.
+  // Services gets a sub-link, from its row's ⋯ in Content › Links.
   await page.getByRole("tab", { name: "Content" }).click();
   await page
     .getByRole("button", { name: `More actions for ${LINKED.services.title}` })
     .click();
-  await page.getByRole("menuitem", { name: "Add its sub-pages" }).click();
+  await page.getByRole("menuitem", { name: "Add sub-link" }).click();
+  const picker = page.getByRole("combobox", { name: /Search pages or paste/ });
+  await picker.fill(LINKED.repairs.title);
+  // The page itself, not "Use … as a URL", which also holds the words.
+  await page
+    .getByRole("option", { name: new RegExp(`^${LINKED.repairs.title}`) })
+    .click();
   await expect(
     page
       .locator('[data-content-control="menu-links"]')

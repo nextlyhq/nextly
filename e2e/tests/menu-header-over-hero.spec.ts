@@ -208,6 +208,9 @@ async function visitor(
     viewport: { width, height: 800 },
     colorScheme,
   });
+  // Every wait on the visitor's page is bounded, so a part that never shows
+  // fails by name rather than at the test's timeout.
+  context.setDefaultTimeout(20_000);
   return context.newPage();
 }
 
@@ -229,7 +232,7 @@ function expectInWindow(box: Box, width: number, what: string): void {
 /** That the browser hits each control itself at its middle: nothing over it. */
 async function expectReachable(controls: Locator): Promise<void> {
   for (const control of await controls.all()) {
-    const box = (await control.boundingBox())!;
+    const box = (await control.boundingBox({ timeout: 10_000 }))!;
     const hit = await control.evaluate(
       (element, [x, y]) => {
         const top = document.elementFromPoint(x!, y!);
@@ -246,15 +249,37 @@ async function settledBox(part: Locator): Promise<Box> {
   await expect
     .poll(() => part.evaluate(element => element.getAnimations().length))
     .toBe(0);
-  return (await part.boundingBox())!;
+  return (await part.boundingBox({ timeout: 10_000 }))!;
 }
 
 /** The bar: the header's top block, holding the menu. */
 async function barBox(page: Page): Promise<Box> {
-  const box = await siteHeader(page)
-    .locator(":scope > .nx-pb-page > *:has(nav)")
-    .boundingBox();
-  if (box === null) throw new Error("the floating bar isn't drawn");
+  const box = await page.evaluate(() => {
+    const nav = document.querySelector("header[data-nextly-region] nav");
+    const root = document.querySelector(
+      "header[data-nextly-region] > .nx-pb-page"
+    );
+    let bar: Element | null = nav;
+    while (bar?.parentElement && bar.parentElement !== root) {
+      bar = bar.parentElement;
+    }
+    if (bar === null || bar.parentElement !== root) return null;
+    const { x, y, width, height } = bar.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  if (box === null) throw new Error("the floating bar isn't in the header");
+  return box;
+}
+
+/** The box of the hero: the page's first section. */
+async function heroBox(page: Page): Promise<Box> {
+  const box = await page.evaluate(() => {
+    const hero = document.querySelector(".nx-pb-page section");
+    if (hero === null) return null;
+    const { x, y, width, height } = hero.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  if (box === null) throw new Error("the hero isn't drawn");
   return box;
 }
 
@@ -317,7 +342,7 @@ test("the floating header is built from the saved section in header editing, and
     .getByRole("button", { name: "Edit header" })
     .click();
   const bar = page.locator(".nx-region-bar");
-  await expect(bar).toContainText("Editing the site header");
+  await expect(bar).toContainText(/^Editing the .+ header · changes show on/);
 
   // The saved section, from Add › Saved sections, after the old heading.
   await clickBlock(page, "placeholder");
@@ -371,7 +396,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     );
     for (const link of tops) await expect(link).toBeVisible();
     // In a row: one line, left to right.
-    const boxes = await Promise.all(tops.map(link => link.boundingBox()));
+    const boxes = await Promise.all(
+      tops.map(link => link.boundingBox({ timeout: 10_000 }))
+    );
     const ys = boxes.map(box => Math.round(box!.y + box!.height / 2));
     expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(2);
     expect(boxes[0]!.x).toBeLessThan(boxes[2]!.x);
@@ -381,13 +408,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Floating over the hero: 16px from the window's top, the hero under it.
     const barAt = await barBox(wide);
     expect(Math.round(barAt.y)).toBe(16);
-    const hero = (await wide
-      .getByRole("heading", { name: HERO })
-      .locator("xpath=ancestor::section[1]")
-      .boundingBox())!;
+    await expect(wide.getByRole("heading", { name: HERO })).toBeVisible();
+    const hero = await heroBox(wide);
     expect(hero.y).toBeLessThan(barAt.y);
-    await siteHeader(wide).screenshot({
+    // The bar over the top of the hero (the landmark itself is 0px tall:
+    // the bar is Absolute).
+    await wide.screenshot({
       path: test.info().outputPath(`over-hero-1440-${colorScheme}-closed.png`),
+      clip: { x: 0, y: 0, width: 1440, height: 240 },
     });
 
     await nav
