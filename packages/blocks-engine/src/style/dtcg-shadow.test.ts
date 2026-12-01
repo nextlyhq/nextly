@@ -351,6 +351,27 @@ describe("a shadow whose colour is drawn at an opacity", () => {
     });
   });
 
+  it("names no colour for a property an earlier variable of another kind holds", () => {
+    // `dimension.a-b` and `dimension-a.b` both become `--site-dimension-a-b`.
+    // The stylesheet declares the first, the dimension, so a `var()` of it
+    // reads the dimension: the shadow names no colour and is kept as CSS.
+    const tokens: SiteToken[] = [
+      { name: "dimension.a-b", kind: "dimension", values: { light: "16px" } },
+      { name: "dimension-a.b", kind: "color", values: { light: "#336699" } },
+      shadow(
+        "shadow.mixed",
+        "0 4px 12px color-mix(in srgb, var(--site-dimension-a-b) 10%, transparent)"
+      ),
+      shadow("shadow.plain", "0 1px 2px var(--site-dimension-a-b)"),
+    ];
+    const { document } = tokensToDtcg({ tokens });
+    expect(at(document, "shadow.mixed")).toBeUndefined();
+    expect(at(document, "shadow.plain")).toBeUndefined();
+    expect(carried(document)).toEqual(
+      expect.arrayContaining(["shadow.mixed", "shadow.plain"])
+    );
+  });
+
   it("comes back exactly, the variable and its opacity included", () => {
     const { document } = tokensToDtcg({ tokens: [brand, soft] });
     const { tokens } = dtcgToTokens(document);

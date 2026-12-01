@@ -109,6 +109,7 @@ import {
 } from "./dtcg-values";
 import { isTextStyle, type NamedClass } from "./named-class";
 import {
+  emitTokenBlocks,
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_NAME_SEGMENTS,
   resolveTokenPrefix,
@@ -162,7 +163,7 @@ export function tokensToDtcg(
   const document: DtcgNode = {};
   const issues: ValidationIssue[] = [];
   const carried: DtcgNode = {};
-  const { aliasOf, colourValueOf } = colourAliases(set.prefix, set.tokens);
+  const { aliasOf, colourValueOf } = colourAliases(set);
   const written: { token: SiteToken; typed: TypedValue }[] = [];
 
   for (const token of set.tokens) {
@@ -329,25 +330,26 @@ export interface TokensToDtcgOptions {
  * shadow's colour variable drawn at an opacity is written, since an alias
  * cannot carry one.
  */
-function colourAliases(
-  prefix: string | undefined,
-  tokens: readonly SiteToken[]
-): { aliasOf: AliasOf; colourValueOf: AliasOf } {
-  const written = resolveTokenPrefix(prefix).prefix;
-  // The first colour declaring each property is its owner, as the emitted
-  // stylesheet keeps the first: a later colour on the same property never
-  // stands in for one the file can't write, which names no colour at all.
+function colourAliases(set: SiteTokenSet): {
+  aliasOf: AliasOf;
+  colourValueOf: AliasOf;
+} {
+  const written = resolveTokenPrefix(set.prefix).prefix;
+  // Each property's owner is the token the stylesheet declares it for, read
+  // from what `emitTokenBlocks` wrote rather than restated: the first token of
+  // ANY kind keeps a property, so a colour landing on one a dimension already
+  // holds is never declared, and a `var()` of it reads the dimension. Only an
+  // owner the file writes as a DTCG colour is named; any other owner names no
+  // colour at all.
   const byProperty = new Map<string, { alias: string; light: string } | null>();
-  for (const token of tokens) {
-    if (token.kind !== "color") continue;
-    if (exportNamingRefusal(token, "") !== undefined) continue;
-    const property = tokenCustomProperty(tokenIdentity(token), written);
-    if (byProperty.has(property)) continue;
+  for (const token of emitTokenBlocks(set, ":root").emitted) {
     byProperty.set(
-      property,
-      typedValue(token) === undefined
-        ? null
-        : { alias: `{${token.name}}`, light: token.values.light.trim() }
+      tokenCustomProperty(tokenIdentity(token), written),
+      token.kind === "color" &&
+        exportNamingRefusal(token, "") === undefined &&
+        typedValue(token) !== undefined
+        ? { alias: `{${token.name}}`, light: token.values.light.trim() }
+        : null
     );
   }
   const named = (reference: string) => {
