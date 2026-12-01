@@ -84,6 +84,22 @@ describe("a sample frame wider than its panel", () => {
     expect(frame.getAttribute("data-device-width")).toBe("1280");
   });
 
+  it("says the canvas frame's width, the width it takes by default", () => {
+    const canvas = document.createElement("iframe");
+    document.body.append(canvas);
+    const doc = canvas.contentDocument;
+    if (doc === null) throw new Error("no canvas frame");
+    const canvasRoot = doc.createElement("div");
+    doc.body.append(canvasRoot);
+    const width = String(doc.defaultView?.innerWidth);
+    const { container } = render(
+      <SampleFrame {...props} canvasRoot={canvasRoot} />
+    );
+    const frame = frameOf(container);
+    expect(frame.style.width).toBe(`${width}px`);
+    expect(frame.getAttribute("data-device-width")).toBe(width);
+  });
+
   it("says nothing when it fills the panel", () => {
     const { container } = render(
       <SampleFrame {...props} canvasRoot={undefined} />

@@ -6,8 +6,10 @@
  * Scanned: Colors, Text, Spacing and Styles with every group open; the
  * Paste colors box; the bar over several chosen colors; "Start from:" in a
  * new button style; a button style's editor with its sample; and the Style
- * guide, which takes the canvas's place, at a 1024px window. The import's
- * preview is scanned at 240px by `builder-variables-import.spec.ts`.
+ * guide, which takes the canvas's place, at a 1024px window. The style
+ * editor is in the Right panel beside it, which must fit too, its sample's
+ * tiles included. The import's preview is scanned at 240px by
+ * `builder-variables-import.spec.ts`.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -110,11 +112,17 @@ async function openNarrow(page: Page, theme: "light" | "dark"): Promise<void> {
 }
 
 /**
- * What in the panel scrolls sideways, and what is drawn past its right edge
- * and not clipped away inside it: each by its first class. Empty is what
- * fits.
+ * What in the panel scrolls sideways, and what is drawn past its right
+ * edge: each by its first class. Empty is what fits.
+ *
+ * A clipped box counts as past, since what a clip hides is cut off, with
+ * one exception: a style sample's frame laid out at a device's width
+ * (`data-device-width`), wider than the panel on purpose so the site's
+ * screen-size rules answer for that device. For such a frame, what counts
+ * is the strip of tiles an author sees in it, which must end inside the
+ * panel.
  */
-async function sideways(
+function sideways(
   panel: Locator
 ): Promise<{ scrolls: string[]; past: string[] }> {
   return panel.evaluate(root => {
@@ -127,34 +135,41 @@ async function sideways(
         element.scrollWidth > element.clientWidth + 1 &&
         ["auto", "scroll"].includes(getComputedStyle(element).overflowX)
     );
-    // The right edge an author sees: the element's own, cut back by any
-    // ancestor inside the panel that clips what passes it.
-    const shownRight = (element: Element): number => {
-      let right = element.getBoundingClientRect().right;
-      for (
-        let up = element.parentElement;
-        up !== null && root.contains(up);
-        up = up.parentElement
-      ) {
-        if (getComputedStyle(up).overflowX !== "visible") {
-          right = Math.min(right, up.getBoundingClientRect().right);
-        }
+    const past = all
+      .filter(element => {
+        if (element.matches("iframe[data-device-width]")) return false;
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.right > edge + 1;
+      })
+      .map(name);
+    for (const frame of root.querySelectorAll<HTMLIFrameElement>(
+      "iframe[data-device-width]"
+    )) {
+      const strip = frame.contentDocument?.querySelector(".nx-sample-content");
+      if (strip === null || strip === undefined) {
+        past.push("iframe.nx-style-sample__frame (no strip of tiles)");
+        continue;
       }
-      return right;
-    };
-    const past = all.filter(element => {
-      const box = element.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && shownRight(element) > edge + 1;
-    });
+      // The strip and every tile in it, whose boxes are in the frame's own
+      // page: moved by the frame's place in the panel.
+      const right =
+        frame.getBoundingClientRect().left +
+        Math.max(
+          ...[strip, ...strip.querySelectorAll("*")].map(
+            each => each.getBoundingClientRect().right
+          )
+        );
+      if (right > edge + 1) past.push("div.nx-sample-content");
+    }
     return {
       scrolls: [...new Set(scrolls.map(name))],
-      past: [...new Set(past.map(name))].slice(0, 10),
+      past: [...new Set(past)].slice(0, 10),
     };
   });
 }
 
 async function expectFits(panel: Locator, what: string): Promise<void> {
-  expect(await sideways(panel), `${what} fits the panel`).toEqual({
+  expect(await sideways(panel), `${what} fits its panel`).toEqual({
     scrolls: [],
     past: [],
   });
@@ -265,7 +280,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         page.getByRole("region", { name: "Sample of Outline in each state" })
       ).toBeVisible();
-      await expectFits(panel, "the panel beside the style editor");
+      // The style editor and its sample are in the Right panel, beside the
+      // Design panel at its narrowest; its tiles drawn before it is measured.
+      await expect(
+        page
+          .frameLocator('iframe[title="Sample of Outline in each state"]')
+          .locator(".nx-sample-content")
+      ).toBeAttached();
+      await expectFits(
+        page.getByRole("complementary", { name: "Right panel" }),
+        "the style editor"
+      );
+      await expectFits(panel, "the Design panel beside it");
       await expectNoAxeViolations(page, { include: ".nx-look-inspector" });
       await page.screenshot({
         path: test.info().outputPath(`design-240-style-editor-${theme}.png`),

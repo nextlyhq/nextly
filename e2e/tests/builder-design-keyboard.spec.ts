@@ -10,14 +10,15 @@
  *   step that changes the site is undone and redone with the keyboard's
  *   Undo and Redo, read back from the stored site style.
  * - A role that may edit pages and read the design, but not change it, is
- *   offered none of Paste colors, choosing colors, Import variables,
- *   "+ New button style" and "Add the starter spacing and radius". Each is
- *   first shown to a Design manager on the same site, so its absence is the
- *   role's doing.
+ *   offered none of Paste colors, choosing several colors, Import variables,
+ *   "+ New button style" and "Add the starter spacing and radius", and a
+ *   color it opens is read-only. Each control is first shown to a role that
+ *   differs from it by Design's update permission alone, so its absence is
+ *   that permission's doing.
  *
- * Every other check of these controls (their wording, 240px, the
- * accessibility scans and the refused writes) lives with each control's own
- * spec; this is the one walk across them.
+ * The writes behind these controls are refused to that role by
+ * `design-permission.integration.test.ts`; the 240px and accessibility
+ * checks are in `builder-design-a11y.spec.ts`.
  */
 import {
   expect,
@@ -28,6 +29,7 @@ import {
 
 import { emptyHomepage, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openDesignGroup } from "./support/design-groups";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -103,14 +105,21 @@ async function storedTokens(api: APIRequestContext): Promise<StoredToken[]> {
 async function pastedGroups(api: APIRequestContext): Promise<string[]> {
   const tokens = await storedTokens(api);
   return PASTED_NAMES.map(
-    name =>
-      tokens.find(token => token.label === name)?.group ?? "absent"
+    name => tokens.find(token => token.label === name)?.group ?? "absent"
   );
 }
 
 async function storedStyleLabels(api: APIRequestContext): Promise<string[]> {
   const classes = section<Stored[]>((await stored(api)).classes) ?? [];
   return classes.map(entry => String(entry.label));
+}
+
+async function storedStyle(
+  api: APIRequestContext,
+  label: string
+): Promise<Stored | undefined> {
+  const classes = section<Stored[]>((await stored(api)).classes) ?? [];
+  return classes.find(entry => entry.label === label);
 }
 
 async function seed(page: Page): Promise<void> {
@@ -148,15 +157,37 @@ const isFocused = (target: Locator): Promise<boolean> =>
 async function pressTo(
   page: Page,
   target: Locator,
-  key = "Tab",
+  key?: string,
   limit = 60
 ): Promise<void> {
   await expect(target).toBeVisible();
+  // Tab towards it: Shift+Tab where it comes before what has focus now.
+  const towards =
+    key ??
+    ((await target.evaluate(element => {
+      const active = document.activeElement;
+      return (
+        active !== null &&
+        active !== document.body &&
+        (element.compareDocumentPosition(active) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0
+      );
+    }))
+      ? "Shift+Tab"
+      : "Tab");
   for (let press = 0; press < limit; press += 1) {
     if (await isFocused(target)) return;
-    await page.keyboard.press(key);
+    await page.keyboard.press(towards);
   }
-  await expect(target).toBeFocused();
+  const landed = await page.evaluate(() => {
+    const active = document.activeElement;
+    if (active === null) return "nothing";
+    const label =
+      active.getAttribute("aria-label") ?? active.textContent?.trim() ?? "";
+    return `${active.tagName.toLowerCase()} "${label.slice(0, 60)}"`;
+  });
+  await expect(target, `focus ended on ${landed}`).toBeFocused();
 }
 
 const panelOf = (page: Page): Locator =>
@@ -168,7 +199,13 @@ async function chooseTab(page: Page, name: RegExp): Promise<void> {
   const selected = panel.getByRole("tab", { selected: true });
   await pressTo(page, selected);
   const tab = panel.getByRole("tab", { name });
-  await pressTo(page, tab, "ArrowRight", 6);
+  // At an author's pace: each arrow chooses its tab, which is drawn before
+  // the next.
+  for (let press = 0; press < 6 && !(await isFocused(tab)); press += 1) {
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(300);
+  }
+  await expect(tab).toBeFocused();
   if ((await tab.getAttribute("aria-selected")) !== "true") {
     await page.keyboard.press("Enter");
   }
@@ -195,8 +232,69 @@ async function openGroupByKeys(
 const row = (panel: Locator, name: string): Locator =>
   panel.getByRole("button", { name: new RegExp(`^${name}(,|\\.| ·|$)`) });
 
-const UNDO = "ControlOrMeta+z";
-const REDO = "ControlOrMeta+Shift+z";
+/**
+ * The editor's Undo and Redo keys, with the modifier the editor binds on
+ * the platform the browser reports: Cmd on an Apple one, Ctrl elsewhere.
+ * Read from the page, as the editor reads it, since the browser's reported
+ * platform need not be the machine the test runs on.
+ */
+async function historyKeys(
+  page: Page
+): Promise<{ undo: string; redo: string }> {
+  const apple = await page.evaluate(() => {
+    const reported = navigator as Navigator & {
+      userAgentData?: { platform?: string };
+    };
+    const platform =
+      reported.userAgentData?.platform ?? navigator.platform ?? "";
+    return /mac|iphone|ipad|ipod/i.test(platform);
+  });
+  const mod = apple ? "Meta" : "Control";
+  return { undo: `${mod}+z`, redo: `${mod}+Shift+z` };
+}
+
+/**
+ * Waits for the Design panel to be back after a style step's undo or redo:
+ * while the step replays, the open tab is inert and busy, and it is drawn
+ * afresh once the stored style reads back the replayed value.
+ */
+async function settled(page: Page): Promise<void> {
+  await expect(
+    panelOf(page).locator('[aria-busy="true"]'),
+    "the Design panel is back after the undo or redo"
+  ).toHaveCount(0, { timeout: 20_000 });
+}
+
+/** The focus is somewhere in the Design panel, as the author left it. */
+async function focusInPanel(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        panelOf(page).evaluate(panel => panel.contains(document.activeElement)),
+      { message: "the focus is back in the Design panel", timeout: 10_000 }
+    )
+    .toBe(true);
+}
+
+/** The built-in Outline button style's values, as the block supplies them. */
+const OUTLINE_VALUES = {
+  base: {
+    base: {
+      backgroundColor: "transparent",
+      color: { $token: "color.primary" },
+      border: {
+        width: {
+          blockStart: "1px",
+          blockEnd: "1px",
+          inlineStart: "1px",
+          inlineEnd: "1px",
+        },
+        style: "solid",
+        color: { $token: "color.primary" },
+      },
+    },
+  },
+};
 
 test("walks paste, move, a new block style and the Style guide from the keyboard alone, each change undone and redone", async ({
   page,
@@ -208,6 +306,7 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await page.setViewportSize({ width: 1280, height: 900 });
     await openEditorWith(page, NODES, "dk-button");
     const panel = panelOf(page);
+    const { undo: UNDO, redo: REDO } = await historyKeys(page);
 
     // The Design rail item.
     await pressTo(
@@ -237,9 +336,7 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await page.keyboard.press("Enter");
     await expect(box).toBeHidden();
     await expect(paste).toBeFocused();
-    await expect
-      .poll(() => pastedGroups(page.request))
-      .not.toContain("absent");
+    await expect.poll(() => pastedGroups(page.request)).not.toContain("absent");
     const pastedInto = (await pastedGroups(page.request))[0] ?? "";
     expect(await pastedGroups(page.request)).toEqual(
       PASTED_NAMES.map(() => pastedInto)
@@ -249,10 +346,20 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await expect
       .poll(() => pastedGroups(page.request))
       .toEqual(PASTED_NAMES.map(() => "absent"));
+    await settled(page);
+    // The keys' Undo leaves the focus where the author was.
+    await expect(paste).toBeFocused();
+    // Only the paste: the site's own colors stay.
+    expect(
+      (await storedTokens(page.request)).map(token => token.label)
+    ).toEqual(expect.arrayContaining(["Sun", "Target 1"]));
     await page.keyboard.press(REDO);
     await expect
       .poll(() => pastedGroups(page.request))
       .toEqual(PASTED_NAMES.map(() => pastedInto));
+    await settled(page);
+    // And so does the keys' Redo.
+    await expect(paste).toBeFocused();
 
     // Choose three with Shift+Down, and move them with "Move to group ▸".
     await openGroupByKeys(page, panel, pastedInto);
@@ -271,21 +378,19 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
       .getByRole("menuitem", { name: "Target", exact: true });
     await pressTo(page, target, "ArrowDown", 10);
     await page.keyboard.press("Enter");
-    const moved = [
-      "Target",
-      "Target",
-      "Target",
-      pastedInto,
-      pastedInto,
-    ];
+    const moved = ["Target", "Target", "Target", pastedInto, pastedInto];
     await expect.poll(() => pastedGroups(page.request)).toEqual(moved);
     // Undo puts the three back; Redo moves them again.
     await page.keyboard.press(UNDO);
     await expect
       .poll(() => pastedGroups(page.request))
       .toEqual(PASTED_NAMES.map(() => pastedInto));
+    await settled(page);
+    await focusInPanel(page);
     await page.keyboard.press(REDO);
     await expect.poll(() => pastedGroups(page.request)).toEqual(moved);
+    await settled(page);
+    await focusInPanel(page);
 
     // "+ New button style", named Ghost, started from Outline.
     await chooseTab(page, /^Styles/);
@@ -299,6 +404,10 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await expect(name).toBeFocused();
     await page.keyboard.type("Ghost");
     await page.keyboard.press("Tab");
+    // Into the choices on the default, so reaching Outline is the keys' doing.
+    await expect(
+      editor.getByRole("radio", { name: "Primary", exact: true })
+    ).toBeFocused();
     const outline = editor
       .getByRole("group", { name: "Start from:" })
       .getByRole("radio", { name: "Outline", exact: true });
@@ -309,9 +418,11 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await page.keyboard.press("Enter");
     const editing = page.getByRole("group", { name: "Editing Ghost" });
     await expect(editing).toBeVisible();
-    await expect
-      .poll(() => storedStyleLabels(page.request))
-      .toContain("Ghost");
+    await expect.poll(() => storedStyleLabels(page.request)).toContain("Ghost");
+    expect(await storedStyle(page.request, "Ghost")).toMatchObject({
+      blockType: "core/button",
+      styles: OUTLINE_VALUES,
+    });
 
     // "← Back to block editing" is reached and pressed.
     await pressTo(
@@ -325,13 +436,13 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await expect
       .poll(() => storedStyleLabels(page.request))
       .not.toContain("Ghost");
+    await settled(page);
     await page.keyboard.press(REDO);
-    await expect
-      .poll(() => storedStyleLabels(page.request))
-      .toContain("Ghost");
+    await expect.poll(() => storedStyleLabels(page.request)).toContain("Ghost");
+    await settled(page);
 
     // The Style guide from the Design header: an item reached, its editor
-    // opened and put down, then the guide closed, focus back on its button.
+    // opened and put down, then the guide closed, the focus kept in Design.
     const guideButton = panel.getByRole("button", { name: "Style guide" });
     await pressTo(page, guideButton);
     await page.keyboard.press("Enter");
@@ -357,13 +468,24 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
     await expect(itemEditor).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(itemEditor).toHaveCount(0);
+    // The item's editor put down, the focus is back on the row it opened
+    // beside, in Design; Escape there closes the guide and leaves it so.
+    await focusInPanel(page);
     await page.keyboard.press("Escape");
     await expect(guide).toBeHidden();
-    await expect(guideButton).toBeFocused();
+    await focusInPanel(page);
   } finally {
     await restore(page, before);
   }
 });
+
+/** Edits pages and reads the design, but may not change the design. */
+const AUTHOR = [
+  "read-pages",
+  "update-pages",
+  "read-components",
+  "read-site-style",
+];
 
 test("a role that may not change the design is offered none of the newer controls a Design manager is", async ({
   page,
@@ -372,34 +494,42 @@ test("a role that may not change the design is offered none of the newer control
   test.setTimeout(300_000);
   const baseURL = test.info().project.use.baseURL ?? "";
   const before = await stored(page.request);
-  const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
-    "read-pages",
-    "update-pages",
-    "read-components",
-    "read-site-style",
-  ]);
-  let pageId: string | undefined;
+  // The control is a role that differs from the reader by Design's update
+  // alone, so what the reader lacks is that permission's doing.
+  const people = [
+    {
+      who: "the Design manager",
+      offered: true,
+      person: await signInAsLimitedUser(browser, page.request, baseURL, [
+        ...AUTHOR,
+        "update-site-style",
+      ]),
+    },
+    {
+      who: "the reader",
+      offered: false,
+      person: await signInAsLimitedUser(browser, page.request, baseURL, AUTHOR),
+    },
+  ];
+  const pageIds: string[] = [];
   try {
     await seed(page);
-    const created = await page.request.post(PAGES, {
-      data: {
-        title: "Design read-only",
-        slug: `design-read-only-${String(Date.now())}`,
-        content: { formatVersion: 1, kind: "page", nodes: NODES },
-      },
-    });
-    expect(created.ok(), await created.text()).toBe(true);
-    pageId = ((await created.json()) as { item: { id: string } }).item.id;
-    const reviewer = await reader.context.newPage();
-
-    // Each control as a Design manager sees it (`true`), then as the role
-    // that may only read the design (`false`).
-    for (const [view, offered] of [
-      [page, true],
-      [reviewer, false],
-    ] as const) {
-      const who = offered ? "the Design manager" : "the reader";
+    const seeded = await stored(page.request);
+    for (const { who, offered, person } of people) {
       const count = offered ? 1 : 0;
+      // A page of each person's own, so neither finds the other editing it.
+      const created = await page.request.post(PAGES, {
+        data: {
+          title: `Design controls, ${who}`,
+          slug: `design-controls-${String(offered)}-${String(Date.now())}`,
+          content: { formatVersion: 1, kind: "page", nodes: NODES },
+        },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      const pageId = ((await created.json()) as { item: { id: string } }).item
+        .id;
+      pageIds.push(pageId);
+      const view = await person.context.newPage();
       await view.setViewportSize({ width: 1440, height: 900 });
       await gotoAdmin(
         view,
@@ -417,14 +547,29 @@ test("a role that may not change the design is offered none of the newer control
 
       // Colors: Paste colors, and choosing several.
       await panel.getByRole("tab", { name: /^Colors/ }).click();
-      await openGroupByKeys(view, panel, "Warm");
-      await openGroupByKeys(view, panel, "Target");
+      await openDesignGroup(panel, "Warm");
+      await openDesignGroup(panel, "Target");
       await expect(
         panel.getByRole("button", { name: "Paste colors…" }),
         who
       ).toHaveCount(count);
-      await row(panel, "Sun").focus();
-      await view.keyboard.press("Shift+ArrowDown");
+      // Two colors chosen with Cmd or Ctrl. Read-only, each click opens the
+      // color as any click does, read-only, and Escape puts it down.
+      for (const name of ["Sun", "Target 1"]) {
+        await row(panel, name).click({ modifiers: ["ControlOrMeta"] });
+        if (offered) continue;
+        const opened = view.getByRole("dialog", {
+          name: new RegExp(`^(Edit )?${name}$`),
+        });
+        await expect(opened, `${who}: ${name} opens`).toBeVisible();
+        const fields = opened.getByRole("textbox");
+        await expect(fields.first()).toBeVisible();
+        for (const field of await fields.all()) {
+          await expect(field, `${who}: ${name}`).not.toBeEditable();
+        }
+        await view.keyboard.press("Escape");
+        await expect(opened).toHaveCount(0);
+      }
       await expect(
         panel.getByRole("region", { name: "Selected colors" }),
         who
@@ -449,7 +594,7 @@ test("a role that may not change the design is offered none of the newer control
 
       // Spacing: the empty Radius group's one-click add.
       await panel.getByRole("tab", { name: /^Spacing/ }).click();
-      await openGroupByKeys(view, panel, "Radius");
+      await openDesignGroup(panel, "Radius");
       await expect(
         panel.getByRole("button", {
           name: "Add the starter spacing and radius",
@@ -460,19 +605,20 @@ test("a role that may not change the design is offered none of the newer control
       // Styles: "+ New button style".
       await panel.getByRole("tab", { name: /^Styles/ }).click();
       const blockStyles = view.getByRole("region", { name: "Block styles" });
-      await openGroupByKeys(view, blockStyles, "Button");
+      await openDesignGroup(blockStyles, "Button");
       await expect(
         blockStyles.getByRole("button", { name: "New button style" }),
         who
       ).toHaveCount(count);
+      await view.close();
     }
-    // Nothing the walk above did was stored.
-    expect(await pastedGroups(page.request)).toEqual(
-      PASTED_NAMES.map(() => "absent")
-    );
+    // Looking changed nothing: the site style is as seeded.
+    const after = await stored(page.request);
+    expect(section(after.tokens)).toEqual(section(seeded.tokens));
+    expect(section(after.classes)).toEqual(section(seeded.classes));
   } finally {
-    await reader.context.close();
-    if (pageId !== undefined) await page.request.delete(`${PAGES}/${pageId}`);
+    for (const { person } of people) await person.context.close();
+    for (const id of pageIds) await page.request.delete(`${PAGES}/${id}`);
     await restore(page, before);
   }
 });

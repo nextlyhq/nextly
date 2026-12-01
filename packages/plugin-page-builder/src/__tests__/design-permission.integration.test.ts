@@ -6,8 +6,10 @@
  * colors into a chosen group, a new block style made from another, and the
  * starter spacing and radius added in one click each end in a write the
  * panel hides from such a role. Hiding a control is not the guard: the
- * server is. So each write is sent here as the panel sends it, through
- * Nextly's own request handler with a signed session:
+ * server is. So each write is sent here to the endpoint the panel writes
+ * through, the site style's section save, with a body of the shape that
+ * action stores, through Nextly's own request handler with a signed
+ * session:
  *
  * - by the role that may not change Design: refused as forbidden, with the
  *   stored site style unchanged byte for byte;
@@ -31,6 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -38,6 +41,7 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
+import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
 import { holding } from "./transfer-harness";
 
@@ -49,7 +53,12 @@ const VARIABLES = `plugins/${PAGE_BUILDER_PLUGIN_NAME}/variables`;
 /** May change the site's design. */
 const DESIGN = ["read-site-style", "update-site-style"];
 /** Edits pages and reads the design, but may not change it. */
-const AUTHOR = ["read-pages", "update-pages", "read-components", "read-site-style"];
+const AUTHOR = [
+  "read-pages",
+  "update-pages",
+  "read-components",
+  "read-site-style",
+];
 
 /** A color the site made, in a group. */
 const colour = (slug: string, label: string, group: string, light: string) => ({
@@ -171,10 +180,29 @@ describe.each(getConfiguredTestDialects())(
       current = undefined;
     });
 
+    /** The plugin's usage backfill, run once: a removal is judged on counted pages. */
+    let countPages: () => Promise<unknown> = async () => undefined;
+
     async function boot(): Promise<TestNextly> {
+      const plugin: PluginDefinition = pageBuilder();
+      const job = plugin.contributes?.jobs?.find(
+        entry => entry.slug === USAGE_BACKFILL_JOB
+      );
+      if (job === undefined)
+        throw new Error("the page builder has no backfill");
+      countPages = async () =>
+        job.handler(
+          null as never,
+          {
+            user: null,
+            now: new Date(),
+            deadline: new Date(Date.now() + 60_000),
+            content: {},
+          } as never
+        );
       current = await createTestNextly({
         dialect,
-        plugins: [pageBuilder()],
+        plugins: [plugin],
         seedPublic: true,
       });
       const t = current;
@@ -204,7 +232,8 @@ describe.each(getConfiguredTestDialects())(
         slug: SITE_STYLE_SLUG,
         overrideAccess: true,
       })) as Record<string, unknown> | null;
-      const read = (raw: unknown) => (typeof raw === "string" ? JSON.parse(raw) : raw);
+      const read = (raw: unknown) =>
+        typeof raw === "string" ? JSON.parse(raw) : raw;
       return JSON.stringify({
         tokens: read(doc?.tokens),
         classes: read(doc?.classes),
@@ -260,9 +289,12 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("refuses an author the selection bar's Remove, on the remove route and the clean-up alike", async () => {
+    it("refuses an author the selection bar's Remove, on the remove route and the clean-up alike, and lets a Design manager remove", async () => {
       const t = await boot();
+      // Every page counted, so a removal is judged on who asks.
+      await countPages();
       const author = (await holding(t, AUTHOR)).cookie;
+      const designer = (await holding(t, DESIGN)).cookie;
       const before = await stored(t);
       const chosen = SOURCE.map(each => each.name);
 
@@ -275,6 +307,17 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(cleaned.status).toBe(403);
       expect(await stored(t)).toBe(before);
+
+      // CONTROL: the same removal by a Design manager goes ahead, so the
+      // refusals above are about who asked and not about the route.
+      const allowed = await call("POST", `${VARIABLES}/remove`, designer, {
+        ids: chosen,
+      });
+      expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+      const left = JSON.parse(await stored(t)) as {
+        tokens: { tokens: { name: string }[] };
+      };
+      expect(left.tokens.tokens.map(each => each.name)).toEqual([TARGET.name]);
     });
 
     it("still lets that author read the site style, so the panel shows it read-only", async () => {
