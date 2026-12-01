@@ -44,6 +44,7 @@ import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
 import { EDITOR_WORDS, TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
+import { useDrawnIn } from "../../panels/design/shared-style-save-dialog";
 import {
   planTextStyle,
   planWearMadeTextStyle,
@@ -51,7 +52,6 @@ import {
   wornTextStyle,
   type TextStyleOption,
 } from "../../panels/design/text-style-choice";
-import { useDrawnIn } from "../../panels/design/shared-style-save-dialog";
 import {
   blockTextLook,
   fluidSizesKept,
