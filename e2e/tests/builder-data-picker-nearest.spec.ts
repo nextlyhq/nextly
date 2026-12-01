@@ -125,9 +125,12 @@ test.describe("the data picker inside a collection list", () => {
     await expect(title).not.toContainText(titles[0] ?? "");
 
     // Singles and the site are folded into one row each, opened in place.
+    // An option may not carry aria-expanded, so the folded row says what
+    // choosing it does in its description.
     const folded = picker.getByRole("group", { name: /Site$/ }).last();
     const site = folded.getByRole("option", { name: "Site settings" });
-    await expect(site).toHaveAttribute("aria-expanded", "false");
+    await expect(site).not.toHaveAttribute("aria-expanded");
+    await expect(site).toHaveAccessibleDescription("Shows its fields here.");
     await site.click();
     await expect(
       picker

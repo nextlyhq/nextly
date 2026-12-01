@@ -9,6 +9,7 @@ import { cn } from "@nextlyhq/ui/utils";
 import * as React from "react";
 
 import { CanvasFrameShortcuts } from "../canvas/canvas-frame-context";
+import { CanvasInputsHost } from "../canvas/canvas-inputs";
 import { FIT_ZOOM, type CanvasZoom } from "../canvas/canvas-zoom";
 import { HoveredBlockProvider } from "../canvas/hovered-block";
 import { InsertionPreviewProvider } from "../canvas/insertion-preview";
@@ -645,8 +646,10 @@ export function BuilderShell({
 /**
  * What every shell provides to everything inside it: the shortcut manager,
  * one hovered block for its panels and its canvas, so a Layers row the
- * pointer is over outlines its block on the page, and the Add panel's
- * highlighted place, which the canvas draws its insertion line at.
+ * pointer is over outlines its block on the page, the Add panel's
+ * highlighted place, which the canvas draws its insertion line at, and what
+ * the canvas draws the page with, for the views that draw the site's look
+ * away from the page.
  */
 function ShellProviders({
   children,
@@ -657,7 +660,9 @@ function ShellProviders({
     <ShortcutProvider>
       <HoveredBlockProvider>
         {/* The Add panel's highlighted place, which the canvas draws. */}
-        <InsertionPreviewProvider>{children}</InsertionPreviewProvider>
+        <InsertionPreviewProvider>
+          <CanvasInputsHost>{children}</CanvasInputsHost>
+        </InsertionPreviewProvider>
       </HoveredBlockProvider>
     </ShortcutProvider>
   );
