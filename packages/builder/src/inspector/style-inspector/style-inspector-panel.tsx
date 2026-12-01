@@ -559,6 +559,7 @@ function StyleInspectorBody({
       const node = findNode(editor.document.nodes, id);
       return node === undefined ? undefined : layerLabel(node);
     },
+    ...ownNameOf(target),
   };
   const blockProvenance = provenanceReader({
     cascade,
@@ -574,7 +575,11 @@ function StyleInspectorBody({
    * a shared target's values are the style's, which say where they come
    * from in their own line (set on this block, Move to) instead.
    */
-  const provenanceOf = targetProvenance(target, blockProvenance);
+  const provenanceOf = targetProvenance(target, blockProvenance, {
+    nodeId: inspected.nodeId,
+    state: inspected.state,
+    breakpoint: inspected.breakpoint,
+  });
 
   /*
    * Why the design is read-only, read from the document's own locks: the
@@ -681,6 +686,17 @@ function StyleInspectorBody({
       </TypesLiveContext.Provider>
     </StyleTargetContext.Provider>
   );
+}
+
+/**
+ * What the edited values are called in a source's words: over a stand-in
+ * carrying a style's values, they are the style's ("Comes from this style
+ * in its base state"); else the block's, the default.
+ */
+function ownNameOf(target: StyleTarget): { ownName?: string } {
+  return target.kind === "shared" && target.standIn !== undefined
+    ? { ownName: "this style" }
+    : {};
 }
 
 /**

@@ -65,7 +65,7 @@ import {
   CustomColour,
   type ColourListing,
 } from "./colour-picker-choices";
-import { InheritedValue } from "./inherited-value";
+import { InheritedName, InheritedValue } from "./inherited-value";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { useDraft, TextField, useTypesLive } from "./style-text-field";
 import {
@@ -481,26 +481,31 @@ export function ColourField({
               })
             }
           >
-            <TextField
-              id={id}
-              control={control}
-              stored={stored}
-              draft={draft}
-              setDraft={value => {
-                // Typed in again: the box's refusal no longer describes it.
-                setRefused(undefined);
-                setDraft(value);
-              }}
-              tokens={tokens}
-              describedBy={describes}
-              // The REFUSAL alone. `describes` also carries the contrast
-              // verdict, which is supplementary text and never a complaint.
-              invalid={invalid}
-              live={live}
-              // Remembered among Recent colours once, when the edit ends.
-              onType={typed}
-              onCommit={typedCommit}
-            />
+            {/* Unset, the field names the colour it inherits by its
+                variable ("Primary"), grayed, as a connected field names
+                its own; the swatch beside it is painted in it. */}
+            <InheritedNameHint>
+              <TextField
+                id={id}
+                control={control}
+                stored={stored}
+                draft={draft}
+                setDraft={value => {
+                  // Typed in again: the box's refusal no longer describes it.
+                  setRefused(undefined);
+                  setDraft(value);
+                }}
+                tokens={tokens}
+                describedBy={describes}
+                // The REFUSAL alone. `describes` also carries the contrast
+                // verdict, which is supplementary text and never a complaint.
+                invalid={invalid}
+                live={live}
+                // Remembered among Recent colours once, when the edit ends.
+                onType={typed}
+                onCommit={typedCommit}
+              />
+            </InheritedNameHint>
           </TypedColourSuggestions>
         ) : (
           <ColourUnlink
@@ -535,6 +540,24 @@ export function ColourField({
         {invalid ? null : <RawColourNote stored={stored} />}
       </div>
     </>
+  );
+}
+
+/**
+ * The hint a colour field's text shows while unset: the name of the variable
+ * an inherited colour reads, where one does, in place of its value.
+ */
+function InheritedNameHint({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const name = React.useContext(InheritedName);
+  const value = React.useContext(InheritedValue);
+  return (
+    <InheritedValue.Provider value={name ?? value}>
+      {children}
+    </InheritedValue.Provider>
   );
 }
 
