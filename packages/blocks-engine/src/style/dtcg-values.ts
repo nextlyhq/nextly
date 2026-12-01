@@ -50,11 +50,12 @@ export interface TypedValue {
  */
 export function typedValue(
   token: SiteToken,
-  aliasOf: AliasOf = noAlias
+  aliasOf: AliasOf = noAlias,
+  colourValueOf: AliasOf = noAlias
 ): TypedValue | undefined {
   const type = DTCG_TYPE[token.kind];
   if (type === undefined) return undefined;
-  const value = toDtcgValue(token, aliasOf);
+  const value = toDtcgValue(token, aliasOf, colourValueOf);
   if (value !== undefined) return { type, value, fluid: false };
   if (token.kind !== "dimension") return undefined;
   const largest = fluidLargestPixels(token.values.light.trim());
@@ -83,7 +84,11 @@ const DTCG_LENGTH_UNITS = ["px", "rem"];
 const DTCG_TIME_UNITS = ["ms", "s"];
 
 /** A token's light value in the shape its `$type` requires, or `undefined`. */
-function toDtcgValue(token: SiteToken, aliasOf: AliasOf): unknown {
+function toDtcgValue(
+  token: SiteToken,
+  aliasOf: AliasOf,
+  colourValueOf: AliasOf
+): unknown {
   const css = token.values.light.trim();
   switch (token.kind) {
     case "color":
@@ -109,6 +114,8 @@ function toDtcgValue(token: SiteToken, aliasOf: AliasOf): unknown {
             ? { value: 0, unit: "px" }
             : measureToDtcg(text, DTCG_LENGTH_UNITS),
         alias: aliasOf,
+        // A colour variable at an opacity, written as the colour it holds.
+        colourValue: colourValueOf,
       });
     default:
       return undefined;

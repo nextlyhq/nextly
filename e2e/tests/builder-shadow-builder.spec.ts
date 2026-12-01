@@ -1,8 +1,12 @@
 /**
  * Shadows built with fields in the Design panel, in the browser.
  *
- * - "+ Add shadow" opens a shadow with X offset, Y offset, Blur, Spread,
- *   Colour and Inside, and a preview; each field saves the stored CSS.
+ * - "+ Add shadow" opens a shadow with Across, Down, Blur and Spread (each a
+ *   slider beside its number), a Color with its opacity, and "Inside the
+ *   block", and a preview; each field saves the stored CSS.
+ * - A two-layer shadow whose colour variable is drawn at 10% saves it as a
+ *   mix that still names the variable, and its dark preview draws the
+ *   variable's dark value at 10%.
  * - A layer coloured by a colour variable with a dark value shows a dark
  *   preview too, and "+ Add layer", moving and removing layers save.
  * - "Edit as CSS" reads typed CSS back into the fields, keeps CSS it can't
@@ -105,10 +109,12 @@ test("a new shadow is built with fields and layers, and its preview follows a co
     const editor = page.getByRole("dialog", { name: "Edit New shadow" });
     const light = editor.getByRole("group", { name: "Light", exact: true });
     const first = light.getByRole("group", { name: "Layer 1" });
-    for (const label of ["X offset", "Y offset", "Blur", "Spread"]) {
+    for (const label of ["Across", "Down", "Blur", "Spread"]) {
       await expect(first.getByLabel(label, { exact: true })).toBeVisible();
     }
-    await expect(first.getByRole("switch", { name: "Inside" })).toBeVisible();
+    await expect(
+      first.getByRole("switch", { name: "Inside the block" })
+    ).toBeVisible();
 
     await enter(first.getByLabel("Blur", { exact: true }), "16");
     await expect
@@ -151,6 +157,62 @@ test("a new shadow is built with fields and layers, and its preview follows a co
   }
 });
 
+test("a two-layer shadow draws a colour variable at 10%, following its dark value", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const before = await storedTokens(page);
+  const DUO = "0 4px 16px var(--site-color-text), 0 1px 2px rgba(0, 0, 0, 0.2)";
+  try {
+    await seed(page, {
+      tokens: [
+        ...TOKENS,
+        { name: "shadow.duo", kind: "shadow", values: { light: DUO } },
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, "shadow-text");
+    await openSpacing(page);
+    const panel = page.getByRole("region", { name: "Design panel" });
+    await panel.getByRole("button", { name: /^Duo,/ }).click();
+    const light = page
+      .locator(".nx-vars-editor")
+      .getByRole("group", { name: "Light", exact: true });
+    const first = light.getByRole("group", { name: "Layer 1" });
+
+    // The opacity slider, from the keyboard: to none, then up one tenth.
+    const opacity = first.getByRole("slider", {
+      name: "Opacity of layer 1's color",
+    });
+    await expect(opacity).toHaveAttribute("aria-valuetext", "100 percent");
+    await opacity.focus();
+    await opacity.press("Home");
+    await opacity.press("PageUp");
+    await expect(opacity).toHaveAttribute("aria-valuetext", "10 percent");
+    await expect
+      .poll(() => storedValue(page, "shadow.duo"))
+      .toBe(
+        "0 4px 16px color-mix(in srgb, var(--site-color-text) 10%, transparent), 0 1px 2px rgba(0, 0, 0, 0.2)"
+      );
+
+    // Light and dark previews: the variable's value in each, at 10%. Chrome
+    // gives a mixed colour as rgba() or as color(srgb …).
+    const atTenth = (channel: string, unit: string) =>
+      new RegExp(
+        `rgba\\(${channel}, ${channel}, ${channel}, 0\\.1\\)|color\\(srgb ${unit} ${unit} ${unit} / 0\\.1\\)`
+      );
+    await expect(light.locator('.nx-shadow__card[data-mode="dark"]')).toHaveCSS(
+      "box-shadow",
+      atTenth("238", "0\\.93\\d*")
+    );
+    await expect(
+      light.locator('.nx-shadow__card:not([data-mode="dark"])')
+    ).toHaveCSS("box-shadow", atTenth("17", "0\\.066\\d*"));
+  } finally {
+    await seed(page, before);
+  }
+});
+
 test("Edit as CSS reads typed CSS back into fields, keeps what can't be fields, and refuses what CSS can't draw", async ({
   page,
 }) => {
@@ -173,7 +235,7 @@ test("Edit as CSS reads typed CSS back into fields, keeps what can't be fields, 
     await expect(
       light
         .getByRole("group", { name: "Layer 1" })
-        .getByRole("switch", { name: "Inside" })
+        .getByRole("switch", { name: "Inside the block" })
     ).toBeChecked();
     await expect(light.getByRole("group", { name: "Layer 2" })).toBeVisible();
 
