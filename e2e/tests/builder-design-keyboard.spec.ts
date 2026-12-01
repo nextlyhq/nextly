@@ -479,6 +479,97 @@ test("walks paste, move, a new block style and the Style guide from the keyboard
   }
 });
 
+/**
+ * Each newer Design control, opened as one person sees it on `pageId`:
+ * offered once, or (`offered` false) not at all, with a color it opens
+ * read-only.
+ */
+async function expectControls(
+  view: Page,
+  pageId: string,
+  who: string,
+  offered: boolean
+): Promise<void> {
+  const count = offered ? 1 : 0;
+  await view.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(view, `/collections/pages/${pageId}/builder?field=content`);
+  await expect(view.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 30_000,
+  });
+  const panel = panelOf(view);
+  await view
+    .getByRole("navigation", { name: "Editor panels" })
+    .getByRole("button", { name: "Design", exact: true })
+    .click();
+  await expect(panel).toBeVisible();
+
+  // Colors: Paste colors, and choosing several.
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroup(panel, "Warm");
+  await openDesignGroup(panel, "Target");
+  await expect(
+    panel.getByRole("button", { name: "Paste colors…" }),
+    who
+  ).toHaveCount(count);
+  // Two colors chosen with Cmd or Ctrl. Read-only, each click opens the
+  // color as any click does, read-only, and Escape puts it down.
+  for (const name of ["Sun", "Target 1"]) {
+    await row(panel, name).click({ modifiers: ["ControlOrMeta"] });
+    if (offered) continue;
+    const opened = view.getByRole("dialog", {
+      name: new RegExp(`^(Edit )?${name}$`),
+    });
+    await expect(opened, `${who}: ${name} opens`).toBeVisible();
+    const fields = opened.getByRole("textbox");
+    await expect(fields.first()).toBeVisible();
+    for (const field of await fields.all()) {
+      await expect(field, `${who}: ${name}`).not.toBeEditable();
+    }
+    await view.keyboard.press("Escape");
+    await expect(opened).toHaveCount(0);
+  }
+  await expect(
+    panel.getByRole("region", { name: "Selected colors" }),
+    who
+  ).toHaveCount(count);
+  await view.keyboard.press("Escape");
+
+  // The Design menu: Paste colors and Import variables.
+  await panel.getByRole("button", { name: "More design actions" }).click();
+  const menu = view.getByRole("menu");
+  await expect(menu).toBeVisible();
+  for (const item of ["Paste colors…", "Import variables…"]) {
+    await expect(
+      menu.getByRole("menuitem", { name: item }),
+      `${who}: ${item}`
+    ).toHaveCount(count);
+  }
+  // The control on both sides: the menu holds Style guide for each.
+  await expect(menu.getByRole("menuitem", { name: "Style guide" })).toHaveCount(
+    1
+  );
+  await view.keyboard.press("Escape");
+
+  // Spacing: the empty Radius group's one-click add.
+  await panel.getByRole("tab", { name: /^Spacing/ }).click();
+  await openDesignGroup(panel, "Radius");
+  await expect(
+    panel.getByRole("button", {
+      name: "Add the starter spacing and radius",
+    }),
+    who
+  ).toHaveCount(count);
+
+  // Styles: "+ New button style".
+  await panel.getByRole("tab", { name: /^Styles/ }).click();
+  const blockStyles = view.getByRole("region", { name: "Block styles" });
+  await openDesignGroup(blockStyles, "Button");
+  await expect(
+    blockStyles.getByRole("button", { name: "New button style" }),
+    who
+  ).toHaveCount(count);
+}
+
 /** Edits pages and reads the design, but may not change the design. */
 const AUTHOR = [
   "read-pages",
@@ -516,7 +607,6 @@ test("a role that may not change the design is offered none of the newer control
     await seed(page);
     const seeded = await stored(page.request);
     for (const { who, offered, person } of people) {
-      const count = offered ? 1 : 0;
       // A page of each person's own, so neither finds the other editing it.
       const created = await page.request.post(PAGES, {
         data: {
@@ -530,86 +620,7 @@ test("a role that may not change the design is offered none of the newer control
         .id;
       pageIds.push(pageId);
       const view = await person.context.newPage();
-      await view.setViewportSize({ width: 1440, height: 900 });
-      await gotoAdmin(
-        view,
-        `/collections/pages/${pageId}/builder?field=content`
-      );
-      await expect(view.getByRole("region", { name: "Canvas" })).toBeVisible({
-        timeout: 30_000,
-      });
-      const panel = panelOf(view);
-      await view
-        .getByRole("navigation", { name: "Editor panels" })
-        .getByRole("button", { name: "Design", exact: true })
-        .click();
-      await expect(panel).toBeVisible();
-
-      // Colors: Paste colors, and choosing several.
-      await panel.getByRole("tab", { name: /^Colors/ }).click();
-      await openDesignGroup(panel, "Warm");
-      await openDesignGroup(panel, "Target");
-      await expect(
-        panel.getByRole("button", { name: "Paste colors…" }),
-        who
-      ).toHaveCount(count);
-      // Two colors chosen with Cmd or Ctrl. Read-only, each click opens the
-      // color as any click does, read-only, and Escape puts it down.
-      for (const name of ["Sun", "Target 1"]) {
-        await row(panel, name).click({ modifiers: ["ControlOrMeta"] });
-        if (offered) continue;
-        const opened = view.getByRole("dialog", {
-          name: new RegExp(`^(Edit )?${name}$`),
-        });
-        await expect(opened, `${who}: ${name} opens`).toBeVisible();
-        const fields = opened.getByRole("textbox");
-        await expect(fields.first()).toBeVisible();
-        for (const field of await fields.all()) {
-          await expect(field, `${who}: ${name}`).not.toBeEditable();
-        }
-        await view.keyboard.press("Escape");
-        await expect(opened).toHaveCount(0);
-      }
-      await expect(
-        panel.getByRole("region", { name: "Selected colors" }),
-        who
-      ).toHaveCount(count);
-      await view.keyboard.press("Escape");
-
-      // The Design menu: Paste colors and Import variables.
-      await panel.getByRole("button", { name: "More design actions" }).click();
-      const menu = view.getByRole("menu");
-      await expect(menu).toBeVisible();
-      for (const item of ["Paste colors…", "Import variables…"]) {
-        await expect(
-          menu.getByRole("menuitem", { name: item }),
-          `${who}: ${item}`
-        ).toHaveCount(count);
-      }
-      // The control on both sides: the menu holds Style guide for each.
-      await expect(
-        menu.getByRole("menuitem", { name: "Style guide" })
-      ).toHaveCount(1);
-      await view.keyboard.press("Escape");
-
-      // Spacing: the empty Radius group's one-click add.
-      await panel.getByRole("tab", { name: /^Spacing/ }).click();
-      await openDesignGroup(panel, "Radius");
-      await expect(
-        panel.getByRole("button", {
-          name: "Add the starter spacing and radius",
-        }),
-        who
-      ).toHaveCount(count);
-
-      // Styles: "+ New button style".
-      await panel.getByRole("tab", { name: /^Styles/ }).click();
-      const blockStyles = view.getByRole("region", { name: "Block styles" });
-      await openDesignGroup(blockStyles, "Button");
-      await expect(
-        blockStyles.getByRole("button", { name: "New button style" }),
-        who
-      ).toHaveCount(count);
+      await expectControls(view, pageId, who, offered);
       await view.close();
     }
     // Looking changed nothing: the site style is as seeded.
