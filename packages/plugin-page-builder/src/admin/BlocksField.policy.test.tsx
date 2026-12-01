@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
@@ -1205,7 +1206,16 @@ describe("what the Shared styles tab says a style declares", () => {
     // Drawn without the routes: what a style declares is read from the
     // library alone.
     render(<RealSharedStylesPanel {...props} access={undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: /^hero, \.nx-c-hero/ }));
+    // The details open from the row's ⋯ menu; a click on the row itself
+    // opens the style editor.
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions for hero" }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Where it’s used/ })
+    );
     const details = await screen.findByRole("dialog", { name: "hero" });
     return (
       details.querySelector(".nx-shared-styles__declares")?.parentElement

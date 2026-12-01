@@ -9,6 +9,7 @@
  */
 import {
   isTokenRef,
+  tokenCustomProperty,
   type BreakpointId,
   type SiteTokenSet,
   type StyleState,
@@ -36,6 +37,7 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
 import { FieldPathWrites } from "./field-path-writes";
 import {
+  InheritedName,
   InheritedSource,
   InheritedValue,
   plainInherited,
@@ -99,6 +101,7 @@ function StyleFieldLabel({
   editing,
   descendant,
   variable,
+  namedInField,
 }: {
   id: string;
   htmlFor: string;
@@ -123,6 +126,8 @@ function StyleFieldLabel({
   descendant: string | undefined;
   /** The site variable an inherited value reads, named on its tag. */
   variable: string | undefined;
+  /** Whether the control names that variable itself, so its tag need not. */
+  namedInField: boolean;
 }): React.JSX.Element {
   const namedAbove = React.useContext(NamedAbove);
   // Dragging the label to change a number field's value, while it can.
@@ -150,6 +155,7 @@ function StyleFieldLabel({
         editing={editing}
         descendant={descendant}
         variable={variable}
+        namedInField={namedInField}
       />
     </Label>
   );
@@ -225,6 +231,24 @@ function inheritedSourceOf(
   return described?.kind === "inherited"
     ? sourceWords(described, variable).full
     : undefined;
+}
+
+/**
+ * The CSS names a field prints while they are shown: what it writes (or the
+ * declaration a plain inherited value stands for), and the code name of a
+ * site variable an inherited value reads, which the field and its tag name
+ * in words.
+ */
+function cssNamesOf(
+  control: StyleControl,
+  plain: { readonly written?: string } | undefined,
+  variable: { readonly identity: string } | undefined,
+  tokenPrefix: string
+): string[] {
+  const own = plain?.written ?? control.leaf.cssProperty;
+  return variable === undefined
+    ? [own]
+    : [own, tokenCustomProperty(variable.identity, tokenPrefix)];
 }
 
 export function StyleControlField({
@@ -361,6 +385,9 @@ export function StyleControlField({
         activeTokenMode(prefersDark)
       );
   const inheritedValue = variable?.value ?? inherited;
+  // A colour field names the variable itself ("Primary", grayed, its swatch
+  // painted), so its tag says only where the value comes from.
+  const namedInField = variable !== undefined && control.leaf.kind === "color";
   // Where it comes from, in the tag's whole words, for a control that names
   // the source inside itself as well.
   const inheritedFrom = inheritedSourceOf(
@@ -428,36 +455,43 @@ export function StyleControlField({
                 editing={editing}
                 descendant={control.leaf.descendant}
                 variable={variable?.label}
+                namedInField={namedInField}
               />
               <InheritedValue.Provider value={inheritedValue}>
-                <InheritedSource.Provider value={inheritedFrom}>
-                  {/* Several paths in one edit, for a control that sets more than its own. */}
-                  <FieldPathWrites.Provider value={writes.commitPaths}>
-                    <FieldValue
-                      asSide={asSide}
-                      id={id}
-                      labelledBy={labelId}
-                      control={control}
-                      stored={stored}
-                      inherited={inheritedValue}
-                      actionName={actionName}
-                      clearOnly={clearOnly}
-                      tokens={tokens}
-                      prefersDark={prefersDark}
-                      pairedColour={pairedColour}
-                      obscuredBy={obscuredBy}
-                      describedBy={describedBy}
-                      onCommit={commit}
-                      onCommitSides={writes.commitSides}
-                      refusal={issue}
-                    />
-                  </FieldPathWrites.Provider>
-                </InheritedSource.Provider>
+                <InheritedName.Provider
+                  value={namedInField ? variable?.label : undefined}
+                >
+                  <InheritedSource.Provider value={inheritedFrom}>
+                    {/* Several paths in one edit, for a control that sets more than its own. */}
+                    <FieldPathWrites.Provider value={writes.commitPaths}>
+                      <FieldValue
+                        asSide={asSide}
+                        id={id}
+                        labelledBy={labelId}
+                        control={control}
+                        stored={stored}
+                        inherited={inheritedValue}
+                        actionName={actionName}
+                        clearOnly={clearOnly}
+                        tokens={tokens}
+                        prefersDark={prefersDark}
+                        pairedColour={pairedColour}
+                        obscuredBy={obscuredBy}
+                        describedBy={describedBy}
+                        onCommit={commit}
+                        onCommitSides={writes.commitSides}
+                        refusal={issue}
+                      />
+                    </FieldPathWrites.Provider>
+                  </InheritedSource.Provider>
+                </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
+            {/* With an inherited variable's code name, which shows only
+                while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
               id={namesId}
-              names={[plain?.written ?? control.leaf.cssProperty]}
+              names={cssNamesOf(control, plain, variable, tokenPrefix)}
             />
             <TypeSizeLineHint
               address={address}

@@ -53,8 +53,15 @@ import type { SampleEdit, SampleRender } from "../specimen/sample-document";
 import { StyleSample } from "../specimen/style-sample";
 import { sharedStyleRows } from "../styles/shared-style-library";
 
+import {
+  overStandIn,
+  STAND_IN_ID,
+  useSampleReading,
+  useStandInCascade,
+} from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
+import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { StyleStateField } from "./style-inspector/state-switcher";
 import {
   StyleInspectorPanel,
@@ -138,9 +145,6 @@ const SHARED_LOOK_KIND = SHARED_STYLE_EDITOR_WORDS.kind;
 /** Why an own look whose id another entry in the library carries is held. */
 const SHARED_ID_REASON =
   "Another look or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
-
-/** The stand-in block's id, which no document block can share. */
-const STAND_IN_ID = "nx-look-stand-in";
 
 /**
  * The editor the controls read: one block of the look's type, selected, and
@@ -363,6 +367,25 @@ function useSampleEdit(
   );
 }
 
+/** The element the sample's block is drawn as, where it is drawn. */
+function renderedTagOf(tag: string | undefined): { renderedTag?: string } {
+  return tag === undefined ? {} : { renderedTag: tag };
+}
+
+/**
+ * What the look's controls edit: the look, held where it is an own look
+ * whose id another look or shared style carries, since a write by id would
+ * reach both; the bar then says why, and nothing is written.
+ */
+function heldTarget(
+  read: StyleTarget | undefined,
+  look: BlockLookRow
+): StyleTarget | undefined {
+  return read !== undefined && read.kind === "shared" && look.sharedId
+    ? { ...read, readOnly: SHARED_ID_REASON }
+    : read;
+}
+
 export function LookInspector({
   editor,
   look,
@@ -375,12 +398,7 @@ export function LookInspector({
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
   const [state, setState] = useLookState(look);
-  // An own look whose id another look or shared style carries is held: a
-  // write by id would reach both, so the bar says why and nothing is written.
-  const target =
-    read !== undefined && read.kind === "shared" && look.sharedId
-      ? { ...read, readOnly: SHARED_ID_REASON }
-      : read;
+  const target = heldTarget(read, look);
   const { judged, sampleType, title, kind } = useEditedStyle(
     editor,
     look,
@@ -402,8 +420,23 @@ export function LookInspector({
     previewContainer: style.previewContainer,
   });
   const sampleEdit = useSampleEdit(look, sampleType, target);
+  // What each empty field inherits: the canvas's compile of a block the
+  // style is drawn on, with the values being edited, as the sample is; and
+  // the sizes the sample's block is drawn at, for a size read from a
+  // variable.
+  const standIn = useStandInCascade(
+    sampleRender,
+    sampleEdit,
+    isSharedLook(look)
+  );
+  const [root, setRoot] = React.useState<HTMLElement | null>(null);
+  const sampled = useSampleReading(root, state);
   return (
-    <div className="nx-inspector nx-look-inspector" data-look={look.id}>
+    <div
+      ref={setRoot}
+      className="nx-inspector nx-look-inspector"
+      data-look={look.id}
+    >
       <div className="nx-look-inspector__head">
         <span className="nx-look-inspector__name">{look.name}</span>
         <span className="nx-look-inspector__kind">
@@ -445,13 +478,16 @@ export function LookInspector({
         </p>
       ) : (
         <StateTint state={state}>
-          <StyleInspectorPanel
-            {...style}
-            state={state}
-            editor={stand}
-            target={judged}
-            sideOrientation={sideOrientation}
-          />
+          <RenderedLengths.Provider value={sampled.lengths}>
+            <StyleInspectorPanel
+              {...style}
+              state={state}
+              editor={stand}
+              {...overStandIn(judged, standIn)}
+              {...renderedTagOf(sampled.tag)}
+              sideOrientation={sideOrientation}
+            />
+          </RenderedLengths.Provider>
         </StateTint>
       )}
     </div>

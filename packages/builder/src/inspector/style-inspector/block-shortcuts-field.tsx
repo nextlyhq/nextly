@@ -120,7 +120,8 @@ function ChoiceRow<T extends string>({
     : options;
   return (
     <>
-      <div className="nx-inspector__field">
+      {/* Its choices move under the label where they don't fit beside it. */}
+      <div className="nx-inspector__field nx-inspector__field--choices">
         <span className="nx-inspector__field-name" id={labelId}>
           {label}
         </span>
