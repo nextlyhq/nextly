@@ -43,6 +43,7 @@ import {
   Fragment,
   createContext,
   useContext,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -544,7 +545,7 @@ function DetailToggle({
  * way (its first item from the keyboard), and stays built for the next time,
  * giving focus back to its button when it closes.
  */
-function RowActionsMenu<Row>({
+function RowActionsMenu<Row extends object>({
   row,
   actions,
 }: {
@@ -560,6 +561,21 @@ function RowActionsMenu<Row>({
   // Enter and Space reach the button as a click; this says it came from a key.
   const fromKey = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Built by a key, it opens on its first item, as a key opens the built
+  // menu. The menu focuses itself once it has mounted; the first item takes
+  // focus the frame after, so it is not taken back. Later openings are the
+  // menu's own.
+  useEffect(() => {
+    if (!open || firstOpen !== "keyboard") return;
+    const frame = requestAnimationFrame(() => {
+      setFirstOpen("pointer");
+      contentRef.current
+        ?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')
+        ?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, firstOpen]);
 
   const build = (how: "pointer" | "keyboard") => {
     setFirstOpen(how);
@@ -601,22 +617,7 @@ function RowActionsMenu<Row>({
           {icon}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        ref={contentRef}
-        align="end"
-        onOpenAutoFocus={event => {
-          // Built by a key, it opens on its first item, as a key opens the
-          // built menu; later openings are the menu's own.
-          if (firstOpen !== "keyboard") return;
-          setFirstOpen("pointer");
-          const first = contentRef.current?.querySelector<HTMLElement>(
-            '[role="menuitem"]:not([data-disabled])'
-          );
-          if (!first) return;
-          event.preventDefault();
-          first.focus();
-        }}
-      >
+      <DropdownMenuContent ref={contentRef} align="end">
         {actions.map(a => (
           <DropdownMenuItem
             key={a.id}
