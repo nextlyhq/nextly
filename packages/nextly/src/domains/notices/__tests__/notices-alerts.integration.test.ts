@@ -843,20 +843,21 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
 
   it("closes a fixed alert of a kind its person can no longer see", async () => {
     const { notices, people } = await boot(dialect);
-    const alice = people.alice!;
-    const role = await mayReadPosts(alice);
+    // Not the first account, which holds every permission as super admin.
+    const bob = people.bob!;
+    const role = await mayReadPosts(bob);
     const alert = await notices.record({
       kind: postsStuck,
-      userId: alice,
+      userId: bob,
       subjectId: "site",
       occurrence: "1",
       data: { waiting: 3 },
     });
-    await takeRole(alice, role);
+    await takeRole(bob, role);
     fixedNow = new Set(["site"]);
 
-    await notices.counts(alice);
-    // Out of her view, and fixed all the same, so retention can remove it.
+    await notices.counts(bob);
+    // Out of his view, and fixed all the same, so retention can remove it.
     expect((await stored(alert.id!)).resolvedAt).not.toBeNull();
   });
 
