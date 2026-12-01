@@ -43,6 +43,10 @@ html, body { margin: 0; background: ${ground}; }
   outline: 2px solid var(--nx-sample-accent, Highlight); outline-offset: 1px;
 }
 .nx-guide__muted { color: ${muted}; font-size: 11.5px; }
+.nx-guide__sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 .nx-guide__value {
   font: 400 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: ${muted}; overflow-wrap: anywhere;

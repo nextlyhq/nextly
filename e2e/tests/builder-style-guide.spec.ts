@@ -152,7 +152,7 @@ async function openGuide(page: Page): Promise<void> {
     .getByRole("button", { name: "Style guide" })
     .click();
   await expect(guide(page)).toBeVisible();
-  await expect(item(page, "Sky:")).toBeVisible({ timeout: 20_000 });
+  await expect(item(page, "Sky ")).toBeVisible({ timeout: 20_000 });
 }
 
 async function selectHeading(page: Page): Promise<void> {
@@ -189,9 +189,10 @@ test.describe("the style guide", () => {
   }) => {
     await selectHeading(page);
     await openGuide(page);
-    await expect(page.getByRole("region", { name: "Canvas" })).toBeHidden();
+    // The page underneath, kept drawn but hidden.
+    await expect(page.locator("[data-style-guide-behind] iframe")).toBeHidden();
     // One entry for each thing in the kit.
-    await expect(item(page, "Sky: light #38BDF8, dark #0EA5E9")).toHaveCount(1);
+    await expect(item(page, "Sky light #38BDF8 dark #0EA5E9")).toHaveCount(1);
     await expect(item(page, "Heading 2:")).toHaveCount(1);
     await expect(item(page, "Guide display:")).toHaveCount(1);
     const headline = item(page, "Guide headline:");
@@ -218,8 +219,8 @@ test.describe("the style guide", () => {
       ).toHaveCount(1);
     }
     await expect(item(page, "Shared styles: Guide eyebrow")).toHaveCount(1);
-    await expect(item(page, "Guide step:")).toHaveCount(1);
-    await expect(item(page, "Guide card:")).toHaveCount(1);
+    await expect(item(page, "Guide step 24px")).toHaveCount(1);
+    await expect(item(page, "Guide card 12px")).toHaveCount(1);
     await expect(item(page, "Guide lifted")).toHaveCount(1);
 
     await guide(page).getByRole("button", { name: "Close" }).click();
@@ -236,13 +237,13 @@ test.describe("the style guide", () => {
     page,
   }) => {
     await openGuide(page);
-    await item(page, "Sky:").click();
-    const editor = page.getByRole("dialog", { name: "Edit Sky" });
+    await item(page, "Sky ").click();
+    const editor = page.getByRole("dialog", { name: /^(Edit )?Sky$/ });
     await expect(editor).toBeVisible();
     const lightValue = editor.getByRole("textbox").nth(1);
     await lightValue.fill("#FF8800");
     await lightValue.press("Tab");
-    await expect(item(page, "Sky: light #FF8800")).toHaveCount(1);
+    await expect(item(page, "Sky light #FF8800")).toHaveCount(1);
     await page.keyboard.press("Escape");
 
     const ground = () =>
@@ -260,14 +261,15 @@ test.describe("the style guide", () => {
     await openGuide(page);
     const panel = page.getByRole("region", { name: "Design panel" });
     await item(page, "Guide display:").click();
-    await expect(panel.getByRole("tab", { name: /^Text/ })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
     await expect(
       page.getByRole("dialog", { name: "Edit Guide display" })
     ).toBeVisible();
     await page.keyboard.press("Escape");
+    // On the Text tab, where the type size's row is.
+    await expect(panel.getByRole("tab", { name: /^Text/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
 
     await item(page, "Heading 2:").click();
     await expect(page.getByRole("dialog", { name: /Heading 2/ })).toBeVisible();
@@ -311,20 +313,24 @@ test.describe("the style guide", () => {
     await expect(guide(page)).toBeHidden();
     await expect(button).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(item(page, "Sky:")).toBeVisible({ timeout: 20_000 });
+    await expect(item(page, "Sky ")).toBeVisible({ timeout: 20_000 });
     // Through the header's sections and Close, into the kit.
     let reached = false;
     for (let step = 0; step < 12 && !reached; step++) {
       await page.keyboard.press("Tab");
-      reached = await item(page, "Sky:").evaluate(
+      reached = await item(page, "Sky ").evaluate(
         element => element.ownerDocument.activeElement === element
       );
     }
     expect(reached).toBe(true);
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog", { name: "Edit Sky" })).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: /^(Edit )?Sky$/ })
+    ).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Edit Sky" })).toBeHidden();
+    await expect(
+      page.getByRole("dialog", { name: /^(Edit )?Sky$/ })
+    ).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(guide(page)).toBeHidden();
 
@@ -412,8 +418,8 @@ test.describe("the style guide", () => {
         timeout: 30_000,
       });
       await openGuide(view);
-      await item(view, "Sky:").click();
-      const editor = view.getByRole("dialog", { name: "Edit Sky" });
+      await item(view, "Sky ").click();
+      const editor = view.getByRole("dialog", { name: /^(Edit )?Sky$/ });
       await expect(editor).toBeVisible();
       for (const field of await editor.getByRole("textbox").all()) {
         await expect(field).not.toBeEditable();

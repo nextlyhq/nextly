@@ -46,7 +46,7 @@ function jumpTo(scroller: HTMLElement | null, id: string): void {
 
 /** A popup, menu or dialog open over the editor, which Escape closes first. */
 const LAYER =
-  '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
 /** The editor's keys that act on the selected block, held while it's hidden. */
 const HELD_KEYS = [
@@ -206,7 +206,14 @@ export function StyleGuideView(): React.JSX.Element {
           </button>
         </ChromeTooltip>
       </header>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
+      {/* Reached by key, so the kit scrolls by key as well as by its items. */}
+      <div
+        ref={scroller}
+        tabIndex={0}
+        aria-labelledby="nx-style-guide-title"
+        role="group"
+        className="min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-[color:var(--nx-builder-accent)]"
+      >
         {inputs === undefined ? (
           <p className="p-4 text-xs text-[color:var(--nx-builder-text-muted)]">
             {STYLE_GUIDE_WORDS.loading}

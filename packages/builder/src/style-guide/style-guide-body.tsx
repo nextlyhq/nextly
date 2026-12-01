@@ -74,7 +74,8 @@ function Item({
   children,
 }: {
   readonly item: StyleGuideItem;
-  readonly label: string;
+  /** Its name where what it draws doesn't say it; else its words name it. */
+  readonly label?: string;
   readonly className?: string;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
@@ -199,10 +200,6 @@ function Colours({ kit }: Pick<BodyProps, "kit">): React.JSX.Element {
           <h3>{group.name}</h3>
           <div className="nx-guide__colours">
             {group.colours.map(colour => {
-              const values =
-                colour.dark === undefined
-                  ? colour.light
-                  : `${colour.light} · ${colour.dark}`;
               return (
                 <Item
                   key={colour.identity}
@@ -212,7 +209,6 @@ function Colours({ kit }: Pick<BodyProps, "kit">): React.JSX.Element {
                     tab: "colours",
                     fold: colourGroupFoldKey(group.name),
                   }}
-                  label={`${colour.name}: light ${colour.light}${colour.dark === undefined ? "" : `, dark ${colour.dark}`}`}
                   className="nx-guide__colour"
                 >
                   <span
@@ -225,9 +221,21 @@ function Colours({ kit }: Pick<BodyProps, "kit">): React.JSX.Element {
                       <i style={{ background: colour.dark }} />
                     )}
                   </span>
-                  <span className="nx-guide__colour-name" aria-hidden="true">
+                  {/* Named by what it shows, which a reader hears with
+                      which value is light and which dark. */}
+                  <span className="nx-guide__colour-name">
                     <b>{colour.name}</b>
-                    <span className="nx-guide__value">{values}</span>
+                    <span className="nx-guide__value">
+                      <span className="nx-guide__sr"> light </span>
+                      {colour.light}
+                      {colour.dark === undefined ? null : (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="nx-guide__sr"> dark </span>
+                          {colour.dark}
+                        </>
+                      )}
+                    </span>
                   </span>
                 </Item>
               );
@@ -416,7 +424,6 @@ function Spacing({
         <Item
           key={entry.row.identity}
           item={variableItem(entry, "spacing", fold)}
-          label={`${entry.label}: ${words}`}
           className="nx-guide__bar-row"
         >
           <span>{entry.label}</span>
@@ -444,7 +451,6 @@ function Spacing({
               <Item
                 key={entry.row.identity}
                 item={variableItem(entry, "spacing", "radius")}
-                label={`${entry.label}: ${words}`}
                 className="nx-guide__tile"
               >
                 <i
@@ -452,10 +458,8 @@ function Spacing({
                   style={{ borderRadius: variable(entry.row.name) }}
                   aria-hidden="true"
                 />
-                <span aria-hidden="true">{entry.label}</span>
-                <small className="nx-guide__value" aria-hidden="true">
-                  {words}
-                </small>
+                <span>{entry.label}</span>
+                <small className="nx-guide__value">{words}</small>
               </Item>
             );
           })}
@@ -467,7 +471,6 @@ function Spacing({
             <Item
               key={entry.row.identity}
               item={variableItem(entry, "spacing", "shadows")}
-              label={entry.label}
               className="nx-guide__tile"
             >
               <i
@@ -476,7 +479,7 @@ function Spacing({
                 style={{ boxShadow: variable(entry.row.name) }}
                 aria-hidden="true"
               />
-              <span aria-hidden="true">{entry.label}</span>
+              <span>{entry.label}</span>
             </Item>
           ))}
         </div>
