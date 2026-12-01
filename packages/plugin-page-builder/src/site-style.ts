@@ -246,6 +246,7 @@ export function classOverrideOf(
  * own look edits its type's base, and the same entry without the mark is a
  * look blocks wear instead. The block style marks: an override that only
  * moves the default ★ or hides a built-in style is a difference worth storing.
+ * A block style's icon and its place, which an override may set alone.
  */
 const SAME_CLASS_FIELDS = [
   "id",
@@ -257,6 +258,8 @@ const SAME_CLASS_FIELDS = [
   "isDefault",
   "starred",
   "hidden",
+  "icon",
+  "iconPlace",
 ] as const satisfies readonly (keyof NamedClass)[];
 
 /**

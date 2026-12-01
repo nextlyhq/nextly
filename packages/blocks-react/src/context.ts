@@ -5,9 +5,11 @@ import type {
   BlockRenderArgs as EngineBlockRenderArgs,
   BlockDefinition as EngineBlockDefinition,
   ConditionIssue,
+  IconWearer,
   NamedQueryDeclaration,
   NamedQueryDefinition,
   RemotePatternInput,
+  StyleIcon,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
 
@@ -787,6 +789,18 @@ export interface PageContext {
    * @experimental
    */
   resolveIcon?: (id: string) => Promise<ResolvedIcon | null>;
+  /**
+   * The icon the block styles a block wears carry, if any: the style it
+   * wears of its type, else its type's ★ style, over its type's own style.
+   * A block's own icon goes over it (`drawnIcon`).
+   *
+   * Set by `PageRenderer` from the site's styles the page is compiled with,
+   * so the published page, a preview and the canvas draw the same icon.
+   * Absent where no style carries an icon.
+   *
+   * @experimental
+   */
+  styleIcon?: (block: IconWearer) => StyleIcon | undefined;
   /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *

@@ -457,6 +457,19 @@ export {
   TEXT_STYLE_PROPERTIES,
   textStylesOf,
 } from "../style/named-class";
+// A block style's icon: what a block draws beside its text when the style
+// it wears carries one, and the one rule its own icon goes over it by.
+// `@experimental` until button styles with an icon settle.
+export type { IconPlace, IconWearer, StyleIcon } from "../style/style-icon";
+export {
+  classIconOf,
+  drawnIcon,
+  ICON_PLACES,
+  MAX_ICON_ID_LENGTH,
+  NO_ICON,
+  styleIconIssue,
+  styleIconsOf,
+} from "../style/style-icon";
 /**
  * @experimental A block type's looks (its named variants: a button's Outline), as the shared
  * styles a site receives, bound to the block type and written before every other shared style.

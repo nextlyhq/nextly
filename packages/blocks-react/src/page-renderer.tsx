@@ -6,6 +6,7 @@ import {
   ownLooksRead,
   PAGE_ROOT_CLASS,
   resolveSiteTokens,
+  styleIconsOf,
   type BindingRun,
   type BlockDocument,
   type CustomCssPolicy,
@@ -1053,7 +1054,13 @@ export function PageRenderer({
   // The blocks draw with the page's outline on their context: the one the
   // host set for a page drawn in parts, else this document's own, read off
   // the tree this render draws (after its bindings, without placeholders).
-  const blockContext = blockContextOf(pageContext, scope, mayFetchUrl);
+  // And with the icon each block's styles give it, read from the same
+  // reconciled styles the page is compiled with, so a Button draws the icon
+  // of the style whose values it shows.
+  const blockContext = withStyleIcon(
+    blockContextOf(pageContext, scope, mayFetchUrl),
+    shared.namedClasses
+  );
   const drawnContext =
     pageContext.outline === undefined
       ? withOutline(
@@ -1236,6 +1243,19 @@ function blockContextOf(
     ...(scope ? { pageScope: scope } : {}),
     ...(mayFetchUrl === undefined ? {} : { pageMayFetchUrl: mayFetchUrl }),
   };
+}
+
+/**
+ * The context with the icon each block's styles give it, where any style of
+ * the site's carries one; the context itself where none does, so a site
+ * without style icons draws exactly as before.
+ */
+function withStyleIcon(
+  context: PageContext,
+  library: readonly NamedClass[] | null | undefined
+): PageContext {
+  const styleIcon = styleIconsOf(library);
+  return styleIcon === undefined ? context : { ...context, styleIcon };
 }
 
 /** The props a renderer reads its document by. */
