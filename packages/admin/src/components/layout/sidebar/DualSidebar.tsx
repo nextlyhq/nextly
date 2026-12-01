@@ -38,6 +38,7 @@ import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permissi
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolvePluginIcon } from "@admin/lib/plugins/resolve-plugin-icon";
 import type { ApiCollection } from "@admin/types/entities";
+import type { AdminCapabilities } from "@admin/types/permissions";
 
 import { useSuppressedChrome } from "../ChromeSuppression";
 
@@ -142,6 +143,35 @@ function railEntryNavigates(entry: {
   const staysOnPage =
     entry.isMobile && entry.opensPanel && !entry.panelReleased;
   return entry.href !== "#" && !staysOnPage;
+}
+
+/**
+ * Whether the rail offers the Collections section, decided by the Content menu's own read, the
+ * one its panel draws: whole, and without the types declared internal. The general list still
+ * answers a plugin's internal collection, so a reader who may read only that one would otherwise
+ * get an entry that opens an empty panel. `loading` is what the rail waits on for the entry:
+ * the general list (which the rest of the rail reads) and this read.
+ */
+function useCollectionsSection(inputs: {
+  capabilities: AdminCapabilities;
+  contentAnswerPending: boolean;
+  collectionsLoading: boolean;
+  placementOf: (collection: ApiCollection) => string | undefined;
+}): { shown: boolean; loading: boolean } {
+  const query = useContentMenuCollections();
+  const listed = useMemo(
+    () => filterCollectionItems(query.data ?? [], inputs.capabilities),
+    [query.data, inputs.capabilities]
+  );
+  return {
+    shown: hasCollectionsSectionHelper(inputs.capabilities, {
+      isPending: inputs.contentAnswerPending || query.isLoading,
+      isError: query.isError,
+      permittedCollections: listed,
+      placementOf: inputs.placementOf,
+    }),
+    loading: inputs.collectionsLoading || query.isLoading,
+  };
 }
 
 interface DualSidebarProps {
@@ -256,22 +286,13 @@ export function DualSidebar({
   // list: a list that failed would otherwise keep them pending for good.
   const contentAnswerPending = !isHydrated || content.isLoading;
 
-  // The Collections section is decided by the Content menu's own read, the one its panel
-  // draws: whole, and without the types declared internal. The general list still answers a
-  // plugin's internal collection, so a reader who may read only that one would otherwise get an
-  // entry that opens an empty panel.
-  const contentMenuCollections = useContentMenuCollections();
-  const listedCollections = useMemo(
-    () =>
-      filterCollectionItems(contentMenuCollections.data ?? [], capabilities),
-    [contentMenuCollections.data, capabilities]
-  );
-  const hasCollectionsSection = hasCollectionsSectionHelper(capabilities, {
-    isPending: contentAnswerPending || contentMenuCollections.isLoading,
-    isError: contentMenuCollections.isError,
-    permittedCollections: listedCollections,
+  const collectionsSection = useCollectionsSection({
+    capabilities,
+    contentAnswerPending,
+    collectionsLoading: isCollectionsLoading,
     placementOf: getCollectionPlacement,
   });
+  const hasCollectionsSection = collectionsSection.shown;
 
   const hasSinglesSection =
     capabilities.canViewCollections &&
@@ -406,9 +427,7 @@ export function DualSidebar({
       hydrated: isHydrated,
       permissionsLoading: isPermissionsLoading,
       contentAnswerPending,
-      // The Collections entry waits on the Content menu's read too, which decides it.
-      collectionsLoading:
-        isCollectionsLoading || contentMenuCollections.isLoading,
+      collectionsLoading: collectionsSection.loading,
       singlesLoading: isSinglesLoading,
     });
     return {
@@ -422,8 +441,7 @@ export function DualSidebar({
     isHydrated,
     isPermissionsLoading,
     contentAnswerPending,
-    isCollectionsLoading,
-    contentMenuCollections.isLoading,
+    collectionsSection.loading,
     isSinglesLoading,
   ]);
 
