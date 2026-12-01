@@ -13,7 +13,10 @@
  * "Create a header" on the canvas's band is pinned here too: it creates the
  * header as the caller and puts it in the site default's empty area, and it
  * refuses, creating nothing, a caller who may not change sets or create a
- * published component, and a default whose area is not empty.
+ * published component, and a default whose area is not empty. The header it
+ * creates is the one a new site's seed makes: one Menu holding the site's
+ * published pages, oldest first, or, with none, grey samples in the builder
+ * and no links stored.
  *
  * @module __tests__/layout-area.integration.test
  */
@@ -34,6 +37,7 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PAGES_SLUG } from "../collections/pages";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -241,6 +245,59 @@ describe.each(getConfiguredTestDialects())(
         { defaultLayout: id }
       );
       return id;
+    }
+
+    /** A component's published document, parsed where a dialect stores text. */
+    async function publishedContent(id: string): Promise<{
+      kind?: string;
+      nodes?: Record<string, unknown>[];
+    }> {
+      const row = await direct.findByID({
+        collection: "components",
+        id,
+        status: "published",
+        depth: 0,
+        overrideAccess: true,
+      });
+      return (
+        typeof row?.content === "string"
+          ? JSON.parse(row.content)
+          : row?.content
+      ) as { kind?: string; nodes?: Record<string, unknown>[] };
+    }
+
+    /** Every node of a document, depth first. */
+    function nodesIn(nodes: unknown): Record<string, unknown>[] {
+      if (!Array.isArray(nodes)) return [];
+      return (nodes as Record<string, unknown>[]).flatMap(node => [
+        node,
+        ...Object.values((node.slots ?? {}) as Record<string, unknown>).flatMap(
+          nodesIn
+        ),
+      ]);
+    }
+
+    /**
+     * A page, a second after the last: some databases keep creation times
+     * to the second, and "oldest first" needs them apart.
+     */
+    async function page(
+      title: string,
+      status: "published" | "draft"
+    ): Promise<string> {
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      return idOf(
+        await direct.create({
+          collection: PAGES_SLUG,
+          data: {
+            title,
+            slug: title.toLowerCase().replaceAll(" ", "-"),
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status,
+          },
+          overrideAccess: true,
+        })
+      );
     }
 
     /** Every component's id, whatever its state. */
@@ -581,14 +638,48 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         });
         expect(row).toMatchObject({ area: "header", status: "published" });
-        // The starter's design: a header with something in it, not empty.
-        const content = (
-          typeof row?.content === "string"
-            ? JSON.parse(row.content)
-            : row?.content
-        ) as { kind?: string; nodes?: unknown[] };
+        // The starter header a new site's seed makes. The site has no
+        // pages yet, so its Menu stores no links and asks the builder for
+        // grey samples, which never reach the published page.
+        const content = await publishedContent(created);
         expect(content.kind).toBe("component");
-        expect(content.nodes?.length ?? 0).toBeGreaterThan(0);
+        const nodes = nodesIn(content.nodes);
+        const menus = nodes.filter(node => node.type === "core/menu");
+        expect(menus).toHaveLength(1);
+        expect(menus[0]?.props).toEqual({ samplesWhenEmpty: true });
+        expect(nodes.some(node => node.type === "core/collection-loop")).toBe(
+          false
+        );
+        expect(JSON.stringify(content)).toContain('"label":"Contact us"');
+      });
+
+      it("links the site's published pages from its Menu, oldest first, by reference", async () => {
+        const first = await page("Create first", "published");
+        await page("Create draft", "draft");
+        const second = await page("Create second", "published");
+        await defaultWithoutHeader("band-create-pages");
+        const response = await ask("POST", defaultAreaPath("header"), creator);
+        expect(response.status, await response.clone().text()).toBe(200);
+        const created = ((await response.json()) as { item: WrittenArea }).item
+          .component.id;
+        const menus = nodesIn((await publishedContent(created)).nodes).filter(
+          node => node.type === "core/menu"
+        );
+        expect(menus).toHaveLength(1);
+        const links = (menus[0]?.props as { links?: Record<string, unknown>[] })
+          .links;
+        // Picked by reference only: each link's title and address are read
+        // when the page is drawn. The draft is not linked.
+        expect(
+          links?.map(link => ({
+            entryCollection: link.entryCollection,
+            entryId: String(link.entryId),
+          }))
+        ).toEqual([
+          { entryCollection: PAGES_SLUG, entryId: first },
+          { entryCollection: PAGES_SLUG, entryId: second },
+        ]);
+        expect(Object.keys(menus[0]?.props ?? {})).toEqual(["links"]);
       });
 
       it("refuses an area that already shows a component, creating nothing", async () => {

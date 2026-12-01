@@ -377,10 +377,9 @@ function useCanvasRender({
    * `siteBreakpoints` beside this one returns an equal set today and offers no
    * error on the day the render context grows a tier this does not have.
    *
-   * Memoised, and that also settles a churn problem: `siteBreakpoints` builds a
-   * fresh `{ viewport: [], container: [] }` when no site style is stored, so an
-   * inline call handed the inspector a new object every render and the panel
-   * re-subscribed a media query per breakpoint on every keystroke.
+   * Memoised, and that also settles a churn problem: an inline call could hand
+   * the inspector a new object every render, and the panel re-subscribed a
+   * media query per breakpoint on every keystroke.
    */
   /*
    * The renderer inputs, from the ONE derivation the entry screen's miniature

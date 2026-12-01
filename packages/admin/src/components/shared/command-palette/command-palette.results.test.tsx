@@ -54,8 +54,8 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
     retry: retrySingles,
   }),
 }));
-vi.mock("@admin/hooks/queries/useCollections", () => ({
-  useEveryNavCollection: () => ({
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
     data: offered,
     isLoading: false,
     error: null,

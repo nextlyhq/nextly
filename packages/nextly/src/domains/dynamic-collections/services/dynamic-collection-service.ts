@@ -181,6 +181,10 @@ export interface CreateCollectionInput {
   useAsTitle?: string;
   hidden?: boolean;
   order?: number;
+  /**
+   * @deprecated Use `group`, the Content menu group's name as shown
+   * (`group: "Blog"`).
+   */
   sidebarGroup?: string;
   /** Whether the collection has the Draft/Published status feature enabled. */
   status?: boolean;
@@ -220,6 +224,10 @@ export interface UpdateCollectionInput {
   useAsTitle?: string;
   hidden?: boolean;
   order?: number;
+  /**
+   * @deprecated Use `group`, the Content menu group's name as shown
+   * (`group: "Blog"`).
+   */
   sidebarGroup?: string;
   /** Toggle Draft/Published. Honoured when defined; undefined leaves it unchanged. */
   status?: boolean;
@@ -720,7 +728,9 @@ export class DynamicCollectionService extends BaseService {
       timestamps: true,
       admin: {
         icon: data.icon,
-        group: data.group?.toLowerCase(),
+        // The Content menu group is shown as written, so only its surrounding
+        // spaces are dropped, never its casing.
+        group: data.group?.trim(),
         useAsTitle: data.useAsTitle,
         hidden: data.hidden,
         order: data.order,
@@ -849,7 +859,9 @@ export class DynamicCollectionService extends BaseService {
       // replayed, and looked correct in the one place it was authored.
       admin: {
         useAsTitle: data.useAsTitle,
-        group: data.group?.toLowerCase(),
+        // The Content menu group is shown as written, so only its surrounding
+        // spaces are dropped, never its casing.
+        group: data.group?.trim(),
         icon: data.icon,
         hidden: data.hidden,
         order: data.order,
@@ -1390,8 +1402,8 @@ export class DynamicCollectionService extends BaseService {
       };
 
       if (updates.icon !== undefined) nextAdmin.icon = updates.icon;
-      if (updates.group !== undefined)
-        nextAdmin.group = updates.group?.toLowerCase();
+      // Kept as written but for surrounding spaces: it is the shown name.
+      if (updates.group !== undefined) nextAdmin.group = updates.group?.trim();
       if (updates.useAsTitle !== undefined)
         nextAdmin.useAsTitle = updates.useAsTitle;
       if (updates.hidden !== undefined) nextAdmin.hidden = updates.hidden;

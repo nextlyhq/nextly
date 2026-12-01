@@ -356,9 +356,9 @@ async function createPage(request: APIRequestContext): Promise<string> {
 async function headerDrawn(page: Page): Promise<void> {
   const header = (await canvasRoot(page)).locator('[data-nx-region="header"]');
   // Its name and its contact button, then its links to the site's pages, the
-  // ones that come late. A new site's starter header draws them with one
-  // Menu, with its links, its sample links or its empty box; a header made
-  // by "Create a header" draws a Button block for each.
+  // ones that come late. A starter header draws them with one Menu, with
+  // its links, its sample links or its empty box; one stored before the
+  // header held a Menu draws a Button block for each.
   const linksDrawn = async (): Promise<boolean> =>
     (await header.locator(".nx-bt-core--button").count()) > 2 ||
     (await header

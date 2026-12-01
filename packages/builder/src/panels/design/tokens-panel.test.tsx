@@ -791,7 +791,7 @@ describe("the add menu and the rest of the editor", () => {
 });
 
 describe("import and export", () => {
-  it("lists the four design actions, Copy CSS variables last", async () => {
+  it("lists the design actions, then Style guide", async () => {
     render(<Hosted tokens={SITE} />);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
@@ -807,6 +807,7 @@ describe("import and export", () => {
       "Export variables (.json), DTCG 2025.10",
       "Export for Figma",
       "Copy CSS variables",
+      "Style guide",
     ]);
   });
 

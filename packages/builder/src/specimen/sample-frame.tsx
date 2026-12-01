@@ -20,7 +20,8 @@
  *   frame's root, and its scheme on the frame element.
  *
  * Nothing in it takes the pointer or a key: the blocks are looked at, never
- * used, and the frame is left out of the tab order.
+ * used, and the frame is left out of the tab order, unless a host asks for
+ * it to be focusable for things of its own an author reaches by key.
  *
  * @module specimen/sample-frame
  */
@@ -254,6 +255,12 @@ export interface SampleFrameProps {
   readonly viewportWidth?: number | undefined;
   /** What the frame draws: the tiles. */
   readonly children: React.ReactNode;
+  /**
+   * In the tab order, for a frame holding things an author reaches by key
+   * (the style guide's items). Left out by default: a style editor's sample
+   * is only looked at.
+   */
+  readonly focusable?: boolean;
 }
 
 /**
@@ -326,6 +333,7 @@ export function SampleFrame({
   tokenPrefix,
   viewportWidth,
   children,
+  focusable = false,
 }: SampleFrameProps): React.JSX.Element {
   const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
   const [view, setView] = React.useState<HTMLDivElement | null>(null);
@@ -375,7 +383,7 @@ export function SampleFrame({
         className={SAMPLE_FRAME_CLASS}
         title={title}
         srcDoc={SRCDOC_FRAME_SOURCE.srcDoc}
-        tabIndex={-1}
+        tabIndex={focusable ? undefined : -1}
         style={frameStyle(viewport, height, mode.dark)}
       />
       {body === null ? null : createPortal(page, body)}

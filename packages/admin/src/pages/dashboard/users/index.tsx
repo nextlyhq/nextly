@@ -8,6 +8,7 @@ import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
 
@@ -43,7 +44,12 @@ const UsersPage: React.FC = () => {
   // The grant the user fields route itself demands, so the action is offered
   // exactly to the readers that route admits. The fields screen has no entry
   // in the Settings panel; this action is the way to it.
-  const canOpenUserFields = hasPermission(READ_SETTINGS);
+  // Offered only where the server has said the schema builder is on, as the
+  // user fields pages are (their guard opens them on that answer alone): they
+  // change the database's schema, so production never has them, and an answer
+  // still pending or failed offers nothing.
+  const builderOn = useBranding()?.showBuilder === true;
+  const canOpenUserFields = builderOn && hasPermission(READ_SETTINGS);
 
   return (
     <QueryErrorBoundary fallback={<PageErrorFallback />}>

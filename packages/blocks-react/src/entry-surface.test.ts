@@ -36,6 +36,7 @@ import * as formModule from "./blocks/form";
 import * as formFieldsModule from "./blocks/form-fields";
 import * as headingAnchorsModule from "./blocks/heading-anchors";
 import * as containerRootModule from "./blocks/container-root";
+import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as imageSlotModule from "./image-slot";
@@ -178,6 +179,9 @@ const SOURCE_MODULES: ReadonlyArray<{
     // by `anchorsWithin`.
     internal: [
       "anchorsWithin",
+      // The renderer's own way to put a field on a host's context (the
+      // outline, a style's icon) without copying a class instance.
+      "contextWith",
       "contextBeforeOutline",
       "headingAnchors",
       "outlineAnchors",
@@ -202,9 +206,24 @@ const SOURCE_MODULES: ReadonlyArray<{
   {
     name: "blocks/container-root",
     module: containerRootModule,
-    // Its one value is the consumer surface: which element a Section or Box
-    // renders as its root, asked by an editor.
+    // Both values are the consumer surface: which element a Section or Box
+    // renders as its root, and whether a block draws a stretched link, each
+    // asked by an editor.
     internal: [],
+  },
+  {
+    name: "blocks/stretched-link",
+    module: stretchedLinkModule,
+    // The link's name is public, so the editor shows and checks the name the
+    // page gives; the markers, the stylesheet and the reading of a
+    // container's first heading are the renderer's own.
+    internal: [
+      "headingReadingOf",
+      "LINKED_ATTRIBUTE",
+      "STRETCHED_LINK_ATTRIBUTE",
+      "STRETCHED_LINK_CSS",
+      "STRETCHED_LINK_STYLE_KEY",
+    ],
   },
   {
     name: "image-slot",
@@ -789,6 +808,10 @@ describe("the root entry", () => {
       // Which provider an Embed's link is from, by the block's own table:
       // the editor says what it found and the thumbnail copy fetches from it.
       "detectEmbed",
+      // Added deliberately: whether a block draws a stretched link, so the
+      // editor says a linked container's Default Position is drawn as
+      // Relative, as the page's compile draws it.
+      "drawsStretchedLink",
       "emptyDataProvider",
       "fetchPolicyLabel",
       // The image and embed blocks' one filter on an address, public so a
@@ -863,6 +886,9 @@ describe("the root entry", () => {
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
+      // What a linked container's link is named, in the page's order, which
+      // the editor shows in its empty label and Page checks judge by.
+      "stretchedLinkName",
       "styleTextForInjection",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
@@ -873,6 +899,7 @@ describe("the root entry", () => {
       // editor's panel shows.
       "whenClickedOf",
       "withTypographyDefaults",
+      "writtenLinkName",
     ]);
   });
 
@@ -1113,6 +1140,10 @@ describe("the next entry", () => {
       // reader a route passes, so the editor's canvas reads its binding
       // sources by the published page's own implementation.
       "readBindingSources",
+      // Added deliberately: the site style a route draws a page with, the
+      // built-in screen sizes where the site states none, so the editor's
+      // canvas can be checked against the published page's own answer.
+      "routeSiteStyles",
     ]);
   });
 });
