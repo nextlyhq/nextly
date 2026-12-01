@@ -11,7 +11,13 @@ import type { SizeTier } from "@nextlyhq/ui/format";
 import type { CoreListWidgetData } from "nextly/core-widget-data";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { cleanup, render, screen, within } from "@admin/__tests__/utils";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@admin/__tests__/utils";
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
 import {
   CardHeightContext,
@@ -26,21 +32,25 @@ const lists = vi.hoisted(() => ({
   collections: [] as string[],
   singles: [] as string[],
   arrived: true,
+  /** Which list's read failed, if one did. */
+  failed: undefined as "collections" | "singles" | undefined,
+  retryCollections: vi.fn(),
+  retrySingles: vi.fn(),
 }));
 vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useEveryListedCollection: () => ({
     items: lists.collections.map(name => ({ name })),
-    isLoading: !lists.arrived,
-    error: null,
-    retry: () => undefined,
+    isLoading: !lists.arrived && lists.failed !== "collections",
+    error: lists.failed === "collections" ? new Error("offline") : null,
+    retry: lists.retryCollections,
   }),
   useSidebarSingleList: () => ({
     items: lists.singles.map(slug => ({ slug })),
-    isLoading: !lists.arrived,
-    isComplete: lists.arrived,
-    hasArrived: lists.arrived,
-    error: null,
-    retry: () => undefined,
+    isLoading: !lists.arrived && lists.failed !== "singles",
+    isComplete: lists.arrived && lists.failed !== "singles",
+    hasArrived: lists.arrived && lists.failed !== "singles",
+    error: lists.failed === "singles" ? new Error("offline") : null,
+    retry: lists.retrySingles,
     isPinned: () => false,
     togglePin: () => undefined,
   }),
@@ -162,6 +172,7 @@ function draw(
     settings = {},
     listed,
     arrived = true,
+    failed,
   }: {
     tier?: SizeTier;
     total?: number;
@@ -172,6 +183,8 @@ function draw(
     listed?: { collections: string[]; singles: string[] };
     /** Whether the Content lists have arrived yet. */
     arrived?: boolean;
+    /** Which list's read failed, if one did. */
+    failed?: "collections" | "singles";
   } = {}
 ) {
   const slugsOf = (kind: string) =>
@@ -181,6 +194,7 @@ function draw(
   lists.collections = listed?.collections ?? slugsOf("collection");
   lists.singles = listed?.singles ?? slugsOf("single");
   lists.arrived = arrived;
+  lists.failed = failed;
   const props: ContentTableProps = {
     widgetId: "core/content-table",
     placementId: "core/content-table",
@@ -496,6 +510,31 @@ describe("the Content table", () => {
     expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
     expect(screen.queryByText("No content to show")).toBeNull();
   });
+
+  it.each(["collections", "singles"] as const)(
+    "says it could not read the content types, with Retry, when the %s read fails",
+    failed => {
+      lists.retryCollections.mockClear();
+      lists.retrySingles.mockClear();
+      draw([collectionRow("posts"), HOME], { failed });
+      // Neither a spinner that never ends nor rows and a count of none.
+      expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
+      expect(
+        screen.queryByTestId("widget-card-subtitle")?.textContent ?? ""
+      ).not.toMatch(/collection|Single/);
+      expect(
+        screen.getByText("We couldn't read your content types just now.")
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+      // Only the read that failed is asked again.
+      expect(lists.retryCollections).toHaveBeenCalledTimes(
+        failed === "collections" ? 1 : 0
+      );
+      expect(lists.retrySingles).toHaveBeenCalledTimes(
+        failed === "singles" ? 1 : 0
+      );
+    }
+  );
 
   it("draws five rows until its reader sets a number, and nothing under them: no footer, no count, no link to all", () => {
     draw([HOME, ...collectionRows(10)], {

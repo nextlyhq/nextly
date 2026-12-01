@@ -666,7 +666,11 @@ export function ContentTable({
     }),
     [collections.items, singles.items]
   );
-  const arrived = !collections.isLoading && singles.isComplete;
+  // A failed read of either list leaves the card unable to say which types it may show or how
+  // many there are: it says so, with Retry, rather than waiting on a list that will not arrive or
+  // drawing a count of none.
+  const failed = Boolean(collections.error) || Boolean(singles.error);
+  const arrived = !failed && !collections.isLoading && singles.isComplete;
   useCardSubtitle(
     arrived
       ? contentSubtitle({
@@ -681,6 +685,20 @@ export function ContentTable({
     const row = contentRowOf(item);
     return row === undefined || !listed[row.kind].has(row.slug) ? [] : [row];
   });
+  if (failed) {
+    return (
+      <FrameState
+        state={{
+          kind: "error",
+          message: "We couldn't read your content types just now.",
+          retry: () => {
+            if (collections.error) collections.retry();
+            if (singles.error) singles.retry();
+          },
+        }}
+      />
+    );
+  }
   if (!arrived) {
     return <FrameState state={{ kind: "loading" }} />;
   }
