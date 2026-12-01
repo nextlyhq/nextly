@@ -91,14 +91,31 @@ function readLocation(fresh = false): void {
   for (const listener of routerListeners) listener();
 }
 
+/**
+ * The mark on a `locationchange` this module's history patch dispatches for a
+ * write to history. Such a write that leaves the address as it was changes
+ * nothing. A `locationchange` without it is a request to resolve the address
+ * again whatever it is: what `usePluginPageRegistration` sends once a plugin's
+ * routes arrive or go, so a deep link to a plugin page resolves.
+ */
+const HISTORY_WRITE = "history-write";
+
 /** Start listening to the browser's moves: once, however many callers. */
 function startRouting(): () => void {
-  const handleLocationChange = () => readLocation();
+  // A start after every caller had gone is a new visit: its clock starts now,
+  // even at the address the last visit ended on.
+  routerState = BEFORE_ROUTING;
+  routerSearch = "";
+  const handleLocationChange = (event: Event) =>
+    readLocation(
+      !(event instanceof CustomEvent && event.detail === HISTORY_WRITE)
+    );
+  const handlePopState = () => readLocation();
   // A jump through history lands on an entry whose own predecessor the
   // admin never saw, so what lies behind it is no longer known.
   const handleHistoryJump = () => forgetEntryBehind();
   window.addEventListener("popstate", handleHistoryJump);
-  window.addEventListener("popstate", handleLocationChange);
+  window.addEventListener("popstate", handlePopState);
   window.addEventListener("locationchange", handleLocationChange);
 
   // Patch history API to detect pushState/replaceState
@@ -125,7 +142,11 @@ function startRouting(): () => void {
       unused,
       url,
     ]);
-    queueMicrotask(() => window.dispatchEvent(new Event("locationchange")));
+    queueMicrotask(() =>
+      window.dispatchEvent(
+        new CustomEvent("locationchange", { detail: HISTORY_WRITE })
+      )
+    );
     return result;
   };
 
@@ -139,7 +160,11 @@ function startRouting(): () => void {
       unused,
       url,
     ]);
-    queueMicrotask(() => window.dispatchEvent(new Event("locationchange")));
+    queueMicrotask(() =>
+      window.dispatchEvent(
+        new CustomEvent("locationchange", { detail: HISTORY_WRITE })
+      )
+    );
     return result;
   };
 
@@ -148,7 +173,7 @@ function startRouting(): () => void {
 
   return () => {
     window.removeEventListener("popstate", handleHistoryJump);
-    window.removeEventListener("popstate", handleLocationChange);
+    window.removeEventListener("popstate", handlePopState);
     window.removeEventListener("locationchange", handleLocationChange);
 
     // Restore original history methods

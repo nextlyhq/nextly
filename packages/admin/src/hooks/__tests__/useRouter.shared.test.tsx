@@ -85,4 +85,49 @@ describe("one router for the whole admin", () => {
     expect(first.route).toBe(second.route);
     expect(first.routedAt).toBe(second.routedAt);
   });
+
+  it("resolves again for an explicit location change at the same address, as a plugin's pages arriving asks", async () => {
+    const answers: Array<ReturnType<typeof useRouter>> = [];
+    function Reader() {
+      answers.push(useRouter());
+      return null;
+    }
+    window.history.replaceState(null, "", "/admin/plugins/late/page");
+    render(<Reader />);
+    await settle();
+    const before = answers.at(-1)!.route;
+
+    // What `usePluginPageRegistration` emits once the plugin's routes are in:
+    // no move, only "resolve the address again".
+    await act(async () => {
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    await settle();
+
+    expect(answers.at(-1)!.route).not.toBe(before);
+  });
+
+  it("starts a new visit's clock when the admin is mounted again at the same address", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const answers: Array<ReturnType<typeof useRouter>> = [];
+      function Reader() {
+        answers.push(useRouter());
+        return null;
+      }
+      window.history.replaceState(null, "", "/admin/media");
+      const first = render(<Reader />);
+      await settle();
+      expect(answers.at(-1)!.routedAt).toBe(1_000);
+      first.unmount();
+
+      // The person leaves the admin and comes back to the same screen later.
+      now.mockReturnValue(60_000);
+      render(<Reader />);
+      await settle();
+      expect(answers.at(-1)!.routedAt).toBe(60_000);
+    } finally {
+      now.mockRestore();
+    }
+  });
 });
