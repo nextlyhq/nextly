@@ -26,42 +26,35 @@ import {
 
 import { ContentTable, type ContentTableProps } from "./ContentTable";
 
-// The server's answer about what the reader may do: by default arrived; a case holds it back or
-// fails it.
-const answer = vi.hoisted(() => ({
-  content: { isLoading: false, hasAnswer: true, error: null as Error | null },
-  retry: vi.fn(),
-}));
-
-// The lists the Content panel and the Content page draw, which decide the types the card shows
-// and counts. By default every row a test draws is listed; a test names them to leave one out.
+// The content-menu read, which decides the types the card shows and counts. By default every row
+// a test draws is answered; a test names them to leave one out, marks one with an `admin` block,
+// holds the read back, or fails it. Both halves are one cached answer, so one refetch asks again
+// for both.
 const lists = vi.hoisted(() => ({
   collections: [] as string[],
   singles: [] as string[],
+  /** The `admin` block a type carries, by slug. */
+  admin: {} as Record<string, Record<string, unknown>>,
   arrived: true,
-  /** Which list's read failed, if one did. */
-  failed: undefined as "collections" | "singles" | undefined,
-  retryCollections: vi.fn(),
-  retrySingles: vi.fn(),
+  failed: false,
+  refetch: vi.fn(),
 }));
-vi.mock("@admin/hooks/useSidebarContentLists", () => ({
-  useEveryListedCollection: () => ({
-    items: lists.collections.map(name => ({ name })),
-    isLoading: !lists.arrived && lists.failed !== "collections",
-    error: lists.failed === "collections" ? new Error("offline") : null,
-    retry: lists.retryCollections,
-  }),
-  useSidebarSingleList: () => ({
-    items: lists.singles.map(slug => ({ slug })),
-    isLoading: !lists.arrived && lists.failed !== "singles",
-    isComplete: lists.arrived && lists.failed !== "singles",
-    hasArrived: lists.arrived && lists.failed !== "singles",
-    error: lists.failed === "singles" ? new Error("offline") : null,
-    retry: lists.retrySingles,
-    isPinned: () => false,
-    togglePin: () => undefined,
-  }),
-}));
+vi.mock("@admin/hooks/queries/useContentMenu", () => {
+  const half = (data: () => unknown[]) => () => ({
+    data: lists.arrived && !lists.failed ? data() : undefined,
+    isLoading: !lists.arrived && !lists.failed,
+    error: lists.failed ? new Error("offline") : null,
+    refetch: lists.refetch,
+  });
+  return {
+    useContentMenuCollections: half(() =>
+      lists.collections.map(name => ({ name, admin: lists.admin[name] }))
+    ),
+    useContentMenuSingles: half(() =>
+      lists.singles.map(slug => ({ slug, admin: lists.admin[slug] }))
+    ),
+  };
+});
 
 // What the admin's one "open this document" rule reads for a Single's row:
 // every Single's fields, the published views, and whether the reader may
@@ -114,9 +107,6 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
     useCurrentUserPermissions: () => ({
       ...original.useCurrentUserPermissions(),
       canAccessCollection: () => true,
-      // The server's answer about what the reader may do, which the lists are filtered through.
-      content: answer.content,
-      retry: answer.retry,
     }),
   };
 });
@@ -182,7 +172,7 @@ function draw(
     settings = {},
     listed,
     arrived = true,
-    failed,
+    failed = false,
   }: {
     tier?: SizeTier;
     total?: number;
@@ -193,8 +183,8 @@ function draw(
     listed?: { collections: string[]; singles: string[] };
     /** Whether the Content lists have arrived yet. */
     arrived?: boolean;
-    /** Which list's read failed, if one did. */
-    failed?: "collections" | "singles";
+    /** Whether the content-menu read failed. */
+    failed?: boolean;
   } = {}
 ) {
   const slugsOf = (kind: string) =>
@@ -245,7 +235,7 @@ function bodyWidth(width: number) {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  answer.content = { isLoading: false, hasAnswer: true, error: null };
+  lists.admin = {};
 });
 
 /** Lists holding `collections` collections and `singles` Singles, by made-up slugs. */
@@ -522,56 +512,42 @@ describe("the Content table", () => {
     expect(screen.queryByText("No content to show")).toBeNull();
   });
 
-  it.each(["collections", "singles"] as const)(
-    "says it could not read the content types, with Retry, when the %s read fails",
-    failed => {
-      lists.retryCollections.mockClear();
-      lists.retrySingles.mockClear();
-      draw([collectionRow("posts"), HOME], { failed });
-      // Neither a spinner that never ends nor rows and a count of none.
-      expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
-      expect(
-        screen.queryByTestId("widget-card-subtitle")?.textContent ?? ""
-      ).not.toMatch(/collection|Single/);
-      expect(
-        screen.getByText("We couldn't read your content types just now.")
-      ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-      // Only the read that failed is asked again.
-      expect(lists.retryCollections).toHaveBeenCalledTimes(
-        failed === "collections" ? 1 : 0
-      );
-      expect(lists.retrySingles).toHaveBeenCalledTimes(
-        failed === "singles" ? 1 : 0
-      );
-    }
-  );
-
-  it("draws its loading state, not its empty state, while the answer about what the reader may do is still out", () => {
-    answer.content = { isLoading: true, hasAnswer: false, error: null };
-    draw([collectionRow("posts")], {
-      listed: { collections: [], singles: [] },
-    });
-    expect(screen.queryByText("No content to show")).toBeNull();
+  it("says it could not read the content types, with Retry, when the content-menu read fails", () => {
+    lists.refetch.mockClear();
+    draw([collectionRow("posts"), HOME], { failed: true });
+    // Neither a spinner that never ends nor rows and a count of none.
     expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
-  });
-
-  it("says it could not read the content types, with Retry that asks for the answer again, when that answer fails", () => {
-    answer.retry.mockClear();
-    answer.content = {
-      isLoading: false,
-      hasAnswer: false,
-      error: new Error("offline"),
-    };
-    draw([collectionRow("posts")], {
-      listed: { collections: [], singles: [] },
-    });
-    expect(screen.queryByText("No content to show")).toBeNull();
+    expect(
+      screen.queryByTestId("widget-card-subtitle")?.textContent ?? ""
+    ).not.toMatch(/collection|Single/);
     expect(
       screen.getByText("We couldn't read your content types just now.")
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-    expect(answer.retry).toHaveBeenCalledTimes(1);
+    // Both halves are one answer: one Retry asks for it again.
+    expect(lists.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws and counts a plugin's collection the plugin places in its own panel, as the dashboard always has", () => {
+    // The Content panel lists this one under its plugin, not under Collections; the card, which
+    // shows work across the whole site, keeps it, so a card of five is not left short.
+    lists.admin = { "form-submissions": { isPlugin: true } };
+    draw([collectionRow("form-submissions"), collectionRow("posts")]);
+    expect(rowOf("Form-submissions")).toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByTestId("widget-card-subtitle")).toHaveTextContent(
+      /^2 collections$/
+    );
+  });
+
+  it("leaves out and does not count a type kept off the dashboard", () => {
+    lists.admin = { audit: { hidden: true } };
+    draw([collectionRow("audit"), collectionRow("posts")]);
+    expect(screen.queryByText("Audit")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("widget-card-subtitle")).toHaveTextContent(
+      /^1 collection$/
+    );
   });
 
   it("draws five rows until its reader sets a number, and nothing under them: no footer, no count, no link to all", () => {

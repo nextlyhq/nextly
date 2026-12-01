@@ -21,9 +21,11 @@
  * - a small card stacks each row, the name on its own line and the counts and Updated under it.
  *
  * Which types it shows, and the header's subtitle saying how many collections and Singles the
- * reader may see in all ("8 collections · 5 Singles"), follow the lists the Content panel and the
- * Content page draw (`useSidebarContentLists`), so no two places disagree and a type they leave
- * out, such as a plugin's internal collection, never appears here. The rows come in the server's order (latest update first, collections
+ * reader may see in all ("8 collections · 5 Singles"), follow the content-menu read every
+ * listing place shares (`useContentMenu`), less what the dashboard keeps off, so a plugin's
+ * internal collection never appears or counts here. Unlike the Content panel, the card keeps a
+ * plugin's collections that the plugin places in its own panel: the dashboard shows work across
+ * the whole site, so its count can exceed the panel's by those. The rows come in the server's order (latest update first, collections
  * holding no entries last), and the card draws as many as its body holds, by the rule its `load`
  * asked them by at its size, with no footer: the admin has no page listing the collections to link to
  * (`/admin/collections` only redirects to one collection's entries), and the subtitle already
@@ -50,6 +52,7 @@ import type {
 } from "nextly/widget-result";
 import { Fragment, useMemo, useState, type JSX, type ReactNode } from "react";
 
+import { keptOffDashboard } from "@admin/components/features/dashboard/kept-off-dashboard";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { CardFigure } from "@admin/components/features/widgets/frame/figure";
 import {
@@ -65,12 +68,11 @@ import { useListCard } from "@admin/components/features/widgets/frame/list-card-
 import { useMeasuredWidth } from "@admin/components/shared/preview/useMeasuredWidth";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
-import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import {
-  useEveryListedCollection,
-  useSidebarSingleList,
-} from "@admin/hooks/useSidebarContentLists";
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
+import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { countWord, plural } from "@admin/lib/count-words";
 import {
   describeActivityActor,
@@ -639,47 +641,43 @@ function ContentListForm({
 }
 
 /**
- * Which types the card shows, and how many it says there are: the lists the Content panel and the
- * Content page draw, so the card never shows or counts a type they leave out (a plugin's internal
- * collection among them). The answer's rows still carry each type's own counts and last change.
+ * Which types the card shows, and how many it says there are: every type the content-menu read
+ * answers (readable, none declared internal) less the ones the dashboard keeps off
+ * (`keptOffDashboard`), the set the server picks the card's rows from. A plugin's collections the
+ * plugin places in its own panel are kept, as the dashboard has always shown them. The answer's
+ * rows still carry each type's own counts and last change.
  *
- * The lists are filtered through the server's answer about what the reader may do, so they have
- * not arrived until that answer has. A failed read of either list, or of that answer, leaves the
- * card unable to say which types it may show or how many there are: `failure` then carries a
- * Retry that asks again for what failed, rather than the card waiting on a list that will not
- * arrive or drawing a count of none.
+ * A failed read leaves the card unable to say which types it may show or how many there are:
+ * `failure` then carries a Retry that asks again, rather than the card waiting on a read that will
+ * not arrive or drawing a count of none. Both halves are one cached answer, so one Retry asks for
+ * both.
  */
 function useListedContent(): {
   listed: { collection: Set<string>; single: Set<string> };
   failure: { retry: () => void } | null;
   arrived: boolean;
 } {
-  const collections = useEveryListedCollection();
-  const singles = useSidebarSingleList();
-  const { content, retry: askAnswerAgain } = useCurrentUserPermissions();
+  const collections = useContentMenuCollections();
+  const singles = useContentMenuSingles();
   const listed = useMemo(
     () => ({
-      collection: new Set(collections.items.map(collection => collection.name)),
-      single: new Set(singles.items.map(single => single.slug)),
+      collection: new Set(
+        (collections.data ?? [])
+          .filter(collection => !keptOffDashboard(collection))
+          .map(collection => collection.name)
+      ),
+      single: new Set(
+        (singles.data ?? [])
+          .filter(single => !keptOffDashboard(single))
+          .map(single => single.slug)
+      ),
     }),
-    [collections.items, singles.items]
+    [collections.data, singles.data]
   );
-  const answerFailed = !content.hasAnswer && content.error !== null;
-  const failed = [answerFailed, collections.error, singles.error].some(Boolean);
-  const failure = failed
-    ? {
-        retry: () => {
-          if (answerFailed) askAnswerAgain();
-          if (collections.error) collections.retry();
-          if (singles.error) singles.retry();
-        },
-      }
-    : null;
+  const failed = Boolean(collections.error) || Boolean(singles.error);
+  const failure = failed ? { retry: () => void collections.refetch() } : null;
   const arrived =
-    !failed &&
-    !content.isLoading &&
-    !collections.isLoading &&
-    singles.isComplete;
+    !failed && collections.data !== undefined && singles.data !== undefined;
   return { listed, failure, arrived };
 }
 
