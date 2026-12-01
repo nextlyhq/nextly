@@ -408,6 +408,7 @@
       "BlockRenderArgs",
       "BlockRenderContext",
       "BlockRenderResult",
+      "BlockReplacedContent",
       "BlockSeoContribution",
       "BlockSeoImage",
       "BlockSupportKeys",
