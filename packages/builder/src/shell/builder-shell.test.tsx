@@ -33,6 +33,7 @@ import { BuilderShell, type SettingsDialogState } from "./builder-shell";
 import { CanvasFrameProvider } from "../canvas/canvas-frame-context";
 import { CommandPalette } from "./command-palette";
 import { ShowInspectorContext } from "./show-inspector";
+import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import { EMPTY_CONTAINER_SELECTOR } from "../canvas/empty-slot";
 import {
   DEFAULT_PREFERENCES,
@@ -1073,6 +1074,69 @@ describe("a panel's view", () => {
       expect(seen.at(-1)).toBe(shown);
     }
   );
+});
+
+describe("Manage in Design from a field's saved values", () => {
+  /** A control in the inspector that asks for Design at one of its tabs. */
+  function ManageSpacing(): React.JSX.Element {
+    const open = React.useContext(OpenDesignTabContext);
+    return (
+      <button type="button" onClick={() => open?.("spacing")}>
+        Manage
+      </button>
+    );
+  }
+
+  it("opens Design at the tab asked for, shown where it was hidden", () => {
+    const store = memoryStore(
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        leftPanel: "layers",
+        leftPanelHidden: true,
+        leftPanelView: "colours",
+      })
+    );
+    const seen: Array<string | null> = [];
+    stubContainerFits(true);
+    render(
+      <BuilderShell
+        onExit={vi.fn()}
+        store={store}
+        inspector={<ManageSpacing />}
+        renderPanel={(panel, view) => {
+          seen.push(view.current);
+          return <p>{panel} panel</p>;
+        }}
+      />
+    );
+    expect(screen.queryByText("design panel")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+
+    expect(screen.getByText("design panel")).toBeTruthy();
+    expect(seen.at(-1)).toBe("spacing");
+  });
+});
+
+describe("Manage in Design where the host draws no Design", () => {
+  it("lends no way to open it, so the list offers no Manage row", () => {
+    let lent: unknown = "unread";
+    function Reads(): null {
+      lent = React.useContext(OpenDesignTabContext);
+      return null;
+    }
+    stubContainerFits(true);
+    render(
+      <BuilderShell
+        onExit={vi.fn()}
+        store={memoryStore()}
+        availablePanels={["add", "layers"]}
+        inspector={<Reads />}
+        renderPanel={panel => <p>{panel} panel</p>}
+      />
+    );
+    expect(lent).toBeUndefined();
+  });
 });
 
 describe("opening the Add panel from outside the shell", () => {

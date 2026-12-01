@@ -91,7 +91,7 @@ function pushed<T>(list: T[], item: T): T {
  * display fields changes, and nothing at all where the order would be more
  * than the site can store.
  */
-function laidOut(
+export function laidOut(
   tokens: SiteTokenSet,
   groups: readonly ColourGroup[]
 ): SiteTokenSet {

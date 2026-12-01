@@ -49,7 +49,7 @@ export const CONTENT_WIDTH_HELD = "Part of this block, not of its style";
 
 /**
  * The leaf a width is offered variables for: a maximum width's, which takes
- * every length the site names.
+ * the site's content widths.
  */
 const WIDTH_LEAF: StyleLeaf = (() => {
   const shape = STYLE_CATALOG.find(

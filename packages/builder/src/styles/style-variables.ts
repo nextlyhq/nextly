@@ -80,6 +80,50 @@ export function tokenForTypedName(
 // the fluid-size maths, which reads lengths too and imports nothing else.
 export { lengthInPx };
 
+/** What a spacing variable is named for: the space between blocks, or inside one. */
+type SpacingUse = "gap" | "padding";
+
+/**
+ * Each use by the words its variables' code names carry: `space.stack` and
+ * `space.columns` are gaps, `space.section-y`, `space.gutter` and
+ * `space.card` paddings, and a site's own `gap.*` or `*-padding` names say
+ * theirs. A name saying neither (a scale step, `space.md`) suits no field
+ * above another.
+ */
+const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
+  [/(^|[.-])(gap|stack|columns)($|[.-])/, "gap"],
+  [/(^|[.-])(padding|section-y|gutter|card)($|[.-])/, "padding"],
+];
+
+/** The use a field's property is for, by the property it writes. */
+function fieldUseOf(cssProperty: string): SpacingUse | undefined {
+  if (/(^|-)gap$/.test(cssProperty)) return "gap";
+  // A padding wherever the property names one, as the field's offer reads
+  // it: a block's own padding written as a custom property is one too.
+  return /(^|-)padding(-|$)/.test(cssProperty) ? "padding" : undefined;
+}
+
+/**
+ * Whether a spacing variable is named for what this field is for, so it is
+ * listed before the rest of the spacing: a gap's values on a gap, a padding's
+ * on a padding. A field with no use of its own (a margin) has none suiting it
+ * first.
+ */
+export function suitsField(
+  variable: Pick<SiteVariable, "identity" | "name">,
+  cssProperty: string
+): boolean {
+  const use = fieldUseOf(cssProperty);
+  if (use === undefined) return false;
+  // By its identity too, which a rename leaves alone: a renamed
+  // `space.card` is still the card's padding.
+  return SPACING_USES.some(
+    ([words, named]) =>
+      named === use &&
+      (words.test(variable.identity) || words.test(variable.name))
+  );
+}
+
 /**
  * Whether a variable is ONE length that changes with the page: `clamp()`,
  * `min()`, `max()` or `calc()` over the viewport, a container or a

@@ -142,7 +142,10 @@ export default function ReleasesPage(): JSX.Element {
             list's Needs attention tab, so it turns the page to the list. */}
         {stripKnown ? null : <ReleaseBodyOutline />}
         <div hidden={!stripKnown}>
-          <ReleaseAttentionStrip onShowAll={() => setView("list")} />
+          <ReleaseAttentionStrip
+            onShowAll={() => setView("list")}
+            zoneChoice={zoneChoice}
+          />
 
           {view === "calendar" ? (
             <ReleaseCalendar kind={kind} zoneChoice={zoneChoice} />
