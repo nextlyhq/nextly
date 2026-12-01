@@ -34,6 +34,7 @@ import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { pairWords, valueText } from "./site-text-rows";
+import { TEXT_LOOK_PROPERTIES } from "./text-style-plans";
 
 /** One text style as the picker lists it. */
 export interface TextStyleOption {
@@ -221,6 +222,67 @@ export function planTextStyle(
         : { kind: "update", id: nodeId, patch: {}, unset: ["classes"] },
     ],
   };
+}
+
+/**
+ * The block wearing a text style just made from its own look: the pick's
+ * class write, with the block's own copies of that look taken off at rest on
+ * every device, so the style draws it, in one page step. Its other values
+ * stay, and so do its values in other states.
+ */
+export function planWearMadeTextStyle(
+  document: BlockDocument,
+  nodeId: string,
+  library: readonly NamedClass[],
+  id: string,
+  view?: LockView
+): TextStylePlan {
+  const worn = planTextStyle(document, nodeId, library, id, view);
+  if (!worn.ok) return worn;
+  const node = findNode(document.nodes, nodeId);
+  const styles =
+    node?.styles === undefined ? undefined : withoutTextLook(node.styles);
+  const classes =
+    worn.ops[0]?.kind === "update" ? worn.ops[0].patch.classes : undefined;
+  const patch = {
+    ...(classes === undefined ? {} : { classes }),
+    ...(styles === undefined ? {} : { styles }),
+  };
+  const unset =
+    node?.styles !== undefined && styles === undefined ? ["styles"] : [];
+  return {
+    ok: true,
+    ops: [
+      {
+        kind: "update",
+        id: nodeId,
+        patch,
+        ...(unset.length === 0 ? {} : { unset }),
+      } as BuilderOp,
+    ],
+  };
+}
+
+/**
+ * Styles without the text look at rest ({@link TEXT_LOOK_PROPERTIES}), a
+ * device left with nothing taken out, or `undefined` where nothing is left.
+ */
+function withoutTextLook(styles: NodeStyles): NodeStyles | undefined {
+  const base: Record<string, Record<string, unknown>> = {};
+  for (const [device, values] of Object.entries(styles.base ?? {})) {
+    const kept = Object.fromEntries(
+      Object.entries((values ?? {}) as Record<string, unknown>).filter(
+        ([property]) => !TEXT_LOOK_PROPERTIES.includes(property)
+      )
+    );
+    if (Object.keys(kept).length > 0) base[device] = kept;
+  }
+  const { base: _base, ...states } = styles;
+  const next = {
+    ...(Object.keys(base).length === 0 ? {} : { base }),
+    ...states,
+  } as NodeStyles;
+  return Object.keys(next).length === 0 ? undefined : next;
 }
 
 /** Two id lists by value. */

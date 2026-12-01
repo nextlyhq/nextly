@@ -22,6 +22,7 @@ import {
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 
+import { TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
 import {
   firstCopyName,
   nextOrderIndex,
@@ -130,6 +131,91 @@ function copyName(
     name,
     candidate => nameRefusal(library, candidate, undefined) === undefined
   );
+}
+
+/**
+ * What a text style holds of a block's look: its font, size, line height,
+ * weight, letter case and letter spacing.
+ */
+export const TEXT_LOOK_PROPERTIES: readonly string[] = [
+  "fontFamily",
+  "fontSize",
+  "lineHeight",
+  "fontWeight",
+  "textTransform",
+  "letterSpacing",
+];
+
+/** One device's values, as a record, or nothing for none. */
+function valuesAt(
+  styles: NodeStyles | undefined,
+  device: string
+): Readonly<Record<string, unknown>> {
+  const values: unknown = styles?.base?.[device];
+  return typeof values === "object" && values !== null
+    ? (values as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * A block's text look at rest, on each device it sets one: the text style it
+ * wears (`worn`) with the block's own values laid over it, kept to
+ * {@link TEXT_LOOK_PROPERTIES}. A device setting none of them is left out.
+ */
+export function blockTextLook(
+  own: NodeStyles | undefined,
+  worn: NodeStyles | undefined
+): NodeStyles {
+  const devices = [
+    ...new Set([
+      ...Object.keys(worn?.base ?? {}),
+      ...Object.keys(own?.base ?? {}),
+    ]),
+  ];
+  const base: Record<string, Record<string, unknown>> = {};
+  for (const device of devices) {
+    const merged = { ...valuesAt(worn, device), ...valuesAt(own, device) };
+    const kept = Object.fromEntries(
+      TEXT_LOOK_PROPERTIES.filter(property => property in merged).map(
+        property => [property, merged[property]]
+      )
+    );
+    if (Object.keys(kept).length > 0) base[device] = kept;
+  }
+  return { base } as NodeStyles;
+}
+
+/** The first of "<block> text", "<block> text 2"… no text style is named. */
+function nameForBlock(
+  library: readonly NamedClass[],
+  blockTitle: string
+): string | undefined {
+  const first = TEXT_STYLE_FROM_BLOCK_WORDS.nameFor(blockTitle);
+  for (let count = 1; count <= 99; count += 1) {
+    const candidate = count === 1 ? first : `${first} ${String(count)}`;
+    if (nameRefusal(library, candidate, undefined) === undefined) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A new text style holding a block's text look ({@link blockTextLook}),
+ * named for the block ("Heading text"), last in the library.
+ */
+export function textStyleFromBlockPlan(
+  library: readonly NamedClass[],
+  blockTitle: string,
+  look: NodeStyles,
+  mintId: () => string = newId
+): TextStylePlanResult {
+  const label = nameForBlock(library, blockTitle);
+  if (label === undefined) {
+    return { ok: false, reason: TEXT_STYLE_FROM_BLOCK_WORDS.noName };
+  }
+  const entry = madeTextStyle(library, label, look, mintId);
+  return { ok: true, classes: [...library, entry], id: entry.id };
 }
 
 /**

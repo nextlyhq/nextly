@@ -14,11 +14,42 @@
   border: 0;
 }
 
+/* The picker and, while the block wears a text style, its Edit beside it. */
+.nx-text-style-picker__control {
+  display: flex;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
 /* At least the 24px target the panel holds every control to. */
 .nx-text-style-picker__button {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   min-height: 28px;
   font-size: var(--text-xs);
+}
+
+/* Opens the worn text style in Design › Text: a quiet button, its words. */
+.nx-text-style-picker__edit {
+  flex: none;
+  min-height: 28px;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-background);
+  color: var(--nx-foreground);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.nx-text-style-picker__edit:hover {
+  background: var(--nx-muted);
+}
+
+.nx-text-style-picker__edit:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }
 
 .nx-text-style-picker__menu {

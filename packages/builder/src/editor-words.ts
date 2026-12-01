@@ -421,6 +421,27 @@ export const TEXT_STYLE_EDITOR_WORDS = {
 } as const;
 
 /**
+ * A block's Text group and its text style, each reaching the other: the
+ * picker's menu item that makes a text style from the block, the tag that
+ * opens the one it wears, and the text style editor's list of the blocks
+ * wearing it.
+ */
+export const TEXT_STYLE_FROM_BLOCK_WORDS = {
+  create: "Create text style from this block",
+  /** What a text style made from a block is first named: "Heading text". */
+  nameFor: (block: string): string => `${block} text`,
+  noName:
+    "Every name for a text style from this block is taken. Rename one first.",
+  edit: "Edit",
+  /** The tag's name: "Open Display in Design › Text". */
+  open: (name: string): string => `Open ${name} in Design › Text`,
+  notMade: "The text style could not be made.",
+  showBlocks: "Show blocks that use it",
+  hideBlocks: "Hide blocks that use it",
+  noBlocks: "No block on this page uses it.",
+} as const;
+
+/**
  * What a device's empty size field says it draws: "Same as Desktop (13)",
  * or "Same as Desktop" where that device sets no size either.
  */

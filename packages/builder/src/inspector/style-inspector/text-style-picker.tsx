@@ -13,26 +13,48 @@
  * may not. Not drawn while a shared style is the target, since a shared
  * style wears no text style.
  *
+ * Its menu ends with "Create text style from this block", for an author who
+ * may change the site's design: a new text style holding the block's text
+ * look, which the block then wears in place of its own copies, opened in
+ * Design › Text. While a block wears one, "Edit" beside the picker opens
+ * that text style there.
+ *
  * @module text-style-picker
  */
-import { findNode, type NamedClass } from "@nextlyhq/blocks-engine";
+import {
+  blockLabelFrom,
+  findNode,
+  getBlock,
+  newId,
+  type NamedClass,
+} from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import type { EditorState } from "../../editor-state";
+import { EDITOR_WORDS, TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
 import {
   planTextStyle,
+  planWearMadeTextStyle,
   textStyleOptions,
   wornTextStyle,
   type TextStyleOption,
 } from "../../panels/design/text-style-choice";
+import {
+  blockTextLook,
+  textStyleFromBlockPlan,
+} from "../../panels/design/text-style-plans";
+import { useStyleGuide } from "../../style-guide/style-guide-state";
+import type { EditClasses } from "../../styles/block-style-actions";
 import { lockViewOf } from "../inspector";
 
 import { SectionHeld } from "./section-held";
@@ -49,6 +71,26 @@ import {
 export const TextStyleLibrary: React.Context<
   readonly NamedClass[] | undefined
 > = React.createContext<readonly NamedClass[] | undefined>(undefined);
+
+/**
+ * The site's design writes, lent to the picker by the Style tab, for making a
+ * text style from a block: the whole-list class write and the author's right
+ * to change the site's design. `undefined` for a host that lends none, and
+ * then no text style is made here.
+ */
+export const TextStyleWrites: React.Context<
+  | {
+      readonly mayChange: boolean;
+      readonly editClasses?: EditClasses | undefined;
+    }
+  | undefined
+> = React.createContext<
+  | {
+      readonly mayChange: boolean;
+      readonly editClasses?: EditClasses | undefined;
+    }
+  | undefined
+>(undefined);
 
 /** The sample every text style is previewed with, as Site text's rows are. */
 const SAMPLE = "The quick survey";
@@ -81,14 +123,22 @@ export function TextStylePicker({
     nodeId: string;
     reason: string;
   } | null>(null);
+  const writes = React.useContext(TextStyleWrites);
+  const guide = useStyleGuide();
   const { editor, nodeId, state, tokens, prefersDark } = surroundings;
+  // The editor as it is when a made text style comes back, not as it was
+  // when the menu item was chosen.
+  const latest = React.useRef(editor);
+  latest.current = editor;
   if (library === undefined || target.kind !== "block") return null;
   const options = textStyleOptions(
     library,
     tokens,
     prefersDark ? "dark" : "light"
   );
-  if (options.length === 0) {
+  const editClasses =
+    writes?.mayChange === true ? writes.editClasses : undefined;
+  if (options.length === 0 && editClasses === undefined) {
     return (
       <p className="nx-inspector__note" data-control="text-style">
         {NONE_YET}
@@ -123,6 +173,25 @@ export function TextStylePicker({
       });
     }
   };
+  const create =
+    editClasses === undefined
+      ? undefined
+      : () => {
+          void makeFromBlock({
+            editor: () => latest.current,
+            nodeId,
+            library,
+            worn,
+            editClasses,
+          }).then(answer => {
+            if ("reason" in answer) {
+              setRefusal({ nodeId, reason: answer.reason });
+              return;
+            }
+            setRefusal(null);
+            guide.openItem({ kind: "text-style", id: answer.id });
+          });
+        };
   const shown = worn === undefined ? "None" : (worn.label ?? worn.slug);
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
@@ -135,36 +204,60 @@ export function TextStylePicker({
         <span className="nx-inspector__field-name" id={labelId}>
           {LABEL}
         </span>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
+        <span className="nx-text-style-picker__control">
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="nx-fonts__choice nx-text-style-picker__button"
+                aria-label={`${LABEL}, ${shown}`}
+                title={shown}
+              >
+                <span className="nx-fonts__choice-value">{shown}</span>
+                <ChevronDown aria-hidden="true" size={14} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              collisionPadding={8}
+              className="nx-vars__menu nx-text-style-picker__menu"
+            >
+              <DropdownMenuRadioGroup
+                value={worn?.id ?? NONE}
+                onValueChange={choose}
+              >
+                <DropdownMenuRadioItem value={NONE} data-text-style={NONE}>
+                  <span className="nx-vars__name">None</span>
+                </DropdownMenuRadioItem>
+                {options.map(option => (
+                  <TextStyleItem key={option.id} option={option} />
+                ))}
+              </DropdownMenuRadioGroup>
+              {create === undefined ? null : (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem data-text-style-create="" onSelect={create}>
+                    {TEXT_STYLE_FROM_BLOCK_WORDS.create}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {worn === undefined ? null : (
             <button
               type="button"
-              className="nx-fonts__choice nx-text-style-picker__button"
-              aria-label={`${LABEL}, ${shown}`}
-              title={shown}
+              className="nx-text-style-picker__edit"
+              data-text-style-edit=""
+              aria-label={TEXT_STYLE_FROM_BLOCK_WORDS.open(shown)}
+              title={TEXT_STYLE_FROM_BLOCK_WORDS.open(shown)}
+              onClick={() =>
+                guide.openItem({ kind: "text-style", id: worn.id })
+              }
             >
-              <span className="nx-fonts__choice-value">{shown}</span>
-              <ChevronDown aria-hidden="true" size={14} />
+              {TEXT_STYLE_FROM_BLOCK_WORDS.edit}
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            collisionPadding={8}
-            className="nx-vars__menu nx-text-style-picker__menu"
-          >
-            <DropdownMenuRadioGroup
-              value={worn?.id ?? NONE}
-              onValueChange={choose}
-            >
-              <DropdownMenuRadioItem value={NONE} data-text-style={NONE}>
-                <span className="nx-vars__name">None</span>
-              </DropdownMenuRadioItem>
-              {options.map(option => (
-                <TextStyleItem key={option.id} option={option} />
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          )}
+        </span>
       </div>
       {inState ? <p className="nx-inspector__note">{STATE_HELD}</p> : null}
       {said === undefined ? null : (
@@ -212,4 +305,53 @@ function TextStyleItem({
       )}
     </DropdownMenuRadioItem>
   );
+}
+
+/**
+ * Makes a text style from a block's text look and dresses the block in it:
+ * the site's class write first, as one step of the site's design, then the
+ * page edit that wears it, as one page step. Answers the style made, or why
+ * not.
+ */
+async function makeFromBlock({
+  editor,
+  nodeId,
+  library,
+  worn,
+  editClasses,
+}: {
+  /** The editor as it is now. */
+  editor: () => EditorState;
+  nodeId: string;
+  library: readonly NamedClass[];
+  worn: NamedClass | undefined;
+  editClasses: EditClasses;
+}): Promise<{ readonly id: string } | { readonly reason: string }> {
+  const node = findNode(editor().document.nodes, nodeId);
+  if (node === undefined)
+    return { reason: "This block is no longer on the page." };
+  const look = blockTextLook(node.styles, worn?.styles);
+  const title = blockLabelFrom(node.type, getBlock(node.type));
+  const id = newId();
+  let classes: readonly NamedClass[] = library;
+  const refused = await editClasses(existing => {
+    const plan = textStyleFromBlockPlan(existing, title, look, () => id);
+    if (!plan.ok) return { reason: plan.reason };
+    classes = plan.classes;
+    return { classes: plan.classes };
+  });
+  if (refused !== undefined) return { reason: refused };
+  const now = editor();
+  const plan = planWearMadeTextStyle(
+    now.document,
+    nodeId,
+    classes,
+    id,
+    lockViewOf(now)
+  );
+  if (!plan.ok) return { reason: plan.reason };
+  if (plan.ops.length > 0 && now.applyAll(plan.ops) === null) {
+    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notMade };
+  }
+  return { id };
 }
