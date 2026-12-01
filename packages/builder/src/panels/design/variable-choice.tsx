@@ -88,30 +88,30 @@ export const OpenDesignTabContext: React.Context<
   ((tab: DesignTab) => void) | undefined
 > = React.createContext<((tab: DesignTab) => void) | undefined>(undefined);
 
-/** What one saved value is, in the words the button is named with. */
+/** Each Design group's saved values, in the words the button is named with. */
+const SAVED_GROUP_KINDS: Readonly<Record<VariableGroup, string>> = {
+  colours: SAVED_VALUES_WORDS.kinds.colours,
+  type: SAVED_VALUES_WORDS.kinds.typeSizes,
+  fonts: SAVED_VALUES_WORDS.kinds.fonts,
+  spacing: SAVED_VALUES_WORDS.kinds.spacing,
+  radius: SAVED_VALUES_WORDS.kinds.radius,
+  shadows: SAVED_VALUES_WORDS.kinds.shadows,
+  content: SAVED_VALUES_WORDS.kinds.content,
+  other: SAVED_VALUES_WORDS.kinds.other,
+};
+
+/**
+ * What one saved value is, in the words the button is named with: its Design
+ * group's, told apart where a group holds two kinds (a line height among the
+ * type sizes, a weight among the fonts), and a site's own content width as a
+ * width.
+ */
 function savedKindOfOne(variable: SiteVariable): string {
   const { kinds } = SAVED_VALUES_WORDS;
   if (isContentWidth(variable)) return kinds.content;
-  switch (variableGroupOf(variable)) {
-    case "type":
-      return lengthFamilyOf(variable) === "line-height"
-        ? kinds.lineHeights
-        : kinds.typeSizes;
-    case "fonts":
-      return variable.kind === "fontWeight" ? kinds.weights : kinds.fonts;
-    case "spacing":
-      return kinds.spacing;
-    case "radius":
-      return kinds.radius;
-    case "content":
-      return kinds.content;
-    case "shadows":
-      return kinds.shadows;
-    case "colours":
-      return kinds.colours;
-    default:
-      return kinds.other;
-  }
+  if (lengthFamilyOf(variable) === "line-height") return kinds.lineHeights;
+  if (variable.kind === "fontWeight") return kinds.weights;
+  return SAVED_GROUP_KINDS[variableGroupOf(variable)];
 }
 
 /**
