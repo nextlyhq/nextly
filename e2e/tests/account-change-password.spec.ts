@@ -133,11 +133,20 @@ test.describe("changing your own password", () => {
 
       // The second browser's session ended with the rest. A route that needs
       // a session: the session route itself would sign it in again as the
-      // dev user under dev auto-login.
-      const refused = await secondBrowser.request.get(
-        "/admin/api/dashboard/layout"
-      );
-      expect(refused.status()).toBe(401);
+      // dev user under dev auto-login. Each server process may hold an
+      // account's session standing for up to five seconds
+      // (`SESSION_STANDING_TTL_MS`), and the change can clear only the copy
+      // it reaches, so the old session is refused within that bound rather
+      // than at once. Asked again until then, and never past it by much.
+      await expect
+        .poll(
+          async () =>
+            (
+              await secondBrowser.request.get("/admin/api/dashboard/layout")
+            ).status(),
+          { timeout: 10_000, intervals: [500, 1_000] }
+        )
+        .toBe(401);
     } finally {
       await firstBrowser.close();
       await secondBrowser.close();
