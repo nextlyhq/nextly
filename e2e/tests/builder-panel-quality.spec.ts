@@ -967,7 +967,9 @@ test.describe("the block panel", () => {
       const inspector = await openRow(page, false);
       // Gap: one field named for the space between the blocks inside.
       const gap = arrange(inspector).locator('[data-property="gap"]');
-      await expect(gap.getByText("Gap", { exact: true })).toBeVisible();
+      await expect(
+        gap.getByText("Gap", { exact: true }).filter({ visible: true })
+      ).toBeVisible();
       // The Spread choice that pushes them apart is "Spread out", and no
       // choice is named "Space between" any more.
       await expect(
@@ -1113,14 +1115,15 @@ test.describe("the block panel", () => {
           ...(await align(inspector).getByRole("radio").all()),
           gapRow.getByRole("textbox"),
           gapRow.getByRole("combobox", { name: /^Unit for Gap/ }),
-          gapRow.getByRole("button", { name: /^Saved spacing \(\d+\)$/ }),
+          gapRow.getByRole("button", { name: /^Saved spacing: \d+$/ }),
         ];
         expect(targets, at).toHaveLength(12);
-        for (const each of targets) {
-          await expect(each, at).toBeVisible();
+        for (const [index, each] of targets.entries()) {
+          const which = `${at}, target ${String(index + 1)} of 12`;
+          await expect(each, which).toBeVisible();
           const box = await each.boundingBox();
-          expect(box?.width, at).toBeGreaterThanOrEqual(24);
-          expect(box?.height, at).toBeGreaterThanOrEqual(24);
+          expect(box?.width, which).toBeGreaterThanOrEqual(24);
+          expect(box?.height, which).toBeGreaterThanOrEqual(24);
         }
       }
     });

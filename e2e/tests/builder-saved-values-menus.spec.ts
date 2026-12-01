@@ -124,7 +124,7 @@ async function openBoth(page: Page): Promise<Array<"below" | "above">> {
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
-  const saved = row.getByRole("button", { name: /^Saved spacing \(\d+\)$/ });
+  const saved = row.getByRole("button", { name: /^Saved spacing: \d+$/ });
   const savedBox = await saved.boundingBox();
   await saved.click();
   const list = page.locator(".nx-style-inspector__picker");

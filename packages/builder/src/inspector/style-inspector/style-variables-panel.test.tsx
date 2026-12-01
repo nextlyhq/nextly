@@ -154,12 +154,12 @@ const fieldsOf = (property: string) =>
   );
 
 /**
- * A field's saved-values button: "◇ 4", named "Saved spacing (4)". A
+ * A field's saved-values button: "◇ 4", named "Saved spacing: 4". A
  * padding draws one per side; the first is its block start's.
  */
 const savedOf = (field: ReturnType<typeof fieldsOf>): HTMLElement =>
   field.getAllByRole("button", {
-    name: /^Saved .+ \(\d+\)$/,
+    name: /^Saved .+: \d+$/,
   })[0] as HTMLElement;
 
 /** The saved values' list, once its button is pressed. */
@@ -240,7 +240,7 @@ describe("a field whose property takes a variable", () => {
     mount({ typography: true });
     const saved = savedOf(fieldsOf("lineHeight"));
     expect(saved.getAttribute("aria-label")).toMatch(
-      /^Saved line heights \(\d+\)$/
+      /^Saved line heights: \d+$/
     );
     expect(saved.textContent).toMatch(/^\d+$/);
   });

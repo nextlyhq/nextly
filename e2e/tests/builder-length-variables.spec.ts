@@ -121,7 +121,7 @@ test("a type size picked for a heading is stored as a reference, and follows the
     // and the unit menu holds units only; Tab reaches the button from the
     // field.
     const sizesButton = inspector.getByRole("button", {
-      name: /^Saved type sizes \(\d+\)$/,
+      name: /^Saved type sizes: \d+$/,
     });
     // Its text is the count; the ◇ before it is drawn by its style, and
     // is drawn there in the browser.

@@ -76,9 +76,9 @@ const TOKENS: SiteTokenSet = {
   ],
 };
 
-/** The saved-values button: "◇ 4", named "Saved spacing (4)". */
+/** The saved-values button: "◇ 4", named "Saved spacing: 4". */
 const trigger = (): HTMLElement =>
-  screen.getByRole("button", { name: /^Saved .+ \(\d+\)$/ });
+  screen.getByRole("button", { name: /^Saved .+: \d+$/ });
 
 describe("the variables menu of a field with no menu of its own", () => {
   it("opens the variables by name, each with its value", () => {
@@ -280,7 +280,7 @@ describe("the variables menu of a field with no menu of its own", () => {
     const count = /^(\d+)$/.exec(menu.textContent ?? "")?.[1];
     expect(count).toBeDefined();
     expect(menu.getAttribute("aria-label")).toBe(
-      `Saved type sizes (${String(count)})`
+      `Saved type sizes: ${String(count)}`
     );
     // An icon is never the ◇: it is the button's own words.
     expect(menu.querySelector(".lucide-diamond")).toBeNull();
@@ -308,11 +308,17 @@ describe("the variables menu of a field with no menu of its own", () => {
     const menu = trigger();
     const visible = (menu.textContent ?? "").trim();
     expect(visible).not.toBe("");
-    expect(menu.getAttribute("aria-label")).toContain(visible);
+    // A bracketed part of a name is passed over when what is seen is
+    // matched to what is said (axe drops it too), so the count stands
+    // as a word of the name outside any brackets.
+    const words = (menu.getAttribute("aria-label") ?? "")
+      .replace(/\([^()]*\)/g, "")
+      .split(/[^\p{L}\p{N}]+/u);
+    expect(words).toContain(visible);
   });
 
   it("is described by the field it fills, so like buttons are told apart", () => {
-    // Four padding sides' buttons share their name, "Saved spacing (n)".
+    // Four padding sides' buttons share their name, "Saved spacing: n".
     render(
       <VariableChoice
         leaf={GAP}

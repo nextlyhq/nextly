@@ -182,7 +182,7 @@ describe("the Style tab draws a ◇ only as a field's saved-values button", () =
     // The fields saved values fit draw the button, its ◇ and their count.
     expect(savedValuesOf("fontSize")?.textContent).toMatch(/^\d+$/);
     expect(savedValuesOf("lineHeight")?.getAttribute("aria-label")).toMatch(
-      /^Saved line heights \(\d+\)$/
+      /^Saved line heights: \d+$/
     );
     // A field none fit draws none: no saved value fits an opacity here.
     expect(document.querySelector('[data-property="opacity"]')).not.toBeNull();
