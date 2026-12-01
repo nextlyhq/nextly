@@ -72,7 +72,11 @@ import {
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import { JudgedAndRolledBack, verdictOf } from "../judged-writes";
 import { readingAsUser, type ComponentStore } from "../library-route";
-import { siteBreakpoints, type SiteStyleData } from "../site-style";
+import {
+  hasBreakpoints,
+  siteBreakpoints,
+  type SiteStyleData,
+} from "../site-style";
 import {
   checkStoredClasses,
   checkStoredTokens,
@@ -1031,7 +1035,7 @@ async function appendBreakpoints(
   // The built-in sizes too where the site states none, so an added size
   // joins them rather than replacing them.
   const set = copiedSet(siteBreakpoints(style));
-  const storedNone = !storesBreakpoints(readSiteStyleRecord(stored));
+  const storedNone = !hasBreakpoints(readSiteStyleRecord(stored).breakpoints);
   const held = new Set([...set.viewport, ...set.container].map(def => def.id));
   const added = plan.addBreakpoints.filter(entry => !held.has(entry.id));
   if (added.length === 0) return;
@@ -1252,10 +1256,4 @@ export function importRoute(setup: ImportRouteSetup): {
  */
 function copiedSet(set: BreakpointSet): BreakpointSet {
   return { viewport: [...set.viewport], container: [...set.container] };
-}
-
-/** Whether a stored record holds any screen size, as the merge reads it. */
-function storesBreakpoints(record: SiteStyleData): boolean {
-  const set = record.breakpoints;
-  return set !== undefined && set.viewport.length + set.container.length > 0;
 }

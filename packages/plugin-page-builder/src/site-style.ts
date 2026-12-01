@@ -483,8 +483,12 @@ export function siteStyleOf(sections: SiteStyleData): SiteStyleData {
   };
 }
 
-/** Whether a set defines any breakpoint at all, on either axis. */
-function hasBreakpoints(set: BreakpointSet | undefined): boolean {
+/**
+ * Whether a set defines any breakpoint at all, on either axis: the merge's
+ * test of whether a stored set overrides the config's. Exported so a write
+ * that must leave the stored tier as the merge reads it asks the same one.
+ */
+export function hasBreakpoints(set: BreakpointSet | undefined): boolean {
   return (
     set !== undefined && (set.viewport.length > 0 || set.container.length > 0)
   );
