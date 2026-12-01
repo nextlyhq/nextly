@@ -42,6 +42,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 import {
   checklistStoreFor,
   fontPreviewsStoreFor,
+  repeatedTextHintStoreFor,
   shellPreferenceStore,
 } from "./editor-preference-stores";
 import { recentPagesStore } from "./recent-pages";
@@ -102,6 +103,19 @@ describe("the editor's kept choices", () => {
     expect(browserKeys()).toEqual([]);
     // Nobody known, nothing kept: the author is asked on every visit.
     expect(fontPreviewsStoreFor(null)).toBeUndefined();
+  });
+
+  it("keeps that the author has seen the repeated-text hint on this device, per author", () => {
+    repeatedTextHintStoreFor("u1")?.write("seen");
+    expect(port.held.get("nx-pb-repeated-text-hint:u1")).toBe("seen");
+    expect(port.opened).toEqual([
+      { key: "nx-pb-repeated-text-hint:u1", lifetime: "device" },
+    ]);
+    expect(browserKeys()).toEqual([]);
+    // Another author of this browser has not seen it.
+    expect(repeatedTextHintStoreFor("u2")?.read()).toBeNull();
+    // Nobody known, nothing kept: the hint is not shown.
+    expect(repeatedTextHintStoreFor(null)).toBeUndefined();
   });
 
   it("keeps nothing for nobody where the store is per author", () => {
