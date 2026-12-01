@@ -221,7 +221,7 @@ function ReachWords({ reach }: { reach: TemplatePublishReach }): JSX.Element {
   if (reach.address === null) {
     return (
       <>
-        <div className="grid gap-0.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-warning">
+        <div className="grid gap-0.5 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-warning-text">
           <p className="font-medium">{words.noAddress(reach)}</p>
           <p>{reach.mayManageRouting ? words.youCanSet : words.adminCanSet}</p>
         </div>

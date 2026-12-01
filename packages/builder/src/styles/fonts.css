@@ -555,8 +555,6 @@ button.nx-font-roles__row:focus-visible {
   white-space: nowrap;
 }
 
-/* "Manage fonts…" at the end of the Fonts header: a target of its own, at
-   least 24px tall, as WCAG 2.2 asks, in a header row that is itself 24px. */
 /* A link on a Text tab section's header ("Manage fonts…", "How text
    works"): a target of its own, at least 24px tall, as WCAG 2.2 asks. */
 .nx-font-roles__manage,
@@ -564,6 +562,12 @@ button.nx-font-roles__row:focus-visible {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
+}
+
+/* "Manage fonts…" ends the Fonts header on one line; "How text works" may
+   wrap, as everything in the Default text section does, rather than be cut
+   in a narrow panel. */
+.nx-font-roles__manage {
   white-space: nowrap;
 }
 

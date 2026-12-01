@@ -50,6 +50,7 @@ import {
   readSiteStyleRecord,
   tokensKeptAfterRefusal,
 } from "../../site-style-record";
+import { STARTER_DESIGN_VALUES } from "../../site-style-starter";
 import { sameStoredValue } from "../../stored-json";
 import { conflictWords } from "../conflict-words";
 import { PLUGIN_SOURCE } from "../plugin-source";
@@ -185,6 +186,8 @@ export function TokensStudio({
     storeTokensNow: commitNow,
     currentTokens,
     readOnly: !mayChange,
+    // An import bringing its own spacing offers to remove the starter's.
+    starter: { values: STARTER_DESIGN_VALUES, usage: usage.props.usage },
     ...useTransferInputs({ classes, ...importing, mode }),
   });
   // Memoised, so a set whose prefix was replaced is the same object until
@@ -211,6 +214,8 @@ export function TokensStudio({
     header,
     ...usage.props,
     ...cleanUpOffered(mayChange, uses, held.release, cleanUp),
+    // A new site's starter spacing and radius, for a site that has none.
+    starter: STARTER_DESIGN_VALUES,
   };
 
   return (

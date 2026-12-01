@@ -854,7 +854,11 @@ function chipText(
   const text =
     form === "raw"
       ? own
-      : variableValueText({ kind: entry.row.kind, value: own });
+      : variableValueText({
+          name: entry.row.name,
+          kind: entry.row.kind,
+          value: own,
+        });
   if (entry.lineHeight === undefined) return text;
   return `${bare(text)} / ${bare(entry.lineHeight.value)}`;
 }

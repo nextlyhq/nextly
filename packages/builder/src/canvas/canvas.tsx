@@ -70,6 +70,7 @@ import { useCanvasEnvironment, useDrawnPage } from "./canvas-drawn-page";
 import { drawnRefusal } from "./canvas-drop-refusal";
 import { useEditedRegionDrawing } from "./canvas-edited-region";
 import { useCanvasFrame } from "./canvas-frame-context";
+import { usePublishCanvasInputs } from "./canvas-inputs";
 import { RegionsAround } from "./canvas-layout-parts";
 import { guardCanvasNavigation } from "./canvas-link-guard";
 import {
@@ -185,8 +186,17 @@ function withCanvasScale(
 function usePublishedRoot(
   root: React.RefObject<HTMLDivElement | null>,
   rootRef: CanvasProps["rootRef"],
-  onRoot: CanvasProps["onRoot"]
+  onRoot: CanvasProps["onRoot"],
+  drawnWith: Pick<CanvasProps, "document" | "siteStyles" | "render">
 ): void {
+  // What the page is drawn with, beside the root, for the views drawing the
+  // site's look away from the page.
+  usePublishCanvasInputs(
+    root,
+    drawnWith.document,
+    drawnWith.siteStyles,
+    drawnWith.render
+  );
   useEffect(() => {
     const element = root.current;
     if (rootRef !== undefined) rootRef.current = element;
@@ -286,7 +296,7 @@ export function Canvas({
   ...regionUse
 }: CanvasProps): JSX.Element {
   const root = useRef<HTMLDivElement | null>(null);
-  usePublishedRoot(root, rootRef, onRoot);
+  usePublishedRoot(root, rootRef, onRoot, { document, siteStyles, render });
   useFrameGroundClick(root, onSelect);
   const hover = useCanvasHover(
     dragHandlers?.onPointerMove,
