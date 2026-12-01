@@ -312,6 +312,36 @@ test.describe("the style guide", () => {
     await expect(guide(page)).toBeVisible();
   });
 
+  test("keeps Design's header and its own on one line at the editor's narrowest", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openGuide(page);
+    const designHead = page
+      .getByRole("region", { name: "Design panel" })
+      .getByRole("heading", { name: "Design" })
+      .locator("..");
+    const guideHead = guide(page).locator("header");
+    for (const head of [designHead, guideHead]) {
+      const tops = await head.evaluate(element =>
+        [...element.children].map(
+          child =>
+            child.getBoundingClientRect().top +
+            child.getBoundingClientRect().height / 2
+        )
+      );
+      // Every part on one line: their middles within a few pixels.
+      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(6);
+    }
+    // The guide's sentence gives way, its whole text kept on hover.
+    await expect(
+      guideHead.getByText(/^Your whole kit, read-only/)
+    ).toHaveAttribute(
+      "title",
+      "Your whole kit, read-only. Click anything to edit it in Design."
+    );
+  });
+
   for (const theme of ["light", "dark"] as const) {
     test(`passes the accessibility check, ${theme}`, async ({ page }) => {
       if (theme === "dark") {

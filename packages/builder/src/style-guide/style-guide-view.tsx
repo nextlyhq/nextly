@@ -133,22 +133,27 @@ export function StyleGuideView(): React.JSX.Element {
     >
       <header
         ref={setHead}
-        className="sticky top-0 flex flex-wrap items-center gap-2.5 border-b border-[color:var(--nx-builder-divider)] bg-[color:var(--nx-builder-panel)] px-4 py-2.5"
+        className="sticky top-0 flex flex-nowrap items-center gap-2.5 border-b border-[color:var(--nx-builder-divider)] bg-[color:var(--nx-builder-panel)] px-4 py-2.5"
       >
         <h2
           ref={heading}
           id="nx-style-guide-title"
           tabIndex={-1}
-          className="m-0 text-sm font-semibold text-[color:var(--nx-builder-text)] focus:outline-none"
+          className="m-0 shrink-0 text-sm font-semibold text-[color:var(--nx-builder-text)] focus:outline-none"
         >
           {STYLE_GUIDE_WORDS.title}
         </h2>
-        <p className="m-0 text-xs text-[color:var(--nx-builder-text-muted)]">
+        {/* One line at every width the editor has: the sentence gives way,
+            cut short with its whole text on hover, before anything wraps. */}
+        <p
+          className="m-0 min-w-0 flex-1 truncate text-xs text-[color:var(--nx-builder-text-muted)]"
+          title={STYLE_GUIDE_WORDS.line}
+        >
           {STYLE_GUIDE_WORDS.line}
         </p>
         <nav
           aria-label={STYLE_GUIDE_WORDS.sections}
-          className="ml-auto flex flex-wrap gap-0.5"
+          className="flex shrink-0 gap-0.5"
         >
           {GUIDE_SECTIONS.map(section => (
             <button
@@ -164,7 +169,7 @@ export function StyleGuideView(): React.JSX.Element {
         <ChromeTooltip content={STYLE_GUIDE_WORDS.closeHint}>
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[color:var(--nx-builder-border)] px-2 text-xs font-medium text-[color:var(--nx-builder-text)] hover:bg-[color-mix(in_oklch,var(--nx-builder-text)_8%,transparent)] focus-visible:ring-2 focus-visible:ring-[color:var(--nx-builder-accent)] focus-visible:outline-none"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[color:var(--nx-builder-border)] px-2 text-xs font-medium text-[color:var(--nx-builder-text)] hover:bg-[color-mix(in_oklch,var(--nx-builder-text)_8%,transparent)] focus-visible:ring-2 focus-visible:ring-[color:var(--nx-builder-accent)] focus-visible:outline-none"
             onClick={close}
             aria-keyshortcuts="Escape"
           >
