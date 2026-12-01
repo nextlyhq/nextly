@@ -48,6 +48,10 @@ function renderMenu(onLogout: () => void = () => {}) {
 
 const trigger = () => screen.getByRole("button", { name: "User profile menu" });
 
+/** Every row a person can act on in `menu`, in order: items and radios. */
+const rowsOf = (menu: HTMLElement) =>
+  Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+
 async function openMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(trigger());
   return screen.findByRole("menu");
@@ -62,9 +66,9 @@ describe("the person's menu", () => {
     // Every row a person can act on, in order: the three theme buttons are
     // one row's group.
     expect(
-      within(menu)
-        .getAllByRole(/^menuitem/)
-        .map(item => item.getAttribute("aria-label") ?? item.textContent)
+      rowsOf(menu).map(
+        item => item.getAttribute("aria-label") ?? item.textContent
+      )
     ).toEqual(["Account settings", "Light", "Dark", "System", "Sign out"]);
 
     // The theme buttons sit in one group named Theme.
@@ -98,7 +102,7 @@ describe("the person's menu", () => {
     expect(who.textContent).toContain("Ada Lovelace");
     expect(who.textContent).toContain("ada@example.com · Admin");
     expect(within(who).queryByRole("link")).toBeNull();
-    expect(within(who).queryByRole(/^menuitem/)).toBeNull();
+    expect(rowsOf(who)).toEqual([]);
   });
 
   it("offers no interface language, Documentation, GitHub or Discord", async () => {
@@ -183,9 +187,9 @@ describe("the person's menu by keyboard", () => {
     const focused = () =>
       document.activeElement?.getAttribute("aria-label") ??
       document.activeElement?.textContent;
-    // Down walks every row.
-    const walked: (string | null | undefined)[] = [];
-    for (let step = 0; step < 5; step += 1) {
+    // Opened from the keyboard, the first row has focus; Down walks the rest.
+    const walked: (string | null | undefined)[] = [focused()];
+    for (let step = 0; step < 4; step += 1) {
       await user.keyboard("{ArrowDown}");
       walked.push(focused());
     }

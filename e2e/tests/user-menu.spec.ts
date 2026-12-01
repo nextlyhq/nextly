@@ -79,8 +79,9 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
         document.activeElement?.getAttribute("aria-label") ??
         document.activeElement?.textContent?.trim()
     );
-  const walked: (string | undefined)[] = [];
-  for (let step = 0; step < 5; step += 1) {
+  // Opened from the keyboard, the first row has focus; Down walks the rest.
+  const walked: (string | undefined)[] = [await focusedName()];
+  for (let step = 0; step < 4; step += 1) {
     await page.keyboard.press("ArrowDown");
     walked.push(await focusedName());
   }

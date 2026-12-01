@@ -25,8 +25,10 @@ const ADA = {
 };
 
 function accountService(): UserAccountService {
+  // A database the profile never reaches: the user read and the role names
+  // are both replaced, and only the dialect is asked for at construction.
   return new UserAccountService(
-    {} as never,
+    { getCapabilities: () => ({ dialect: "sqlite" as const }) } as never,
     { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never
   );
 }

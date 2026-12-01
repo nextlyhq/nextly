@@ -106,9 +106,12 @@ const helpTrigger = () => screen.getByRole("button", { name: "Help" });
 
 /** The open menu's rows in order, by their accessible names. */
 const itemNames = () =>
-  within(screen.getByRole("menu"))
-    .getAllByRole(/^menuitem/)
-    .map(item => item.getAttribute("aria-label") ?? item.textContent);
+  Array.from(
+    screen
+      .getByRole("menu")
+      .querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+    item => item.getAttribute("aria-label") ?? item.textContent
+  );
 
 describe("plugins' items in the person's menu", () => {
   it("draws one item, only while the menu is open, under a divider after the theme row", async () => {
