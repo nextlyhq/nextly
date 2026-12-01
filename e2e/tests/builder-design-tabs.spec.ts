@@ -23,7 +23,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith, selection } from "./canvas/editor-driver";
-import { openDesignGroup } from "./support/design-groups";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -360,6 +360,14 @@ test("keeps the rows' columns where they were across all four tabs, at the defau
     // room, and every tab's body is as wide as Colours'.
     for (const name of ["Type", "Spacing", "Styles"]) {
       await switchTo(page, name);
+      // A first visit opens only Type's Fonts: open its type scale, whose
+      // rows are the variable rows measured.
+      if (name === "Type") {
+        await openTextTabGroup(
+          page.getByRole("region", { name: "Design panel" }),
+          "Type scale"
+        );
+      }
       const widths = await bodyWidths(page);
       expect(widths, `${name} at the ${width} width`).toEqual(
         widths.map(() => before.body)

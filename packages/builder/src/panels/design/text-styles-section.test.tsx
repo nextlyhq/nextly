@@ -33,6 +33,7 @@ import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "./shared-styles-types";
+import { labelNotInName } from "../../label-in-name.fixture";
 import type { GroupFolds } from "./design-group-toggle";
 import { FontChoicesContext } from "./font-family-field";
 import { textStyleOptions } from "./text-style-choice";
@@ -615,6 +616,17 @@ describe("read-only", () => {
     expect((caps as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(caps);
     expect(writeStyles).not.toHaveBeenCalled();
+  });
+});
+
+describe("a text style row's name", () => {
+  it("is its own text, with no label laid over the words and sample it draws", () => {
+    mount();
+    const eyebrow = row(/^Text styles: Eyebrow, 12 \/ 1\.4/);
+    // A label over the row would have to hold the drawn sample too, which
+    // the row shows wherever it sits in the tab.
+    expect(eyebrow.getAttribute("aria-label")).toBeNull();
+    expect(labelNotInName(eyebrow)).toBeNull();
   });
 });
 

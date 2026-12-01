@@ -480,6 +480,13 @@
   padding: 0.5rem 0.75rem 0;
 }
 
+/* Text styles, drawn between Fonts and the variables body: the same inset,
+   so its header lines up with the tab's other sections. */
+.nx-text-styles {
+  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
+}
+
 .nx-font-roles__item {
   display: flex;
   flex-direction: column;

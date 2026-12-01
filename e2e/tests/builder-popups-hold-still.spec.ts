@@ -35,7 +35,7 @@ import {
   structure,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { openDesignGroup, openDesignGroups } from "./support/design-groups";
+import { openDesignGroups, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -421,7 +421,7 @@ test.describe("a builder popup holds still while its content changes", () => {
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Type/ }).click();
       // A first visit opens only the tab's first section: open Site text.
-      await openDesignGroup(panel, "Site text");
+      await openTextTabGroup(panel, "Site text");
       const rows = panel
         .getByRole("region", { name: "Site text" })
         .getByRole("button", { name: /^Site text: / });
@@ -513,7 +513,7 @@ test.describe("a builder popup holds still while its content changes", () => {
       const panel = await openDesign(page);
       await panel.getByRole("tab", { name: /^Type/ }).click();
       // A first visit opens only the tab's first section: open Text styles.
-      await openDesignGroup(panel, "Text styles");
+      await openTextTabGroup(panel, "Text styles");
       const section = panel.getByRole("region", { name: "Text styles" });
       const row = section.getByRole("button", { name: /^Text styles: Lead\b/ });
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -667,7 +667,7 @@ test.describe("what may move a builder popup", () => {
     const panel = await openDesign(page);
     await panel.getByRole("tab", { name: /^Type/ }).click();
     // A first visit opens only the tab's first section: open Site text.
-    await openDesignGroup(panel, "Site text");
+    await openTextTabGroup(panel, "Site text");
     const row = panel
       .getByRole("region", { name: "Site text" })
       .getByRole("button", { name: /^Site text: / })

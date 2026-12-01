@@ -1161,6 +1161,9 @@ export function editorPanelRenderer({
         <DesignPanel
           view={view}
           {...(designFolds === undefined ? {} : { foldStore: designFolds })}
+          // Type's first group is Fonts, whose code arrives after the rest of
+          // the tab: named, so a first visit opens it and nothing below it.
+          firstGroups={{ type: "font-roles" }}
           // A block type's styles asked for by "Edit block styles", shown
           // once the Styles tab is open.
           {...(designReveal === undefined

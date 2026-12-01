@@ -26,7 +26,7 @@ import { expect, type Page, type Request } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { openDesignGroup } from "./support/design-groups";
+import { openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -484,7 +484,7 @@ test("Design's text previews draw the site's fonts from the site only, and leave
     if (!(await panel.isVisible())) await chrome.click();
     await panel.getByRole("tab", { name: /^Type/ }).click();
     // A first visit opens only the tab's first section: open Site text.
-    await openDesignGroup(panel, "Site text");
+    await openTextTabGroup(panel, "Site text");
     const section = panel.getByRole("region", { name: "Site text" });
     const preview = (name: RegExp) =>
       section.getByRole("button", { name }).locator(".nx-site-text__preview");
@@ -595,7 +595,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
     }
     await panel.getByRole("tab", { name: /^Type/ }).click();
     // A first visit opens only the tab's first section: open Site text.
-    await openDesignGroup(panel, "Site text");
+    await openTextTabGroup(panel, "Site text");
     const section = panel.getByRole("region", { name: "Site text" });
     await page.getByRole("separator", { name: "Panel and canvas" }).focus();
     await page.keyboard.press("Home");

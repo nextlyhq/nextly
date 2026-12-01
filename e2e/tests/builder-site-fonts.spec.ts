@@ -467,9 +467,12 @@ test("a role that may read Design but not change it sees the fonts and cannot ch
     const { fonts } = await openType(view);
     await expect(fonts).toContainText("Body font");
     await expect(fonts).toContainText("Your site's own font");
-    // Nothing to change: the one button is the way to the Fonts screen,
-    // which a reader sees read-only.
-    await expect(fonts.getByRole("button")).toHaveText(["Manage fonts…"]);
+    // Nothing to change: beside the section's fold, the one button is the
+    // way to the Fonts screen, which a reader sees read-only.
+    await expect(fonts.getByRole("button")).toHaveText([
+      /^Fonts\s*\d+$/,
+      "Manage fonts…",
+    ]);
     const headers = await writeHeaders(reader.context.request);
     const refused = await reader.context.request.patch(SITE_STYLE, {
       headers,

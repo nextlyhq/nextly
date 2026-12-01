@@ -491,7 +491,6 @@ function TextStyleRow({
             type="button"
             className="nx-vars__row nx-site-text__row"
             data-text-style={row.id}
-            aria-label={named}
             aria-describedby={refusal === null ? undefined : issueId}
             onKeyDown={event => {
               const by = writable ? moveBy(event) : undefined;
@@ -508,7 +507,11 @@ function TextStyleRow({
               }
             }}
           >
-            <span className="nx-vars__name" title={option.name}>
+            <span
+              className="nx-vars__name"
+              title={option.name}
+              aria-hidden="true"
+            >
               {option.name}
             </span>
             <span
@@ -518,10 +521,18 @@ function TextStyleRow({
             >
               {SAMPLE}
             </span>
-            <span className="nx-vars__chip" title={option.pair}>
+            <span
+              className="nx-vars__chip"
+              title={option.pair}
+              aria-hidden="true"
+            >
               {row.locked ? <Lock aria-hidden="true" size={11} /> : null}
               {option.pair}
             </span>
+            {/* The row's name, in one element, as a Site text row's is: text
+                rather than an aria-label, which would have to hold every
+                drawn word, the sample included, wherever the row is seen. */}
+            <span className="nx-sr-only">{named}</span>
           </button>
         </PopoverTrigger>
         {writable ? (

@@ -19,6 +19,7 @@ const { editorPanelRenderer } = await import("./editor-panels");
 /** The Design panel element the editor hands its shell. */
 function designPanel(): React.ReactElement<{
   tabs: Record<string, () => React.ReactNode>;
+  firstGroups?: Record<string, string>;
 }> {
   const renderer = editorPanelRenderer({
     editor: {} as never,
@@ -51,5 +52,9 @@ describe("the Text tab", () => {
       return Object.keys(props).length === 0 ? "fonts" : "unknown";
     });
     expect(parts).toEqual(["fonts", "text styles", "variables"]);
+  });
+
+  it("names Fonts as the group a first visit opens, though its code arrives last", () => {
+    expect(designPanel().props.firstGroups?.type).toBe("font-roles");
   });
 });

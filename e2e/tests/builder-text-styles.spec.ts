@@ -21,7 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { block, emptyHomepage, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { openDesignGroup } from "./support/design-groups";
+import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
@@ -139,7 +139,7 @@ async function openTextStyles(page: Page) {
   }
   await panel.getByRole("tab", { name: /^Type/ }).click();
   // A first visit opens only the tab's first section: open Text styles.
-  await openDesignGroup(panel, "Text styles");
+  await openTextTabGroup(panel, "Text styles");
   const section = panel.getByRole("region", { name: "Text styles" });
   await section.waitFor();
   return section;
@@ -395,7 +395,7 @@ test("Heading 1 follows Display, and every H1 draws it", async ({ page }) => {
       .locator("h1")
       .or(await block(page, "ts-h1"));
     await openTextStyles(page);
-    await openDesignGroup(
+    await openTextTabGroup(
       page.getByRole("region", { name: "Design panel" }),
       "Site text"
     );

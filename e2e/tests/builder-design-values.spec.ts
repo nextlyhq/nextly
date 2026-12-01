@@ -15,7 +15,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
-import { openDesignGroup } from "./support/design-groups";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -155,7 +155,7 @@ test("a line height of 20 offers 20px, and uses it when asked", async ({
     await openDesign(page, "Type");
     const panel = page.getByRole("region", { name: "Design panel" });
     // A first visit opens only the tab's first section: open the type scale.
-    await openDesignGroup(panel, "Type scale");
+    await openTextTabGroup(panel, "Type scale");
     // The type size's row; the Type tab also lists the Body font.
     await panel.getByRole("button", { name: /^Body, size/ }).click();
     const editor = page.locator(".nx-vars-editor");
