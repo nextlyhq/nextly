@@ -17,10 +17,13 @@ export function pgIndexes<K extends string>(
   indexes: readonly CoreIndex<K>[],
   table: Record<K, IndexColumn>
 ) {
-  return indexes.map(({ name, unique, columns: [head, ...tail] }) =>
-    (unique ? uniqueIndex : index)(name).on(
-      table[head],
-      ...tail.map(key => table[key])
-    )
+  return indexes.map(({ name, unique, method, columns: [head, ...tail] }) =>
+    // A hash index is built with its method; the rest are B-trees.
+    method === "hash"
+      ? index(name).using("hash", table[head], ...tail.map(key => table[key]))
+      : (unique ? uniqueIndex : index)(name).on(
+          table[head],
+          ...tail.map(key => table[key])
+        )
   );
 }

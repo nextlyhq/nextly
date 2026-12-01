@@ -19,6 +19,8 @@
  * beside this one gives: the property is about a database nothing else has
  * touched.
  */
+import { randomBytes, randomUUID } from "node:crypto";
+
 import { createPool } from "mysql2";
 import { Pool } from "pg";
 import { describe, expect, it } from "vitest";
@@ -160,6 +162,106 @@ describe.skipIf(!process.env.TEST_POSTGRES_URL)(
       },
       60_000
     );
+  }
+);
+
+/** The definition PostgreSQL prints for an index, or "" when it is missing. */
+async function pgIndexDef(
+  adapter: { executeQuery: (sql: string) => Promise<unknown> },
+  index: string
+): Promise<string> {
+  const rows = (await adapter.executeQuery(
+    `SELECT indexdef AS def FROM pg_indexes WHERE indexname = '${index}'`
+  )) as unknown;
+  const list = Array.isArray(rows)
+    ? rows
+    : ((rows as { rows?: unknown[] }).rows ?? []);
+  return String((list[0] as { def?: string } | undefined)?.def ?? "");
+}
+
+describe.skipIf(!process.env.TEST_POSTGRES_URL)(
+  "the avatar index on postgresql",
+  () => {
+    // `users.image` is unbounded text on PostgreSQL. A B-tree entry must fit
+    // about a third of a page (2,704 bytes), so a B-tree here would refuse to
+    // store a longer avatar address, and refuse to build over one already
+    // stored. Random hex barely compresses, so 20,000 characters stay far
+    // past that bound after PostgreSQL's own compression.
+    it("is a hash index, fresh and restored, and stores an avatar address of any length", async () => {
+      const admin = new Pool({
+        connectionString: process.env.TEST_POSTGRES_URL,
+      });
+      const prevUrl = process.env.DATABASE_URL;
+      const prevDialect = process.env.DB_DIALECT;
+      let adapter: Awaited<ReturnType<typeof createAdapter>> | undefined;
+      let closeDirect: () => Promise<void> = async () => {};
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`);
+        await admin.query(`CREATE DATABASE ${DB_NAME}`);
+        const url = new URL(process.env.TEST_POSTGRES_URL as string);
+        url.pathname = `/${DB_NAME}`;
+        process.env.DATABASE_URL = url.toString();
+        process.env.DB_DIALECT = "postgresql";
+        const connected = await createAdapter({
+          type: "postgresql",
+          url: url.toString(),
+        } as Parameters<typeof createAdapter>[0]);
+        adapter = connected;
+        const run = () =>
+          reconcileCore({
+            db: connected.getDrizzle(),
+            dialect: "postgresql",
+            logger: { info: () => {}, warn: () => {} },
+            ensureLedger: async () => {
+              if (await connected.tableExists("nextly_schema_events")) return;
+              for (const stmt of getSchemaEventsDdl("postgresql")) {
+                await connected.executeQuery(stmt);
+              }
+            },
+          });
+        // Written with plain SQL: this bare adapter has no table registry, so
+        // its insert helpers refuse every table.
+        const direct = new Pool({ connectionString: url.toString() });
+        const longAvatar = async (): Promise<void> => {
+          const now = new Date();
+          await direct.query(
+            `INSERT INTO users (id, email, image, is_active, created_at, updated_at)
+             VALUES ($1, $2, $3, false, $4, $4)`,
+            [
+              randomUUID(),
+              `${randomUUID()}@example.com`,
+              `https://avatars.example.com/${randomBytes(10_000).toString("hex")}.png`,
+              now,
+            ]
+          );
+        };
+        closeDirect = () => direct.end();
+
+        await run();
+        await expect(longAvatar()).resolves.not.toThrow();
+        expect(await pgIndexDef(connected, "users_image_idx")).toMatch(
+          /USING hash \(image\)/
+        );
+
+        // An existing database that lacks it gets it back the same way, over
+        // the long address already stored.
+        await connected.executeQuery(`DROP INDEX "users_image_idx"`);
+        expect((await run()).changed).toBe(true);
+        expect(await pgIndexDef(connected, "users_image_idx")).toMatch(
+          /USING hash \(image\)/
+        );
+        await expect(longAvatar()).resolves.not.toThrow();
+      } finally {
+        await closeDirect();
+        await adapter?.disconnect?.();
+        if (prevUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = prevUrl;
+        if (prevDialect === undefined) delete process.env.DB_DIALECT;
+        else process.env.DB_DIALECT = prevDialect;
+        await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME}`).catch(() => {});
+        await admin.end();
+      }
+    }, 60_000);
   }
 );
 

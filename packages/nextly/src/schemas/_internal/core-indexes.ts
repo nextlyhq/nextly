@@ -16,6 +16,13 @@ export interface CoreIndex<K extends string> {
   readonly name: string;
   readonly columns: readonly [K, ...K[]];
   readonly unique?: true;
+  /**
+   * A hash index on PostgreSQL, for an equality lookup on one unbounded text
+   * column: a B-tree there refuses an entry past 2,704 bytes, so it would
+   * refuse to store a longer value, or to build over one already stored.
+   * MySQL and SQLite build the plain index. One column, never unique.
+   */
+  readonly method?: "hash";
 }
 
 export const USERS_INDEXES = [
@@ -23,8 +30,10 @@ export const USERS_INDEXES = [
   { name: "users_created_at_idx", columns: ["createdAt"] },
   // The avatar a user holds, which media's Unused view and count ask after for
   // every item ("is this file someone's avatar?"): a lookup by value, so the
-  // count's work does not grow with items times users.
-  { name: "users_image_idx", columns: ["image"] },
+  // count's work does not grow with items times users. A hash index on
+  // PostgreSQL, where `image` is unbounded text that an avatar address of any
+  // length must still fit; the lookup is equality only.
+  { name: "users_image_idx", columns: ["image"], method: "hash" },
 ] as const satisfies readonly CoreIndex<string>[];
 
 // Performance indexes for common queries.

@@ -178,6 +178,24 @@ function keyList(
  * dropped: an index over more rows than declared is a unique constraint nobody
  * asked for.
  */
+/**
+ * Refuses a hash index PostgreSQL could not build: one over more than one
+ * column or an expression list, or a unique one. Refused here, with the
+ * index named, rather than left to fail mid-migration on the server.
+ */
+function refuseUnbuildableHash(index: IndexSpec): void {
+  if (!index.unique && index.columns.length === 1 && !index.expression) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: `indexes.${index.name}.method`,
+        code: "INVALID",
+        message: `Index "${index.name}" asks for a hash index, which PostgreSQL builds on one column only and never as unique.`,
+      },
+    ],
+  });
+}
+
 export function createIndexSql(
   tableName: string,
   index: IndexSpec,
@@ -193,8 +211,13 @@ export function createIndexSql(
   const unique = index.unique ? "UNIQUE " : "";
   const ifNotExists = dialect === "mysql" ? "" : "IF NOT EXISTS ";
   const where = index.where ? ` WHERE ${index.where}` : "";
+  // A hash index is PostgreSQL's alone; the other dialects build the plain
+  // index, which bounds nothing there (see `IndexSpec.method`).
+  const using =
+    dialect === "postgresql" && index.method === "hash" ? `USING hash ` : "";
+  if (using) refuseUnbuildableHash(index);
   return (
     `CREATE ${unique}INDEX ${ifNotExists}${q(index.name)} ON ${q(tableName)} ` +
-    `(${keyList(index, dialect, q, options)})${where}`
+    `${using}(${keyList(index, dialect, q, options)})${where}`
   );
 }
