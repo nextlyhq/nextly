@@ -107,3 +107,20 @@ describe("an override of a built-in block style that only sets an icon", () => {
     expect(classOverrideOf(configured, [primary])).toEqual([]);
   });
 });
+
+describe("an icon on an override of a built-in that leaves its name out", () => {
+  it("is kept: the override names the built-in Button style by its id", () => {
+    const configured = policy.defaults.classes ?? [];
+    const outline = configured.find(
+      entry => entry.id === "look:core/button:outline"
+    ) as NamedClass;
+    // Stored as an override: the name the code gives may be left out.
+    const { label: _label, ...override } = {
+      ...outline,
+      icon: "lucide:arrow-right",
+    };
+    const { issues, value } = check([override]);
+    expect(issues).toEqual([]);
+    expect(value?.[0]).toHaveProperty("icon", "lucide:arrow-right");
+  });
+});

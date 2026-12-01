@@ -22,13 +22,34 @@ import * as React from "react";
 export const BlockStyleIconContext: React.Context<StyleIcon | undefined> =
   React.createContext<StyleIcon | undefined>(undefined);
 
+/** Each library's reading, kept while the library is the same list. */
+const READINGS = new WeakMap<
+  readonly NamedClass[],
+  ReturnType<typeof styleIconsOf>
+>();
+
+/**
+ * The library read once per list, so a panel asking on every draw reads it
+ * once, and the same icon comes back as the same value.
+ */
+function readingOf(
+  library: readonly NamedClass[]
+): ReturnType<typeof styleIconsOf> {
+  if (READINGS.has(library)) return READINGS.get(library);
+  const reading = styleIconsOf(library);
+  READINGS.set(library, reading);
+  return reading;
+}
+
 /** The icon a block's styles give it, or `undefined` for none. */
 export function blockStyleIcon(
   document: BlockDocument,
   nodeId: string,
   library: readonly NamedClass[] | undefined
 ): StyleIcon | undefined {
+  if (library === undefined) return undefined;
+  const reading = readingOf(library);
+  if (reading === undefined) return undefined;
   const node = findNode(document.nodes, nodeId);
-  if (node === undefined) return undefined;
-  return styleIconsOf(library)?.(node);
+  return node === undefined ? undefined : reading(node);
 }
