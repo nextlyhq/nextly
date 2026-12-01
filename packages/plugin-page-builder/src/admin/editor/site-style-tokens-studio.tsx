@@ -194,21 +194,9 @@ export function TokensStudio({
     readOnly: !mayChange,
     // An import bringing its own spacing offers to remove the starter's,
     // while nothing uses them: counted, or on the page open now.
-    starter: {
-      values: STARTER_DESIGN_VALUES,
-      usage: usage.props.usage,
-      ...(openPage === undefined
-        ? {}
-        : {
-            onPage: () =>
-              usedOnPage(
-                pagePartsOf(openPage),
-                openPage.limits,
-                currentTokens(),
-                classes
-              ),
-          }),
-    },
+    starter: starterForImport(usage.props.usage, openPage, page =>
+      usedOnPage(pagePartsOf(page), page.limits, currentTokens(), classes)
+    ),
     ...useTransferInputs({ classes, ...importing, mode }),
   });
   // Memoised, so a set whose prefix was replaced is the same object until
@@ -873,6 +861,22 @@ export function VariablesTab({
       {...(usedOnPage === undefined ? {} : { usedOnPage })}
     />
   );
+}
+
+/**
+ * The starter values an import offers to remove, with how widely each is
+ * used: counted by the routes, and on the page open now, where one is.
+ */
+function starterForImport(
+  usage: TokensPanelProps["usage"],
+  openPage: OpenPage | undefined,
+  usesOf: (page: OpenPage) => ReadonlySet<string>
+) {
+  return {
+    values: STARTER_DESIGN_VALUES,
+    usage,
+    ...(openPage === undefined ? {} : { onPage: () => usesOf(openPage) }),
+  };
 }
 
 /** No components, for a region that reaches none. */

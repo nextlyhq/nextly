@@ -406,9 +406,7 @@ export function planWithoutStarters(
   starter: readonly SiteToken[],
   plan: (into: SiteTokenSet) => ImportPlan
 ): ImportPlan {
-  return plan(
-    withoutStarters(into, removableStarters(into, planned, starter))
-  );
+  return plan(withoutStarters(into, removableStarters(into, planned, starter)));
 }
 
 /**

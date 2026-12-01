@@ -321,24 +321,17 @@ export function useVariablesTransfer({
       refuse(planned.error, planned.skipped);
       return;
     }
-    const { starter } = latest.current;
-    const starters = await offersStarterRemoval(
-      planned.incoming,
+    const without = await offeredWithoutStarters(
+      planned,
       into,
-      starter,
-      new AbortController().signal
+      latest.current.starter,
+      bare => planImport(texts, bare, importContext(latest.current, fonts))
     );
     if (mine !== reads.current) return;
-    const without =
-      starters && starter !== undefined
-        ? planWithoutStarters(planned, into, starter.values, bare =>
-            planImport(texts, bare, importContext(latest.current, fonts))
-          )
-        : undefined;
     setPlan({
       plan: planned,
       groups: colourGroups(into).map(group => group.name),
-      ...(without?.ok === true ? { without } : {}),
+      ...(without === undefined ? {} : { without }),
     });
   };
 
@@ -620,6 +613,27 @@ export function useVariablesTransfer({
   );
 
   return { menu, overlays };
+}
+
+/**
+ * The import planned without the starter values, where the preview offers
+ * to remove them ({@link offersStarterRemoval}); undefined where it doesn't.
+ */
+async function offeredWithoutStarters(
+  planned: ReadyPlan,
+  into: SiteTokenSet,
+  starter: StarterValuesSource | undefined,
+  replan: (into: SiteTokenSet) => ImportPlan
+): Promise<ReadyPlan | undefined> {
+  const offered = await offersStarterRemoval(
+    planned.incoming,
+    into,
+    starter,
+    new AbortController().signal
+  );
+  if (!offered || starter === undefined) return undefined;
+  const without = planWithoutStarters(planned, into, starter.values, replan);
+  return without.ok ? without : undefined;
 }
 
 /**

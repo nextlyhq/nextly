@@ -30,5 +30,4 @@
 "@nextlyhq/mcp": patch
 ---
 
-
 The starter spacing steps and corner sizes follow the page you're editing, before it's saved. Design › Spacing lists "Space 4" as soon as the open page uses it, and an import's offer to remove the starter values isn't made while the open page uses one. With that offer ticked, a file whose own spacing value shares a starter's name (its "M", for example) now imports: the preview and the import leave the starter values out first, so the name isn't counted twice. A starter value the file names is kept. A new site also gets its starter values when the host loads the page builder package more than once.
