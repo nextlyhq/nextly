@@ -10,7 +10,7 @@
  * - Shared styles: Design's Styles tab, the shared styles in view.
  * - Screen sizes: Page settings, with Site settings over it, on "Edit
  *   screen sizes". Offered only to an author who may change the site's
- *   settings.
+ *   settings, in an editor that draws Settings.
  * - Collection templates: the Pages panel, the group unfolded and its
  *   heading focused. Offered unless the author may not read templates.
  *
@@ -119,8 +119,12 @@ function focusEditScreenSizes(): void {
 /** The openers the command search offers under "Go to". */
 export function useGoToPlaces(
   view: GoToView,
-  /** Page settings with Site settings over it, where allowed. */
-  openSiteSettings: () => void
+  /**
+   * Page settings with Site settings over it, where allowed; `undefined`
+   * where the editor draws no Settings (a header & footer set's own screen),
+   * which offers no Screen sizes.
+   */
+  openSiteSettings: (() => void) | undefined
 ): GoToPlaces {
   const { availablePanels, requestPanel, openVariables } = view;
   const { revealTemplates } = view.pages;
@@ -130,7 +134,7 @@ export function useGoToPlaces(
   const site = usePluginRoute<SiteSettingsRead>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: SITE_SETTINGS_ROUTE_PATH,
-    enabled: searching,
+    enabled: searching && openSiteSettings !== undefined,
   });
   const templates = usePluginRoute<TemplatesPanelResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -165,7 +169,7 @@ export function useGoToPlaces(
             },
           }
         : {}),
-      ...(mayManageSite
+      ...(mayManageSite && openSiteSettings !== undefined
         ? {
             "screen-sizes": () => {
               openSiteSettings();

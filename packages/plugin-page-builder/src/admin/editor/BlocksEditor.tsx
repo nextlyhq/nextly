@@ -752,8 +752,12 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  // The command search's "Go to" places, Site settings among them.
-  const goTo = useGoToPlaces(view, settingsTabs.askSite);
+  // The command search's "Go to" places, Site settings among them where
+  // the editor draws Settings: a set's own screen draws none (below).
+  const goTo = useGoToPlaces(
+    view,
+    set === undefined ? settingsTabs.askSite : undefined
+  );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
   const copySource = useCopySource(place.address);

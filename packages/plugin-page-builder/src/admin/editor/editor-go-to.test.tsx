@@ -87,6 +87,12 @@ describe("which places are offered", () => {
     expect(pending.result.current["screen-sizes"]).toBeUndefined();
   });
 
+  it("offers no Screen sizes where the editor draws no Settings, as a header & footer set's own screen", () => {
+    const { result } = renderHook(() => useGoToPlaces(editorView(), undefined));
+    expect(result.current["screen-sizes"]).toBeUndefined();
+    expect(result.current.layers).toBeDefined();
+  });
+
   it("offers no Collection templates to an author refused the templates", () => {
     templatesError = { status: 403 };
     const { result } = renderHook(() => useGoToPlaces(editorView(), vi.fn()));
