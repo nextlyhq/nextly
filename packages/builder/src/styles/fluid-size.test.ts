@@ -163,6 +163,14 @@ describe("a fluid value read the way people say it", () => {
     );
   });
 
+  it("reads the sizes the clamp reaches, not bounds it never comes to", () => {
+    // Never below 32px at any page width: its preferred term starts at 2rem.
+    expect(fluidReading("clamp(1rem, 2rem + 1vw, 3rem)")).toEqual({
+      short: "32 → 48 px",
+      full: "32 px on small screens, growing to 48 px on large ones",
+    });
+  });
+
   it("says a size that shrinks as shrinking", () => {
     const shrinking = fluidValue(
       { small: 48, large: 32 },

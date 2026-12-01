@@ -183,23 +183,21 @@ export interface FluidReading {
 /**
  * A fluid length the way people say it: its size on small screens and on
  * large ones, "32 → 48 px", and in full, "32 px on small screens, growing to
- * 48 px on large ones". A clamp keeps its smaller bound first whichever way
- * it grows, so which end is the small screen's is read from the clamp
- * itself, far below and far above any screen size. `undefined` for a plain
- * length or a clamp it cannot read.
+ * 48 px on large ones". Read where the clamp actually comes to, far below
+ * and far above any screen size, so a bound the clamp never reaches is never
+ * said, and the small screen's size comes first whichever way it grows.
+ * `undefined` for a plain length or a clamp it cannot read.
  */
 export function fluidReading(value: string): FluidReading | undefined {
-  const range = fluidRange(value);
-  if (range === undefined) return undefined;
+  if (fluidRange(value) === undefined) return undefined;
   const narrow = pxAtWidth(value, 0);
   const wide = pxAtWidth(value, FAR_WIDE);
   if (narrow === undefined || wide === undefined) return undefined;
-  const shrinks = narrow > wide;
-  const small = readableNumber(shrinks ? range.maxPx : range.minPx);
-  const large = readableNumber(shrinks ? range.minPx : range.maxPx);
+  const small = readableNumber(narrow);
+  const large = readableNumber(wide);
   return {
     short: FLUID_READING_WORDS.short(small, large),
-    full: FLUID_READING_WORDS.full(small, large, shrinks),
+    full: FLUID_READING_WORDS.full(small, large, narrow > wide),
   };
 }
 

@@ -879,7 +879,13 @@ export function nameEnds(
 function ChipNameText({ name }: { name: string }): React.JSX.Element {
   const ends = nameEnds(name);
   return (
-    <span className="nx-variable-chip__name">
+    <span
+      className={
+        ends === undefined
+          ? "nx-variable-chip__name"
+          : "nx-variable-chip__name nx-variable-chip__name--ends"
+      }
+    >
       {ends === undefined ? (
         name
       ) : (

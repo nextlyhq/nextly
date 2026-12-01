@@ -39,6 +39,7 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 import { FieldPathWrites } from "./field-path-writes";
 import {
   InheritedName,
+  InheritedNoteId,
   InheritedSource,
   InheritedTag,
   InheritedValue,
@@ -488,6 +489,7 @@ export function StyleControlField({
                   <InheritedSource.Provider value={fullSource(inheritedFrom)}>
                     {/* The tag again, for a field drawing it in its box. */}
                     <InheritedTag.Provider value={tagInBox(answer, inheritedFrom)}>
+                    <InheritedNoteId.Provider value={noteIdOf(plain, id)}>
                     {/* Several paths in one edit, for a control that sets more than its own. */}
                     <FieldPathWrites.Provider value={writes.commitPaths}>
                       <FieldValue
@@ -509,12 +511,13 @@ export function StyleControlField({
                         refusal={issue}
                       />
                     </FieldPathWrites.Provider>
+                    </InheritedNoteId.Provider>
                     </InheritedTag.Provider>
                   </InheritedSource.Provider>
                 </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
-            <InheritedNote plain={plain} />
+            <InheritedNote plain={plain} id={noteIdOf(plain, id)} />
             {/* With an inherited variable's code name, which shows only
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
@@ -647,11 +650,26 @@ function clearsItself(
  */
 function InheritedNote({
   plain,
+  id,
 }: {
   plain: PlainInherited | undefined;
+  /** The id the field is described by it under, from {@link noteIdOf}. */
+  id: string | undefined;
 }): React.JSX.Element | null {
   if (plain?.note === undefined) return null;
-  return <p className="nx-style-inspector__inherited-note">{plain.note}</p>;
+  return (
+    <p id={id} className="nx-style-inspector__inherited-note">
+      {plain.note}
+    </p>
+  );
+}
+
+/** The id of the words said under a field, where any are. */
+function noteIdOf(
+  plain: PlainInherited | undefined,
+  fieldId: string
+): string | undefined {
+  return plain?.note === undefined ? undefined : `${fieldId}-in-force`;
 }
 
 /**

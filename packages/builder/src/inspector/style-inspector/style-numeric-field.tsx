@@ -42,7 +42,11 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import { InheritedTag, InheritedValue } from "./inherited-value";
+import {
+  InheritedNoteId,
+  InheritedTag,
+  InheritedValue,
+} from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
 import { SourceTag, type SourceTagWords } from "./source-tag";
 import { CompactSides } from "./spacing-box";
@@ -103,6 +107,17 @@ export function describedWithUnit(
   return unitWords === undefined || keyword
     ? describedBy
     : [describedBy, unitWords].filter(Boolean).join(" ");
+}
+
+/**
+ * What describes a field, with the words said under it for the value in
+ * force where there are some: a description, never what marks it invalid.
+ */
+function withNote(
+  describedBy: string | undefined,
+  noteId: string | undefined
+): string | undefined {
+  return [describedBy, noteId].filter(Boolean).join(" ") || undefined;
 }
 
 /**
@@ -176,6 +191,8 @@ export function NumericField({
   const unitWords = React.useContext(UnitWords);
   // The value reaching the field from another tier, which it shows as a hint.
   const inheritedHint = React.useContext(InheritedValue);
+  // The words for it said under the field instead, which describe it.
+  const noteId = React.useContext(InheritedNoteId);
   const units = unitChoicesFor(control.leaf);
   // The draft lives HERE rather than inside the text field, because two
   // controls edit one value and the unit menu was reading the other copy. An
@@ -252,11 +269,9 @@ export function NumericField({
         draft={draft}
         setDraft={setDraft}
         tokens={tokens}
-        describedBy={describedWithUnit(
-          describedBy,
-          unitWords,
-          draft,
-          inheritedHint
+        describedBy={withNote(
+          describedWithUnit(describedBy, unitWords, draft, inheritedHint),
+          noteId
         )}
         invalid={describedBy !== undefined}
         // With no menu drawn there is nothing to hold for: its refs are empty.

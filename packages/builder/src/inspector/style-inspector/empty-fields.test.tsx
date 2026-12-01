@@ -154,6 +154,14 @@ describe("an empty size field", () => {
     expect(size.value).toBe("");
     expect(size.placeholder).toBe("");
     expect(noteOf(size)).toBe("Same as the text around it · 16 px");
+    // Heard as the field's description, the box saying nothing.
+    const note = size
+      .closest(".nx-inspector__field")
+      ?.querySelector(".nx-style-inspector__inherited-note");
+    expect(size.getAttribute("aria-describedby")?.split(" ")).toContain(
+      note?.id
+    );
+    expect(size.getAttribute("aria-invalid")).toBeNull();
     // The words name the source, so no tag is drawn in the box.
     expect(
       size

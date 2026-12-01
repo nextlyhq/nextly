@@ -1286,7 +1286,7 @@
  * A chip's name of several words cut before its last word, which stays, so
  * siblings sharing a start keep what tells them apart ("QA Ra…md").
  */
-.nx-variable-chip__name:has(> .nx-variable-chip__name-tail) {
+.nx-variable-chip__name--ends {
   display: inline-flex;
 }
 

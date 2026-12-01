@@ -51,6 +51,14 @@ export const InheritedTag: React.Context<SourceTagWords | undefined> =
   React.createContext<SourceTagWords | undefined>(undefined);
 
 /**
+ * The id of the words said under a size field for the value in force, where
+ * its box has no room for them ("Same as the text around it · 16 px"), so
+ * the field is described by them; `undefined` where none are said.
+ */
+export const InheritedNoteId: React.Context<string | undefined> =
+  React.createContext<string | undefined>(undefined);
+
+/**
  * The name of the site variable that inherited value reads, for a control
  * that names a value rather than showing it: a colour field says "Primary",
  * grayed, with its swatch painted, where the variable reaches it. `undefined`
