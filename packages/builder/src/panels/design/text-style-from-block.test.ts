@@ -129,6 +129,36 @@ describe("a block's text look", () => {
     });
   });
 
+  it("keeps a worn hover value where the block's own value doesn't reach", () => {
+    // The block's own weight is set at Mobile only, so on Desktop the worn
+    // style's hover weight showed, and still does.
+    const worn = {
+      base: { [BASE_BREAKPOINT]: { fontWeight: "400" } },
+      hover: { [BASE_BREAKPOINT]: { fontWeight: "700" } },
+    } as NodeStyles;
+    const own = {
+      base: { [MOBILE]: { fontWeight: "900" } },
+    } as NodeStyles;
+    expect(blockTextLook(own, worn, [BASE_BREAKPOINT, MOBILE]).hover).toEqual({
+      [BASE_BREAKPOINT]: { fontWeight: "700" },
+    });
+  });
+
+  it("drops a worn hover value at a size the block's own value reaches", () => {
+    const worn = {
+      hover: {
+        [BASE_BREAKPOINT]: { fontWeight: "700" },
+        [MOBILE]: { fontWeight: "600" },
+      },
+    } as NodeStyles;
+    const own = {
+      base: { [MOBILE]: { fontWeight: "900" } },
+    } as NodeStyles;
+    expect(blockTextLook(own, worn, [BASE_BREAKPOINT, MOBILE]).hover).toEqual({
+      [BASE_BREAKPOINT]: { fontWeight: "700" },
+    });
+  });
+
   it("holds exactly what a text style may hold", () => {
     const every = Object.fromEntries(
       [...TEXT_STYLE_PROPERTIES, "color", "marginTop"].map(name => [name, "1"])
@@ -471,8 +501,54 @@ describe("the block wearing the text style made from it", () => {
     ]);
   });
 
-  it("keeps no empty styles behind", () => {
+  it("keeps its own narrower value where the made style has a state value for it", () => {
+    // The block's own Mobile weight outranked the worn style's Desktop hover
+    // weight on a phone; the made style can't keep that order, so the block
+    // keeps its own Mobile weight.
     const made: NamedClass = { ...display, id: "t-new", slug: "heading-text" };
+    const node = {
+      id: "h",
+      type: "core/heading",
+      version: 1,
+      props: {},
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: { fontSize: "48px" },
+          [MOBILE]: { fontWeight: "900" },
+        },
+      },
+    } as BlockNode;
+    const look = {
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "48px", fontWeight: "400" },
+        [MOBILE]: { fontWeight: "900" },
+      },
+      hover: { [BASE_BREAKPOINT]: { fontWeight: "700" } },
+    } as NodeStyles;
+    const plan = planWearMadeTextStyle(
+      pageOf(node),
+      "h",
+      [made],
+      "t-new",
+      look,
+      {
+        order: [BASE_BREAKPOINT, MOBILE],
+        containers: [],
+      }
+    );
+    expect(plan.ok && plan.ops).toEqual([
+      {
+        kind: "update",
+        id: "h",
+        patch: {
+          classes: ["t-new"],
+          styles: { base: { [MOBILE]: { fontWeight: "900" } } },
+        },
+      },
+    ]);
+  });
+
+  it("keeps no empty styles behind", () => {
     const node = {
       id: "h",
       type: "core/heading",
@@ -480,12 +556,20 @@ describe("the block wearing the text style made from it", () => {
       props: {},
       styles: { base: { [BASE_BREAKPOINT]: { fontSize: "48px" } } },
     } as BlockNode;
+    const look = blockTextLook(node.styles, undefined);
+    // The made style holds what the block lets go, so its look is kept.
+    const made: NamedClass = {
+      ...display,
+      id: "t-new",
+      slug: "heading-text",
+      styles: look,
+    };
     const plan = planWearMadeTextStyle(
       pageOf(node),
       "h",
       [made],
       "t-new",
-      blockTextLook(node.styles, undefined)
+      look
     );
     expect(plan.ok && plan.ops).toEqual([
       {

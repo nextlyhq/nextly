@@ -568,6 +568,39 @@ describe("a text style made from a block changed while it is saved", () => {
     );
   });
 
+  it("wears nothing where another text style was picked meanwhile", async () => {
+    let editor: ReturnType<typeof mount> | undefined;
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // The author picks None while the style is saved.
+      if (editor !== undefined) {
+        const page = editor.document;
+        editor.document = {
+          ...page,
+          nodes: page.nodes.map(({ classes: _worn, ...node }) => node),
+        } as typeof page;
+      }
+      storeLibrary(answer.classes);
+      return undefined;
+    });
+    editor = mount({
+      editClasses,
+      classes: ["t-display"],
+      styles: base({ fontSize: "48px" }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /was saved, but this block could not be changed to use it/
+    );
+  });
+
   it("keeps the block's own value a shared style gained meanwhile would win over", async () => {
     const editClasses = vi.fn(async (edit: ClassListEdit) => {
       const answer = edit([card, display, eyebrow]);
