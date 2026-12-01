@@ -32,6 +32,7 @@ import {
   type FontFaceDef,
   type SiteTokenSet,
   type StyleValue,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { ChevronDown } from "lucide-react";
@@ -183,7 +184,9 @@ function variableWords(identity: string, label: string, value: string): string {
 function choicesFor(
   tokens: SiteTokenSet | undefined,
   faces: readonly FontFaceDef[] | undefined,
-  fromCode: readonly FontFaceDef[]
+  fromCode: readonly FontFaceDef[],
+  /** The mode the canvas draws in, whose value a variable is shown by. */
+  mode: TokenMode
 ): FontChoice[] {
   const variables: FontChoice[] =
     tokens === undefined
@@ -192,15 +195,16 @@ function choicesFor(
           .tokens.filter(token => token.kind === "fontFamily")
           .map(token => {
             const identity = tokenIdentity(token);
+            // What the canvas draws: a variable's dark value in dark mode.
+            const value =
+              mode === "dark"
+                ? (token.values.dark ?? token.values.light)
+                : token.values.light;
             return {
               key: `variable:${identity}`,
               group: "variables",
-              label: variableWords(
-                identity,
-                tokenDisplayLabel(token),
-                token.values.light
-              ),
-              drawn: drawable(token.values.light),
+              label: variableWords(identity, tokenDisplayLabel(token), value),
+              drawn: drawable(value),
               value: { $token: identity },
             };
           });
@@ -294,9 +298,10 @@ export function FontFamilyField({
   onPreview,
   onManageFonts,
 }: FontFamilyFieldProps): React.JSX.Element {
+  const mode = useCanvasTokenMode();
   const choices = React.useMemo(
-    () => choicesFor(tokens, faces, fromCode),
-    [tokens, faces, fromCode]
+    () => choicesFor(tokens, faces, fromCode, mode),
+    [tokens, faces, fromCode, mode]
   );
   const current = currentChoice(stored, choices);
   const unknown = stored !== undefined && current === undefined;

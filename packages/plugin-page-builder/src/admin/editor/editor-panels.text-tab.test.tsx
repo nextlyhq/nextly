@@ -12,9 +12,32 @@
  * @module admin/editor/editor-panels.text-tab.test
  */
 import type * as React from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+/**
+ * Each part fetched later is drawn as a stand-in that keeps its fetch, so
+ * the test can ask which part an element is.
+ */
+vi.mock("../lazy-part", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  lazyPart: (load: () => Promise<unknown>) =>
+    Object.assign(() => null, { load }),
+}));
 
 const { editorPanelRenderer } = await import("./editor-panels");
+const { FontRolesTab } = await import("./site-font-roles-tab");
+const { TextStylesTab } = await import("./site-text-styles-tab");
+const { VariablesTab } = await import("./site-style-studios");
+
+/** Which part an element of the tab is, by the component it draws. */
+async function partOf(element: React.ReactElement): Promise<string> {
+  const type = element.type as { load?: () => Promise<unknown> };
+  const drawn = type.load === undefined ? type : await type.load();
+  if (drawn === FontRolesTab) return "fonts";
+  if (drawn === TextStylesTab) return "text styles";
+  if (drawn === VariablesTab) return "variables";
+  return "unknown";
+}
 
 /** The Design panel element the editor hands its shell. */
 function designPanel(): React.ReactElement<{
@@ -41,17 +64,14 @@ function designPanel(): React.ReactElement<{
 }
 
 describe("the Text tab", () => {
-  it("lists Fonts, then Text styles, then Default text and the values", () => {
+  it("lists Fonts, then Text styles, then Default text and the values", async () => {
     const tab = designPanel().props.tabs.type?.() as React.ReactElement<{
       children: React.ReactElement<Record<string, unknown>>[];
     }>;
-    const parts = tab.props.children.map(part => {
-      const props = part.props;
-      if (props.tab === "type") return "variables";
-      if ("pageBlocks" in props) return "text styles";
-      return Object.keys(props).length === 0 ? "fonts" : "unknown";
-    });
+    const parts = await Promise.all(tab.props.children.map(partOf));
     expect(parts).toEqual(["fonts", "text styles", "variables"]);
+    // The variables view the tab draws is the type scale's.
+    expect(tab.props.children[2]?.props.tab).toBe("type");
   });
 
   it("names Fonts as the group a first visit opens, though its code arrives last", () => {

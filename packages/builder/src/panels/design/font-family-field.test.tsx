@@ -27,6 +27,7 @@ import {
   FontFamilyField,
   type FontFamilyFieldProps,
 } from "./font-family-field";
+import { CanvasTokenModeProvider } from "../../canvas/prefers-dark";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 
 afterEach(cleanup);
@@ -193,6 +194,31 @@ describe("FontFamilyField", () => {
       "Headings font (Bebas Neue)",
       "Accent",
     ]);
+  });
+
+  it("names a role with the font the canvas draws in dark mode", () => {
+    render(
+      <CanvasTokenModeProvider value="dark">
+        <FontFamilyField
+          stored={undefined}
+          tokens={{
+            tokens: [
+              {
+                name: "font.heading",
+                kind: "fontFamily",
+                values: { light: "Georgia, serif", dark: '"Lora", serif' },
+              },
+            ],
+          }}
+          faces={[INTER, LORA]}
+          fromCode={[]}
+          onCommit={vi.fn()}
+        />
+      </CanvasTokenModeProvider>
+    );
+    expect(optionsIn(open(), "Your site's own font")).toContain(
+      "Headings font (Lora)"
+    );
   });
 
   it("draws each family in itself, a site font through its preview-only name", () => {
