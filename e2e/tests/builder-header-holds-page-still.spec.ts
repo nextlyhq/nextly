@@ -38,13 +38,18 @@ const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 let previousDefault: string | null | undefined;
 
 /** A write to a plugin route, with the admin's CSRF token. */
-async function pluginPost(page: Page, path: string) {
+async function pluginPost(
+  page: Page,
+  path: string,
+  method: "post" | "patch" = "post",
+  data: unknown = {}
+) {
   const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
     token: string;
   };
-  const written = await page.request.post(`${PLUGIN}${path}`, {
+  const written = await page.request[method](`${PLUGIN}${path}`, {
     headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+    data,
   });
   expect(
     written.ok(),
@@ -155,6 +160,20 @@ async function listHeaderDefault(page: Page): Promise<void> {
     await page.request.get(`${PLUGIN}/layouts/choices`)
   ).json()) as { meta: { defaultLayout: string | null } };
   previousDefault = choices.meta.defaultLayout;
+  // The set is made the default BEFORE the header is published: a site's
+  // first published header fills a seeded default that still holds its
+  // untouched starter, and other specs read that starter.
+  const set = await page.request.post(`${API}/collections/layouts/entries`, {
+    data: {
+      title: `Header still ${STAMP}`,
+      slug: `header-still-${STAMP}`,
+      areas: [],
+      status: "published",
+    },
+  });
+  expect(set.ok(), `creating the set: ${set.status()}`).toBe(true);
+  const id = ((await set.json()) as { item: { id: string } }).item.id;
+  await pluginPost(page, `/layouts/${id}/make-default`);
   const header = await page.request.post(
     `${API}/collections/components/entries`,
     {
@@ -169,17 +188,9 @@ async function listHeaderDefault(page: Page): Promise<void> {
   );
   expect(header.ok(), `creating the header: ${header.status()}`).toBe(true);
   const headerId = ((await header.json()) as { item: { id: string } }).item.id;
-  const set = await page.request.post(`${API}/collections/layouts/entries`, {
-    data: {
-      title: `Header still ${STAMP}`,
-      slug: `header-still-${STAMP}`,
-      areas: [{ area: "header", component: headerId }],
-      status: "published",
-    },
+  await pluginPost(page, `/layouts/${id}/areas/header`, "patch", {
+    component: headerId,
   });
-  expect(set.ok(), `creating the set: ${set.status()}`).toBe(true);
-  const id = ((await set.json()) as { item: { id: string } }).item.id;
-  await pluginPost(page, `/layouts/${id}/make-default`);
 }
 
 test.afterAll(async ({ browser }) => {
