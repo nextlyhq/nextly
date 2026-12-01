@@ -52,6 +52,9 @@ export const SIZE_WORDS = {
   insideItsParent: "Inside its parent",
   // A container's width for its content, on a block that is not a Section.
   contentWidth: "Content width",
+  // A shrink so large the block gives way before anything beside it in a
+  // Row, said in place of the number.
+  givesWayFirst: "Gives way first",
 } as const;
 
 /**
