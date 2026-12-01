@@ -151,48 +151,19 @@ export function TextStylePicker({
   );
   const inState = state !== "base";
   const held = inState || sectionHeld;
+  const say = (reason: string | undefined): void =>
+    setRefusal(reason === undefined ? null : { nodeId, reason });
   const choose = (id: string): void => {
-    if (held) return;
-    const plan = planTextStyle(
-      editor.document,
-      nodeId,
-      library,
-      id === NONE ? null : id,
-      lockViewOf(editor)
-    );
-    if (!plan.ok) {
-      setRefusal({ nodeId, reason: plan.reason });
-      return;
-    }
-    setRefusal(null);
-    if (plan.ops.length === 0) return;
-    if (editor.applyAll(plan.ops) === null) {
-      setRefusal({
-        nodeId,
-        reason: "This change could not be applied to the page.",
-      });
-    }
+    if (!held) say(applyPick(editor, nodeId, library, id));
   };
-  const create =
-    editClasses === undefined
-      ? undefined
-      : () => {
-          void makeFromBlock({
-            editor: () => latest.current,
-            nodeId,
-            library,
-            worn,
-            editClasses,
-          }).then(answer => {
-            if ("reason" in answer) {
-              setRefusal({ nodeId, reason: answer.reason });
-              return;
-            }
-            setRefusal(null);
-            guide.openItem({ kind: "text-style", id: answer.id });
-          });
-        };
-  const shown = worn === undefined ? "None" : (worn.label ?? worn.slug);
+  const create = createOffer(editClasses, {
+    editor: () => latest.current,
+    nodeId,
+    library,
+    worn,
+    say,
+    open: id => guide.openItem({ kind: "text-style", id }),
+  });
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
     <fieldset
@@ -205,57 +176,17 @@ export function TextStylePicker({
           {LABEL}
         </span>
         <span className="nx-text-style-picker__control">
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="nx-fonts__choice nx-text-style-picker__button"
-                aria-label={`${LABEL}, ${shown}`}
-                title={shown}
-              >
-                <span className="nx-fonts__choice-value">{shown}</span>
-                <ChevronDown aria-hidden="true" size={14} />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              collisionPadding={8}
-              className="nx-vars__menu nx-text-style-picker__menu"
-            >
-              <DropdownMenuRadioGroup
-                value={worn?.id ?? NONE}
-                onValueChange={choose}
-              >
-                <DropdownMenuRadioItem value={NONE} data-text-style={NONE}>
-                  <span className="nx-vars__name">None</span>
-                </DropdownMenuRadioItem>
-                {options.map(option => (
-                  <TextStyleItem key={option.id} option={option} />
-                ))}
-              </DropdownMenuRadioGroup>
-              {create === undefined ? null : (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem data-text-style-create="" onSelect={create}>
-                    {TEXT_STYLE_FROM_BLOCK_WORDS.create}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <PickerMenu
+            worn={worn}
+            options={options}
+            onChoose={choose}
+            onCreate={create}
+          />
           {worn === undefined ? null : (
-            <button
-              type="button"
-              className="nx-text-style-picker__edit"
-              data-text-style-edit=""
-              aria-label={TEXT_STYLE_FROM_BLOCK_WORDS.open(shown)}
-              title={TEXT_STYLE_FROM_BLOCK_WORDS.open(shown)}
-              onClick={() =>
-                guide.openItem({ kind: "text-style", id: worn.id })
-              }
-            >
-              {TEXT_STYLE_FROM_BLOCK_WORDS.edit}
-            </button>
+            <EditTag
+              name={nameOf(worn)}
+              onOpen={() => guide.openItem({ kind: "text-style", id: worn.id })}
+            />
           )}
         </span>
       </div>
@@ -266,6 +197,143 @@ export function TextStylePicker({
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** A text style's name as the picker shows it. */
+function nameOf(style: NamedClass): string {
+  return style.label ?? style.slug;
+}
+
+/**
+ * A pick written to the page: the text style chosen, or None for `""`. The
+ * refusal in words, or nothing once applied.
+ */
+function applyPick(
+  editor: EditorState,
+  nodeId: string,
+  library: readonly NamedClass[],
+  id: string
+): string | undefined {
+  const plan = planTextStyle(
+    editor.document,
+    nodeId,
+    library,
+    id === NONE ? null : id,
+    lockViewOf(editor)
+  );
+  if (!plan.ok) return plan.reason;
+  if (plan.ops.length === 0) return undefined;
+  return editor.applyAll(plan.ops) === null
+    ? "This change could not be applied to the page."
+    : undefined;
+}
+
+/**
+ * "Create text style from this block", where the site's design may be
+ * changed here: makes the style, then says why not or opens it.
+ */
+function createOffer(
+  editClasses: EditClasses | undefined,
+  args: {
+    readonly editor: () => EditorState;
+    readonly nodeId: string;
+    readonly library: readonly NamedClass[];
+    readonly worn: NamedClass | undefined;
+    readonly say: (reason: string | undefined) => void;
+    readonly open: (id: string) => void;
+  }
+): (() => void) | undefined {
+  if (editClasses === undefined) return undefined;
+  return () => {
+    void makeFromBlock({ ...args, editClasses }).then(answer => {
+      if ("reason" in answer) {
+        args.say(answer.reason);
+        return;
+      }
+      args.say(undefined);
+      args.open(answer.id);
+    });
+  };
+}
+
+/**
+ * The picker's button, named with what the block wears, and its menu: None,
+ * the site's text styles, and "Create text style from this block" last.
+ */
+function PickerMenu({
+  worn,
+  options,
+  onChoose,
+  onCreate,
+}: {
+  worn: NamedClass | undefined;
+  options: readonly TextStyleOption[];
+  onChoose: (id: string) => void;
+  onCreate: (() => void) | undefined;
+}): React.JSX.Element {
+  const shown = worn === undefined ? "None" : nameOf(worn);
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="nx-fonts__choice nx-text-style-picker__button"
+          aria-label={`${LABEL}, ${shown}`}
+          title={shown}
+        >
+          <span className="nx-fonts__choice-value">{shown}</span>
+          <ChevronDown aria-hidden="true" size={14} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        collisionPadding={8}
+        className="nx-vars__menu nx-text-style-picker__menu"
+      >
+        <DropdownMenuRadioGroup
+          value={worn?.id ?? NONE}
+          onValueChange={onChoose}
+        >
+          <DropdownMenuRadioItem value={NONE} data-text-style={NONE}>
+            <span className="nx-vars__name">None</span>
+          </DropdownMenuRadioItem>
+          {options.map(option => (
+            <TextStyleItem key={option.id} option={option} />
+          ))}
+        </DropdownMenuRadioGroup>
+        {onCreate === undefined ? null : (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem data-text-style-create="" onSelect={onCreate}>
+              {TEXT_STYLE_FROM_BLOCK_WORDS.create}
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Edit, beside the picker: opens the worn text style in Design › Text. */
+function EditTag({
+  name,
+  onOpen,
+}: {
+  name: string;
+  onOpen: () => void;
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className="nx-text-style-picker__edit"
+      data-text-style-edit=""
+      aria-label={TEXT_STYLE_FROM_BLOCK_WORDS.open(name)}
+      title={TEXT_STYLE_FROM_BLOCK_WORDS.open(name)}
+      onClick={onOpen}
+    >
+      {TEXT_STYLE_FROM_BLOCK_WORDS.edit}
+    </button>
   );
 }
 

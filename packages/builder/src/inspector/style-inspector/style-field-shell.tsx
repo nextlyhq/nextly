@@ -482,7 +482,7 @@ export function StyleControlField({
                   value={namedInField ? variable?.label : undefined}
                 >
                   <InheritedSource.Provider value={inheritedFrom}>
-                    <InheritedFontVariable.Provider value={variable?.identity}>
+                    <InheritedFontVariable.Provider value={variable}>
                       {/* Several paths in one edit, for a control that sets more than its own. */}
                       <FieldPathWrites.Provider value={writes.commitPaths}>
                         <FieldValue
