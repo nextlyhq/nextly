@@ -247,7 +247,10 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       await expect(
         lineOf(stoppedTitle).getByText("Stopped", { exact: true })
       ).toBeVisible();
-      await expect(lineOf(stoppedTitle)).toContainText("Was due");
+      // Stopped by the server before its time, which is still to come.
+      await expect(lineOf(stoppedTitle)).toContainText("Due ");
+      await expect(lineOf(stoppedTitle)).not.toContainText("Was due");
+      await expect(lineOf(overdueTitle)).toContainText("Was due");
       await expect(lineOf(stoppedTitle)).toContainText(
         "1 document needs a fix"
       );
@@ -273,6 +276,8 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       const rows = page.getByRole("table");
       await expect(rows).toContainText(stoppedTitle);
       await expect(rows).toContainText(overdueTitle);
+      // The whole tab as a reader meets it: the strip, the tabs and the list.
+      await expectNoAxeViolations(page, { include: "main" });
 
       // The dashboard names each under its reason, and its releases card
       // counts them, each part leading to its own list.
