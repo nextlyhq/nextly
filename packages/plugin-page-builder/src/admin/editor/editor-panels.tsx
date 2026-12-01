@@ -1268,6 +1268,7 @@ export function editorPanelRenderer({
                   // matched with the site's breakpoints once they are read.
                   importing={{
                     onEditClasses: classes.edit,
+                    openPage,
                     ...(siteStylePending || siteStyleError !== null
                       ? {}
                       : { breakpoints: canvasRender.styleContext.breakpoints }),
@@ -1285,7 +1286,6 @@ export function editorPanelRenderer({
                   {...(previewMode === undefined
                     ? {}
                     : { mode: previewMode.mode })}
-                  openPage={openPage}
                 >
                   {designTabs}
                 </TokensStudio>

@@ -160,7 +160,7 @@ function Studio({
           merged={FRESH}
           supplied={undefined}
           pending={false}
-          openPage={page}
+          importing={{ openPage: page }}
         >
           {tabs}
         </TokensStudio>

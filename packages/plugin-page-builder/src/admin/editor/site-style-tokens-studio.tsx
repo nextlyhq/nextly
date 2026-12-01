@@ -103,7 +103,6 @@ export function TokensStudio({
   importing = {},
   opens,
   mode,
-  openPage,
   children,
 }: {
   /** The site's tokens as the canvas compiles them: config under stored. */
@@ -117,7 +116,10 @@ export function TokensStudio({
    * it. Absent while they are being read.
    */
   classes?: readonly NamedClass[];
-  /** What an import's text styles are stored through and matched with. */
+  /**
+   * What an import's text styles are stored through and matched with, and
+   * the page its offer to remove the starter values reads.
+   */
   importing?: {
     /**
      * The editor's one class writer, which they are stored through, as one
@@ -126,6 +128,11 @@ export function TokensStudio({
     onEditClasses?: EditClasses;
     /** The site's breakpoints once read. Absent while being read. */
     breakpoints?: BreakpointSet;
+    /**
+     * The page open in the editor, as it is now, so the offer sees a use
+     * not yet saved. Absent: none.
+     */
+    openPage?: OpenPage;
   };
   /** Where a shared style or a block look using a variable opens. */
   opens?: StyleOpeners;
@@ -134,11 +141,6 @@ export function TokensStudio({
    * Absent, they show the mode the canvas draws by itself.
    */
   mode?: TokenMode;
-  /**
-   * The page open in the editor, as it is now, so an import's offer to
-   * remove the starter values sees a use not yet saved. Absent: none.
-   */
-  openPage?: OpenPage;
   /** The Design panel's tabs. */
   children: React.ReactNode;
 }): React.JSX.Element {
@@ -194,11 +196,11 @@ export function TokensStudio({
     readOnly: !mayChange,
     // An import bringing its own spacing offers to remove the starter's,
     // while nothing uses them: counted, or on the page open now.
-    starter: starterForImport(usage.props.usage, openPage, {
+    starter: starterForImport(usage.props.usage, importing.openPage, {
       currentTokens,
       classes,
     }),
-    ...useTransferInputs({ classes, ...importing, mode }),
+    ...useTransferInputs({ classes, ...withoutPage(importing), mode }),
   });
   // Memoised, so a set whose prefix was replaced is the same object until
   // the edits or the read change, as `edits ?? editable` was.
@@ -862,6 +864,14 @@ export function VariablesTab({
       {...(usedOnPage === undefined ? {} : { usedOnPage })}
     />
   );
+}
+
+/** An import's inputs other than the open page. */
+function withoutPage<T extends { readonly openPage?: OpenPage }>({
+  openPage: _page,
+  ...rest
+}: T): Omit<T, "openPage"> {
+  return rest;
 }
 
 /**
