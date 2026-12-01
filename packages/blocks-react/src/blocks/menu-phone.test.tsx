@@ -291,10 +291,91 @@ describe("core/menu's phone menu on the published page", () => {
       "--nx-site-header"
     );
     const css = phoneRules(header);
-    expect(css).toContain(
-      '[data-nextly-region="header"]{anchor-name:--nx-site-header}'
-    );
     expect(css).toContain('[data-nx-menu-opens="below"]');
+  });
+
+  it("places the panel under the header's own bar, not under its landmark, which a floating bar leaves empty", async () => {
+    // A Sticky, Fixed or Absolute bar at the header's top leaves the
+    // `<header>` landmark 0px tall, or only as tall as the bar while the
+    // bar has moved on: the panel is placed under the header's top block
+    // that holds the menu, whatever its position.
+    const bar = {
+      id: "bar",
+      type: "core/box",
+      version: 1,
+      props: { as: "div", contained: false },
+      styles: {
+        base: {
+          base: {
+            position: {
+              type: "absolute",
+              inset: { blockStart: "16px", inlineStart: "16px" },
+            },
+          },
+        },
+      },
+      slots: { children: documentOf().nodes },
+    };
+    const notice = {
+      id: "notice",
+      type: "core/text",
+      version: 1,
+      props: { text: "Free delivery this week" },
+    };
+    const header = JSON.parse(
+      JSON.stringify({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [notice, bar],
+      })
+    ) as BlockDocument;
+    const shared = {
+      context: createStandaloneContext({}),
+      blocks,
+      styleContext: { breakpoints: SIZES },
+    };
+    const html = await renderToHtml(
+      <>
+        {drawWithRegions({
+          regions: [
+            {
+              region: { area: "header", componentId: "header-component" },
+              document: header,
+              prepared: null,
+            },
+          ],
+          page: { ...shared, document: documentOf({ links: [] }) },
+          shared,
+          siteStyles: undefined,
+          definitions: new Map(),
+        })}
+      </>
+    );
+    window.document.body.innerHTML = html;
+    // Each streamed part moved into its place, as React's own script does
+    // in a browser, so the header's blocks sit in their landmark.
+    for (const held of window.document.querySelectorAll("div[hidden][id^='S:']")) {
+      const slot = window.document.getElementById(`B:${held.id.slice(2)}`);
+      slot?.replaceWith(...held.childNodes);
+      held.remove();
+    }
+    const css = phoneRules(window.document.body);
+    const anchored = [
+      ...css.matchAll(/([^{}]+)\{anchor-name:--nx-site-header\}/g),
+    ].map(match => match[1]!);
+    expect(anchored, "one rule names the header's anchor").toHaveLength(1);
+    const named = [...window.document.querySelectorAll(anchored[0]!)];
+    // The bar: the header's top block holding the menu, not the landmark
+    // and not the notice beside it.
+    expect(named).toEqual([
+      window.document.querySelector("header nav")!.closest(".nx-bt-core--box"),
+    ]);
+    // From under the bar, and never above the window's top: a header
+    // scrolled away would otherwise put "Close" and the first links off
+    // screen.
+    expect(css).toContain(
+      "top:max(0px,anchor(bottom));bottom:0;height:auto"
+    );
   });
 
   it("keeps the page still, every link and fold 44px tall, and no movement for reduced motion while the panel is open", async () => {
@@ -366,7 +447,7 @@ describe("core/menu's panel on its own background", () => {
 
   it("reaches from under the header to the window's bottom, so every link can be scrolled to", async () => {
     const css = phoneRules(await drawn(documentOf()));
-    expect(css).toContain("top:anchor(bottom);bottom:0;height:auto");
+    expect(css).toContain("top:max(0px,anchor(bottom));bottom:0;height:auto");
     expect(css).toContain("max-height:100dvh");
   });
 

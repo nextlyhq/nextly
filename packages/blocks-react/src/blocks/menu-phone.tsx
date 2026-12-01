@@ -22,14 +22,19 @@
  * nothing in a browser with no popover (Firefox ESR 115). Only a
  * `@supports selector(:popover-open)` block turns the list into the panel.
  *
- * "Below the header" places the panel under the site header with CSS anchor
- * positioning, for a menu in it. A menu elsewhere, which may sit anywhere
+ * "Below the header" places the panel under the site header's bar (its top
+ * block holding the menu, whether Sticky, Fixed or Absolute) with CSS anchor
+ * positioning, for a menu in it, and never above the window's top. A menu elsewhere, which may sit anywhere
  * down the screen, and a browser without anchor positioning (Safari 18),
  * open the panel from the window's top.
  *
  * @module blocks/menu-phone
  */
-import type { BlockPart, BreakpointDef } from "@nextlyhq/blocks-engine";
+import {
+  PAGE_ROOT_CLASS,
+  type BlockPart,
+  type BreakpointDef,
+} from "@nextlyhq/blocks-engine";
 import type { ReactElement, ReactNode } from "react";
 
 import { ANCHOR_SUPPORT, POPOVER_SUPPORT } from "./menu-dropdown";
@@ -110,14 +115,23 @@ const BARS = "data-nx-menu-bars";
 const HEADER_ANCHOR = "--nx-site-header";
 
 /**
+ * What "Below the header" places the panel under: the header's top block
+ * that holds the menu (its bar), not the `<header>` landmark around it. A
+ * Fixed or Absolute bar takes no room in the landmark, which is then 0px
+ * tall at the page's top, and a Sticky one moves on while the landmark
+ * scrolls away; the bar is where the header is drawn.
+ */
+const HEADER_BAR = `[data-nextly-region="header"]>.${PAGE_ROOT_CLASS}>:is([${OPENS}="below"],:has([${OPENS}="below"]))`;
+
+/**
  * The rules every menu shares, hoisted once per page:
  * - everywhere: "☰" and "Close" hidden, the wrapper drawn in place
  *   (`display: contents`, so the list lays out as the landmark's own row),
  *   passing on the menu's own text colour, not the one a browser gives a
  *   popover;
  *   Direction's "Down" lays the links in a column;
- * - with popover, the site header named as the anchor "Below the header"
- *   places the panel under. The rules that make the wrapper a panel at all
+ * - with popover, the header's bar holding the menu named as the anchor
+ *   "Below the header" places the panel under. The rules that make the wrapper a panel at all
  *   are each width's ({@link phoneWidthCss}).
  */
 const MENU_PHONE_CSS: string = [
@@ -125,7 +139,7 @@ const MENU_PHONE_CSS: string = [
   `[${PANEL}]{display:contents;color:inherit}`,
   `[${DOWN}] ul:not([popover]){flex-direction:column;align-items:flex-start}`,
   `[${BARS}]{display:inline-block;box-sizing:border-box;width:1.1em;height:.8em;border-block:2px solid;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}`,
-  `@supports ${POPOVER_SUPPORT}{[data-nextly-region="header"]{anchor-name:${HEADER_ANCHOR}}}`,
+  `@supports ${POPOVER_SUPPORT}{${HEADER_BAR}{anchor-name:${HEADER_ANCHOR}}}`,
 ].join("");
 
 /** A width's key: the hoisted rules are shared by every menu at one width. */
@@ -171,7 +185,9 @@ function phoneWidthCss(width: Exclude<PhoneMenuWidth, "never">): string {
         `${panel}{color:var(--nx-pb-menu-panel-color);--nx-pb-menu-link-color:initial;--nx-pb-menu-link-background:initial}`,
         `@starting-style{${panel}:popover-open{opacity:0;transform:translateY(-8px)}}`,
         `${menu}[${OPENS}="full"]>[${PANEL}]{inset:0;height:100vh;height:100dvh;max-height:none}`,
-        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:anchor(bottom);bottom:0;height:auto;max-height:none}}`,
+        // Never above the window's top: a header scrolled away would put
+        // "Close" and the first links off screen.
+        `@supports ${ANCHOR_SUPPORT}{${menu}[${OPENS}="below"]>[${PANEL}]{top:max(0px,anchor(bottom));bottom:0;height:auto;max-height:none}}`,
         `${panel}>[${CLOSE}]{display:flex;align-items:center;margin-block:0 .5rem;margin-inline:auto 0;min-height:44px;min-width:44px}`,
         `${panel}>ul{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:0}`,
         `${panel} ul a,${panel} summary{min-height:44px}`,
