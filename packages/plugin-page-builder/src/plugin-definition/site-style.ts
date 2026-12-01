@@ -9,6 +9,7 @@ import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import type { PluginRoute } from "@nextlyhq/plugin-sdk";
 
 import { classUsageIndex } from "../class-usage-reconcile";
+import { PAGES_SLUG } from "../collections/pages";
 import { declaredSingleSlugs } from "../declared-singles";
 import { BLOCKS_TYPE, onceAsked } from "../fields/blocksField";
 import { registerRetiredSpacingOptionCleanup } from "../retired-spacing-option";
@@ -28,7 +29,11 @@ import {
   siteLocales as siteLocalesOf,
   siteStyleRoute,
 } from "../site-style-route";
-import { suppliedVariableIds } from "../site-style-storage";
+import { judgeStarterAtStart } from "../site-style-starter";
+import {
+  SITE_STYLE_SLUG,
+  suppliedVariableIds,
+} from "../site-style-storage";
 import { storedDocumentsOnTransaction } from "../stored-documents-on-transaction";
 import { tokenUsageIndex } from "../token-usage";
 import {
@@ -200,4 +205,41 @@ export function routesForSiteStyle(
         }),
     }),
   };
+}
+
+/**
+ * The design starter's boot step: whether this database was empty (no
+ * account, no page), read as the system and awaited by `onReady`, and on a
+ * new site a creating read of the design record once the boot is done
+ * (`site-style-starter`).
+ */
+export function judgeDesignStarter(
+  ctx: InitContext,
+  def: Definition
+): Promise<void> {
+  const pages = ctx.self.collections[PAGES_SLUG];
+  const slug = ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG;
+  return judgeStarterAtStart(def.state, {
+    facts: async () => {
+      const accounts = await ctx.services.users.listUsers(
+        { pagination: { limit: 1 } },
+        {}
+      );
+      return {
+        accounts: accounts.pagination.total > 0,
+        // A host that contributes no pages collection has no page.
+        pages:
+          pages !== undefined &&
+          (await ctx.services.ownCollections.count(pages)) > 0,
+      };
+    },
+    createRecord: async () => {
+      // Imported at call time, for the reason `defaultLayoutDeps` gives:
+      // this entry reaches a browser bundle.
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      const nextly = await getCachedNextly();
+      return nextly.findSingle({ slug, overrideAccess: true });
+    },
+    warn: (message, meta) => ctx.logger.warn(message, meta),
+  });
 }

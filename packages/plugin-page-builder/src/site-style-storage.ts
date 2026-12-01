@@ -819,7 +819,13 @@ export function siteStyleSingle(
    * The in-use check a write dropping a variable is judged by, once the
    * plugin is installed; absent, such a write is not judged.
    */
-  variablesInUse?: () => VariablesInUseCheck | undefined
+  variablesInUse?: () => VariablesInUseCheck | undefined,
+  /**
+   * The variables the record holds when it is first created: a new site's
+   * starter values (`site-style-starter`), or nothing. Read by core only
+   * when it creates the row, so a stored record is never changed by it.
+   */
+  firstTokens?: () => unknown
 ): SingleConfig {
   return defineSingle({
     slug: SITE_STYLE_SLUG,
@@ -865,6 +871,7 @@ export function siteStyleSingle(
         name: "tokens",
         label: "Design tokens",
         validate: refusing(raw => checkStoredTokens(raw, policy)),
+        ...(firstTokens === undefined ? {} : { defaultValue: firstTokens }),
         admin: {
           description:
             'A token set: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the token\'s stable identity — set it once and a later rename of `name` leaves every page that references the token working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a colour is listed under and `order` the identities of the colours in the order they are listed, both display-only. `builtInColoursShown: false` leaves the built-in colours the site does not use out of the Design panel and the colour pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
