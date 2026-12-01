@@ -1,7 +1,7 @@
 /**
  * The parts of a text style as Design's editor reads and writes them: the
- * devices its size is set for, its case, its letter spacing with its unit,
- * and its font.
+ * devices its size is set for and the size one with none follows, its
+ * case, and its letter spacing with its unit.
  */
 import {
   BASE_BREAKPOINT,
@@ -12,7 +12,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   followedSize,
-  fontChoiceOf,
   letterSpacingParts,
   letterSpacingValue,
   partAt,
@@ -145,14 +144,5 @@ describe("its letter spacing", () => {
     });
     expect(letterSpacingParts("1px")).toEqual({ amount: "1", unit: "px" });
     expect(letterSpacingParts(undefined)).toEqual({ amount: "", unit: "em" });
-  });
-});
-
-describe("its font", () => {
-  it("is the Body font, the Headings font, or a family the site loads", () => {
-    expect(fontChoiceOf({ $token: "font.body" })).toBe("body");
-    expect(fontChoiceOf({ $token: "font.heading" })).toBe("heading");
-    expect(fontChoiceOf("Inter, sans-serif")).toBe("Inter, sans-serif");
-    expect(fontChoiceOf(undefined)).toBe("");
   });
 });

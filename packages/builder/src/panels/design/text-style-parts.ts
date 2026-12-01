@@ -2,9 +2,8 @@
  * The parts of a text style as Design's Text → "Text styles" editor reads
  * and writes them: its size for each device (Desktop, then the site's own
  * devices) and the size a device with none of its own follows, its case
- * in the author's words, its letter spacing with a unit
- * (`em` unless another is typed), and its font as the Body font, the
- * Headings font or a family the site loads.
+ * as its buttons draw and name it, and its letter spacing with a unit
+ * (`em` unless another is typed).
  *
  * Pure, so the rules are testable without a DOM.
  *
@@ -12,7 +11,6 @@
  */
 import {
   BASE_BREAKPOINT,
-  isTokenRef,
   type BreakpointId,
   type BreakpointSet,
   type NodeStyles,
@@ -143,32 +141,6 @@ export function letterSpacingParts(value: StyleValue | undefined): {
     amount: `${sign === "-" ? "-" : ""}${amount}`,
     unit: unit.toLowerCase(),
   };
-}
-
-/** The Body and Headings fonts' variables, which a text style's font may follow. */
-const FONT_ROLE_TOKENS = {
-  body: "font.body",
-  heading: "font.heading",
-} as const;
-
-/**
- * Which font a text style uses: `body` or `heading` for a font role, the
- * stack it names for a family, or `""` for none.
- */
-export function fontChoiceOf(value: StyleValue | undefined): string {
-  if (isTokenRef(value)) {
-    if (value.$token === FONT_ROLE_TOKENS.body) return "body";
-    if (value.$token === FONT_ROLE_TOKENS.heading) return "heading";
-    return value.$token;
-  }
-  return typeof value === "string" ? value : "";
-}
-
-/** The value a font choice stores: a font role's variable, or the stack. */
-export function fontValueOf(choice: string): StyleValue {
-  if (choice === "body") return { $token: FONT_ROLE_TOKENS.body };
-  if (choice === "heading") return { $token: FONT_ROLE_TOKENS.heading };
-  return choice;
 }
 
 /** The address a part is written at: the normal state, at one device. */

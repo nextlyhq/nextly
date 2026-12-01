@@ -921,7 +921,8 @@ function CasePart({
       {/* Only for disabling the four buttons at once: the radio group
           inside is the one named group. */}
       <fieldset
-        className="nx-text-styles__case-buttons"
+        // The Fixed / Fluid switch's own fieldset, which draws nothing.
+        className="nx-size-modes__switch nx-text-styles__case-buttons"
         role="presentation"
         disabled={readOnly}
       >

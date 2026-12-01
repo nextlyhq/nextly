@@ -78,13 +78,6 @@
   min-width: 0;
 }
 
-.nx-text-styles__case-buttons {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
 .nx-text-styles__case-buttons .nx-segment {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
