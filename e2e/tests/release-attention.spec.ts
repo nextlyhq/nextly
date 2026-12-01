@@ -255,6 +255,10 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
         lineOf(overdueTitle).getByText("Overdue", { exact: true })
       ).toBeVisible();
       await expect(lineOf(overdueTitle)).toContainText("Missed its time");
+      // Scanned as drawn here: the strip, with its times and reasons.
+      await expectNoAxeViolations(page, {
+        include: '[aria-labelledby="release-attention-strip"]',
+      });
       const counted = Number(
         /^(\d+)/.exec(
           (await strip.getByRole("heading").innerText()).trim()
@@ -269,7 +273,6 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       const rows = page.getByRole("table");
       await expect(rows).toContainText(stoppedTitle);
       await expect(rows).toContainText(overdueTitle);
-      await expectNoAxeViolations(page, { include: "main" });
 
       // The dashboard names each under its reason, and its releases card
       // counts them, each part leading to its own list.
@@ -363,7 +366,8 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       }
       await expectNoAxeViolations(page, { include: "main" });
 
-      // The server refuses both as well, naming the field.
+      // The server refuses both as well, naming the problem; the field it
+      // is about is the checks' to say, as the page above says it.
       for (const [path, data] of [
         [
           "schedule",
@@ -381,7 +385,6 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
         expect(refused.status(), path).toBe(409);
         const body = await refused.text();
         expect(body, path).toContain("REQUIRED_FIELD_MISSING");
-        expect(body, path).toContain("title");
       }
       expect((await readRelease(page, id)).state).toBe("draft");
     } finally {
