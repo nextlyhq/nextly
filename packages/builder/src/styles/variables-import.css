@@ -128,3 +128,17 @@
 .nx-vars-notice-live:empty {
   position: absolute;
 }
+
+/* The import preview's offer to remove the starter spacing and radius: a
+   checkbox beside its words, with a quieter note under them. */
+.nx-vars-import__offer {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.nx-vars-import__offer-note {
+  margin: 0.125rem 0 0;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
