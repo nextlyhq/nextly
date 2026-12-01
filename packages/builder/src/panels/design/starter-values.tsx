@@ -28,6 +28,13 @@ import { STARTER_VALUE_WORDS } from "../../editor-words";
 
 import { lengthFamilyOf, type VariableEntry } from "./tokens-studio";
 import {
+  applyImport,
+  type ConflictChoice,
+  type ImportOptions,
+  type ImportPlan,
+  type ImportResult,
+} from "./tokens-transfer";
+import {
   usageState,
   type UsageState,
   type VariablesAccess,
@@ -316,6 +323,111 @@ function withoutStarters(
       ? {}
       : { order: tokens.order.filter(id => !removed.has(id)) }),
   };
+}
+
+/** A plan an import can be applied from. */
+type ReadyPlan = Extract<ImportPlan, { ok: true }>;
+
+/**
+ * The starter values an import of `plan` may remove from `into`: those the
+ * site holds as the host gave them that the file neither brings nor names,
+ * nor the site's own values name. One the file brings is the file's to
+ * settle, as a conflict or an update; one it names (a text style's
+ * `$token`, a `var()`) must be there for the file's to arrive.
+ */
+function removableStarters(
+  into: SiteTokenSet,
+  plan: ReadyPlan,
+  starter: readonly SiteToken[]
+): SiteToken[] {
+  const brought = new Set(plan.incoming.map(tokenIdentity));
+  return stillRemovable(
+    { tokens: { ...into, tokens: [...into.tokens, ...plan.incoming] } },
+    starter.filter(
+      value =>
+        !brought.has(tokenIdentity(value)) && startersUnchanged(into, [value])
+    ),
+    plan.extras
+  );
+}
+
+/**
+ * Those of `removable` nothing in `applied` or `incoming` names, beside
+ * them, by {@link withoutStartersIf}'s rule: judged with them in, whatever
+ * it keeps is named.
+ */
+function stillRemovable(
+  applied: { readonly tokens: SiteTokenSet },
+  removable: readonly SiteToken[],
+  incoming: unknown
+): SiteToken[] {
+  const ids = new Set(removable.map(tokenIdentity));
+  const judged = withoutStartersIf(
+    {
+      ...applied,
+      tokens: {
+        ...applied.tokens,
+        tokens: [
+          ...applied.tokens.tokens.filter(
+            token => !ids.has(tokenIdentity(token))
+          ),
+          ...removable,
+        ],
+      },
+    },
+    true,
+    { values: removable },
+    incoming
+  );
+  const left = new Set(judged.tokens.tokens.map(tokenIdentity));
+  return removable.filter(value => !left.has(tokenIdentity(value)));
+}
+
+/**
+ * The import planned again against the site without the starter values it
+ * may remove, for the preview while the offer is ticked. Planned against the
+ * whole site, a kit's own value under a starter's name (its "M" as
+ * `spacing.m`) is a name used twice, though the starter "M" goes with the
+ * same change.
+ */
+export function planWithoutStarters(
+  planned: ReadyPlan,
+  into: SiteTokenSet,
+  starter: readonly SiteToken[],
+  plan: (into: SiteTokenSet) => ImportPlan
+): ImportPlan {
+  return plan(
+    withoutStarters(into, removableStarters(into, planned, starter))
+  );
+}
+
+/**
+ * A ticked import: `plan` ({@link planWithoutStarters}) applied to the site
+ * as it is now without the starter values it may remove, so their names are
+ * free for the file's. A starter value anything the import leaves names is
+ * kept, where it was: the import is applied again with it in place, and a
+ * name it then shares with the file's is refused as any other.
+ */
+export function applyWithoutStarters(
+  plan: ReadyPlan,
+  into: SiteTokenSet,
+  choices: ReadonlyMap<string, ConflictChoice>,
+  options: ImportOptions,
+  starter: readonly SiteToken[]
+): ImportResult {
+  let removable = removableStarters(into, plan, starter);
+  for (;;) {
+    const applied = applyImport(
+      plan,
+      withoutStarters(into, removable),
+      choices,
+      options
+    );
+    if (!applied.ok) return applied;
+    const gone = stillRemovable(applied, removable, plan.extras);
+    if (gone.length === removable.length) return applied;
+    removable = gone;
+  }
 }
 
 /**
