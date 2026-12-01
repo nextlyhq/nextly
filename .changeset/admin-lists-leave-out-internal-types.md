@@ -30,6 +30,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The admin no longer lists a plugin's internal collections. The Content panel, the Content page, the command palette and the dashboard's Content card now read the signed-in reader's content types from one new read, `GET /api/admin-meta/content-menu`. It answers every collection and Single the reader may read and leaves out the ones the site or a plugin declares `internal: true`. Collections like the Forms plugin's "Submission sends", "Submission resends" and "Form uploads" no longer appear, and every place counts the same set.
+The admin no longer lists a plugin's internal collections. The Content panel, the Content page, the command palette and the dashboard's Content card now read the signed-in reader's content types from one new read, `GET /api/admin-meta/content-menu`. It answers every collection and Single the reader may read and leaves out the ones the site or a plugin declares `internal: true`. Collections like the Forms plugin's "Submission sends", "Submission resends" and "Form uploads" no longer appear, and every place counts the same set. The command palette and the dashboard's New button offer to create entries only in the types the Content menu lists.
 
 The general collection and Single lists (`/api/collections`, `/api/singles`) are unchanged and still answer internal collections to readers allowed to read them.
