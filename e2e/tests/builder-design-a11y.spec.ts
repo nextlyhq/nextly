@@ -6,7 +6,8 @@
  * Scanned: Colors, Text, Spacing and Styles with every group open; the
  * Paste colors box; the bar over several chosen colors; "Start from:" in a
  * new button style; a button style's editor with its sample; and the Style
- * guide, which takes the canvas's place, at a 1024px window. The style
+ * guide, which takes the canvas's place, at a 1280px window, the narrowest
+ * the editor opens in. The style
  * editor is in the Right panel beside it, which must fit too, its sample's
  * tiles included. The import's preview is scanned at 240px by
  * `builder-variables-import.spec.ts`.
@@ -168,6 +169,26 @@ function sideways(
   });
 }
 
+/**
+ * The style editor's sample shown whole: its frame of tiles not squeezed
+ * out of sight by the panel around it.
+ */
+async function expectSampleShown(page: Page, what: string): Promise<void> {
+  const sample = page.getByRole("region", {
+    name: "Sample of Outline in each state",
+  });
+  const [shown, tiles] = await sample.evaluate(region => [
+    region.getBoundingClientRect().height,
+    region.querySelector(".nx-style-sample__view")?.getBoundingClientRect()
+      .height ?? 0,
+  ]);
+  expect(tiles, `${what}: the sample has tiles to show`).toBeGreaterThan(20);
+  expect(
+    shown,
+    `${what}: the sample is as tall as its tiles`
+  ).toBeGreaterThanOrEqual(tiles);
+}
+
 async function expectFits(panel: Locator, what: string): Promise<void> {
   expect(await sideways(panel), `${what} fits its panel`).toEqual({
     scrolls: [],
@@ -291,18 +312,41 @@ for (const theme of ["light", "dark"] as const) {
         page.getByRole("complementary", { name: "Right panel" }),
         "the style editor"
       );
+      await expectSampleShown(page, "the style editor");
       await expectFits(panel, "the Design panel beside it");
       await expectNoAxeViolations(page, { include: ".nx-look-inspector" });
       await page.screenshot({
         path: test.info().outputPath(`design-240-style-editor-${theme}.png`),
       });
+
+      // The Right panel at its narrowest too: the sample's tiles still end
+      // inside it, and the capture shows them whole.
+      const right = page.getByRole("complementary", { name: "Right panel" });
+      const wide = Math.round((await right.boundingBox())?.width ?? 0);
+      await page
+        .getByRole("separator", { name: "Canvas and right panel" })
+        .focus();
+      await page.keyboard.press("End");
+      await expect
+        .poll(async () => Math.round((await right.boundingBox())?.width ?? 0))
+        .toBeLessThan(wide);
+      await expectFits(right, "the style editor at its narrowest");
+      await expectSampleShown(page, "the style editor at its narrowest");
+      const sample = page.getByRole("region", {
+        name: "Sample of Outline in each state",
+      });
+      await sample.scrollIntoViewIfNeeded();
+      await sample.screenshot({
+        path: test.info().outputPath(`sample-narrowest-${theme}.png`),
+      });
     });
 
-    test("the Style guide passes the scan at a 1024px window", async ({
+    test("the Style guide passes the scan at the editor's narrowest window", async ({
       page,
     }) => {
       await openNarrow(page, theme);
-      await page.setViewportSize({ width: 1024, height: 800 });
+      // 1280px: the narrowest window the editor opens in.
+      await page.setViewportSize({ width: 1280, height: 800 });
       await panelOf(page).getByRole("button", { name: "Style guide" }).click();
       const guide = page.getByRole("region", { name: "Style guide" });
       await expect(guide).toBeVisible();
@@ -313,7 +357,7 @@ for (const theme of ["light", "dark"] as const) {
       ).toBeVisible({ timeout: 20_000 });
       await expectNoAxeViolations(page, { include: "[data-style-guide]" });
       await page.screenshot({
-        path: test.info().outputPath(`design-1024-style-guide-${theme}.png`),
+        path: test.info().outputPath(`design-1280-style-guide-${theme}.png`),
       });
       await page.keyboard.press("Escape");
     });
