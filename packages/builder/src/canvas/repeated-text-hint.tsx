@@ -42,7 +42,7 @@ import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 import { shownRectOf } from "./block-shown-rect";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
-import { watchCanvasFor } from "./canvas-geometry-watch";
+import { watchCanvasFor, watchScreenBand } from "./canvas-geometry-watch";
 import { isElement } from "./dom-kind";
 import { onScreenOf, overlaySpaceOf } from "./geometry-dom";
 import { EDITING_ATTRIBUTE, elementWords } from "./use-inline-text";
@@ -231,7 +231,9 @@ function useHintPlace(
   const canvasFrame = useCanvasFrame();
   const { document } = editor;
   // Measured as the canvas's other plates over a block are
-  // (`shownRectOf`), again whenever the page or the canvas moves.
+  // (`shownRectOf`), again whenever the page or the canvas moves, and
+  // whenever what of the canvas is on screen moves (`watchScreenBand`): a
+  // host scroller scrolling a zoomed canvas moves the band it is kept in.
   React.useLayoutEffect(() => {
     const measure = () => {
       const element = layer.current;
@@ -248,7 +250,18 @@ function useHintPlace(
       );
     };
     measure();
-    return watchCanvasFor(() => layer.current, measure);
+    const stopCanvas = watchCanvasFor(() => layer.current, measure);
+    const element = layer.current;
+    const space =
+      element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
+    const stopBand =
+      space === null
+        ? undefined
+        : watchScreenBand(space.root, space.frame, measure);
+    return () => {
+      stopCanvas();
+      stopBand?.();
+    };
   }, [layer, shownId, document, canvasFrame]);
   return place;
 }

@@ -53,6 +53,26 @@ import type { InlineTextEditing } from "./use-inline-text";
 const render = (ui: React.ReactElement) =>
   renderIn(ui, { wrapper: ShortcutProvider });
 
+// The host's on-screen band, watched as the canvas's other overlays watch it:
+// its subscriptions are kept, so a case can say the band moved.
+const bandMoves = vi.hoisted(() => ({ calls: [] as (() => void)[] }));
+vi.mock("./canvas-geometry-watch", async original => {
+  const real = await original<typeof import("./canvas-geometry-watch")>();
+  return {
+    ...real,
+    watchScreenBand: (
+      _root: HTMLElement,
+      _frame: HTMLIFrameElement | null,
+      moved: () => void
+    ) => {
+      bandMoves.calls.push(moved);
+      return () => {
+        bandMoves.calls = bandMoves.calls.filter(each => each !== moved);
+      };
+    },
+  };
+});
+
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("@nextlyhq/ui", async original => ({
@@ -607,6 +627,50 @@ describe("its two answers", () => {
       />
     );
     expect(hint()).toBeNull();
+  });
+});
+
+describe("kept where the canvas shows it", () => {
+  it("is placed again when what of the canvas is on screen moves", () => {
+    bandMoves.calls = [];
+    render(
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
+    );
+    type("Hello");
+    const box = document.querySelector<HTMLElement>(
+      "[data-repeated-text-hint]"
+    );
+    const before = box?.style.top;
+    expect(bandMoves.calls.length).toBeGreaterThan(0);
+    // The host's scroller moves the page under the canvas: the block is now
+    // drawn lower than before, while the canvas itself stays put.
+    const lower = function (this: Element) {
+      return this.closest('[data-nx-node="t"]') === null
+        ? new DOMRect(0, 0, 640, 40)
+        : new DOMRect(0, 200, 640, 40);
+    };
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(
+      lower
+    );
+    vi.mocked(Element.prototype.getClientRects).mockImplementation(function (
+      this: Element
+    ) {
+      const boxes = [lower.call(this)];
+      return Object.assign(boxes, {
+        item: (i: number) => boxes[i] ?? null,
+      }) as unknown as DOMRectList;
+    });
+    act(() => {
+      for (const moved of bandMoves.calls) moved();
+    });
+    expect(
+      document.querySelector<HTMLElement>("[data-repeated-text-hint]")?.style
+        .top
+    ).not.toBe(before);
   });
 });
 
