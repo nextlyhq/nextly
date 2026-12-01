@@ -213,6 +213,10 @@ test.describe("a block style's sample", () => {
       "aria-label",
       "Outline, Pressed"
     );
+    // The Button's own defaults are drawn though no button is on the page:
+    // the sample compiles them for its own block.
+    expect(await tileStyle(page, "base", "padding-left")).not.toBe("0px");
+    expect(await tileStyle(page, "base", "display")).not.toBe("inline");
     const was = await tileBackgrounds(page);
 
     await chooseState(page, "Hover");
