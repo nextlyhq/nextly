@@ -659,7 +659,7 @@ describe("values a pixel drag must not overwrite", () => {
 
     expect(live?.undoDepth).toBe(0);
     expect(stored("margin", "blockStart")).toEqual({ $token: "space-4" });
-    expect(screen.getByRole("status").textContent).toMatch(/token/i);
+    expect(screen.getByRole("status").textContent).toMatch(/variable/i);
   });
 
   it("refuses auto, which is how a block is centred", () => {
@@ -785,7 +785,7 @@ describe("a side the gesture cannot write", () => {
     expect(live?.undoDepth).toBe(0);
     expect(stored("margin", "blockStart")).toBeUndefined();
     expect(stored("margin", "inlineStart")).toEqual({ $token: "space-4" });
-    expect(screen.getByRole("status").textContent).toMatch(/token/i);
+    expect(screen.getByRole("status").textContent).toMatch(/variable/i);
   });
 
   /*

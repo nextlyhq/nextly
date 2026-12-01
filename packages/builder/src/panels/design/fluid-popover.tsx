@@ -27,6 +27,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { boxInFrameViewport } from "../../canvas/geometry-dom";
 import { FLUID_WORDS, fluidSentence } from "../../editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
@@ -348,7 +349,8 @@ function useBesideEditor(link: React.RefObject<HTMLElement | null>): {
             from?.closest<HTMLElement>('[role="dialog"]') ??
             from ??
             document.body;
-          return editor.getBoundingClientRect();
+          const box = boxInFrameViewport(editor);
+          return new DOMRect(box.x, box.y, box.width, box.height);
         },
         // Where the popover listens for the scrolls that move the editor.
         get contextElement(): HTMLElement | undefined {
