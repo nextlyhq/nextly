@@ -11,16 +11,20 @@
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import {
+  emptyPostTitle,
   leaveReleasesAsTheRunnerWould,
   type RunnerOutcome,
 } from "./support/release-states";
 import {
   cancel,
+  ok,
   post,
   publishNow,
+  readRelease,
   release,
   schedule,
 } from "./support/releases-api";
@@ -173,4 +177,203 @@ test("each owner of an overdue release is told in their own bell, and sees no on
     for (const { id } of seeded) await cancel(page, id).catch(() => undefined);
     for (const owner of owners) await owner.context.close();
   }
+});
+
+/**
+ * A release stopped by the server itself, and one left overdue, followed
+ * into every place that should tell people: the strip at the top of
+ * Releases, its Needs attention tab and count, the dashboard's cards, and
+ * each release's own page with why it is there.
+ *
+ * The stop is the server's own: a post in a scheduled release loses its
+ * required title (written, as no request can save that; see
+ * `emptyPostTitle`), and the next save of the post is the event on which the
+ * server stops the release, records it and tells its owner. Overdue still
+ * needs the runner held back, so it is left as the runner would leave it.
+ */
+test.describe("a stopped and an overdue release, followed everywhere", () => {
+  /** Save a change to a post's draft, as the editor's Save draft does. */
+  async function saveDraft(page: Page, postId: string): Promise<void> {
+    await ok(
+      await page.request.patch(
+        `/admin/api/collections/posts/entries/${postId}`,
+        { data: { excerpt: "Edited after scheduling", _overwrite: true } }
+      )
+    );
+  }
+
+  test("the server stops a release whose post lost a required value, and both releases show where they should, with their reasons", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const stamp = Date.now().toString(36);
+    const stoppedTitle = `Stopped by its post ${stamp}`;
+    const overdueTitle = `Left overdue ${stamp}`;
+    const brokenPost = await post(page, `stopped-${stamp}`);
+    const stopped = await release(page, stoppedTitle, brokenPost);
+    const overdue = await release(
+      page,
+      overdueTitle,
+      await post(page, `overdue-${stamp}`)
+    );
+    try {
+      for (const id of [stopped, overdue]) {
+        await schedule(page, id, new Date(Date.now() + 40 * DAY), "UTC");
+      }
+      // The post loses its title after the release was scheduled, and a
+      // save of it is the event the server stops the release on.
+      await emptyPostTitle(page, brokenPost);
+      expect((await readRelease(page, stopped)).state).toBe("scheduled");
+      await saveDraft(page, brokenPost);
+      await expect
+        .poll(async () => (await readRelease(page, stopped)).state)
+        .toBe("blocked");
+      await leaveReleasesAsTheRunnerWould(page, [
+        { id: overdue, outcome: "overdue" },
+      ]);
+
+      // The strip names both, each with when it was due and why it is
+      // there, and its count is the tab's.
+      await gotoAdmin(page, "/releases");
+      const strip = page.getByRole("region", {
+        name: /^\d+ releases? needs? attention$/,
+      });
+      const lineOf = (title: string) =>
+        strip
+          .getByRole("listitem")
+          .filter({ has: page.getByRole("link", { name: title }) });
+      await expect(lineOf(stoppedTitle)).toContainText("Stopped");
+      await expect(lineOf(stoppedTitle)).toContainText("Was due");
+      await expect(lineOf(stoppedTitle)).toContainText(
+        "1 document needs a fix"
+      );
+      await expect(lineOf(overdueTitle)).toContainText("Overdue");
+      await expect(lineOf(overdueTitle)).toContainText("Missed its time");
+      const counted = Number(
+        /^(\d+)/.exec(
+          (await strip.getByRole("heading").innerText()).trim()
+        )?.[1]
+      );
+      const tab = page.getByRole("tab", { name: /^Needs attention/ });
+      await expect(tab).toContainText(String(counted));
+      await tab.click();
+      const rows = page.getByRole("table");
+      await expect(rows).toContainText(stoppedTitle);
+      await expect(rows).toContainText(overdueTitle);
+      await expectNoAxeViolations(page, { include: "main" });
+
+      // The dashboard names each under its reason, and its releases card
+      // counts them, each part leading to its own list.
+      await gotoAdmin(page, "");
+      await expect(
+        page
+          .getByRole("list", { name: "Stopped releases" })
+          .getByRole("link", { name: stoppedTitle })
+      ).toHaveAttribute("href", new RegExp(`/admin/releases/${stopped}$`));
+      await expect(
+        page
+          .getByRole("list", { name: "Overdue releases" })
+          .getByRole("link", { name: overdueTitle })
+      ).toHaveAttribute("href", new RegExp(`/admin/releases/${overdue}$`));
+      const card = page.getByTestId("release-attention");
+      await expect(
+        card.getByRole("link", { name: /stopped$/ })
+      ).toHaveAttribute("href", /tab=attention&reason=stopped$/);
+      await expect(
+        card.getByRole("link", { name: /overdue$/ })
+      ).toHaveAttribute("href", /tab=attention&reason=overdue$/);
+
+      // The stopped release's page says it stopped, why, and that the
+      // server stopped it; and holds Reschedule back until the post is fixed.
+      await gotoAdmin(page, `/releases/${stopped}`);
+      const main = page.getByRole("main");
+      await expect(
+        main.getByText("This release stopped and won't run on its own.")
+      ).toBeVisible();
+      await expect(
+        main.getByText("1 needs a fix. Once fixed, schedule it again.")
+      ).toBeVisible();
+      await expect(
+        main
+          .getByRole("group", { name: /^Posts/ })
+          .getByText("Missing a required field: title")
+      ).toBeVisible();
+      await expect(
+        main.getByText("Stopped: a document had a problem that would stop it")
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /^Reschedule/ })
+      ).toBeDisabled();
+      await expectNoAxeViolations(page, { include: "main" });
+
+      // The overdue release's page says it is overdue and when it was due.
+      await gotoAdmin(page, `/releases/${overdue}`);
+      const header = main.locator("header").first();
+      await expect(header.getByText("Overdue", { exact: true })).toBeVisible();
+      await expect(header.getByText(/^Was due/)).toBeVisible();
+      await expect(
+        main.getByText("This release missed its time and hasn't gone live.")
+      ).toBeVisible();
+      await expect(
+        main.getByText("Publish it now, or reschedule it.")
+      ).toBeVisible();
+      await expectNoAxeViolations(page, { include: "main" });
+    } finally {
+      for (const id of [stopped, overdue]) {
+        await cancel(page, id).catch(() => undefined);
+      }
+    }
+  });
+
+  test("Schedule and Publish now are refused for a release whose post misses a required field, which is named", async ({
+    page,
+  }) => {
+    const stamp = Date.now().toString(36);
+    const brokenPost = await post(page, `missing-${stamp}`);
+    const id = await release(page, `Missing a title ${stamp}`, brokenPost);
+    try {
+      await emptyPostTitle(page, brokenPost);
+
+      await gotoAdmin(page, `/releases/${id}`);
+      const main = page.getByRole("main");
+      await expect(
+        main
+          .getByRole("group", { name: /^Posts/ })
+          .getByText("Missing a required field: title")
+      ).toBeVisible();
+      for (const name of [/^Schedule/, /^Publish now/]) {
+        const button = page.getByRole("button", { name });
+        await expect(button).toBeDisabled();
+        // The reason is the button's description, so it is heard with it.
+        await expect(button).toHaveAccessibleDescription(
+          "Fix the document marked below first."
+        );
+      }
+      await expectNoAxeViolations(page, { include: "main" });
+
+      // The server refuses both as well, naming the field.
+      for (const [path, data] of [
+        [
+          "schedule",
+          {
+            at: new Date(Date.now() + 40 * DAY).toISOString(),
+            timezone: "UTC",
+          },
+        ],
+        ["publish", {}],
+      ] as const) {
+        const refused = await page.request.post(
+          `/admin/api/releases/${id}/${path}`,
+          { data }
+        );
+        expect(refused.status(), path).toBe(409);
+        const body = await refused.text();
+        expect(body, path).toContain("REQUIRED_FIELD_MISSING");
+        expect(body, path).toContain("title");
+      }
+      expect((await readRelease(page, id)).state).toBe("draft");
+    } finally {
+      await cancel(page, id).catch(() => undefined);
+    }
+  });
 });
