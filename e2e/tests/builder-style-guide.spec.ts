@@ -323,15 +323,14 @@ test.describe("the style guide", () => {
       .locator("..");
     const guideHead = guide(page).locator("header");
     for (const head of [designHead, guideHead]) {
-      const tops = await head.evaluate(element =>
-        [...element.children].map(
-          child =>
-            child.getBoundingClientRect().top +
-            child.getBoundingClientRect().height / 2
-        )
-      );
+      const middles: number[] = [];
+      for (const part of await head.locator(":scope > *").all()) {
+        const box = await part.boundingBox();
+        if (box !== null) middles.push(box.y + box.height / 2);
+      }
       // Every part on one line: their middles within a few pixels.
-      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(6);
+      expect(middles.length).toBeGreaterThan(1);
+      expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(6);
     }
     // The guide's sentence gives way, its whole text kept on hover.
     await expect(
