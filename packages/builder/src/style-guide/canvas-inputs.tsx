@@ -37,18 +37,18 @@ export interface CanvasInputs {
   readonly canvasRoot: HTMLElement;
 }
 
-interface CanvasInputsSlot {
-  readonly inputs: CanvasInputs | undefined;
-  readonly publish: (inputs: CanvasInputs | undefined) => void;
-}
+/** Where the canvas hands its inputs to: nowhere outside a shell. */
+type Publish = (inputs: CanvasInputs | undefined) => void;
 
-/** Outside a shell: nothing published, and nowhere to publish to. */
-const NO_SLOT: CanvasInputsSlot = {
-  inputs: undefined,
-  publish: () => undefined,
-};
-
-const CanvasInputsContext = React.createContext<CanvasInputsSlot>(NO_SLOT);
+/**
+ * Two contexts, so the canvas, which only hands its inputs over, is never
+ * drawn again because it did: the way to publish never changes, and only
+ * the views reading the inputs follow them.
+ */
+const PublishContext = React.createContext<Publish>(() => undefined);
+const CanvasInputsContext = React.createContext<CanvasInputs | undefined>(
+  undefined
+);
 
 /**
  * What the canvas draws the page with, or nothing while no canvas is drawn
@@ -57,7 +57,7 @@ const CanvasInputsContext = React.createContext<CanvasInputsSlot>(NO_SLOT);
  * @experimental Settles with the views that draw the site's look.
  */
 export function useCanvasInputs(): CanvasInputs | undefined {
-  return React.useContext(CanvasInputsContext).inputs;
+  return React.useContext(CanvasInputsContext);
 }
 
 /**
@@ -71,17 +71,19 @@ export function CanvasInputsHost({
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const [inputs, publish] = React.useState<CanvasInputs | undefined>(undefined);
-  const slot = React.useMemo(() => ({ inputs, publish }), [inputs]);
   return (
-    <CanvasInputsContext.Provider value={slot}>
-      {children}
-    </CanvasInputsContext.Provider>
+    <PublishContext.Provider value={publish}>
+      <CanvasInputsContext.Provider value={inputs}>
+        {children}
+      </CanvasInputsContext.Provider>
+    </PublishContext.Provider>
   );
 }
 
 /**
  * Hands the canvas's inputs over while it is drawn, again whenever one of
- * them changes, and takes them back as it goes. Called by the canvas.
+ * them changes, and takes them back as it goes. Called by the canvas, the
+ * one canvas an editor draws.
  */
 export function usePublishCanvasInputs(
   root: React.RefObject<HTMLElement | null>,
@@ -89,7 +91,7 @@ export function usePublishCanvasInputs(
   siteStyles: CanvasProps["siteStyles"],
   render: CanvasProps["render"]
 ): void {
-  const { publish } = React.useContext(CanvasInputsContext);
+  const publish = React.useContext(PublishContext);
   React.useEffect(() => {
     const canvasRoot = root.current;
     if (canvasRoot === null) return;

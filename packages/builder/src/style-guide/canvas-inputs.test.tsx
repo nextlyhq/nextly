@@ -7,7 +7,11 @@ import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 import { Canvas } from "../canvas/canvas";
 import { BuilderShell } from "../shell/builder-shell";
 
-import { useCanvasInputs } from "./canvas-inputs";
+import {
+  CanvasInputsHost,
+  useCanvasInputs,
+  usePublishCanvasInputs,
+} from "./canvas-inputs";
 
 afterEach(() => {
   cleanup();
@@ -29,6 +33,9 @@ const PAGE = {
   kind: "page",
   nodes: [{ id: "a", type: "acme/leaf", version: 1, props: {} }],
 } as never;
+
+/** One site sheet, kept, as a host's memoised one is. */
+const SHEET = { breakpoints: [] } as never;
 
 /** What a view drawing the site's look reads, said as text. */
 function Reader(): React.JSX.Element {
@@ -93,5 +100,23 @@ describe("what the canvas draws the page with", () => {
   it("is nothing outside an editor", () => {
     render(<Reader />);
     expect(screen.getByTestId("read").textContent).toBe("nothing");
+  });
+
+  it("draws the canvas once per change: handing its inputs over doesn't draw it again", () => {
+    let draws = 0;
+    function Publisher(): React.JSX.Element {
+      draws += 1;
+      const root = React.useRef<HTMLDivElement>(null);
+      usePublishCanvasInputs(root, PAGE, SHEET, undefined);
+      return <div ref={root} className={CANVAS_ROOT_CLASS} />;
+    }
+    render(
+      <CanvasInputsHost>
+        <Publisher />
+        <Reader />
+      </CanvasInputsHost>
+    );
+    expect(screen.getByTestId("read").textContent).toContain("root canvas");
+    expect(draws).toBe(1);
   });
 });
