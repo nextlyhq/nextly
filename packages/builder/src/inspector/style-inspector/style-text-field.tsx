@@ -856,7 +856,7 @@ function numberHint(leaf: Extract<StyleLeaf, { kind: "number" }>): string {
 const BOUND = new Intl.NumberFormat("en-US");
 
 /** A hint at the form this leaf takes, from the catalog rather than a list here. */
-export function placeholderFor(control: StyleControl): string {
+function placeholderFor(control: StyleControl): string {
   const { leaf } = control;
   // None for a length: an empty one shows nothing, or the value in force
   // where one reaches it, never an example number, which reads as a value

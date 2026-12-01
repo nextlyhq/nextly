@@ -43,6 +43,7 @@ import {
   InheritedTag,
   InheritedValue,
   plainInherited,
+  type PlainInherited,
 } from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
@@ -385,8 +386,7 @@ export function StyleControlField({
     }),
     rendered
   );
-  // Said under the field instead, its box left empty: see `InheritedNote`.
-  const inherited = plain?.note === undefined ? plain?.shown : undefined;
+  const inherited = shownInBox(plain);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -485,11 +485,9 @@ export function StyleControlField({
                 <InheritedName.Provider
                   value={namedInField ? variable?.label : undefined}
                 >
-                  <InheritedSource.Provider value={inheritedFrom?.full}>
+                  <InheritedSource.Provider value={fullSource(inheritedFrom)}>
                     {/* The tag again, for a field drawing it in its box. */}
-                    <InheritedTag.Provider
-                      value={answer?.jump === undefined ? inheritedFrom : undefined}
-                    >
+                    <InheritedTag.Provider value={tagInBox(answer, inheritedFrom)}>
                     {/* Several paths in one edit, for a control that sets more than its own. */}
                     <FieldPathWrites.Provider value={writes.commitPaths}>
                       <FieldValue
@@ -516,7 +514,7 @@ export function StyleControlField({
                 </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
-            <InheritedNote note={plain?.note} />
+            <InheritedNote plain={plain} />
             {/* With an inherited variable's code name, which shows only
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
@@ -648,12 +646,36 @@ function clearsItself(
  * name where it comes from, so no source tag is drawn in the box.
  */
 function InheritedNote({
-  note,
+  plain,
 }: {
-  note: string | undefined;
+  plain: PlainInherited | undefined;
 }): React.JSX.Element | null {
-  if (note === undefined) return null;
-  return <p className="nx-style-inspector__inherited-note">{note}</p>;
+  if (plain?.note === undefined) return null;
+  return <p className="nx-style-inspector__inherited-note">{plain.note}</p>;
+}
+
+/**
+ * What an empty field's box shows of the value in force: nothing where the
+ * words are said under it instead (see {@link InheritedNote}).
+ */
+function shownInBox(plain: PlainInherited | undefined): string | undefined {
+  return plain?.note === undefined ? plain?.shown : undefined;
+}
+
+/** A source in full, as the tag's tooltip says it. */
+function fullSource(words: SourceTagWords | undefined): string | undefined {
+  return words?.full;
+}
+
+/**
+ * The tag a field draws in its box: none where the row offers a jump to the
+ * source instead, which names it.
+ */
+function tagInBox(
+  answer: ProvenanceAnswer | undefined,
+  words: SourceTagWords | undefined
+): SourceTagWords | undefined {
+  return answer?.jump === undefined ? words : undefined;
 }
 
 /** The id a field's refusal is said under, or none while nothing is refused. */

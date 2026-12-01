@@ -300,7 +300,7 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
-      {compact ? null : <InFieldTag {...shownTag} />}
+      <InFieldTag {...shownTag} />
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
           None in a side of the box, or where the caller lists them itself. */}
@@ -330,10 +330,12 @@ function useInFieldTag(
   typing: boolean
 ): { words: SourceTagWords | undefined; held: boolean } {
   const words = React.useContext(InheritedTag);
-  const shown = stored === undefined && inherited !== undefined;
+  const compact = React.useContext(CompactSides);
+  const shown = !compact && stored === undefined && inherited !== undefined;
   const last = React.useRef<SourceTagWords | undefined>(undefined);
+  // None on a side of the box, which has no room for one.
   if (shown) last.current = words;
-  else if (!typing) last.current = undefined;
+  else if (compact || !typing) last.current = undefined;
   return shown
     ? { words, held: false }
     : { words: last.current, held: true };
