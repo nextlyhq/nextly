@@ -16,6 +16,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { pngBuffer } from "./support/media-files";
 import { createEntry } from "./support/runtime-collection";
 import { uniqueTag } from "./support/accounts";
 import { waitForShellAnswers } from "./support/shell-geometry";
@@ -120,17 +121,28 @@ const resetCounts = (page: Page): Promise<void> =>
 const railLink = (page: Page, name: RegExp) =>
   page.getByRole("navigation").first().getByRole("link", { name });
 
-/** Hold Media's list read until `release` is called. */
-async function holdMediaList(page: Page): Promise<() => void> {
+const MEDIA_LIST = /\/admin\/api\/media(\?|$)/;
+
+/**
+ * Hold Media's list reads until the returned release is awaited, which lets
+ * every held read through and stops holding, so a read made later goes
+ * straight to the server.
+ */
+async function holdMediaList(page: Page): Promise<() => Promise<void>> {
   const held: Route[] = [];
   let releasing = false;
-  await page.route(/\/admin\/api\/media(\?|$)/, route => {
+  await page.route(MEDIA_LIST, route => {
     if (releasing) return route.continue();
     held.push(route);
   });
-  return () => {
+  return async () => {
     releasing = true;
-    for (const route of held.splice(0)) void route.continue();
+    await page.unroute(MEDIA_LIST);
+    // A read the page gave up on while held is gone; letting it through
+    // fails, and is nothing to wait for.
+    await Promise.all(
+      held.splice(0).map(route => route.continue().catch(() => {}))
+    );
   };
 }
 
@@ -160,6 +172,18 @@ test("the frame re-renders once per change of screen, not once per thing a scree
     excerpt: "A post the frame is counted around.",
   });
 
+  // A picture of its own, so Media has a tile to draw on any database.
+  const uploaded = await page.request.post("/admin/api/media", {
+    multipart: {
+      file: {
+        name: `frame-renders-${tag}.png`,
+        mimeType: "image/png",
+        buffer: pngBuffer(90, 0, { width: 64, height: 48 }),
+      },
+    },
+  });
+  expect(uploaded.ok(), await uploaded.text()).toBe(true);
+
   await countFrameRenders(page);
   await gotoAdmin(page, "/dashboard");
   await waitForShellAnswers(page);
@@ -170,7 +194,7 @@ test("the frame re-renders once per change of screen, not once per thing a scree
     await expect(page).toHaveURL(/\/admin\/media/);
   });
   await step(page, "Media's list released", async () => {
-    release();
+    await release();
     await expect(
       page.locator('div[role="button"][data-row-id]').first()
     ).toBeVisible({ timeout: 30_000 });
