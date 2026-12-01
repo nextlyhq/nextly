@@ -196,14 +196,18 @@ describe("the style guide in the editor", () => {
     expect(deleted).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves Escape to an editor open over it", () => {
+  it("leaves Escape to an editor open over it, and not to one that is closed", () => {
     render(shell());
     fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
     const editor = document.createElement("div");
     editor.setAttribute("role", "dialog");
+    editor.setAttribute("data-state", "open");
     document.body.append(editor);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.getByRole("region", { name: "Style guide" })).toBeTruthy();
+    editor.setAttribute("data-state", "closed");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Style guide" })).toBeNull();
     editor.remove();
   });
 

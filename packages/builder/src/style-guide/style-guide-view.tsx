@@ -44,9 +44,17 @@ function jumpTo(scroller: HTMLElement | null, id: string): void {
   section?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
 }
 
-/** A popup, menu or dialog open over the editor, which Escape closes first. */
-const LAYER =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/**
+ * A popup, menu or dialog open over the editor, which Escape closes first:
+ * open ones only, as the editor's own Escape reads a modal, since a closed
+ * one may stay in the page.
+ */
+const LAYER = [
+  '[role="dialog"][data-state="open"]',
+  '[role="alertdialog"][data-state="open"]',
+  '[role="menu"][data-state="open"]',
+  '[role="listbox"][data-state="open"]',
+].join(", ");
 
 /** The editor's keys that act on the selected block, held while it's hidden. */
 const HELD_KEYS = [
