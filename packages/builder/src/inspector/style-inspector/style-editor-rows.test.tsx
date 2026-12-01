@@ -236,7 +236,13 @@ describe("a block style, edited on its own", () => {
     editBlockStyle("core/button");
     expect(insideItsParent()).toBeNull();
     expect(addable()).toEqual(
-      expect.arrayContaining(["flexGrow", "flexShrink", "flexBasis", "alignSelf", "order"])
+      expect.arrayContaining([
+        "flexGrow",
+        "flexShrink",
+        "flexBasis",
+        "alignSelf",
+        "order",
+      ])
     );
   });
 });
@@ -397,5 +403,54 @@ describe("the block types wearing a shared style", () => {
     ]);
     expect(wearerTypes(page, [CARD], "c-card")).toEqual(["core/button"]);
     expect(wearerTypes(page, [CARD], "c-other")).toEqual([]);
+  });
+});
+
+/**
+ * Letter case's four choices, as the Text section draws them: each named in
+ * the text style editor's words, drawn as the letters it makes.
+ */
+function letterCase(): { name: string; drawn: string }[] {
+  const section = document.querySelector('[data-section="typography"]');
+  const group = within(section as HTMLElement).getByRole("radiogroup", {
+    name: /^Letter case/,
+  });
+  return within(group)
+    .getAllByRole("radio")
+    .map(radio => ({
+      name: radio.getAttribute("aria-label") ?? "",
+      drawn: radio.textContent ?? "",
+    }));
+}
+
+const CASES = [
+  { name: "As typed", drawn: "Aa" },
+  { name: "Uppercase", drawn: "AA" },
+  { name: "Lowercase", drawn: "aa" },
+  { name: "Capitalize", drawn: "Aa Bb" },
+];
+
+describe("Letter case and Letter spacing, up front in Text", () => {
+  it("in a Button's block style editor", () => {
+    editBlockStyle("core/button");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+    expect(letterCase()).toEqual(CASES);
+  });
+
+  it("in a Heading's block style editor", () => {
+    editBlockStyle("core/heading");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+  });
+
+  it("in a shared style's editor", () => {
+    editSharedStyle(pageOf([nodeOf("b1", "core/button", ["c-card"])]), "b1");
+    const text = rowsOf("typography");
+    expect(text).toContain("letterSpacing");
+    expect(text).toContain("textTransform");
+    expect(letterCase()).toEqual(CASES);
   });
 });

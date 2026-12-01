@@ -284,25 +284,8 @@ export interface NotBuiltYet {
   readonly behindButtonUntilThen?: readonly string[];
 }
 
-/** Every core block, in registration order. */
-const ALL = Object.keys(CORE_BLOCK_FAMILIES);
-
-/** The blocks that have a group in the agreed table. */
-function blocksWith(group: string): string[] {
-  return ALL.filter(block =>
-    standardGroupsOf(block).some(each => each.group === group)
-  );
-}
-
-/** What isn't built yet, each in one place. */
-export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
-  {
-    change: "Letter case and Letter spacing up front in Text",
-    blocks: blocksWith("Text"),
-    group: "Text",
-    rows: ["letterSpacing", "textTransform"],
-  },
-];
+/** What isn't built yet, each in one place: everything agreed is built. */
+export const NOT_BUILT_YET: readonly NotBuiltYet[] = [];
 
 /** The groups one core block shows today: the agreed ones less what isn't built. */
 export function groupsToday(

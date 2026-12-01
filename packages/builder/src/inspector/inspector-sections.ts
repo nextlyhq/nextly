@@ -213,11 +213,13 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["lineHeight", "common"],
       ["color", "common"],
       ["textAlign", "common"],
+      // Letter spacing and Letter case up front, as in a text style's own
+      // editor: an author reaches for them as often as for the weight.
+      ["letterSpacing", "common"],
+      ["textTransform", "common"],
       // A list's own marker is chosen with "List as"; a custom one is a CSS
       // detail, added from "Add CSS property" and drawn there once set.
       ["listStyleType", "more"],
-      ["letterSpacing", "more"],
-      ["textTransform", "more"],
       ["fontStyle", "more"],
       ["textDecoration", "more"],
       ["linkColor", "more"],
