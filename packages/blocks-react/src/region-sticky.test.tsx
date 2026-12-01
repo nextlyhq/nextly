@@ -13,7 +13,9 @@
  * banner) is `e2e/tests/menu-header-floating.spec.ts`.
  */
 import {
+  COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
+  regionDocument,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 import { createElement, Fragment, type ReactElement } from "react";
@@ -71,42 +73,79 @@ const sticky = (at = "base", state = "base") => ({
   },
 });
 
-/** The header's region and the page, as a site draws them. */
+/** A region's document placing the header, and the header's blocks. */
+function placed(header: BlockDocument) {
+  return {
+    document: regionDocument([{ area: "header", componentId: "site-header" }]),
+    definitions: new Map([
+      ["site-header", { ...header, kind: "component" } as BlockDocument],
+    ]),
+  };
+}
+
+/**
+ * The header's region and the page, as a site draws them: the region's
+ * document places the header component, whose blocks are its definition.
+ */
 function drawn(header: BlockDocument, area: "header" | "footer" = "header") {
   const shared = { blocks, context: createStandaloneContext({}) };
+  const region = { area, componentId: "site-header" } as const;
   return drawWithRegions({
-    regions: [
-      {
-        region: { area, componentId: "region" },
-        document: header,
-        prepared: null,
-      },
-    ],
+    regions: [{ region, document: regionDocument([region]), prepared: null }],
     page: { ...shared, document: documentOf([text("intro", "Welcome")]) },
     shared,
     siteStyles: undefined,
-    definitions: new Map(),
+    definitions: placed(header).definitions,
   });
 }
 
+/** Whether a header placed as the site places it holds a Sticky block. */
+const sticks = (header: BlockDocument): boolean => {
+  const { document, definitions } = placed(header);
+  return holdsStickyBlock(document, definitions);
+};
+
 describe("which headers hold a Sticky block", () => {
   it("is a header whose top-level blocks include one that is Sticky, at any screen size or state", () => {
-    expect(holdsStickyBlock(documentOf([bar(sticky())]))).toBe(true);
+    expect(sticks(documentOf([bar(sticky())]))).toBe(true);
+    expect(
+      sticks(documentOf([text("notice", "Free delivery"), bar(sticky())]))
+    ).toBe(true);
+    expect(sticks(documentOf([bar(sticky("tablet"))]))).toBe(true);
+    expect(sticks(documentOf([bar(sticky("base", "hover"))]))).toBe(true);
+  });
+
+  it("reads the blocks of the component the region places, and of a component placed at its top", () => {
+    // The region's own document holds only the placed component.
+    expect(
+      holdsStickyBlock(placed(documentOf([bar(sticky())])).document, new Map())
+    ).toBe(false);
+    // A header whose top block is itself a placed component.
+    const inner = documentOf([bar(sticky())]);
+    const outer = documentOf([
+      {
+        id: "placed-bar",
+        type: COMPONENT_INSTANCE_TYPE,
+        version: 1,
+        props: { componentId: "bar-component" },
+      },
+    ]);
+    const { document, definitions } = placed(outer);
     expect(
       holdsStickyBlock(
-        documentOf([text("notice", "Free delivery"), bar(sticky())])
+        document,
+        new Map([
+          ...definitions,
+          ["bar-component", { ...inner, kind: "component" } as BlockDocument],
+        ])
       )
     ).toBe(true);
-    expect(holdsStickyBlock(documentOf([bar(sticky("tablet"))]))).toBe(true);
-    expect(holdsStickyBlock(documentOf([bar(sticky("base", "hover"))]))).toBe(
-      true
-    );
   });
 
   it("is not a header with no Sticky block, nor one whose Sticky block sits deeper than its top level", () => {
-    expect(holdsStickyBlock(documentOf([bar()]))).toBe(false);
+    expect(sticks(documentOf([bar()]))).toBe(false);
     expect(
-      holdsStickyBlock(
+      sticks(
         documentOf([
           bar({
             base: {
@@ -119,7 +158,7 @@ describe("which headers hold a Sticky block", () => {
     // Deeper, it sticks inside its own top-level block, as CSS says, and
     // the header around it is drawn as before.
     expect(
-      holdsStickyBlock(
+      sticks(
         documentOf([
           {
             ...bar(),
@@ -131,11 +170,9 @@ describe("which headers hold a Sticky block", () => {
       )
     ).toBe(false);
     // Malformed styles are read as no position at all.
-    expect(holdsStickyBlock(documentOf([bar({ base: "sticky" })]))).toBe(false);
+    expect(sticks(documentOf([bar({ base: "sticky" })]))).toBe(false);
     expect(
-      holdsStickyBlock(
-        documentOf([bar({ base: { base: { position: "sticky" } } })])
-      )
+      sticks(documentOf([bar({ base: { base: { position: "sticky" } } })]))
     ).toBe(false);
   });
 });
