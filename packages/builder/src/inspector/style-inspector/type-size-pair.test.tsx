@@ -117,7 +117,7 @@ function pickTypeSize(name: RegExp): void {
   // The field's saved-values button, "◇ n" beside it.
   fireEvent.click(
     field("fontSize").getByRole("button", {
-      name: /^Saved type sizes \(\d+\)$/,
+      name: /^Saved type sizes: \d+$/,
     })
   );
   fireEvent.click(screen.getByRole("option", { name }));

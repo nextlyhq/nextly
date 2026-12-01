@@ -759,7 +759,9 @@ test.describe("block styles in the Styles tab", () => {
       .getByRole("list", { name: "Image styles" })
       .getByRole("button", { name: /^Framed(,|$)/ })
       .click();
-    await expect(page.getByRole("group", { name: "Editing Framed" })).toBeVisible();
+    await expect(
+      page.getByRole("group", { name: "Editing Framed" })
+    ).toBeVisible();
     await openSize();
     await expect(row("objectFit")).toBeVisible();
     await expect(row("objectPosition")).toBeVisible();

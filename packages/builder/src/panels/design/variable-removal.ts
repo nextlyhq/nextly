@@ -9,15 +9,21 @@
  */
 import {
   sameSiteToken,
+  tokenDisplayLabel,
+  tokenIdentity,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { VARIABLE_LOSS_WORDS } from "../../editor-words";
+import {
+  COLOUR_SELECTION_WORDS,
+  VARIABLE_LOSS_WORDS,
+} from "../../editor-words";
 
 import { removeToken, type VariableEntry } from "./tokens-studio";
 import {
   variableRemoval,
+  variableStatus,
   type VariableReach,
   type VariableRemoval,
 } from "./variable-usage";
@@ -155,4 +161,82 @@ export function withoutParts(
     .map(part => part.at)
     .sort((a, b) => b - a)
     .reduce(removeToken, tokens);
+}
+
+/** One chosen colour, by identity, with the name an author knows it by. */
+export interface NamedColour {
+  readonly identity: string;
+  readonly name: string;
+}
+
+/** A chosen colour Remove… keeps, with why in words that name it. */
+export interface ColourStays extends NamedColour {
+  readonly why: string;
+  /**
+   * Why it stays: built in, or used by the page open now (saved or not),
+   * so never sent to be removed; or known to be used elsewhere, which the
+   * clean-up is still asked about, to name where.
+   */
+  readonly kind: "built-in" | "page" | "used";
+}
+
+/**
+ * What "Remove…" does with several chosen colours, as far as the editor can
+ * tell before it asks: a built-in colour is never removed, and one known to
+ * be used stays, named with how widely; the rest go. Every colour but a
+ * built-in one is still sent to the clean-up, which judges each again just
+ * before its write: one found used is kept and named with where it is used,
+ * and one whose use is still unread is left to it.
+ */
+export function removalOfSeveral(
+  tokens: SiteTokenSet,
+  identities: readonly string[],
+  builtIn: (identity: string) => boolean,
+  reachOf: ((identity: string) => VariableReach | undefined) | undefined,
+  /** The colours the open page uses, its unsaved edits included. */
+  onPage: ReadonlySet<string> = new Set()
+): { readonly go: NamedColour[]; readonly stay: ColourStays[] } {
+  const byIdentity = new Map(
+    tokens.tokens.map(token => [tokenIdentity(token), token])
+  );
+  const go: NamedColour[] = [];
+  const stay: ColourStays[] = [];
+  for (const identity of identities) {
+    const token = byIdentity.get(identity);
+    if (token === undefined) continue;
+    const name = tokenDisplayLabel(token);
+    const reach = reachOf?.(identity);
+    if (builtIn(identity)) {
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.builtInStays(name),
+        kind: "built-in",
+      });
+    } else if (onPage.has(identity)) {
+      // The site's count reads saved pages only: an edit not saved yet may
+      // be all that uses it, and removing it would leave the page pointing
+      // at nothing.
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.pageStays(name),
+        kind: "page",
+      });
+    } else if (variableRemoval(reach) === "in-use") {
+      const used = variableStatus(reach);
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.usedStays(
+          name,
+          used.charAt(0).toLowerCase() + used.slice(1)
+        ),
+        kind: "used",
+      });
+    } else {
+      go.push({ identity, name });
+    }
+  }
+  return { go, stay };
 }
