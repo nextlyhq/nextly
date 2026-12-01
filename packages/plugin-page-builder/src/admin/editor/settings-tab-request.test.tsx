@@ -35,15 +35,6 @@ describe("the settings tab request", () => {
     expect(result.current.takeSite()).toBe(false);
   });
 
-  it("forgets Site settings' ask when Page settings closes before taking it", () => {
-    const { result } = renderHook(() => useSettingsTabRequestState(vi.fn()));
-    act(() => result.current.askSite());
-    // Closed before the site's settings were read: the ask ends with it, so
-    // a later opening of Page settings brings no Site settings by itself.
-    act(() => result.current.noteClosed());
-    expect(result.current.takeSite()).toBe(false);
-  });
-
   it("counts each close of Page settings", () => {
     const { result } = renderHook(() => useSettingsTabRequestState(vi.fn()));
     expect(result.current.closed).toBe(0);

@@ -24,7 +24,15 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getBrandingCss } from "nextly/config";
-import { useContext, type ReactElement, type ReactNode } from "react";
+import {
+  StrictMode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -260,6 +268,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
 import { ManageSetsContext } from "./manage-sets";
 import {
   SettingsTabRequestContext,
+  useSettingsTabRequestState,
   type SettingsTabRequest,
 } from "./settings-tab-request";
 const { SettingsDialog } = await import("./settings-dialog");
@@ -365,11 +374,13 @@ function show({
       </form>
     </SettingsTabRequestContext.Provider>
   );
-  const { rerender } = render(element());
+  const { rerender, unmount } = render(element());
   reshow = () => rerender(element());
   return {
     onOpenChange,
     reopen: () => rerender(element(true)),
+    close: () => rerender(element(false)),
+    unmount,
   };
 }
 
@@ -1376,6 +1387,85 @@ describe("Site settings", () => {
     cleanup();
     show({ request: { ...siteAsked(), takeSite: vi.fn(() => false) } });
     expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
+  });
+
+  it("ends the ask when Page settings closes before the read answers", async () => {
+    siteRead = undefined;
+    const request = siteAsked();
+    const { close, reopen } = show({ request });
+    expect(request.takeSite).not.toHaveBeenCalled();
+    close();
+    await waitFor(() => expect(request.takeSite).toHaveBeenCalledTimes(1));
+    // Opened again some other way, with the read answering: no Site settings.
+    siteRead = MANAGER;
+    reopen();
+    await new Promise(settle => setTimeout(settle, 20));
+    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
+  });
+
+  it("ends the ask when Page settings goes away while open, before the read answers", async () => {
+    siteRead = undefined;
+    const request = siteAsked();
+    const { unmount } = show({ request });
+    unmount();
+    await waitFor(() => expect(request.takeSite).toHaveBeenCalledTimes(1));
+    expect(request.takeSite.mock.results[0]?.value).toBe(true);
+  });
+
+  it("keeps the ask through React's development replay of a mount, and opens once the read answers", async () => {
+    siteRead = undefined;
+    // The editor's own request, asked for Site settings as the command
+    // search asks, under StrictMode, which runs each effect's clean-up and
+    // the effect again on mount.
+    function Editor(): ReactElement {
+      const [open, setOpen] = useState(false);
+      const request = useSettingsTabRequestState(() => setOpen(true));
+      const asked = useRef(false);
+      useEffect(() => {
+        if (asked.current) return;
+        asked.current = true;
+        request.askSite();
+      }, [request]);
+      // Drawn afresh for each opening, as the editor draws Page settings.
+      return (
+        <SettingsTabRequestContext.Provider value={request}>
+          {open ? (
+            <SettingsDialog
+              open
+              onOpenChange={setOpen}
+              returnFocus={() => null}
+              kind="page"
+              pageTitle="Pricing"
+              fieldName="layout"
+              share={{ title: "Who we are" }}
+              breakpoints={{
+                value: { viewport: [], container: [] },
+                onSave: vi.fn(),
+                status: "ready",
+                refresh: vi.fn(),
+              }}
+            />
+          ) : null}
+        </SettingsTabRequestContext.Provider>
+      );
+    }
+    const { rerender } = render(
+      <StrictMode>
+        <Editor />
+      </StrictMode>
+    );
+    await screen.findByRole("dialog", { name: "Page settings · Pricing" });
+    await new Promise(settle => setTimeout(settle, 20));
+    // The site's settings read answers: this author may change them.
+    siteRead = MANAGER;
+    rerender(
+      <StrictMode>
+        <Editor />
+      </StrictMode>
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Site settings" })
+    ).toBeTruthy();
   });
 
   it("closes, and its way in goes, when the permission goes away", async () => {
