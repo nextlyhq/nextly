@@ -123,8 +123,14 @@ test("a type size picked for a heading is stored as a reference, and follows the
     const sizesButton = inspector.getByRole("button", {
       name: /^Saved type sizes \(\d+\)$/,
     });
-    // Its text is the count; the ◇ before it is drawn by its style.
+    // Its text is the count; the ◇ before it is drawn by its style, and
+    // is drawn there in the browser.
     await expect(sizesButton).toHaveText(/^\d+$/);
+    expect(
+      await sizesButton.evaluate(
+        element => getComputedStyle(element, "::before").content
+      )
+    ).toContain("◇");
     await expect(
       inspector.getByRole("combobox", { name: "Unit for Font size" })
     ).toBeVisible();
