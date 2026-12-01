@@ -230,6 +230,23 @@ describe("an empty Letter spacing", () => {
     expect(onCommit).toHaveBeenLastCalledWith("0.05em");
   });
 
+  it("steps by a hundredth of an em on the arrow keys, a tenth with Shift", () => {
+    // A whole em per press threw the letters a whole letter apart.
+    const { input, onCommit } = letterSpacing("0.05em");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(onCommit).toHaveBeenLastCalledWith("0.06em");
+    fireEvent.keyDown(input, { key: "ArrowUp", shiftKey: true });
+    expect(onCommit).toHaveBeenLastCalledWith("0.16em");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(onCommit).toHaveBeenLastCalledWith("0.15em");
+  });
+
+  it("keeps whole steps for letter spacing in px", () => {
+    const { input, onCommit } = letterSpacing("2px");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(onCommit).toHaveBeenLastCalledWith("3px");
+  });
+
   it("keeps the unit a stored value is written in", () => {
     const { unit } = letterSpacing("2px");
     expect(unit.textContent).toBe("px");

@@ -267,10 +267,11 @@ export function NumericField({
         // The unit shown in the suffix is left out of the field.
         {...suffixedText(control, unit, unitMenu.isKeyword, showUnits)}
         onStep={(draft, delta) => {
+          const value = withDefaultUnit(control.leaf, draft, unit) ?? draft;
           const next = steppedValue(
             control.leaf,
-            withDefaultUnit(control.leaf, draft, unit) ?? draft,
-            delta
+            value,
+            delta * stepScale(control.leaf.cssProperty, value)
           );
           // `undefined` means this value cannot be stepped or the result would
           // be refused, so the key does nothing rather than writing a value the
@@ -729,7 +730,12 @@ function useNumericLabelScrub({
   const write = writeWith(commitText);
   const owning = useLabelScrub({
     origin: scrubOrigin(control.leaf, draft, unit, inherited),
-    at: (from, delta) => scrubbedValue(control.leaf, from, delta),
+    at: (from, delta) =>
+      scrubbedValue(
+        control.leaf,
+        from,
+        delta * stepScale(control.leaf.cssProperty, from)
+      ),
     draft,
     show: text => {
       // Shown as a value, not as typing, so the unit stays beside it.
@@ -800,6 +806,18 @@ function unitActs(
     );
   }
   return measurement !== undefined || isKeyword || CSS_NUMBER.test(text);
+}
+
+/**
+ * How much of a unit one arrow step or one pixel of a label drag is, where a
+ * whole one is too coarse: letter spacing in em moves by a hundredth (a
+ * tenth with Shift), since a whole em sets the letters a whole letter apart.
+ * One everywhere else.
+ */
+function stepScale(cssProperty: string, value: StyleValue): number {
+  return cssProperty === "letter-spacing" && measurementOf(value)?.unit === "em"
+    ? 0.01
+    : 1;
 }
 
 /**
