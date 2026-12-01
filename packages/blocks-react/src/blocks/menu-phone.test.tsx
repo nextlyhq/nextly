@@ -354,7 +354,9 @@ describe("core/menu's phone menu on the published page", () => {
     window.document.body.innerHTML = html;
     // Each streamed part moved into its place, as React's own script does
     // in a browser, so the header's blocks sit in their landmark.
-    for (const held of window.document.querySelectorAll("div[hidden][id^='S:']")) {
+    for (const held of window.document.querySelectorAll(
+      "div[hidden][id^='S:']"
+    )) {
       const slot = window.document.getElementById(`B:${held.id.slice(2)}`);
       slot?.replaceWith(...held.childNodes);
       held.remove();
@@ -455,7 +457,9 @@ describe("core/menu's panel on its own background", () => {
 
   it("reaches from under the header to the window's bottom, so every link can be scrolled to", async () => {
     const css = phoneRules(await drawn(documentOf()));
-    expect(css).toContain("top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto");
+    expect(css).toContain(
+      "top:max(0px,anchor(bottom,0px),anchor(--nx-site-header-region bottom,0px));bottom:0;height:auto"
+    );
     expect(css).toContain("max-height:100dvh");
   });
 
