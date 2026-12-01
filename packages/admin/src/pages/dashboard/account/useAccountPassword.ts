@@ -78,8 +78,22 @@ export interface AccountPassword {
   /** A failure that belongs to no field (signed out, too many tries, …). */
   formError: string | null;
   changing: boolean;
+  /**
+   * The change went through: every session has ended. Shown in place of the
+   * form, so the person is told even when signing this browser out fails.
+   */
+  changed: boolean;
+  /**
+   * The field to move focus to: the first one wrong after a send the browser
+   * or the server refused, so a keyboard or screen-reader user lands on the
+   * field and hears its message. A new object for each refusal.
+   */
+  focusRequest: { field: PasswordField } | null;
   submit: () => void;
 }
+
+/** The form's fields, top to bottom. */
+const FIELDS = Object.keys(EMPTY) as PasswordField[];
 
 export function useAccountPassword(): AccountPassword {
   const t = useT();
@@ -92,10 +106,14 @@ export function useAccountPassword(): AccountPassword {
   // The server's answer about one field, kept until that field changes.
   const [refused, setRefused] = useState<PasswordErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{
+    field: PasswordField;
+  } | null>(null);
 
   const found = passwordChangeErrors(values, t);
   const errors: PasswordErrors = {};
-  for (const field of Object.keys(EMPTY) as PasswordField[]) {
+  for (const field of FIELDS) {
     const message =
       refused[field] ?? (shown.has(field) ? found[field] : undefined);
     if (message !== undefined) errors[field] = message;
@@ -119,9 +137,13 @@ export function useAccountPassword(): AccountPassword {
   }
 
   function submit(): void {
-    if (change.isPending) return;
-    setShown(new Set(Object.keys(EMPTY) as PasswordField[]));
-    if (Object.keys(found).length > 0) return;
+    if (change.isPending || changed) return;
+    setShown(new Set(FIELDS));
+    const firstWrong = FIELDS.find(field => found[field] !== undefined);
+    if (firstWrong !== undefined) {
+      setFocusRequest({ field: firstWrong });
+      return;
+    }
     setFormError(null);
     change.mutate(
       {
@@ -131,17 +153,23 @@ export function useAccountPassword(): AccountPassword {
       {
         // Every session the account held has ended, this one with them:
         // signed out at once, with the reason, rather than left on a page
-        // whose next request would fail.
-        onSuccess: () =>
-          void logout({ message: t("nextly.account.passwordChanged") }),
+        // whose next request would fail. The section says so first, and
+        // keeps saying it if the sign-out itself cannot reach the server,
+        // so the form is never offered again for a password already changed.
+        onSuccess: () => {
+          setChanged(true);
+          void logout({ message: t("nextly.account.passwordChanged") });
+        },
         onError: error => {
           const refusal = passwordChangeRefusal(error);
           if (refusal === "current-password") {
             setRefused({
               currentPassword: t("nextly.account.currentPasswordWrong"),
             });
+            setFocusRequest({ field: "currentPassword" });
           } else if (refusal === "password-rules") {
             setRefused({ newPassword: t("nextly.account.passwordRefused") });
+            setFocusRequest({ field: "newPassword" });
           } else {
             // What failed, then the server's own reason when it gave one
             // (too many requests, a session that already ended, …).
@@ -161,6 +189,8 @@ export function useAccountPassword(): AccountPassword {
     errors,
     formError,
     changing: change.isPending,
+    changed,
+    focusRequest,
     submit,
   };
 }

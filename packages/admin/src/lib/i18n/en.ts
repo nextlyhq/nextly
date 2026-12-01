@@ -115,6 +115,7 @@ export const en = {
   "nextly.account.passwordChanged":
     "Your password was changed, and every session was signed out. Sign in with your new password.",
   "nextly.account.passwordChangeFailed": "Your password could not be changed.",
+  "nextly.account.goToSignIn": "Go to sign in",
   "nextly.account.noPassword":
     "Your account has no password. You sign in through single sign-on, with its button on the sign-in page.",
 } as const;

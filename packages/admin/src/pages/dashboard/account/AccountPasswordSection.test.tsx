@@ -20,6 +20,10 @@ const state = vi.hoisted(() => ({
   /** How the server answers the next change; nothing is success. */
   refusal: null as null | { status: number; code: string; message: string },
   signedOut: [] as Array<{ message?: string } | undefined>,
+  /** The CSRF token the page holds; empty when none could be had. */
+  csrf: "csrf-token",
+  /** The next change waits on this before it answers, as a slow server. */
+  hold: null as Promise<void> | null,
 }));
 
 vi.mock("@admin/hooks/useApi", () => ({
@@ -40,7 +44,7 @@ vi.mock("@admin/hooks/useApi", () => ({
   }),
 }));
 vi.mock("@admin/lib/api/csrf", () => ({
-  csrfTokenForWrite: async () => "csrf-token",
+  csrfTokenForWrite: async () => state.csrf,
 }));
 vi.mock("@admin/lib/api/protectedApi", () => ({
   protectedApi: {
@@ -50,6 +54,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
         body,
         headers: (options as { headers?: unknown }).headers,
       });
+      if (state.hold) await state.hold;
       if (state.refusal) {
         const { status, code, message } = state.refusal;
         throw parseApiError({ error: { code, message } }, status);
@@ -58,6 +63,8 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
     },
   },
 }));
+// Records the sign-out and leaves the page where it is, as the real one does
+// when it cannot reach the server.
 vi.mock("@admin/hooks/useLogout", () => ({
   useLogout: () => async (opts?: { message?: string }) => {
     state.signedOut.push(opts);
@@ -71,6 +78,8 @@ afterEach(() => {
   state.sent = [];
   state.refusal = null;
   state.signedOut = [];
+  state.csrf = "csrf-token";
+  state.hold = null;
   resetPasswordRule();
 });
 
@@ -298,6 +307,87 @@ describe("the Password section", () => {
     expect(
       screen.queryByRole("button", { name: "Change password" })
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("the Password section, around a send", () => {
+  async function fillValid(user: ReturnType<typeof userEvent.setup>) {
+    await fill(user, {
+      current: "old-password",
+      next: "a-new-long-passphrase",
+      again: "a-new-long-passphrase",
+    });
+  }
+
+  it("says the password changed in place of the form, even while signing out cannot finish", async () => {
+    const user = userEvent.setup();
+    render(<AccountPasswordSection />);
+    await fillValid(user);
+    await submit(user);
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(
+      "Your password was changed, and every session was signed out."
+    );
+    expect(screen.getByRole("link", { name: "Go to sign in" })).toHaveAttribute(
+      "href",
+      "/admin/login"
+    );
+    expect(screen.queryByLabelText(CURRENT)).not.toBeInTheDocument();
+    expect(state.sent).toHaveLength(1);
+  });
+
+  it("sends one change however often it is pressed while sending, and keeps the focus", async () => {
+    let answer!: () => void;
+    state.hold = new Promise(resolve => (answer = resolve));
+    const user = userEvent.setup();
+    render(<AccountPasswordSection />);
+    await fillValid(user);
+    const button = screen.getByRole("button", { name: "Change password" });
+    await user.click(button);
+    const sending = await screen.findByRole("button", { name: "Changing…" });
+    expect(sending).toHaveFocus();
+    expect(sending).toHaveAttribute("aria-disabled", "true");
+    await user.click(sending);
+    await user.keyboard("{Enter}");
+    answer();
+
+    await screen.findByRole("status");
+    expect(state.sent).toHaveLength(1);
+  });
+
+  it("sends no token header when the page could get no token", async () => {
+    state.csrf = "";
+    const user = userEvent.setup();
+    render(<AccountPasswordSection />);
+    await fillValid(user);
+    await submit(user);
+
+    await waitFor(() => expect(state.sent).toHaveLength(1));
+    expect(state.sent[0].headers).toBeUndefined();
+  });
+
+  it("moves focus to the first field that is wrong when the form is refused", async () => {
+    const user = userEvent.setup();
+    render(<AccountPasswordSection />);
+    await fill(user, { current: "old-password", next: "short" });
+    await submit(user);
+
+    expect(screen.getByLabelText(NEW)).toHaveFocus();
+  });
+
+  it("moves focus to the current password when the server refuses it", async () => {
+    state.refusal = {
+      status: 400,
+      code: "PASSWORD_CHANGE_FAILED",
+      message: "Invalid email or password.",
+    };
+    const user = userEvent.setup();
+    render(<AccountPasswordSection />);
+    await fillValid(user);
+    await submit(user);
+
+    await waitFor(() => expect(screen.getByLabelText(CURRENT)).toHaveFocus());
   });
 });
 

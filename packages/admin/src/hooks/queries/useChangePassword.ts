@@ -29,7 +29,9 @@ const REFUSED = "PASSWORD_CHANGE_FAILED";
  * The server's two refusals, told apart by their public messages, since both
  * carry {@link REFUSED}. The server checks the current password before the
  * new one, so a refusal of the new password also says the current one was
- * right. Its route test pins both messages on the wire.
+ * right. Its route test pins both messages on the wire. The first is also
+ * what an account deactivated while signed in is answered, with nothing that
+ * tells it apart; such a person is signed out at their next request.
  */
 const WRONG_CURRENT_PASSWORD = "Invalid email or password.";
 const NEW_PASSWORD_REFUSED = "Validation failed.";

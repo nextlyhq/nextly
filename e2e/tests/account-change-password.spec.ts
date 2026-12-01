@@ -116,10 +116,14 @@ test.describe("changing your own password", () => {
       );
       await change.click();
       expect((await answered).status()).toBe(200);
+      // Said in the section, then in the sign-out's own message, which
+      // outlives the page: whichever is still drawn.
       await expect(
-        page.getByText(
-          "Your password was changed, and every session was signed out. Sign in with your new password."
-        )
+        page
+          .getByText(
+            "Your password was changed, and every session was signed out. Sign in with your new password."
+          )
+          .first()
       ).toBeVisible();
       await page.waitForURL(/\/admin\/login/);
 

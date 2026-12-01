@@ -128,8 +128,31 @@ export class UserAccountService extends BaseService {
     return {
       ...user,
       roleNames: await this.roleNamesOf(user.roles ?? []),
-      hasPassword: await this.hasPassword(userId),
+      hasPassword: await this.hasPasswordForProfile(userId),
     };
+  }
+
+  /**
+   * Whether the account has a password, for the profile. True when it cannot
+   * be read: the profile is still answered, as it is when the role names
+   * cannot be read, and the admin then offers the password change, which the
+   * server judges for itself. The failure is logged.
+   */
+  private async hasPasswordForProfile(
+    userId: number | string
+  ): Promise<boolean> {
+    try {
+      return await this.hasPassword(userId);
+    } catch (error) {
+      this.logger.warn(
+        "Whether the current user has a password could not be read.",
+        {
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+      return true;
+    }
   }
 
   /**

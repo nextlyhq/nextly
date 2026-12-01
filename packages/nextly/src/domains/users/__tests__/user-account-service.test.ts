@@ -305,6 +305,28 @@ describe("UserAccountService", () => {
       }
     );
 
+    it("still answers the profile when whether it has a password cannot be read", async () => {
+      getUserByIdData = [
+        {
+          id: "user-1",
+          email: "current@example.com",
+          emailVerified: null,
+          name: "Current User",
+          image: null,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ];
+      mockDb.query.users.findFirst.mockRejectedValue(new Error("db down"));
+
+      const user = await service.getCurrentUser("user-1");
+
+      expect(user.email).toBe("current@example.com");
+      expect(user.hasPassword).toBe(true);
+      expect(silentLogger.warn).toHaveBeenCalled();
+    });
+
     it("should throw NextlyError(NOT_FOUND) when user does not exist", async () => {
       getUserByIdData = [];
 

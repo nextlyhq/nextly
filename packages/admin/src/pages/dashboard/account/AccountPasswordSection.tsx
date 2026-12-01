@@ -17,9 +17,17 @@ import {
   FieldShell,
   Input,
 } from "@nextlyhq/ui";
-import { useState, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from "react";
 
 import { PasswordVisibilityToggle } from "@admin/components/shared/auth/PasswordVisibilityToggle";
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 import { currentPasswordRule } from "@admin/lib/password-rule";
@@ -37,12 +45,14 @@ function PasswordInput({
   label,
   description,
   autoComplete,
+  inputRef,
 }: {
   form: AccountPassword;
   field: PasswordField;
   label: string;
   description?: string;
   autoComplete: "current-password" | "new-password";
+  inputRef: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const [visible, setVisible] = useState(false);
   return (
@@ -54,6 +64,7 @@ function PasswordInput({
       {({ id, describedBy, invalid }) => (
         <div className="relative">
           <Input
+            ref={inputRef}
             id={id}
             aria-describedby={describedBy}
             aria-invalid={invalid}
@@ -62,7 +73,9 @@ function PasswordInput({
             value={form.values[field]}
             onChange={event => form.setValue(field, event.target.value)}
             onBlur={() => form.leave(field)}
-            disabled={form.changing}
+            // Read-only rather than disabled while the change is sent, so
+            // the focus a person is on stays there.
+            readOnly={form.changing}
             className="pr-10"
           />
           <PasswordVisibilityToggle
@@ -79,6 +92,44 @@ function PasswordInput({
 function ChangePasswordForm(): ReactElement {
   const t = useT();
   const form = useAccountPassword();
+  const currentRef = useRef<HTMLInputElement>(null);
+  const newRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const refs = {
+    currentPassword: currentRef,
+    newPassword: newRef,
+    confirmPassword: confirmRef,
+  };
+  // A refused send moves focus to the first field that is wrong, so its
+  // message, which the field names as its description, is what is heard.
+  // The refs never change; a new request is what moves focus.
+  const { focusRequest } = form;
+  useEffect(() => {
+    if (focusRequest === null) return;
+    const byField = {
+      currentPassword: currentRef,
+      newPassword: newRef,
+      confirmPassword: confirmRef,
+    };
+    byField[focusRequest.field].current?.focus();
+  }, [focusRequest, currentRef, newRef, confirmRef]);
+
+  if (form.changed) {
+    // Shown while the sign-out runs, and in its place if it cannot reach the
+    // server: the sessions have ended either way.
+    return (
+      <div role="status" className="space-y-2 text-sm">
+        <p>{t("nextly.account.passwordChanged")}</p>
+        <Link
+          href={ROUTES.LOGIN}
+          className="text-foreground underline underline-offset-2"
+        >
+          {t("nextly.account.goToSignIn")}
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <form
       id="account-password-form"
@@ -102,6 +153,7 @@ function ChangePasswordForm(): ReactElement {
         field="currentPassword"
         label={t("nextly.account.currentPassword")}
         autoComplete="current-password"
+        inputRef={refs.currentPassword}
       />
       <PasswordInput
         form={form}
@@ -111,15 +163,19 @@ function ChangePasswordForm(): ReactElement {
           min: currentPasswordRule().minLength,
         })}
         autoComplete="new-password"
+        inputRef={refs.newPassword}
       />
       <PasswordInput
         form={form}
         field="confirmPassword"
         label={t("nextly.account.confirmPassword")}
         autoComplete="new-password"
+        inputRef={refs.confirmPassword}
       />
       <div className="flex justify-end">
-        <Button type="submit" disabled={form.changing}>
+        {/* Not disabled while sending, which would drop the focus on it to
+            the page; a second press is ignored by the form instead. */}
+        <Button type="submit" aria-disabled={form.changing}>
           {form.changing
             ? t("nextly.account.changingPassword")
             : t("nextly.account.changePassword")}
