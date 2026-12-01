@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * The style guide is a view of the editor, never a page: on every configured
  * dialect, opening it over a canvas drawn with the site's real style asks
@@ -33,8 +32,9 @@ import {
   cleanup,
   fireEvent,
   render,
-  screen,
+  within,
 } from "@testing-library/react";
+import { JSDOM } from "jsdom";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -48,6 +48,7 @@ let current: TestNextly | undefined;
 afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
+  withoutBrowser();
   await current?.destroy();
   current = undefined;
 });
@@ -68,6 +69,45 @@ const PAGE = {
     },
   ],
 };
+
+/**
+ * A browser's globals, for drawing the editor once the server is up. Set only
+ * after the harness has booted, since the server's modules refuse to load
+ * where a browser's window exists.
+ */
+let browserKeys: string[] = [];
+
+function withBrowser(): void {
+  const { window } = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "http://localhost/admin",
+    pretendToBeVisual: true,
+  });
+  const globals = globalThis as Record<string, unknown>;
+  browserKeys = Object.getOwnPropertyNames(window).filter(
+    key => !(key in globals)
+  );
+  for (const key of browserKeys) {
+    globals[key] = (window as unknown as Record<string, unknown>)[key];
+  }
+  globals.window = window;
+  globals.document = window.document;
+  browserKeys.push("window", "document");
+  // jsdom measures nothing; the editor's panels watch sizes all the same.
+  class Unmeasured {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  (window as unknown as Record<string, unknown>).ResizeObserver = Unmeasured;
+  globals.ResizeObserver = Unmeasured;
+  browserKeys.push("ResizeObserver");
+}
+
+function withoutBrowser(): void {
+  const globals = globalThis as Record<string, unknown>;
+  for (const key of browserKeys) delete globals[key];
+  browserKeys = [];
+}
 
 function routeOf(t: TestNextly) {
   return createPublicBlocksPage({
@@ -148,8 +188,9 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly,
         defaults: HOST_DEFAULTS,
       });
+      withBrowser();
       const fetched = vi.spyOn(globalThis, "fetch");
-      render(
+      const { baseElement } = render(
         createElement(
           BuilderShell,
           { inspector: createElement(StyleGuideButton) },
@@ -160,11 +201,17 @@ describe.each(getConfiguredTestDialects())(
         )
       );
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+        fireEvent.click(
+          within(baseElement).getByRole("button", { name: "Style guide" })
+        );
       });
-      expect(screen.getByRole("region", { name: "Style guide" })).toBeTruthy();
+      expect(
+        within(baseElement).getByRole("region", { name: "Style guide" })
+      ).toBeTruthy();
       // Opening it asks the server for nothing, so it can store nothing.
       expect(fetched).not.toHaveBeenCalled();
+      cleanup();
+      withoutBrowser();
 
       expect(await siteNow(t)).toEqual(before);
       expect(before.addresses).not.toContain("style-guide");
