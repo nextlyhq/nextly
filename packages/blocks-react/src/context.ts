@@ -5,11 +5,9 @@ import type {
   BlockRenderArgs as EngineBlockRenderArgs,
   BlockDefinition as EngineBlockDefinition,
   ConditionIssue,
-  IconWearer,
   NamedQueryDeclaration,
   NamedQueryDefinition,
   RemotePatternInput,
-  StyleIcon,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
 
@@ -800,7 +798,12 @@ export interface PageContext {
    *
    * @experimental
    */
-  styleIcon?: (block: IconWearer) => StyleIcon | undefined;
+  styleIcon?: (block: {
+    readonly type: string;
+    readonly classes?: readonly string[] | undefined;
+  }) =>
+    | { readonly icon: string; readonly iconPlace: "before" | "after" }
+    | undefined;
   /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *
