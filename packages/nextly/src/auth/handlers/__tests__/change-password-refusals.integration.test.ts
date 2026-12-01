@@ -150,13 +150,33 @@ describe.each(getConfiguredTestDialects())(
       return String(row.hash);
     }
 
-    async function sessionCount(db: Db, userId: string): Promise<number> {
+    /** The account's sessions, by their refresh rows' ids. */
+    async function sessionIds(db: Db, userId: string): Promise<string[]> {
       const { refreshTokens } = getDialectTables();
       const rows = await db
         .select({ id: refreshTokens.id })
         .from(refreshTokens)
         .where(eq(refreshTokens.userId, userId));
-      return rows.length;
+      return rows.map(row => String(row.id)).sort();
+    }
+
+    /** Whose session `cookies` carry, as the session route reads it. */
+    async function signedInAs(
+      deps: ReturnType<typeof buildAuthRouterDeps>,
+      cookies: string
+    ): Promise<string | null> {
+      const res = await routeAuthRequest(
+        new Request(`${AUTH}/session`, {
+          method: "GET",
+          headers: { Origin: ORIGIN, cookie: cookies },
+        }),
+        "session",
+        deps
+      );
+      if (!res) throw new Error("the router did not answer the session read");
+      if (!res.ok) return null;
+      const body = (await res.json()) as { user?: { email?: string } | null };
+      return body.user?.email ?? null;
     }
 
     it.each([
@@ -180,7 +200,8 @@ describe.each(getConfiguredTestDialects())(
         const session = await signIn(deps, PASSWORD);
         expect(session.status).toBe(200);
         const hashBefore = await storedHash(db, userId);
-        expect(await sessionCount(db, userId)).toBe(1);
+        const sessionsBefore = await sessionIds(db, userId);
+        expect(sessionsBefore).toHaveLength(1);
 
         const res = await changePassword(deps, session.cookies, body);
 
@@ -191,7 +212,8 @@ describe.each(getConfiguredTestDialects())(
         // No cookie is cleared, so this browser stays signed in.
         expect(res.headers.getSetCookie()).toEqual([]);
         expect(await storedHash(db, userId)).toBe(hashBefore);
-        expect(await sessionCount(db, userId)).toBe(1);
+        // The same session, not one ended and another made in its place.
+        expect(await sessionIds(db, userId)).toEqual(sessionsBefore);
         expect((await signIn(deps, PASSWORD)).status).toBe(200);
       }
     );
@@ -199,8 +221,11 @@ describe.each(getConfiguredTestDialects())(
     it("an accepted change does change the password and end every session", async () => {
       const { userId, db, deps } = await signedUp();
       const session = await signIn(deps, PASSWORD);
-      await signIn(deps, PASSWORD);
-      expect(await sessionCount(db, userId)).toBe(2);
+      // A second browser, whose session is seen to work before the change.
+      const other = await signIn(deps, PASSWORD);
+      expect(other.status).toBe(200);
+      expect(await signedInAs(deps, other.cookies)).toBe(EMAIL);
+      expect(await sessionIds(db, userId)).toHaveLength(2);
       const hashBefore = await storedHash(db, userId);
 
       const res = await changePassword(deps, session.cookies, {
@@ -210,7 +235,8 @@ describe.each(getConfiguredTestDialects())(
 
       expect(res.status).toBe(200);
       expect(await storedHash(db, userId)).not.toBe(hashBefore);
-      expect(await sessionCount(db, userId)).toBe(0);
+      expect(await sessionIds(db, userId)).toEqual([]);
+      expect(await signedInAs(deps, other.cookies)).toBeNull();
       expect((await signIn(deps, PASSWORD)).status).not.toBe(200);
       expect((await signIn(deps, NEW_PASSWORD)).status).toBe(200);
     });
