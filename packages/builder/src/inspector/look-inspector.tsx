@@ -66,6 +66,7 @@ import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
   useLookTarget,
   type SharedStylesHost,
+  type StyleTarget,
 } from "./style-inspector/style-target";
 
 /** What the host lends the inspector while a look is edited on its own. */
@@ -236,6 +237,20 @@ function LookPlace({
 }
 
 /**
+ * What the look's controls edit: the look, held where it is an own look
+ * whose id another look or shared style carries, since a write by id would
+ * reach both; the bar then says why, and nothing is written.
+ */
+function heldTarget(
+  read: StyleTarget | undefined,
+  look: BlockLookRow
+): StyleTarget | undefined {
+  return read !== undefined && read.kind === "shared" && look.sharedId
+    ? { ...read, readOnly: SHARED_ID_REASON }
+    : read;
+}
+
+/**
  * The blocks on this page the edit reaches, marked on the canvas while the
  * look is edited. Over the page as the canvas draws it, components composed
  * in, so a block a placement draws is marked too. Keyed as JSON, which
@@ -269,12 +284,7 @@ export function LookInspector({
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
   const [state, setState] = useLookState(look);
-  // An own look whose id another look or shared style carries is held: a
-  // write by id would reach both, so the bar says why and nothing is written.
-  const target =
-    read !== undefined && read.kind === "shared" && look.sharedId
-      ? { ...read, readOnly: SHARED_ID_REASON }
-      : read;
+  const target = heldTarget(read, look);
   useReachMarks(canvasRoot, editor, library, look);
   const stand = React.useMemo(
     () => standInEditor(editor, look.blockType),
