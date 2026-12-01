@@ -120,20 +120,24 @@ test("a type size picked for a heading is stored as a reference, and follows the
     // The saved type sizes have their own button beside the field, "◇ N",
     // and the unit menu holds units only; Tab reaches the button from the
     // field.
-    const saved = inspector.getByRole("button", {
+    const sizesButton = inspector.getByRole("button", {
       name: /^Saved type sizes \(\d+\)$/,
     });
-    await expect(saved).toHaveText(/^◇ \d+$/);
+    await expect(sizesButton).toHaveText(/^◇ \d+$/);
     await expect(
       inspector.getByRole("combobox", { name: "Unit for Font size" })
     ).toBeVisible();
     await fontSize.focus();
     for (let step = 0; step < 4; step += 1) {
-      if (await saved.evaluate(element => element === document.activeElement))
+      if (
+        await sizesButton.evaluate(
+          element => element === document.activeElement
+        )
+      )
         break;
       await page.keyboard.press("Tab");
     }
-    await expect(saved).toBeFocused();
+    await expect(sizesButton).toBeFocused();
 
     // Enter opens the list below the field: the type size named as Design
     // names it, and only once, since its line height is not offered for a
@@ -144,7 +148,7 @@ test("a type size picked for a heading is stored as a reference, and follows the
     await expect(list.getByRole("option", { name: /^Display/ })).toHaveCount(1);
     const display = list.getByRole("option", { name: /^Display/ });
     await expect(display).toBeVisible();
-    const button = await saved.boundingBox();
+    const button = await sizesButton.boundingBox();
     const opened = await list.boundingBox();
     expect(opened?.y ?? 0).toBeGreaterThan(button?.y ?? Infinity);
     await expectNoAxeViolations(page, {
