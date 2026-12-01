@@ -515,6 +515,110 @@ describe("recorded links", () => {
   });
 });
 
+describe("a grant to include embedded drafts", () => {
+  // The grant is what lets a preview draw the drafts of what the page embeds
+  // (its header, footer and components). It travels SIGNED, so whoever holds
+  // the link cannot add it, and only where the mint asked for it, so a link
+  // made without it reads every embedded document published, as before.
+  it("is carried only when the mint asks for it", async () => {
+    const asked = await signPreviewToken(SCOPE, TEST_SECRET, {
+      generation: GENERATION,
+      minter: "minter-1",
+      embeddedDrafts: true,
+    });
+    const plain = await signPreviewToken(SCOPE, TEST_SECRET, {
+      generation: GENERATION,
+      minter: "minter-1",
+    });
+    const verify = async (token: string) =>
+      verifyPreviewToken(token, TEST_SECRET, { generation: GENERATION });
+
+    expect(await verify(asked.token)).toMatchObject({
+      valid: true,
+      scope: SCOPE,
+      embeddedDrafts: true,
+    });
+    const without = await verify(plain.token);
+    expect(without.valid).toBe(true);
+    expect(without).not.toHaveProperty("embeddedDrafts");
+  });
+
+  it("cannot be added to a link made without it", async () => {
+    // The attack: a reviewer handed an ordinary link writes the claim in.
+    const { token } = await signPreviewToken(SCOPE, TEST_SECRET, {
+      generation: GENERATION,
+      minter: "minter-1",
+    });
+    const [header, payload, signature] = token.split(".");
+    const decoded = JSON.parse(
+      Buffer.from(payload!, "base64url").toString("utf8")
+    ) as Record<string, unknown>;
+    decoded.emb = 1;
+    const forged = [
+      header,
+      Buffer.from(JSON.stringify(decoded)).toString("base64url"),
+      signature,
+    ].join(".");
+
+    expect(
+      await verifyPreviewToken(forged, TEST_SECRET, {
+        generation: GENERATION,
+      })
+    ).toEqual({ valid: false, reason: "invalid" });
+  });
+
+  it("refuses a grant claim it cannot read rather than guessing", async () => {
+    // Signed with the real derived key, so the refusal is about the claim.
+    const key = new Uint8Array(
+      hkdfSync("sha256", TEST_SECRET, "", "nextly:preview-token:v1", 32)
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const build = (emb: unknown) =>
+      new SignJWT({
+        col: SCOPE.collection,
+        eid: SCOPE.entryId,
+        mnt: "minter-1",
+        gen: GENERATION,
+        emb,
+      })
+        .setProtectedHeader({ alg: "HS256" })
+        .setAudience("nextly:preview")
+        .setIssuedAt(now)
+        .setExpirationTime(now + 60)
+        .sign(key);
+    const verify = async (token: string) =>
+      verifyPreviewToken(token, TEST_SECRET, { generation: GENERATION });
+
+    for (const emb of [true, "1", 0, 2]) {
+      expect(await verify(await build(emb)), JSON.stringify(emb)).toEqual({
+        valid: false,
+        reason: "invalid",
+      });
+    }
+    // Positive control: the claim as the signer writes it verifies.
+    expect(await verify(await build(1))).toMatchObject({
+      valid: true,
+      embeddedDrafts: true,
+    });
+  });
+
+  it("is refused at the mint for a Single, whose route never honours it", async () => {
+    // Asked for where nothing reads it, it would be a grant that silently
+    // does nothing; refused, the caller is told.
+    await expect(
+      signPreviewToken({ kind: "single", single: "homepage" }, TEST_SECRET, {
+        generation: GENERATION,
+        minter: "minter-1",
+        embeddedDrafts: true,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [expect.objectContaining({ path: "embeddedDrafts" })],
+      },
+    });
+  });
+});
+
 describe("the published verifier result", () => {
   it("still accepts the shape callers built before links were recorded", () => {
     // `PreviewVerifyResult` is exported, and a mock or adapter written against
