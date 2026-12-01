@@ -259,7 +259,7 @@ function useHintPlace(
         ? undefined
         : watchScreenBand(space.root, space.frame, measure);
     return () => {
-      stopCanvas();
+      stopCanvas?.();
       stopBand?.();
     };
   }, [layer, shownId, document, canvasFrame]);
