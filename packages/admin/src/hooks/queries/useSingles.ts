@@ -353,6 +353,9 @@ function clearSingleIdentityCaches(
 ): void {
   if (slugs.length === 0) return;
   void queryClient.invalidateQueries({ queryKey: singleKeys.lists() });
+  // The Content menu's answer lists the Singles too, under the collections' root, so a Single
+  // created or deleted is added to or taken off it.
+  void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
   for (const slug of slugs) {
     void queryClient.resetQueries({ queryKey: singleKeys.detail(slug) });
     void queryClient.resetQueries({ queryKey: singleKeys.schema(slug) });

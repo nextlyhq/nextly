@@ -10,14 +10,22 @@ import { describe, expect, it, vi } from "vitest";
 
 const fetchContentMenu = vi.hoisted(() => vi.fn());
 vi.mock("@admin/services/collectionApi", () => ({ fetchContentMenu }));
-const singleApi = vi.hoisted(() => ({ update: vi.fn() }));
+const singleApi = vi.hoisted(() => ({
+  update: vi.fn(),
+  create: vi.fn(),
+  deleteSingle: vi.fn(),
+}));
 vi.mock("@admin/services/singleApi", () => ({ singleApi }));
 
 import {
   useContentMenuCollections,
   useContentMenuSingles,
 } from "../useContentMenu";
-import { useUpdateSingle } from "../useSingles";
+import {
+  useCreateSingle,
+  useDeleteSingle,
+  useUpdateSingle,
+} from "../useSingles";
 
 function clientAndWrapper() {
   const client = new QueryClient({
@@ -66,6 +74,41 @@ describe("the content menu's cache", () => {
     await waitFor(() => expect(result.current.singles.data).toBeDefined());
     await act(async () => {
       await result.current.update.mutateAsync({ slug: "home", updates: {} });
+    });
+    await waitFor(() => expect(fetchContentMenu).toHaveBeenCalledTimes(2));
+  });
+
+  it("is asked again when a Single is created", async () => {
+    fetchContentMenu.mockReset();
+    fetchContentMenu.mockResolvedValue({ collections: [], singles: [] });
+    singleApi.create.mockResolvedValue({
+      message: "ok",
+      data: { slug: "faq" },
+    });
+    const { wrapper } = clientAndWrapper();
+    const { result } = renderHook(
+      () => ({ singles: useContentMenuSingles(), create: useCreateSingle() }),
+      { wrapper }
+    );
+    await waitFor(() => expect(result.current.singles.data).toBeDefined());
+    await act(async () => {
+      await result.current.create.mutateAsync({ slug: "faq" } as never);
+    });
+    await waitFor(() => expect(fetchContentMenu).toHaveBeenCalledTimes(2));
+  });
+
+  it("is asked again when a Single is deleted", async () => {
+    fetchContentMenu.mockReset();
+    fetchContentMenu.mockResolvedValue({ collections: [], singles: [] });
+    singleApi.deleteSingle.mockResolvedValue(undefined);
+    const { wrapper } = clientAndWrapper();
+    const { result } = renderHook(
+      () => ({ singles: useContentMenuSingles(), remove: useDeleteSingle() }),
+      { wrapper }
+    );
+    await waitFor(() => expect(result.current.singles.data).toBeDefined());
+    await act(async () => {
+      await result.current.remove.mutateAsync("faq");
     });
     await waitFor(() => expect(fetchContentMenu).toHaveBeenCalledTimes(2));
   });
