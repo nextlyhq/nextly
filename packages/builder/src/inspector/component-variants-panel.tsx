@@ -205,12 +205,12 @@ function VariantsSection({
       </div>
       {fields.length === 0 ? (
         <p className="nx-inspector__note">
-          Add a field first. A variant is a named set of values for the fields
-          each use of the component can change.
+          Add a property first. A variant is a named set of values for the
+          properties each use of the component can change.
         </p>
       ) : options.length === 0 ? (
         <p className="nx-inspector__note">
-          No variants yet. A variant is a named set of field values, like
+          No variants yet. A variant is a named set of property values, like
           “Featured” or “Compact”, that each use of the component can choose.
         </p>
       ) : null}
@@ -365,7 +365,7 @@ function VariantRow({
         <div id={valuesId} className="nx-variants__values">
           {fields.length === 0 ? (
             <p className="nx-inspector__note">
-              This component has no fields, so this variant presets nothing.
+              This component has no properties, so this variant presets nothing.
             </p>
           ) : null}
           {fields.map(field => (

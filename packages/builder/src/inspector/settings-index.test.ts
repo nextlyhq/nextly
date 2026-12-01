@@ -57,7 +57,7 @@ const RADIUS = entry({
 const REL = entry({
   tab: "advanced",
   id: "rel",
-  label: "Link relationship",
+  label: "Tell search engines",
   options: ["No follow", "Sponsored"],
   sectionLabel: "HTML",
 });
@@ -90,8 +90,9 @@ describe("finding a setting by a word", () => {
     expect(found("corners")).toEqual(["borderRadius"]);
   });
 
-  it("finds Link relationship by nofollow", () => {
+  it("finds Tell search engines by nofollow, and by link relationship", () => {
     expect(found("nofollow")).toEqual(["rel"]);
+    expect(found("link relationship")).toEqual(["rel"]);
   });
 
   it("finds a setting by its section", () => {

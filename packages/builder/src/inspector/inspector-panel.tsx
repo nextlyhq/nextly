@@ -56,6 +56,7 @@ import { FieldsOfDocument } from "../field-edit";
 import { TypingCancel } from "../live-draft";
 import {
   blockLookGroups,
+  isSharedLook,
   sameLook,
   type BlockLookRow,
 } from "../panels/design/block-look-rows";
@@ -103,7 +104,7 @@ import { openingTabFor, shownTab } from "./inspector-style-state";
 import { StyleTab } from "./inspector-style-tab";
 import { inspectInstance, type InstanceInspection } from "./instance-inspector";
 import { InstanceInspectorPanel } from "./instance-inspector-panel";
-import { LookInspector } from "./look-inspector";
+import { LookInspector, sharedLookRow } from "./look-inspector";
 import { ManyBlocksPanel } from "./many-blocks-panel";
 import { PanelFoldsProvider } from "./panel-folds-context";
 import { PanelOptions } from "./panel-options";
@@ -395,7 +396,9 @@ function editedLook(
 ): BlockLookRow | undefined {
   const key = panel.lookEditing?.look;
   if (key === undefined || panel.editor.selectedId !== null) return undefined;
-  return blockLookGroups(panel.classLibrary ?? [], new Set())
+  const library = panel.classLibrary ?? [];
+  if (isSharedLook(key)) return sharedLookRow(library, key.id);
+  return blockLookGroups(library, new Set())
     .flatMap(group => group.rows)
     .find(row => sameLook(row, key));
 }
