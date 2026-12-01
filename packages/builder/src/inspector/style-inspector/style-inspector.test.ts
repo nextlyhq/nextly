@@ -115,6 +115,52 @@ describe("a button's Icon section", () => {
     );
   });
 
+  /** A style of the test block that carries an arrow. */
+  const arrowStyle = {
+    id: "look:acme/box:arrow",
+    slug: "box-arrow",
+    orderIndex: 0,
+    blockType: "acme/box",
+    styles: {},
+    icon: "lucide:arrow-right",
+  };
+
+  it("offers Size and Gap while the block wears a style that gives it an icon", () => {
+    const document = iconBlock({});
+    const [node] = document.nodes as BlockNode[];
+    const wearing = {
+      ...document,
+      nodes: [{ ...node, classes: [arrowStyle.id] }],
+    } as BlockDocument;
+    expect(
+      shownIconRows(
+        inspectStyle(wearing, "a", { classLibrary: [arrowStyle] })
+      ).map(row => row.property)
+    ).toEqual(["iconSize", "iconGap"]);
+    // Without the site's styles, the style's icon isn't known.
+    expect(shownIconRows(inspectStyle(wearing, "a"))).toEqual([]);
+  });
+
+  it("shows neither on a block set to No icon, whatever its style gives", () => {
+    const document = iconBlock({ icon: "none" });
+    const [node] = document.nodes as BlockNode[];
+    const wearing = {
+      ...document,
+      nodes: [{ ...node, classes: [arrowStyle.id] }],
+    } as BlockDocument;
+    expect(
+      shownIconRows(inspectStyle(wearing, "a", { classLibrary: [arrowStyle] }))
+    ).toEqual([]);
+  });
+
+  it("offers Size and Gap in a style editor that offers the icon, chosen or not", () => {
+    expect(
+      shownIconRows(
+        inspectStyle(iconBlock({}), "a", { iconOffered: true })
+      ).map(row => row.property)
+    ).toEqual(["iconSize", "iconGap"]);
+  });
+
   /** The Icon section's rows that show without being asked for. */
   function shownIconRows(inspection: ReturnType<typeof inspectStyle>) {
     return (

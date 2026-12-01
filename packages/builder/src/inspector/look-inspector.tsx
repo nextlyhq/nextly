@@ -58,6 +58,11 @@ import {
 } from "./style-inspector/style-inspector-panel";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
+  StyleIconEditingContext,
+  useStyleIconEditing,
+  type StyleIconEditing,
+} from "./style-inspector/style-icon-fields";
+import {
   useLookTarget,
   type SharedStylesHost,
 } from "./style-inspector/style-target";
@@ -91,6 +96,17 @@ export interface LookInspectorProps
    * Absent, no sample is drawn.
    */
   readonly sampleRender?: SampleRender | undefined;
+}
+
+/** The style's icon as its sample draws it, or nothing for none. */
+function iconOf(
+  editing: StyleIconEditing | undefined
+): { icon?: string; iconPlace?: "before" | "after" } {
+  if (editing?.icon === undefined) return {};
+  return {
+    icon: editing.icon,
+    ...(editing.iconPlace === undefined ? {} : { iconPlace: editing.iconPlace }),
+  };
 }
 
 /** Why an own look whose id another entry in the library carries is held. */
@@ -275,6 +291,15 @@ export function LookInspector({
     previewContainer: style.previewContainer,
   });
   const title = blockLabel(look.blockType);
+  // The style's icon and its place, which its Style › Icon sets and its
+  // sample draws.
+  const iconEditing = useStyleIconEditing({
+    id: look.id,
+    blockType: look.blockType,
+    library,
+    editClasses: host?.editClasses,
+    held: target?.kind !== "shared" || target.readOnly !== undefined,
+  });
   // The style the sample draws, one value per change of the values edited,
   // so the sample compiles again only when they change.
   const workingStyles =
@@ -288,8 +313,9 @@ export function LookInspector({
             blockType: look.blockType,
             own: look.own,
             styles: workingStyles,
+            ...iconOf(iconEditing),
           },
-    [look.id, look.blockType, look.own, workingStyles]
+    [look.id, look.blockType, look.own, workingStyles, iconEditing]
   );
   return (
     <div className="nx-inspector nx-look-inspector" data-look={look.id}>
@@ -336,13 +362,16 @@ export function LookInspector({
         </p>
       ) : (
         <StateTint state={state}>
-          <StyleInspectorPanel
-            {...style}
-            state={state}
-            editor={stand}
-            target={target}
-            sideOrientation={sideOrientation}
-          />
+          {/* The style's own icon, in Style › Icon, for a block type with one. */}
+          <StyleIconEditingContext.Provider value={iconEditing}>
+            <StyleInspectorPanel
+              {...style}
+              state={state}
+              editor={stand}
+              target={target}
+              sideOrientation={sideOrientation}
+            />
+          </StyleIconEditingContext.Provider>
         </StateTint>
       )}
     </div>

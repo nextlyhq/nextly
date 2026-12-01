@@ -53,6 +53,7 @@ import {
   type BlockReplacedContent,
   type BreakpointId,
   type BreakpointSet,
+  type NamedClass,
   type NodeStyles,
   type StyleState,
   type StyleSubject,
@@ -154,6 +155,16 @@ export interface StyleInspectionOptions extends StyleControlOptions {
     readonly trace: readonly StyleTraceEntry[];
     readonly subject: StyleSubject;
   };
+  /**
+   * The site's class library, so a block wearing a block style that carries
+   * an icon is read as drawing one. Without it only the block's own icon is.
+   */
+  readonly classLibrary?: readonly NamedClass[];
+  /**
+   * A style editor offering the block type's icon (its Icon and Place):
+   * Style › Icon's Size and Gap show whether or not the style has one.
+   */
+  readonly iconOffered?: boolean;
 }
 
 /** One catalog property as the Style tab offers it. */
@@ -370,7 +381,11 @@ export function inspectStyle(
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
-    iconChosen: iconChosen(node),
+    // In a style editor offering the block's icon, Size and Gap show
+    // whether or not the style has one: they size a button's own icon too.
+    iconChosen:
+      options?.iconOffered === true ||
+      iconChosen(node, options?.classLibrary),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which

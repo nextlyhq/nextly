@@ -125,6 +125,7 @@ import {
 import { StyleSections, rendersMedia } from "./style-panel-sections";
 import { breakpointLabel } from "./style-provenance-indicators";
 import type { StyleTarget } from "./style-target";
+import { StyleIconEditingContext } from "./style-icon-fields";
 import { TextStyleLibrary } from "./text-style-picker";
 
 export { commitsFor, supersedes } from "./style-colour-field";
@@ -455,7 +456,11 @@ function StyleInspectorBody({
   target = BLOCK_TARGET,
   showReadOnlyReason = true,
   tokenMode,
+  classLibrary,
 }: StyleInspectorPanelProps & { tokenMode: TokenMode }): React.JSX.Element {
+  // A style editor offering its block's icon, which shows Style › Icon
+  // whether or not the style has one.
+  const iconEditing = React.useContext(StyleIconEditingContext);
   // The form an author chose at a union position, keyed by property and path.
   // Panel state rather than document state: it is only consulted where nothing
   // is stored, so there is nothing to persist — the moment a value exists, the
@@ -514,6 +519,9 @@ function StyleInspectorBody({
     styles: targetStyles(target),
     // And judged by the block types wearing it rather than by this block.
     styledTypes: targetWearers(target),
+    // The site's styles, whose icon a block wearing one draws.
+    ...(classLibrary === undefined ? {} : { classLibrary }),
+    ...(iconEditing === undefined ? {} : { iconOffered: true }),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>
