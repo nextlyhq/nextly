@@ -1022,6 +1022,45 @@ describe("a panel's view", () => {
     expect(screen.getByText("design panel")).toBeTruthy();
     expect(seen.at(-1)).toBe("variables");
   });
+
+  it.each([
+    ["type", "type"],
+    ["spacing", "spacing"],
+    ["styles", "colours"],
+    [null, "colours"],
+  ] as const)(
+    "keeps a remembered %s where the request keeps it, else shows the view asked for",
+    (remembered, shown) => {
+      const store = memoryStore(
+        JSON.stringify({
+          ...DEFAULT_PREFERENCES,
+          leftPanel: "layers",
+          leftPanelView: remembered,
+        })
+      );
+      const seen: Array<string | null> = [];
+      stubContainerFits(true);
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          renderPanel={(panel, view) => {
+            seen.push(view.current);
+            return <p>{panel} panel</p>;
+          }}
+          openPanelRequest={{
+            panel: "design",
+            view: "colours",
+            keepViews: ["colours", "type", "spacing"],
+            count: 1,
+          }}
+        />
+      );
+
+      expect(screen.getByText("design panel")).toBeTruthy();
+      expect(seen.at(-1)).toBe(shown);
+    }
+  );
 });
 
 describe("opening the Add panel from outside the shell", () => {

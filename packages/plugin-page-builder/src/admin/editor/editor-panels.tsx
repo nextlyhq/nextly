@@ -399,10 +399,14 @@ function useOfferedLibrary(
 
 /** What `usePanelRequests` returns. */
 type PanelRequests = {
-  openPanelRequest:
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined;
+  openPanelRequest: OpenPanelRequest | undefined;
   requestPanel: RequestPanel;
+  /**
+   * Opens Design on the variables tab the author last used (Colors, Type or
+   * Spacing), or on Colors where they last used another part of it: the
+   * command search's "Variables".
+   */
+  openVariables: () => void;
   /**
    * Open Add; given a place a "+" chose, add there whatever the block: inside
    * a container (its empty-container "+"), or in the gap right after a block
@@ -441,6 +445,23 @@ type PanelRequests = {
   /** Told by Design each reveal request it has answered. */
   onDesignRevealed: (count: number) => void;
 };
+
+/** A request to open a panel, counted so the same one twice is two. */
+type OpenPanelRequest = {
+  panel: LeftPanel;
+  view?: string;
+  count: number;
+  unlessHidden?: boolean;
+  /** Views the author's own last choice stands at; see the shell's request. */
+  keepViews?: readonly string[];
+};
+
+/** Design's tabs that list the site's variables, Colors first. */
+const VARIABLES_VIEWS: readonly [DesignView, ...DesignView[]] = [
+  "colours",
+  "type",
+  "spacing",
+];
 
 /**
  * Asks the shell for a panel, and for Design names one of its own tabs, so
@@ -512,8 +533,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
    * variables to fix a typeface the site does not provide.
    */
   const [openPanelRequest, setOpenPanelRequest] = useState<
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined
+    OpenPanelRequest | undefined
   >(undefined);
   const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
     setOpenPanelRequest(current => ({
@@ -544,6 +564,14 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     },
     [requestPanel]
   );
+  const openVariables = useCallback((): void => {
+    setOpenPanelRequest(current => ({
+      panel: "design",
+      view: VARIABLES_VIEWS[0],
+      keepViews: VARIABLES_VIEWS,
+      count: (current?.count ?? 0) + 1,
+    }));
+  }, []);
   const openAddUnlessHidden = useCallback((): void => {
     setOpenPanelRequest(current => ({
       panel: "add",
@@ -567,6 +595,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
   return {
     openPanelRequest,
     requestPanel,
+    openVariables,
     openInsertPanel,
     ...heldPlaces(held),
     addSummon: addPresses > answeredPress ? addPresses : undefined,

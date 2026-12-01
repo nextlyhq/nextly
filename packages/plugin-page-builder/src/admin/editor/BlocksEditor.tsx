@@ -73,6 +73,7 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./editor-conditions";
+import { useGoToPlaces } from "./editor-go-to";
 import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,
@@ -748,6 +749,8 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // The command search's "Go to" places, Site settings among them.
+  const goTo = useGoToPlaces(view, settingsTabs.askSite);
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
   const copySource = useCopySource(place.address);
@@ -951,6 +954,7 @@ function EditorBody<TFieldValues extends FieldValues>({
                 // The Add panel's own sources, so search offers what it offers.
                 insert={searchInsertSources(panels)}
                 componentTitle={componentLibrary.titleOf}
+                goTo={goTo}
                 open={panels.search.open}
                 onOpenChange={panels.search.setOpen}
               />

@@ -59,12 +59,16 @@ import { useNewPageDialog } from "../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../pages-client";
 
 import { builderAddress } from "./builder-address";
-import { CollectionTemplatesGroup } from "./collection-templates-group";
+import {
+  CollectionTemplatesGroup,
+  TEMPLATES_GROUP,
+} from "./collection-templates-group";
 import { SITE_HEADER_FOOTER_DOCS_HREF } from "./double-header-notice";
 import { pagesFoldsStoreFor } from "./editor-preference-stores";
 import { useGroupFolds } from "./group-folds";
 import { HeaderFooterGroup } from "./header-footer-group";
 import { RenameField } from "./rename-field";
+import { whenDrawn } from "./when-drawn";
 
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;
@@ -95,6 +99,12 @@ export interface PagesPanelMount {
    * brought into view, as "Manage headers & footers" leads there.
    */
   revealSets: () => void;
+  /**
+   * Asks the panel to show its Collection templates: the group unfolded,
+   * brought into view and its heading focused, as the command search's
+   * "Collection templates" leads there.
+   */
+  revealTemplates: () => void;
 }
 
 /**
@@ -138,17 +148,26 @@ export function usePagesPanel(
     () => setRevealRequest(count => count + 1),
     []
   );
+  // The same, for Collection templates.
+  const [templatesRequest, setTemplatesRequest] = React.useState(0);
+  const templatesMet = React.useRef(0);
+  const revealTemplates = React.useCallback(
+    () => setTemplatesRequest(count => count + 1),
+    []
+  );
   return {
     currentPage,
     settingsRequest,
     openSettings,
     revealSets,
+    revealTemplates,
     renderPagesPanel: ({ unsavedWork }) => (
       <PagesPanel
         current={currentPage}
         unsavedWork={unsavedWork}
         onOpenSettings={openSettings}
         reveal={{ count: revealRequest, met: revealsMet }}
+        revealTemplates={{ count: templatesRequest, met: templatesMet }}
         {...(currentSetId === undefined ? {} : { currentSetId })}
       />
     ),
@@ -179,6 +198,39 @@ function useRevealSets(
   }, [count, reveal, folds, sets]);
 }
 
+/**
+ * Meets a request to show Collection templates once: the group unfolded,
+ * then, once drawn (it is drawn when its read lands), scrolled to the top
+ * and its heading focused, so a keyboard author lands on it.
+ */
+function useRevealTemplates(
+  reveal: PagesPanelProps["revealTemplates"],
+  folds: ReturnType<typeof useGroupFolds>,
+  root: React.RefObject<HTMLDivElement | null>
+): void {
+  const count = reveal?.count ?? 0;
+  React.useEffect(() => {
+    if (reveal === undefined || count === 0 || reveal.met.current === count) {
+      return;
+    }
+    reveal.met.current = count;
+    if (folds.folded.has(TEMPLATES_GROUP)) folds.onFold(TEMPLATES_GROUP, false);
+    // Not stopped when the folds change: the unfold above changes them, and
+    // the look is what follows it. A panel gone has no root, so it finds
+    // nothing and stops by itself.
+    whenDrawn(
+      () =>
+        root.current?.querySelector<HTMLElement>(
+          `[data-pages-group="${TEMPLATES_GROUP}"]`
+        ) ?? null,
+      group => {
+        group.scrollIntoView({ block: "start" });
+        group.querySelector<HTMLElement>("button")?.focus();
+      }
+    );
+  }, [count, reveal, folds, root]);
+}
+
 /** The Header & footer group's key in the panel's fold memory. */
 const SETS_GROUP = "header-footer";
 
@@ -197,6 +249,11 @@ interface PagesPanelProps {
   onOpenSettings: () => void;
   /** Requests to show the Header & footer sets, and the last one met. */
   reveal?: { readonly count: number; readonly met: { current: number } };
+  /** Requests to show Collection templates, and the last one met. */
+  revealTemplates?: {
+    readonly count: number;
+    readonly met: { current: number };
+  };
   /** The header & footer set whose own screen this is, by id, if any. */
   currentSetId?: string;
 }
@@ -206,6 +263,7 @@ function PagesPanel({
   unsavedWork,
   onOpenSettings,
   reveal,
+  revealTemplates,
   currentSetId,
 }: PagesPanelProps): React.JSX.Element {
   const [query, setQuery] = React.useState("");
@@ -229,6 +287,8 @@ function PagesPanel({
   const pagesOpen = !folds.folded.has(PAGES_GROUP);
   const setsRef = React.useRef<HTMLDivElement>(null);
   useRevealSets(reveal, folds, setsRef);
+  const root = React.useRef<HTMLDivElement>(null);
+  useRevealTemplates(revealTemplates, folds, root);
   // What the document open here is called: said by the New page dialog, and
   // by Back on a set's own screen opened from here.
   const onScreenTitle = useOnScreenTitle(list, current);
@@ -238,7 +298,10 @@ function PagesPanel({
     // In the builder's panel text; the surface is the panel region's own.
     // The panel scrolls as one, so every group stays reachable however long
     // the one above it is.
-    <div className="text-[color:var(--nx-builder-text)] flex h-full flex-col gap-4 overflow-auto p-3">
+    <div
+      ref={root}
+      className="text-[color:var(--nx-builder-text)] flex h-full flex-col gap-4 overflow-auto p-3"
+    >
       <HeaderFooterInCodeLine />
       <section aria-label="Pages" className="grid gap-3">
         <div className="flex items-center justify-between">
