@@ -29,7 +29,7 @@ import type { PageCheck, PageCheckResult, ResolvedPage } from "./page-checks";
 const HEADING_TYPE = "core/heading";
 
 /** What a heading whose words come from a field is read with here. */
-const BOUND_WORDS = "Bound heading";
+const BOUND_WORDS = "Connected heading";
 
 /**
  * A Heading whose words are bound to a field, read as having words: the page

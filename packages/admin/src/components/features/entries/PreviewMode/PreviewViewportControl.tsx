@@ -205,7 +205,7 @@ export function PreviewViewportControl({
       >
         <SelectTrigger
           className="h-7 w-[9.5rem] text-xs"
-          aria-label="Preview viewport"
+          aria-label="Preview screen size"
         >
           <SelectValue />
         </SelectTrigger>

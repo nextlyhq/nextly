@@ -128,7 +128,7 @@ const REASONS: Partial<Record<InlineProblem, string>> = {
   "picked-by-override":
     "This content uses the component through a variant or an override rather than a copy. Change that by hand first.",
   "exposure-points-inside":
-    "This component exposes a field or slot inside the copy, which turning it into plain blocks would remove.",
+    "This component exposes a property or slot inside the copy, which turning it into plain blocks would remove.",
   "destination-locked":
     "Turning the copy into plain blocks would change a locked slot.",
   "exceeds-limits":
