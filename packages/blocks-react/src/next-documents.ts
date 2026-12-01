@@ -20,6 +20,7 @@ import {
 import {
   cachedFind,
   entryIdTag,
+  isDraftModeRequest,
   releaseBoundedRevalidate,
 } from "nextly/runtime";
 import type {
@@ -44,7 +45,7 @@ import {
   type BlocksLayoutsProvider,
   type LayoutRowReader,
 } from "./next-layouts";
-import type { BlocksPageConfig } from "./next-page-config";
+import type { BlocksPageConfig, EmbeddedDraftsGrant } from "./next-page-config";
 import { readerFor } from "./next-readers";
 import { effectiveLimits } from "./page-read-stages";
 
@@ -185,7 +186,14 @@ export function componentSource(
   config: BlocksPageConfig,
   reader: NextlyContentReader,
   budget: QueryBudget,
-  locale: string | undefined
+  locale: string | undefined,
+  /**
+   * The embedded drafts this render may draw (`embeddedDraftsFor`), asked
+   * only once the page turns out to place a component. Without it, the
+   * route's own configuration answers, as before.
+   */
+  drafts: () => Promise<EmbeddedDrafts> = () =>
+    Promise.resolve(configuredDrafts(config))
 ): ComponentSource {
   if (config.resolveComponents) {
     const custom = config.resolveComponents;
@@ -206,7 +214,6 @@ export function componentSource(
   const collection = config.componentCollection ?? COMPONENT_TAG_COLLECTION;
   const field = config.componentField ?? COMPONENT_DOCUMENT_FIELD;
   const status = embeddedStatus(config);
-  const overlayDrafts = overlaysDrafts(config);
 
   return async (ids: readonly string[], placements) => {
     // Dropped before anything is built from them, not repaired. `entryIdTag`
@@ -220,7 +227,8 @@ export function componentSource(
     if (wanted.length === 0) return EMPTY_DEFINITIONS;
 
     const found = new Map<string, BlockDocument>();
-    if (overlayDrafts) {
+    const embedded = await drafts();
+    if (embedded.kind === "all") {
       return await readDraftDefinitions(wanted, {
         reader,
         collection,
@@ -244,6 +252,22 @@ export function componentSource(
       });
       for (const [id, document] of definitionsById(page.items, field)) {
         found.set(id, document);
+      }
+    }
+    if (embedded.kind === "granted") {
+      // The drafts the preview may show, over the published definitions:
+      // an id whose draft it may not show keeps the published one read above.
+      const allowed = await allowedIds(wanted, collection, embedded.grant);
+      if (allowed.length > 0) {
+        const drafted = await readDraftDefinitions(allowed, {
+          reader,
+          collection,
+          field,
+          locale,
+          budget,
+          placements,
+        });
+        for (const [id, document] of drafted) found.set(id, document);
       }
     }
     return found;
@@ -298,6 +322,122 @@ function overlaysDrafts(config: BlocksPageConfig): boolean {
 }
 
 /**
+ * Which drafts of what a page embeds one render may draw.
+ *
+ * - `all`: a route that serves drafts outright (`draft: true`), as before.
+ * - `granted`: a preview whose link was minted to show them, for the entry
+ *   drawn: each embedded document's draft only where the grant allows it.
+ * - `published`: every other request, a shared preview link's among them.
+ */
+export type EmbeddedDrafts =
+  | { readonly kind: "published" }
+  | { readonly kind: "all" }
+  | { readonly kind: "granted"; readonly grant: EmbeddedDraftsGrant };
+
+const PUBLISHED_ONLY: EmbeddedDrafts = { kind: "published" };
+const ALL_DRAFTS: EmbeddedDrafts = { kind: "all" };
+
+/** What the route's configuration alone says, with no request asked. */
+function configuredDrafts(config: BlocksPageConfig): EmbeddedDrafts {
+  return overlaysDrafts(config) ? ALL_DRAFTS : PUBLISHED_ONLY;
+}
+
+/**
+ * Each entry's answer, so one render's component and Layout reads ask the
+ * route's draft gate once between them.
+ */
+const EMBEDDED_DRAFTS = new WeakMap<ContentEntry, Promise<EmbeddedDrafts>>();
+
+/**
+ * The embedded drafts the render of `entry` may draw.
+ *
+ * A route whose draft gate is a FUNCTION (a preview gate) draws them only
+ * where that gate, asked again for this request, grants the very entry being
+ * drawn AND carries an embedded-drafts grant, which a preview link carries
+ * only when it was minted to show them. Asked only on a draft-mode request,
+ * which a preview link turns on as it opens: any other visit reads no cookie,
+ * so a public page stays static and draws what it embeds published.
+ *
+ * The draft reads it unlocks stay uncached (`readDraftRows`), and the
+ * published reads beside them keep their cache entries, so no draft reaches a
+ * cache another visitor is served from.
+ */
+export function embeddedDraftsFor(
+  config: BlocksPageConfig,
+  entry: ContentEntry,
+  context: RenderContext
+): Promise<EmbeddedDrafts> {
+  const kept = EMBEDDED_DRAFTS.get(entry);
+  if (kept !== undefined) return kept;
+  const asked = askedDrafts(config, entry, context);
+  EMBEDDED_DRAFTS.set(entry, asked);
+  return asked;
+}
+
+async function askedDrafts(
+  config: BlocksPageConfig,
+  entry: ContentEntry,
+  context: RenderContext
+): Promise<EmbeddedDrafts> {
+  const configured = configuredDrafts(config);
+  const gate = config.draft;
+  if (configured.kind === "all" || typeof gate !== "function") {
+    return configured;
+  }
+  // A route scoped to drafts only would be handed a published row by the
+  // per-id draft read where no draft exists (see `overlaysDrafts`).
+  if (config.status === "draft") return PUBLISHED_ONLY;
+  if (!(await isDraftModeRequest())) return PUBLISHED_ONLY;
+  const answer: unknown = await gate({
+    collection: context.collection,
+    slug: context.slug,
+    ...(context.locale === undefined ? {} : { locale: context.locale }),
+  });
+  const grant = embeddedGrantOf(answer, entry.id);
+  return grant === undefined ? PUBLISHED_ONLY : { kind: "granted", grant };
+}
+
+/**
+ * The embedded-drafts grant a draft gate answered, when it answered for the
+ * entry being drawn. Read as runtime input: the gate is a site's own code,
+ * and its declared type is no guarantee.
+ */
+function embeddedGrantOf(
+  answer: unknown,
+  entryId: unknown
+): EmbeddedDraftsGrant | undefined {
+  if (typeof answer !== "object" || answer === null) return undefined;
+  const granted = answer as { entryId?: unknown; embeddedDrafts?: unknown };
+  // The grant names ONE entry; a page drawn from another row, which the
+  // route reaches through its published fall-through, is not it.
+  if (typeof granted.entryId !== "string" || granted.entryId !== entryId) {
+    return undefined;
+  }
+  const embedded = granted.embeddedDrafts;
+  if (typeof embedded !== "object" || embedded === null) return undefined;
+  const allows = (embedded as { allows?: unknown }).allows;
+  return typeof allows === "function"
+    ? (embedded as EmbeddedDraftsGrant)
+    : undefined;
+}
+
+/**
+ * The ids whose drafts the grant allows, asked one at a time: each answer
+ * reads the sharer's access, so a page's worth is not fired at once.
+ */
+async function allowedIds(
+  wanted: readonly string[],
+  collection: string,
+  grant: EmbeddedDraftsGrant
+): Promise<string[]> {
+  const allowed: string[] = [];
+  for (const id of wanted) {
+    if ((await grant.allows(collection, id)) === true) allowed.push(id);
+  }
+  return allowed;
+}
+
+/**
  * The route's Layout read: the rows for some ids, at the posture the route
  * reads what its page embeds, tagged per id and never with the collection.
  *
@@ -311,15 +451,16 @@ function layoutRowReader(
   provider: BlocksLayoutsProvider,
   reader: NextlyContentReader,
   budget: QueryBudget,
-  locale: string | undefined
+  locale: string | undefined,
+  drafts: () => Promise<EmbeddedDrafts>
 ): LayoutRowReader {
   const collection = provider.collection ?? DEFAULT_LAYOUTS_COLLECTION;
   const status = embeddedStatus(config);
-  const overlayDrafts = overlaysDrafts(config);
   return async (ids, options) => {
     const wanted = usableIds(ids);
     if (wanted.length === 0) return [];
-    if (overlayDrafts) {
+    const embedded = await drafts();
+    if (embedded.kind === "all") {
       return await readDraftRows(wanted, {
         reader,
         collection,
@@ -352,7 +493,26 @@ function layoutRowReader(
         ? {}
         : { maxLifetime: options.maxLifetime }),
     });
-    return found.items;
+    if (embedded.kind !== "granted") return found.items;
+    // The Layout drafts the preview may show, in place of their published
+    // rows; every other row stays as published.
+    const allowed = await allowedIds(wanted, collection, embedded.grant);
+    if (allowed.length === 0) return found.items;
+    const drafted = await readDraftRows(allowed, {
+      reader,
+      collection,
+      locale,
+      budget,
+      depth: 0,
+    });
+    const byId = new Map(drafted.map(row => [row.id, row]));
+    return [
+      ...found.items.map(row => byId.get(row.id) ?? row),
+      // A Layout with a draft and no published row yet.
+      ...drafted.filter(
+        row => !found.items.some(published => published.id === row.id)
+      ),
+    ];
   };
 }
 
@@ -592,11 +752,15 @@ export async function layoutRegions(args: {
   entry: ContentEntry;
   locale: string | undefined;
   budget: QueryBudget;
+  /** As for {@link componentSource}: the embedded drafts this render may draw. */
+  drafts?: () => Promise<EmbeddedDrafts>;
 }): Promise<{
   regions: readonly LayoutRegion[];
   regionDefinitions: DefinitionsById;
 }> {
   const { config, provider, entry, locale, budget } = args;
+  const drafts =
+    args.drafts ?? (() => Promise.resolve(configuredDrafts(config)));
   if (provider === undefined) {
     return { regions: [], regionDefinitions: EMPTY_DEFINITIONS };
   }
@@ -608,7 +772,8 @@ export async function layoutRegions(args: {
       provider,
       readerFor(config),
       budget,
-      locale
+      locale,
+      drafts
     ),
     budget,
     cacheScope: config.cacheScope,
@@ -618,7 +783,7 @@ export async function layoutRegions(args: {
       ? EMPTY_DEFINITIONS
       : await definitionsFor(
           regionDocument(regions),
-          componentSource(config, readerFor(config), budget, locale),
+          componentSource(config, readerFor(config), budget, locale, drafts),
           effectiveLimits(config)
         );
   return { regions, regionDefinitions };

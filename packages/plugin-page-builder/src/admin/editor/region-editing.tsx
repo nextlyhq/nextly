@@ -239,6 +239,21 @@ interface Opening {
  */
 export type RegionTopBar = RegionBar;
 
+/**
+ * Preview while a region is edited: the page's own save waits for Done, so
+ * Preview saves the region's draft instead, before the preview opens with it.
+ */
+export interface RegionPreview {
+  /** Whether the region keeps drafts, so a save of it never publishes it. */
+  readonly draftable: boolean;
+  /**
+   * Saves the region's draft, never publishing it, and answers whether the
+   * preview may open; a failure is said by the region's own Save. Absent
+   * with nothing unsaved, and where the region keeps no drafts.
+   */
+  readonly saveFirst: (() => Promise<boolean>) | undefined;
+}
+
 /** The editor's side of editing a region in place. */
 export interface RegionEditingHost {
   /** The region being edited, or `undefined` while the page is. */
@@ -255,6 +270,8 @@ export interface RegionEditingHost {
   readonly leaveThen: (next: () => void) => void;
   /** The top bar's Save and Publish while a region is edited. */
   readonly topBar: RegionTopBar | undefined;
+  /** The top bar's Preview while a region is edited; absent while the page is. */
+  readonly preview: RegionPreview | undefined;
   /** Whether the region edited holds work not saved. */
   readonly dirty: boolean;
   /** The questions, to be drawn anywhere inside the editor. */
@@ -1229,6 +1246,21 @@ function whileEdited<T>(
   return area === undefined ? undefined : value;
 }
 
+/**
+ * Preview while the region is edited: its draft saved first where it holds
+ * unsaved work and keeps drafts, so the save never publishes it.
+ */
+function regionPreviewOf(
+  draftable: boolean,
+  dirty: boolean,
+  store: RegionStore
+): RegionPreview {
+  return {
+    draftable,
+    saveFirst: draftable && dirty ? () => store.store("save") : undefined,
+  };
+}
+
 /** The component a region's publish asks about first, and its checks. */
 interface RegionRemoval {
   /** The opening of it a store belongs to. */
@@ -1386,6 +1418,10 @@ export function useRegionEditing({
     done: leaving.done,
     leaveThen: leaving.leaveThen,
     topBar: regionTopBar(area, facts, store, session.open, leaving.ask),
+    preview: whileEdited(
+      area,
+      regionPreviewOf(draftable, savePoint.dirty, store)
+    ),
     dirty: savePoint.dirty,
     componentFacts: whileEdited(area, componentFacts),
     // The opened component, for the inspector's way to its own view.
