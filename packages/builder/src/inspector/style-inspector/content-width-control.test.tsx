@@ -242,6 +242,57 @@ describe("the line under the buttons", () => {
       ],
       "inner"
     );
+    expect(line()).toBe("Boxed to 1152px · site default · Change for this box");
+  });
+});
+
+describe("the block the line names", () => {
+  it.each([
+    ["core/box", "box"],
+    ["core/card", "card"],
+    ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
+  ])("offers %s a width of its own, named for it", (type, name) => {
+    mount([node("c", type, { contained: true })], "c");
+    expect(line()).toBe(
+      `Boxed to 1152px · site default · Change for this ${name}`
+    );
+  });
+
+  it.each([
+    ["core/box", "box"],
+    ["core/card", "card"],
+    ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
+  ])("says %s's own width as this one's", (type, name) => {
+    mount([node("c", type, { contained: true, contentWidth: "1400px" })], "c");
+    expect(line()).toBe(`Boxed to 1400px · this ${name} · Use site default`);
+  });
+
+  it("says block on a container another plugin gives, whose name may be a plural", () => {
+    // A plugin's Tiles is a Box under another name: "this tiles" is no
+    // sentence, and the editor can't tell a plural name from a singular one.
+    const box = coreBlocks.find(block => block.name === "core/box");
+    registerBlocks(
+      [
+        {
+          ...box,
+          name: "acme/tiles",
+          editor: { ...box?.editor, label: "Tiles" },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    mount([node("t", "acme/tiles", { contained: true })], "t");
+    expect(line()).toBe(
+      "Boxed to 1152px · site default · Change for this block"
+    );
+  });
+
+  it("still says section on a Section", () => {
+    mount([node("s", "core/section", { contained: true })], "s");
     expect(line()).toBe(
       "Boxed to 1152px · site default · Change for this section"
     );
@@ -398,6 +449,7 @@ describe("focus after Unlink", () => {
       tokens: siteTokens("1152px"),
       variables: [],
       held: undefined,
+      blockName: "Section",
       onContained: vi.fn(),
       onWidth: vi.fn(),
     };

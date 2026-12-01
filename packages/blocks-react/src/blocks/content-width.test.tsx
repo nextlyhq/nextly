@@ -180,3 +180,14 @@ describe("a container's own width on the page", () => {
     expect(css([section("only", {})])).not.toContain(CONTENT_WIDTH_PROPERTY);
   });
 });
+
+describe("the words a container's content width and a Box are offered in", () => {
+  it("names a container's own width Content width, as on every container", () => {
+    expect(CONTENT_WIDTH_PROPS.contentWidth.label).toBe("Content width");
+  });
+
+  it("describes the Box as an empty box that holds other blocks", () => {
+    const box = coreBlocks.find(block => block.name === "core/box");
+    expect(box?.description).toBe("An empty box that holds other blocks.");
+  });
+});
