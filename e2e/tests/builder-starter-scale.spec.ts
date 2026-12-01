@@ -15,7 +15,12 @@
  */
 import { writeFileSync } from "node:fs";
 
-import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { openDesignGroups } from "./support/design-groups";
@@ -240,6 +245,21 @@ test("a site with no starter values adds all twelve in one click, and one Undo t
   }
 });
 
+/** A session's state with no theme stored, so the admin follows the device. */
+function withoutStoredTheme(
+  state: Awaited<ReturnType<BrowserContext["storageState"]>>
+): Awaited<ReturnType<BrowserContext["storageState"]>> {
+  return {
+    ...state,
+    origins: state.origins.map(origin => ({
+      ...origin,
+      localStorage: origin.localStorage.filter(
+        entry => entry.name !== "nextly-theme"
+      ),
+    })),
+  };
+}
+
 /**
  * The Spacing tab drawn in a fresh context in `scheme`, its theme left on
  * System: a capture, and what it drew in words (names, the Round chip, the
@@ -254,13 +274,20 @@ async function captureIn(
   if (browser === null) throw new Error("No browser for the capture.");
   const context = await browser.newContext({
     baseURL: test.info().project.use.baseURL,
-    storageState: await page.context().storageState(),
+    storageState: withoutStoredTheme(await page.context().storageState()),
     colorScheme: scheme,
     viewport: { width: 1440, height: 900 },
   });
   try {
     const shot = await context.newPage();
     await openEditorWith(shot, NODES, "starter-text");
+    // The theme on System, as a person who never chose one has it, so the
+    // admin follows the device's scheme. Opening the editor pins a theme
+    // before each load; this runs after that, and the editor is reloaded.
+    await shot.addInitScript(() =>
+      window.localStorage.setItem("nextly-theme", "system")
+    );
+    await shot.reload();
     const panel = await openSpacing(shot);
     await expect
       .poll(() => names(panel, "radius"))
@@ -290,6 +317,11 @@ async function captureIn(
       );
       return {
         panel: style(root),
+        // The surface the panel draws on, and a row's name on it.
+        surface: style(root.closest(".nx-shell__panel") ?? document.body),
+        body: getComputedStyle(document.body).backgroundColor,
+        rowName: style(root.querySelector(".nx-vars__row .nx-vars__name")),
+        adminClass: document.querySelector(".nextly-admin")?.className,
         spacingSteps: listed("spacing-steps"),
         radius: listed("radius"),
         roundChip: root.querySelector(
