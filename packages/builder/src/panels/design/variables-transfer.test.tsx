@@ -190,7 +190,7 @@ describe("the More design actions menu", () => {
     expect(button.querySelector("svg")).not.toBeNull();
   });
 
-  it("holds the four actions in order, the export's format drawn as a hint and said in its name", async () => {
+  it("holds the four actions in order, then Style guide, the export's format drawn as a hint and said in its name", async () => {
     render(<Host tokens={WITH_DARK} />);
     const menu = await openMenu();
     const items = within(menu).getAllByRole("menuitem");
@@ -199,6 +199,7 @@ describe("the More design actions menu", () => {
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
+      "Style guide",
     ]);
     const tokensItem = items[1] as HTMLElement;
     const hint = tokensItem.querySelector(".nx-design-more__hint");
@@ -236,6 +237,8 @@ describe("the More design actions menu", () => {
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
+      // The guide is only looked at, so it stays for a reader.
+      "Style guide",
     ]);
   });
 });
