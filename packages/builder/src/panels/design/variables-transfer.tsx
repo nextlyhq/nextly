@@ -357,7 +357,8 @@ export function useVariablesTransfer({
     const result = withoutStartersIf(
       applied,
       dropStarters && plan.starters,
-      latest.current.starter
+      latest.current.starter,
+      plan.plan.extras
     );
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {

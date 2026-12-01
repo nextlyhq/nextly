@@ -7,6 +7,7 @@
  */
 import {
   defaultSiteTokens,
+  type NamedClass,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
@@ -20,6 +21,11 @@ import {
   withoutStartersIf,
 } from "./starter-values";
 import { TokensPanel } from "./tokens-panel";
+import {
+  applyImport,
+  exportDtcgWithTheme,
+  planImport,
+} from "./tokens-transfer";
 import { DESIGN_TAB_GROUPS, type VariableEntry } from "./tokens-studio";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
 
@@ -168,6 +174,21 @@ describe("space.4, listed only while used", () => {
       "space.4",
       "space.m",
     ]);
+  });
+
+  it("stays while its editor is open, though the count then calls it unused", () => {
+    const open = [
+      { entries: [{ row: { identity: "space.4", key: "space.4#0" } }] },
+    ] as unknown as {
+      entries: VariableEntry[];
+    }[];
+    expect(
+      ids(listedWhileUsed(open, () => "unused", undefined, "space.4#0"))
+    ).toEqual(["space.4"]);
+    // CONTROL: closed, it goes.
+    expect(ids(listedWhileUsed(open, () => "unused", undefined, null))).toEqual(
+      []
+    );
   });
 
   it("leaves any other unused variable listed", () => {
@@ -460,6 +481,53 @@ describe("removing the starter values on import", () => {
       values: STARTER,
     }).tokens.tokens.map(token => token.name);
     expect(names).toContain("space.m");
+    expect(names).not.toContain("space.l");
+  });
+
+  it("keeps a starter value a text style from the file names, through a real import", () => {
+    const lead: NamedClass = {
+      id: "ts-lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 0,
+      role: "text",
+      styles: { base: { base: { letterSpacing: { $token: "space.m" } } } },
+    };
+    const source: SiteTokenSet = {
+      tokens: [
+        ...STARTER.filter(token => token.name === "space.m"),
+        {
+          name: "space.gutter",
+          kind: "dimension",
+          values: { light: "20px" },
+        },
+      ],
+    };
+    const into: SiteTokenSet = { tokens: [...STARTER] };
+    const plan = planImport(
+      exportDtcgWithTheme(source, [lead]).map(file => ({
+        name: file.filename,
+        text: file.text,
+      })),
+      into,
+      { textStyles: [] }
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.extras.textStyles.added.map(style => style.id)).toEqual([
+      "ts-lead",
+    ]);
+    const applied = applyImport(plan, into, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+
+    const names = withoutStartersIf(
+      applied,
+      true,
+      { values: STARTER },
+      plan.extras
+    ).tokens.tokens.map(token => token.name);
+
+    expect(names).toContain("space.m");
+    expect(names).toContain("space.gutter");
     expect(names).not.toContain("space.l");
   });
 

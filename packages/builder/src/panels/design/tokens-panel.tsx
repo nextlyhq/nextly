@@ -625,6 +625,7 @@ function VariableGroups({
     ...rows.starter,
     matched,
     usage: rows.usage,
+    open: rows.openKey,
   });
   const colours = useColourGroupHost(
     rows.tokens,

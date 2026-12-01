@@ -52,9 +52,12 @@ export function listedWhileUsed<
 >(
   groups: readonly G[],
   stateOf: (identity: string) => UsageState,
-  onPage: ReadonlySet<string> | undefined
+  onPage: ReadonlySet<string> | undefined,
+  /** The row whose editor is open, which stays until the editor closes. */
+  open: string | null = null
 ): G[] {
   const unlisted = (entry: VariableEntry): boolean =>
+    entry.row.key !== open &&
     LISTED_WHILE_USED.has(entry.row.identity) &&
     stateOf(entry.row.identity) === "unused" &&
     onPage?.has(entry.row.identity) !== true;
@@ -74,16 +77,18 @@ function useListedWhileUsed<
 >(
   groups: readonly G[],
   usage: VariableUsageHere | undefined,
-  onPage: ReadonlySet<string> | undefined
+  onPage: ReadonlySet<string> | undefined,
+  open: string | null
 ): G[] {
   return React.useMemo(
     () =>
       listedWhileUsed(
         groups,
         identity => usageState(usage?.reachOf(identity)),
-        onPage
+        onPage,
+        open
       ),
-    [groups, usage, onPage]
+    [groups, usage, onPage, open]
   );
 }
 
@@ -354,7 +359,13 @@ export function StarterRemovalOffer({
 export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
   applied: T,
   ticked: boolean,
-  starter: StarterValuesSource | undefined
+  starter: StarterValuesSource | undefined,
+  /**
+   * What else the file brings that may name a variable, beyond what the
+   * applied set holds as plain data: its text styles, which the applied
+   * result carries only as an edit to make.
+   */
+  incoming?: unknown
 ): T {
   if (!ticked || starter === undefined) return applied;
   // Only the starter values still as the host gave them may go; any the
@@ -365,7 +376,7 @@ export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
       .map(tokenIdentity)
   );
   for (;;) {
-    const named = namedByTheRest(applied, removable);
+    const named = namedByTheRest({ applied, incoming }, removable);
     const next = new Set([...removable].filter(id => !named(id)));
     if (next.size === removable.size) break;
     removable = next;
@@ -386,7 +397,13 @@ export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
  * so an escaped spelling counts as the server counts it.
  */
 function namedByTheRest(
-  applied: { readonly tokens: SiteTokenSet },
+  {
+    applied,
+    incoming,
+  }: {
+    readonly applied: { readonly tokens: SiteTokenSet };
+    readonly incoming: unknown;
+  },
   removable: ReadonlySet<string>
 ): (identity: string) => boolean {
   const { prefix } = resolveTokenPrefix(applied.tokens.prefix);
@@ -403,6 +420,7 @@ function namedByTheRest(
           token => !removable.has(tokenIdentity(token))
         ),
       },
+      incoming,
     },
     tokens,
     properties
@@ -456,10 +474,17 @@ export function useStarterView<
   view: StarterViewInputs & {
     matched: readonly G[];
     usage: VariableUsageHere | undefined;
+    /** The row whose editor is open. */
+    open: string | null;
   }
 ): { listed: G[]; starter: StarterValuesHost | null } {
   return {
-    listed: useListedWhileUsed(view.matched, view.usage, view.usedOnPage),
+    listed: useListedWhileUsed(
+      view.matched,
+      view.usage,
+      view.usedOnPage,
+      view.open
+    ),
     starter: useStarterValuesHost(
       view.starter,
       view.currentTokens,
