@@ -708,6 +708,15 @@ export type {
   EditorState,
   UseEditorStateArgs,
 } from "./editor-state";
+export type { RefusedEdit } from "./refused-edit";
+/**
+ * What a refused placement offers to do instead: a heading's link used for
+ * the linked box around it. @experimental
+ */
+export {
+  headingLinkMove,
+  type RefusalOffer,
+} from "./canvas/composition-refusal";
 
 /**
  * Why `EditorState.lockRefusalFor` refuses an edit: a slot lock a block

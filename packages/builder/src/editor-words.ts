@@ -249,6 +249,15 @@ export const DARK_MODE_NOTE_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where neither a "Screen reader
+ * label" nor a heading inside names the link, so a screen reader would read
+ * its address; Page checks list the same block.
+ */
+export const LINK_NAME_WORDS = {
+  addLinkText: "Add link text so screen readers can name this link.",
+} as const;
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.

@@ -36,6 +36,7 @@ import * as formModule from "./blocks/form";
 import * as formFieldsModule from "./blocks/form-fields";
 import * as headingAnchorsModule from "./blocks/heading-anchors";
 import * as containerRootModule from "./blocks/container-root";
+import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as imageSlotModule from "./image-slot";
@@ -205,6 +206,20 @@ const SOURCE_MODULES: ReadonlyArray<{
     // Its one value is the consumer surface: which element a Section or Box
     // renders as its root, asked by an editor.
     internal: [],
+  },
+  {
+    name: "blocks/stretched-link",
+    module: stretchedLinkModule,
+    // The link's name is public, so the editor shows and checks the name the
+    // page gives; the markers, the stylesheet and the reading of a
+    // container's first heading are the renderer's own.
+    internal: [
+      "headingReadingOf",
+      "LINKED_ATTRIBUTE",
+      "STRETCHED_LINK_ATTRIBUTE",
+      "STRETCHED_LINK_CSS",
+      "STRETCHED_LINK_STYLE_KEY",
+    ],
   },
   {
     name: "image-slot",
@@ -863,6 +878,9 @@ describe("the root entry", () => {
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
+      // What a linked container's link is named, in the page's order, which
+      // the editor shows in its empty label and Page checks judge by.
+      "stretchedLinkName",
       "styleTextForInjection",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
@@ -873,6 +891,7 @@ describe("the root entry", () => {
       // editor's panel shows.
       "whenClickedOf",
       "withTypographyDefaults",
+      "writtenLinkName",
     ]);
   });
 
