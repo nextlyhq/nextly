@@ -1,7 +1,8 @@
 /**
  * Where a header & footer set's parts come from, in a real browser on the dev
  * server: "+ New header & footer" in the Pages panel with each of its three
- * starts; "+ Create a header" in a set's picker; and "Also used by <set>" with
+ * starts; "+ Create a header" in a set's picker, which makes the starter
+ * header with its Menu; and "Also used by <set>" with
  * "Make a separate copy", which points only this set at a copy.
  *
  * Seeded through the admin API: a header component, a footer, two published
@@ -214,7 +215,12 @@ test("+ Create a header makes one and chooses it for the set", async ({
   await expect(page.locator("[data-sonner-toast]")).toContainText(
     "was created as this header & footer's header"
   );
-  await expect(await region(page, "header")).toBeVisible();
+  // The starter header's design: the site's name, one Menu of pages, and
+  // "Contact us".
+  const header = await region(page, "header");
+  await expect(header).toBeVisible();
+  await expect(header).toContainText("Contact us", { timeout: 30_000 });
+  await expect(header.locator("nav")).toHaveCount(1);
 });
 
 test("Also used by, and Make a separate copy points only this set at a copy", async ({
