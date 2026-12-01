@@ -94,9 +94,19 @@ async function openEverySection(page: Page): Promise<void> {
     .locator(
       '[data-section] [data-slot="accordion-trigger"][aria-expanded="false"]'
     );
-  // Bounded: an accordion that keeps one section open always has one shut.
-  for (let tries = 0; tries < 30 && (await closed.count()) > 0; tries += 1) {
-    await closed.first().click();
+  // Only those drawn: a section folded inside another is not reachable
+  // until its own is open. Bounded, in case one never reports open.
+  for (let tries = 0; tries < 30; tries += 1) {
+    let opened = false;
+    for (let at = 0; at < (await closed.count()); at += 1) {
+      const trigger = closed.nth(at);
+      if (await trigger.isVisible()) {
+        await trigger.click();
+        opened = true;
+        break;
+      }
+    }
+    if (!opened) return;
   }
 }
 
