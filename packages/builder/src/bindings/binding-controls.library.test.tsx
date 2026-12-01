@@ -204,7 +204,7 @@ function unboundOf(block: (typeof coreBlocks)[number]): string[] {
       onAdvanced = true;
     }
     const buttons = screen.queryAllByRole("button", {
-      name: `Bind ${propLabel(prop.name, prop.schema)} to a field`,
+      name: `Connect ${propLabel(prop.name, prop.schema)} to a field`,
     });
     expect(buttons.length, `${block.name} ${prop.name}`).toBeGreaterThan(0);
   }
@@ -227,6 +227,9 @@ const UNBOUND: readonly string[] = [
   "core/card.entryCollection",
   "core/card.entryId",
   "core/card.target",
+  "core/column.entryCollection",
+  "core/column.entryId",
+  "core/column.target",
   "core/collection-loop.collection",
   "core/collection-loop.limit",
   "core/collection-loop.offset",

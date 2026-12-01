@@ -148,8 +148,36 @@ function tile(page: Page, label: string): Locator {
   return page.getByRole("option", { name: label, exact: true });
 }
 
-function placementLine(page: Page): Locator {
-  return page.locator(".nx-insert-panel__placement");
+/** The pressed half of the Add panel's Inside / After switch. */
+function pressedHalf(page: Page): Locator {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .locator('[aria-pressed="true"]');
+}
+
+/**
+ * The highlighted tile's name and where its description says it goes
+ * ("inside Hero, at the end"), or no place for a tile refused here: a
+ * refused tile's description gives its reason, which can also start "Goes
+ * inside …" ("Goes inside a Columns. Select a Columns first…").
+ */
+async function highlightedPlace(
+  page: Page
+): Promise<{ name: string; where: string | undefined }> {
+  const current = page
+    .locator('.nx-insert-panel__list [cmdk-item][aria-selected="true"]')
+    .first();
+  const name = (await current.getAttribute("aria-label")) ?? "";
+  if ((await current.getAttribute("data-refused")) === "true") {
+    return { name, where: undefined };
+  }
+  // The tile's description spans sit inside it, its place first.
+  const said = await current.evaluate(tile =>
+    Array.from(tile.querySelectorAll(".nx-insert-panel__description"))
+      .map(part => part.textContent ?? "")
+      .join(" ")
+  );
+  return { name, where: /^Goes (.+?)\.(?: |$)/.exec(said)?.[1] };
 }
 
 function line(page: Page): Locator {
@@ -204,8 +232,11 @@ test.describe("the line where a highlighted tile would land", () => {
     await expect(label(page)).toHaveText(
       "Heading goes inside Hero, at the end"
     );
-    await expect(placementLine(page)).toHaveText(
-      "Heading goes inside Hero, at the end"
+    // The panel says the same place: the switch pressed on Inside, and the
+    // tile's own description.
+    await expect(pressedHalf(page)).toHaveText("Inside Hero");
+    await expect(tile(page, "Heading")).toHaveAccessibleDescription(
+      /^Goes inside Hero, at the end\./
     );
     // At the end of Hero's content: below its heading, inside Hero.
     const hero = await canvasBlock(page, HERO).boundingBox();
@@ -242,17 +273,22 @@ test.describe("the line where a highlighted tile would land", () => {
     await openAdd(page);
     const search = page.getByRole("combobox", { name: "Insert a block" });
     await search.focus();
-    // The canvas says what the panel's line says, for each tile in turn. A
+    // The canvas says what the panel says, for each tile in turn: the
+    // highlighted tile's own place, with the switch pressed on its half. A
     // tile refused here (a Column outside Columns) has no place to draw.
     const followed = new Set<string>();
     for (let press = 0; press < 8 && followed.size < 3; press += 1) {
       await page.keyboard.press("ArrowDown");
-      const words = (await placementLine(page).textContent()) ?? "";
-      if (!words.includes(" goes ")) {
+      const { name, where } = await highlightedPlace(page);
+      if (where === undefined) {
         await expect(label(page)).toHaveCount(0);
         continue;
       }
+      const words = `${name} goes ${where}`;
       await expect(label(page)).toHaveText(words);
+      await expect(pressedHalf(page)).toHaveText(
+        where.startsWith("inside Hero") ? "Inside Hero" : "After it"
+      );
       followed.add(words);
     }
     expect(followed.size).toBe(3);
@@ -389,7 +425,11 @@ test.describe("the line where a highlighted tile would land", () => {
     await selectContainer(page, BOX);
     await openAdd(page);
     await tile(page, "Text").hover();
-    await expect(placementLine(page)).toHaveText(/^Text goes inside/);
+    // The switch is pressed on Inside, and the tile says that place.
+    await expect(pressedHalf(page)).toHaveText(/^Inside /);
+    await expect(tile(page, "Text")).toHaveAccessibleDescription(
+      /^Goes inside /
+    );
     const lit = canvasLayer(page).locator(".nx-insertion-line__container");
     await expect(lit).toBeVisible();
     await expect(line(page)).toHaveCount(0);

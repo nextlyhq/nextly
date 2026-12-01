@@ -26,6 +26,7 @@ import {
   variantOptions,
   type ComponentDocument,
   type ExposedProperty,
+  type NamedClass,
   type OverrideValue,
   type VariantOption,
 } from "@nextlyhq/blocks-engine";
@@ -70,6 +71,7 @@ import {
 import { useStoredDraft } from "../stored-draft";
 
 import { commitOnEnter } from "./commit-on-enter";
+import { styleChoiceOf } from "./instance-inspector";
 
 /**
  * Every variant key this editing session has seen the component hold. A
@@ -103,13 +105,24 @@ export const ComponentVariantsContext: React.Context<
 export function ComponentVariantsSection(props: {
   editor: EditorState;
   component: ComponentDocument;
+  /** The site's styles, for a Style field's choices. */
+  library?: readonly NamedClass[] | undefined;
 }): React.JSX.Element {
   const host = React.useContext(ComponentVariantsContext);
   if (host?.editedInOwnView === true) {
     return <VariantsInOwnView onOpen={host.onOpenOwnView} />;
   }
-  return <VariantsSection {...props} host={host} />;
+  return (
+    <VariantStyles.Provider value={props.library}>
+      <VariantsSection {...props} host={host} />
+    </VariantStyles.Provider>
+  );
 }
+
+/** The site's styles a variant's Style field offers, by its block's type. */
+const VariantStyles = React.createContext<readonly NamedClass[] | undefined>(
+  undefined
+);
 
 /**
  * Where a header or footer edited in place keeps its variants: said, so the
@@ -192,12 +205,12 @@ function VariantsSection({
       </div>
       {fields.length === 0 ? (
         <p className="nx-inspector__note">
-          Add a field first. A variant is a named set of values for the fields
-          each use of the component can change.
+          Add a property first. A variant is a named set of values for the
+          properties each use of the component can change.
         </p>
       ) : options.length === 0 ? (
         <p className="nx-inspector__note">
-          No variants yet. A variant is a named set of field values, like
+          No variants yet. A variant is a named set of property values, like
           “Featured” or “Compact”, that each use of the component can choose.
         </p>
       ) : null}
@@ -352,7 +365,7 @@ function VariantRow({
         <div id={valuesId} className="nx-variants__values">
           {fields.length === 0 ? (
             <p className="nx-inspector__note">
-              This component has no fields, so this variant presets nothing.
+              This component has no properties, so this variant presets nothing.
             </p>
           ) : null}
           {fields.map(field => (
@@ -473,6 +486,9 @@ function VariantValueRow({
           id={id}
           field={field}
           value={shownValue(field, value)}
+          set={set}
+          cleared={set && isUnsetOverride(value)}
+          component={context.component}
           onCommit={commit}
         />
         {/* A fixed slot, empty when nothing is set, so values line up. */}
@@ -511,20 +527,43 @@ function shownValue(field: ExposedProperty, value: unknown): unknown {
 }
 
 /** The control for one field's value, by the field's type. */
+/** What one field's value control in a variant is drawn from. */
+interface VariantValueProps {
+  id: string;
+  field: ExposedProperty;
+  value: unknown;
+  /** Whether the variant sets this field, or shows the component's own. */
+  set: boolean;
+  /** Whether the variant clears the field rather than giving it a value. */
+  cleared: boolean;
+  component: ComponentDocument;
+  onCommit: (next: OverrideValue) => void;
+}
+
 function VariantValueControl({
   id,
   field,
   value,
+  set,
+  cleared,
+  component,
   onCommit,
-}: {
-  id: string;
-  field: ExposedProperty;
-  value: unknown;
-  onCommit: (next: OverrideValue) => void;
-}): React.JSX.Element {
+}: VariantValueProps): React.JSX.Element {
   switch (field.type) {
     case "visibility":
       return <ShownValue id={id} value={value} onCommit={onCommit} />;
+    case "style":
+      return (
+        <StyleValue
+          id={id}
+          field={field}
+          value={value}
+          set={set}
+          cleared={cleared}
+          component={component}
+          onCommit={onCommit}
+        />
+      );
     case "select":
       return (
         <ChoiceValue id={id} field={field} value={value} onCommit={onCommit} />
@@ -610,6 +649,74 @@ function ChoiceValue({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * A variant's Style: one of its block's styles, the component's own shown
+ * while the variant sets none, read by the same rule a copy's Style is.
+ */
+function StyleValue({
+  id,
+  field,
+  value,
+  set,
+  cleared,
+  component,
+  onCommit,
+}: VariantValueProps): React.JSX.Element {
+  const library = React.useContext(VariantStyles);
+  const choice =
+    library === undefined
+      ? undefined
+      : styleChoiceOf(
+          {
+            id: field.id,
+            type: "style",
+            value,
+            cleared,
+            source: set ? "variant" : "definition",
+          },
+          component,
+          library
+        );
+  if (choice === undefined) {
+    return (
+      <p id={id} className="nx-variants__hint">
+        Chosen where the component is used
+      </p>
+    );
+  }
+  const goneId = `${id}-gone`;
+  return (
+    <span className="nx-variants__style">
+      <Select
+        value={`=${choice.shown}`}
+        onValueChange={next => onCommit(next.slice(1))}
+      >
+        <SelectTrigger
+          id={id}
+          size="sm"
+          aria-describedby={choice.gone === undefined ? undefined : goneId}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choice.options.map(option => (
+            // Prefixed: the primitive reserves "" for "no selection", and
+            // the block's own look is "".
+            <SelectItem key={option.value} value={`=${option.value}`}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {choice.gone === undefined ? null : (
+        <span id={goneId} className="nx-variants__hint" role="status">
+          {choice.gone}
+        </span>
+      )}
+    </span>
   );
 }
 

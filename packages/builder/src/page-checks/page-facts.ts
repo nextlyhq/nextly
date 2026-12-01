@@ -47,8 +47,26 @@ export interface DoubledRegionFact {
   readonly said: string;
 }
 
+/**
+ * Where a page a menu links to stands, as one read of every page the
+ * page's menus pick answered it: `null` for a page the read left out, gone
+ * or not one the person editing may open, which read alike.
+ */
+export type LinkedPageFact = {
+  readonly title: string;
+  /** Whether visitors can read it. */
+  readonly published: boolean;
+} | null;
+
 /** The facts, each where the caller knows it. */
 export interface PageFacts {
+  /**
+   * The pages the page's menus pick, by the key `readPickedPages` answers
+   * them under (`<collection>` NUL `<id>`), from one
+   * read for the whole page; absent while unread or where it failed, and a
+   * picked page it doesn't name is then not judged.
+   */
+  readonly linkedPages?: ReadonlyMap<string, LinkedPageFact>;
   readonly bindingsToFix?: readonly BindingToFix[];
   readonly pageData?: PageDataFact;
   readonly unpublished?: readonly UnpublishedPart[];

@@ -41,6 +41,7 @@
 
 import {
   allBlocks,
+  asOneLine,
   COLLECTION_LIST_TYPE,
   hiddenOnDevice,
   instanceExposure,
@@ -53,8 +54,10 @@ import {
   type BreakpointSet,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
+import { menuLinksOf } from "@nextlyhq/blocks-react";
 
 import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
+import { menuLinkCount } from "../../glossary/words";
 import { graphemesOf } from "../../graphemes";
 import { holdsCustomCss } from "../../inspector/custom-css";
 import { storedComponentId } from "../../placement-props";
@@ -229,8 +232,9 @@ function readFirstText(
   if (bound) return undefined;
   const value = shown.cleared ? undefined : shown.value;
   if (typeof value !== "string") return undefined;
-  // One line, as a row is: a text of many lines reads as one.
-  const words = value.replace(/\s+/g, " ").trim();
+  // One line, as a row is: a text of many lines reads as one, a heading's
+  // line break a space, read as the outline reads a heading.
+  const words = asOneLine(value);
   if (words === "") return undefined;
   // Counted in graphemes, so an emoji is never split at the cut.
   const chars = graphemesOf(words);
@@ -344,8 +348,9 @@ export interface LayerNode {
   readonly name?: string;
   /**
    * A copy's own text at the end of its label ("Excavators" in "Category chip
-   * · Excavators"), when the label carries one: where its row cuts the name,
-   * so the copy's text stays whatever its component's title holds.
+   * · Excavators"), or a Menu's count of links ("5 links" in "Menu · 5
+   * links"), when the label carries one: where its row cuts the name, so that
+   * end stays in view whatever the name before it holds.
    */
   readonly copyText?: string;
   /**
@@ -502,6 +507,36 @@ function hasConditions(node: BlockNode): boolean {
 export function authoredName(node: BlockNode): string | undefined {
   const named = node.name?.trim();
   return named !== undefined && named !== "" ? named : undefined;
+}
+
+/** A Menu's block type, whose row says how many links it holds. */
+const MENU_BLOCK = "core/menu";
+
+/**
+ * A Menu's count of links, for the end of its row's name ("Menu · 5
+ * links"): its top links, as the menu draws them in a row, a link holding a
+ * dropdown counting once. Its links are the block's own, not blocks, so the
+ * Menu is one row with nothing under it. `undefined` for any other block.
+ */
+function menuCountOf(node: BlockNode): string | undefined {
+  if (node.type !== MENU_BLOCK) return undefined;
+  return menuLinkCount(menuLinksOf(node.props?.links).length);
+}
+
+/**
+ * A row's name and the end of it that stays in view: a Menu's count of
+ * links, or a copy's own text.
+ */
+function rowNameOf(
+  node: BlockNode,
+  componentTitle: ComponentTitleOf | undefined
+): { label: string; copyText: string | undefined } {
+  const named = layerLabel(node, undefined, componentTitle);
+  const count = menuCountOf(node);
+  if (count !== undefined) {
+    return { label: `${named} · ${count}`, copyText: count };
+  }
+  return { label: named, copyText: copyTextOf(node, named, componentTitle) };
 }
 
 /**
@@ -709,8 +744,7 @@ function buildLayers(
   ): LayerNode[] =>
     nodes.map(node => {
       const slot = slotOf(node);
-      const label = layerLabel(node, undefined, componentTitle);
-      const copyText = copyTextOf(node, label, componentTitle);
+      const { label, copyText } = rowNameOf(node, componentTitle);
       const locked = node.locked === true;
       const name = authoredName(node);
       // Asked of the engine's per-device reading, the cascade the published

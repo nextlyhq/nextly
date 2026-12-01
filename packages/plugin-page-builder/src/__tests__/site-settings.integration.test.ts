@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
+import { withoutStarterValues } from "./site-without-starter";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -57,6 +58,8 @@ describe.each(getConfiguredTestDialects())(
         password: "Password123!",
         data: { name: "Owner", isActive: true },
       });
+      // Judged against a record holding no variables.
+      await withoutStarterValues(current);
       return current;
     }
 

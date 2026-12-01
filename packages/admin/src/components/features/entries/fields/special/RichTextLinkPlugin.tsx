@@ -301,7 +301,7 @@ export function RichTextLinkPlugin({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Link className="h-5 w-5" />
-            {isEditing ? "Edit Link" : "Insert Link"}
+            {isEditing ? "Edit link" : "Add link"}
           </DialogTitle>
           <DialogDescription>
             {isEditing
@@ -386,7 +386,7 @@ export function RichTextLinkPlugin({
               onClick={insertLink}
               disabled={!linkData.url.trim()}
             >
-              {isEditing ? "Update Link" : "Insert Link"}
+              {isEditing ? "Update link" : "Add link"}
             </Button>
           </div>
         </DialogFooter>

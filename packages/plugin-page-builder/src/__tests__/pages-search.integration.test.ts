@@ -394,6 +394,29 @@ describe.each(getConfiguredTestDialects())(
         expect(answer.meta.total).toBe(1);
       });
 
+      it("reads only the pages named by reference, with where each stands, and none that is gone", async () => {
+        const answer = await search(
+          {
+            refs: [
+              `${PAGES}:${alphaPageId}`,
+              `${ARTICLES}:${alphaArticleId}`,
+              `${PAGES}:no-such-page`,
+            ].join(","),
+            order: "collection",
+            limit: "20",
+          },
+          reader
+        );
+
+        expect(
+          answer.items.map(item => [item.collection, item.id, item.status])
+        ).toEqual([
+          [PAGES, alphaPageId, "published"],
+          [ARTICLES, alphaArticleId, undefined],
+        ]);
+        expect(answer.meta.total).toBe(2);
+      });
+
       it("returns at most the limit asked for, and the total that matched", async () => {
         const answer = await search({ limit: "2" }, reader);
 
@@ -440,6 +463,24 @@ describe.each(getConfiguredTestDialects())(
 
         // Core refused the articles read for this caller; the route adds no
         // decision of its own, and the refusal does not sink the search.
+        expect(answer.items.map(item => item.id)).toEqual([alphaPageId]);
+        expect(answer.meta.total).toBe(1);
+      });
+
+      it("gets none of its pages when it names them by reference, and counts none", async () => {
+        const answer = await search(
+          {
+            refs: [
+              `${PAGES}:${alphaPageId}`,
+              `${ARTICLES}:${alphaArticleId}`,
+            ].join(","),
+            limit: "20",
+          },
+          outsider
+        );
+
+        // The article reads as gone, as a deleted page does: nothing says it
+        // exists.
         expect(answer.items.map(item => item.id)).toEqual([alphaPageId]);
         expect(answer.meta.total).toBe(1);
       });

@@ -43,6 +43,8 @@ import {
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
+import { SCREEN_SIZE_WORDS } from "../glossary/words";
+
 /**
  * Re-exported from the engine, not restated.
  *
@@ -284,7 +286,7 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
           at(
             "maxWidth",
             "width-required",
-            "A viewport breakpoint needs a maximum width. Without one it would apply at every width and override the base."
+            `${SCREEN_SIZE_WORDS.needsLargestWidth} Without one it would apply at every width and override the base.`
           );
         } else if (unboundedSeen) {
           at(
@@ -531,4 +533,17 @@ export function breakpointQueries(
     if (condition !== context.atRule) queries.push(condition);
   }
   return queries;
+}
+
+/**
+ * Every viewport tier the page's styles are written for, in their order, the
+ * base (widest) first, as the engine answers it: the order a target's own
+ * values cascade in, though the switcher offers one tier of each width.
+ */
+export function compiledViewportOrder(
+  breakpoints: BreakpointSet | undefined
+): string[] {
+  return breakpointContexts(breakpoints)
+    .filter(context => context.axis === "viewport")
+    .map(context => context.id);
 }

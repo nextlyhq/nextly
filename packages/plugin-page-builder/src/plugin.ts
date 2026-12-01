@@ -103,6 +103,7 @@ import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
 import {
   installSiteStyleLocks,
+  judgeDesignStarter,
   routesForSiteStyle,
 } from "./plugin-definition/site-style";
 import {
@@ -425,7 +426,8 @@ export const pageBuilder = (
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
-    onReady: async () => {
+    onReady: async ctx => {
+      await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);

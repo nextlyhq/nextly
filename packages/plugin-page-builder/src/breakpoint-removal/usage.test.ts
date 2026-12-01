@@ -51,7 +51,12 @@ describe("a blocks value's use of the breakpoints asked about", () => {
       ]),
       ASKED
     );
-    expect(uses.get("mobile")).toEqual({ styles: 3, hides: 0, locked: false });
+    expect(uses.get("mobile")).toEqual({
+      styles: 3,
+      hides: 0,
+      menus: 0,
+      locked: false,
+    });
     expect(uses.has("watch")).toBe(false);
   });
 
@@ -83,8 +88,73 @@ describe("a blocks value's use of the breakpoints asked about", () => {
       ]),
       ASKED
     );
-    expect(uses.get("mobile")).toEqual({ styles: 0, hides: 2, locked: false });
-    expect(uses.get("watch")).toEqual({ styles: 0, hides: 1, locked: false });
+    expect(uses.get("mobile")).toEqual({
+      styles: 0,
+      hides: 2,
+      menus: 0,
+      locked: false,
+    });
+    expect(uses.get("watch")).toEqual({
+      styles: 0,
+      hides: 1,
+      menus: 0,
+      locked: false,
+    });
+  });
+
+  it("counts a Menu whose phone menu shows at the screen size", () => {
+    // A Menu stores no style there, but it names the size in "Show ☰ menu
+    // on": the removal warning counts it among the blocks using the size.
+    const menu = (id: string, phoneMenuOn?: unknown, extra: Node = {}): Node =>
+      block(id, {
+        type: "core/menu",
+        props:
+          phoneMenuOn === undefined
+            ? { links: [] }
+            : { links: [], phoneMenuOn },
+        ...extra,
+      });
+    const { uses } = breakpointUsesIn(
+      page([
+        menu("a", "mobile"),
+        section("s", [menu("inner", "mobile", { locked: true })]),
+        menu("b", "watch"),
+        // Never, every size, or left to the default: no size of its own.
+        menu("c", "never"),
+        menu("d", "always"),
+        menu("e"),
+        // Another block's prop of the same name is not a Menu's choice.
+        block("f", { props: { phoneMenuOn: "mobile" } }),
+      ]),
+      ASKED,
+      DEFAULT_LIMITS,
+      { menus: true }
+    );
+    expect(uses.get("mobile")).toEqual({
+      styles: 0,
+      hides: 0,
+      menus: 2,
+      // Nothing is dropped from a Menu, so its lock holds nothing here.
+      locked: false,
+    });
+    expect(uses.get("watch")).toEqual({
+      styles: 0,
+      hides: 0,
+      menus: 1,
+      locked: false,
+    });
+    // Asked for every size, a Menu's own one is found too.
+    expect(
+      breakpointUsesIn(page([menu("a", "tablet")]), "every", DEFAULT_LIMITS, {
+        menus: true,
+      }).uses.get("tablet")?.menus
+    ).toBe(1);
+    // Unless asked for, a Menu is no use of a size: a save naming a size the
+    // site no longer has is refused by what is stored there, and a Menu's
+    // choice falls back to the default instead.
+    expect(
+      breakpointUsesIn(page([menu("a", "tablet")]), "every").uses.size
+    ).toBe(0);
   });
 
   it("reads slot content and the page's own styles", () => {

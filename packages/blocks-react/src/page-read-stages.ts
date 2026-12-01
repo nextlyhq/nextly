@@ -34,6 +34,7 @@ import {
   type DefinitionsById,
   type DocumentLimits,
   type LayoutRegion,
+  type NamedClass,
   type PaginatedList,
   type SiteSheetInput,
   type StyleCompileContext,
@@ -110,6 +111,13 @@ export interface PageReadTerms {
   readonly resolver: BlockResolver;
   readonly limits?: DocumentLimits | undefined;
   readonly styleContext?: StyleCompileContext | undefined;
+  /**
+   * The site's styles the page is drawn with, for a component copy's block
+   * style, as the renderer reconciles them.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
   /** The route's own zone, which a page's dates use before the site's. */
   readonly timeZone?: string | undefined;
   /** The site's named queries, a custom source's items read by. */
@@ -230,6 +238,9 @@ function drawn(
       ...(terms.styleContext === undefined
         ? {}
         : { styleContext: terms.styleContext }),
+      ...(terms.namedClasses === undefined
+        ? {}
+        : { namedClasses: terms.namedClasses }),
       ...(definitions.size === 0 ? {} : { definitions }),
     }),
   };

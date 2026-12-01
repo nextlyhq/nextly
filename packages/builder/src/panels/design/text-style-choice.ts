@@ -15,6 +15,7 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  inStoredOrder,
   isTextStyle,
   textStylesOf,
   type BlockDocument,
@@ -41,6 +42,8 @@ export interface TextStyleOption {
   readonly name: string;
   /** Its size and line height ("12 / 1.4"), its variables read. */
   readonly pair: string;
+  /** Its size at Desktop ("12"), its variable read; "" where it sets none. */
+  readonly size: string;
   /** What its sample text is drawn with. */
   readonly preview: TextStylePreview;
 }
@@ -74,7 +77,15 @@ export function textStyleOptions(
 ): TextStyleOption[] {
   if (library === undefined) return [];
   const set = tokens ?? { tokens: [] };
-  return textStylesOf(library).map(style => {
+  // In the order the site's authors put them, kept in the site's one stored
+  // order under a key no variable's name can have; display only, as the
+  // class list, each class's orderIndex and so the CSS stay as they are. A
+  // site that never moved one lists them as the library does.
+  return inStoredOrder(
+    textStylesOf(library),
+    style => textStyleOrderKey(style.id),
+    set.order
+  ).map(style => {
     const values = baseValues(style.styles);
     return {
       id: style.id,
@@ -83,9 +94,20 @@ export function textStyleOptions(
         valueText(values.fontSize, set, mode),
         valueText(values.lineHeight, set, mode)
       ),
+      size: pairWords(valueText(values.fontSize, set, mode), undefined),
       preview: textStylePreview(style.styles, set, mode),
     };
   });
+}
+
+/**
+ * What a text style is kept under in the site's stored order: its id behind
+ * a mark no variable's code name can hold (a code name is lowercase letters,
+ * digits, dots and dashes), so a text style whose id reads like a variable's
+ * is never moved by that variable's move, nor the variable by its.
+ */
+export function textStyleOrderKey(id: string): string {
+  return `text-style:${id}`;
 }
 
 /**

@@ -244,3 +244,14 @@ describe("a bound block inside the entry's content", () => {
     expect(html).not.toContain("Stored text");
   });
 });
+
+describe("what Entry content says it is", () => {
+  it("declares its description as where each entry's own Page Builder content appears", () => {
+    const definition = coreBlocks.find(
+      block => block.name === "core/entry-content"
+    );
+    expect(definition?.description).toBe(
+      "Where each entry's own Page Builder content appears."
+    );
+  });
+});

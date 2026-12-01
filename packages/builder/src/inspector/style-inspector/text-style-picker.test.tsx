@@ -309,8 +309,10 @@ describe("where a value came from", () => {
       editing as never
     );
     expect(said?.text).toBe("From text style: Eyebrow");
-    expect(said?.kind === "inherited" && said.source).toBe(
-      "From text style: Eyebrow"
+    // "Text style" on the tag, which one in its whole source.
+    expect(said?.kind === "inherited" && said.source).toBe("Text style");
+    expect(said?.kind === "inherited" && said.full).toBe(
+      "Comes from text style: Eyebrow"
     );
   });
 

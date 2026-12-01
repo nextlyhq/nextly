@@ -42,7 +42,7 @@ describe("a style keyword's words", () => {
   it("names the keywords an author meets in human words", () => {
     expect(keywordLabel("display", "inline-flex")).toBe("Inline flex");
     expect(keywordLabel("display", "flow-root")).toBe("Contain floats");
-    expect(keywordLabel("position", "static")).toBe("Normal flow");
+    expect(keywordLabel("position", "static")).toBe("Default");
     expect(keywordLabel("object-fit", "scale-down")).toBe("Shrink to fit");
     expect(keywordLabel("background-repeat", "no-repeat")).toBe("Don't repeat");
     expect(keywordLabel("list-style-type", "upper-roman")).toBe("I, II, III");

@@ -719,6 +719,9 @@ export function routesForComponents(
       reconcile: () => usage.reconcile,
       origins: () => usage.origins,
       blocks: def.blocks,
+      // The site's styles, so a detached copy keeps the style it wore.
+      siteClasses: async () =>
+        (await state.composition?.siteDefinitions?.())?.classes,
     }),
     // Delete component: the dry run, each step of the delete as the
     // person who started it, and its progress. A component's own delete

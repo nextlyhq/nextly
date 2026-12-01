@@ -523,5 +523,5 @@ function supportedStyles(
   styles: NodeStyles | undefined,
   target: AnyBlockDefinition
 ): NodeStyles | undefined {
-  return supportedStylesOf(styles, target.supports).styles;
+  return supportedStylesOf(styles, target.supports, target).styles;
 }
