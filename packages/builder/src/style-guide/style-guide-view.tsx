@@ -17,6 +17,7 @@ import { X } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasInputs } from "../canvas/canvas-inputs";
+import { isHTMLElement } from "../canvas/dom-kind";
 import { ChromeTooltip } from "../chrome-tooltip";
 import { STYLE_GUIDE_WORDS } from "../editor-words";
 import { HiddenColours } from "../panels/design/built-in-colours";
@@ -40,7 +41,7 @@ function useFocusReturned(): void {
   React.useEffect(() => {
     const opener = document.activeElement;
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      if (isHTMLElement(opener) && opener.isConnected) opener.focus();
     };
   }, []);
 }
@@ -48,14 +49,10 @@ function useFocusReturned(): void {
 /** Scrolls the guide to a section drawn inside its frame. */
 function jumpTo(scroller: HTMLElement | null, id: string): void {
   const frame = scroller?.querySelector("iframe");
-  const target = frame?.contentDocument?.getElementById(id);
-  if (scroller == null || frame == null || target == null) return;
-  const top =
-    frame.getBoundingClientRect().top -
-    scroller.getBoundingClientRect().top +
-    scroller.scrollTop +
-    target.getBoundingClientRect().top;
-  scroller.scrollTo({ top });
+  // Scrolled into view across the frame, as far as the guide's own scroller.
+  frame?.contentDocument
+    ?.getElementById(id)
+    ?.scrollIntoView({ block: "start" });
 }
 
 /** A popup, menu or dialog open over the editor, which Escape closes first. */
@@ -129,11 +126,7 @@ export function StyleGuideView(): React.JSX.Element {
       // here, through React, as one pressed in the header does there.
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
-        if (
-          event.target instanceof Node &&
-          event.target.ownerDocument === document
-        )
-          return;
+        if ((event.target as Node).ownerDocument === document) return;
         event.preventDefault();
         close();
       }}
