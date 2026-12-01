@@ -158,11 +158,45 @@ export const CONNECT_WORDS = {
   connect: "Connect to a field",
   disconnect: "Disconnect",
   toFix: "Connected fields to fix",
+  // The note a disconnect leaves under the field, before what it kept.
+  disconnected: "Disconnected.",
+  // What a connection that no longer fits asks of the author.
+  reconnectOrDisconnect: "Reconnect it, or disconnect it.",
+  // An image's fallback, where the connection's own words aren't given.
+  imageFallbackShown: "Shown when the connected field has no image.",
 } as const;
 
 /** "Connected to Title". */
 export function connectedTo(fieldName: string): string {
   return `Connected to ${fieldName}`;
+}
+
+/** "Connect Title to a field": the button beside a setting, by its name. */
+export function connectToAField(settingName: string): string {
+  return `Connect ${settingName} to a field`;
+}
+
+/** "Disconnect Title": a connected setting's own Disconnect, by its name. */
+export function disconnectNamed(settingName: string): string {
+  return `${CONNECT_WORDS.disconnect} ${settingName}`;
+}
+
+/** "Disconnect, keep the title": the menu item that keeps the value shown. */
+export function disconnectKeeping(settingName: string): string {
+  return `${CONNECT_WORDS.disconnect}, keep the ${settingName.toLowerCase()}`;
+}
+
+/** "Title: connected to Post › Title": a connected setting, as it is named. */
+export function settingConnectedTo(
+  settingName: string,
+  fieldName: string
+): string {
+  return `${settingName}: connected to ${fieldName}`;
+}
+
+/** "Connected field no longer fits: Heading › Text": a page check's line. */
+export function connectionNoLongerFits(where: string): string {
+  return `Connected field no longer fits: ${where}`;
 }
 
 /**
@@ -253,9 +287,35 @@ export const IMAGE_FIT_WORDS = {
 export const LINK_WORDS = {
   link: "Link",
   linkPlaceholder: "Search pages or paste a link",
+  // A link box with no pages to search.
+  pasteLink: "Paste a link",
+  noPagesPasteLink: "No pages yet. Paste a link.",
   address: "Address",
   tellSearchEngines: "Tell search engines",
+  // Each `rel` flag under "Tell search engines", with the code word in
+  // brackets for people who know it, and the line under it saying what it
+  // tells them.
+  dontFollow: "Don't follow (nofollow)",
+  dontFollowHint:
+    "Search engines don't count this link toward the page it points to.",
+  paidLink: "Paid link (sponsored)",
+  paidLinkHint: "For ads and other links you were paid for.",
+  postedByVisitors: "Posted by visitors (UGC)",
+  postedByVisitorsHint: "For links in comments and posts other people wrote.",
+  // Stored values the flags above don't name, listed so they can be removed.
+  alsoTells: "Also tells search engines",
+  // Where an image comes from: the library, or a link to one.
+  imageLink: "Link",
+  enterImageLink:
+    "Enter an image link: one starting https:// or http://, or a path on this site such as /media/spring.jpg.",
+  findImageOrPasteLink: "Find an image, or paste a link",
+  useThisLink: "Use this link",
 } as const;
+
+/** "Use “https://example.com” as the link": the typed link, offered as a row. */
+export function offerAsTheLink(href: string): string {
+  return `Use “${href}” as the link`;
+}
 
 /** One verb per act; adding anything is "Add" (`EDITOR_WORDS`). */
 export const VERB_WORDS = {
@@ -436,9 +496,53 @@ export const PANEL_TOGGLE_WORDS = {
   showCssNames: "Show CSS names",
 } as const;
 
-/** "Content this page loads: 430 of 500". */
-export function contentThisPageLoads(count: number, limit: number): string {
-  return `Content this page loads: ${count} of ${limit}`;
+/**
+ * How much content a page loads against the site's limit: the top bar's
+ * meter, its panel and the page checks.
+ */
+export const PAGE_LOADS_WORDS = {
+  name: "Content this page loads",
+  counting: "Content this page loads: counting…",
+  countFailed: "Content this page loads: couldn’t count",
+  overLimit: "This page loads more content than the site allows",
+} as const;
+
+/**
+ * "Content this page loads: 430 of 500" in its two parts: the words before
+ * the count, and the count, "430 of 500" or, on a site with no limit,
+ * "12 (no limit)". A place that draws the count alone reads it from here.
+ */
+export function pageLoadsParts(
+  count: number | string,
+  limit?: number | string
+): { readonly prefix: string; readonly count: string } {
+  return {
+    prefix: `${PAGE_LOADS_WORDS.name}: `,
+    count: limit === undefined ? `${count} (no limit)` : `${count} of ${limit}`,
+  };
+}
+
+/**
+ * "Content this page loads: 430 of 500", or with no limit given,
+ * "Content this page loads: 12 (no limit)".
+ */
+export function contentThisPageLoads(
+  count: number | string,
+  limit?: number | string
+): string {
+  const parts = pageLoadsParts(count, limit);
+  return `${parts.prefix}${parts.count}`;
+}
+
+/**
+ * "Over the limit of content this page loads: Its list doesn't load", or
+ * with the part of the site it is in, "…, in Site header · Main: Gallery".
+ */
+export function overTheLoadLimit(what: string, where?: string): string {
+  const over = "Over the limit of content this page loads";
+  return where === undefined
+    ? `${over}: ${what}`
+    : `${over}, in ${where}: ${what}`;
 }
 
 /** Messages in the words above, for the places that said them in code words. */

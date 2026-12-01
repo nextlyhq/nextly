@@ -49,7 +49,6 @@ import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
 import { DESIGN_ORDER_WORDS } from "../../editor-words";
-import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
 
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
@@ -66,14 +65,17 @@ import {
   GroupSummary,
   GroupToggle,
   OwnSearch,
+  sectionFold,
+  type GroupFolds,
+  type SectionFold,
   ViewBody,
   markOf,
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeBox } from "./fluid-range-box";
+import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
-import { SiteTextSection } from "./site-text-panel";
+import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
 import {
   StarterValues,
   StarterValuesAdd,
@@ -230,16 +232,7 @@ export interface TokensPanelProps {
   starter?: readonly SiteToken[];
 }
 
-/**
- * Which of the Design panel's groups the author folded, by group id, and
- * the way to fold or open one. The host keeps it, so a group stays folded
- * for that author across reloads.
- */
-export interface GroupFolds {
-  /** Whether a group is folded, by its id: a set, or a rule over the ids. */
-  readonly folded: Pick<ReadonlySet<string>, "has">;
-  readonly onFold: (group: string, folded: boolean) => void;
-}
+export type { GroupFolds } from "./design-group-toggle";
 
 /** The Design panel's header controls, and the mode its views show. */
 export interface VariablesHeader {
@@ -410,9 +403,13 @@ function VariablesView({
         }
         overlays={placedOverlays(placed, header)}
       >
-        <TypeTabHelp groups={hosted.groups} />
+        {/* The Text tab's sections after its fonts and text styles, which
+            other parts draw above this view: Default text, then the screen
+            sizes fluid text grows between, then the type sizes and the
+            font and weight values. */}
         <TypeTabSiteText
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, SITE_TEXT_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
@@ -423,6 +420,7 @@ function VariablesView({
         />
         <TypeTabRange
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, FLUID_RANGE_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
@@ -479,29 +477,6 @@ function VariablesView({
 }
 
 /**
- * "How text works", first where the view lists the type scale: the docs page
- * on how its parts fit together, in a new tab so the panel stays as it was.
- * Drawn as "Manage fonts…" above it is, a target at least 24px tall.
- */
-function TypeTabHelp({
-  groups,
-}: {
-  groups: readonly VariableGroup[] | undefined;
-}): React.JSX.Element | null {
-  if (groups !== undefined && !groups.includes("type")) return null;
-  return (
-    <a
-      className="nx-vars__link nx-fonts-manage"
-      href={HOW_TEXT_WORKS_DOCS_HREF}
-      target="_blank"
-      rel="noreferrer"
-    >
-      How text works
-    </a>
-  );
-}
-
-/**
  * The site's text, first where the view lists the type scale: what every
  * page's headings, body text, links, buttons and captions look like.
  */
@@ -525,15 +500,22 @@ function TypeTabRange({
   tokens,
   onChange,
   readOnly,
+  fold,
 }: {
   groups: readonly VariableGroup[] | undefined;
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
+  fold: SectionFold | undefined;
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeBox tokens={tokens} onChange={onChange} readOnly={readOnly} />
+    <FluidRangeBox
+      tokens={tokens}
+      onChange={onChange}
+      readOnly={readOnly}
+      fold={fold}
+    />
   );
 }
 

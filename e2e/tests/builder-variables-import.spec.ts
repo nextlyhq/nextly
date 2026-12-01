@@ -104,7 +104,7 @@ async function importKit(page: Page): Promise<void> {
     .getByRole("region", { name: "Design panel" })
     .getByRole("button", { name: "More design actions" })
     .click();
-  await page.getByRole("menuitem", { name: "Import design tokens…" }).click();
+  await page.getByRole("menuitem", { name: "Import variables…" }).click();
   await (
     await chooser
   ).setFiles({

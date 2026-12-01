@@ -21,6 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { block, emptyHomepage, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
@@ -136,7 +137,9 @@ async function openTextStyles(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // A first visit opens only the tab's first section: open Text styles.
+  await openTextTabGroup(panel, "Text styles");
   const section = panel.getByRole("region", { name: "Text styles" });
   await section.waitFor();
   return section;
@@ -392,11 +395,15 @@ test("Heading 1 follows Display, and every H1 draws it", async ({ page }) => {
       .locator("h1")
       .or(await block(page, "ts-h1"));
     await openTextStyles(page);
+    await openTextTabGroup(
+      page.getByRole("region", { name: "Design panel" }),
+      "Default text"
+    );
     const siteText = page
       .getByRole("region", { name: "Design panel" })
-      .getByRole("region", { name: "Site text" });
+      .getByRole("region", { name: "Default text" });
     await siteText
-      .getByRole("button", { name: /^Site text: Heading 1,/ })
+      .getByRole("button", { name: /^Default text: Heading 1,/ })
       .click();
     const popup = page.getByRole("dialog", { name: "Edit Heading 1" });
     await popup.getByRole("radio", { name: "Text style: Display" }).click();
@@ -407,7 +414,7 @@ test("Heading 1 follows Display, and every H1 draws it", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(
       siteText.getByRole("button", {
-        name: "Site text: Heading 1 uses Display",
+        name: "Default text: Heading 1 uses Display",
       })
     ).toBeVisible();
     await expect
@@ -512,7 +519,10 @@ test("at the panel's narrowest the rows fit, a popup stays in the window, and th
         each =>
           each.scrollWidth > each.clientWidth + 1 &&
           getComputedStyle(each).overflowX !== "visible" &&
-          getComputedStyle(each).textOverflow !== "ellipsis"
+          getComputedStyle(each).textOverflow !== "ellipsis" &&
+          // Text only a screen reader reads sits in a 1px box that is never
+          // drawn, so nobody can scroll it; anything drawn is still checked.
+          !(each.clientWidth <= 1 && each.clientHeight <= 1)
       );
       return scrolled === undefined ? null : scrolled.className;
     });

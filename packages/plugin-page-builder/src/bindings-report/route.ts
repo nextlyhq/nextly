@@ -205,7 +205,7 @@ function filtersOf(req: Request): z.output<typeof reportQuery> {
     req.url,
     ["document", "place", "page"],
     reportQuery,
-    "bindings to fix"
+    "connected fields to fix"
   );
 }
 

@@ -4838,10 +4838,10 @@ describe("naming the place a value came from", () => {
 
     it("calls a block's defaults and the typography baseline defaults", () => {
       expect(sourceFor({ kind: "blockType", type: "acme/box" })).toBe(
-        "block defaults"
+        "Block defaults"
       );
       expect(sourceFor({ kind: "blockType", type: "acme/section" })).toBe(
-        "enclosing block defaults"
+        "Enclosing block defaults"
       );
       // A heading's weight from the h2 baseline: the element an author sees
       // in the HTML tag control, not the tier's internal name.
@@ -4851,7 +4851,7 @@ describe("naming the place a value came from", () => {
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("H2 · site text");
+      ).toBe("H2 · default text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4860,7 +4860,7 @@ describe("naming the place a value came from", () => {
         } as never,
         editing as never
       )?.text;
-      expect(text).toBe("From Site text: Body");
+      expect(text).toBe("From Default text: Body");
       // A heading's weight is the element's own default, not a row's.
       expect(
         sourceFor(
@@ -4881,7 +4881,7 @@ describe("naming the place a value came from", () => {
           { kind: "blockType", type: "acme/box" },
           at({ breakpoint: "md" })
         )
-      ).toBe("block defaults");
+      ).toBe("Block defaults");
     });
 
     it("names the control a descendant rule came from by its label alone", () => {

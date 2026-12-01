@@ -17,6 +17,7 @@
 import {
   isTokenRef,
   tokenRef,
+  DEFAULT_FLUID_RANGE,
   fluidValue,
   type FluidRangeWidths,
   type FluidSizes,
@@ -34,6 +35,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { FLUID_WORDS } from "../../editor-words";
 import { propertyVariableLeaf } from "../../inspector/style-inspector/style-value-fields";
 import {
   sharedStyleChange,
@@ -44,7 +46,6 @@ import {
   lineHeightFromText,
 } from "../../styles/style-folded";
 
-import { FluidButton } from "./fluid-popover";
 import { FontChoicesContext } from "./font-family-field";
 import { roleFamilies } from "./site-font-roles-model";
 import {
@@ -64,7 +65,7 @@ import { VariableChip, VariableChoice } from "./variable-choice";
 import {
   CommitInput,
   LineHeightInput,
-  SizeInput,
+  SizeModes,
 } from "./variable-value-controls";
 
 /** What the editor is handed. */
@@ -417,6 +418,9 @@ function SizePart({
   const range = tokens === undefined ? undefined : fluidRangeOf(tokens);
   const size = plain(value);
   const sizes = sizesStillMaking(made, range, size);
+  // The screen sizes a fluid size grows between: the site's, once read (the
+  // field is read-only until then).
+  const grownBetween = range ?? DEFAULT_FLUID_RANGE;
   // A device other than Desktop holding a size of its own can give it up:
   // an emptied field writes nothing, so this is the way back.
   const own = !readOnly && device.id !== TEXT_STYLE_BASE && value !== undefined;
@@ -430,30 +434,36 @@ function SizePart({
         readOnly={readOnly}
         onValue={onValue}
       >
-        <SizeInput
+        {/* Fixed or Fluid, as every size editor reads: a fluid size is
+            its two sizes and the sentence they make, never its code. */}
+        <SizeModes
+          heading={FLUID_WORDS.size}
           label={`Size on ${device.label}`}
           value={size}
-          readOnly={readOnly}
+          // While the site's variables are still being read there is no
+          // range to grow between, so nothing is written until there is.
+          readOnly={readOnly || tokens === undefined}
           onCommit={onValue}
           css={`
             font-size: ${size};
           `}
+          fluid={{
+            sizes,
+            value: size,
+            range: grownBetween,
+            onFluid: next => {
+              const fluid = fluidValue(next, grownBetween);
+              if (onFluid === undefined) onValue(fluid);
+              else onFluid(next, fluid);
+            },
+            ...(tokens === undefined
+              ? {}
+              : {
+                  onRange: (next: FluidRangeWidths) =>
+                    onTokens?.(setFluidRange(tokens, next)),
+                }),
+          }}
         />
-        {readOnly || range === undefined || tokens === undefined ? null : (
-          <FluidButton
-            hook={{
-              sizes,
-              value: size,
-              range,
-              onFluid: next => {
-                const fluid = fluidValue(next, range);
-                if (onFluid === undefined) onValue(fluid);
-                else onFluid(next, fluid);
-              },
-              onRange: next => onTokens?.(setFluidRange(tokens, next)),
-            }}
-          />
-        )}
       </VariablePart>
       {own ? (
         <ResetPart

@@ -39,6 +39,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { SRCDOC_FRAME_SOURCE } from "../canvas/canvas-frame";
+import { boxInFrameViewport } from "../canvas/geometry-dom";
 
 import {
   useCanvasSheets,
@@ -47,6 +48,9 @@ import {
   type CanvasMode,
   type CanvasSheet,
 } from "./canvas-mirror";
+
+/** The sample's frame, by its class: what a style's editor reads its sizes from. */
+export const SAMPLE_FRAME_CLASS = "nx-style-sample__frame";
 
 /**
  * The sample's own rules inside its frame: the tiles side by side, on the
@@ -57,9 +61,7 @@ import {
  * editor's tokens don't reach the frame. Its name is bold, not tinted: the
  * accent on the site's ground may not be readable as text.
  *
- * The page's face is the canvas's own fallback, the one its blank page
- * draws a site with no Body font in, at no weight, so a site's own sheet
- * still sets it. A tile's block is capped in height with room around it,
+ * The page's face is set apart, in {@link SAMPLE_FALLBACK_SHEET}. A tile's block is capped in height with room around it,
  * so a shadow or an outline paints inside the cap rather than being cut at
  * the block's edge.
  */
@@ -69,7 +71,6 @@ function sampleFrameSheet(tokenPrefix: string | undefined): string {
   const ink = `var(${tokenCustomProperty("color.text", prefix)}, CanvasText)`;
   return `
 html, body { margin: 0; background: transparent; }
-:where(body) { font-family: system-ui, sans-serif; }
 .nx-sample-tiles {
   display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
   background: color-mix(in srgb, ${ink} 14%, ${ground});
@@ -120,6 +121,15 @@ function frameEnvironment(document: Document): BlockEnvironment {
   return new SampleEnvironment(document);
 }
 
+/**
+ * The face the canvas's blank page draws a site with no Body font in, given
+ * the sample's page in the first cascade layer it declares, the weakest, so
+ * any face a site's own sheet gives the page wins, whether it is in a layer
+ * of its own (a framework's base styles) or none.
+ */
+export const SAMPLE_FALLBACK_SHEET =
+  "@layer nx-sample-fallback { :where(html) { font-family: system-ui, sans-serif; } }";
+
 /** The page's body, once the frame's own page has loaded. */
 function useFrameBody(frame: HTMLIFrameElement | null): HTMLElement | null {
   const [body, setBody] = React.useState<HTMLElement | null>(null);
@@ -147,7 +157,7 @@ function useContentHeight(content: HTMLElement | null): number | undefined {
     if (content === null) return;
     // Rounded up, so a part of a pixel never scrolls the frame.
     const read = (): void =>
-      setHeight(Math.ceil(content.getBoundingClientRect().height));
+      setHeight(Math.ceil(boxInFrameViewport(content).height));
     read();
     const view = content.ownerDocument.defaultView;
     if (view?.ResizeObserver === undefined) return;
@@ -314,6 +324,8 @@ export function SampleFrame({
   // page, then the tiles, each with the sheet the renderer compiles for it.
   const page = (
     <>
+      {/* First, so its layer is the first the page declares. */}
+      <style>{SAMPLE_FALLBACK_SHEET}</style>
       <CopiedSheets sheets={sheets} />
       <style>{sampleFrameSheet(tokenPrefix)}</style>
       <div
@@ -339,7 +351,7 @@ export function SampleFrame({
     >
       <iframe
         ref={setFrame}
-        className="nx-style-sample__frame"
+        className={SAMPLE_FRAME_CLASS}
         title={title}
         srcDoc={SRCDOC_FRAME_SOURCE.srcDoc}
         tabIndex={-1}

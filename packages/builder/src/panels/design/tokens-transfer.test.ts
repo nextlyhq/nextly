@@ -220,7 +220,7 @@ describe("what goes in", () => {
     expect(result.tokens.tokens.length).toBe(1);
     expect(result.imported).toBe(1);
     // And the loss is named rather than left for the author to notice.
-    expect(result.skipped.join(" ")).toContain("one token in that file");
+    expect(result.skipped.join(" ")).toContain("one variable in that file");
     expect(result.skipped.join(" ")).toContain("color.shared");
   });
 
@@ -250,7 +250,7 @@ describe("what goes in", () => {
     ]);
     expect(result.imported).toBe(0);
     expect(result.skipped.join(" ")).toContain(
-      "already the name of a different token"
+      "already the name of a different variable"
     );
   });
 
@@ -408,7 +408,7 @@ describe("what goes in", () => {
     expect(result.imported).toBe(1);
     expect(result.tokens.tokens.map(t => t.name)).toEqual(["taken", "usable"]);
     expect(result.skipped.join(" ")).toContain(
-      "already the name of a different token"
+      "already the name of a different variable"
     );
     // And the result the engine sees is clean.
     expect(emitTokenBlocks(result.tokens, ":root").issues).toEqual([]);
@@ -727,7 +727,7 @@ describe("what goes in", () => {
     const notTokens = importDtcg('{"hello":"world"}', SITE);
     expect(notTokens.ok).toBe(false);
     if (notTokens.ok) return;
-    expect(notTokens.error).toContain("No tokens in that file");
+    expect(notTokens.error).toContain("No variables in that file");
   });
 
   it("changes NOTHING when it refuses", () => {
@@ -1231,7 +1231,7 @@ describe("what the report says about a token named twice", () => {
     const said = result.skipped.join(" ");
     // Both facts are still reported: which entry was dropped for the other,
     // and that the survivor could not be imported either.
-    expect(said).toContain("dropped in favour of");
+    expect(said).toContain("dropped in favor of");
     expect(said).toContain("was not imported");
     // And nothing claims an arrival. This is the assertion that fails on the
     // wording it replaced.

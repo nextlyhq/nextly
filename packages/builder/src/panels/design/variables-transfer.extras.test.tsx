@@ -222,7 +222,7 @@ describe("importing a file with text styles and the site's design data", () => {
     const also = within(preview).getByRole("heading", {
       name: "Also in the file",
     });
-    expect(also.parentElement?.textContent).toContain("Site text: Body");
+    expect(also.parentElement?.textContent).toContain("Default text: Body");
     expect(also.parentElement?.textContent).toContain(
       "Fluid sizes grow from 320px to 1440px wide"
     );
@@ -422,7 +422,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "The text styles weren't imported, so neither was Site text."
+        "The text styles weren't imported, so neither was Default text."
       )
     ).toBeDefined();
     expect(await screen.findByText("Imported 3 variables.")).toBeDefined();
@@ -476,7 +476,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "Only some of the variables were saved, so the text styles and Site text weren't imported."
+        "Only some of the variables were saved, so the text styles and Default text weren't imported."
       )
     ).toBeDefined();
     expect(

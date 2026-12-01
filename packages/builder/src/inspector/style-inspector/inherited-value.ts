@@ -3,9 +3,17 @@
  *
  * @module inherited-value
  */
+import type {
+  BreakpointId,
+  StyleState,
+  StyleTraceEntry,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { SIZE_WORDS } from "../../glossary/words";
+import type { StyleProvenance } from "../../styles/style-provenance";
+
+import type { ProvenanceOf } from "./style-field-surroundings";
 
 /**
  * The value reaching a style control from another tier, as it was written
@@ -26,6 +34,15 @@ export const InheritedValue: React.Context<string | undefined> =
  * itself too: the colour picker's "Not set" row.
  */
 export const InheritedSource: React.Context<string | undefined> =
+  React.createContext<string | undefined>(undefined);
+
+/**
+ * The name of the site variable that inherited value reads, for a control
+ * that names a value rather than showing it: a colour field says "Primary",
+ * grayed, with its swatch painted, where the variable reaches it. `undefined`
+ * where the value reads no variable of the site's, or nothing reaches it.
+ */
+export const InheritedName: React.Context<string | undefined> =
   React.createContext<string | undefined>(undefined);
 
 /**
@@ -70,4 +87,93 @@ export function plainInherited(
     };
   }
   return { shown: value };
+}
+
+/** Where a type's own style is edited: its stand-in, at a state and device. */
+export interface OwnStyleAddress {
+  readonly nodeId: string;
+  readonly state: StyleState;
+  readonly breakpoint: BreakpointId;
+}
+
+/**
+ * The provenance of a type's own style, edited over a stand-in of its type.
+ *
+ * The page's compile lays an own style's values over the type's defaults,
+ * in the defaults' own tier, so a value the defaults set in Hover still
+ * wins over the style's Normal one in Hover, as on every block of the type.
+ * The ranking is the compile's and is not touched here. Only the words
+ * are: a declaration of the defaults' tier the style itself writes, at its
+ * state and device, is the style's own: "Set here" at the position being
+ * edited, and its state or device ("Normal") elsewhere, as a block's own
+ * value reads.
+ */
+export function ownStyleProvenance(
+  block: ProvenanceOf,
+  writes: ReadonlySet<string>,
+  editing: OwnStyleAddress
+): ProvenanceOf {
+  return leaf => {
+    const answer = block(leaf);
+    if (answer === undefined) return answer;
+    const provenance = asOwnStyle(
+      answer.provenance,
+      writes,
+      editing,
+      leaf.descendant
+    );
+    return provenance === answer.provenance
+      ? answer
+      : { ...answer, provenance };
+  };
+}
+
+/**
+ * One declaration as the compile wrote it, by where it applies: its state,
+ * device, CSS property and the element inside the block it styles.
+ */
+export function declarationKey(entry: StyleTraceEntry): string {
+  return JSON.stringify([
+    entry.state,
+    entry.breakpoint,
+    entry.property,
+    (entry.descendant ?? "").trim(),
+  ]);
+}
+
+function asOwnStyle(
+  provenance: StyleProvenance,
+  writes: ReadonlySet<string>,
+  editing: OwnStyleAddress,
+  descendant: string | undefined
+): StyleProvenance {
+  if (!fromOwnStyle(provenance, writes)) return provenance;
+  const { entry } = provenance;
+  return isHere(entry, editing, descendant)
+    ? { kind: "authored", entry }
+    : { kind: "inherited", entry, from: { kind: "node", id: editing.nodeId } };
+}
+
+/** Whether a value is the type's defaults' and the own style writes it. */
+function fromOwnStyle(
+  provenance: StyleProvenance,
+  writes: ReadonlySet<string>
+): provenance is Extract<StyleProvenance, { kind: "inherited" }> {
+  if (provenance.kind !== "inherited") return false;
+  const { from } = provenance;
+  if (from.kind !== "blockType" || from.part !== undefined) return false;
+  return writes.has(declarationKey(provenance.entry));
+}
+
+/** Whether a declaration sits where the field is edited: state, device, element. */
+function isHere(
+  entry: StyleTraceEntry,
+  editing: OwnStyleAddress,
+  descendant: string | undefined
+): boolean {
+  return (
+    entry.state === editing.state &&
+    entry.breakpoint === editing.breakpoint &&
+    (entry.descendant ?? "").trim() === (descendant ?? "").trim()
+  );
 }

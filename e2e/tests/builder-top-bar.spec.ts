@@ -145,7 +145,7 @@ test.describe("the top bar's far end", () => {
       .poll(async () => (await endButtons(page)).slice(0, 7))
       .toEqual([
         "Left panel",
-        "Inspector",
+        "Right panel",
         "Search and commands",
         "Preview",
         "Preview options",

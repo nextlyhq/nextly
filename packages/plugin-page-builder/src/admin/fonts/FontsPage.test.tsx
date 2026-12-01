@@ -186,8 +186,11 @@ describe("the Fonts page", () => {
   it("says it is reading while the site's fonts are on their way", () => {
     read.pending = true;
     render(<FontsPage />);
-    expect(screen.getByRole("status").textContent).toBe(
-      "Reading this site’s fonts…"
-    );
+    // The studio's import notice keeps an empty live region mounted too, so
+    // the reading line is found by its words, then held to be a status.
+    expect(
+      screen.getByText("Reading this site’s fonts…").closest('[role="status"]')
+        ?.textContent
+    ).toBe("Reading this site’s fonts…");
   });
 });

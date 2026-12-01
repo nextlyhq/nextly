@@ -116,6 +116,13 @@ export interface BuilderShellProps {
      * hid themselves stays hidden.
      */
     readonly unlessHidden?: boolean;
+    /**
+     * Views the author's own last choice stands at: when the panel's
+     * remembered view is one of these it stays, and `view` is shown only
+     * otherwise. "Variables" opens Design on the variables tab the author
+     * last used, and on `view` when that was another part of the panel.
+     */
+    readonly keepViews?: readonly string[];
   };
   /**
    * Reports the canvas zoom, and takes the change back.

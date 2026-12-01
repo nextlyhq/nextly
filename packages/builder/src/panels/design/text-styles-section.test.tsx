@@ -33,6 +33,8 @@ import type {
   PageClassBlocks,
   SharedStylesAccess,
 } from "./shared-styles-types";
+import { labelNotInName } from "../../label-in-name.fixture";
+import type { GroupFolds } from "./design-group-toggle";
 import { FontChoicesContext } from "./font-family-field";
 import { textStyleOptions } from "./text-style-choice";
 import { TextStylesSection } from "./text-styles-section";
@@ -98,6 +100,11 @@ function mount(
     access?: Partial<SharedStylesAccess>;
     /** The site's font faces, as Design's host gives them. */
     faces?: readonly FontFaceDef[];
+    /** The panel's folds, and whether its search is on. */
+    folds?: GroupFolds;
+    /** The site's variables not read yet. */
+    unread?: boolean;
+    searching?: boolean;
   } = {}
 ) {
   let library: readonly NamedClass[] = options.library ?? [card, eyebrow];
@@ -131,7 +138,11 @@ function mount(
     >
       <TextStylesSection
         library={library}
-        tokens={options.tokens ?? { tokens: [] }}
+        tokens={
+          options.unread === true
+            ? undefined
+            : (options.tokens ?? { tokens: [] })
+        }
         pageBlocks={options.pageBlocks ?? { counts: new Map(), complete: true }}
         mode="light"
         breakpoints={breakpoints}
@@ -141,6 +152,8 @@ function mount(
         access={access}
         onTokens={onTokens}
         onSettle={onSettle}
+        folds={options.folds}
+        searching={options.searching}
       />
     </FontChoicesContext.Provider>
   );
@@ -606,27 +619,103 @@ describe("read-only", () => {
   });
 });
 
+describe("a text style row's name", () => {
+  it("is its own text, with no label laid over the words and sample it draws", () => {
+    mount();
+    const eyebrow = row(/^Text styles: Eyebrow, 12 \/ 1\.4/);
+    // A label over the row would have to hold the drawn sample too, which
+    // the row shows wherever it sits in the tab.
+    expect(eyebrow.getAttribute("aria-label")).toBeNull();
+    expect(labelNotInName(eyebrow)).toBeNull();
+  });
+});
+
+describe("the section's fold", () => {
+  it("folds to its header, which says how many styles it holds", () => {
+    const onFold = vi.fn();
+    mount({ folds: { folded: new Set(["text-styles"]), onFold } });
+    const toggle = screen.getByRole("button", { name: "Text styles, 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const section = toggle.closest("section")!;
+    // Marked as a group, so the panel's first visit finds it.
+    expect(section.getAttribute("data-group")).toBe("text-styles");
+    expect(section.querySelector(".nx-vars__group-summary")?.textContent).toBe(
+      "1 style"
+    );
+    expect(
+      screen.queryByRole("button", { name: /^Text styles: Eyebrow/ })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "+ Add text style" })
+    ).toBeNull();
+    fireEvent.click(toggle);
+    expect(onFold).toHaveBeenCalledWith("text-styles", false);
+  });
+
+  it("opens while the panel's search is on, and can't be folded then", () => {
+    mount({
+      folds: { folded: new Set(["text-styles"]), onFold: vi.fn() },
+      searching: true,
+    });
+    const toggle = screen.getByRole("button", { name: "Text styles, 1" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    expect(row(/^Text styles: Eyebrow/)).toBeTruthy();
+  });
+});
+
 describe("a size made fluid", () => {
   const range = { min: 360, max: 1280 };
   const openParts = () => fireEvent.click(row(/^Text styles: Eyebrow/));
-  /** "Fluid…" beside Desktop's size, the first device listed. */
-  const openFluid = () =>
-    fireEvent.click(screen.getAllByRole("button", { name: "Fluid…" })[0]!);
+  /** Desktop's Fixed / Fluid switch, the first device listed. */
+  const sizeChoice = (name: "Fixed" | "Fluid"): HTMLElement =>
+    screen.getAllByRole("radio", { name })[0]!;
+  /** Eyebrow, made fluid from `sizes` across the site's range. */
+  const madeFluid = (sizes: { small: number; large: number }): NamedClass => ({
+    ...eyebrow,
+    styles: {
+      base: {
+        [BASE_BREAKPOINT]: {
+          fontSize: fluidValue(sizes, range),
+          lineHeight: 1.4,
+        },
+      },
+    } as NodeStyles,
+    fluidSizes: { [BASE_BREAKPOINT]: sizes },
+  });
 
-  it("stores the size and the two sizes it was made from, in one edit", async () => {
-    const { edit, writeStyles, stored } = mount();
+  it("shows a fluid size as Fluid with its two sizes, never its code", () => {
+    mount({ library: [madeFluid({ small: 16, large: 32 })] });
     openParts();
-    openFluid();
-    fireEvent.change(screen.getByLabelText("On small screens"), {
-      target: { value: "16" },
+    expect(sizeChoice("Fluid").getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("16px at 360px, growing to 32px at 1280px")
+    ).toBeDefined();
+    const popup = screen.getByRole("dialog");
+    const fields = [...popup.querySelectorAll("input")].map(
+      field => field.value
+    );
+    expect([popup.textContent ?? "", ...fields].join(" ")).not.toMatch(
+      /clamp\(/
+    );
+  });
+
+  it("stores the size and the two sizes it was made from, in one edit each", async () => {
+    const { edit, writeStyles, stored } = mount({
+      library: [card, madeFluid({ small: 12, large: 24 })],
     });
-    fireEvent.change(screen.getByLabelText("On large screens"), {
-      target: { value: "32" },
-    });
+    openParts();
+    const small = screen.getByLabelText("On small screens");
+    fireEvent.change(small, { target: { value: "16" } });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Make fluid" }));
+      fireEvent.blur(small);
     });
-    expect(edit).toHaveBeenCalledTimes(1);
+    const large = screen.getByLabelText("On large screens");
+    fireEvent.change(large, { target: { value: "32" } });
+    await act(async () => {
+      fireEvent.blur(large);
+    });
+    expect(edit).toHaveBeenCalled();
     expect(writeStyles).not.toHaveBeenCalled();
     const style = stored().find(entry => entry.id === "t-eyebrow");
     expect(style?.styles.base?.[BASE_BREAKPOINT]).toMatchObject({
@@ -640,18 +729,18 @@ describe("a size made fluid", () => {
     expect(stored().find(entry => entry.id === "c-card")).toBe(card);
   });
 
-  it("opens on the sizes a fluid size was made from", () => {
-    const sizes = { small: 15.5, large: 31.5 };
-    const fluid: NamedClass = {
-      ...eyebrow,
-      styles: {
-        base: { [BASE_BREAKPOINT]: { fontSize: fluidValue(sizes, range) } },
-      } as NodeStyles,
-      fluidSizes: { [BASE_BREAKPOINT]: sizes },
-    };
-    mount({ library: [fluid] });
+  it("offers neither Fixed nor Fluid while the site's variables are being read", () => {
+    const { edit } = mount({ unread: true });
     openParts();
-    openFluid();
+    // No range to grow between yet: nothing a press could write.
+    expect(sizeChoice("Fluid").closest("fieldset")?.disabled).toBe(true);
+    fireEvent.click(sizeChoice("Fluid"));
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it("opens on the sizes a fluid size was made from", () => {
+    mount({ library: [madeFluid({ small: 15.5, large: 31.5 })] });
+    openParts();
     expect(
       (screen.getByLabelText("On small screens") as HTMLInputElement).value
     ).toBe("15.5");
@@ -660,18 +749,21 @@ describe("a size made fluid", () => {
     ).toBe("31.5");
   });
 
-  it("opens on the size as it reads where it was typed since", () => {
+  it("starts Fluid from the size as it reads where it was typed since", async () => {
     const fluid: NamedClass = {
       ...eyebrow,
       fluidSizes: { [BASE_BREAKPOINT]: { small: 15.5, large: 31.5 } },
     };
-    mount({ library: [fluid] });
+    const { stored } = mount({ library: [fluid] });
     openParts();
-    openFluid();
-    // 12px, typed by hand: the stored sizes no longer made it.
+    // 12px, typed by hand: the stored sizes no longer made it, so it is Fixed.
+    expect(sizeChoice("Fixed").getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      fireEvent.click(sizeChoice("Fluid"));
+    });
     expect(
-      (screen.getByLabelText("On small screens") as HTMLInputElement).value
-    ).toBe("12");
+      stored().find(entry => entry.id === "t-eyebrow")?.fluidSizes
+    ).toEqual({ [BASE_BREAKPOINT]: { small: 12, large: 12 } });
   });
 
   it("copies a text style's sizes only while they make its size across the site's range", async () => {

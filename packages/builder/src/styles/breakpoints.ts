@@ -43,6 +43,8 @@ import {
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
+import { SCREEN_SIZE_WORDS } from "../glossary/words";
+
 /**
  * Re-exported from the engine, not restated.
  *
@@ -284,7 +286,7 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
           at(
             "maxWidth",
             "width-required",
-            "A viewport breakpoint needs a maximum width. Without one it would apply at every width and override the base."
+            `${SCREEN_SIZE_WORDS.needsLargestWidth} Without one it would apply at every width and override the base.`
           );
         } else if (unboundedSeen) {
           at(

@@ -390,3 +390,90 @@ describe("the palette's open state", () => {
     expect(screen.getByRole("combobox")).toBeTruthy();
   });
 });
+
+describe("the editor's places, under Go to", () => {
+  /** An opener per place, observed. */
+  function openers() {
+    return {
+      layers: vi.fn(),
+      variables: vi.fn(),
+      "shared-styles": vi.fn(),
+      "screen-sizes": vi.fn(),
+      "collection-templates": vi.fn(),
+    };
+  }
+
+  it.each([
+    ["token", "Variables", "variables"],
+    ["tokens", "Variables", "variables"],
+    ["breakpoint", "Screen sizes", "screen-sizes"],
+    ["navigator", "Layers", "layers"],
+    ["structure", "Layers", "layers"],
+    ["class", "Shared styles", "shared-styles"],
+    ["template", "Collection templates", "collection-templates"],
+  ] as const)(
+    "finds %s as %s, and choosing it opens that place",
+    (word, label, place) => {
+      register();
+      const goTo = openers();
+      mount(editorSpy(page(), null), { goTo });
+      search(word);
+
+      const [row] = rowsUnder("Go to");
+      expect(row?.textContent).toContain(label);
+      fireEvent.click(row as HTMLElement);
+
+      expect(goTo[place]).toHaveBeenCalledTimes(1);
+      for (const [other, open] of Object.entries(goTo)) {
+        if (other !== place) expect(open).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it("finds each place by its own name, and says where it opens", () => {
+    register();
+    mount(editorSpy(page(), null), { goTo: openers() });
+    search("go to");
+    expect(rowsUnder("Go to").map(row => row.textContent)).toEqual([
+      "Layers",
+      "VariablesDesign",
+      "Shared stylesDesign › Styles",
+      "Screen sizesSite settings",
+      "Collection templatesPages",
+    ]);
+    search("shared styles");
+    expect(rowsUnder("Go to")[0]?.textContent).toContain("Shared styles");
+  });
+
+  it("runs the highlighted place on Enter", async () => {
+    register();
+    const goTo = openers();
+    const onOpenChange = vi.fn();
+    mount(editorSpy(page(), null), { goTo, onOpenChange });
+    search("token");
+    const input = screen.getByRole("combobox");
+    // The only match, so moving down lands on it.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(rowsUnder("Go to")[0]?.getAttribute("aria-selected")).toBe("true")
+    );
+
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(goTo.variables).toHaveBeenCalledTimes(1);
+    // The palette closes as it runs, so focus can go to the place.
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("offers no row for a place the host cannot open", () => {
+    register();
+    const { "screen-sizes": _left, ...offered } = openers();
+    mount(editorSpy(page(), null), { goTo: offered });
+    search("breakpoint");
+    expect(screen.queryByRole("group", { name: "Go to" })).toBeNull();
+    search("go to");
+    expect(rowsUnder("Go to").map(row => row.textContent)).not.toContain(
+      "Screen sizesSite settings"
+    );
+  });
+});

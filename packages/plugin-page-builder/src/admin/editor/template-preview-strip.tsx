@@ -430,8 +430,8 @@ function PreviewNotice({
       <Info aria-hidden="true" size={14} />
       <p>
         {unreadable === undefined
-          ? `${nothingToPreview(labels)}. Bound text shows its fallback until there is one.`
-          : `${unreadable.title} couldn’t be read. Bound text shows its fallback meanwhile.`}
+          ? `${nothingToPreview(labels)}. Connected text shows its fallback until there is one.`
+          : `${unreadable.title} couldn’t be read. Connected text shows its fallback meanwhile.`}
       </p>
       {unreadable === undefined ? null : (
         <button

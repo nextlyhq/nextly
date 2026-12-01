@@ -174,6 +174,7 @@ export function ProvenanceDot({
   editing,
   descendant,
   variable,
+  namedInField = false,
 }: {
   answer: ProvenanceAnswer | undefined;
   editing: EditedAddress;
@@ -181,6 +182,8 @@ export function ProvenanceDot({
   descendant: string | undefined;
   /** The name of the site variable the inherited value reads, if it reads one. */
   variable?: string | undefined;
+  /** Whether the control names that variable itself, so the tag need not. */
+  namedInField?: boolean;
 }): React.JSX.Element | null {
   const tokenPrefix = React.useContext(TokenPrefixContext);
   const described = describeProvenance(
@@ -198,7 +201,7 @@ export function ProvenanceDot({
    * names it, and goes there.
    */
   if (described.kind === "inherited" && answer?.jump === undefined) {
-    const words = sourceWords(described, variable);
+    const words = sourceWords(described, variable, namedInField);
     return (
       <>
         <SourceTag {...words} />
@@ -259,20 +262,34 @@ const SITE_DEFAULT_TAG = "site default";
 
 /**
  * An inherited value's source in the tag's words and in full, with the site
- * variable it reads named first where it reads one: "Surface · Hero", "Comes
- * from Hero block style, as the Surface variable". One of the site's own
- * settings reading one says "site" after it, to keep to three words
+ * variable it reads named first where it reads one: "Surface · Hero style",
+ * "Comes from Hero block style, as the Surface variable". One of the site's
+ * own settings reading one says "site" after it, to keep to three words
  * ("Section padding · site", "Body font · site").
+ *
+ * The variable is named once: a control that names it itself, as a colour
+ * field does ("Surface", grayed, its swatch painted), leaves the tag saying
+ * only where the value comes from ("Hero style", "Block defaults").
  */
 export function sourceWords(
   described: Extract<
     ReturnType<typeof describeProvenance>,
     { kind: "inherited" }
   >,
-  variable: string | undefined
+  variable: string | undefined,
+  namedInField = false
 ): SourceTagWords {
   if (variable === undefined) {
     return { tag: described.source, full: described.full };
+  }
+  // Named in the field, the variable carries the site's part, so the tag
+  // says where the value comes from as it does for a value reading none
+  // ("Block defaults", "Primary style", "H1 · site text").
+  if (namedInField) {
+    return {
+      tag: described.source,
+      full: `${described.full}, as the ${variable} variable`,
+    };
   }
   const where = described.fromSite ? "site" : described.source;
   return {
@@ -400,21 +417,43 @@ function originBrief(
   if (!defaults && entry.breakpoint !== editing.breakpoint) {
     parts.push(editing.labelOf(entry.breakpoint));
   }
-  if (entry.state !== editing.state) parts.push(stateLabel(entry.state));
+  parts.push(ownStateBrief(ownBlock, entry, editing));
   const named = parts.filter(part => part !== undefined);
-  return named.length === 0 ? "this block" : named.join(" · ");
+  return named.length === 0 ? ownWords(editing) : named.join(" · ");
+}
+
+/**
+ * The state a value was set in, in a tag, only where the value is the
+ * edited values' own ("Normal"): another tier is named as the tier ("Block
+ * defaults", "Primary style"), its state left to the tooltip's whole source.
+ */
+function ownStateBrief(
+  ownBlock: boolean,
+  entry: StyleTraceEntry,
+  editing: EditedAddress
+): string | undefined {
+  return ownBlock && entry.state !== editing.state
+    ? stateLabel(entry.state)
+    : undefined;
+}
+
+/** What the edited values are called: "this block", or "this style". */
+function ownWords(editing: EditedAddress): string {
+  return editing.ownName ?? "this block";
 }
 
 /** {@link originSubject}'s tiers, in the words a one-row caption can hold. */
 function briefSubject(origin: StyleOrigin, editing: EditedAddress): string {
   switch (origin.kind) {
-    // A text style in the tag's words, its name in the whole source.
+    // A text style in the tag's words, its name in the whole source; a
+    // block style by its name, said to be a style ("Primary style").
     case "class":
-      return origin.role === "text" ? "Text style" : className(origin, editing);
+      if (origin.role === "text") return "Text style";
+      return blockStyleBrief(origin, editing);
     case "blockType":
       return origin.type === editing.blockType
-        ? "block defaults"
-        : "enclosing block defaults";
+        ? "Block defaults"
+        : "Enclosing block defaults";
     case "page":
       return "the page";
     // The tag as the HTML tag control shows it, which is where an author
@@ -424,6 +463,21 @@ function briefSubject(origin: StyleOrigin, editing: EditedAddress): string {
     case "node":
       return enclosingName(editing, origin.id);
   }
+}
+
+/**
+ * A class in the tag's words: a block style by its name, said to be a style
+ * ("Primary style"); a shared style, or a style the panel knows no name for,
+ * as {@link className} names it.
+ */
+function blockStyleBrief(
+  origin: Extract<StyleOrigin, { kind: "class" }>,
+  editing: EditedAddress
+): string {
+  const name = editing.sharedStyleName?.(origin.slug);
+  return origin.blockType === undefined || name === undefined
+    ? className(origin, editing)
+    : `${name} style`;
 }
 
 /**
@@ -491,7 +545,7 @@ function originSubject(
     case "node":
       if (origin.id !== editing.nodeId)
         return enclosingName(editing, origin.id);
-      return control ?? "this block";
+      return control ?? ownWords(editing);
   }
 }
 

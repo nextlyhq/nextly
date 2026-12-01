@@ -117,7 +117,7 @@ async function selectAllKeys(page: Page): Promise<string> {
 
 /** Click a blank spot of the right panel, below what it holds. */
 async function clickBlankOfPanel(page: Page): Promise<void> {
-  const panel = page.getByRole("complementary", { name: "Inspector" });
+  const panel = page.getByRole("complementary", { name: "Right panel" });
   const box = await panel.boundingBox();
   if (box === null) throw new Error("[e2e] the right panel has no box");
   await page.mouse.click(box.x + box.width - 6, box.y + box.height - 6);
@@ -126,7 +126,7 @@ async function clickBlankOfPanel(page: Page): Promise<void> {
     .poll(() =>
       page.evaluate(
         () =>
-          document.activeElement?.closest('[aria-label="Inspector"]') !== null
+          document.activeElement?.closest('[aria-label="Right panel"]') !== null
       )
     )
     .toBe(true);
@@ -245,9 +245,9 @@ test.describe("keys follow focus", () => {
     await link.click({ clickCount: 3 });
     await page.keyboard.type("/pal");
 
-    await expect(page.getByRole("combobox", { name: /^Search pages/ })).toHaveValue(
-      "/pal"
-    );
+    await expect(
+      page.getByRole("combobox", { name: /^Search pages/ })
+    ).toHaveValue("/pal");
     expect(await openPanel(page)).toBe("Add");
     await expect(page.locator(".nx-insert-panel__search input")).toHaveValue(
       ""

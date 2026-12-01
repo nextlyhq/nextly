@@ -54,6 +54,7 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
 import { DESIGN_ACTION_WORDS as WORDS, EDITOR_WORDS } from "../../editor-words";
+import { VARIABLE_WORDS } from "../../glossary/words";
 import type {
   ClassListEdit,
   EditClasses,
@@ -111,11 +112,11 @@ interface ExportKind {
 
 const DTCG_EXPORT: ExportKind = {
   make: exportDtcgWithTheme,
-  done: "Design tokens exported",
+  done: VARIABLE_WORDS.exported,
   // "variables, and dark values in a theme file": the second is a phrase
   // of its own, so a comma keeps the two apart.
   join: ", and ",
-  from: "From the design token files. A value kept for Nextly only is in the file as Nextly data: Nextly reads it back, and other design tools skip it.",
+  from: "From the variables files. A value kept for Nextly only is in the file as Nextly data: Nextly reads it back, and other design tools skip it.",
 };
 
 const FIGMA_EXPORT: ExportKind = {
@@ -526,7 +527,7 @@ export function useVariablesTransfer({
                     input.current?.click();
                   }}
                 >
-                  {WORDS.importTokens}
+                  {VARIABLE_WORDS.import}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
@@ -535,11 +536,11 @@ export function useVariablesTransfer({
                 name: every word drawn is in the name, so someone who says
                 what they see reaches the item. */}
             <DropdownMenuItem
-              aria-label={`${WORDS.exportTokens}, ${WORDS.exportTokensHint}`}
+              aria-label={`${VARIABLE_WORDS.export}, ${WORDS.exportTokensHint}`}
               className="nx-design-more__item"
               onSelect={() => send(DTCG_EXPORT)}
             >
-              <span>{WORDS.exportTokens}</span>
+              <span>{VARIABLE_WORDS.export}</span>
               <span className="nx-design-more__hint">
                 {WORDS.exportTokensHint}
               </span>
