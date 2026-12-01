@@ -8,6 +8,10 @@
  * leaves the screen, and the bar's own Preview reads open. The pane leaves the
  * editor under 600px wide, so the bar has folded its Preview into the
  * document's menu by then, where it offers to hide the pane.
+ *
+ * The card's "Open the … template" opens the template in the builder
+ * previewing the post it was opened from, not the most recent one, under the
+ * template's bar saying how many posts an edit reaches.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -153,3 +157,61 @@ test("a post's Design card names its template, and its Preview opens beside the 
     await restore();
   }
 });
+
+/** A published post of this run with this title, by its id. */
+async function postTitled(
+  api: APIRequestContext,
+  title: string
+): Promise<string> {
+  const created = await api.post(`${API}/collections/posts/entries`, {
+    data: {
+      title,
+      slug: `design-card-open-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      status: "published",
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  return ((await created.json()) as { item: { id: string } }).item.id;
+}
+
+test("opening the template from a post's Design card previews that post, under the template's bar", async ({
+  page,
+}, testInfo) => {
+  // The dev server compiles the entry screen and the builder on first use.
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await useThisSite(page, testInfo.project.use.baseURL!);
+  const { restore } = await publishedPostsTemplate(page.request);
+  try {
+    const stamp = Date.now().toString(36);
+    const title = `Opened from ${stamp}`;
+    const postId = await postTitled(page.request, title);
+    // A newer post, so the most recent one is not the post the card is on.
+    await postTitled(page.request, `Newer than ${stamp}`);
+    await gotoAdmin(page, `/collections/posts/${postId}`);
+
+    const panel = page.getByRole("complementary", { name: "Document panel" });
+    const show = page.getByRole("button", { name: "Show document panel" });
+    await expect(show.or(panel)).toBeVisible({ timeout: 30_000 });
+    if (await show.isVisible()) await show.click();
+    const card = panel.getByRole("region", { name: "Design", exact: true });
+    await card.getByRole("button", { name: /^Open the .+ template$/ }).click();
+
+    await expect(page).toHaveURL(/\/collections\/templates\/[^/]+\/builder/, {
+      timeout: 60_000,
+    });
+    await expect(
+      page.getByRole("button", { name: `Previewing ${title}, published` })
+    ).toBeVisible({ timeout: 60_000 });
+    // One bar: what is edited, how far it reaches, exactly, and the post.
+    const bar = page.getByRole("region", { name: /^Editing the .+ template$/ });
+    await expect(bar).toContainText(/changes show on \d+ posts? · Previewing/, {
+      timeout: 60_000,
+    });
+    await expect(bar).not.toContainText("at least");
+    await expect(page.locator(".nx-preview-strip")).toHaveCount(0);
+  } finally {
+    await restore();
+  }
+});
+
