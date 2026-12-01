@@ -20,6 +20,7 @@ import {
   type FluidSizes,
   type NamedClass,
   type NodeStyles,
+  TEXT_STYLE_PROPERTIES,
 } from "@nextlyhq/blocks-engine";
 
 import { TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
@@ -133,19 +134,6 @@ function copyName(
   );
 }
 
-/**
- * What a text style holds of a block's look: its font, size, line height,
- * weight, letter case and letter spacing.
- */
-export const TEXT_LOOK_PROPERTIES: readonly string[] = [
-  "fontFamily",
-  "fontSize",
-  "lineHeight",
-  "fontWeight",
-  "textTransform",
-  "letterSpacing",
-];
-
 /** One device's values, as a record, or nothing for none. */
 function valuesAt(
   styles: NodeStyles | undefined,
@@ -160,13 +148,15 @@ function valuesAt(
 /**
  * A block's text look at rest, on each device it sets one: the text style it
  * wears (`worn`) with the block's own values laid over it, kept to
- * {@link TEXT_LOOK_PROPERTIES}. A device setting none of them is left out.
+ * what a text style may hold ({@link TEXT_STYLE_PROPERTIES}: its font, size,
+ * line height, weight, letter case and letter spacing). A device setting
+ * none of them is left out.
  *
  * A block's own value beats a class's at its device and every narrower one
  * (`order`: the devices widest first), so where the block sets a property,
  * the worn style's value for it there and below is dropped: the made style
  * then draws what the block drew at every width. A device the order doesn't
- * name is weighed at itself only.
+ * name (a container size) is reached by the block's base value and its own.
  */
 export function blockTextLook(
   own: NodeStyles | undefined,
@@ -184,9 +174,9 @@ export function blockTextLook(
     const fromWorn = withoutBeaten(valuesAt(worn, device), device, own, order);
     const merged = { ...fromWorn, ...valuesAt(own, device) };
     const kept = Object.fromEntries(
-      TEXT_LOOK_PROPERTIES.filter(property => property in merged).map(
-        property => [property, merged[property]]
-      )
+      [...TEXT_STYLE_PROPERTIES]
+        .filter(property => property in merged)
+        .map(property => [property, merged[property]])
     );
     if (Object.keys(kept).length > 0) base[device] = kept;
   }
@@ -204,7 +194,10 @@ function withoutBeaten(
   order: readonly string[]
 ): Record<string, unknown> {
   const at = order.indexOf(device);
-  const reaching = at === -1 ? [device] : order.slice(0, at + 1);
+  // The base reaches every width and every container size; another device
+  // the order names reaches itself and the narrower ones.
+  const reaching =
+    at === -1 ? [BASE_BREAKPOINT, device] : order.slice(0, at + 1);
   const beaten = new Set(
     reaching.flatMap(each => Object.keys(valuesAt(own, each)))
   );

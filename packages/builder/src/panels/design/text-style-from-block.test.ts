@@ -8,6 +8,7 @@ import {
   BASE_BREAKPOINT,
   DOCUMENT_FORMAT_VERSION,
   isTextStyle,
+  TEXT_STYLE_PROPERTIES,
   type BlockDocument,
   type BlockNode,
   type NamedClass,
@@ -90,6 +91,39 @@ describe("a block's text look", () => {
         [MOBILE]: { fontWeight: "600" },
       },
     });
+  });
+
+  it("drops what the worn style sets at a container size where the block's own Desktop value wins", () => {
+    // A block's value at the base reaches every width and every container
+    // size, and the page writes it after the style's, so it wins there too.
+    const worn = {
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "64px" },
+        card: { fontSize: "24px", fontWeight: "600" },
+      },
+    } as NodeStyles;
+    const own = {
+      base: { [BASE_BREAKPOINT]: { fontSize: "48px" } },
+    } as NodeStyles;
+    expect(blockTextLook(own, worn, [BASE_BREAKPOINT, MOBILE])).toEqual({
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "48px" },
+        card: { fontWeight: "600" },
+      },
+    });
+  });
+
+  it("holds exactly what a text style may hold", () => {
+    const every = Object.fromEntries(
+      [...TEXT_STYLE_PROPERTIES, "color", "marginTop"].map(name => [name, "1"])
+    );
+    const look = blockTextLook(
+      { base: { [BASE_BREAKPOINT]: every } } as NodeStyles,
+      undefined
+    );
+    expect(Object.keys(look.base?.[BASE_BREAKPOINT] ?? {}).sort()).toEqual(
+      [...TEXT_STYLE_PROPERTIES].sort()
+    );
   });
 
   it("is the text style it wears with its own values over it", () => {

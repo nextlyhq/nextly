@@ -18,6 +18,7 @@ import {
   inStoredOrder,
   isLook,
   isTextStyle,
+  TEXT_STYLE_PROPERTIES,
   textStylesOf,
   type BlockDocument,
   type NamedClass,
@@ -35,7 +36,6 @@ import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { pairWords, valueText } from "./site-text-rows";
-import { TEXT_LOOK_PROPERTIES } from "./text-style-plans";
 
 /** One text style as the picker lists it. */
 export interface TextStyleOption {
@@ -279,17 +279,20 @@ function sharedStyleProperties(
   library: readonly NamedClass[],
   classIds: readonly string[]
 ): ReadonlySet<string> {
-  const set = new Set<string>();
-  for (const choice of appliedClasses(library, classIds)) {
-    const entry = library.find(each => each.id === choice.id);
-    if (entry === undefined || isTextStyle(entry) || isLook(entry)) continue;
-    for (const values of Object.values(entry.styles.base ?? {})) {
-      for (const property of Object.keys(values ?? {})) {
-        if (TEXT_LOOK_PROPERTIES.includes(property)) set.add(property);
-      }
-    }
-  }
-  return set;
+  const shared = appliedClasses(library, classIds)
+    .map(choice => library.find(each => each.id === choice.id))
+    .filter(
+      (entry): entry is NamedClass =>
+        entry !== undefined && !isTextStyle(entry) && !isLook(entry)
+    );
+  return new Set(shared.flatMap(textLookPropertiesOf));
+}
+
+/** The text look's properties a class sets at rest, on any device. */
+function textLookPropertiesOf(entry: NamedClass): string[] {
+  return Object.values(entry.styles.base ?? {})
+    .flatMap(values => Object.keys(values ?? {}))
+    .filter(property => TEXT_STYLE_PROPERTIES.has(property));
 }
 
 /**

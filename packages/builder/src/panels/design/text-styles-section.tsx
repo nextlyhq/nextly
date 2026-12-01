@@ -138,6 +138,23 @@ export interface TextStylesSectionProps {
   readonly onSelectBlock?: ((nodeId: string) => void) | undefined;
 }
 
+/**
+ * What a text style's editor lists as the blocks using it, where the panel
+ * has an open page and a way to select one of its blocks.
+ */
+function wearersFor(
+  panel: TextStylesSectionProps,
+  id: string
+): React.ComponentProps<typeof TextStyleEditor>["wearers"] {
+  const { pageDocument, onSelectBlock } = panel;
+  if (pageDocument === undefined || onSelectBlock === undefined)
+    return undefined;
+  return {
+    blocks: wearersOn(pageDocument, panel.library ?? [], id),
+    onSelect: onSelectBlock,
+  };
+}
+
 /** The blocks on a page wearing a text style, by their Layers names. */
 function wearersOn(
   document: BlockDocument,
@@ -665,18 +682,7 @@ function RowEditor({
           fluidTextStyleSizePlan(existing, row.id, device, sizes, value)
         ).then(answer => ("refused" in answer ? answer.refused : undefined))
       }
-      wearers={
-        panel.pageDocument === undefined || panel.onSelectBlock === undefined
-          ? undefined
-          : {
-              blocks: wearersOn(
-                panel.pageDocument,
-                panel.library ?? [],
-                row.id
-              ),
-              onSelect: panel.onSelectBlock,
-            }
-      }
+      wearers={wearersFor(panel, row.id)}
     />
   );
 }
