@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   followedSize,
+  textStyleTiers,
   letterSpacingParts,
   letterSpacingValue,
   partAt,
@@ -71,7 +72,7 @@ describe("its case", () => {
 });
 
 describe("the size a device with none of its own follows", () => {
-  const devices = textStyleDevices(breakpoints);
+  const tiers = textStyleTiers(breakpoints);
   const at = (
     sizes: Partial<Record<"base" | "tablet" | "mobile", string>>
   ): NodeStyles =>
@@ -91,34 +92,67 @@ describe("the size a device with none of its own follows", () => {
 
   it("is Desktop's for Tablet and Mobile while neither has one", () => {
     const styles = at({ base: "13px" });
-    expect(followedSize(styles, devices, "tablet")).toEqual({
-      from: devices[0],
+    expect(followedSize(styles, tiers, "tablet")).toMatchObject({
+      from: { id: BASE_BREAKPOINT, label: "Desktop" },
       value: "13px",
     });
-    expect(followedSize(styles, devices, "mobile")).toEqual({
-      from: devices[0],
+    expect(followedSize(styles, tiers, "mobile")).toMatchObject({
+      from: { id: BASE_BREAKPOINT, label: "Desktop" },
       value: "13px",
     });
   });
 
   it("is Tablet's for Mobile once Tablet has one, as the page draws it", () => {
     const styles = at({ base: "13px", tablet: "14px" });
-    expect(followedSize(styles, devices, "mobile")).toEqual({
-      from: devices[1],
+    expect(followedSize(styles, tiers, "mobile")).toMatchObject({
+      from: { id: "tablet", label: "Tablet" },
       value: "14px",
     });
   });
 
   it("is none for Desktop, or for a device holding a size of its own", () => {
     const styles = at({ base: "13px", mobile: "12px" });
-    expect(followedSize(styles, devices, BASE_BREAKPOINT)).toBeUndefined();
-    expect(followedSize(styles, devices, "mobile")).toBeUndefined();
+    expect(followedSize(styles, tiers, BASE_BREAKPOINT)).toBeUndefined();
+    expect(followedSize(styles, tiers, "mobile")).toBeUndefined();
   });
 
   it("names Desktop with no size where Desktop sets none either", () => {
-    expect(followedSize(at({}), devices, "tablet")).toEqual({
-      from: devices[0],
+    expect(followedSize(at({}), tiers, "tablet")).toMatchObject({
+      from: { id: BASE_BREAKPOINT, label: "Desktop" },
       value: undefined,
+    });
+  });
+
+  it("counts a tier the switcher doesn't offer, sharing a width with one it does, as the page does", () => {
+    // Two tiers at 991px: the page draws both, the later winning where both
+    // set a size, though only the later is a device of its own.
+    const shared = {
+      viewport: [
+        { id: "alpha", label: "Alpha", maxWidth: 991 },
+        { id: "beta", label: "Beta", maxWidth: 991 },
+        { id: "mobile", label: "Mobile", maxWidth: 640 },
+      ],
+      container: [],
+    } as unknown as BreakpointSet;
+    expect(textStyleDevices(shared).map(device => device.id)).toEqual([
+      BASE_BREAKPOINT,
+      "beta",
+      "mobile",
+    ]);
+    const styles = {
+      base: {
+        [BASE_BREAKPOINT]: { fontSize: "13px" },
+        alpha: { fontSize: "15px" },
+      },
+    } as NodeStyles;
+    const sharedTiers = textStyleTiers(shared);
+    expect(followedSize(styles, sharedTiers, "beta")).toMatchObject({
+      from: { id: "alpha", label: "Alpha" },
+      value: "15px",
+    });
+    expect(followedSize(styles, sharedTiers, "mobile")).toMatchObject({
+      from: { id: "alpha", label: "Alpha" },
+      value: "15px",
     });
   });
 });

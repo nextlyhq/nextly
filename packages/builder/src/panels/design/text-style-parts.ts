@@ -10,7 +10,9 @@
  * @module text-style-parts
  */
 import {
+  authoredBreakpoints,
   BASE_BREAKPOINT,
+  breakpointContexts,
   type BreakpointId,
   type BreakpointSet,
   type NodeStyles,
@@ -19,6 +21,7 @@ import {
 
 import { TEXT_STYLE_EDITOR_WORDS } from "../../editor-words";
 import { deviceOptions } from "../../shell/breakpoint-switcher";
+import { BASE_DEVICE_LABEL } from "../../styles/breakpoints";
 
 /** One device a text style's size is set for. */
 export interface TextStyleDevice {
@@ -43,35 +46,82 @@ export function textStyleDevices(
   }));
 }
 
-/** The size a device with none of its own draws, and the device it is from. */
+/**
+ * One width tier the page's styles are written for, as the site's sheet
+ * emits it: every viewport tier, in the order its rules cascade, those the
+ * device switch doesn't offer included (a tier sharing its width with a
+ * later one is drawn too, under the later one's rules).
+ */
+export interface TextStyleTier {
+  readonly id: BreakpointId;
+  /** The site's name for it: "Tablet", or its id where it gives none. */
+  readonly label: string;
+  /** The widest screen it applies to; `undefined` for Desktop, every width. */
+  readonly maxWidth: number | undefined;
+}
+
+/** The site's viewport tiers, Desktop first, in the order they cascade. */
+export function textStyleTiers(
+  breakpoints: BreakpointSet | undefined
+): TextStyleTier[] {
+  const set = breakpoints ?? { viewport: [], container: [] };
+  const authored = authoredBreakpoints(set).viewport;
+  return breakpointContexts(set)
+    .filter(
+      context => context.id === BASE_BREAKPOINT || context.axis === "viewport"
+    )
+    .map(context => ({
+      id: context.id,
+      label:
+        context.id === BASE_BREAKPOINT
+          ? BASE_DEVICE_LABEL
+          : (authored.find(
+              def => def.id === context.id && def.maxWidth === context.maxWidth
+            )?.label ?? context.id),
+      maxWidth: context.id === BASE_BREAKPOINT ? undefined : context.maxWidth,
+    }));
+}
+
+/** The size a device with none of its own draws, and the tier it is from. */
 export interface FollowedSize {
-  readonly from: TextStyleDevice;
-  /** That device's size, or `undefined` where Desktop sets none either. */
+  readonly from: TextStyleTier;
+  /** That tier's size, or `undefined` where Desktop sets none either. */
   readonly value: StyleValue | undefined;
 }
 
 /**
- * The size a device with no size of its own draws: the nearest wider
- * device's, as the page's rules cascade (a phone gets the tablet's size
- * where the tablet has one), else Desktop's. `undefined` for Desktop, and
- * for a device holding a size of its own.
+ * The size a device with no size of its own draws: the size of the last
+ * tier, in the order the page's rules cascade, that reaches the device's
+ * width and sets one (a phone gets the tablet's size where the tablet has
+ * one, and a tier the switcher doesn't offer counts as the page counts
+ * it), else Desktop's. `undefined` for Desktop, and for a device holding a
+ * size of its own.
  */
 export function followedSize(
   styles: NodeStyles,
-  devices: readonly TextStyleDevice[],
+  tiers: readonly TextStyleTier[],
   id: BreakpointId
 ): FollowedSize | undefined {
-  const at = devices.findIndex(device => device.id === id);
-  if (at <= 0 || partAt(styles, id, "fontSize") !== undefined) return undefined;
-  for (let wider = at - 1; wider > 0; wider--) {
-    const device = devices[wider];
-    const value =
-      device === undefined ? undefined : partAt(styles, device.id, "fontSize");
-    if (device !== undefined && value !== undefined) {
-      return { from: device, value };
-    }
+  const own = tiers.find(tier => tier.id === id);
+  if (
+    own === undefined ||
+    own.maxWidth === undefined ||
+    partAt(styles, id, "fontSize") !== undefined
+  ) {
+    return undefined;
   }
-  const desktop = devices[0];
+  const bound = own.maxWidth;
+  const reaching = tiers.filter(
+    tier =>
+      tier.id !== id && (tier.maxWidth === undefined || tier.maxWidth >= bound)
+  );
+  for (let at = reaching.length - 1; at >= 0; at--) {
+    const tier = reaching[at];
+    const value =
+      tier === undefined ? undefined : partAt(styles, tier.id, "fontSize");
+    if (tier !== undefined && value !== undefined) return { from: tier, value };
+  }
+  const desktop = tiers.find(tier => tier.maxWidth === undefined);
   return desktop === undefined
     ? undefined
     : { from: desktop, value: partAt(styles, desktop.id, "fontSize") };
