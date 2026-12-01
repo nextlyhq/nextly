@@ -222,6 +222,43 @@ describe("the Releases page's needs-attention strip", () => {
     expect(strip).not.toHaveTextContent(/fix|Nothing stops/);
   });
 
+  it("keeps the last reason while a refresh's checks load, then shows the new one", async () => {
+    const client = createTestQueryClient();
+    mocks.fetchReleases.mockResolvedValue(
+      answer([release("r-1", "Autumn launch", "blocked")])
+    );
+    mocks.fetchReleasesReadiness.mockResolvedValue(
+      checks([{ releaseId: "r-1", hard: [hard("r-1", "m-1")] }])
+    );
+    renderWithProviders(<ReleaseAttentionStrip zoneChoice={LONDON} />, {
+      queryClient: client,
+    });
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    await waitFor(() =>
+      expect(strip).toHaveTextContent("1 document needs a fix")
+    );
+    // The strip's own read refreshes, which asks the checks again under a
+    // new key; until they answer, the reason held is the last one.
+    let settle: (value: ReturnType<typeof checks>) => void = () => {};
+    mocks.fetchReleasesReadiness.mockReturnValue(
+      new Promise(resolve => {
+        settle = resolve;
+      })
+    );
+    await client.refetchQueries({ queryKey: ["releases"] });
+    await waitFor(() =>
+      expect(mocks.fetchReleasesReadiness).toHaveBeenCalledTimes(2)
+    );
+    expect(strip).toHaveTextContent("1 document needs a fix");
+    settle(checks([{ releaseId: "r-1", hard: [] }]));
+    await waitFor(() =>
+      expect(strip).toHaveTextContent("Nothing stops it now")
+    );
+  });
+
   it("takes back a reason the checks can no longer vouch for, once they fail", async () => {
     const client = createTestQueryClient();
     mocks.fetchReleases.mockResolvedValue(

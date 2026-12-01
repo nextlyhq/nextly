@@ -13,8 +13,11 @@
  * Why a stopped release stopped is what its checks say now, asked of the
  * releases it names in one read, as the list asks of a page of rows: how many
  * of its documents need a fix, or that nothing stops it any longer. An
- * overdue release missed its time, which its state already says. While the
- * checks are on their way, or failed, no reason is given rather than a guess.
+ * overdue release missed its time, which its state already says. Until the
+ * checks first answer, or once they fail, no reason is given rather than a
+ * guess. Asked again at each refresh of the strip, the last answer stands
+ * until the new one lands, as the list's own readiness does: dropped for the
+ * moment of each minute's refresh, every reason would blink.
  *
  * Its time line is the board's own for the Needs attention column, read on
  * the page's chosen clock, so a release's time reads the same in the strip,
