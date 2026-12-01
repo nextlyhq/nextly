@@ -19,6 +19,7 @@ import {
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { useBlockEnvironment } from "@nextlyhq/blocks-react/environment";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import * as React from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -28,8 +29,33 @@ import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 import { SAMPLE_STYLE_ID, sampleNodeId } from "./sample-document";
 import { StyleSample, type StyleSampleProps } from "./style-sample";
 
+/** A block that says which document it measures in. */
+function EnvironmentProbe(): React.JSX.Element {
+  const environment = useBlockEnvironment();
+  const where =
+    environment === undefined
+      ? "none"
+      : environment.document === document
+        ? "editor"
+        : "own";
+  return <span data-probe={where}>probe</span>;
+}
+
 beforeAll(() => {
   registerBlocks(coreBlocks, { source: "style-sample-test" });
+  registerBlocks(
+    [
+      {
+        name: "acme/probe",
+        version: 1,
+        description: "A block reading its environment.",
+        example: { props: {} },
+        props: {},
+        render: () => <EnvironmentProbe />,
+      },
+    ] as never,
+    { source: "style-sample-probe" }
+  );
 });
 afterAll(clearBlocks);
 afterEach(() => {
@@ -227,6 +253,41 @@ describe("a style's sample", () => {
     const frame = loadedFrame(container);
     await waitFor(() => expect(frame.documentElement.dir).toBe("rtl"));
     expect(frame.documentElement.lang).toBe("ar");
+  });
+
+  it("gives its blocks the sample frame's own document to measure in", async () => {
+    const { container } = render(
+      <StyleSample {...props} blockType="acme/probe" />
+    );
+    const frame = loadedFrame(container);
+    await waitFor(() =>
+      expect(
+        frame.querySelector("[data-probe]")?.getAttribute("data-probe")
+      ).toBe("own")
+    );
+  });
+
+  it("draws an Image with no picture as the box the canvas draws for it", async () => {
+    const { container } = render(
+      <StyleSample {...props} name="Rounded" blockType="core/image" />
+    );
+    const frame = loadedFrame(container);
+    await waitFor(() =>
+      expect(frame.querySelector("[data-nx-image-empty]")).not.toBeNull()
+    );
+  });
+
+  it("lays its frame out in the canvas window's height, never its own content's", async () => {
+    const canvas = canvasInFrame("");
+    const { container } = render(
+      <StyleSample {...props} canvasRoot={canvas.root} />
+    );
+    loadedFrame(container);
+    const frame = container.querySelector<HTMLIFrameElement>(
+      "iframe.nx-style-sample__frame"
+    );
+    const height = canvas.doc.defaultView?.innerHeight;
+    await waitFor(() => expect(frame?.style.height).toBe(`${height}px`));
   });
 
   it("is drawn in the mode the canvas shows the page in", async () => {

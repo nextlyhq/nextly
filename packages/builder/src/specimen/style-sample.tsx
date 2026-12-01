@@ -27,7 +27,11 @@ import {
   statePropagatesToAncestors,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
-import { NODE_ID_ATTRIBUTE, PageRenderer } from "@nextlyhq/blocks-react";
+import {
+  createStandaloneContext,
+  NODE_ID_ATTRIBUTE,
+  PageRenderer,
+} from "@nextlyhq/blocks-react";
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
@@ -146,6 +150,13 @@ function useForcedState(tile: HTMLElement | null, state: StyleState): void {
   }, [tile, state]);
 }
 
+/**
+ * What the sample's blocks are drawn with: the editor's diagnostics on, as
+ * on the canvas, so a block with nothing to show yet (an Image with no
+ * picture) draws the box the canvas draws for it rather than nothing.
+ */
+const SAMPLE_CONTEXT = createStandaloneContext({ diagnostics: true });
+
 /** One state's tile: the block in that state, and the state's name. */
 function SampleTile({
   name,
@@ -180,6 +191,7 @@ function SampleTile({
         <PageRenderer
           document={document}
           siteStyles={siteStyles}
+          context={SAMPLE_CONTEXT}
           nodeAttribute
         />
       </div>

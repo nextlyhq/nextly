@@ -29,6 +29,10 @@ import {
   resolveTokenPrefix,
   tokenCustomProperty,
 } from "@nextlyhq/blocks-engine";
+import {
+  BlockEnvironmentProvider,
+  type BlockEnvironment,
+} from "@nextlyhq/blocks-react/environment";
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -37,7 +41,8 @@ import { SRCDOC_FRAME_SOURCE } from "../canvas/canvas-frame";
 
 import {
   useCanvasSheets,
-  useCanvasWidth,
+  useCanvasViewport,
+  type CanvasViewport,
   type CanvasMode,
   type CanvasSheet,
 } from "./canvas-mirror";
@@ -68,11 +73,42 @@ html, body { margin: 0; background: transparent; }
   overflow: hidden; pointer-events: none;
   background: ${ground}; color: ${ink};
 }
-.nx-sample-tile__block { display: flex; justify-content: center; max-width: 100%; }
+.nx-sample-tile__block {
+  display: flex; justify-content: center; max-width: 100%;
+  max-height: 160px; overflow: hidden;
+}
 .nx-sample-tile__state { font: 500 10.5px/1.2 system-ui, sans-serif; }
 .nx-sample-tile[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--nx-sample-accent, Highlight); }
 .nx-sample-tile[aria-current="true"] .nx-sample-tile__state { font-weight: 700; }
 `;
+}
+
+/**
+ * The sample frame's document and window, held behind getters for the
+ * reason the canvas holds its own so: React's development build walks a
+ * changed prop's own keys, and a window's own keys lead into its frames.
+ */
+class SampleEnvironment implements BlockEnvironment {
+  readonly #document: Document;
+
+  constructor(document: Document) {
+    this.#document = document;
+  }
+
+  get document(): Document {
+    return this.#document;
+  }
+
+  get window(): Window {
+    const view = this.#document.defaultView;
+    if (view === null) throw new Error("The sample frame has no window.");
+    return view;
+  }
+}
+
+/** What the sample's blocks measure and listen in: the frame's own page. */
+function frameEnvironment(document: Document): BlockEnvironment {
+  return new SampleEnvironment(document);
 }
 
 /** The page's body, once the frame's own page has loaded. */
@@ -194,14 +230,20 @@ export interface SampleFrameProps {
   readonly children: React.ReactNode;
 }
 
-/** The frame element's size and scheme: the device's width, the content's height. */
+/**
+ * The frame element's size and scheme: laid out in the canvas's viewport
+ * (the device's width and the canvas window's height), so `vw` and `vh`
+ * answer as they do on the canvas and never follow the sample's own
+ * height; without a canvas frame, the panel's width and the tiles' height.
+ */
 function frameStyle(
-  deviceWidth: number | undefined,
-  height: number | undefined,
+  viewport: CanvasViewport | undefined,
+  contentHeight: number | undefined,
   dark: boolean
 ): React.CSSProperties {
+  const height = viewport?.height ?? contentHeight;
   return {
-    width: deviceWidth === undefined ? "100%" : `${deviceWidth}px`,
+    width: viewport === undefined ? "100%" : `${viewport.width}px`,
     ...(height === undefined ? {} : { height: `${height}px` }),
     colorScheme: dark ? "dark" : "light",
   };
@@ -240,8 +282,13 @@ export function SampleFrame({
   const [view, setView] = React.useState<HTMLDivElement | null>(null);
   const [content, setContent] = React.useState<HTMLDivElement | null>(null);
   const body = useFrameBody(frame);
+  const environment = React.useMemo(
+    () => (body === null ? undefined : frameEnvironment(body.ownerDocument)),
+    [body]
+  );
   const sheets = useCanvasSheets(canvasRoot);
-  const deviceWidth = useCanvasWidth(canvasRoot);
+  const viewport = useCanvasViewport(canvasRoot);
+  const deviceWidth = viewport?.width;
   const panelWidth = usePanelWidth(view);
   const height = useContentHeight(content);
   usePageMarks(body, mode);
@@ -255,20 +302,30 @@ export function SampleFrame({
         className="nx-sample-content"
         style={contentStyle(panelWidth, deviceWidth, accent)}
       >
-        {children}
+        {/* The blocks measure and listen in this frame, as the canvas's
+            blocks do in its own. */}
+        <BlockEnvironmentProvider value={environment}>
+          {children}
+        </BlockEnvironmentProvider>
       </div>
       <CopiedSheets sheets={sheets} />
     </>
   );
   return (
-    <div className="nx-style-sample__view" ref={setView}>
+    // Clipped to the tiles' height: the frame below it is the canvas
+    // window's height, so a block sized in `vh` is as tall as on the canvas.
+    <div
+      className="nx-style-sample__view"
+      ref={setView}
+      style={height === undefined ? undefined : { height: `${height}px` }}
+    >
       <iframe
         ref={setFrame}
         className="nx-style-sample__frame"
         title={title}
         srcDoc={SRCDOC_FRAME_SOURCE.srcDoc}
         tabIndex={-1}
-        style={frameStyle(deviceWidth, height, mode.dark)}
+        style={frameStyle(viewport, height, mode.dark)}
       />
       {body === null ? null : createPortal(page, body)}
     </div>

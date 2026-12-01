@@ -245,24 +245,39 @@ export function useCanvasMode(
   return mode;
 }
 
+/** The canvas frame's viewport: the device's width, and the window's height. */
+export interface CanvasViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
 /**
- * The width the canvas lays its page out at, the device being edited, or
- * undefined where the canvas isn't drawn in a frame of its own.
+ * The viewport the canvas lays its page out in (the device being edited, and
+ * the canvas window's height), or undefined where the canvas isn't drawn in
+ * a frame of its own.
  */
-export function useCanvasWidth(
+export function useCanvasViewport(
   canvasRoot: HTMLElement | null | undefined
-): number | undefined {
+): CanvasViewport | undefined {
   const view = canvasDocumentOf(canvasRoot)?.defaultView ?? undefined;
-  const [width, setWidth] = React.useState<number | undefined>(undefined);
+  const [viewport, setViewport] = React.useState<CanvasViewport | undefined>(
+    undefined
+  );
   React.useEffect(() => {
     if (view === undefined) {
-      setWidth(undefined);
+      setViewport(undefined);
       return;
     }
-    const read = (): void => setWidth(view.innerWidth);
+    const read = (): void =>
+      setViewport(current =>
+        current?.width === view.innerWidth &&
+        current.height === view.innerHeight
+          ? current
+          : { width: view.innerWidth, height: view.innerHeight }
+      );
     read();
     view.addEventListener("resize", read);
     return () => view.removeEventListener("resize", read);
   }, [view]);
-  return width;
+  return viewport;
 }
