@@ -1,12 +1,13 @@
 "use client";
 
 /**
- * Plugins' declared items in the person's menu, under "Help and community",
- * and what activating one does.
+ * Plugins' declared items for the person's menu, and what activating one
+ * does. The menu draws the first two after its theme row; the rest are drawn
+ * in the rail's Help menu after the help links.
  *
- * An item is data, never a component: the menu's contents are mounted only
+ * An item is data, never a component: a menu's contents are mounted only
  * while it is open. A link goes to an admin path in place or to an absolute
- * URL in a new tab, as the help links beside it do. An action runs through the
+ * URL in a new tab, as the help links do. An action runs through the
  * runner the entry list's declared actions use, on no rows: one that calls the
  * plugin's route says it ran, and one that opens the plugin's component is
  * drawn in a dialog outside the menu, which has closed by then.

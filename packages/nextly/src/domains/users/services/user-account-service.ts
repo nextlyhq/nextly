@@ -25,6 +25,7 @@ import { toDbError } from "../../../database/errors";
 import { appPasswordDigester } from "../../../di/password-digester";
 import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
+import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { parseInterfaceLanguage } from "../interface-language";
@@ -43,6 +44,9 @@ import { UserQueryService } from "./user-query-service";
  * `.success`/`.data`); failures throw NextlyError.
  */
 export type GetUserResponse = MinimalUser;
+
+/** The signed-in person's own profile: their user, and their roles' names. */
+export type CurrentUserResponse = GetUserResponse & { roleNames: string[] };
 
 /**
  * The width of `users.name` and `users.image` on MySQL, the narrowest of the
@@ -101,12 +105,29 @@ export class UserAccountService extends BaseService {
   // ========================================
 
   /**
-   * Get the current user's profile (delegates to getUserById).
+   * Get the current user's profile: the user as `getUserById` reads them,
+   * plus the names of the roles they hold now, which the admin shows beside
+   * their email. `roles` keeps its ids, so a reader of it sees no change.
    *
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    */
-  async getCurrentUser(userId: number | string): Promise<GetUserResponse> {
-    return this.queryService.getUserById(userId);
+  async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
+    const user = await this.queryService.getUserById(userId);
+    return { ...user, roleNames: await this.roleNamesOf(user.id) };
+  }
+
+  /**
+   * The names of the roles a user holds now. Empty when they cannot be read,
+   * as `getUserById` leaves `roles` empty then: the profile is still
+   * answered, and only the role is missing beside the email.
+   */
+  private async roleNamesOf(userId: number | string): Promise<string[]> {
+    try {
+      const services = await serviceContainerFor(this.adapter);
+      return await services.userRoles.listUserRoleNames(String(userId));
+    } catch {
+      return [];
+    }
   }
 
   /**
