@@ -40,6 +40,7 @@ import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { REGION_ATTRIBUTE } from "./canvas-regions";
 import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
+import { pageSchemeOf } from "./site-ground";
 
 export interface RegionEditingScrimProps {
   /** The region edited in place, or `undefined` while the page is edited. */
@@ -57,6 +58,9 @@ export function RegionEditingScrim({
   // The edited region's own box, ringed in the warning amber while it is
   // edited: its selection ring is the component purple's, and gone meanwhile.
   const [ring, setRing] = useState<Rect | null>(null);
+  // The page's ground under it, which picks the ring's amber: judged as the
+  // region marks judge theirs, so the two agree on what the ground is.
+  const [ground, setGround] = useState<"dark" | "light">("light");
   const measure = useCallback(() => {
     const element = layer.current;
     const space =
@@ -74,6 +78,7 @@ export function RegionEditingScrim({
     const next = dimmedAround(whole, regionBox).map(space.place);
     setBoxes(current => (sameBoxes(current, next) ? current : next));
     const placed = regionBox === undefined ? null : space.place(regionBox);
+    if (placed !== null) setGround(pageSchemeOf(root));
     setRing(current =>
       current !== null && placed !== null && sameBoxes([current], [placed])
         ? current
@@ -124,6 +129,7 @@ export function RegionEditingScrim({
         <div
           className="nx-region-scrim__ring"
           data-nx-region-ring={area}
+          data-nx-page-scheme={ground}
           style={{
             left: ring.x,
             top: ring.y,

@@ -133,9 +133,42 @@ describe("the ring on the region edited", () => {
   it("is the warning amber, with the halo inside it so it reads over any site", () => {
     const ring = ruleBody(/^\.nx-region-scrim__ring\s*\{/m);
     expect(ring.replace(/\s+/g, " ")).toMatch(
-      /box-shadow: inset 0 0 0 2px var\(--nx-builder-warning\), inset 0 0 0 4px var\(--nx-builder-halo\)/
+      /box-shadow: inset 0 0 0 2px var\(--nx-region-ring\), inset 0 0 0 4px var\(--nx-builder-halo\)/
     );
   });
+
+  it("takes its amber from the page's ground, not the admin's theme", () => {
+    // Over a light page the deep amber, over a dark one the light amber,
+    // whatever theme the admin is in: the admin's own warning is the bright
+    // amber in a dark admin, which a white header would wash out.
+    const light = ruleBody(/^\.nx-region-scrim__ring\s*\{/m);
+    const dark = ruleBody(
+      /^\.nx-region-scrim__ring\[data-nx-page-scheme="dark"\]\s*\{/m
+    );
+    expect(declared(light, "--nx-region-ring")).toBe(
+      "var(--nx-builder-warning-on-light)"
+    );
+    expect(declared(dark, "--nx-region-ring")).toBe(
+      "var(--nx-builder-warning-on-dark)"
+    );
+    expect(CHROME).not.toMatch(
+      /--nx-region-ring:\s*var\(--nx-builder-warning\)/
+    );
+  });
+
+  // The page's own canvas where nothing paints a ground: white in the light
+  // scheme and the near-black a browser paints in the dark one.
+  it.each([
+    ["light", "light", "--nx-builder-warning-on-light", "#ffffff"],
+    ["dark", "light", "--nx-builder-warning-on-light", "#ffffff"],
+    ["light", "dark", "--nx-builder-warning-on-dark", "#121212"],
+    ["dark", "dark", "--nx-builder-warning-on-dark", "#121212"],
+  ] as const)(
+    "reads at 3:1 on its ground: a %s admin over a %s header",
+    (theme, _ground, ring, ground) => {
+      expect(contrast(hexOf(ring, theme), ground)).toBeGreaterThanOrEqual(3);
+    }
+  );
 });
 
 describe("the dim over the rest of the page", () => {

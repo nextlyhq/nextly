@@ -93,6 +93,24 @@ describe("the ring on the edited region", () => {
     expect(ring?.closest('[aria-hidden="true"]')).not.toBeNull();
   });
 
+  it("marks the ring with the page's ground, which picks its amber", () => {
+    // White by default, as the page's own canvas is.
+    withHeader("header");
+    const ring = (): Element | null =>
+      document.querySelector(".nx-region-scrim__ring");
+    expect(ring()?.getAttribute("data-nx-page-scheme")).toBe("light");
+    cleanup();
+
+    // A page painted near-black under the header: the light amber's ground.
+    document.body.style.backgroundColor = "rgb(17, 24, 39)";
+    try {
+      withHeader("header");
+      expect(ring()?.getAttribute("data-nx-page-scheme")).toBe("dark");
+    } finally {
+      document.body.style.backgroundColor = "";
+    }
+  });
+
   it("draws no ring while the region is only selected, or nothing is edited", () => {
     withHeader(undefined);
     expect(document.querySelector(".nx-region-scrim__ring")).toBeNull();

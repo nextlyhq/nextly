@@ -544,6 +544,65 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+/** An `rgb()` / `rgba()` string's channels, as the browser writes them. */
+function channelsOf(colour: string): [number, number, number] {
+  const parts = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(colour);
+  if (parts === null) throw new Error(`not an rgb colour: ${colour}`);
+  return [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+}
+
+/** WCAG 2.2 contrast between two `rgb()` strings. */
+function contrastOf(a: string, b: string): number {
+  const luminance = (colour: string): number => {
+    const [r, g, bl] = channelsOf(colour).map(value => {
+      const unit = value / 255;
+      return unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
+    number,
+    number,
+  ];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+test("the edited header's ring holds 3:1 over a light header with the admin in dark", async ({
+  page,
+}) => {
+  await openBuilder(page, await pageFor(page, "ring-dark-admin"), "dark");
+  const [onLight, adminWarning] = await editorColours(page, [
+    "--nx-builder-warning-on-light",
+    "--nx-builder-warning",
+  ]);
+  // The case at stake: the dark admin's own warning differs from the amber
+  // a light header needs.
+  expect(onLight).not.toBe(adminWarning);
+
+  await editFromCard(page);
+  const ring = page.locator(
+    '.nx-region-scrim__ring[data-nx-region-ring="header"]'
+  );
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveAttribute("data-nx-page-scheme", "light");
+  expect(await ringShadow(ring, null)).toContain(onLight);
+
+  // Against what is painted under the header: the first opaque ground from
+  // the region outwards, or the page's white canvas where nothing paints.
+  const ground = await (
+    await region(page, "header")
+  ).evaluate(element => {
+    for (let at: Element | null = element; at !== null; at = at.parentElement) {
+      const colour = getComputedStyle(at).backgroundColor;
+      if (!/rgba\(.*,\s*0\)$/.test(colour) && colour !== "transparent") {
+        return colour;
+      }
+    }
+    return "rgb(255, 255, 255)";
+  });
+  expect(contrastOf(onLight, ground)).toBeGreaterThanOrEqual(3);
+});
+
 test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
   page,
 }) => {
