@@ -85,29 +85,34 @@ function standInDocument(edit: SampleEdit): BlockDocument {
 
 /**
  * The cascade the look's controls read, or `undefined` while the canvas's
- * render inputs or the look's values aren't known. Without the rules of any
- * class, since the stand-in wears none: the only one that could reach it is
- * the type's ★ look, which reaches blocks wearing no look, and a block
- * wearing the edited look is not one of them (nor is the type's own look,
- * which every other look is laid over).
+ * render inputs or the look's values aren't known.
+ *
+ * The stand-in wears no class, so the only class rule that can reach it is
+ * its type's ★ look, which reaches the blocks wearing none of the type's
+ * looks. A block style's rules leave it out: a block wearing the edited
+ * look is not one of those blocks, and the type's own look is laid under
+ * the ★ one. A shared style's keep it: a block wearing only the shared style
+ * wears the ★ look under it, as the sample draws.
  */
 export function useStandInCascade(
   inputs: SampleRender | undefined,
-  edit: SampleEdit | undefined
+  edit: SampleEdit | undefined,
+  sharedStyle: boolean
 ): StandIn | undefined {
   return React.useMemo(
     () =>
       inputs === undefined || edit === undefined
         ? undefined
-        : standInCascade(inputs, edit),
-    [inputs, edit]
+        : standInCascade(inputs, edit, sharedStyle),
+    [inputs, edit, sharedStyle]
   );
 }
 
 /** The stand-in compiled from the canvas's inputs, with no class's rules. */
 function standInCascade(
   inputs: SampleRender,
-  edit: SampleEdit
+  edit: SampleEdit,
+  sharedStyle: boolean
 ): StandIn | undefined {
   const { siteStyles, render } = sampleInputs(inputs, edit);
   const traced = pageStyleTrace(
@@ -119,13 +124,10 @@ function standInCascade(
   if (traced === undefined) return undefined;
   const probed = (entry: StyleTraceEntry): boolean =>
     entry.origin.kind === "node" && entry.origin.id === OWN_PROBE_ID;
+  const left = (entry: StyleTraceEntry): boolean =>
+    probed(entry) || (!sharedStyle && entry.origin.kind === "class");
   return {
-    cascade: {
-      ...traced,
-      entries: traced.entries.filter(
-        entry => entry.origin.kind !== "class" && !probed(entry)
-      ),
-    },
+    cascade: { ...traced, entries: traced.entries.filter(e => !left(e)) },
     ownWrites: edit.own
       ? new Set(traced.entries.filter(probed).map(declarationKey))
       : undefined,
@@ -174,19 +176,29 @@ export function overStandIn(
 /** No sizes read, as one value. */
 const NO_LENGTHS: RenderedLengthsValue = Object.freeze({});
 
+/** What the look's sample block is drawn as, in the edited state. */
+export interface SampleReading {
+  /** Its computed sizes: what a size read from a variable comes to. */
+  readonly lengths: RenderedLengthsValue;
+  /** The element it is drawn as (`h2`), which the typography tier keys on. */
+  readonly tag: string | undefined;
+}
+
+const NOT_READ: SampleReading = { lengths: NO_LENGTHS, tag: undefined };
+
 /**
- * The sizes the look's sample block is drawn at in the edited state, read
- * from the sample's frame as the canvas's selected block is read: what a
- * size the look reads from a variable (a type size) comes to, which the
- * stored values can't say. Read again as the sample redraws; nothing while
- * no sample is drawn.
+ * The look's sample block in the edited state, read from the sample's frame
+ * as the canvas's selected block is read: the sizes it is drawn at, which
+ * the stored values can't say for a size read from a variable, and the
+ * element it is drawn as, so the typography tier reaches it as it reaches a
+ * block on the page. Read again as the sample redraws; nothing while no
+ * sample is drawn.
  */
-export function useSampleLengths(
+export function useSampleReading(
   root: HTMLElement | null,
   state: StyleState
-): RenderedLengthsValue {
-  const [lengths, setLengths] =
-    React.useState<RenderedLengthsValue>(NO_LENGTHS);
+): SampleReading {
+  const [reading, setReading] = React.useState<SampleReading>(NOT_READ);
   React.useEffect(() => {
     const view = root?.ownerDocument.defaultView;
     if (root === null || view === null || view === undefined) return;
@@ -203,20 +215,35 @@ export function useSampleLengths(
       });
     };
     function read(): void {
-      const frame = root?.querySelector<HTMLIFrameElement>(
-        `iframe.${SAMPLE_FRAME_CLASS}`
+      const block = sampleBlock(root, state, watch);
+      const next: SampleReading = {
+        lengths: lengthsOf(block) ?? NO_LENGTHS,
+        tag: block?.localName,
+      };
+      setReading(current =>
+        current.tag === next.tag && sameLengths(current.lengths, next.lengths)
+          ? current
+          : next
       );
-      const doc = frame?.contentDocument ?? undefined;
-      if (doc !== undefined) watch(doc);
-      const block = doc?.querySelector(
-        `[${NODE_ID_ATTRIBUTE}="${sampleNodeId(state)}"]`
-      );
-      const next = lengthsOf(block) ?? NO_LENGTHS;
-      setLengths(current => (sameLengths(current, next) ? current : next));
     }
     watch(root);
     read();
     return () => observer.disconnect();
   }, [root, state]);
-  return lengths;
+  return reading;
+}
+
+/** The sample's block for a state, its frame's page watched once found. */
+function sampleBlock(
+  root: HTMLElement | null,
+  state: StyleState,
+  watch: (node: Node) => void
+): Element | null | undefined {
+  const frame = root?.querySelector<HTMLIFrameElement>(
+    `iframe.${SAMPLE_FRAME_CLASS}`
+  );
+  const doc = frame?.contentDocument ?? undefined;
+  if (doc === undefined) return undefined;
+  watch(doc);
+  return doc.querySelector(`[${NODE_ID_ATTRIBUTE}="${sampleNodeId(state)}"]`);
 }

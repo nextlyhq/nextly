@@ -56,7 +56,7 @@ import { sharedStyleRows } from "../styles/shared-style-library";
 import {
   overStandIn,
   STAND_IN_ID,
-  useSampleLengths,
+  useSampleReading,
   useStandInCascade,
 } from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
@@ -367,6 +367,11 @@ function useSampleEdit(
   );
 }
 
+/** The element the sample's block is drawn as, where it is drawn. */
+function renderedTagOf(tag: string | undefined): { renderedTag?: string } {
+  return tag === undefined ? {} : { renderedTag: tag };
+}
+
 /**
  * What the look's controls edit: the look, held where it is an own look
  * whose id another look or shared style carries, since a write by id would
@@ -419,9 +424,13 @@ export function LookInspector({
   // style is drawn on, with the values being edited, as the sample is; and
   // the sizes the sample's block is drawn at, for a size read from a
   // variable.
-  const standIn = useStandInCascade(sampleRender, sampleEdit);
+  const standIn = useStandInCascade(
+    sampleRender,
+    sampleEdit,
+    isSharedLook(look)
+  );
   const [root, setRoot] = React.useState<HTMLElement | null>(null);
-  const lengths = useSampleLengths(root, state);
+  const sampled = useSampleReading(root, state);
   return (
     <div
       ref={setRoot}
@@ -469,12 +478,13 @@ export function LookInspector({
         </p>
       ) : (
         <StateTint state={state}>
-          <RenderedLengths.Provider value={lengths}>
+          <RenderedLengths.Provider value={sampled.lengths}>
             <StyleInspectorPanel
               {...style}
               state={state}
               editor={stand}
               {...overStandIn(judged, standIn)}
+              {...renderedTagOf(sampled.tag)}
               sideOrientation={sideOrientation}
             />
           </RenderedLengths.Provider>

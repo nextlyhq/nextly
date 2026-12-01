@@ -32,7 +32,14 @@ import {
   type PageStyleCascade,
 } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import * as React from "react";
 import {
   afterEach,
@@ -44,8 +51,10 @@ import {
   vi,
 } from "vitest";
 
+import { BLANK_PAGE_ATTRIBUTE } from "../../canvas/canvas-frame-sheet";
 import type { EditorState } from "../../editor-state";
 import { CssNamesContext } from "../css-names-context";
+import { SHARED_LOOK_TYPE } from "../../panels/design/block-look-rows";
 import { InspectorPanel } from "../inspector-panel";
 import type { StyleStateBinding } from "../inspector-panel-types";
 
@@ -562,5 +571,91 @@ describe("a field no tier sets", () => {
   it("draws no tag", () => {
     placedButton("hover");
     expect(field("Box shadow").tag).toBeNull();
+  });
+});
+
+describe("a shared style in its editor", () => {
+  /** Card, a shared style, worn on the page by the given block. */
+  const card: NamedClass = {
+    id: "card",
+    slug: "card",
+    label: "Card",
+    orderIndex: 20,
+    styles: {},
+  };
+
+  function sharedEditor(
+    wearer: Partial<BlockNode>,
+    library: NamedClass[],
+    siteText?: Record<string, unknown>
+  ): void {
+    const page = pageOf({ id: "w", classes: [card.id], ...wearer });
+    const styleContext = {
+      breakpoints: BREAKPOINTS,
+      namedClasses: library,
+      ...(siteText === undefined ? {} : { siteText }),
+    };
+    render(
+      <InspectorPanel
+        editor={editorOf(page, null)}
+        classLibrary={library}
+        tokens={TOKENS}
+        breakpoints={BREAKPOINTS}
+        sharedStyles={{ mayChange: true, writeStyles: vi.fn() }}
+        lookEditing={{
+          look: { id: card.id, blockType: SHARED_LOOK_TYPE },
+          onExit: () => {},
+        }}
+        sampleRender={{
+          siteStyles: false,
+          render: {
+            styleContext: styleContext as never,
+            blocks: createBlockResolver(coreBlocks as never),
+          },
+        }}
+        styleState={STAYS_NORMAL}
+      />
+    );
+    openEveryGroup();
+  }
+
+  it("reaches a heading's Site text row, as the sample draws the heading", async () => {
+    // Card on a Heading 2: the sample draws an h2, which Site text's
+    // Heading 2 row sizes, so Card's empty Font size shows that size.
+    sharedEditor(
+      { type: "core/heading", props: { text: "A heading", level: "h2" } },
+      [...looks(), card],
+      { h2: { fontSize: "30px" } }
+    );
+    const frame = document.querySelector<HTMLIFrameElement>(
+      "iframe.nx-style-sample__frame"
+    );
+    const doc = frame?.contentDocument;
+    if (frame === null || doc === null || doc === undefined) {
+      throw new Error("no sample frame");
+    }
+    act(() => {
+      doc.documentElement.setAttribute(BLANK_PAGE_ATTRIBUTE, "");
+      frame.dispatchEvent(new Event("load"));
+    });
+    openEveryGroup();
+    await waitFor(() => expect(field("Font size").tag ?? "").toMatch(/^H2 · /));
+    expect(field("Font size").placeholder).toBe("30");
+  });
+
+  it("keeps the type's starred style under it, which a Button wearing only it gets", () => {
+    const library = [
+      ...looks().map(look =>
+        look.id === "look:core/button:outline"
+          ? { ...look, starred: true as const }
+          : look
+      ),
+      card,
+    ];
+    sharedEditor({}, library);
+    // Outline paints a Button wearing no block style transparent; Card sets
+    // nothing, so a Button wearing Card shows Outline's background.
+    const background = field("Background color");
+    expect(background.tag ?? "").toMatch(/outline/i);
   });
 });
