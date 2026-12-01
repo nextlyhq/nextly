@@ -29,6 +29,7 @@ import type {
   PreviewEntryResponse,
   PreviewEntryStatus,
 } from "../../templates/template-preview-contract";
+import type { TemplateUse } from "../../templates/templates-panel-contract";
 import {
   listPreviewEntries,
   readPreviewEntry,
@@ -114,6 +115,13 @@ export interface TemplatePreview {
   readonly step: (by: 1 | -1) => PreviewEntryItem | undefined;
   /** Ask for the list and the entry again. */
   readonly refresh: () => void;
+  /**
+   * What an edit of a collection's template reaches, as the Pages panel
+   * counts it: the entries that follow it, every entry, and those a design
+   * of their own serves instead. `undefined` while it is not known, where it
+   * could not be read, and for an own design, which reaches its one entry.
+   */
+  readonly reach?: TemplateUse | undefined;
 }
 
 /** What the preview is made for: the template, its collection and its reader. */
