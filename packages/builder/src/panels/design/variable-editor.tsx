@@ -149,7 +149,7 @@ export function VariableEditor({
     onChange
   );
   // The light value under way, which the large swatch paints as typed.
-  const { lightDraft, preview } = useLightDraft(row.at, previewValue);
+  const { lightDraft, preview } = useLightDraft(row.at, token, previewValue);
 
   const commitName = (value: string): void => {
     if (readOnly || value.trim() === entry.label) {

@@ -184,6 +184,47 @@ describe("a colour's popup", () => {
     expect(large()).toBe("#6b7280");
   });
 
+  it("drops the value under way once the saved light value changes under it, as the field does", async () => {
+    const panel = (tokens: SiteTokenSet): React.JSX.Element => (
+      <TokensPanel
+        tokens={tokens}
+        currentTokens={() => tokens}
+        onChange={vi.fn()}
+      />
+    );
+    const { rerender } = render(panel(SITE));
+    await open(/^Muted/);
+    const swatches = (): readonly (string | undefined)[] => {
+      const editor = screen.getByRole("dialog");
+      return [
+        editor
+          .querySelector<HTMLElement>("[data-colour-swatch]")
+          ?.style.getPropertyValue("--nx-swatch"),
+        within(editor)
+          .getByRole("button", { name: /^Pick the light color/ })
+          .style.getPropertyValue("--nx-swatch"),
+      ];
+    };
+    fireEvent.change(
+      within(screen.getByRole("dialog")).getByRole("textbox", {
+        name: /Light/,
+      }),
+      { target: { value: "#ff0000" } }
+    );
+    expect(swatches()).toEqual(["#ff0000", "#ff0000"]);
+    // The host's own change, such as an undo, while the edit is under way.
+    rerender(
+      panel({
+        tokens: SITE.tokens.map(token =>
+          token.name === "color.muted"
+            ? { ...token, values: { light: "#123456" } }
+            : token
+        ),
+      })
+    );
+    expect(swatches()).toEqual(["#123456", "#123456"]);
+  });
+
   it("has its name, ☀ Light with its value and picker, and ☾ Dark with its value and picker", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Brand/);

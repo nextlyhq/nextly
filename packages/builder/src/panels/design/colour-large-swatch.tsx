@@ -7,7 +7,11 @@
  *
  * @module colour-large-swatch
  */
-import type { SiteTokenSet, TokenMode } from "@nextlyhq/blocks-engine";
+import type {
+  SiteToken,
+  SiteTokenSet,
+  TokenMode,
+} from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { colourHexOf } from "../../styles/style-colour";
@@ -21,18 +25,28 @@ type ValuePreview = (at: number, mode: TokenMode, text: string | null) => void;
  * The editor's preview, wrapped to keep the light value under way of the
  * variable at `at`: each step the Light field draws is kept, and `null`,
  * said once it is written or let go, clears it.
+ *
+ * A step is kept with the saved value it was made over, and counts only
+ * while that is still the saved one: a change from elsewhere, such as an
+ * undo, ends it, as it resets the Light field itself.
  */
 export function useLightDraft(
   at: number,
+  token: SiteToken | undefined,
   previewValue: ValuePreview
 ): { readonly lightDraft: string | null; readonly preview: ValuePreview } {
-  const [lightDraft, setLightDraft] = React.useState<string | null>(null);
+  const saved = token?.values.light ?? "";
+  const [draft, setDraft] = React.useState<{
+    readonly text: string;
+    readonly over: string;
+  } | null>(null);
   return {
-    lightDraft,
+    lightDraft: draft !== null && draft.over === saved ? draft.text : null,
     preview: (where, mode, text) => {
       // An emptied field draws the saved value again, so it keeps no draft.
       if (where === at && mode === "light") {
-        setLightDraft(text === null || text.trim() === "" ? null : text.trim());
+        const next = text?.trim() ?? "";
+        setDraft(next === "" ? null : { text: next, over: saved });
       }
       previewValue(where, mode, text);
     },
