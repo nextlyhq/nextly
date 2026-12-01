@@ -25,6 +25,7 @@
 import {
   CONTENT_WIDTH_CLASS,
   CONTENT_WIDTH_PROPERTY,
+  resolveContentModel,
 } from "@nextlyhq/blocks-engine";
 import type {
   AnyBlockDefinition,
@@ -328,18 +329,23 @@ function isLinked(props: ContainerProps): boolean {
 }
 
 /**
- * Whether a block draws a stretched link: a linkable preset (one drawn by
- * {@link renderLinkableContainer}, so Box, Card, Column and any preset built
- * the same way) holding a link it would draw. The page's compile asks it to
- * keep the container the box its link fills, whatever Position it stores
- * (`styles-linked-position`), and the editor asks it to say so beside
- * Position, so the page and the panel agree on which blocks those are.
+ * Whether a block draws a stretched link: a linkable preset holding a link it
+ * would draw, which is the one block whose content model refuses a linked
+ * heading (`linkableContentModel`). Read through the definition's own content
+ * model rather than by comparing its functions with this module's: a
+ * bundler's server layers each load their own copy of this package, so the
+ * site's registered Box and the compile's own may be different objects. The
+ * page's compile asks it to keep the container the box its link fills,
+ * whatever Position it stores (`styles-linked-position`), and the editor asks
+ * it to say so beside Position, so the page and the panel agree.
  */
 export function isStretchedLinkContainer(
   definition: AnyBlockDefinition | undefined,
-  props: ContainerProps
+  props: Readonly<Record<string, unknown>>
 ): boolean {
-  return definition?.render === renderLinkableContainer && isLinked(props);
+  return resolveContentModel(definition?.contentModel, props).without.includes(
+    "linked-heading"
+  );
 }
 
 /**

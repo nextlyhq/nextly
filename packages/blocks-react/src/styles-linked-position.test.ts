@@ -148,6 +148,58 @@ describe("a linked container's Position", () => {
     expect(drawn).not.toContain("static");
   });
 
+  it("compiles Default as Relative for a Card from another copy of the module", () => {
+    // A bundler's server layers each load their own copy of this package, so
+    // the site's registered Card and the compile's own may be different
+    // objects with different functions. Read from the definition's own
+    // answers, the rule holds for either copy.
+    const card = coreBlocks.find(each => each.name === "core/card");
+    if (card === undefined) throw new Error("no Card");
+    // Each function a new object, as another copy of the module holds.
+    const copy: AnyBlockDefinition = {
+      ...card,
+      render: card.render.bind(undefined),
+      ...(card.contentModel === undefined
+        ? {}
+        : { contentModel: card.contentModel.bind(undefined) }),
+    };
+    const document: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("core/card", LINK, own({ type: "static" }))],
+    };
+    const styles = resolvePageStyles(
+      document,
+      undefined,
+      { breakpoints: BREAKPOINTS },
+      createBlockResolver([copy])
+    );
+    expect(styles.css).toMatch(/position: relative/);
+    expect(styles.css).not.toMatch(/position: static/);
+  });
+
+  it("refuses a sheet stored before Default was drawn as Relative", () => {
+    // A page saved earlier holds the sheet the compile wrote then, Default
+    // and all, stamped with the encoding of that compile. Served as it is,
+    // its link would reach past the card; it is compiled again instead.
+    const document: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("core/card", LINK, own({ type: "static" }))],
+    };
+    const context = { breakpoints: BREAKPOINTS };
+    const current = resolvePageStyles(document, undefined, context, blocks);
+    expect(current.css).toContain("position: relative");
+    const stored = {
+      ...current,
+      css: current.css.replace("position: relative", "position: static"),
+      sharedInputsId: current.sharedInputsId?.replace(/^v\d+:/, "v14:"),
+    };
+    const served = resolvePageStyles(document, stored, context, blocks);
+    expect(served.css).toContain("position: relative");
+    expect(served.css).not.toContain("position: static");
+  });
+
   it("keeps the overlap order set with Default", () => {
     const container = node(
       "core/card",
