@@ -385,7 +385,7 @@ function ReadinessLine({
       />
       <span className="text-muted-foreground">{label}</span>
       {summary.needFix > 0 ? (
-        <span className="flex items-center gap-1 font-medium text-destructive">
+        <span className="flex items-center gap-1 font-medium text-danger-text">
           <AlertCircle className="size-3" aria-hidden />
           {describeNeedFix(summary.needFix)}
         </span>

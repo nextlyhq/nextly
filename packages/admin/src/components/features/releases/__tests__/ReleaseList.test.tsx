@@ -340,6 +340,10 @@ describe("a release's row", () => {
     // One document with two problems is one document to fix.
     expect(row.getByText("5 of 6 ready")).toBeTruthy();
     expect(row.getByText("1 needs a fix")).toBeTruthy();
+    // In the text red, which holds 4.5:1 on the row in both themes; the
+    // brighter red is for fills and marks, and as small text it falls short.
+    expect(row.getByText("1 needs a fix")).toHaveClass("text-danger-text");
+    expect(row.getByText("1 needs a fix")).not.toHaveClass("text-destructive");
     expect(row.getByText("Scheduled")).toBeTruthy();
     expect(row.getByText("You")).toBeTruthy();
   });
