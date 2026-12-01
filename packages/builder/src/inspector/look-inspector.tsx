@@ -367,6 +367,20 @@ function useSampleEdit(
   );
 }
 
+/**
+ * What the look's controls edit: the look, held where it is an own look
+ * whose id another look or shared style carries, since a write by id would
+ * reach both; the bar then says why, and nothing is written.
+ */
+function heldTarget(
+  read: StyleTarget | undefined,
+  look: BlockLookRow
+): StyleTarget | undefined {
+  return read !== undefined && read.kind === "shared" && look.sharedId
+    ? { ...read, readOnly: SHARED_ID_REASON }
+    : read;
+}
+
 export function LookInspector({
   editor,
   look,
@@ -379,12 +393,7 @@ export function LookInspector({
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
   const [state, setState] = useLookState(look);
-  // An own look whose id another look or shared style carries is held: a
-  // write by id would reach both, so the bar says why and nothing is written.
-  const target =
-    read !== undefined && read.kind === "shared" && look.sharedId
-      ? { ...read, readOnly: SHARED_ID_REASON }
-      : read;
+  const target = heldTarget(read, look);
   const { judged, sampleType, title, kind } = useEditedStyle(
     editor,
     look,
