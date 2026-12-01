@@ -175,4 +175,76 @@ describe("the library reads' background sweep", () => {
     await scheduled[1]();
     expect(sweep).toHaveBeenCalledTimes(1);
   });
+
+  describe("when the services it sweeps through are released", () => {
+    // The count of releases, as `servicesReleaseCount` keeps it.
+    let releases = 0;
+    const release = () => {
+      releases += 1;
+    };
+
+    it("drops a queued sweep the platform runs after the release", async () => {
+      releases = 0;
+      const sweep = vi.fn(async (_released: () => boolean) => {});
+      const scheduled: Array<() => void | Promise<void>> = [];
+      const background = createBackgroundSweep({
+        sweep,
+        loadAfter: () => callback => scheduled.push(callback),
+        releases: () => releases,
+      });
+
+      background.offer();
+      release();
+      await scheduled[0]();
+
+      expect(sweep).not.toHaveBeenCalled();
+    });
+
+    it("starts afresh for the next registration, its minute not carried over", async () => {
+      releases = 0;
+      const now = 1_000_000;
+      const sweep = vi.fn(async (_released: () => boolean) => {});
+      const background = createBackgroundSweep({
+        sweep,
+        loadAfter: () => null,
+        releases: () => releases,
+        now: () => now,
+      });
+
+      background.offer();
+      await settle();
+      release();
+      background.offer();
+      await settle();
+
+      expect(sweep).toHaveBeenCalledTimes(2);
+    });
+
+    it("tells a sweep under way that the services went, and starts the next one beside it", async () => {
+      releases = 0;
+      const told: Array<() => boolean> = [];
+      // A sweep that stays running, as one mid-way through its deletes.
+      const sweep = vi.fn(
+        (released: () => boolean) =>
+          new Promise<void>(() => {
+            told.push(released);
+          })
+      );
+      const background = createBackgroundSweep({
+        sweep,
+        loadAfter: () => null,
+        releases: () => releases,
+      });
+
+      background.offer();
+      expect(told[0]()).toBe(false);
+      release();
+      expect(told[0]()).toBe(true);
+
+      // The next registration's read is not held back by the old run.
+      background.offer();
+      expect(sweep).toHaveBeenCalledTimes(2);
+      expect(told[1]()).toBe(false);
+    });
+  });
 });

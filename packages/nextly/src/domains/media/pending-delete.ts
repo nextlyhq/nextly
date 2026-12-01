@@ -828,12 +828,21 @@ type RunAfterResponse = (callback: () => void | Promise<void>) => void;
 
 /** What the background sweep runs on. */
 export interface BackgroundSweepDeps {
-  /** One bounded sweep, which logs its own failure and never throws. */
-  sweep: () => Promise<void>;
+  /**
+   * One bounded sweep, which logs its own failure and never throws. Told
+   * whether the services have been released since it started, so a failure
+   * that is only their going is not logged.
+   */
+  sweep: (released: () => boolean) => Promise<void>;
   /** Next's `after()`, or null where there is none (outside Next.js). */
   loadAfter: () => RunAfterResponse | null;
   /** Told when a sweep never finished, and a new one starts in its place. */
   warnStale?: (message: string) => void;
+  /**
+   * How many times the services have been released (`servicesReleaseCount`).
+   * Omitted, they never are.
+   */
+  releases?: () => number;
   now?: () => number;
   intervalMs?: number;
 }
@@ -856,24 +865,31 @@ const STALE_AFTER_INTERVALS = 5;
  * reads offer, so
  * a busy library adds no work to its reads and at most one sweep a minute to
  * its database. A sweep that fails is logged by the sweep itself and tried
- * again on a later offer, once the interval has passed.
+ * again on a later offer, once the interval has passed. It stops with the
+ * services (`releases`): a sweep queued before they are released starts none
+ * after, one under way is told they went, and the next registration's reads
+ * start afresh.
  */
 export function createBackgroundSweep(deps: BackgroundSweepDeps): {
   offer(): void;
 } {
   const now = deps.now ?? Date.now;
   const intervalMs = deps.intervalMs ?? BACKGROUND_SWEEP_INTERVAL_MS;
+  const releases = deps.releases ?? (() => 0);
   let lastStarted: number | null = null;
   // The run in progress, by the time it started, or null; a run that is
   // replaced as stale does not clear the flag of the one after it.
   let runningSince: number | null = null;
+  // The services' release count the gate above belongs to.
+  let releasesSeen = releases();
 
-  const run = async (startedAt: number): Promise<void> => {
-    // An `after()` callback can run late, after a newer offer replaced it as
-    // stale: it no longer holds the run, so it starts no second sweep.
-    if (runningSince !== startedAt) return;
+  const run = async (startedAt: number, released: number): Promise<void> => {
+    // An `after()` callback can run late: after a newer offer replaced it as
+    // stale, or after the services it would sweep through were released. It
+    // no longer holds the run, so it starts no sweep.
+    if (runningSince !== startedAt || releases() !== released) return;
     try {
-      await deps.sweep();
+      await deps.sweep(() => releases() !== released);
     } catch {
       // The sweep logs its own failure; nothing here may reach a read.
     } finally {
@@ -884,6 +900,15 @@ export function createBackgroundSweep(deps: BackgroundSweepDeps): {
   return {
     offer(): void {
       const at = now();
+      const released = releases();
+      // Released services end this gate and any run's hold: the next
+      // registration starts as a new server would, beside a run that is still
+      // finishing through the old services.
+      if (released !== releasesSeen) {
+        releasesSeen = released;
+        lastStarted = null;
+        runningSince = null;
+      }
       if (runningSince !== null) {
         if (at - runningSince < STALE_AFTER_INTERVALS * intervalMs) return;
         deps.warnStale?.(
@@ -899,7 +924,7 @@ export function createBackgroundSweep(deps: BackgroundSweepDeps): {
       }
       lastStarted = at;
       runningSince = at;
-      const work = () => run(at);
+      const work = () => run(at, released);
       try {
         const after = deps.loadAfter();
         if (after) {

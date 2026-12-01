@@ -72,7 +72,10 @@ import { visitorReadsSystemResource } from "../auth/resource-readable";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
 import { getService } from "../di";
 import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
-import { afterDeleteWindow } from "../domains/media/delete-window-timers";
+import {
+  afterDeleteWindow,
+  servicesReleaseCount,
+} from "../domains/media/delete-window-timers";
 import { MEDIA_DELETE_LIMIT } from "../domains/media/media-delete-limit";
 import {
   createBackgroundSweep,
@@ -984,8 +987,10 @@ async function sweepPendingDeletes(
  */
 function newLibrarySweep(): ReturnType<typeof createBackgroundSweep> {
   return createBackgroundSweep({
-    sweep: () => sweepPendingDeletes(),
+    sweep: released => sweepPendingDeletes(undefined, released),
     loadAfter: loadNextAfter,
+    // It stops with the services, as a delete's own timers do.
+    releases: servicesReleaseCount,
     warnStale: message =>
       getNextlyLogger().warn({ kind: "media-delete-sweep-stale", message }),
   });
