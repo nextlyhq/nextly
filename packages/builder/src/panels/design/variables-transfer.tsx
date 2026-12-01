@@ -53,8 +53,13 @@ import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { DESIGN_ACTION_WORDS as WORDS, EDITOR_WORDS } from "../../editor-words";
+import {
+  DESIGN_ACTION_WORDS as WORDS,
+  EDITOR_WORDS,
+  STYLE_GUIDE_WORDS,
+} from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
+import { useStyleGuide } from "../../style-guide/style-guide-state";
 import type {
   ClassListEdit,
   EditClasses,
@@ -65,8 +70,9 @@ import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   StarterRemovalOffer,
+  applyWithoutStarters,
   offersStarterRemoval,
-  withoutStartersIf,
+  planWithoutStarters,
   type StarterValuesSource,
 } from "./starter-values";
 import {
@@ -225,8 +231,11 @@ export function useVariablesTransfer({
   const [plan, setPlan] = React.useState<{
     plan: ReadyPlan;
     groups: readonly string[];
-    /** Whether the preview offers to remove the starter values. */
-    starters: boolean;
+    /**
+     * The plan without the starter values, where the preview offers to
+     * remove them: shown and applied while the offer is ticked.
+     */
+    without?: ReadyPlan;
   } | null>(null);
   // What the last import said, kept in the panel until the author dismisses
   // it or starts the next import.
@@ -317,17 +326,17 @@ export function useVariablesTransfer({
       refuse(planned.error, planned.skipped);
       return;
     }
-    const starters = await offersStarterRemoval(
-      planned.incoming,
+    const without = await offeredWithoutStarters(
+      planned,
       into,
       latest.current.starter,
-      new AbortController().signal
+      bare => planImport(texts, bare, importContext(latest.current, fonts))
     );
     if (mine !== reads.current) return;
     setPlan({
       plan: planned,
       groups: colourGroups(into).map(group => group.name),
-      starters,
+      ...(without === undefined ? {} : { without }),
     });
   };
 
@@ -343,23 +352,23 @@ export function useVariablesTransfer({
       refuse("This site's variables are not loaded, so nothing was imported.");
       return;
     }
-    const applied = applyImport(
-      plan.plan,
-      into,
-      choices,
-      ungroupedInto === undefined ? {} : { ungroupedInto }
-    );
-    if (!applied.ok) {
-      refuse(applied.error, applied.skipped);
+    const options = ungroupedInto === undefined ? {} : { ungroupedInto };
+    const { starter } = latest.current;
+    // Ticked in the preview: the starter values go with the same change.
+    const result =
+      dropStarters && plan.without !== undefined && starter !== undefined
+        ? applyWithoutStarters(
+            plan.without,
+            into,
+            choices,
+            options,
+            starter.values
+          )
+        : applyImport(plan.plan, into, choices, options);
+    if (!result.ok) {
+      refuse(result.error, result.skipped);
       return;
     }
-    // Ticked in the preview: the starter values go with the same change.
-    const result = withoutStartersIf(
-      applied,
-      dropStarters && plan.starters,
-      latest.current.starter,
-      plan.plan.extras
-    );
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {
       const imported = importedWords(result.imported, textStyles);
@@ -497,6 +506,7 @@ export function useVariablesTransfer({
     }, refused);
   };
 
+  const guide = useStyleGuide();
   const menu = (
     <>
       <TooltipProvider delayDuration={300}>
@@ -551,6 +561,19 @@ export function useVariablesTransfer({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={copy}>{WORDS.copyCss}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {/* The whole kit on the canvas, as Design's header opens it. */}
+            <DropdownMenuItem
+              data-style-guide-toggle=""
+              // After the menu has given focus back to ⋯, so the guide
+              // takes it, and gives it back there when it closes.
+              onSelect={() => {
+                const open = !guide.open;
+                window.setTimeout(() => guide.setOpen(open), 0);
+              }}
+            >
+              {STYLE_GUIDE_WORDS.title}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </TooltipProvider>
@@ -599,7 +622,7 @@ export function useVariablesTransfer({
         <ImportPreview
           plan={plan.plan}
           groups={plan.groups}
-          starters={plan.starters}
+          {...(plan.without === undefined ? {} : { without: plan.without })}
           onCancel={() => setPlan(null)}
           onApply={apply}
           {...(catalogue === undefined ? {} : { catalogue })}
@@ -612,15 +635,36 @@ export function useVariablesTransfer({
 }
 
 /**
+ * The import planned without the starter values, where the preview offers
+ * to remove them ({@link offersStarterRemoval}); undefined where it doesn't.
+ */
+async function offeredWithoutStarters(
+  planned: ReadyPlan,
+  into: SiteTokenSet,
+  starter: StarterValuesSource | undefined,
+  replan: (into: SiteTokenSet) => ImportPlan
+): Promise<ReadyPlan | undefined> {
+  const offered = await offersStarterRemoval(
+    planned.incoming,
+    into,
+    starter,
+    new AbortController().signal
+  );
+  if (!offered || starter === undefined) return undefined;
+  const without = planWithoutStarters(planned, into, starter.values, replan);
+  return without.ok ? without : undefined;
+}
+
+/**
  * What the chosen files would change, before anything does.
  *
  * Counts first, then the conflicts, each with its own choice, then what the
  * files hold that this site cannot (listed, not dropped silently).
  */
 function ImportPreview({
-  plan,
+  plan: whole,
   groups,
-  starters,
+  without,
   onCancel,
   onApply,
   catalogue,
@@ -628,8 +672,11 @@ function ImportPreview({
   plan: ReadyPlan;
   /** The site's color groups, in the order the panel lists them. */
   groups: readonly string[];
-  /** Whether to offer removing the starter spacing and radius. */
-  starters: boolean;
+  /**
+   * The plan without the starter spacing and radius, where the preview
+   * offers to remove them. Absent: not offered.
+   */
+  without?: ReadyPlan;
   onCancel: () => void;
   onApply: (
     choices: ReadonlyMap<string, ConflictChoice>,
@@ -643,6 +690,8 @@ function ImportPreview({
   );
   // Unticked until the author says: removing is never the default.
   const [dropStarters, setDropStarters] = React.useState(false);
+  // Ticked, the preview shows what the import does without them.
+  const plan = dropStarters && without !== undefined ? without : whole;
   // Where the colors without a group go, once the author has said; a new
   // group's name while it is being typed.
   const colours = useImportColours(plan, groups);
@@ -747,7 +796,7 @@ function ImportPreview({
               </ul>
             </section>
           )}
-          {starters ? (
+          {without !== undefined ? (
             <StarterRemovalOffer
               checked={dropStarters}
               onChange={setDropStarters}

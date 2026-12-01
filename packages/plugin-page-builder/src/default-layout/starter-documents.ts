@@ -3,21 +3,22 @@
  * only from core blocks, so a fresh site's first page already looks like a
  * website.
  *
- * - The header: the site's name linking home, the first five pages (oldest
- *   first) as links, and a "Contact us" button to `/contact`.
+ * - The header: the site's name linking home, a Menu of up to five pages
+ *   (oldest first), and a "Contact us" button to `/contact`.
  * - The footer: the site's name, a "Pages" column with the first four pages,
  *   and "© <current year> <site name>".
  *
  * The name and the year come from the site binding source, so they follow
- * site settings without anyone editing the starter. The page links are a
+ * site settings without anyone editing the starter. The header's page links
+ * are one Menu holding the pages it was given, picked by reference, so phones
+ * get "☰"; with none it holds no links and asks the builder for grey sample
+ * links, which never reach the published page. The footer's page links are a
  * Collection list of the pages collection, so they follow the pages.
  *
- * A new site's seed makes its header with a Menu in place of that list
- * ({@link seededStarterDocument}): the pages the site has when the seed
- * runs, picked by reference, so phones get "☰". With no pages yet the Menu
- * holds no links and asks the builder for grey samples. The list design
- * stays what "Create a header" makes, and what every starter seeded before
- * the Menu holds; nothing stored is rewritten.
+ * {@link starterDocument} is the one design every starter header is made
+ * from: a new site's seed and "Create a header" alike. A starter header
+ * stored before the header held a Menu keeps its list of pages; nothing
+ * stored is rewritten.
  *
  * Every colour, padding and gap is a design variable (`$token`), never a
  * value, so the starter follows the site's light and dark values and its
@@ -48,7 +49,7 @@ const CONTACT_LABEL = "Contact us";
 /** Where the call to action leads: a plain address, edited like any link. */
 const CONTACT_ADDRESS = "/contact";
 
-/** How many pages the header links to. */
+/** How many pages the header's Menu links to. */
 export const HEADER_PAGE_LINKS = 5;
 
 /** How many pages the footer's Pages column links to. */
@@ -153,8 +154,8 @@ function pageLinks(
 }
 
 /**
- * The pages a new site has when its seed runs, as one Menu: each a picked
- * page link by reference, so its title and address are read when the page
+ * The site's published pages when the header is made, as one Menu: each a
+ * picked page link by reference, so its title and address are read when the page
  * is drawn, at most `HEADER_PAGE_LINKS`, in the order given (oldest first).
  * With none, it holds no links and asks the builder for sample links while
  * its links are never written. No style of its own: the Menu's defaults,
@@ -181,7 +182,7 @@ function starterMenu(
   );
 }
 
-/** The starter header's tree, around the node that draws its page links. */
+/** The starter header's tree, around the Menu that draws its page links. */
 function headerNodes(pages: Node): Node[] {
   const name = node(
     "starter-header-name",
@@ -325,44 +326,24 @@ function footerNodes(pagesCollection: string): Node[] {
 }
 
 /**
- * The starter component's document for `area`, its links drawn from the
- * pages collection as the site RESOLVED it (a host may rename it).
+ * The starter component's document for `area`: the header's page links one
+ * Menu holding `pageIds` (the published pages the site has, oldest first),
+ * the footer's a list of the pages collection as the site RESOLVED it (a
+ * host may rename it). The one design both a new site's seed and "Create a
+ * header" make.
  */
 export function starterDocument(
-  area: StarterArea,
-  pagesCollection: string
-): BlockDocument {
-  return componentOf(
-    area === "header"
-      ? headerNodes(
-          pageLinks(
-            "starter-header-pages",
-            pagesCollection,
-            HEADER_PAGE_LINKS,
-            row("space.stack")
-          )
-        )
-      : footerNodes(pagesCollection)
-  );
-}
-
-/**
- * The starter component's document for `area` as a new site's seed makes
- * it: the header's page links one Menu holding `pageIds` (the published
- * pages the site has, oldest first), the footer as {@link starterDocument}.
- */
-export function seededStarterDocument(
   area: StarterArea,
   pagesCollection: string,
   pageIds: readonly string[]
 ): BlockDocument {
-  return area === "header"
-    ? componentOf(
-        headerNodes(
+  return componentOf(
+    area === "header"
+      ? headerNodes(
           starterMenu("starter-header-menu", pagesCollection, pageIds)
         )
-      )
-    : starterDocument(area, pagesCollection);
+      : footerNodes(pagesCollection)
+  );
 }
 
 function componentOf(nodes: Node[]): BlockDocument {

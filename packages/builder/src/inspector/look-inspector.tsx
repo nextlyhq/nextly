@@ -64,6 +64,11 @@ import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { StyleStateField } from "./style-inspector/state-switcher";
 import {
+  StyleIconEditingContext,
+  useStyleIconEditing,
+  type StyleIconEditing,
+} from "./style-inspector/style-icon-fields";
+import {
   StyleInspectorPanel,
   type StyleInspectorPanelProps,
 } from "./style-inspector/style-inspector-panel";
@@ -104,6 +109,20 @@ export interface LookInspectorProps
    * Absent, no sample is drawn.
    */
   readonly sampleRender?: SampleRender | undefined;
+}
+
+/** The style's icon as its sample draws it, or nothing for none. */
+function iconOf(editing: StyleIconEditing | undefined): {
+  icon?: string;
+  iconPlace?: "before" | "after";
+} {
+  if (editing?.icon === undefined) return {};
+  return {
+    icon: editing.icon,
+    ...(editing.iconPlace === undefined
+      ? {}
+      : { iconPlace: editing.iconPlace }),
+  };
 }
 
 /**
@@ -349,7 +368,9 @@ function useEditedStyle(
 function useSampleEdit(
   look: BlockLookRow,
   sampleType: string,
-  target: StyleTarget | undefined
+  target: StyleTarget | undefined,
+  /** A block style's icon, which its sample draws. */
+  iconEditing: StyleIconEditing | undefined
 ): SampleEdit | undefined {
   const workingStyles =
     target?.kind === "shared" ? target.style.styles : undefined;
@@ -362,8 +383,9 @@ function useSampleEdit(
             blockType: sampleType,
             own: look.own,
             styles: workingStyles,
+            ...iconOf(iconEditing),
           },
-    [look.id, sampleType, look.own, workingStyles]
+    [look.id, sampleType, look.own, workingStyles, iconEditing]
   );
 }
 
@@ -419,7 +441,16 @@ export function LookInspector({
     cascade: style.cascade,
     previewContainer: style.previewContainer,
   });
-  const sampleEdit = useSampleEdit(look, sampleType, target);
+  // The style's icon and its place, which its Style › Icon sets and its
+  // sample draws: a block style's, for a block type with an icon of its own.
+  const iconEditing = useStyleIconEditing({
+    id: look.id,
+    blockType: look.blockType,
+    library,
+    editClasses: host?.editClasses,
+    target,
+  });
+  const sampleEdit = useSampleEdit(look, sampleType, target, iconEditing);
   // What each empty field inherits: the canvas's compile of a block the
   // style is drawn on, with the values being edited, as the sample is; and
   // the sizes the sample's block is drawn at, for a size read from a
@@ -478,16 +509,19 @@ export function LookInspector({
         </p>
       ) : (
         <StateTint state={state}>
-          <RenderedLengths.Provider value={sampled.lengths}>
-            <StyleInspectorPanel
-              {...style}
-              state={state}
-              editor={stand}
-              {...overStandIn(judged, standIn)}
-              {...renderedTagOf(sampled.tag)}
-              sideOrientation={sideOrientation}
-            />
-          </RenderedLengths.Provider>
+          {/* The style's own icon, in Style › Icon, for a block type with one. */}
+          <StyleIconEditingContext.Provider value={iconEditing}>
+            <RenderedLengths.Provider value={sampled.lengths}>
+              <StyleInspectorPanel
+                {...style}
+                state={state}
+                editor={stand}
+                {...overStandIn(judged, standIn)}
+                {...renderedTagOf(sampled.tag)}
+                sideOrientation={sideOrientation}
+              />
+            </RenderedLengths.Provider>
+          </StyleIconEditingContext.Provider>
         </StateTint>
       )}
     </div>

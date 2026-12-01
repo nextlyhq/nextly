@@ -246,9 +246,12 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
     position: true,
   },
   // A heading with a destination renders an `<a>` inside it, so it is
-  // interactive while linked, to an address or an entry.
+  // interactive while linked, to an address or an entry, and a linked
+  // heading, which a linked Box, Card or Column refuses inside it.
   contentModel: props =>
-    canLink(props) ? { is: ["flow", "interactive"] } : { is: ["flow"] },
+    canLink(props)
+      ? { is: ["flow", "interactive", "linked-heading"] }
+      : { is: ["flow"] },
   // "Turn into" Text or Rich text: the words, and a link to an address.
   converters: HEADING_CONVERTERS,
   render: renderHeading,

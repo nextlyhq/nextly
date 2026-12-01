@@ -37,6 +37,7 @@ import type {
   SharedStylesAccess,
 } from "../../panels/design/shared-styles-panel";
 import { useSurvivingReport } from "../../shell/builder-notices";
+import type { EditClasses } from "../../styles/block-style-actions";
 import { appliedClasses } from "../../styles/class-library";
 import { ClassSelector } from "../../styles/class-selector";
 import {
@@ -86,6 +87,13 @@ export interface SharedStylesHost {
   readonly usage?: SharedStylesAccess["usage"];
   /** The blocks on the open page wearing each style. */
   readonly pageBlocks?: PageClassBlocks;
+  /**
+   * The whole-list class write, for what a style holds beside its values (a
+   * block style's icon). Absent: those can't be changed here.
+   *
+   * @experimental Settles with button styles that carry an icon.
+   */
+  readonly editClasses?: EditClasses;
 }
 
 /**

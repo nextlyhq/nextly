@@ -163,6 +163,7 @@ import {
   readConfirmedDeletions,
   withCountedDrops,
 } from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -833,7 +834,11 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       return respondList(
         await withRemovedFromCodeMarks(
           "single",
-          items as unknown as Record<string, unknown>[]
+          // Each Single's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(
+            items as unknown as Record<string, unknown>[]
+          )
         ),
         offsetPaginationToMeta({
           total: result.total,

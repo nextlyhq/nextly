@@ -22,6 +22,15 @@
  * accepts as direct children; `interactive` is what a link or a button refuses
  * anywhere inside; `header`, `footer` and `main` are the landmarks HTML refuses
  * inside one another; `form` is what a form refuses inside itself.
+ *
+ * `linked-heading` is the one kind that is not HTML's: a heading carrying a
+ * link of its own, which a linked container refuses beneath it. HTML allows
+ * it there, since the container's link is a separate element, but the page
+ * would then offer two links where a visitor sees one heading, and the
+ * container's link is named by that heading. Added last, so the order the
+ * other kinds normalise to is unchanged.
+ *
+ * @experimental `linked-heading` settles with linked containers.
  */
 export const CONTENT_KINDS = [
   "flow",
@@ -31,6 +40,7 @@ export const CONTENT_KINDS = [
   "footer",
   "main",
   "form",
+  "linked-heading",
 ] as const;
 
 /** One of {@link CONTENT_KINDS}. */
@@ -44,9 +54,10 @@ export type ContentKind = (typeof CONTENT_KINDS)[number];
  */
 export interface ContentModel {
   /**
-   * What the block's OWN markup is or contains: a linked Card is `flow` and
-   * `interactive`, a Button is `flow`, `phrasing` and `interactive`. Its slot
-   * children are not counted here; they answer for themselves.
+   * What the block's OWN markup is or contains: a linked Heading is `flow`,
+   * `interactive` and `linked-heading`, a Button is `flow`, `phrasing` and
+   * `interactive`. Its slot children are not counted here; they answer for
+   * themselves.
    */
   readonly is: readonly ContentKind[];
   /** What may sit beneath it, when it holds blocks at all. */

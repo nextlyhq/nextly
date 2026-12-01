@@ -72,6 +72,7 @@ import {
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import { fieldStyles } from "./style-field-target";
+import { StyleIconFields } from "./style-icon-fields";
 import type { InspectedStyleProperty, StyleSection } from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 import type { StyleTarget } from "./style-target";
@@ -714,6 +715,9 @@ function SectionLead({
       />
     );
   }
+  // In a style editor, the style's own icon and its place, above Size and
+  // Gap; nothing on a block's own Style tab, whose icon is content.
+  if (sectionKey === "icon") return <StyleIconFields />;
   // The block's text style first: the whole look its other fields adjust.
   if (sectionKey === "typography") {
     return <TextStylePicker surroundings={surroundings} />;

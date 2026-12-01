@@ -47,6 +47,7 @@ import {
   sameSiteToken,
   SITE_TEXT_ROLES,
   siteTextIssues,
+  styleIconIssue,
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
@@ -1032,6 +1033,24 @@ function withUsableFluidSizes(
 }
 
 /**
+ * A class entry with its icon checked by the engine's one rule
+ * (`styleIconIssue`): an icon id and its place, on a block style. One that
+ * cannot be used adds an issue, which refuses a write, and is left out, with
+ * its place, of the entry a read keeps.
+ */
+function withUsableIcon(
+  entry: NamedClass,
+  index: number,
+  issues: string[]
+): NamedClass {
+  const issue = styleIconIssue(entry);
+  if (issue === undefined) return entry;
+  issues.push(`classes[${index}] ${issue}`);
+  const { icon: _icon, iconPlace: _place, ...rest } = entry;
+  return rest;
+}
+
+/**
  * The stored class library.
  *
  * Usability per entry is the engine's `isUsableNamedClass` — the same
@@ -1143,7 +1162,15 @@ export function checkStoredClasses(
     issues.push(...blockStyleMarkIssues(named, index));
     issues.push(...builtInRenameIssues(entry, index, policy));
     classes.push(
-      withUsableFluidSizes(withUsableMarks(entry, index, issues), index, issues)
+      withUsableIcon(
+        withUsableFluidSizes(
+          withUsableMarks(entry, index, issues),
+          index,
+          issues
+        ),
+        index,
+        issues
+      )
     );
   });
   issues.push(...mergedLibraryIssues(classes, policy));

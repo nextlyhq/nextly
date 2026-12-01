@@ -355,8 +355,8 @@ written.)
   route path starting with `/`, an id its place doesn't give, or `startupReads` at a
   place other than these three.
 - A part that can't declare its reads, and draws nothing until they answer, can sit
-  last in its place instead (`after: "details"` in the side panel), where it moves
-  nothing when it lands.
+  at the foot of its place instead (`after: "details"` in the side panel, which draws
+  it directly above Details), where it moves nothing when it lands.
 
 ### Where your own item goes
 
@@ -1223,8 +1223,8 @@ it, tells the author the action couldn't open, and answers a waiting
 `run("delete")` as cancelled. When you report `"changed"`, the document is read
 again and the author's unsaved edits stay over it, as after their own save.
 
-`panelSections` adds sections to the document panel, after **Details**, in the
-order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
+`panelSections` adds sections to the document panel, directly above **Details**,
+which always ends the panel, in the order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
 The admin draws each section's heading, spacing and divider, as it does for its
 own sections, so the section reads as part of the panel in light and dark. Your
 component draws only what goes under the heading. Nothing is drawn while a

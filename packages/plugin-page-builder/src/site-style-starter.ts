@@ -123,8 +123,41 @@ export function isNewSite(facts: NewSiteFacts): boolean {
   return !facts.accounts && !facts.pages;
 }
 
-/** What this boot found, per installed plugin definition. */
-const FOUND = new WeakMap<object, boolean>();
+/**
+ * Where this boot's finding is kept: a property of the definition's key
+ * object itself, under a key from the runtime's shared symbol registry.
+ *
+ * Not a map held by this module. A host's bundler can load this package more
+ * than once, and the copy whose `onReady` judges the site is then not always
+ * the copy core asks for the field's default. A map would be each copy's
+ * own, so the default would find no finding and seed nothing. A property
+ * travels with the key to every copy, and `Symbol.for` gives every copy the
+ * same key.
+ *
+ * Not enumerable, so the key's own shape is all a spread, `Object.keys` or
+ * JSON sees. Writable, since every boot judges again.
+ */
+const FOUND_KEY: unique symbol = Symbol.for(
+  "@nextlyhq/plugin-page-builder/site-style-starter/new-site"
+);
+
+/** The definition `key` with this boot's finding kept on it. */
+type JudgedKey = object & { [FOUND_KEY]?: boolean };
+
+/** Keep `isNew` on `key`, in whichever copy of the module judged it. */
+function keepFinding(key: JudgedKey, isNew: boolean): void {
+  Object.defineProperty(key, FOUND_KEY, {
+    value: isNew,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/** Whether the last boot found the site new: the one reader of `FOUND_KEY`. */
+function foundNew(key: JudgedKey): boolean {
+  return key[FOUND_KEY] === true;
+}
 
 /**
  * The `tokens` field's default for the definition `key`: the starter values
@@ -138,7 +171,7 @@ export function firstTokensOf(
   defaults: SiteStyleData | undefined
 ): () => SiteTokenSet | undefined {
   return () => {
-    if (FOUND.get(key) !== true || suppliesStarterGroups(defaults?.tokens)) {
+    if (!foundNew(key) || suppliesStarterGroups(defaults?.tokens)) {
       return undefined;
     }
     // By the CSS variable each writes: `space-m` and `space.m` write one.
@@ -206,7 +239,7 @@ export async function judgeStarterAtStart(
       { error: error instanceof Error ? error.message : String(error) }
     );
   }
-  FOUND.set(key, isNew);
+  keepFinding(key, isNew);
   if (!isNew) return;
   void storeStarterOnNewSite(key, deps).catch((error: unknown) => {
     deps.warn(

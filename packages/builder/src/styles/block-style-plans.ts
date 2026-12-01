@@ -358,7 +358,12 @@ export function duplicateStylePlan(
       reason: `${title} has as many copies of “${sharedStyleName(source)}” as a name can count. Rename one first.`,
     };
   }
-  const entry = siteStyle(library, blockType, label, source.styles, mintId);
+  // With its icon and place, which a copy keeps as it keeps the values.
+  const entry = {
+    ...siteStyle(library, blockType, label, source.styles, mintId),
+    ...(source.icon === undefined ? {} : { icon: source.icon }),
+    ...(source.iconPlace === undefined ? {} : { iconPlace: source.iconPlace }),
+  };
   return { ok: true, classes: [...library, entry], id: entry.id };
 }
 
