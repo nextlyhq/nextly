@@ -62,10 +62,10 @@ import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { settleDefaultLayout } from "../__tests__/settle-default-layout";
+import { headerBeforeTheMenu } from "../__tests__/starter-header-before-menu";
 
 import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
-import { starterDocument } from "./starter-documents";
 import {
   STARTER_OPTION,
   starterFingerprint,
@@ -445,7 +445,7 @@ describe.each(getConfiguredTestDialects())(
       const store = starterRecordStore(db(), dialectOf());
       const record = await store.read();
       if (record === null || record === "made") throw new Error("no record");
-      const old = starterDocument("header", PAGES_SLUG) as unknown as {
+      const old = headerBeforeTheMenu(PAGES_SLUG) as unknown as {
         nodes: Row[];
       };
       const updated = await t.nextly.update({
