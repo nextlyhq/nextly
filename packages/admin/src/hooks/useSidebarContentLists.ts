@@ -60,6 +60,7 @@ export function useSidebarCollectionList() {
     // search that matched nothing may say so.
     isComplete: query.data !== undefined,
     error: query.error,
+    retry: () => void query.refetch(),
     isPinned: pins.isPinned,
     togglePin: pins.togglePin,
   };

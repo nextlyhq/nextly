@@ -13,6 +13,7 @@
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  fireEvent,
   cleanup,
   render,
   renderHook,
@@ -210,6 +211,26 @@ describe("the Content panel, from the content-menu read", () => {
         "Homepage",
       ])
     );
+  });
+});
+
+describe("the Content panel when the content-menu read fails", () => {
+  it("says it couldn't load the content, and Try again asks for it again", async () => {
+    fetchContentMenu.mockRejectedValue(new Error("offline"));
+    renderPanel();
+
+    // Not a blank panel: what went wrong, and a way to ask again.
+    expect(
+      await screen.findByText("Couldn't load your content")
+    ).toBeInTheDocument();
+    const asked = fetchContentMenu.mock.calls.length;
+    fetchContentMenu.mockResolvedValue({
+      collections: [POSTS],
+      singles: [HOMEPAGE],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(outline()).toContain("Posts"));
+    expect(fetchContentMenu.mock.calls.length).toBeGreaterThan(asked);
   });
 });
 
