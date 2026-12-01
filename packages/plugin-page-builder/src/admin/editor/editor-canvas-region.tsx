@@ -27,6 +27,7 @@ import {
   EmptyContainerAppenders,
   RegionEditingScrim,
   RepairNotice,
+  replaceWithRichTextBody,
   SpacingOverlay,
   VisitorUnreadableBadges,
 } from "@nextlyhq/builder/shell";
@@ -501,6 +502,12 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
               // A list note's "Choose a field": the list selected and the
               // author taken to its first sort row.
               onListSortField={editor.askSortField}
+              // An Entry content note's "Replace with Rich text connected
+              // to …": a Rich text block connected to the field the note
+              // names, in its place.
+              onUseRichText={(id, field) =>
+                replaceWithRichTextBody(editor, id, field)
+              }
               // The style context and the host policy, derived above so both
               // are one object with one identity rather than rebuilt per
               // render.

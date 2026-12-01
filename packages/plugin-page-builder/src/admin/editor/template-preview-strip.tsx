@@ -369,7 +369,7 @@ function usePreviewedCollectionOf(
   collection: string | undefined,
   preview: TemplatePreview
 ): PreviewedCollection | undefined {
-  const { labels, blocksFields } = preview;
+  const { labels, blocksFields, richTextFields } = preview;
   return useMemo(
     (): PreviewedCollection | undefined =>
       collection === undefined
@@ -379,6 +379,9 @@ function usePreviewedCollectionOf(
             singular: inSentence(labels.singular),
             plural: labels.plural,
             blocksFields,
+            // What Entry content's note offers to connect a Rich text block
+            // to, where the collection has no blocks field.
+            ...(richTextFields === undefined ? {} : { richTextFields }),
             // Its label where the collection has the field, else its name
             // in the admin's words, for one the collection no longer has.
             fieldLabel: name =>
@@ -386,7 +389,7 @@ function usePreviewedCollectionOf(
               humanizeFieldName(name),
             entryHref: id => entryEditPath(collection, id),
           },
-    [collection, labels.singular, labels.plural, blocksFields]
+    [collection, labels.singular, labels.plural, blocksFields, richTextFields]
   );
 }
 
