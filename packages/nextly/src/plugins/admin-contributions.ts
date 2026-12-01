@@ -58,7 +58,8 @@ export type HeaderButtonId = "github" | "discord" | "docs" | "notifications";
  *
  * - `"bar"`, the top bar's right end, on every page (the default);
  * - `"rail-foot"`, the icon rail's foot, just above the Inbox;
- * - `"menu"`, the person's menu, under "Help and community".
+ * - `"menu"`, the person's menu: the first two plugins' items under their
+ *   own divider, and any more in the rail's Help menu and the command palette.
  *
  * The bar and the rail's foot take a component and keep it mounted for as long
  * as the bar is, so it may draw nothing and only register what a page needs.
@@ -128,7 +129,10 @@ export interface PluginHeaderSlotContributions extends PluginHeaderHideOptions {
 export interface PluginHeaderUserMenuContributions
   extends PluginHeaderHideOptions {
   place: "menu";
-  /** The entry drawn under "Help and community" while the menu is open. */
+  /**
+   * The entry drawn while the person's menu is open, or, past the menu's two,
+   * in the rail's Help menu and the command palette.
+   */
   item: PluginUserMenuItem;
   slot?: never;
 }

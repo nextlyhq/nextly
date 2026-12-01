@@ -218,7 +218,10 @@ export function RailGhostItems({
   );
 }
 
-/** The rail's foot before the reader is known: the Inbox's and the avatar's shapes. */
+/**
+ * The rail's foot before the reader is known: the Inbox's, Help's and the
+ * avatar's shapes, in the foot's order.
+ */
 export function RailFootGhost({
   className,
 }: {
@@ -230,9 +233,11 @@ export function RailFootGhost({
       data-testid="rail-foot-ghost"
       className={cn("flex flex-col items-center gap-2", className)}
     >
-      <span className="flex h-11 w-11 items-center justify-center">
-        <Skeleton still className="size-5 rounded-md" />
-      </span>
+      {["inbox", "help"].map(item => (
+        <span key={item} className="flex h-11 w-11 items-center justify-center">
+          <Skeleton still className="size-5 rounded-md" />
+        </span>
+      ))}
       <Skeleton still className="size-11 rounded-full" />
     </div>
   );

@@ -154,13 +154,17 @@ describe("a plugin's item at the rail's foot", () => {
     expect(screen.queryByText("Bar badge")).toBeNull();
   });
 
-  it("comes before the Inbox and the account menu in the tab order", async () => {
+  it("comes before the Inbox, Help and the account menu in the tab order", async () => {
     const user = userEvent.setup();
     render(<Shell />);
     await user.tab();
     expect(document.activeElement).toBe(helper());
     await user.tab();
     expect(document.activeElement).toBe(screen.getByTestId("bell"));
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Help" })
+    );
     await user.tab();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "User profile menu" })
