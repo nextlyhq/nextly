@@ -1,0 +1,344 @@
+/**
+ * The style guide: the site's whole kit on the canvas, from Design's header.
+ *
+ * - "Style guide" in Design's header replaces the canvas with the kit:
+ *   colors by group with light and dark values, Default text, type sizes,
+ *   text styles at each device, block styles in every state, shared
+ *   styles, spacing steps, spacing, radius and shadows. Close brings the
+ *   page back with the same block selected.
+ * - A color changed in Design with the guide open shows in the guide.
+ * - The guide follows the page preview into Dark.
+ * - A type size, a text style, a Default text row, a block style and a
+ *   color clicked in the guide open their editors in Design.
+ * - It is reached, used and closed by keyboard alone, and opens from
+ *   Design's ⋯ menu too.
+ * - A role that may only read the site's style opens it, and an item opens
+ *   a read-only editor.
+ * - It passes the accessibility check in light and dark.
+ */
+import {
+  expect,
+  type APIRequestContext,
+  type FrameLocator,
+  type Page,
+} from "@playwright/test";
+
+import { block, openEditorWith } from "./canvas/editor-driver";
+import { gotoAdmin } from "./support/admin";
+import { expectNoAxeViolations } from "./support/axe";
+import { signInAsLimitedUser } from "./support/limited-user";
+import { LOCK } from "./support/locks";
+import { test } from "./support/test";
+
+test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
+
+const SITE_STYLE = "/admin/api/singles/site-style";
+
+type Stored = Record<string, unknown>;
+
+/** The kit this spec draws: one of each thing the guide lists. */
+const TOKENS = {
+  tokens: [
+    {
+      name: "color.e2e-sky",
+      label: "Sky",
+      kind: "color",
+      group: "Guide colors",
+      values: { light: "#38BDF8", dark: "#0EA5E9" },
+    },
+    {
+      name: "font-size.e2e-display",
+      label: "Guide display",
+      kind: "dimension",
+      values: { light: "48px" },
+    },
+    {
+      name: "space.e2e-step",
+      label: "Guide step",
+      kind: "dimension",
+      group: "Spacing steps",
+      values: { light: "24px" },
+    },
+    {
+      name: "radius.e2e-card",
+      label: "Guide card",
+      kind: "dimension",
+      values: { light: "12px" },
+    },
+    {
+      name: "shadow.e2e-lifted",
+      label: "Guide lifted",
+      kind: "shadow",
+      values: { light: "0 8px 24px rgba(0, 0, 0, 0.18)" },
+    },
+  ],
+};
+
+const CLASSES = [
+  {
+    id: "e2e-guide-display",
+    slug: "guide-display",
+    label: "Guide headline",
+    role: "text",
+    orderIndex: 210,
+    styles: {
+      base: {
+        base: { fontSize: "40px" },
+        tablet: { fontSize: "32px" },
+        mobile: { fontSize: "24px" },
+      },
+    },
+  },
+  {
+    id: "e2e-guide-eyebrow",
+    slug: "guide-eyebrow",
+    label: "Guide eyebrow",
+    orderIndex: 211,
+    styles: { base: { base: { textTransform: "uppercase" } } },
+  },
+];
+
+async function stored(api: APIRequestContext): Promise<Stored> {
+  const response = await api.get(SITE_STYLE);
+  expect(response.ok(), `reading the site style: ${response.status()}`).toBe(
+    true
+  );
+  const body = (await response.json()) as Stored;
+  return (body.item ?? body) as Stored;
+}
+
+async function store(api: APIRequestContext, data: Stored): Promise<void> {
+  const written = await api.patch(SITE_STYLE, {
+    data: { ...data, _overwrite: true },
+  });
+  expect(written.ok(), `writing the site style: ${written.status()}`).toBe(
+    true
+  );
+}
+
+const NODES = [
+  {
+    id: "sg-heading",
+    type: "core/heading",
+    version: 1,
+    props: { text: "Paddle the rivers", level: "h2" },
+  },
+];
+
+const guide = (page: Page) => page.getByRole("region", { name: "Style guide" });
+
+const kit = (page: Page): FrameLocator =>
+  page.frameLocator('iframe[title="Style guide"]');
+
+/** An item in the guide, by the start of its name. */
+const item = (page: Page, name: string) =>
+  kit(page).getByRole("button", { name: new RegExp(`^${name}`) });
+
+async function openDesign(page: Page): Promise<void> {
+  const panel = page.getByRole("region", { name: "Design panel" });
+  if (!(await panel.isVisible())) {
+    await page
+      .getByRole("navigation", { name: "Editor panels" })
+      .getByRole("button", { name: "Design", exact: true })
+      .click();
+  }
+  await expect(panel).toBeVisible();
+}
+
+async function openGuide(page: Page): Promise<void> {
+  await openDesign(page);
+  await page
+    .getByRole("region", { name: "Design panel" })
+    .getByRole("button", { name: "Style guide" })
+    .click();
+  await expect(guide(page)).toBeVisible();
+  await expect(item(page, "Sky:")).toBeVisible({ timeout: 20_000 });
+}
+
+async function selectHeading(page: Page): Promise<void> {
+  await (await block(page, "sg-heading")).click();
+  await expect(page.getByTestId("inspector")).toContainText("Heading");
+}
+
+test.describe("the style guide", () => {
+  let before: Stored = {};
+
+  test.beforeEach(async ({ page }) => {
+    before = await stored(page.request);
+    const classes = (before.classes as unknown[] | undefined) ?? [];
+    await store(page.request, {
+      tokens: TOKENS,
+      classes: [...classes, ...CLASSES],
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditorWith(page, NODES, "sg-heading");
+  });
+
+  test.afterEach(async ({ page }) => {
+    await store(page.request, {
+      tokens: before.tokens ?? null,
+      classes: before.classes ?? [],
+    });
+  });
+
+  test("replaces the canvas with the whole kit, and Close brings back the page with its selection", async ({
+    page,
+  }) => {
+    await selectHeading(page);
+    await openGuide(page);
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeHidden();
+    // One entry for each thing in the kit.
+    await expect(item(page, "Sky: light #38BDF8, dark #0EA5E9")).toHaveCount(1);
+    await expect(item(page, "Heading 2:")).toHaveCount(1);
+    await expect(item(page, "Guide display:")).toHaveCount(1);
+    const headline = item(page, "Guide headline:");
+    await expect(headline).toHaveCount(1);
+    // At each device: Desktop, Tablet and Mobile.
+    await expect(headline.locator("iframe")).toHaveCount(3);
+    const outline = item(page, "Button style Outline");
+    await expect(outline).toHaveCount(1);
+    for (const state of ["Normal", "Hover", "Focus", "Pressed"]) {
+      await expect(
+        outline.getByRole("img", { name: `Outline, ${state}` })
+      ).toHaveCount(1);
+    }
+    await expect(item(page, "Shared styles: Guide eyebrow")).toHaveCount(1);
+    await expect(item(page, "Guide step:")).toHaveCount(1);
+    await expect(item(page, "Guide card:")).toHaveCount(1);
+    await expect(item(page, "Guide lifted")).toHaveCount(1);
+
+    await guide(page).getByRole("button", { name: "Close" }).click();
+    await expect(guide(page)).toBeHidden();
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
+    await expect(page.getByTestId("inspector")).toContainText("Heading");
+  });
+
+  test("shows a color changed in Design while it is open, and follows the preview into Dark", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await item(page, "Sky:").click();
+    const editor = page.getByRole("dialog", { name: "Edit Sky" });
+    await expect(editor).toBeVisible();
+    const light = editor.getByRole("textbox").nth(1);
+    await light.fill("#FF8800");
+    await light.press("Tab");
+    await expect(item(page, "Sky: light #FF8800")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Preview in dark mode" }).click();
+    await expect
+      .poll(() =>
+        kit(page)
+          .locator(".nx-guide")
+          .evaluate(element => getComputedStyle(element).backgroundColor)
+      )
+      .not.toBe("rgb(255, 255, 255)");
+  });
+
+  test("opens the editor of what is clicked, in Design", async ({ page }) => {
+    await openGuide(page);
+    const panel = page.getByRole("region", { name: "Design panel" });
+    await item(page, "Guide display:").click();
+    await expect(panel.getByRole("tab", { name: /^Text/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    await expect(
+      page.getByRole("dialog", { name: "Edit Guide display" })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await item(page, "Heading 2:").click();
+    await expect(page.getByRole("dialog", { name: /Heading 2/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await item(page, "Button style Outline").click();
+    await expect(panel.getByRole("tab", { name: /^Styles/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    await expect(
+      page.getByRole("group", { name: "Editing Outline" })
+    ).toBeVisible();
+    // The guide stays open beside the editor.
+    await expect(guide(page)).toBeVisible();
+  });
+
+  test("is opened, used and closed by keyboard alone, and from Design's ⋯ menu", async ({
+    page,
+  }) => {
+    await openDesign(page);
+    const button = page
+      .getByRole("region", { name: "Design panel" })
+      .getByRole("button", { name: "Style guide" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(guide(page)).toBeVisible();
+    await expect(item(page, "Sky:")).toBeVisible({ timeout: 20_000 });
+    // Through the header's sections and Close, into the kit.
+    let reached = false;
+    for (let step = 0; step < 12 && !reached; step++) {
+      await page.keyboard.press("Tab");
+      reached = await item(page, "Sky:").evaluate(
+        element => element.ownerDocument.activeElement === element
+      );
+    }
+    expect(reached).toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "Edit Sky" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Edit Sky" })).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(guide(page)).toBeHidden();
+
+    await page
+      .getByRole("region", { name: "Design panel" })
+      .getByRole("button", { name: "More design actions" })
+      .click();
+    await page.getByRole("menuitem", { name: "Style guide" }).click();
+    await expect(guide(page)).toBeVisible();
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`passes the accessibility check, ${theme}`, async ({ page }) => {
+      if (theme === "dark") {
+        await gotoAdmin(page, "/singles/homepage", "dark");
+        await openEditorWith(page, NODES, "sg-heading");
+      }
+      await openGuide(page);
+      await expectNoAxeViolations(page, { include: "[data-style-guide]" });
+    });
+  }
+
+  test("a role that may only read the site's style opens it, and an item's editor is read-only", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const baseURL = test.info().project.use.baseURL ?? "";
+    const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
+      "read-singles",
+      "update-singles",
+      "read-components",
+      "read-site-style",
+    ]);
+    try {
+      const view = await reader.context.newPage();
+      await view.setViewportSize({ width: 1440, height: 900 });
+      await gotoAdmin(view, "/singles/homepage/builder?field=layout");
+      await expect(view.getByRole("region", { name: "Canvas" })).toBeVisible({
+        timeout: 30_000,
+      });
+      await openGuide(view);
+      await item(view, "Sky:").click();
+      const editor = view.getByRole("dialog", { name: "Edit Sky" });
+      await expect(editor).toBeVisible();
+      for (const field of await editor.getByRole("textbox").all()) {
+        await expect(field).not.toBeEditable();
+      }
+    } finally {
+      await reader.context.close();
+    }
+  });
+});
