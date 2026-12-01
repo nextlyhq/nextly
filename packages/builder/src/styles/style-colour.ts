@@ -412,16 +412,14 @@ function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
 }
 
 /**
- * What a saved length is made for, in the same terms: its type-scale family,
- * else the Design group it is kept in, so a field and Design call one
- * variable the same thing.
+ * What a saved length is made for, in the same terms: a content width, or
+ * the family Design reads from its code name (a type size, a line height, a
+ * spacing step, a radius), so a field and Design call one variable the same
+ * thing.
  */
 function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
-  const family = lengthFamilyOf(token);
-  if (family === "font-size" || family === "line-height") return family;
   if (isContentWidth(token)) return "content";
-  const group = variableGroupOf(token);
-  return group === "spacing" || group === "radius" ? group : undefined;
+  return lengthFamilyOf(token);
 }
 
 /**

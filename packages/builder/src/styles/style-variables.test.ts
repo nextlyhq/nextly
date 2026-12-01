@@ -159,8 +159,7 @@ describe("what a field's list offers: its own family", () => {
 
   // Judged by family rather than by the whole list, since the engine's own
   // defaults (`space.4` and the rest) come along with every site.
-  // A button's padding values are listed under Spacing in Design too.
-  const SPACING = /^(space|spacing|gap|button\.padding)[.-]?/;
+  const SPACING = /^(space|spacing|gap)\./;
 
   it("offers margin, padding and gap the spacing steps alone", () => {
     for (const leaf of [PADDING_START, GAP]) {
