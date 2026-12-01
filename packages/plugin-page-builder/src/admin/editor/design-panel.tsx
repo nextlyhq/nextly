@@ -234,13 +234,39 @@ function useGuideUnfolds(
     const fold = request.item.fold;
     if (fold === undefined) return;
     if (folds.folded.has(fold)) folds.onFold(fold, false);
-    const section = [
-      ...(root.current?.querySelectorAll<HTMLElement>("[data-group]") ?? []),
-    ].find(
-      element => element.dataset.fold === fold || element.dataset.group === fold
-    );
-    section?.scrollIntoView?.({ block: "nearest" });
+    // Once drawn: a search just put away, or a fold just opened, draws the
+    // group on a later render.
+    scrollWhenDrawn(root, fold, REVEAL_TRIES);
   }, [request, current, folds, setSearch, root]);
+}
+
+/**
+ * Brings the group kept under `fold` into view once it is drawn, looking
+ * again 50ms apart, as a reveal looks for its group; focus stays where the
+ * guide left it.
+ */
+function scrollWhenDrawn(
+  root: React.RefObject<HTMLElement | null>,
+  fold: string,
+  tries: number
+): void {
+  window.setTimeout(
+    () => {
+      if (root.current === null) return;
+      const section = [
+        ...root.current.querySelectorAll<HTMLElement>("[data-group]"),
+      ].find(
+        element =>
+          element.dataset.fold === fold || element.dataset.group === fold
+      );
+      if (section === undefined) {
+        if (tries > 1) scrollWhenDrawn(root, fold, tries - 1);
+        return;
+      }
+      section.scrollIntoView?.({ block: "nearest" });
+    },
+    tries === REVEAL_TRIES ? 0 : 50
+  );
 }
 
 /**

@@ -111,4 +111,57 @@ describe("the style guide's sections", () => {
       })
     ).toBe(inputs);
   });
+
+  it("draws every style in a frame of its own, so no tile's rules reach another's", () => {
+    const inputs = inputsWith([OWN, OUTLINE]);
+    render(
+      <StyleGuideBody
+        kit={guideKit(undefined, [OWN, OUTLINE], "light")}
+        inputs={inputs}
+        tokenPrefix={undefined}
+      />
+    );
+    for (const name of [/^Button style Button/, /^Button style Outline/]) {
+      const row = screen
+        .getByRole("button", { name })
+        .closest(".nx-guide__stretch");
+      expect(row?.querySelectorAll("iframe")).toHaveLength(1);
+    }
+  });
+
+  it("reads a renamed radius and shadow by the variable they were written under", () => {
+    const tokens = {
+      tokens: [
+        {
+          id: "radius.sm",
+          name: "radius.soft",
+          label: "Soft",
+          kind: "dimension",
+          values: { light: "6px" },
+        },
+        {
+          id: "shadow.lift",
+          name: "shadow.raised",
+          label: "Raised",
+          kind: "shadow",
+          values: { light: "0 2px 4px rgba(0,0,0,0.2)" },
+        },
+      ],
+    };
+    render(
+      <StyleGuideBody
+        kit={guideKit(tokens as never, [], "light")}
+        inputs={inputsWith([])}
+        tokenPrefix={undefined}
+      />
+    );
+    const radius = screen
+      .getByRole("button", { name: /^Soft/ })
+      .querySelector<HTMLElement>(".nx-guide__shape");
+    expect(radius?.style.borderRadius).toMatch(/radius-sm\)$/);
+    const shadow = screen
+      .getByRole("button", { name: /^Raised/ })
+      .querySelector<HTMLElement>(".nx-guide__shape");
+    expect(shadow?.style.boxShadow).toMatch(/shadow-lift\)$/);
+  });
 });

@@ -127,4 +127,33 @@ describe("the style guide from the Design panel", () => {
     expect(screen.getByText("spacing rows")).toBeTruthy();
     expect(screen.getByText("radius rows")).toBeTruthy();
   });
+
+  it("brings the item's group into view once a search that hid it is put away", async () => {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push((this as HTMLElement).dataset.group ?? "");
+    };
+    try {
+      render(editor());
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "ask" }));
+      });
+      fireEvent.change(screen.getByRole("searchbox", { name: /^Search/ }), {
+        target: { value: "zzz" },
+      });
+      expect(screen.queryByText("radius rows")).toBeNull();
+      scrolled.length = 0;
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "ask" }));
+      });
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      });
+      expect(screen.getByText("radius rows")).toBeTruthy();
+      expect(scrolled).toContain("radius");
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 });

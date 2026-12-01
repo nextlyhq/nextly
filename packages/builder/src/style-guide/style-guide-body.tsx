@@ -427,7 +427,8 @@ function Spacing({
   tokenPrefix,
 }: Omit<BodyProps, "inputs">): React.JSX.Element {
   const { prefix } = resolveTokenPrefix(tokenPrefix);
-  // The site's own variable, as the site's sheet writes it in the frame.
+  // The site's own variable, as the site's sheet writes it in the frame:
+  // under its identity, which a rename doesn't change.
   const variable = (name: string) =>
     `var(${tokenCustomProperty(name, prefix)})`;
   const rows = (entries: readonly VariableEntry[], fold: string) =>
@@ -468,7 +469,7 @@ function Spacing({
               >
                 <i
                   className="nx-guide__shape"
-                  style={{ borderRadius: variable(entry.row.name) }}
+                  style={{ borderRadius: variable(entry.row.identity) }}
                   aria-hidden="true"
                 />
                 <span>{entry.label}</span>
@@ -489,7 +490,7 @@ function Spacing({
               <i
                 className="nx-guide__shape"
                 data-shadow=""
-                style={{ boxShadow: variable(entry.row.name) }}
+                style={{ boxShadow: variable(entry.row.identity) }}
                 aria-hidden="true"
               />
               <span>{entry.label}</span>
@@ -576,7 +577,7 @@ function Styles({
                 name={row.name}
                 nameLast
               >
-                <SampleTile
+                <LookTiles
                   name={row.name}
                   edit={{
                     id: row.id,
@@ -584,8 +585,8 @@ function Styles({
                     own: false,
                     styles: row.styles,
                   }}
-                  state="base"
-                  current={false}
+                  baseOnly
+                  breakpoints={undefined}
                   inputs={inputs}
                 />
               </Stretched>
@@ -611,18 +612,22 @@ export function lookTileInputs(
 }
 
 /**
- * A look drawn in each of its states. A block type's own look is drawn in
- * a frame of its own, so the ★ rule the guide's other tiles are drawn with
- * can't reach it.
+ * A look drawn in each of its states, in a frame of its own, as the style
+ * editor's sample draws it: each sample's sheet names its blocks as every
+ * other sample's does, so in one shared frame one style's rules (a ★ look's
+ * among them) would reach the others' blocks.
  */
 function LookTiles({
   name,
   edit,
+  baseOnly = false,
   breakpoints,
   inputs,
 }: {
   readonly name: string;
   readonly edit: SampleEdit;
+  /** Normal alone, as a shared style's card draws it. */
+  readonly baseOnly?: boolean;
   readonly breakpoints: BreakpointSet | undefined;
   readonly inputs: CanvasInputs;
 }): React.JSX.Element {
@@ -633,12 +638,15 @@ function LookTiles({
   const mode = useCanvasMode(inputs.canvasRoot);
   const tiles = (
     <span className="nx-sample-tiles">
-      {sampleStates({
-        blockType: edit.blockType,
-        styles: edit.styles,
-        editing: "base",
-        breakpoints,
-      }).map(state => (
+      {(baseOnly
+        ? (["base"] as const)
+        : sampleStates({
+            blockType: edit.blockType,
+            styles: edit.styles,
+            editing: "base",
+            breakpoints,
+          })
+      ).map(state => (
         <SampleTile
           key={state}
           name={name}
@@ -650,7 +658,6 @@ function LookTiles({
       ))}
     </span>
   );
-  if (!edit.own) return tiles;
   const sheet = inputs.siteStyles === false ? undefined : inputs.siteStyles;
   return (
     <SampleFrame
@@ -660,14 +667,14 @@ function LookTiles({
       accent={undefined}
       tokenPrefix={sheet?.tokens?.prefix ?? sheet?.tokenPrefix}
     >
-      <style>{OWN_LOOK_TILES}</style>
+      <style>{LOOK_TILES}</style>
       {tiles}
     </SampleFrame>
   );
 }
 
-/** An own look's tiles in one row, as every other look's are. */
-const OWN_LOOK_TILES =
+/** A look's tiles in one row. */
+const LOOK_TILES =
   ".nx-sample-tiles { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }";
 
 /**

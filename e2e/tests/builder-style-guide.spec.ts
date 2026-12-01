@@ -28,6 +28,7 @@ import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import { THEME_STORAGE_KEY } from "./support/theme.mjs";
 import { test } from "./support/test";
 
 test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
@@ -393,9 +394,21 @@ test.describe("the style guide", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`passes the accessibility check, ${theme}`, async ({ page }) => {
       if (theme === "dark") {
-        await gotoAdmin(page, "/singles/homepage", "dark");
-        await openEditorWith(page, NODES, "sg-heading");
+        // The editor opened as the spec's set-up opens it, then in dark:
+        // stored for every later load, which replaces the light one.
+        await page.addInitScript(
+          ([key, value]) => window.localStorage.setItem(key, value),
+          [THEME_STORAGE_KEY, "dark"] as const
+        );
+        await page.reload();
+        await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+          timeout: 30_000,
+        });
       }
+      // The theme the scan reads, asserted rather than assumed.
+      const adminRoot = page.locator(".nextly-admin").first();
+      if (theme === "dark") await expect(adminRoot).toHaveClass(/\bdark\b/);
+      else await expect(adminRoot).not.toHaveClass(/\bdark\b/);
       await openGuide(page);
       await expectNoAxeViolations(page, { include: "[data-style-guide]" });
     });

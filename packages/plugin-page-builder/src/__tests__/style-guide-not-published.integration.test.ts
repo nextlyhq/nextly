@@ -181,6 +181,9 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       });
       const before = await siteNow(t);
+      // The route serves the site's own page, so a missing address below is
+      // the route's answer, not a route that serves nothing.
+      expect(await served(t, "home")).toBe(true);
       expect(await served(t, "style-guide")).toBe(false);
 
       // The editor as a host draws it: the canvas, with the site's style.
