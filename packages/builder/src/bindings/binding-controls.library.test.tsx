@@ -204,7 +204,7 @@ function unboundOf(block: (typeof coreBlocks)[number]): string[] {
       onAdvanced = true;
     }
     const buttons = screen.queryAllByRole("button", {
-      name: `Bind ${propLabel(prop.name, prop.schema)} to a field`,
+      name: `Connect ${propLabel(prop.name, prop.schema)} to a field`,
     });
     expect(buttons.length, `${block.name} ${prop.name}`).toBeGreaterThan(0);
   }

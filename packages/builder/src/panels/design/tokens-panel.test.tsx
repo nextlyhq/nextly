@@ -130,7 +130,7 @@ describe("the rows", () => {
       .map(h => h.textContent);
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
-      "Site text",
+      "Default text",
       "Screen sizes for fluid text",
       "Colors",
       "Type scale",
@@ -695,7 +695,7 @@ describe("the read-only view", () => {
     expect(screen.queryByRole("menuitem", { name: /Import/ })).toBeNull();
     expect(
       screen.getByRole("menuitem", {
-        name: "Export design tokens (.json), DTCG 2025.10",
+        name: "Export variables (.json), DTCG 2025.10",
       })
     ).toBeDefined();
   });
@@ -803,8 +803,8 @@ describe("import and export", () => {
         .getAllByRole("menuitem")
         .map(item => item.getAttribute("aria-label") ?? item.textContent)
     ).toEqual([
-      "Import design tokens\u2026",
-      "Export design tokens (.json), DTCG 2025.10",
+      "Import variables\u2026",
+      "Export variables (.json), DTCG 2025.10",
       "Export for Figma",
       "Copy CSS variables",
     ]);
@@ -835,7 +835,7 @@ describe("import and export", () => {
       value: () => Promise.resolve(contents),
     });
     const input = screen.getByLabelText("Choose variable files to import");
-    // Reached only through the menu's "Import design tokens…": a reader browsing
+    // Reached only through the menu's "Import variables…": a reader browsing
     // the panel meets one way to import, not a second bare file control.
     expect(input.getAttribute("aria-hidden")).toBe("true");
     expect(input.tabIndex).toBe(-1);
@@ -1312,7 +1312,7 @@ describe("an export after an import's refusal", () => {
       </>
     );
     await chooseFile("broken.json", "{");
-    const refusal = await screen.findByText(/not valid JSON/);
+    const refusal = await screen.findByText(/can't be read/);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
       { key: "Enter" }
@@ -1696,7 +1696,7 @@ describe("a Design tab's view of the variables", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noreferrer");
     // First in the tab's own part, before Site text.
-    const siteText = screen.getByRole("region", { name: "Site text" });
+    const siteText = screen.getByRole("region", { name: "Default text" });
     expect(
       link.compareDocumentPosition(siteText) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();

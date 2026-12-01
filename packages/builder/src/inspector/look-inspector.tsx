@@ -27,16 +27,13 @@
 
 import {
   BASE_BREAKPOINT,
-  getBlock,
   type BlockDocument,
   type BlockNode,
   type BreakpointId,
   type BreakpointSet,
   type NamedClass,
-  type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
-import type { PageStyleCascade } from "@nextlyhq/blocks-react";
 import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
@@ -49,7 +46,10 @@ import {
   type LookKey,
 } from "../panels/design/block-look-rows";
 import { deviceLabel } from "../shell/breakpoint-switcher";
+import type { SampleRender } from "../specimen/sample-document";
+import { StyleSample } from "../specimen/style-sample";
 
+import { overStandIn, STAND_IN_ID, useStandInCascade } from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { StyleStateField } from "./style-inspector/state-switcher";
@@ -61,7 +61,6 @@ import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
   useLookTarget,
   type SharedStylesHost,
-  type StyleTarget,
 } from "./style-inspector/style-target";
 
 /** What the host lends the inspector while a look is edited on its own. */
@@ -70,15 +69,6 @@ export interface LookEditing {
   readonly look: LookKey;
   /** Leave look editing, back to editing blocks. */
   readonly onExit: () => void;
-  /**
-   * The page's own cascade compile, asked of another document: the same
-   * compile, context and site the canvas is drawn with. Given, the look's
-   * controls show what each empty field inherits, read from one block of
-   * the look's type carrying the values being edited (`standInDocument`).
-   * Absent, they show no inherited value, which is the honest answer for a
-   * host that can't compile.
-   */
-  readonly trace?: (document: BlockDocument) => PageStyleCascade | undefined;
 }
 
 export interface LookInspectorProps
@@ -97,16 +87,16 @@ export interface LookInspectorProps
    * says which way the site runs.
    */
   readonly canvasRoot?: HTMLElement | null;
-  /** The host's compile, for what the look's empty fields inherit. */
-  readonly trace?: LookEditing["trace"];
+  /**
+   * The canvas's render inputs, which the look's sample is compiled from.
+   * Absent, no sample is drawn.
+   */
+  readonly sampleRender?: SampleRender | undefined;
 }
 
 /** Why an own look whose id another entry in the library carries is held. */
 const SHARED_ID_REASON =
   "Another look or shared style on this site has the same id, so this one can't be edited here. Give one of them its own name in your site's code.";
-
-/** The stand-in block's id, which no document block can share. */
-const STAND_IN_ID = "nx-look-stand-in";
 
 /**
  * The editor the controls read: one block of the look's type, selected, and
@@ -136,106 +126,6 @@ function standInEditor(editor: EditorState, blockType: string): EditorState {
 }
 
 /**
- * One block of a look's type for the host to compile as it compiles the
- * page: what a block wearing the look draws. A worn look's working values
- * are its own, rather than worn as a class, so a value set here reads as
- * set here, and one set in another state as that state ("Normal"), by the
- * rules a block's own values are read by; a class and a block's own values
- * outrank the type's defaults alike. It wears no look, and its props are
- * the type's own example, as a new block's are.
- */
-function standInDocument(
-  page: Pick<BlockDocument, "formatVersion" | "kind">,
-  blockType: string,
-  styles: NodeStyles
-): BlockDocument {
-  const definition = getBlock(blockType);
-  return {
-    formatVersion: page.formatVersion,
-    kind: page.kind,
-    nodes: [
-      {
-        id: STAND_IN_ID,
-        type: blockType,
-        // The type's own version, since its props are the type's own now:
-        // a version below it would run their migrations over them again.
-        version: definition?.version ?? 1,
-        props: {
-          ...(definition?.defaultProps as Record<string, unknown> | undefined),
-          ...(definition?.example.props as Record<string, unknown> | undefined),
-        },
-        styles,
-      },
-    ],
-  };
-}
-
-/**
- * The cascade the look's controls read: the host's compile of the stand-in,
- * or `undefined` while the host lends none. Without the rules of any class,
- * since the stand-in wears none: the only one reaching it would be the
- * type's ★ look, which reaches blocks wearing no look, and a block wearing
- * the edited look is not one of them (nor is the type's own look, which
- * every other look is laid over).
- */
-function useStandInCascade(
-  trace: LookEditing["trace"],
-  page: Pick<BlockDocument, "formatVersion" | "kind">,
-  blockType: string,
-  styles: NodeStyles | undefined
-): PageStyleCascade | undefined {
-  // Compiled again only when the look's values or the host's compile move,
-  // not on every edit to the page beside it.
-  const { formatVersion, kind } = page;
-  return React.useMemo(() => {
-    if (trace === undefined || styles === undefined) return undefined;
-    const traced = trace(
-      standInDocument({ formatVersion, kind }, blockType, styles)
-    );
-    if (traced === undefined) return undefined;
-    return {
-      ...traced,
-      entries: traced.entries.filter(entry => entry.origin.kind !== "class"),
-    };
-  }, [trace, formatVersion, kind, blockType, styles]);
-}
-
-/**
- * The values the stand-in carries as its own: a worn look's working values.
- * The type's own look carries none: the page's compile lays it over the
- * type's defaults, in their tier, as it does for every block of the type,
- * and the values it would carry would outrank the defaults it is laid in.
- * `undefined` while the look can't be read.
- */
-function standInStyles(
-  look: BlockLookRow,
-  target: StyleTarget | undefined
-): NodeStyles | undefined {
-  if (target?.kind !== "shared") return undefined;
-  return look.own ? NO_STYLES : target.style.styles;
-}
-
-/** No values, as one value rather than a fresh object each render. */
-const NO_STYLES: NodeStyles = Object.freeze({});
-
-/**
- * What the look's controls edit and read: the look, read over the stand-in
- * carrying its values while the host compiles one, so the stand-in's
- * provenance is the look's; else the look alone, with the page's cascade.
- */
-function overStandIn(
-  target: StyleTarget,
-  standIn: PageStyleCascade | undefined,
-  own: boolean
-): { target: StyleTarget; cascade?: PageStyleCascade } {
-  if (standIn === undefined || target.kind !== "shared") return { target };
-  return {
-    target: { ...target, standIn: own ? "own" : "worn" },
-    cascade: standIn,
-  };
-}
-
-/**
  * What an edit to the look changes, under the bar's first line: every block
  * of the type for its own look, which every other look is laid on, and every
  * block of the type using it for any other.
@@ -243,7 +133,7 @@ function overStandIn(
 function lookChangeWords(look: BlockLookRow, title: string): string {
   return look.own
     ? `Changes every ${title} on every page. Where another look, a shared style or the block's own values set something, they win.`
-    : `Changes every ${title} using ${look.name} on every page`;
+    : `Changes every ${title} using ${look.name}, on every page`;
 }
 
 /**
@@ -347,7 +237,7 @@ export function LookInspector({
   onExit,
   library,
   canvasRoot,
-  trace,
+  sampleRender,
   ...style
 }: LookInspectorProps): React.JSX.Element {
   const read = useLookTarget(look, host);
@@ -373,14 +263,6 @@ export function LookInspector({
     () => standInEditor(editor, look.blockType),
     [editor, look.blockType]
   );
-  // What each empty field inherits, from the host's compile of a block
-  // carrying the values being edited.
-  const standIn = useStandInCascade(
-    trace,
-    editor.document,
-    look.blockType,
-    standInStyles(look, target)
-  );
   // The site's direction names the look's sides, as a block's box names its
   // own. Re-read on the signals that can restyle the page.
   const sideOrientation = useSiteOrientation(canvasRoot, {
@@ -391,6 +273,25 @@ export function LookInspector({
     previewContainer: style.previewContainer,
   });
   const title = blockLabel(look.blockType);
+  // The style the sample draws, one value per change of the values edited,
+  // so the sample compiles again only when they change.
+  const workingStyles =
+    target?.kind === "shared" ? target.style.styles : undefined;
+  const sampleEdit = React.useMemo(
+    () =>
+      workingStyles === undefined
+        ? undefined
+        : {
+            id: look.id,
+            blockType: look.blockType,
+            own: look.own,
+            styles: workingStyles,
+          },
+    [look.id, look.blockType, look.own, workingStyles]
+  );
+  // What each empty field inherits: the canvas's compile of a block of the
+  // look's type, with the values being edited, as the sample is drawn.
+  const standIn = useStandInCascade(sampleRender, sampleEdit);
   return (
     <div className="nx-inspector nx-look-inspector" data-look={look.id}>
       <div className="nx-look-inspector__head">
@@ -415,6 +316,19 @@ export function LookInspector({
           />
         }
       />
+      {/* Under the bar, the look drawn on its block in each state, from the
+          values being edited, before the controls that change them. */}
+      {sampleEdit === undefined || sampleRender === undefined ? null : (
+        <StyleSample
+          name={look.name}
+          edit={sampleEdit}
+          state={state}
+          breakpoint={style.breakpoint}
+          device={editedDevice(style.breakpoints, style.breakpoint)}
+          inputs={sampleRender}
+          canvasRoot={canvasRoot}
+        />
+      )}
       {target === undefined ? (
         <p className="nx-inspector__note">
           {

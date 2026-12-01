@@ -162,7 +162,7 @@ async function focusedRegion(page: Page): Promise<string> {
     // The canvas region, or the page's frame inside it, which takes the
     // focus the region is given.
     if (focused.closest('[aria-label="Canvas"]') !== null) return "canvas";
-    if (focused.matches('aside[aria-label="Inspector"]')) return "inspector";
+    if (focused.matches('aside[aria-label="Right panel"]')) return "inspector";
     if (focused.matches("section[tabindex='-1'][aria-label]"))
       return `panel ${named}`;
     return `${focused.tagName.toLowerCase()} ${named}`.trim();
@@ -393,7 +393,7 @@ test.describe("F6", () => {
     if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
     await expect(add).toHaveAttribute("aria-pressed", "true");
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
 
     await topBar(page)

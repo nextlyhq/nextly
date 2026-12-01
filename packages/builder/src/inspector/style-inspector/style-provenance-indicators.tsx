@@ -30,7 +30,7 @@ import {
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { fieldLabel } from "../inspector";
 
-import { siteDefaultSource } from "./site-default-source";
+import { siteDefaultSource, wholeVariableRead } from "./site-default-source";
 import { SourceTag, type SourceTagWords } from "./source-tag";
 import { stateLabel } from "./state-switcher";
 import {
@@ -359,8 +359,20 @@ export function describeProvenance(
     text: `${lead} ${place}`,
     source: originBrief(from, entry, editing, controlDescendant),
     full: `Comes from ${place}`,
-    fromSite: false,
+    // A block's defaults reading one of the site's variables whole hand on
+    // the site's value: a Divider's line is the site's border color, which
+    // the site sets in Design, so its tag says "Border · site".
+    fromSite:
+      from.kind === "blockType" && readsSiteVariable(entry, tokenPrefix),
   };
+}
+
+/** Whether a written value is one of the site's variables, read whole. */
+function readsSiteVariable(
+  entry: StyleTraceEntry,
+  tokenPrefix: string
+): boolean {
+  return wholeVariableRead(entry.value)?.startsWith(tokenPrefix) === true;
 }
 
 /**

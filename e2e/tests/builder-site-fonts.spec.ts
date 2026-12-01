@@ -183,7 +183,7 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   const fonts = panel.getByRole("region", { name: "Fonts", exact: true });
   await expect(fonts).toBeVisible({ timeout: 30_000 });
   return { panel, fonts };

@@ -254,11 +254,11 @@ async function typeInto(text: string): Promise<void> {
 describe("the link group", () => {
   it("draws one link row, and the new-tab and rel rows only once a link is set", () => {
     mount("acme/heading", {}, { findLinkTargets: targetsService() });
-    expect(trigger().textContent).toBe("Search or paste a link");
+    expect(trigger().textContent).toBe("Search pages or paste a link");
     // The words it draws are in its name, in order, so a speech-input user
     // saying them reaches it.
     expect(trigger().getAttribute("aria-label")).toBe(
-      "Link: search or paste a link"
+      "Link: search pages or paste a link"
     );
     expect(labelNotInName(trigger())).toBeNull();
     expect(screen.queryByText("Open in a new tab")).toBeNull();
@@ -334,10 +334,10 @@ describe("the link group", () => {
     // Only the address after the pages is pinned to the list's foot.
     const pinned = list.querySelectorAll(".nx-link-pick__option--pinned");
     expect([...pinned].map(row => row.textContent)).toEqual([
-      "Use “pric” as a URL",
+      "Use “pric” as the link",
     ]);
     fireEvent.keyDown(search(), { key: "ArrowDown" });
-    expect(active()).toBe("Use “pric” as a URL");
+    expect(active()).toBe("Use “pric” as the link");
     fireEvent.keyDown(search(), { key: "ArrowUp" });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(written(editor)).toEqual({ href: "/pricing" });
@@ -371,7 +371,7 @@ describe("the link group", () => {
     );
     await typeInto("mailto:hi@example.com");
     expect(screen.getAllByRole("option")[0]?.textContent).toBe(
-      "Use “mailto:hi@example.com” as a URL"
+      "Use “mailto:hi@example.com” as the link"
     );
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(written(editor)).toEqual({ href: "mailto:hi@example.com" });
@@ -466,11 +466,48 @@ describe("the link group", () => {
       { findLinkTargets: targetsService() }
     );
     // Opened on its own: a token is stored.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Nofollow" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Don't follow (nofollow)" })
+    );
     expect(written(editor)).toEqual({ href: "/x", rel: "me nofollow" });
     editor.apply.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Remove me" }));
     expect(written(editor)).toEqual({ href: "/x" });
+  });
+
+  it("says what each link option tells search engines, with a hint under each", () => {
+    mount(
+      "acme/heading",
+      { href: "/x", rel: "me" },
+      { findLinkTargets: targetsService() }
+    );
+    const group = screen.getByRole("group", { name: "Tell search engines" });
+    expect(within(group).getByText("Tell search engines")).toBeDefined();
+    const flags: ReadonlyArray<readonly [string, string]> = [
+      [
+        "Don't follow (nofollow)",
+        "Search engines don't count this link toward the page it points to.",
+      ],
+      ["Paid link (sponsored)", "For ads and other links you were paid for."],
+      [
+        "Posted by visitors (UGC)",
+        "For links in comments and posts other people wrote.",
+      ],
+    ];
+    for (const [name, hint] of flags) {
+      const box = within(group).getByRole("checkbox", { name });
+      expect(box.getAttribute("aria-describedby")).toBeTruthy();
+      expect(
+        document.getElementById(box.getAttribute("aria-describedby") ?? "")
+          ?.textContent
+      ).toBe(hint);
+    }
+    // A stored value no flag names stays listed, under the same heading.
+    expect(
+      within(group).getByRole("list", { name: "Also tells search engines" })
+    ).toBeDefined();
+    expect(screen.queryByText(/Nofollow|Sponsored|User-generated/)).toBeNull();
+    expect(screen.queryByText(/link relationships/i)).toBeNull();
   });
 
   it("clears the link, its target and its rel in one write", () => {
@@ -486,7 +523,7 @@ describe("the link group", () => {
   it("takes a typed address without the host's search", () => {
     const editor = mount("acme/box", {}, undefined);
     fireEvent.click(trigger());
-    expect(screen.getByText("Type or paste an address.")).toBeDefined();
+    expect(screen.getByText("Paste a link.")).toBeDefined();
     fireEvent.change(search(), { target: { value: "example.com" } });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(written(editor)).toEqual({ link: "https://example.com" });
@@ -734,7 +771,7 @@ describe("what the group reads of the block", () => {
 
   it("reads a stored address the page would never follow as no link", () => {
     mount("acme/heading", { href: "javascript:alert(1)" }, undefined);
-    expect(trigger().textContent).toBe("Search or paste a link");
+    expect(trigger().textContent).toBe("Search pages or paste a link");
     expect(
       screen.queryByRole("switch", { name: "Open in a new tab" })
     ).toBeNull();

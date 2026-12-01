@@ -40,6 +40,7 @@ import {
   InheritedName,
   InheritedSource,
   InheritedValue,
+  plainInherited,
 } from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
@@ -232,6 +233,24 @@ function inheritedSourceOf(
     : undefined;
 }
 
+/**
+ * The CSS names a field prints while they are shown: what it writes (or the
+ * declaration a plain inherited value stands for), and the code name of a
+ * site variable an inherited value reads, which the field and its tag name
+ * in words.
+ */
+function cssNamesOf(
+  control: StyleControl,
+  plain: { readonly written?: string } | undefined,
+  variable: { readonly identity: string } | undefined,
+  tokenPrefix: string
+): string[] {
+  const own = plain?.written ?? control.leaf.cssProperty;
+  return variable === undefined
+    ? [own]
+    : [own, tokenCustomProperty(variable.identity, tokenPrefix)];
+}
+
 export function StyleControlField({
   control,
   side,
@@ -336,7 +355,13 @@ export function StyleControlField({
   const answer = provenanceOf(control.leaf);
   // The sizes the canvas drew the block at, for an inherited variable.
   const rendered = React.useContext(RenderedLengths);
-  const inherited = inheritedShown(stored, answer, control.leaf, rendered);
+  // In words where its number says nothing ("Gives way first"); the
+  // declaration it stands for is kept for the tooltip and the CSS names.
+  const plain = plainInherited(
+    control.leaf.cssProperty,
+    inheritedShown(stored, answer, control.leaf, rendered)
+  );
+  const inherited = plain?.shown;
   const tokenPrefix = React.useContext(TokenPrefixContext);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
@@ -406,7 +431,7 @@ export function StyleControlField({
       <FieldNamesId.Provider value={namesId}>
         <CssHint
           summary={summary}
-          writes={controlWrites(control, stored, tokenPrefix)}
+          writes={plain?.written ?? controlWrites(control, stored, tokenPrefix)}
         >
           <div
             className="nx-inspector__field"
@@ -466,14 +491,7 @@ export function StyleControlField({
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
               id={namesId}
-              names={
-                variable === undefined
-                  ? [control.leaf.cssProperty]
-                  : [
-                      control.leaf.cssProperty,
-                      tokenCustomProperty(variable.identity, tokenPrefix),
-                    ]
-              }
+              names={cssNamesOf(control, plain, variable, tokenPrefix)}
             />
             <TypeSizeLineHint
               address={address}

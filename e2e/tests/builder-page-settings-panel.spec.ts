@@ -69,7 +69,7 @@ async function openBuilder(page: Page, id: string): Promise<void> {
 }
 
 const inspector = (page: Page): Locator =>
-  page.getByRole("complementary", { name: "Inspector" });
+  page.getByRole("complementary", { name: "Right panel" });
 
 const pageSettings = (page: Page): Locator =>
   inspector(page).getByRole("region", { name: "Page settings" });
@@ -142,7 +142,7 @@ test("with nothing selected, the right panel shows the page's settings", async (
   const general = dialog.getByRole("tab", { name: "General" });
   await all.click();
   await expect(general).toHaveAttribute("aria-selected", "true");
-  await dialog.getByRole("tab", { name: "Fields" }).click();
+  await dialog.getByRole("tab", { name: "More details" }).click();
   await expect(general).toHaveAttribute("aria-selected", "false");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

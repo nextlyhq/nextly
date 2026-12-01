@@ -60,6 +60,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { propertyTip } from "../../glossary/property-tips";
 import { GAP_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
@@ -78,6 +79,7 @@ import {
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type BlockFamily,
   type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
@@ -160,7 +162,10 @@ export interface InspectedStyleProperty {
   readonly property: string;
   /** The property's name as a human reads it. */
   readonly label: string;
-  /** The catalog's own one-line description, for a tooltip or a hint. */
+  /**
+   * What it does in plain words, from the glossary, for its tooltip; never
+   * the catalog's note, which documents the CSS for plugin authors.
+   */
   readonly summary: string;
   /** One descriptor per editable position inside the property's value. */
   readonly controls: readonly StyleControl[];
@@ -257,6 +262,13 @@ export interface StyleInspection {
    * nothing sets one: what decides what the focal point says it does.
    */
   readonly objectFit?: string | undefined;
+  /**
+   * What kind of block it is, from what it supports and what it draws
+   * ({@link blockFamilyOf}): what decides the rows kept out of view, and the
+   * Width choices "Inside its parent" offers a line. Absent where it can't
+   * be told.
+   */
+  readonly family?: BlockFamily;
 }
 
 /**
@@ -444,6 +456,7 @@ export function inspectStyle(
     breakpoint,
     sections,
     ...(objectFit === undefined ? {} : { objectFit }),
+    ...(family === undefined ? {} : { family }),
     ...parentFields(parentLayout),
   };
 }
@@ -649,9 +662,7 @@ const REPLACED_CONTENT: ReadonlySet<string> = new Set<BlockReplacedContent>([
  * Whether any of the contexts draws a replaced element: true where one does,
  * `undefined` where one isn't known, false where none does.
  */
-function anyReplaced(
-  contexts: readonly AppliesContext[]
-): boolean | undefined {
+function anyReplaced(contexts: readonly AppliesContext[]): boolean | undefined {
   if (contexts.some(context => context.replaced === true)) return true;
   return contexts.some(context => context.replaced === undefined)
     ? undefined
@@ -1067,18 +1078,6 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * What a property's label says on hover, where the inspector edits it on
- * another scale than the catalog describes: opacity is a percent here.
- */
-const SUMMARIES: Readonly<Record<string, string>> = {
-  opacity: "How solid the element is, from 0 (clear) to 100 percent.",
-  // What a gap is, in the panel's words, set apart or not.
-  gap: GAP_WORDS.hint,
-  rowGap: GAP_WORDS.hint,
-  columnGap: GAP_WORDS.hint,
-};
-
-/**
  * Whether a value is held at a device or state other than the base values,
  * where the Content tab's controls, which write the base values, cannot
  * reach it.
@@ -1125,14 +1124,14 @@ function inspectProperty(
     variantAt: path => options.variantAt?.(property, path),
   });
   const short = SHORT_LABELS[property];
+  const label = short ?? fieldLabel(property);
   return {
     property,
-    label: short ?? fieldLabel(property),
-    // A shortened label keeps the property's CSS name in its tooltip.
-    summary:
-      short === undefined
-        ? (SUMMARIES[property] ?? entry.summary)
-        : `${fieldLabel(property)}: ${SUMMARIES[property] ?? entry.summary}`,
+    label,
+    // What the setting does in the glossary's plain words, never the engine's
+    // note, which documents the CSS for plugin authors; the CSS it writes
+    // follows in the tooltip as code.
+    summary: propertyTip(property, label),
     controls: set.controls,
     variants: set.variants,
     value,

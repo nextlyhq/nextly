@@ -20,7 +20,7 @@ import { Check, Database } from "lucide-react";
 import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
-import { PROPERTY_WORDS } from "../glossary/words";
+import { letEachPageChange, PROPERTY_WORDS } from "../glossary/words";
 import {
   settingCandidates,
   type SettingCandidate,
@@ -214,8 +214,8 @@ function CandidateRow({
           <button
             type="button"
             className="nx-binding-row__bind"
-            aria-label={`Make ${name} a setting, bound to a field`}
-            title={`Make ${name} a setting, bound to a field`}
+            aria-label={letEachPageChange(name)}
+            title={letEachPageChange(name)}
             disabled={pending}
             data-open={open ? "" : undefined}
           >
