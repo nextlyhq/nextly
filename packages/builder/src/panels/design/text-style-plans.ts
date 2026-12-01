@@ -152,6 +152,9 @@ function valuesAt(
  * line height, weight, letter case and letter spacing). A device setting
  * none of them is left out.
  *
+ * The worn style's other states come along ({@link wornStates}), so a
+ * hover look it gave the block stays.
+ *
  * A block's own value beats a class's at its device and every narrower one
  * (`order`: the devices widest first), so where the block sets a property,
  * the worn style's value for it there and below is dropped: the made style
@@ -180,7 +183,37 @@ export function blockTextLook(
     );
     if (Object.keys(kept).length > 0) base[device] = kept;
   }
-  return { base } as NodeStyles;
+  return { base, ...wornStates(own, worn) } as NodeStyles;
+}
+
+/**
+ * The worn style's text look in its other states (hover, focus…), less
+ * what the block sets at rest on any device: a block's own value at rest
+ * outranks a class's in every state, so those never showed.
+ */
+function wornStates(
+  own: NodeStyles | undefined,
+  worn: NodeStyles | undefined
+): Record<string, Record<string, Record<string, unknown>>> {
+  const hidden = new Set(
+    Object.values(own?.base ?? {}).flatMap(values => Object.keys(values ?? {}))
+  );
+  const states: Record<string, Record<string, Record<string, unknown>>> = {};
+  for (const [state, devices] of Object.entries(worn ?? {})) {
+    if (state === "base") continue;
+    const kept: Record<string, Record<string, unknown>> = {};
+    for (const [device, values] of Object.entries(devices ?? {})) {
+      const left = Object.fromEntries(
+        Object.entries((values ?? {}) as Record<string, unknown>).filter(
+          ([property]) =>
+            TEXT_STYLE_PROPERTIES.has(property) && !hidden.has(property)
+        )
+      );
+      if (Object.keys(left).length > 0) kept[device] = left;
+    }
+    if (Object.keys(kept).length > 0) states[state] = kept;
+  }
+  return states;
 }
 
 /**

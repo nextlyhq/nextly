@@ -113,6 +113,22 @@ describe("a block's text look", () => {
     });
   });
 
+  it("keeps the worn style's other states, less what the block's own value hid", () => {
+    // A block's own value at rest outranks a class's in every state, so the
+    // worn style's hover value for it never showed.
+    const worn = {
+      base: { [BASE_BREAKPOINT]: { fontWeight: "400", fontSize: "20px" } },
+      hover: { [BASE_BREAKPOINT]: { fontWeight: "700", fontSize: "22px" } },
+    } as NodeStyles;
+    const own = {
+      base: { [BASE_BREAKPOINT]: { fontSize: "48px" } },
+    } as NodeStyles;
+    expect(blockTextLook(own, worn)).toEqual({
+      base: { [BASE_BREAKPOINT]: { fontWeight: "400", fontSize: "48px" } },
+      hover: { [BASE_BREAKPOINT]: { fontWeight: "700" } },
+    });
+  });
+
   it("holds exactly what a text style may hold", () => {
     const every = Object.fromEntries(
       [...TEXT_STYLE_PROPERTIES, "color", "marginTop"].map(name => [name, "1"])

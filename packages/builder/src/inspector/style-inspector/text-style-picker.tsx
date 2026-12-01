@@ -30,6 +30,7 @@ import {
   type BreakpointSet,
   type NamedClass,
   type NodeStyles,
+  TEXT_STYLE_PROPERTIES,
 } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
@@ -145,9 +146,10 @@ export function TextStylePicker({
   const drawnFrom = React.useRef(library);
   drawnFrom.current = library;
   const drawnIn = React.useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string): Promise<readonly NamedClass[] | undefined> => {
       await waitDrawn(id);
-      return drawnFrom.current?.some(entry => entry.id === id) === true;
+      const now = drawnFrom.current;
+      return now?.some(entry => entry.id === id) === true ? now : undefined;
     },
     [waitDrawn]
   );
@@ -289,7 +291,9 @@ function createOffer(
     readonly library: readonly NamedClass[];
     readonly worn: NamedClass | undefined;
     readonly sizes: ReturnType<typeof sizesOf>;
-    readonly drawnIn: (id: string) => Promise<boolean>;
+    readonly drawnIn: (
+      id: string
+    ) => Promise<readonly NamedClass[] | undefined>;
     readonly making: React.MutableRefObject<boolean>;
     readonly say: (reason: string | undefined) => void;
     readonly open: (id: string) => void;
@@ -458,8 +462,11 @@ async function makeFromBlock({
   /** The site's screen sizes, widest first, and its container sizes. */
   sizes: ReturnType<typeof sizesOf>;
   editClasses: EditClasses;
-  /** Whether the canvas draws with a style, once it does or after a wait. */
-  drawnIn: (id: string) => Promise<boolean>;
+  /**
+   * The library the canvas draws with once it holds a style, or `undefined`
+   * where it still doesn't after a wait.
+   */
+  drawnIn: (id: string) => Promise<readonly NamedClass[] | undefined>;
 }): Promise<{ readonly id: string } | { readonly reason: string }> {
   const before = editor();
   const node = findNode(before.document.nodes, nodeId);
@@ -494,24 +501,39 @@ async function makeFromBlock({
   });
   if (refused !== undefined) return { reason: refused };
   // Worn only once drawn, so the block never shows without its look; a
-  // style not drawn by the end of the wait leaves the block as it was.
-  if (!(await drawnIn(id))) {
-    return { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
-  }
-  const dressed = wearMade(
-    editor(),
-    nodeId,
-    [
-      ...library.filter(entry => entry.id !== id),
-      ...tried.classes.filter(entry => entry.id === id),
-    ],
-    id,
-    look,
-    sizes
-  );
+  // style not drawn by the end of the wait leaves the block as it was. The
+  // block's own values are weighed against the library drawn now, and a
+  // value the author took off meanwhile is not put back by the style.
+  const drawn = await drawnIn(id);
+  const now = editor();
+  const dressed =
+    drawn !== undefined &&
+    !ownLookTakenOff(
+      node.styles,
+      findNode(now.document.nodes, nodeId)?.styles
+    ) &&
+    wearMade(now, nodeId, drawn, id, look, sizes);
   return dressed
     ? { id }
     : { reason: TEXT_STYLE_FROM_BLOCK_WORDS.notWorn(label) };
+}
+
+/**
+ * Whether a text look value the block held when the style was made is gone
+ * from it now, at the device it was set at: wearing the made style would
+ * put it back.
+ */
+function ownLookTakenOff(
+  before: NodeStyles | undefined,
+  now: NodeStyles | undefined
+): boolean {
+  return Object.entries(before?.base ?? {}).some(([device, values]) =>
+    Object.keys(values ?? {}).some(
+      property =>
+        TEXT_STYLE_PROPERTIES.has(property) &&
+        !(property in (now?.base?.[device] ?? {}))
+    )
+  );
 }
 
 /**

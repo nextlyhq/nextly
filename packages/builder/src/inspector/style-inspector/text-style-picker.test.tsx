@@ -532,6 +532,74 @@ describe("a text style made from a block the canvas never draws", () => {
   });
 });
 
+describe("a text style made from a block changed while it is saved", () => {
+  it("wears nothing where the block's own value was taken off meanwhile", async () => {
+    let editor: ReturnType<typeof mount> | undefined;
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // The author resets the block's size while the style is saved.
+      if (editor !== undefined) {
+        const page = editor.document;
+        editor.document = {
+          ...page,
+          nodes: page.nodes.map(node => ({
+            ...node,
+            styles: base({ fontWeight: 700 }),
+          })),
+        } as typeof page;
+      }
+      storeLibrary(answer.classes);
+      return undefined;
+    });
+    editor = mount({
+      editClasses,
+      styles: base({ fontSize: "48px", fontWeight: 700 }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(editor.applyAll).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /was saved, but this block could not be changed to use it/
+    );
+  });
+
+  it("keeps the block's own value a shared style gained meanwhile would win over", async () => {
+    const editClasses = vi.fn(async (edit: ClassListEdit) => {
+      const answer = edit([card, display, eyebrow]);
+      if ("reason" in answer) return answer.reason;
+      // Card gains a font size while the style is saved.
+      storeLibrary(
+        answer.classes.map(entry =>
+          entry.id === "c-card"
+            ? { ...entry, styles: base({ opacity: 0.5, fontSize: "16px" }) }
+            : entry
+        )
+      );
+      return undefined;
+    });
+    const editor = mount({
+      editClasses,
+      classes: ["c-card"],
+      styles: base({ fontSize: "48px", fontWeight: 700 }),
+    });
+    const item = within(openPicker()).getByRole("menuitem", {
+      name: "Create text style from this block",
+    });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    const ops = editor.applyAll.mock.lastCall?.[0] as
+      | { patch: { styles?: NodeStyles } }[]
+      | undefined;
+    expect(ops?.[0]?.patch.styles).toEqual(base({ fontSize: "48px" }));
+  });
+});
+
 describe("a text style made from a block that can't wear one more class", () => {
   it("is refused before anything is written", async () => {
     const editClasses = vi.fn(async () => undefined);
