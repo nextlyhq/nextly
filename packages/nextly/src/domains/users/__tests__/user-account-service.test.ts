@@ -302,6 +302,14 @@ describe("UserAccountService", () => {
         expect(user.hasPassword).toBe(expected);
         expect(user).not.toHaveProperty("passwordHash");
         expect(JSON.stringify(user)).not.toContain("validhash");
+        // What keeps the hash out is the profile's own read: none of the
+        // columns it selects is the hash, so the spread into the profile
+        // cannot carry it.
+        const selected = mockDb.select.mock.calls.flatMap(([columns]) =>
+          Object.keys((columns as Record<string, unknown>) ?? {})
+        );
+        expect(selected).toContain("email");
+        expect(selected).not.toContain("passwordHash");
       }
     );
 

@@ -56,7 +56,7 @@ export function passwordChangeRefusal(error: unknown): PasswordChangeRefusal {
 }
 
 /** Send a change; the caller signs the person out once it succeeds. */
-export async function changeOwnPassword(change: PasswordChange): Promise<void> {
+async function changeOwnPassword(change: PasswordChange): Promise<void> {
   const token = await csrfTokenForWrite();
   // Left off when no token could be had: an empty header reads as a token
   // that was sent, and the server's refusal names a missing one.

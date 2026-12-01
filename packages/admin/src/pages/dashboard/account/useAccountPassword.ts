@@ -12,8 +12,10 @@
  *
  * @module pages/dashboard/account/useAccountPassword
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { endSessionView } from "@admin/hooks/queries/useAuthSession";
 import {
   passwordChangeRefusal,
   useChangePassword,
@@ -48,7 +50,7 @@ const EMPTY: PasswordValues = {
  * rule's words and order), and a second new password that is empty or
  * differs from the first.
  */
-export function passwordChangeErrors(
+function passwordChangeErrors(
   values: PasswordValues,
   t: Translate
 ): PasswordErrors {
@@ -99,6 +101,7 @@ export function useAccountPassword(): AccountPassword {
   const t = useT();
   const change = useChangePassword();
   const logout = useLogout();
+  const queryClient = useQueryClient();
   const [values, setValues] = useState<PasswordValues>(EMPTY);
   // A field's complaint shows once the person has left it or tried to send
   // the form, not while they are still typing their first characters.
@@ -158,6 +161,10 @@ export function useAccountPassword(): AccountPassword {
         // so the form is never offered again for a password already changed.
         onSuccess: () => {
           setChanged(true);
+          // This browser's session ended with the rest: forgotten here
+          // first, so a sign-out that cannot reach the server still leaves
+          // nothing acting on it.
+          endSessionView(queryClient);
           void logout({ message: t("nextly.account.passwordChanged") });
         },
         onError: error => {

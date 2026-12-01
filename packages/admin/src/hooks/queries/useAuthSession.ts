@@ -23,6 +23,7 @@ import {
 
 import { abandonStartupRequest } from "@admin/lib/api/startup-request";
 import {
+  invalidateSessionCache,
   SessionUnavailableError,
   sessionStanding,
 } from "@admin/lib/auth/session";
@@ -122,4 +123,16 @@ export async function restartSessionCheck(
   // read too; the retry asks the server afresh instead.
   abandonStartupRequest();
   await queryClient.refetchQueries({ queryKey: authSessionKey });
+}
+
+/**
+ * End this browser's view of its session once the server has ended it, as a
+ * change of the person's own password does: the remembered session is
+ * dropped, and the shared query asks the server again, which answers signed
+ * out. Done whether or not the sign-out that follows reaches the server, so
+ * neither the guards nor the sign-in page act on a session that is gone.
+ */
+export function endSessionView(queryClient: QueryClient): void {
+  invalidateSessionCache();
+  void queryClient.invalidateQueries({ queryKey: authSessionKey });
 }

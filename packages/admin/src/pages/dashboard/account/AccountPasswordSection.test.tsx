@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   csrf: "csrf-token",
   /** The next change waits on this before it answers, as a slow server. */
   hold: null as Promise<void> | null,
+  /** How often this browser's view of its session was ended. */
+  sessionViewsEnded: 0,
 }));
 
 vi.mock("@admin/hooks/useApi", () => ({
@@ -63,6 +65,11 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
     },
   },
 }));
+vi.mock("@admin/hooks/queries/useAuthSession", () => ({
+  endSessionView: () => {
+    state.sessionViewsEnded += 1;
+  },
+}));
 // Records the sign-out and leaves the page where it is, as the real one does
 // when it cannot reach the server.
 vi.mock("@admin/hooks/useLogout", () => ({
@@ -80,6 +87,7 @@ afterEach(() => {
   state.signedOut = [];
   state.csrf = "csrf-token";
   state.hold = null;
+  state.sessionViewsEnded = 0;
   resetPasswordRule();
 });
 
@@ -216,6 +224,7 @@ describe("the Password section", () => {
     expect(messageOf(AGAIN)).toBe("");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(state.signedOut).toEqual([]);
+    expect(state.sessionViewsEnded).toBe(0);
 
     // Typing the current password again clears what the server said.
     await user.type(screen.getByLabelText(CURRENT), "x");
@@ -335,6 +344,9 @@ describe("the Password section, around a send", () => {
     );
     expect(screen.queryByLabelText(CURRENT)).not.toBeInTheDocument();
     expect(state.sent).toHaveLength(1);
+    // The session this browser held is forgotten here whatever the sign-out
+    // does, so the sign-in page does not send the person back in.
+    expect(state.sessionViewsEnded).toBe(1);
   });
 
   it("sends one change however often it is pressed while sending, and keeps the focus", async () => {
