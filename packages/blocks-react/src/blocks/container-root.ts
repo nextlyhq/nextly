@@ -10,14 +10,13 @@ import { rootTagOf } from "./container";
 
 /**
  * The element a container preset renders its root as, from its stored props:
- * `"a"` while a linkable preset is linked, else its tag, and `"div"` for a
- * tag it may not render.
+ * its tag, and `"div"` for a tag it may not render. A linked Box, Card or
+ * Column keeps its tag too, with its link drawn inside it.
  *
  * @experimental
  */
 export function containerRootTag(
-  props: Readonly<Record<string, unknown>>,
-  linkable: boolean
+  props: Readonly<Record<string, unknown>>
 ): string {
-  return rootTagOf(props, linkable);
+  return rootTagOf(props);
 }

@@ -27,11 +27,11 @@ import type { PageContext } from "../context";
 import { LAYOUT } from "./categories";
 import {
   CONTAINER_CHILD_GAP,
-  containerContentModel,
   containerLinkProps,
   CONTAINER_SUPPORTS,
   CONTENT_WIDTH_PROPS,
-  renderContainer,
+  linkableContentModel,
+  renderLinkableContainer,
 } from "./container";
 import type { ContainerProps } from "./container";
 import { htmlTagProp } from "./html-tags";
@@ -106,9 +106,8 @@ export const column: BlockDefinition<ContainerProps, PageContext> = defineBlock(
       as: htmlTagProp(["div"]),
       ...CONTENT_WIDTH_PROPS,
       // A whole-column link, the same setting and the same stored values as
-      // a Box's and a Card's. Stored, not drawn yet: the column renders its
-      // own tag, so its Link says the link is saved.
-      ...containerLinkProps("column", false),
+      // a Box's and a Card's, drawn as theirs are.
+      ...containerLinkProps("column"),
     },
     defaultProps: COLUMN_DEFAULT_PROPS,
     example: { props: { as: "div" } },
@@ -134,8 +133,8 @@ export const column: BlockDefinition<ContainerProps, PageContext> = defineBlock(
     baseStyles: COLUMN_BASE_STYLES,
     childGap: CONTAINER_CHILD_GAP,
     supports: CONTAINER_SUPPORTS,
-    // What it is as HTML follows the tag it renders.
-    contentModel: containerContentModel,
-    render: renderContainer,
+    // What it is as HTML follows the tag it renders, and its link.
+    contentModel: linkableContentModel,
+    render: renderLinkableContainer,
   }
 );
