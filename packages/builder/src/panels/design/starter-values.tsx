@@ -17,13 +17,18 @@ import {
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
+import { Checkbox, Label } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
 import { STARTER_VALUE_WORDS } from "../../editor-words";
 
 import { lengthFamilyOf, type VariableEntry } from "./tokens-studio";
-import { usageState, type UsageState } from "./variable-usage";
+import {
+  usageState,
+  type UsageState,
+  type VariablesAccess,
+} from "./variable-usage";
 import type { VariableUsageHere } from "./variable-usage-view";
 
 /**
@@ -169,5 +174,133 @@ export function useStarterValuesHost(
             },
           },
     [starter, currentTokens, onChange]
+  );
+}
+
+/** The host's starter values, and its reads of how widely each is used. */
+export interface StarterValuesSource {
+  readonly values: readonly SiteToken[];
+  /** Absent: their use can't be read, so an import never offers to drop them. */
+  readonly usage?: VariablesAccess | undefined;
+}
+
+/**
+ * Whether the site holds every starter value as the host gave it: the same
+ * code name, name, value and group, nothing renamed, changed or removed.
+ */
+export function startersUnchanged(
+  tokens: SiteTokenSet,
+  starter: readonly SiteToken[]
+): boolean {
+  const held = new Map(tokens.tokens.map(token => [tokenIdentity(token), token]));
+  return starter.every(value => {
+    const mine = held.get(tokenIdentity(value));
+    return (
+      mine !== undefined &&
+      tokenDisplayLabel(mine) === tokenDisplayLabel(value) &&
+      mine.values.light === value.values.light &&
+      mine.values.dark === value.values.dark &&
+      mine.group === value.group
+    );
+  });
+}
+
+/** Whether a file brings spacing or radius values of its own. */
+export function bringsSpacingOrRadius(
+  incoming: readonly SiteToken[],
+  starter: readonly SiteToken[]
+): boolean {
+  const starters = new Set(starter.map(tokenIdentity));
+  return incoming.some(token => {
+    const family = lengthFamilyOf(token);
+    return (
+      (family === "spacing" || family === "radius") &&
+      !starters.has(tokenIdentity(token))
+    );
+  });
+}
+
+/**
+ * Whether an import of `incoming` into `tokens` offers to remove the
+ * starter values: the file brings spacing or radius of its own, and the
+ * site still holds every starter value unchanged, and nothing uses any of
+ * them, as the host counts it whole. Read when the preview opens.
+ */
+export async function offersStarterRemoval(
+  incoming: readonly SiteToken[],
+  tokens: SiteTokenSet,
+  starter: StarterValuesSource | undefined,
+  signal: AbortSignal
+): Promise<boolean> {
+  if (starter === undefined || starter.usage === undefined) return false;
+  if (!bringsSpacingOrRadius(incoming, starter.values)) return false;
+  if (!startersUnchanged(tokens, starter.values)) return false;
+  const ids = starter.values.map(tokenIdentity);
+  try {
+    const read = await starter.usage.usage(ids, signal);
+    return ids.every(id => usageState(read.variables.get(id)) === "unused");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The set without the starter values an import was told to remove: only
+ * those still exactly as the host gave them, so a value the import itself
+ * changed stays. The stored order loses them too.
+ */
+export function withoutStarters(
+  tokens: SiteTokenSet,
+  starter: readonly SiteToken[]
+): SiteTokenSet {
+  const kept = new Map(starter.map(token => [tokenIdentity(token), token]));
+  const removed = new Set(
+    tokens.tokens
+      .filter(token => {
+        const value = kept.get(tokenIdentity(token));
+        return value !== undefined && startersUnchanged({ tokens: [token] }, [value]);
+      })
+      .map(tokenIdentity)
+  );
+  return {
+    ...tokens,
+    tokens: tokens.tokens.filter(token => !removed.has(tokenIdentity(token))),
+    ...(tokens.order === undefined
+      ? {}
+      : { order: tokens.order.filter(id => !removed.has(id)) }),
+  };
+}
+
+/**
+ * The import preview's offer, unticked until the author ticks it: remove
+ * the starter spacing steps and corners, which the file's own replace.
+ */
+export function StarterRemovalOffer({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}): React.JSX.Element {
+  const id = React.useId();
+  const note = React.useId();
+  return (
+    <section className="nx-vars-import__section">
+      <h3>{STARTER_VALUE_WORDS.startersHeading}</h3>
+      <div className="nx-vars-import__offer">
+        <Checkbox
+          id={id}
+          checked={checked}
+          aria-describedby={note}
+          onCheckedChange={next => onChange(next === true)}
+        />
+        <div>
+          <Label htmlFor={id}>{STARTER_VALUE_WORDS.removeOnImport}</Label>
+          <p id={note} className="nx-vars-import__offer-note">
+            {STARTER_VALUE_WORDS.removeOnImportNote}
+          </p>
+        </div>
+      </div>
+    </section>
   );
 }

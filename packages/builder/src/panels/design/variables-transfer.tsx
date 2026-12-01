@@ -61,6 +61,12 @@ import type {
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
+import {
+  StarterRemovalOffer,
+  offersStarterRemoval,
+  withoutStarters,
+  type StarterValuesSource,
+} from "./starter-values";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   applyImport,
@@ -174,6 +180,7 @@ export function useVariablesTransfer({
   storeTokensNow,
   catalogue,
   breakpoints,
+  starter,
 }: {
   onChange: (tokens: SiteTokenSet) => void;
   currentTokens: () => SiteTokenSet | undefined;
@@ -202,6 +209,12 @@ export function useVariablesTransfer({
    * the site lacks are left out of an import, and the preview says so.
    */
   breakpoints?: BreakpointSet;
+  /**
+   * The host's starter spacing and radius, which an import bringing its own
+   * offers to remove while they are unchanged and unused. Absent: not
+   * offered.
+   */
+  starter?: StarterValuesSource;
 }): VariablesTransfer {
   // The site's fonts, from the host's Design frame: a font the file names
   // and none of these provide is listed as missing.
@@ -211,6 +224,8 @@ export function useVariablesTransfer({
   const [plan, setPlan] = React.useState<{
     plan: ReadyPlan;
     groups: readonly string[];
+    /** Whether the preview offers to remove the starter values. */
+    starters: boolean;
   } | null>(null);
   // What the last import said, kept in the panel until the author dismisses
   // it or starts the next import.
@@ -231,6 +246,7 @@ export function useVariablesTransfer({
     onEditClasses,
     storeTokensNow,
     breakpoints,
+    starter,
   });
   React.useLayoutEffect(() => {
     latest.current = {
@@ -240,6 +256,7 @@ export function useVariablesTransfer({
       onEditClasses,
       storeTokensNow,
       breakpoints,
+      starter,
     };
   });
   // Which read is the current one: a later choice supersedes an earlier read
@@ -299,15 +316,24 @@ export function useVariablesTransfer({
       refuse(planned.error, planned.skipped);
       return;
     }
+    const starters = await offersStarterRemoval(
+      planned.incoming,
+      into,
+      latest.current.starter,
+      new AbortController().signal
+    );
+    if (mine !== reads.current) return;
     setPlan({
       plan: planned,
       groups: colourGroups(into).map(group => group.name),
+      starters,
     });
   };
 
   const apply = (
     choices: ReadonlyMap<string, ConflictChoice>,
-    ungroupedInto: string | undefined
+    ungroupedInto: string | undefined,
+    dropStarters: boolean
   ): void => {
     if (plan === null) return;
     setPlan(null);
@@ -316,16 +342,22 @@ export function useVariablesTransfer({
       refuse("This site's variables are not loaded, so nothing was imported.");
       return;
     }
-    const result = applyImport(
+    const applied = applyImport(
       plan.plan,
       into,
       choices,
       ungroupedInto === undefined ? {} : { ungroupedInto }
     );
-    if (!result.ok) {
-      refuse(result.error, result.skipped);
+    if (!applied.ok) {
+      refuse(applied.error, applied.skipped);
       return;
     }
+    // Ticked in the preview: the starter values go with the same change.
+    const values = latest.current.starter?.values;
+    const result =
+      dropStarters && plan.starters && values !== undefined
+        ? { ...applied, tokens: withoutStarters(applied.tokens, values) }
+        : applied;
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {
       const imported = importedWords(result.imported, textStyles);
@@ -565,6 +597,7 @@ export function useVariablesTransfer({
         <ImportPreview
           plan={plan.plan}
           groups={plan.groups}
+          starters={plan.starters}
           onCancel={() => setPlan(null)}
           onApply={apply}
           {...(catalogue === undefined ? {} : { catalogue })}
@@ -585,6 +618,7 @@ export function useVariablesTransfer({
 function ImportPreview({
   plan,
   groups,
+  starters,
   onCancel,
   onApply,
   catalogue,
@@ -592,16 +626,21 @@ function ImportPreview({
   plan: ReadyPlan;
   /** The site's color groups, in the order the panel lists them. */
   groups: readonly string[];
+  /** Whether to offer removing the starter spacing and radius. */
+  starters: boolean;
   onCancel: () => void;
   onApply: (
     choices: ReadonlyMap<string, ConflictChoice>,
-    ungroupedInto: string | undefined
+    ungroupedInto: string | undefined,
+    dropStarters: boolean
   ) => void;
   catalogue?: ImportCatalogue;
 }): React.JSX.Element {
   const [choices, setChoices] = React.useState<Map<string, ConflictChoice>>(
     () => new Map()
   );
+  // Unticked until the author says: removing is never the default.
+  const [dropStarters, setDropStarters] = React.useState(false);
   // Where the colors without a group go, once the author has said; a new
   // group's name while it is being typed.
   const colours = useImportColours(plan, groups);
@@ -706,6 +745,12 @@ function ImportPreview({
               </ul>
             </section>
           )}
+          {starters ? (
+            <StarterRemovalOffer
+              checked={dropStarters}
+              onChange={setDropStarters}
+            />
+          ) : null}
           {plan.labelClashes.length === 0 ? null : (
             <section className="nx-vars-import__section">
               <h3>Names used twice</h3>
@@ -736,7 +781,7 @@ function ImportPreview({
           <Button
             type="button"
             disabled={!colours.ready}
-            onClick={() => onApply(choices, colours.into)}
+            onClick={() => onApply(choices, colours.into, dropStarters)}
           >
             Import
           </Button>

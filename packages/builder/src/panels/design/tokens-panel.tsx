@@ -309,6 +309,9 @@ function OwnHeader(props: TokensPanelProps): React.JSX.Element {
     onChange: props.onChange,
     currentTokens: props.currentTokens,
     readOnly: props.readOnly ?? false,
+    ...(props.starter === undefined
+      ? {}
+      : { starter: { values: props.starter, usage: props.usage } }),
     ...(props.prefersDark === undefined
       ? {}
       : { prefersDark: props.prefersDark }),
