@@ -237,6 +237,8 @@ const FAMILY_GROUPS: Readonly<Record<StandardFamily, readonly ShownGroup[]>> = {
     effects,
   ],
   // The line's words, and no corner radius or outline up front; no Shadow.
+  // Inside its parent's Width offers Fill and Fixed, Fill by default: a line
+  // has no content to fit (`divider-width.test.tsx` draws it).
   divider: [
     inside,
     spacing,

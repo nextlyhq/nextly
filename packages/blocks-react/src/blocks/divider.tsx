@@ -31,6 +31,13 @@ export function renderDivider({
  * depending on the host. All four sides are stated so neither outcome survives:
  * three at zero, one hairline in the border token, which is a token because it
  * is a COLOUR and a literal would be wrong in one of the two themes.
+ *
+ * The line fills its parent's content width unless it sets a width of its
+ * own. An `<hr>` has no content to size it, so under a parent that doesn't
+ * stretch its blocks (a Stack centered, a Grid placing its items) an
+ * automatic width is nothing at all and the line disappears. `100%` rather
+ * than a self-alignment: a set width replaces it and keeps the parent's
+ * place, where `stretch` with a set width sends the block to the start.
  */
 const DIVIDER_BASE_STYLES = {
   base: {
@@ -38,6 +45,14 @@ const DIVIDER_BASE_STYLES = {
       // No outer margin: the rule is spaced from its neighbours by the gap of
       // whatever holds it, like every other block.
       margin: { blockStart: "0", blockEnd: "0" },
+      width: "100%",
+      // In a Row the full width is only a start: the line gives way before
+      // anything beside it, so they keep their own width and it takes what
+      // is left. A Row shares a shortfall by each item's size times its
+      // shrink, so the line's must dwarf a neighbour's: at 999 a word beside
+      // it still lost a few hundredths of a pixel, enough to wrap. Only a
+      // flex item shrinks, so elsewhere it does nothing.
+      flexShrink: 1_000_000,
       border: {
         width: {
           blockStart: "1px",

@@ -90,6 +90,7 @@ import {
   type ImportSite,
 } from "./import-plan";
 import {
+  ownStylesIn,
   rewriteClass,
   rewriteDocument,
   type ReferenceMaps,
@@ -108,7 +109,7 @@ import {
   storedBytes,
   type StoredMediaRecord,
 } from "./transfer-media";
-import { imageExposureIds, registryMediaProps } from "./transfer-references";
+import { exposureLookups, registryMediaProps } from "./transfer-references";
 
 /** The context an import runs with: the composition routes', and media. */
 type ImportContext = CompositionRouteContext & {
@@ -614,9 +615,10 @@ async function writeDocuments(
   await collections.warmLocalizedReadiness(slugs.component);
   await collections.warmLocalizedReadiness(slugs.pattern);
   await collections.warmLocalizedReadiness(slugs.layout);
-  const images = new Map(
-    file.components.map(item => [item.id, imageExposureIds(item.content)])
-  );
+  // Each component's image and block style exposures, so an image value and
+  // the style a copy chooses are remapped to the destination's.
+  const exposures = exposureLookups(file.components);
+
   return collections.withTransaction(async tx => {
     const written: Written = {
       components: new Map(),
@@ -636,7 +638,9 @@ async function writeDocuments(
     });
     const lookups = {
       mediaProps: (type: string) => registryMediaProps(blocks, type),
-      imageExposures: (id: string) => images.get(id) ?? new Set<string>(),
+      ...exposures,
+      // What a copy holding a style the file does not carry draws instead.
+      ownStyle: ownStylesIn(file.components, file.classes),
     };
     // A judging write tells the hooks it runs, so one with an effect the
     // rollback cannot undo (a message sent, a service called) can wait for

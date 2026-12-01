@@ -77,7 +77,11 @@ import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
 import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
-import { propertyCount } from "../glossary/words";
+import {
+  CONNECT_WORDS,
+  disconnectNamed,
+  propertyCount,
+} from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import { useStoredDraft } from "../stored-draft";
 
@@ -617,12 +621,12 @@ function HeldBindingRemoval({
       type="button"
       variant="ghost"
       size="sm"
-      aria-label={`Unbind ${row.label}`}
+      aria-label={disconnectNamed(row.label)}
       disabled={bind.locked}
       onClick={remove}
     >
       <Unlink size={14} aria-hidden="true" />
-      Unbind
+      {CONNECT_WORDS.disconnect}
     </Button>
   );
 }

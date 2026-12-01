@@ -247,7 +247,8 @@ test.describe("a Menu edited on the canvas", () => {
     await expect(phonePanel).toBeHidden();
 
     // Left Open, nothing of it is stored: the page's Menu is as it was made,
-    // and its live page draws no panel open.
+    // and its live page at a phone's width draws ☰, at the default screen
+    // size, with its panel shut.
     await preview.getByRole("radio", { name: "Open" }).click();
     await expect(phonePanel).toBeVisible();
     const nodes = await storedPageNodes(page.request, ENTRIES, id);
@@ -255,14 +256,6 @@ test.describe("a Menu edited on the canvas", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/${slug}`);
     await expect(page.getByRole("navigation", { name: "Menu" })).toBeVisible();
-    await expect(page.locator("[data-nx-menu-panel]")).toBeHidden();
-
-    // The live page, at a phone's width: ☰, and the panel closed.
-    // The live page starts closed: ☰ drawn, its panel shut. A Menu showing
-    // ☰ at "All screen sizes", so it shows whatever sizes the site serves.
-    const live = await menuPage(page.request, { phoneMenuOn: "always" });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/${live.slug}`);
     await expect(page.locator("[data-nx-menu-open]")).toBeVisible();
     await expect(page.locator("[data-nx-menu-panel]")).toBeHidden();
   });

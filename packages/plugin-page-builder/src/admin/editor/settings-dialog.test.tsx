@@ -258,6 +258,10 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
 }));
 
 import { ManageSetsContext } from "./manage-sets";
+import {
+  SettingsTabRequestContext,
+  type SettingsTabRequest,
+} from "./settings-tab-request";
 const { SettingsDialog } = await import("./settings-dialog");
 const { HeaderFooterMenu } = await import("./settings-general");
 
@@ -317,6 +321,8 @@ interface Shown {
   place?: SettingsPlace | null;
   openAsForm?: () => void;
   fieldName?: string;
+  /** The editor's request, as the editor provides it. */
+  request?: SettingsTabRequest;
 }
 
 function show({
@@ -327,34 +333,37 @@ function show({
   place = PAGE_PLACE,
   openAsForm,
   fieldName = "layout",
+  request,
 }: Shown = {}) {
   // Built afresh each time: React skips a child whose element is unchanged,
   // so re-rendering the same tree would never ask the dialog again.
   const element = (isOpen = open): ReactElement => (
-    <form data-testid="page-form" onSubmit={event => event.preventDefault()}>
-      <button type="button">Settings</button>
-      <SettingsDialog
-        open={isOpen}
-        onOpenChange={onOpenChange}
-        returnFocus={() => null}
-        kind={kind}
-        pageTitle="Pricing"
-        fieldName={fieldName}
-        headerFooter={
-          kind === "page" ? <HeaderFooterMenu control={{} as never} /> : null
-        }
-        place={place}
-        share={{ title: "Who we are", description: "We build tools." }}
-        address={address}
-        breakpoints={{
-          value: { viewport: [], container: [] },
-          onSave: vi.fn(),
-          status: "ready",
-          refresh: vi.fn(),
-        }}
-        openAsForm={openAsForm}
-      />
-    </form>
+    <SettingsTabRequestContext.Provider value={request ?? null}>
+      <form data-testid="page-form" onSubmit={event => event.preventDefault()}>
+        <button type="button">Settings</button>
+        <SettingsDialog
+          open={isOpen}
+          onOpenChange={onOpenChange}
+          returnFocus={() => null}
+          kind={kind}
+          pageTitle="Pricing"
+          fieldName={fieldName}
+          headerFooter={
+            kind === "page" ? <HeaderFooterMenu control={{} as never} /> : null
+          }
+          place={place}
+          share={{ title: "Who we are", description: "We build tools." }}
+          address={address}
+          breakpoints={{
+            value: { viewport: [], container: [] },
+            onSave: vi.fn(),
+            status: "ready",
+            refresh: vi.fn(),
+          }}
+          openAsForm={openAsForm}
+        />
+      </form>
+    </SettingsTabRequestContext.Provider>
   );
   const { rerender } = render(element());
   reshow = () => rerender(element());
@@ -402,7 +411,7 @@ describe("Page settings", () => {
     expect(
       screen.getByRole("dialog", { name: "Page settings · Pricing" })
     ).toBeTruthy();
-    expect(tabNames()).toEqual(["General", "Fields", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Code"]);
   });
 
   it("lifts the place's tabs into the same row, after Fields, in the order delivered", () => {
@@ -411,7 +420,13 @@ describe("Page settings", () => {
       placeTab("acme-reviews.tab", "Reviews"),
     ];
     show();
-    expect(tabNames()).toEqual(["General", "Fields", "SEO", "Reviews", "Code"]);
+    expect(tabNames()).toEqual([
+      "General",
+      "More details",
+      "SEO",
+      "Reviews",
+      "Code",
+    ]);
     // Handed the place, its context and the page's props, with a way back
     // to General.
     expect(placeAsked.at(-1)).toMatchObject({
@@ -449,7 +464,7 @@ describe("Page settings", () => {
       },
     };
     show({ place });
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews", "Code"]);
     await userEvent.click(screen.getByRole("tab", { name: "Code" }));
     // Found once it is drawn: the Code tab is fetched when first opened.
     expect(
@@ -462,7 +477,7 @@ describe("Page settings", () => {
 
     siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
     show({ place });
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews"]);
     expect(
       screen.getByText(
         "This page adds its own code or CSS. Only people who can change site settings can edit it; anyone who can edit the page can read it."
@@ -540,7 +555,7 @@ describe("Page settings", () => {
     const openAsForm = vi.fn();
     delivered = [placeTab("acme-reviews.tab", "Reviews")];
     show({ openAsForm });
-    for (const name of ["General", "Fields", "Reviews"]) {
+    for (const name of ["General", "More details", "Reviews"]) {
       await userEvent.click(screen.getByRole("tab", { name }));
       expect(
         screen.getByText("Saved with the page when you Save or Publish.")
@@ -561,7 +576,7 @@ describe("Page settings", () => {
     screen.getByRole("tab", { name: "General" }).focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(
-      screen.getByRole("tab", { name: "Fields" })
+      screen.getByRole("tab", { name: "More details" })
     );
     await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(
@@ -656,14 +671,14 @@ describe("Page settings", () => {
       placeTab("acme-reviews.tab", "Reviews"),
     ];
     show();
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews", "Code"]);
     // Mounted, hidden, so it can bring itself back.
     expect(screen.getByText("SEO panel", { selector: "p" })).toBeTruthy();
   });
 
   it("draws Fields with the form's renderer, the page's identity left to General", async () => {
     show();
-    await userEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    await userEvent.click(screen.getByRole("tab", { name: "More details" }));
     expect(screen.getByRole("textbox", { name: "Summary" })).toBeTruthy();
     expect(fieldsAsked).toContainEqual({
       name: "layout",
@@ -678,7 +693,7 @@ describe("Page settings", () => {
       { name: "sidebar", type: "blocks", label: "Sidebar" },
     ];
     show();
-    await userEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    await userEvent.click(screen.getByRole("tab", { name: "More details" }));
     // Left out of the renderer, which would draw its editor.
     expect(
       fieldsAsked.filter(asked => asked.options.group === "content").at(-1)
@@ -808,7 +823,7 @@ describe("Page settings", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("tab", { name: "Fields" })
+          .getByRole("tab", { name: "More details" })
           .getAttribute("aria-selected")
       ).toBe("true")
     );
@@ -1304,6 +1319,62 @@ describe("Site settings", () => {
     expect(
       screen.getByRole("dialog", { name: "Page settings · Pricing" })
     ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
+  });
+
+  /** A request whose Site settings was asked for, once, as the editor's. */
+  function siteAsked(): SettingsTabRequest & {
+    takeSite: ReturnType<typeof vi.fn>;
+  } {
+    let asked = true;
+    return {
+      ask: vi.fn(),
+      take: () => undefined,
+      askSite: vi.fn(),
+      takeSite: vi.fn(() => {
+        const was = asked;
+        asked = false;
+        return was;
+      }),
+      closed: 0,
+      noteClosed: vi.fn(),
+    };
+  }
+
+  it("opens over Page settings when the editor asked for it, for a role that may manage the site", async () => {
+    show({ request: siteAsked() });
+    expect(
+      await screen.findByRole("dialog", { name: "Site settings" })
+    ).toBeTruthy();
+    // Over Page settings, which closing it goes back to.
+    expect(document.querySelector("[data-page-settings]")).not.toBeNull();
+  });
+
+  it("stays shut when asked for by a role that may not manage the site, and forgets the ask", async () => {
+    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
+    const request = siteAsked();
+    show({ request });
+    await waitFor(() => expect(request.takeSite).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
+    // Taken, so the permission coming back later opens nothing by itself.
+    siteRead = MANAGER;
+    reshow();
+    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
+  });
+
+  it("waits for the read before it opens, and opens nothing it wasn't asked for", async () => {
+    siteRead = undefined;
+    const request = siteAsked();
+    show({ request });
+    expect(request.takeSite).not.toHaveBeenCalled();
+    siteRead = MANAGER;
+    reshow();
+    expect(
+      await screen.findByRole("dialog", { name: "Site settings" })
+    ).toBeTruthy();
+
+    cleanup();
+    show({ request: { ...siteAsked(), takeSite: vi.fn(() => false) } });
     expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
   });
 

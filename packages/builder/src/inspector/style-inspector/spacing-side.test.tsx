@@ -158,7 +158,7 @@ describe("a spacing-box side", () => {
     expect(box().textContent).not.toContain("◇");
   });
 
-  it("names a value its cell cuts short in its tooltip", async () => {
+  it("names a value its cell cuts short in its tooltip, after what the setting does", async () => {
     mount(at({ padding: { inlineStart: "12.375rem" } }));
     const left = side("Padding left");
     const text = left.querySelector(".nx-spacing-side__text") as HTMLElement;
@@ -166,11 +166,15 @@ describe("a spacing-box side", () => {
     Object.defineProperty(text, "clientWidth", { value: 40 });
     fireEvent.pointerEnter(left);
     fireEvent.focus(left);
-    expect(
-      (await screen.findAllByRole("tooltip")).some(
-        tip => tip.textContent === "12.375rem"
-      )
-    ).toBe(true);
+    // One tooltip, the side's own, leading with the field's words.
+    const [tip, ...more] = await screen.findAllByRole("tooltip");
+    expect(more).toEqual([]);
+    const lines = [...(tip?.querySelectorAll(".nx-css-hint > *") ?? [])].map(
+      line => line.textContent
+    );
+    expect(lines[0]).toBe("Space inside the block's edges.");
+    expect(lines[1]).toBe("12.375rem");
+    expect(lines[2]).toMatch(/^padding-/);
   });
 
   it("lists the presets in the order an author put the spacing in Design, and smallest first while no one has", () => {

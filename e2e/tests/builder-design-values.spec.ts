@@ -15,7 +15,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
-import { openDesignGroup } from "./support/design-groups";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -152,8 +152,10 @@ test("a line height of 20 offers 20px, and uses it when asked", async ({
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
+    // A first visit opens only the tab's first section: open the type scale.
+    await openTextTabGroup(panel, "Type scale");
     // The type size's row; the Type tab also lists the Body font.
     await panel.getByRole("button", { name: /^Body, size/ }).click();
     const editor = page.locator(".nx-vars-editor");
@@ -179,7 +181,7 @@ test("a font variable is picked from the site's and the system's fonts, and a we
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
 

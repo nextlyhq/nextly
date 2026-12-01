@@ -200,7 +200,7 @@ function TestHost(): React.JSX.Element {
         <aside aria-label="Add panel">
           <InsertPanel editor={active} />
         </aside>
-        <aside aria-label="Inspector">
+        <aside aria-label="Right panel">
           <InspectorPanel editor={active} editingIn={region?.label} />
         </aside>
         <Canvas
@@ -323,7 +323,7 @@ describe("editing the site header in place", () => {
     fireEvent.click(screen.getByText("Main menu"));
     expect(current().editing.active.selectedId).toBe("menu");
     const inspector = within(
-      screen.getByRole("complementary", { name: "Inspector" })
+      screen.getByRole("complementary", { name: "Right panel" })
     );
     // Read as text: the card draws "· in Site header" in a span of its own.
     expect(inspector.getByRole("heading").textContent).toBe(
@@ -445,7 +445,7 @@ describe("editing the site footer in place", () => {
     }
     fireEvent.click(screen.getByText("Legal"));
     const inspector = within(
-      screen.getByRole("complementary", { name: "Inspector" })
+      screen.getByRole("complementary", { name: "Right panel" })
     );
     expect(inspector.getByRole("heading").textContent).toBe(
       "Text · in Site footer"

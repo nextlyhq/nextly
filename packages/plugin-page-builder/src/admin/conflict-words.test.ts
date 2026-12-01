@@ -352,7 +352,7 @@ describe("naming an entry", () => {
       theirs: { h1: { fontSize: "44px" } },
     };
     expect(conflictWords("tokens", bySam(rows))).toBe(
-      "Sam changed Site text while you were editing. Your value was kept. Undo puts theirs back."
+      "Sam changed Default text while you were editing. Your value was kept. Undo puts theirs back."
     );
   });
 });
