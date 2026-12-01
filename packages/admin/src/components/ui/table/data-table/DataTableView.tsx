@@ -45,6 +45,7 @@ import {
   useContext,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type Context,
@@ -533,6 +534,105 @@ function DetailToggle({
  * row's region, a folded group's rows), and the row above them then drew a
  * second line against the card's border.
  */
+/**
+ * A row's action menu, built only when the person opens it. A list draws one
+ * per row, twice (the table and the cards), so building every menu up front
+ * mounted dozens of menus nobody opened. Until it first opens, the row draws
+ * its button alone: in the same place, named "Row actions", announced as
+ * opening a menu, and opening it by a click, Enter, Space or Arrow Down. The
+ * menu is then built open, focused as the menu focuses itself when opened that
+ * way (its first item from the keyboard), and stays built for the next time,
+ * giving focus back to its button when it closes.
+ */
+function RowActionsMenu<Row>({
+  row,
+  actions,
+}: {
+  row: Row;
+  actions: RowAction<Row>[];
+}): JSX.Element {
+  // How it was first opened, or null while it has never been: the keyboard
+  // opens it on its first item, as the built menu does.
+  const [firstOpen, setFirstOpen] = useState<"pointer" | "keyboard" | null>(
+    null
+  );
+  const [open, setOpen] = useState(false);
+  // Enter and Space reach the button as a click; this says it came from a key.
+  const fromKey = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const build = (how: "pointer" | "keyboard") => {
+    setFirstOpen(how);
+    setOpen(true);
+  };
+
+  const icon = <MoreHorizontal className="h-4 w-4" />;
+  if (firstOpen === null) {
+    return (
+      <Button
+        {...ROW_ACTIONS_TRIGGER}
+        type="button"
+        aria-label="Row actions"
+        aria-haspopup="menu"
+        aria-expanded={false}
+        data-state="closed"
+        onKeyDown={event => {
+          if (event.key === "Enter" || event.key === " ") {
+            fromKey.current = true;
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            build("keyboard");
+          }
+        }}
+        onClick={() => {
+          build(fromKey.current ? "keyboard" : "pointer");
+          fromKey.current = false;
+        }}
+      >
+        {icon}
+      </Button>
+    );
+  }
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button {...ROW_ACTIONS_TRIGGER} aria-label="Row actions">
+          {icon}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        ref={contentRef}
+        align="end"
+        onOpenAutoFocus={event => {
+          // Built by a key, it opens on its first item, as a key opens the
+          // built menu; later openings are the menu's own.
+          if (firstOpen !== "keyboard") return;
+          setFirstOpen("pointer");
+          const first = contentRef.current?.querySelector<HTMLElement>(
+            '[role="menuitem"]:not([data-disabled])'
+          );
+          if (!first) return;
+          event.preventDefault();
+          first.focus();
+        }}
+      >
+        {actions.map(a => (
+          <DropdownMenuItem
+            key={a.id}
+            disabled={a.isDisabled?.(row) ?? false}
+            onSelect={() => a.onSelect(row)}
+            className={cn(a.destructive && "text-destructive")}
+          >
+            {a.icon}
+            {a.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 const LAST_SHOWN_ROW_FLAT = "[&>tr:not(:has(~tr:not([hidden])))]:border-b-0";
 
 export function DataTableView<Row extends object>({
@@ -688,28 +788,7 @@ export function DataTableView<Row extends object>({
       a => isActionVisible(a, row)
     );
     if (actions.length === 0) return null;
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button {...ROW_ACTIONS_TRIGGER} aria-label="Row actions">
-            <MoreHorizontal className="h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {actions.map(a => (
-            <DropdownMenuItem
-              key={a.id}
-              disabled={a.isDisabled?.(row) ?? false}
-              onSelect={() => a.onSelect(row)}
-              className={cn(a.destructive && "text-destructive")}
-            >
-              {a.icon}
-              {a.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
+    return <RowActionsMenu row={row} actions={actions} />;
   };
 
   // The columns before the data: the detail toggle's, then the selection's. A
