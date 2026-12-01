@@ -19,6 +19,7 @@ import {
   type BlockNode,
   type NamedClass,
   type NodeStyles,
+  type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -159,7 +160,8 @@ const insideItsParent = () =>
 /** A block style of a type, edited on its own from Design › Styles. */
 function editBlockStyle(
   blockType: string,
-  values: Record<string, unknown> = {}
+  values: Record<string, unknown> = {},
+  tokens?: SiteTokenSet
 ): void {
   const look = lookOf(blockType, values);
   const page = pageOf([nodeOf("other", "core/button")]);
@@ -183,6 +185,7 @@ function editBlockStyle(
       editor={editor}
       classLibrary={[look]}
       sharedStyles={host()}
+      {...(tokens === undefined ? {} : { tokens })}
       lookEditing={{
         look: { id: look.id, blockType },
         onExit: () => {},
@@ -452,5 +455,44 @@ describe("Letter case and Letter spacing, up front in Text", () => {
     expect(text).toContain("letterSpacing");
     expect(text).toContain("textTransform");
     expect(letterCase()).toEqual(CASES);
+  });
+});
+
+describe("Letter spacing in a block style editor", () => {
+  /** A site with type sizes and spacing saved, which other fields offer. */
+  const SAVED: SiteTokenSet = {
+    tokens: [
+      { name: "font-size.lead", kind: "dimension", values: { light: "20px" } },
+      { name: "space.4", kind: "dimension", values: { light: "1rem" } },
+    ],
+  };
+  const rowOf = (property: string) =>
+    within(
+      document.querySelector(
+        `[data-section="typography"] [data-property="${property}"]`
+      ) as HTMLElement
+    );
+  const savedButton = /^Saved .+: \d+$/;
+
+  it("offers no saved values, where Font size offers its type sizes", () => {
+    editBlockStyle("core/heading", {}, SAVED);
+    rowsOf("typography");
+    // The control: the site's type sizes reach Font size's ◇.
+    expect(
+      rowOf("fontSize").getAllByRole("button", { name: savedButton })
+    ).not.toHaveLength(0);
+    expect(
+      rowOf("letterSpacing").queryAllByRole("button", { name: savedButton })
+    ).toHaveLength(0);
+  });
+
+  it("starts in em", () => {
+    editBlockStyle("core/heading", {}, SAVED);
+    rowsOf("typography");
+    expect(
+      rowOf("letterSpacing").getByRole("combobox", {
+        name: "Unit for Letter spacing",
+      }).textContent
+    ).toBe("em");
   });
 });
