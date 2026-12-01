@@ -118,6 +118,16 @@ export function pageDataCount(report: PageReadReport): string {
     : contentThisPageLoadsNoLimit(readCount(report.used));
 }
 
+/**
+ * The count alone, "430 of 500": what a crowded top bar keeps once the
+ * words before it step aside.
+ */
+export function countWords(report: PageReadReport): string {
+  return Number.isFinite(report.cap)
+    ? `${readCount(report.used)} of ${readCount(report.cap)}`
+    : `${readCount(report.used)} (no limit)`;
+}
+
 /** Where a page stands, as the meter's accessible name says it. */
 const STANDING_NAME: Record<Exclude<ReadBudgetStanding, "counting">, string> = {
   within: "within the limit",

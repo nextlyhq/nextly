@@ -186,6 +186,47 @@ describe("the top bar's meter", () => {
   });
 });
 
+describe("the top bar meter's words where the bar is crowded", () => {
+  it('lets its "Content this page loads" step aside in the bar, keeping the count and its name', () => {
+    bar({ report: counted(160) });
+    const meter = screen.getByRole("button");
+    const stepping = meter.querySelectorAll("[data-topbar-word]");
+    // The words a crowded bar hides: the prefix, and near the limit "what's
+    // this?". The count is never among them.
+    expect(Array.from(stepping, each => each.textContent)).toEqual([
+      "Content this page loads: ",
+      " · what's this?",
+    ]);
+    expect(meter.textContent).toBe(
+      "Content this page loads: 160 of 200 · what's this?"
+    );
+    expect(meter.getAttribute("aria-label")).toBe(
+      "Content this page loads: 160 of 200, near the limit. What's this?"
+    );
+  });
+
+  it('keeps "over the limit" whole over the limit, the prefix stepping aside alone', () => {
+    bar({ report: over });
+    const meter = screen.getByRole("button");
+    expect(
+      Array.from(
+        meter.querySelectorAll("[data-topbar-word]"),
+        each => each.textContent
+      )
+    ).toEqual(["Content this page loads: "]);
+    expect(meter.textContent).toMatch(
+      /^Content this page loads: \d+ of \d+ · over the limit$/
+    );
+  });
+
+  it("says the whole words in Page settings, where nothing steps aside", () => {
+    settings({ report: counted(12, 500) });
+    const line = screen.getByRole("button");
+    expect(line.querySelectorAll("[data-topbar-word]")).toHaveLength(0);
+    expect(line.textContent).toBe("Content this page loads: 12 of 500");
+  });
+});
+
 describe("the Page settings line", () => {
   it("shows the count well under the limit, with the same explanation", () => {
     settings({ report: counted(12, 500) });

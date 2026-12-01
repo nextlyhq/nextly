@@ -48,6 +48,7 @@ import { BUILDER_TOKENS_CLASS } from "../shell-state";
 
 import {
   COUNT_FAILED_NAME,
+  countWords,
   pageDataCount,
   READ_KIND_WORDS,
   READ_KINDS,
@@ -162,7 +163,7 @@ export function ReadBudgetMeter({
           // Busy while counting, so a reader is not told a stale number.
           aria-busy={standing === "counting" ? true : undefined}
         >
-          <MeterWords report={report} standing={standing} />
+          <MeterWords report={report} standing={standing} place={place} />
         </button>
       </PopoverTrigger>
       <BuilderPopoverContent
@@ -228,18 +229,29 @@ function ReadCountFailed({
 function MeterWords({
   report,
   standing,
+  place,
 }: {
   report: PageReadReport | undefined;
   standing: ReadBudgetStanding;
+  place: "bar" | "settings";
 }): React.JSX.Element {
   if (report === undefined) {
     return (
       <span className="nx-read-meter__label">{PAGE_LOADS_WORDS.counting}</span>
     );
   }
-  const count = (
-    <span className="nx-read-meter__label">{pageDataCount(report)}</span>
-  );
+  // In the top bar, "Content this page loads: " steps aside where the bar
+  // is crowded (`top-bar-room`), leaving the count; the button's name and
+  // tooltip keep the whole words. Page settings always draws them whole.
+  const count =
+    place === "bar" ? (
+      <span className="nx-read-meter__label">
+        <span data-topbar-word="">{`${PAGE_LOADS_WORDS.name}: `}</span>
+        {countWords(report)}
+      </span>
+    ) : (
+      <span className="nx-read-meter__label">{pageDataCount(report)}</span>
+    );
   if (standing === "over") {
     return (
       <>
