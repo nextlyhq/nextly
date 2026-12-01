@@ -30,7 +30,13 @@ import {
   useColourRowDrag,
   useColourRowMove,
 } from "./colour-group-ui";
-import { colourGroups, moveColour, moveColourToGroup } from "./colour-groups";
+import {
+  colourGroups,
+  colourOrder,
+  moveColour,
+  moveColourToGroup,
+  placeColour,
+} from "./colour-groups";
 import { DesignMenuItem } from "./design-menu-item";
 import {
   moveVariable,
@@ -52,6 +58,69 @@ function edgesOf(
     last: at === -1 || at === flat.length - 1,
     group: flat[at]?.group,
   };
+}
+
+/**
+ * The set with several colours moved to the end of a group, in the order the
+ * site lists them, whatever order they were chosen in: one write, so one
+ * Undo. A group none of them is in yet is made. A colour the site no longer
+ * has is skipped, and where the order would pass what the site stores, the
+ * colour that would pass it stays where it is (`placeColour`).
+ */
+export function moveColoursToGroup(
+  tokens: SiteTokenSet,
+  identities: readonly string[],
+  group: string
+): SiteTokenSet {
+  const chosen = new Set(identities);
+  return colourOrder(tokens)
+    .filter(identity => chosen.has(identity))
+    .reduce(
+      (set, identity) => placeColour(set, identity, group, undefined),
+      tokens
+    );
+}
+
+/** Where a colour was before a move: its group and the colour after it. */
+export interface ColourPlace {
+  readonly identity: string;
+  readonly group: string;
+  /** The colour listed after it in its group then; none where it was last. */
+  readonly before: string | undefined;
+}
+
+/** Where each of these colours is listed now, kept for a move's Undo. */
+export function placesOf(
+  tokens: SiteTokenSet,
+  identities: readonly string[]
+): ColourPlace[] {
+  const chosen = new Set(identities);
+  return colourGroups(tokens).flatMap(group =>
+    group.identities.flatMap((identity, at) =>
+      chosen.has(identity)
+        ? [{ identity, group: group.name, before: group.identities[at + 1] }]
+        : []
+    )
+  );
+}
+
+/**
+ * The set with moved colours put back where they were, on the set as it is
+ * now, so a change made since to anything else stays. The last is put back
+ * first, so each lands before the colour that followed it, which is back
+ * already or never moved. A colour removed since is skipped.
+ */
+export function putBack(
+  tokens: SiteTokenSet,
+  places: readonly ColourPlace[]
+): SiteTokenSet {
+  return [...places]
+    .reverse()
+    .reduce(
+      (set, place) =>
+        placeColour(set, place.identity, place.group, place.before),
+      tokens
+    );
 }
 
 /**
