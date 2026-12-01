@@ -433,7 +433,7 @@ describe("with nothing to preview", () => {
       screen.getByRole("button", { name: "No posts to preview" })
     ).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "New post" }));
@@ -448,7 +448,7 @@ describe("with nothing to preview", () => {
   it("says the same without New to an author who may not create one", () => {
     renderStrip(nothing(false));
     expect(screen.getByRole("status").textContent).toContain(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     expect(screen.queryByRole("button", { name: "New post" })).toBeNull();
   });

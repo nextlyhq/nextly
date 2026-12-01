@@ -342,6 +342,38 @@ export const STYLE_SAMPLE_WORDS = {
 } as const;
 
 /**
+ * A shared style opened in the style editor from Design: what it is, and
+ * what its edit reaches, as the bar says it ("Changes every block using
+ * Card look, on every page").
+ */
+export const SHARED_STYLE_EDITOR_WORDS = {
+  kind: "A shared style",
+  block: "block",
+} as const;
+
+/**
+ * A shared style row's ⋯ menu in Design. Rename, Lock, Where it's used and
+ * Remove open the style's details beside the row, where each is done.
+ */
+export const SHARED_STYLE_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  lock: "Lock",
+  unlock: "Unlock",
+  duplicate: "Duplicate",
+  whereUsed: "Where it’s used…",
+  remove: "Remove…",
+} as const;
+
+/**
+ * The word a copy of a style is named with: "Card look copy", then "Card
+ * look copy 2"; one for block styles, shared styles and text styles alike.
+ */
+export const STYLE_COPY_WORDS = {
+  copy: "copy",
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.

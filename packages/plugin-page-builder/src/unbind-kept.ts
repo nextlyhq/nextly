@@ -156,7 +156,7 @@ export function unbindPlan(
       answer: {
         kept: "own",
         reason:
-          "The binding fills nothing for visitors now, so the block keeps its own value.",
+          "The connection fills nothing for visitors now, so the block keeps its own value.",
       },
     };
   }
@@ -235,7 +235,7 @@ function undrawnImagePlan(
           fallback.value,
           "fallback",
           declared,
-          "The bound image can't be found, so visitors see the fallback; it's kept in the image's address."
+          "The connected image can't be found, so visitors see the fallback; it's kept in the image's address."
         )
       : {
           kept: {
@@ -246,7 +246,7 @@ function undrawnImagePlan(
             kept: "fallback",
             value: fallback.value,
             reason:
-              "The bound image can't be found, so visitors see the fallback; it's kept.",
+              "The connected image can't be found, so visitors see the fallback; it's kept.",
           },
         };
   }
@@ -259,7 +259,7 @@ function undrawnImagePlan(
     answer: {
       kept: "visitor",
       reason:
-        "The bound image can't be found, so visitors see no image here; the image is left empty.",
+        "The connected image can't be found, so visitors see no image here; the image is left empty.",
     },
   };
 }
@@ -611,7 +611,7 @@ export function outOfReachOf(
   if (binding.source === "item" && followsRelation(binding, run, itemRef)) {
     return {
       needs:
-        "This binding reads through a relation of the list's items, which the list reads ahead: give the value to keep.",
+        "This connection reads through a relation of the list's items, which the list reads ahead: give the value to keep.",
     };
   }
   return undefined;
@@ -702,7 +702,7 @@ export function itemOf(
   if (list === undefined && namedList !== undefined) {
     return {
       needs:
-        "This binding reads the entries of a list this block isn't inside: give the value to keep.",
+        "This connection reads the entries of a list this block isn't inside: give the value to keep.",
     };
   }
   const collection =
@@ -785,7 +785,9 @@ export async function planUnbind(
   }
   const binding = node.bindings?.[prop];
   if (binding === undefined) {
-    return { refusal: `"${prop}" of block "${nodeId}" is not bound.` };
+    return {
+      refusal: `"${prop}" of block "${nodeId}" is not connected to a field.`,
+    };
   }
   const declared = source.blocks.get(node.type)?.props;
   if (typeof keep === "object" && "value" in keep) {
@@ -911,7 +913,7 @@ export function pairedBindingRefusal(
   return bound === undefined
     ? plan
     : {
-        refusal: `“${bound}” is bound as well, and its binding would fill it again: unbind it first.`,
+        refusal: `“${bound}” is connected as well, and its connection would fill it again: disconnect it first.`,
       };
 }
 

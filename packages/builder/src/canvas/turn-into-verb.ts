@@ -64,7 +64,7 @@ export function isTurnIntoAction(id: string): id is TurnIntoActionId {
 const TURN_INTO_WORDS = {
   menu: "Turn into",
   /** Said when a binding cannot move to the new block. */
-  unbound: "Its bound field is removed",
+  unbound: "Its connected field is removed",
   /** Said when part of a block style gives way to a shared style. */
   lookTrimmed: "Part of its block style gives way to its other styles",
   /** Said when the block takes the new type's default block style. */
