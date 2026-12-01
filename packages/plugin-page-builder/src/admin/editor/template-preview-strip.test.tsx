@@ -56,7 +56,9 @@ vi.mock("../template-preview-client", () => ({
   readPreviewEntry: vi.fn(),
 }));
 
-const { TemplatePreviewStrip } = await import("./template-preview-strip");
+const { TemplatePreviewStrip, repeatedTextEntryOf } = await import(
+  "./template-preview-strip"
+);
 
 // What Radix's popover and cmdk's list reach for and jsdom lacks.
 Element.prototype.hasPointerCapture ??= () => false;
@@ -582,5 +584,24 @@ describe("on an entry's own design", () => {
       shiftKey: true,
     });
     expect(preview.step).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("where the repeated-text hint is drawn", () => {
+  it("on a collection's template, naming an entry in the collection's words", () => {
+    expect(repeatedTextEntryOf(previewOf())).toBe("post");
+    expect(
+      repeatedTextEntryOf(
+        previewOf({ labels: { singular: "Blog post", plural: "Blog posts" } })
+      )
+    ).toBe("blog post");
+  });
+
+  it("not on an own design, whose text shows on its one entry", () => {
+    expect(repeatedTextEntryOf(previewOf({ fixed: true }))).toBeUndefined();
+  });
+
+  it("not outside a template", () => {
+    expect(repeatedTextEntryOf(undefined)).toBeUndefined();
   });
 });

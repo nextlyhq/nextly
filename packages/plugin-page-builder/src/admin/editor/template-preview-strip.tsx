@@ -38,6 +38,7 @@ import { keyHint } from "@nextlyhq/builder";
 import {
   PREVIEWED_ENTRY_KEYS,
   PreviewedEntryProvider,
+  RepeatedTextHint,
   useComposedEntryContent,
   type EntryContentLimits,
   type PreviewedCollection,
@@ -79,6 +80,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import {
+  type ComponentProps,
   createContext,
   useContext,
   useEffect,
@@ -113,6 +115,7 @@ import { listPreviewEntries } from "../template-preview-client";
 
 import { entryCreatePath, entryEditPath } from "./builder-address";
 import { CanvasEntryProvider, type CanvasEntryRead } from "./canvas-entry";
+import { repeatedTextHintStoreFor } from "./editor-preference-stores";
 import {
   followingCanvas,
   useRefreshOnFocus,
@@ -375,6 +378,36 @@ function usePreviewedCollectionOf(
           },
     [collection, labels.singular, labels.plural, blocksFields]
   );
+}
+
+/**
+ * The word the repeated-text hint names an entry by ("post"), on a
+ * collection's template only: an own design's text shows on its one entry,
+ * and any other document repeats on nothing, so neither has the hint.
+ */
+export function repeatedTextEntryOf(
+  preview: TemplatePreview | undefined
+): string | undefined {
+  if (preview === undefined || preview.fixed) return undefined;
+  return inSentence(preview.labels.singular);
+}
+
+/**
+ * The one-time hint on plain text typed into a collection template, for the
+ * canvas's overlay: drawn on a collection's template only, and remembered
+ * for the author signed in.
+ */
+export function TemplateTextHint(
+  props: Omit<
+    ComponentProps<typeof RepeatedTextHint>,
+    "entry" | "seen"
+  >
+): JSX.Element | null {
+  const entry = repeatedTextEntryOf(useTemplatePreviewState());
+  const userId = useCurrentUserId();
+  const seen = useMemo(() => repeatedTextHintStoreFor(userId), [userId]);
+  if (entry === undefined) return null;
+  return <RepeatedTextHint {...props} entry={entry} seen={seen} />;
 }
 
 /** A label in the words a sentence reads it in: "posts", "post". */

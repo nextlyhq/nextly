@@ -42,12 +42,14 @@ import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
 import { DoubleHeaderNotice } from "./double-header-notice";
+import { servicesFor } from "./editor-services";
 import type { EditorView } from "./editor-view";
 import { EmptyRegionBandsOverlay } from "./empty-region-bands";
 import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
+import { TemplateTextHint } from "./template-preview-strip";
 
 /**
  * What stands where the canvas will be, while a read it cannot draw without is
@@ -466,6 +468,29 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   editor={editor}
                   hidden={dragging}
                   site={siteSheet(canvasSiteStyle)}
+                />
+                {/* On a collection template, the first plain text typed
+                    into a block gets a one-time hint that it shows on every
+                    entry. Not while a header or footer is edited in place:
+                    that text is the site's, not the template's. */}
+                <TemplateTextHint
+                  editor={editor}
+                  editing={view.inline.editing}
+                  hidden={dragging || view.editing.target.kind !== "page"}
+                  services={servicesFor(
+                    view.passages,
+                    view.locale,
+                    view.readMedia,
+                    view.searchMedia,
+                    view.entryCollection,
+                    view.userId,
+                    {
+                      entry: view.bindingEntry,
+                      page: view.editedDocument,
+                      canvas: view.canvasEntry,
+                    },
+                    canvasRender.context?.locale
+                  )}
                 />
               </>
             }

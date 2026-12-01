@@ -57,7 +57,15 @@ import {
 } from "./use-inline-text";
 
 /** The hint's words, with the collection's word for one of its entries. */
-export const REPEATED_TEXT_WORDS = {
+export const REPEATED_TEXT_WORDS: {
+  readonly hint: (entry: string) => string;
+  readonly connect: string;
+  readonly keep: string;
+  readonly pickerHeading: string;
+  readonly back: string;
+  readonly connected: (field: string) => string;
+  readonly refused: string;
+} = {
   hint: (entry: string): string =>
     `Same text on every ${entry}. Connect it to a field?`,
   connect: CONNECT_WORDS.connect,
@@ -66,7 +74,7 @@ export const REPEATED_TEXT_WORDS = {
   back: "Back",
   connected: (field: string): string => `Connected to ${field}`,
   refused: "The page refused this edit, so nothing changed.",
-} as const;
+};
 
 /** What the store holds once the person has seen the hint. */
 const SEEN = "seen";
