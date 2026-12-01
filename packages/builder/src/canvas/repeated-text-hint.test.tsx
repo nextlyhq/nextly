@@ -478,6 +478,23 @@ describe("shown once for a person", () => {
 });
 
 describe("its two answers", () => {
+  it("hands focus to the canvas as the hint closes, where the canvas shares its document", () => {
+    const { container } = render(
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
+    );
+    const root = container.querySelector<HTMLElement>(`.${CANVAS_ROOT_CLASS}`);
+    root?.setAttribute("tabindex", "-1");
+    type("Hello");
+    const keep = screen.getByRole("button", { name: "Keep it" });
+    keep.focus();
+    fireEvent.click(keep);
+    expect(document.activeElement).toBe(root);
+  });
+
   it("Keep it closes the hint and changes nothing", () => {
     const editor = editorAt(DOCUMENT, "t");
     render(<Canvas editor={editor} editing={typingIn()} seen={storeOf()} />);

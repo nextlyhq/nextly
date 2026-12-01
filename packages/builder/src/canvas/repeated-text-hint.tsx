@@ -344,7 +344,8 @@ function useFocusedPicking(
 function focusCanvas(layer: HTMLElement | null): void {
   const space =
     layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
-  space?.frame?.focus({ preventScroll: true });
+  // The frame where the canvas has one, else the canvas's own root.
+  (space?.frame ?? space?.root)?.focus({ preventScroll: true });
 }
 
 /** The hint, beside the block first typed into. */

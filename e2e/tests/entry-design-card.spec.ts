@@ -2,8 +2,8 @@
  * A post's Design card at 1280px, laid out by a real browser.
  *
  * A post drawn by the Posts collection template shows the card in the
- * document panel, headed with the template's name and saying every post uses
- * it. Its Preview opens the post's preview beside the form and folds the
+ * document panel: one line with the template's name, its other actions in the
+ * card's menu. Its Preview opens the post's preview beside the form and folds the
  * panel, the same as the document bar's Preview: the split opens, the panel
  * leaves the screen, and the bar's own Preview reads open. The pane leaves the
  * editor under 600px wide, so the bar has folded its Preview into the
@@ -127,13 +127,14 @@ test("a post's Design card names its template, and its Preview opens beside the 
     if (await show.isVisible()) await show.click();
     await expect(panel).toBeVisible();
     const card = panel.getByRole("region", { name: "Design", exact: true });
+    // One line: the template's name, Preview and View page; giving the post
+    // its own design is in the card's ⋯ menu.
     await expect(card).toContainText(`Design: ${title}`);
-    await expect(card).toContainText(
-      "Every post uses it. Edit the template to change all posts."
-    );
+    await card.getByRole("button", { name: "More design actions" }).click();
     await expect(
-      card.getByRole("button", { name: "Give this post its own design" })
+      page.getByRole("menuitem", { name: /^Give this post its own design/ })
     ).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // The bar's own way to the pane, a row of its main button's menu, which
     // the card's Preview must match: offered, and not yet open.
