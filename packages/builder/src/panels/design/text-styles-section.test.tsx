@@ -27,6 +27,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import * as React from "react";
+
+import {
+  CanvasInputsHost,
+  usePublishCanvasInputs,
+} from "../../canvas/canvas-inputs";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 import type { SharedStyleChange } from "../../styles/shared-style-target";
 import type {
@@ -105,6 +111,8 @@ function mount(
     /** The site's variables not read yet. */
     unread?: boolean;
     searching?: boolean;
+    /** A canvas drawn beside the panel, handing over what it draws with. */
+    canvas?: boolean;
   } = {}
 ) {
   let library: readonly NamedClass[] = options.library ?? [card, eyebrow];
@@ -132,7 +140,7 @@ function mount(
     remove: vi.fn(async () => undefined),
     ...options.access,
   } as unknown as SharedStylesAccess;
-  const view = render(
+  const section = (
     <FontChoicesContext.Provider
       value={{ faces: options.faces ?? [], fromCode: [] }}
     >
@@ -157,6 +165,16 @@ function mount(
       />
     </FontChoicesContext.Provider>
   );
+  const view = render(
+    options.canvas === true ? (
+      <CanvasInputsHost>
+        <CanvasStandIn library={library} />
+        {section}
+      </CanvasInputsHost>
+    ) : (
+      section
+    )
+  );
   return {
     edit,
     writeStyles,
@@ -166,6 +184,30 @@ function mount(
     stored: () => library,
     view,
   };
+}
+
+/** A canvas handing over what it draws the page with, as the canvas does. */
+function CanvasStandIn({
+  library,
+}: {
+  library: readonly NamedClass[];
+}): React.JSX.Element {
+  const root = React.useRef<HTMLDivElement>(null);
+  const siteStyles = React.useMemo(
+    () => ({ breakpoints, classes: [...library] }),
+    [library]
+  );
+  const renderInputs = React.useMemo(
+    () => ({ styleContext: { breakpoints, namedClasses: [...library] } }),
+    [library]
+  );
+  usePublishCanvasInputs(
+    root,
+    { formatVersion: 1, kind: "page", nodes: [] },
+    siteStyles,
+    renderInputs
+  );
+  return <div ref={root} />;
 }
 
 /** What a part's change writes over the styles given. */
@@ -181,11 +223,25 @@ function written(
 const row = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("the rows", () => {
-  it("list the text styles only, each with a preview and its size", () => {
-    mount();
-    const eyebrowRow = row(/^Text styles: Eyebrow, 12 \/ 1\.4/);
+  it("list the text styles only, each as its name, its Desktop size and a sample line in the style", () => {
+    const withMobile: NamedClass = {
+      ...eyebrow,
+      styles: {
+        base: { ...eyebrow.styles.base, mobile: { fontSize: "10px" } },
+      } as NodeStyles,
+    };
+    mount({ library: [card, withMobile] });
+    const eyebrowRow = row(/^Text styles: Eyebrow, 12$/);
+    expect(eyebrowRow.querySelector(".nx-vars__name")?.textContent).toBe(
+      "Eyebrow"
+    );
+    // The Desktop size alone: neither the line height nor Mobile's size.
+    expect(eyebrowRow.querySelector(".nx-vars__chip")?.textContent).toBe("12");
+    // The sample is a line of its own, under the name, in the style.
     const sample = within(eyebrowRow).getByText("The quick survey");
+    expect(sample.classList.contains("nx-site-text__preview")).toBe(true);
     expect(sample.style.textTransform).toBe("uppercase");
+    expect(sample.style.fontWeight).toBe("600");
     expect(screen.queryByRole("button", { name: /Card/ })).toBeNull();
   });
 
@@ -344,20 +400,29 @@ describe("a row's keys and menu", () => {
   });
 });
 
+/** Show one device's size in the open editor, by its switch. */
+const pickDevice = (label: string) =>
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Size" })).getByRole(
+      "radio",
+      { name: label }
+    )
+  );
+
 describe("a text style's parts", () => {
   const openParts = () => fireEvent.click(row(/^Text styles: Eyebrow/));
 
   it("sets its case", () => {
     const { writeStyles } = mount();
     openParts();
-    fireEvent.click(screen.getByRole("radio", { name: "Capitalized" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Capitalize" }));
     expect(writeStyles.mock.lastCall?.[0]).toBe("t-eyebrow");
     expect(written(writeStyles)?.base?.[BASE_BREAKPOINT]).toMatchObject({
       textTransform: "capitalize",
     });
     expect(screen.getByRole("radio", { name: "As typed" })).toBeDefined();
-    expect(screen.getByRole("radio", { name: "UPPERCASE" })).toBeDefined();
-    expect(screen.getByRole("radio", { name: "lowercase" })).toBeDefined();
+    expect(screen.getByRole("radio", { name: "Uppercase" })).toBeDefined();
+    expect(screen.getByRole("radio", { name: "Lowercase" })).toBeDefined();
   });
 
   it("takes letter spacing in em unless another unit is typed", () => {
@@ -375,18 +440,41 @@ describe("a text style's parts", () => {
   it("sets a size for each device, Desktop, Tablet and Mobile", () => {
     const { writeStyles } = mount();
     openParts();
-    const mobile = screen.getByRole("textbox", { name: "Size on Mobile" });
     expect(
       screen.getByRole("textbox", { name: "Size on Desktop" })
     ).toBeDefined();
+    pickDevice("Tablet");
     expect(
       screen.getByRole("textbox", { name: "Size on Tablet" })
     ).toBeDefined();
+    pickDevice("Mobile");
+    const mobile = screen.getByRole("textbox", { name: "Size on Mobile" });
     fireEvent.change(mobile, { target: { value: "10px" } });
     fireEvent.blur(mobile);
     expect(written(writeStyles)?.base?.mobile).toMatchObject({
       fontSize: "10px",
     });
+  });
+});
+
+describe("a text style's sample", () => {
+  it("draws the style at Desktop, Tablet and Mobile with what the canvas draws with", () => {
+    mount({ canvas: true });
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    const sample = screen.getByRole("region", {
+      name: "Sample of Eyebrow on each device",
+    });
+    expect(
+      Array.from(sample.querySelectorAll("iframe"), frame => frame.title)
+    ).toEqual(["Eyebrow on Desktop", "Eyebrow on Tablet", "Eyebrow on Mobile"]);
+  });
+
+  it("is left out where no canvas is drawn", () => {
+    mount();
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    expect(
+      screen.queryByRole("region", { name: "Sample of Eyebrow on each device" })
+    ).toBeNull();
   });
 });
 
@@ -404,6 +492,7 @@ describe("a device's own size", () => {
   it("is reset, so the device follows Desktop's size again", () => {
     const { writeStyles } = mount({ library: [withMobile] });
     fireEvent.click(row(/^Text styles: Eyebrow/));
+    pickDevice("Mobile");
     fireEvent.click(
       screen.getByRole("button", { name: "Reset the size on Mobile" })
     );
@@ -416,10 +505,11 @@ describe("a device's own size", () => {
     mount({ library: [withMobile] });
     fireEvent.click(row(/^Text styles: Eyebrow/));
     expect(
-      screen.queryByRole("button", { name: "Reset the size on Tablet" })
-    ).toBeNull();
-    expect(
       screen.queryByRole("button", { name: "Reset the size on Desktop" })
+    ).toBeNull();
+    pickDevice("Tablet");
+    expect(
+      screen.queryByRole("button", { name: "Reset the size on Tablet" })
     ).toBeNull();
   });
 });
@@ -499,7 +589,7 @@ describe("a part's own value", () => {
         /^Unlink /.test(button.getAttribute("aria-label") ?? "")
       );
     expect(unlink.map(button => button.getAttribute("aria-label"))).toEqual([
-      "Unlink Desktop",
+      "Unlink Size on Desktop",
     ]);
     fireEvent.click(unlink[0] as HTMLElement);
     // What the page drew (half of 32px), not the variable's own value.
@@ -510,17 +600,26 @@ describe("a part's own value", () => {
     });
   });
 
-  it("says Font is not set on a style that sets none, so Body font can be picked", async () => {
-    const { writeStyles } = mount();
-    fireEvent.click(row(/^Text styles: Eyebrow/));
-    const trigger = screen.getByRole("combobox", { name: /^Font, / });
-    expect(trigger.getAttribute("aria-label")).toBe("Font, Not set");
-    fireEvent.pointerDown(trigger, {
-      button: 0,
-      ctrlKey: false,
-      pointerType: "mouse",
+  it("chooses no font on a style that sets none, so Body font can be picked", async () => {
+    const { writeStyles } = mount({
+      tokens: {
+        tokens: [
+          {
+            name: "font.body",
+            kind: "fontFamily",
+            values: { light: "Inter, sans-serif" },
+          },
+        ],
+      },
     });
-    fireEvent.click(await screen.findByRole("option", { name: "Body font" }));
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    const trigger = screen.getByRole("button", { name: /^Font, / });
+    // Nothing chosen: the list marks no font, Body font among them.
+    expect(trigger.getAttribute("aria-label")).toBe("Font, Default");
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await screen.findByRole("option", { name: /^Body font \(Inter\)/ })
+    );
     expect(written(writeStyles)?.base?.[BASE_BREAKPOINT]).toMatchObject({
       fontFamily: { $token: "font.body" },
     });
@@ -535,10 +634,8 @@ describe("a part's own value", () => {
     };
     const { writeStyles } = mount({ library: [card, uncased] });
     fireEvent.click(row(/^Text styles: Eyebrow/));
-    const typed = screen.getByRole("radio", {
-      name: "As typed",
-    }) as HTMLInputElement;
-    expect(typed.checked).toBe(false);
+    const typed = screen.getByRole("radio", { name: "As typed" });
+    expect(typed.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(typed);
     expect(
       written(writeStyles, uncased.styles)?.base?.[BASE_BREAKPOINT]
@@ -612,8 +709,8 @@ describe("read-only", () => {
     expect(
       screen.getByText("You can't change this site's design.")
     ).toBeDefined();
-    const caps = screen.getByRole("radio", { name: "Capitalized" });
-    expect((caps as HTMLInputElement).disabled).toBe(true);
+    const caps = screen.getByRole("radio", { name: "Capitalize" });
+    expect(caps.closest("fieldset")?.disabled).toBe(true);
     fireEvent.click(caps);
     expect(writeStyles).not.toHaveBeenCalled();
   });
@@ -622,7 +719,7 @@ describe("read-only", () => {
 describe("a text style row's name", () => {
   it("is its own text, with no label laid over the words and sample it draws", () => {
     mount();
-    const eyebrow = row(/^Text styles: Eyebrow, 12 \/ 1\.4/);
+    const eyebrow = row(/^Text styles: Eyebrow, 12$/);
     // A label over the row would have to hold the drawn sample too, which
     // the row shows wherever it sits in the tab.
     expect(eyebrow.getAttribute("aria-label")).toBeNull();
