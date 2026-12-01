@@ -15,8 +15,11 @@
 
 import {
   resolveTokenPrefix,
+  siteTextStyles,
   tokenCustomProperty,
   type BreakpointSet,
+  type NamedClass,
+  type SiteTextEntry,
   type SiteTextRole,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
@@ -78,12 +81,15 @@ function Item({
   item,
   label,
   className,
+  describedBy,
   children,
 }: {
   readonly item: StyleGuideItem;
   /** Its name where what it draws doesn't say it; else its words name it. */
   readonly label?: string;
   readonly className?: string;
+  /** The id of a note beside the item that says more about it. */
+  readonly describedBy?: string;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const { openItem } = useStyleGuide();
@@ -92,6 +98,7 @@ function Item({
       type="button"
       className={["nx-guide__item", className].filter(Boolean).join(" ")}
       aria-label={label}
+      aria-describedby={describedBy}
       data-guide-item={item.kind}
       onClick={() => openItem(item)}
     >
@@ -113,6 +120,7 @@ function Stretched({
   name,
   nameClassName,
   nameLast = false,
+  describedBy,
   children,
 }: {
   readonly item: StyleGuideItem;
@@ -121,12 +129,14 @@ function Stretched({
   readonly name: React.ReactNode;
   readonly nameClassName?: string;
   readonly nameLast?: boolean;
+  readonly describedBy?: string;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const button = (
     <Item
       item={item}
       label={label}
+      describedBy={describedBy}
       className={["nx-guide__stretch-item", nameClassName]
         .filter(Boolean)
         .join(" ")}
@@ -276,30 +286,51 @@ function Text({
   // A text style's values, as the site's library holds them.
   const stylesOf = (id: string) =>
     library.find(entry => entry.id === id)?.styles ?? {};
+  const captionNote = React.useId();
   return (
     <Section at={1}>
       <Group heading={EDITOR_WORDS.siteText} count={kit.siteText.length}>
-        {kit.siteText.map(row => (
-          <Stretched
-            key={row.role}
-            item={{ kind: "site-text", role: row.role, fold: SITE_TEXT_FOLD }}
-            label={`${row.label}: ${row.pair}`}
-            className="nx-guide__row"
-            name={row.label}
-            nameClassName="nx-guide__muted"
-          >
+        {kit.siteText.map(row => {
+          const sample = (
             <span className="nx-guide__sample">
               <SiteTextSample
                 role={row.role}
                 label={row.label}
+                entry={row.entry}
+                library={library}
                 inputs={inputs}
               />
             </span>
-            <span className="nx-guide__value" aria-hidden="true">
-              {row.pair}
-            </span>
-          </Stretched>
-        ))}
+          );
+          const captions = row.role === "caption";
+          return (
+            <Stretched
+              key={row.role}
+              item={{ kind: "site-text", role: row.role, fold: SITE_TEXT_FOLD }}
+              label={`${row.label}: ${row.pair}`}
+              className="nx-guide__row"
+              name={row.label}
+              nameClassName="nx-guide__muted"
+              {...(captions ? { describedBy: captionNote } : {})}
+            >
+              {/* Captions' words are drawn with no picture, so a note of
+                  where they show sits under them, apart from the sample. */}
+              {captions ? (
+                <span className="nx-guide__sample-cell">
+                  {sample}
+                  <small id={captionNote} className="nx-guide__note">
+                    {STYLE_GUIDE_WORDS.captionsNote}
+                  </small>
+                </span>
+              ) : (
+                sample
+              )}
+              <span className="nx-guide__value" aria-hidden="true">
+                {row.pair}
+              </span>
+            </Stretched>
+          );
+        })}
       </Group>
       <Group heading={STYLE_GUIDE_WORDS.typeSizes} count={kit.typeSizes.length}>
         {kit.typeSizes.map(entry => (
@@ -371,16 +402,27 @@ function Text({
 function SiteTextSample({
   role,
   label,
+  entry,
+  library,
   inputs,
 }: {
   readonly role: SiteTextRole;
   readonly label: string;
+  /** The row as the site holds it: the Captions row's look is drawn from it. */
+  readonly entry: SiteTextEntry | undefined;
+  readonly library: readonly NamedClass[];
   readonly inputs: CanvasInputs;
 }): React.JSX.Element {
   const words = role === "body" ? STYLE_GUIDE_WORDS.bodySample : label;
   const node = React.useMemo(
-    () => siteTextNode(role, `nx-guide-text-${role}`, words),
-    [role, words]
+    () =>
+      siteTextNode(
+        role,
+        `nx-guide-text-${role}`,
+        words,
+        role === "caption" ? siteTextStyles(role, entry, library) : undefined
+      ),
+    [role, words, entry, library]
   );
   return <GuideBlock node={node} inputs={inputs} />;
 }

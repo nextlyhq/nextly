@@ -129,6 +129,32 @@ describe("the style guide's sections", () => {
     }
   });
 
+  it("draws the Captions row's words in its own look, with a note of where captions show", () => {
+    const tokens = { tokens: [], siteText: { caption: { fontSize: "13px" } } };
+    render(
+      <StyleGuideBody
+        kit={guideKit(tokens as never, [], "light")}
+        inputs={inputsWith([])}
+        tokenPrefix={undefined}
+      />
+    );
+    const item = screen.getByRole("button", { name: /^Captions:/ });
+    const sample = item
+      .closest(".nx-guide__stretch")
+      ?.querySelector<HTMLElement>(".nx-guide__sample");
+    expect(sample?.textContent).toContain("Captions");
+    // Drawn wearing the row's own look, not Body's.
+    expect(sample?.innerHTML).toMatch(/font-size:\s*13px/);
+    // The note is an element of its own: not part of the drawn sample, nor
+    // of the item's name, and it describes the item.
+    const note = screen.getByText("Captions show under pictures");
+    expect(sample?.contains(note)).toBe(false);
+    expect(item.getAttribute("aria-label")).not.toMatch(/pictures/);
+    expect(item.getAttribute("aria-describedby")).toBe(note.id);
+    // No other row carries it.
+    expect(screen.getAllByText("Captions show under pictures")).toHaveLength(1);
+  });
+
   it("reads a renamed radius and shadow by the variable they were written under", () => {
     const tokens = {
       tokens: [

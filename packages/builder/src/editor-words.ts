@@ -463,6 +463,8 @@ export const STYLE_GUIDE_WORDS = {
   default: "Default",
   /** What a Default text row draws its sample in. */
   bodySample: "Body text reads like this, at the size your page uses.",
+  /** Beside the Captions row, whose words are drawn without a picture. */
+  captionsNote: "Captions show under pictures",
   /** Said while the canvas's inputs aren't drawn yet. */
   loading: "Reading your kit…",
   empty: "Nothing here yet.",

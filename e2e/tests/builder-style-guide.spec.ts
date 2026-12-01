@@ -4,8 +4,9 @@
  * - "Style guide" in Design's header replaces the canvas with the kit:
  *   colors by group with light and dark values, Default text, type sizes,
  *   text styles at each device, block styles in every state, shared
- *   styles, spacing steps, spacing, radius and shadows. Close brings the
- *   page back with the same block selected.
+ *   styles, spacing steps, spacing, radius and shadows. Captions are drawn
+ *   in their own look, with a note that they show under pictures. Close
+ *   brings the page back with the same block selected.
  * - A color changed in Design with the guide open shows in the guide.
  * - The guide follows the page preview into Dark.
  * - A type size, a Default text row, a text style, a shared style, a
@@ -73,6 +74,7 @@ const TOKENS = {
       values: { light: "0 8px 24px rgba(0, 0, 0, 0.18)" },
     },
   ],
+  siteText: { caption: { fontSize: "13px" } },
 };
 
 const CLASSES = [
@@ -195,6 +197,18 @@ test.describe("the style guide", () => {
     // One entry for each thing in the kit.
     await expect(item(page, "Sky light #38BDF8 dark #0EA5E9")).toHaveCount(1);
     await expect(item(page, "Heading 2:")).toHaveCount(1);
+    // Captions' words, drawn in the Captions row's look with no picture,
+    // and a note apart from them says where captions show.
+    const captions = item(page, "Captions:");
+    await expect(captions).toHaveCount(1);
+    await expect(captions).toHaveAccessibleDescription(
+      "Captions show under pictures"
+    );
+    await expect(
+      kit(page)
+        .locator(".nx-guide__stretch", { has: captions })
+        .locator(".nx-guide__sample p")
+    ).toHaveCSS("font-size", "13px");
     await expect(item(page, "Guide display:")).toHaveCount(1);
     const headline = item(page, "Guide headline:");
     await expect(headline).toHaveCount(1);

@@ -72,6 +72,8 @@ html, body { margin: 0; background: ${ground}; }
   align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};
 }
 .nx-guide__sample { min-width: 0; overflow: hidden; }
+.nx-guide__sample-cell { display: grid; gap: 2px; min-width: 0; }
+.nx-guide__note { color: ${muted}; font-size: 11.5px; }
 .nx-guide__stretch { position: relative; }
 .nx-guide__stretch .nx-guide__stretch-item { position: static; outline: none; }
 .nx-guide__stretch-item::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }

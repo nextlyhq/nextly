@@ -72,11 +72,16 @@ function linkParagraph(words: string): unknown {
 /**
  * The block a Default text row's look shows on: a heading of its level, a
  * Button, a link in a line of text, or a line of text.
+ *
+ * A caption's look is written on `figcaption`, which only an Image with a
+ * picture draws, so the Captions row's words are a line of text wearing the
+ * row's own look, handed in as `look`.
  */
 export function siteTextNode(
   role: SiteTextRole,
   id: string,
-  words: string
+  words: string,
+  look?: NodeStyles
 ): BlockNode {
   if (role.startsWith("h")) {
     return guideNode("core/heading", id, {
@@ -89,6 +94,12 @@ export function siteTextNode(
   if (role === "link") {
     return guideNode("core/text", id, {
       props: { text: linkParagraph(words) },
+    });
+  }
+  if (role === "caption") {
+    return guideNode("core/text", id, {
+      props: { text: paragraph(words) },
+      ...(look === undefined ? {} : { styles: look }),
     });
   }
   return guideNode("core/text", id, { props: { text: paragraph(words) } });
