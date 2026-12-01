@@ -12,6 +12,8 @@
  * @module starter-values
  */
 import {
+  resolveTokenPrefix,
+  tokenCustomProperty,
   tokenDisplayLabel,
   tokenIdentity,
   type SiteToken,
@@ -342,10 +344,47 @@ export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
   starter: StarterValuesSource | undefined
 ): T {
   if (!ticked || starter === undefined) return applied;
+  const named = namedByTheRest(applied, starter.values);
   return {
     ...applied,
-    tokens: withoutStarters(applied.tokens, starter.values),
+    tokens: withoutStarters(
+      applied.tokens,
+      starter.values.filter(token => !named(tokenIdentity(token)))
+    ),
   };
+}
+
+/**
+ * Whether anything an import leaves, beside the starter values themselves,
+ * names a variable: another variable through `var()`, or a text style or a
+ * Default text row by its `$token`. Such a starter value stays, so nothing
+ * the import stores names a variable it removed.
+ */
+function namedByTheRest(
+  applied: { readonly tokens: SiteTokenSet },
+  starter: readonly SiteToken[]
+): (identity: string) => boolean {
+  const starters = new Set(starter.map(tokenIdentity));
+  const { prefix } = resolveTokenPrefix(applied.tokens.prefix);
+  // The stored order lists identities, and names nothing a page reads.
+  const { order: _order, ...set } = applied.tokens;
+  const rest = JSON.stringify({
+    ...applied,
+    tokens: {
+      ...set,
+      tokens: set.tokens.filter(token => !starters.has(tokenIdentity(token))),
+    },
+  });
+  const whole = (text: string) =>
+    new RegExp(`${escaped(text)}(?![a-z0-9-])`, "i");
+  return identity =>
+    rest.includes(JSON.stringify(identity)) ||
+    whole(tokenCustomProperty(identity, prefix)).test(rest);
+}
+
+/** `text` as a regular expression matching it literally. */
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** What the variables view hands its rows for the starter values. */

@@ -14,7 +14,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { addStarterValues, listedWhileUsed } from "./starter-values";
+import {
+  addStarterValues,
+  listedWhileUsed,
+  withoutStartersIf,
+} from "./starter-values";
 import { TokensPanel } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, type VariableEntry } from "./tokens-studio";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
@@ -342,5 +346,54 @@ describe("the one-click add in an empty Radius group", () => {
       />
     );
     expect(screen.queryByRole("button", { name: ADD })).toBeNull();
+  });
+});
+
+describe("removing the starter values on import", () => {
+  const site: SiteTokenSet = {
+    tokens: [...STARTER],
+    order: ["space.m", "radius.round"],
+  };
+
+  it("removes only the starter values nothing the import brings names", () => {
+    const applied = {
+      tokens: {
+        ...site,
+        tokens: [
+          ...site.tokens,
+          // An imported variable naming a starter value through var().
+          {
+            name: "space.gutter",
+            kind: "dimension" as const,
+            values: { light: "calc(var(--site-space-l) * 2)" },
+          },
+        ],
+      },
+      // An imported text style naming another.
+      classes: {
+        add: [
+          {
+            id: "lead",
+            styles: { base: { base: { padding: { $token: "space.m" } } } },
+          },
+        ],
+      },
+    };
+    const kept = withoutStartersIf(applied, true, {
+      values: STARTER,
+    }).tokens.tokens.map(token => token.name);
+
+    expect(kept).toEqual(
+      expect.arrayContaining(["space.m", "space.l", "space.gutter"])
+    );
+    expect(kept).not.toContain("radius.round");
+    expect(kept).not.toContain("space.xs");
+  });
+
+  it("removes nothing unticked", () => {
+    const applied = { tokens: site };
+    expect(withoutStartersIf(applied, false, { values: STARTER })).toBe(
+      applied
+    );
   });
 });

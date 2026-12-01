@@ -122,6 +122,8 @@ test("a Design size typed slowly is drawn on the canvas before the field is left
         // listed only while something uses it.
         { name: "space.gutter", kind: "dimension", values: { light: "16px" } },
       ],
+      // First in the Spacing list, so it is on the list's first page.
+      order: ["space.gutter"],
     });
     await openNewPage(page);
     await expect

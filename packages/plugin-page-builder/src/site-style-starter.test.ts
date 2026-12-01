@@ -198,6 +198,22 @@ describe("the new-site rule", () => {
     expect(suppliesStarterGroups(radius.tokens)).toBe(true);
     expect(firstTokensOf(key, radius)()).toBeUndefined();
     expect(firstTokensOf(key, steps)()).toBeUndefined();
+    // A host's own value under a starter's code name, in no group, stays
+    // the host's: that one starter value isn't seeded over it.
+    const ownM = {
+      tokens: {
+        tokens: [
+          {
+            name: "space.m",
+            kind: "dimension" as const,
+            values: { light: "20px" },
+          },
+        ],
+      },
+    };
+    const seeded = firstTokensOf(key, ownM)();
+    expect(seeded?.tokens.map(token => token.name)).not.toContain("space.m");
+    expect(seeded?.tokens).toHaveLength(11);
     // CONTROL: a host supplying other variables still seeds.
     expect(firstTokensOf(key, colour)()).toEqual({
       tokens: STARTER_DESIGN_VALUES,

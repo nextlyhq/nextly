@@ -39,6 +39,7 @@
  */
 import {
   codeNameOf,
+  tokenIdentity,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
@@ -127,16 +128,27 @@ const FOUND = new WeakMap<object, boolean>();
 /**
  * The `tokens` field's default for the definition `key`: the starter values
  * while this boot found the site new and the host's code supplies none of
- * them, nothing otherwise. Read by core only when it creates the record.
+ * their groups, nothing otherwise. A starter value whose code name the
+ * host's code already gives is left out, so the host's value is never
+ * stored over. Read by core only when it creates the record.
  */
 export function firstTokensOf(
   key: object,
   defaults: SiteStyleData | undefined
 ): () => SiteTokenSet | undefined {
-  return () =>
-    FOUND.get(key) === true && !suppliesStarterGroups(defaults?.tokens)
-      ? { tokens: STARTER_DESIGN_VALUES.map(token => ({ ...token })) }
-      : undefined;
+  return () => {
+    if (FOUND.get(key) !== true || suppliesStarterGroups(defaults?.tokens)) {
+      return undefined;
+    }
+    const supplied = new Set(
+      (defaults?.tokens?.tokens ?? []).map(tokenIdentity)
+    );
+    return {
+      tokens: STARTER_DESIGN_VALUES.filter(
+        token => !supplied.has(tokenIdentity(token))
+      ).map(token => ({ ...token })),
+    };
+  };
 }
 
 /** What the boot step reads and writes through. */
