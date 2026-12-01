@@ -328,6 +328,24 @@ describe("a style's sample", () => {
     await waitFor(() => expect(frame?.style.height).toBe(`${height}px`));
   });
 
+  it("is never shorter than its tiles, where they are taller than the canvas window", async () => {
+    const canvas = canvasInFrame("");
+    const { container } = render(
+      <StyleSample {...props} canvasRoot={canvas.root} />
+    );
+    const frame = container.querySelector<HTMLIFrameElement>(
+      "iframe.nx-style-sample__frame"
+    );
+    const view = frame?.contentWindow as (Window & typeof globalThis) | null;
+    if (view === null || view === undefined) throw new Error("no frame window");
+    const tall = (canvas.doc.defaultView?.innerHeight ?? 0) + 400;
+    // The tiles as tall as a browser would lay them out.
+    view.HTMLElement.prototype.getBoundingClientRect = () =>
+      ({ height: tall }) as DOMRect;
+    loadedFrame(container);
+    await waitFor(() => expect(frame?.style.height).toBe(`${tall}px`));
+  });
+
   it("is drawn in the mode the canvas shows the page in", async () => {
     const canvas = canvasInFrame("");
     canvas.doc.documentElement.setAttribute(DARK_MODE_ATTRIBUTE, "dark");

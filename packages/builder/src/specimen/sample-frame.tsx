@@ -235,14 +235,19 @@ export interface SampleFrameProps {
  * The frame element's size and scheme: laid out in the canvas's viewport
  * (the device's width and the canvas window's height), so `vw` and `vh`
  * answer as they do on the canvas and never follow the sample's own
- * height; without a canvas frame, the panel's width and the tiles' height.
+ * height, and never shorter than the tiles, so every tile shows; without
+ * a canvas frame, the panel's width and the tiles' height. A tile's block
+ * is capped, so the tiles' height can't follow a block sized in `vh`.
  */
 function frameStyle(
   viewport: CanvasViewport | undefined,
   contentHeight: number | undefined,
   dark: boolean
 ): React.CSSProperties {
-  const height = viewport?.height ?? contentHeight;
+  const height =
+    viewport === undefined
+      ? contentHeight
+      : Math.max(viewport.height, contentHeight ?? 0);
   return {
     width: viewport === undefined ? "100%" : `${viewport.width}px`,
     ...(height === undefined ? {} : { height: `${height}px` }),
