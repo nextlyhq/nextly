@@ -335,7 +335,7 @@ function isLinked(props: ContainerProps): boolean {
  * (`styles-linked-position`), and the editor asks it to say so beside
  * Position, so the page and the panel agree on which blocks those are.
  */
-export function drawsStretchedLink(
+export function isStretchedLinkContainer(
   definition: AnyBlockDefinition | undefined,
   props: ContainerProps
 ): boolean {

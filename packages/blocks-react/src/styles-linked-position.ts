@@ -27,7 +27,7 @@ import {
   type StyleValues,
 } from "@nextlyhq/blocks-engine";
 
-import { drawsStretchedLink } from "./blocks/container";
+import { isStretchedLinkContainer } from "./blocks/container";
 import type { BlockResolver } from "./resolver";
 
 /** The Position a linked container is drawn with in place of Default. */
@@ -96,7 +96,7 @@ function positionedNode(node: BlockNode, blocks: BlockResolver): BlockNode {
   let next = node;
   if (
     node.styles !== undefined &&
-    drawsStretchedLink(blocks.get(node.type), node.props)
+    isStretchedLinkContainer(blocks.get(node.type), node.props)
   ) {
     const styles = positionedStyles(node.styles);
     if (styles !== node.styles) next = { ...next, styles };
