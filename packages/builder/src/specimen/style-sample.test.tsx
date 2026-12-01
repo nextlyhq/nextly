@@ -21,6 +21,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { useBlockEnvironment } from "@nextlyhq/blocks-react/environment";
+import { createStandaloneContext } from "@nextlyhq/blocks-react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import * as React from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -28,7 +29,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 
 import { sampleNodeId, type SampleRender } from "./sample-document";
-import { StyleSample, type StyleSampleProps } from "./style-sample";
+import {
+  sampleContext,
+  StyleSample,
+  type StyleSampleProps,
+} from "./style-sample";
 
 /** A block that says which document it measures in. */
 function EnvironmentProbe(): React.JSX.Element {
@@ -344,6 +349,16 @@ describe("a style's sample", () => {
       ({ height: tall }) as DOMRect;
     loadedFrame(container);
     await waitFor(() => expect(frame?.style.height).toBe(`${tall}px`));
+  });
+
+  it("hands its renderer one context per context the host gives, with the diagnostics on", () => {
+    const canvasContext = createStandaloneContext({});
+    const first = sampleContext(canvasContext);
+    // The same value on every render, so a block's output the renderer keeps
+    // per context is kept between renders.
+    expect(sampleContext(canvasContext)).toBe(first);
+    expect(first).toMatchObject({ diagnostics: true });
+    expect(sampleContext(createStandaloneContext({}))).not.toBe(first);
   });
 
   it("is drawn in the mode the canvas shows the page in", async () => {

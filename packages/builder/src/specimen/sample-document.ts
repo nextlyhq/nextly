@@ -57,6 +57,44 @@ export function standInBlock(blockType: string, id: string): BlockNode {
   };
 }
 
+/** What a container a sample draws holds when its type says nothing. */
+const SAMPLE_CONTENT = ["core/heading", "core/text"] as const;
+
+/**
+ * What a sample block holds, so a container's style has an area to paint
+ * and its text shows: the children its type's example gives; else the
+ * blocks its type starts a new one with; else, where it takes any block, a
+ * heading and text. Nothing for a block with no children, or one that takes
+ * only certain blocks and names none to start with.
+ */
+function sampleSlots(
+  blockType: string,
+  id: string
+): Record<string, BlockNode[]> | undefined {
+  const definition = getBlock(blockType);
+  const example = definition?.example.slots;
+  if (example !== undefined) return structuredClone(example);
+  const children = definition?.slots?.children;
+  if (children === undefined) return undefined;
+  const starts =
+    children.defaultBlock?.map(each => ({
+      type: each.type,
+      props: each.props,
+    })) ??
+    (children.allow === undefined
+      ? SAMPLE_CONTENT.map(type => ({ type, props: undefined }))
+      : []);
+  if (starts.length === 0) return undefined;
+  return {
+    children: starts.map((start, at) => {
+      const block = standInBlock(start.type, `${id}-${at}`);
+      return start.props === undefined
+        ? block
+        : { ...block, props: { ...block.props, ...start.props } };
+    }),
+  };
+}
+
 /** The style a sample shows: by id, with the values being edited. */
 export interface SampleEdit {
   /** The style's id in the site's library. */
@@ -71,8 +109,8 @@ export interface SampleEdit {
 
 /**
  * One block of the type per state, in the order given, each wearing the
- * style; a block of an own look wears no style, which is how a block shows
- * its type's own look.
+ * style and holding what it holds (`sampleSlots`); a block of an own look
+ * wears no style, which is how a block shows its type's own look.
  */
 export function sampleDocument(
   edit: Pick<SampleEdit, "id" | "blockType" | "own">,
@@ -81,10 +119,15 @@ export function sampleDocument(
   return {
     formatVersion: 1,
     kind: "page",
-    nodes: states.map(state => ({
-      ...standInBlock(edit.blockType, sampleNodeId(state)),
-      ...(edit.own ? {} : { classes: [edit.id] }),
-    })),
+    nodes: states.map(state => {
+      const id = sampleNodeId(state);
+      const slots = sampleSlots(edit.blockType, id);
+      return {
+        ...standInBlock(edit.blockType, id),
+        ...(edit.own ? {} : { classes: [edit.id] }),
+        ...(slots === undefined ? {} : { slots }),
+      };
+    }),
   };
 }
 
