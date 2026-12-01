@@ -173,27 +173,30 @@ export function ReleaseAttentionStrip({
                 )
               : null;
           return (
-            <li
-              key={release.id}
-              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
-            >
-              <ReleaseStatusBadge status={status} />
-              <Link
-                href={buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })}
-                className={LINK_CLASS}
-              >
-                {release.title}
-              </Link>
-              <span className="text-muted-foreground">
-                <span aria-hidden="true">· </span>
-                {when}
+            // The state and the name on one line, and when and why on a
+            // quieter line under them: on a narrow screen a run of "·"
+            // pieces wraps with its separators at the start of a line.
+            <li key={release.id} className="flex flex-col gap-0.5 text-sm">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <ReleaseStatusBadge status={status} />
+                <Link
+                  href={buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })}
+                  className={LINK_CLASS}
+                >
+                  {release.title}
+                </Link>
               </span>
-              {reason ? (
-                <span className="text-foreground">
-                  <span aria-hidden="true">· </span>
-                  {reason}
-                </span>
-              ) : null}
+              <span className="text-xs text-muted-foreground">
+                {when}
+                {reason ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-medium text-foreground">
+                      {reason}
+                    </span>
+                  </>
+                ) : null}
+              </span>
             </li>
           );
         })}
