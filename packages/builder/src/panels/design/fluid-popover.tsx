@@ -4,12 +4,10 @@
  * to 20px at 1280px"), "Change range", and the site's two screen sizes the
  * sizes grow between, "Starts growing at" and "Stops growing at".
  *
- * Two ways in. A variable's size has a Fixed / Fluid switch, and on Fluid
- * its two sizes are written as each is left ({@link FluidSizeFields}).
- * Default text and a text style offer "Fluid…" ({@link FluidButton}), which
- * opens the two sizes in place and stores them with "Make fluid". A value
- * written by hand starts from its nearest two sizes, and making it fluid
- * converts it.
+ * Every size editor (a variable's, a Default text row's, a text style's)
+ * has a Fixed / Fluid switch, and on Fluid its two sizes are written as each
+ * is left ({@link FluidSizeFields}). A value written by hand starts from its
+ * nearest two sizes, and making it fluid converts it.
  *
  * "Change range" opens the site's screen sizes in a popup beside the editor
  * it is pressed in: the same fields as the Text tab's box, so the range has
@@ -18,13 +16,7 @@
  * @module fluid-popover
  */
 import { isFluidSize } from "@nextlyhq/blocks-engine";
-import {
-  Button,
-  Input,
-  Popover,
-  PopoverAnchor,
-  PopoverTrigger,
-} from "@nextlyhq/ui";
+import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { FLUID_WORDS, fluidSentence } from "../../editor-words";
@@ -247,72 +239,6 @@ export function FluidSizeFields({
       {readOnly || hook.onRange === undefined ? null : (
         <RangeLink range={range} onRange={hook.onRange} />
       )}
-    </div>
-  );
-}
-
-/** "Fluid…", and its two sizes under it while it is open. */
-export function FluidButton({ hook }: { hook: FluidHook }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className="nx-vars__link nx-vars-editor__fluid"
-        aria-expanded={open}
-        onClick={() => setOpen(current => !current)}
-      >
-        Fluid…
-      </button>
-      {open ? <FluidForm hook={hook} onDone={() => setOpen(false)} /> : null}
-    </>
-  );
-}
-
-/** The two sizes, what they make, and "Make fluid". */
-function FluidForm({
-  hook,
-  onDone,
-}: {
-  hook: FluidHook;
-  onDone: () => void;
-}): React.JSX.Element {
-  const range = hook.range ?? DEFAULT_FLUID_RANGE;
-  const start = startingSizes(hook, range);
-  const [small, setSmall] = React.useState(String(start.small));
-  const [large, setLarge] = React.useState(String(start.large));
-  const ready = readySizes(small, large);
-  return (
-    <div className="nx-fluid" role="group" aria-label="Fluid size">
-      <SizePair
-        small={small}
-        large={large}
-        readOnly={false}
-        onSmall={setSmall}
-        onLarge={setLarge}
-      />
-      <p className="nx-fluid__said" role="status">
-        {ready === undefined
-          ? FLUID_WORDS.typeTwo
-          : fluidSentence(ready.small, ready.large, range)}
-      </p>
-      {hook.onRange === undefined ? null : (
-        <RangeLink range={range} onRange={hook.onRange} />
-      )}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className="nx-vars-editor__button"
-        disabled={ready === undefined}
-        onClick={() => {
-          if (ready === undefined) return;
-          hook.onFluid(ready);
-          onDone();
-        }}
-      >
-        Make fluid
-      </Button>
     </div>
   );
 }
