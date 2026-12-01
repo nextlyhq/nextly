@@ -77,7 +77,7 @@ import {
   type TextStyleOption,
 } from "./text-style-choice";
 import { TextStyleEditor } from "./text-style-editor";
-import { textStyleDevices } from "./text-style-parts";
+import { textStyleDevices, textStyleTiers } from "./text-style-parts";
 import {
   duplicateTextStylePlan,
   fluidTextStyleSizePlan,
@@ -625,6 +625,7 @@ function RowEditor({
       tokens={panel.tokens}
       mode={panel.mode}
       devices={textStyleDevices(panel.breakpoints)}
+      tiers={textStyleTiers(panel.breakpoints)}
       heldBy={heldBy}
       onRename={next =>
         runPlan(panel.onEditClasses, existing =>

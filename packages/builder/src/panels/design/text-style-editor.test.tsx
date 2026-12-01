@@ -152,10 +152,14 @@ function mount(
     styles?: NodeStyles;
     sample?: boolean;
     readOnly?: boolean;
+    tokens?: SiteTokenSet;
+    mode?: "light" | "dark";
   } = {}
 ) {
   const writes: NodeStyles[] = [];
-  const onRename = vi.fn(async (_name: string) => undefined);
+  const onRename = vi.fn(
+    async (_name: string): Promise<string | undefined> => undefined
+  );
   let shown: NodeStyles = options.styles ?? EYEBROW_STYLES;
   function Host(): React.JSX.Element {
     const [styles, setStyles] = React.useState(shown);
@@ -177,8 +181,8 @@ function mount(
           id={eyebrow.id}
           name="Eyebrow"
           styles={styles}
-          tokens={TOKENS}
-          mode="light"
+          tokens={options.tokens ?? TOKENS}
+          mode={options.mode ?? "light"}
           devices={textStyleDevices(breakpoints)}
           heldBy={options.readOnly === true ? "Locked." : undefined}
           write={write}
@@ -273,6 +277,19 @@ describe("each control writes the stored style", () => {
     expect(onRename.mock.calls).toEqual([["Kicker"]]);
   });
 
+  it("Name tries a refused name again, once the refusal is in", async () => {
+    const { onRename } = mount();
+    onRename.mockResolvedValue("A text style is already called Kicker.");
+    const field = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(field, { target: { value: "Kicker" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(
+      await screen.findByText("A text style is already called Kicker.")
+    ).toBeDefined();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename.mock.calls).toEqual([["Kicker"], ["Kicker"]]);
+  });
+
   it("Font, from the grouped picker", async () => {
     const { lastBase } = mount({
       styles: { base: { [BASE_BREAKPOINT]: { fontSize: "13px" } } },
@@ -286,6 +303,23 @@ describe("each control writes the stored style", () => {
     expect(lastBase()).toMatchObject({
       fontFamily: { $token: "font.heading" },
     });
+  });
+
+  it("Font, named in the mode the panel previews, as the sample draws it", async () => {
+    mount({
+      mode: "dark",
+      tokens: {
+        tokens: [
+          {
+            name: "font.body",
+            kind: "fontFamily",
+            values: { light: "Georgia, serif", dark: "Lora, serif" },
+          },
+        ],
+      },
+    });
+    const trigger = screen.getByRole("button", { name: /^Font, / });
+    expect(trigger.getAttribute("aria-label")).toBe("Font, Body font (Lora)");
   });
 
   it("Size on Desktop", () => {

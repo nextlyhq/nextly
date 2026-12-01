@@ -46,6 +46,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { CanvasTokenModeProvider } from "../../canvas/prefers-dark";
 import {
   sameAsDevice,
   TEXT_STYLE_EDITOR_WORDS as WORDS,
@@ -75,6 +76,7 @@ import {
   TEXT_STYLE_BASE,
   TEXT_STYLE_CASES,
   type TextStyleDevice,
+  type TextStyleTier,
 } from "./text-style-parts";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChip, VariableChoice } from "./variable-choice";
@@ -105,6 +107,11 @@ export interface TextStyleEditorProps {
   /** The mode the panel reads a variable's value in. */
   readonly mode?: TokenMode | undefined;
   readonly devices: readonly TextStyleDevice[];
+  /**
+   * Every width tier the site's sheet writes, in cascade order, which says
+   * what a device with no size of its own draws. Absent, the devices'.
+   */
+  readonly tiers?: readonly TextStyleTier[] | undefined;
   /** Rename the style: the refusal in words, or nothing. Absent: shown only. */
   readonly onRename?:
     | ((name: string) => Promise<string | undefined>)
@@ -174,6 +181,7 @@ export function TextStyleEditor(
   };
   const at = (property: string): StyleValue | undefined =>
     partAt(props.styles, TEXT_STYLE_BASE, property);
+  const tiers = props.tiers ?? tiersOf(props.devices);
   const sizeWords = (value: StyleValue | undefined): string =>
     pairWords(
       valueText(value, props.tokens ?? { tokens: [] }, props.mode ?? "light"),
@@ -188,7 +196,9 @@ export function TextStyleEditor(
         name={props.name}
         readOnly={readOnly || props.onRename === undefined}
         onRename={name =>
-          void props.onRename?.(name).then(answer => setRefusal(answer ?? null))
+          (props.onRename?.(name) ?? Promise.resolve(undefined)).then(answer =>
+            setRefusal(answer ?? null)
+          )
         }
       />
       {props.heldBy === undefined ? null : (
@@ -200,6 +210,7 @@ export function TextStyleEditor(
           name={props.name}
           styles={props.styles}
           devices={props.devices}
+          tiers={tiers}
           source={props.sample}
           sizeWords={sizeWords}
         />
@@ -207,11 +218,13 @@ export function TextStyleEditor(
       <FontPart
         value={at("fontFamily")}
         tokens={props.tokens}
+        mode={props.mode ?? "light"}
         readOnly={readOnly}
         onValue={value => set(TEXT_STYLE_BASE, "fontFamily", value)}
       />
       <SizeParts
         props={props}
+        tiers={tiers}
         readOnly={readOnly}
         set={set}
         sizeWords={sizeWords}
@@ -269,6 +282,7 @@ export function TextStyleEditor(
           value={at("fontWeight")}
           font={at("fontFamily")}
           tokens={props.tokens}
+          mode={props.mode ?? "light"}
           readOnly={readOnly}
           onValue={value => set(TEXT_STYLE_BASE, "fontWeight", value)}
         />
@@ -287,6 +301,15 @@ export function TextStyleEditor(
   );
 }
 
+/** The devices as the tiers they stand for, where no tiers are handed in. */
+function tiersOf(devices: readonly TextStyleDevice[]): TextStyleTier[] {
+  return devices.map(device => ({
+    id: device.id,
+    label: device.label,
+    maxWidth: device.id === TEXT_STYLE_BASE ? undefined : device.preview,
+  }));
+}
+
 /** The style's name, renamed when the field is left or Enter is pressed. */
 function NamePart({
   name,
@@ -295,12 +318,14 @@ function NamePart({
 }: {
   name: string;
   readOnly: boolean;
-  onRename: (name: string) => void;
+  /** Rename it; settled once the store has answered. */
+  onRename: (name: string) => Promise<void>;
 }): React.JSX.Element {
   const id = React.useId();
   const [draft, setDraft] = useDraft(name);
-  // The name last sent, so Enter and then leaving the field rename once
-  // while the new name is still on its way back.
+  // The name on its way, so Enter and then leaving the field rename once;
+  // let go once the store answers, so a refused name can be tried again
+  // and an undone one typed again.
   const sent = React.useRef<string | null>(null);
   const commit = (typed: string): void => {
     const next = typed.trim();
@@ -310,7 +335,9 @@ function NamePart({
     }
     if (next === sent.current) return;
     sent.current = next;
-    onRename(next);
+    void onRename(next).finally(() => {
+      if (sent.current === next) sent.current = null;
+    });
   };
   return (
     <div className="nx-vars-editor__field">
@@ -342,6 +369,7 @@ function DeviceSamples({
   name,
   styles,
   devices,
+  tiers,
   source,
   sizeWords,
 }: {
@@ -349,6 +377,7 @@ function DeviceSamples({
   name: string;
   styles: NodeStyles;
   devices: readonly TextStyleDevice[];
+  tiers: readonly TextStyleTier[];
   source: TextStyleSampleSource;
   sizeWords: (value: StyleValue | undefined) => string;
 }): React.JSX.Element {
@@ -362,7 +391,7 @@ function DeviceSamples({
         {WORDS.sample}
       </span>
       {devices.map(device => {
-        const followed = followedSize(styles, devices, device.id);
+        const followed = followedSize(styles, tiers, device.id);
         const size = sizeWords(
           followed?.value ?? partAt(styles, device.id, "fontSize")
         );
@@ -402,12 +431,14 @@ function DeviceSamples({
  */
 function SizeParts({
   props,
+  tiers,
   readOnly,
   set,
   sizeWords,
   onRefused,
 }: {
   props: TextStyleEditorProps;
+  tiers: readonly TextStyleTier[];
   readOnly: boolean;
   set: (breakpoint: string, property: string, value: StyleValue | null) => void;
   sizeWords: (value: StyleValue | undefined) => string;
@@ -419,7 +450,7 @@ function SizeParts({
   const device =
     props.devices.find(each => each.id === chosen) ?? props.devices[0];
   if (device === undefined) return null;
-  const followed = followedSize(props.styles, props.devices, device.id);
+  const followed = followedSize(props.styles, tiers, device.id);
   return (
     <div className="nx-vars-editor__field nx-text-styles__sizes">
       <div className="nx-text-styles__sizes-head">
@@ -570,11 +601,14 @@ function ResetPart({
 function FontPart({
   value,
   tokens,
+  mode,
   readOnly,
   onValue,
 }: {
   value: StyleValue | undefined;
   tokens: SiteTokenSet | undefined;
+  /** The mode the panel previews in, which a font variable is read in. */
+  mode: TokenMode;
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
 }): React.JSX.Element {
@@ -590,25 +624,29 @@ function FontPart({
         <CommitInput
           id={id}
           label={WORDS.font}
-          value={fontWords(value, tokens)}
+          value={fontWords(value, tokens, mode)}
           readOnly
           onCommit={() => undefined}
         />
       ) : (
-        <FontFamilyField
-          id={id}
-          labelledBy={labelId}
-          stored={value}
-          tokens={tokens}
-          faces={fonts?.faces}
-          fromCode={fonts?.fromCode ?? []}
-          onCommit={next => {
-            if (next !== null) onValue(next);
-          }}
-          {...(fonts?.onManageFonts === undefined
-            ? {}
-            : { onManageFonts: fonts.onManageFonts })}
-        />
+        // The picker reads a font variable in the mode the panel previews,
+        // as the sample draws it, so Unlink keeps the family on screen.
+        <CanvasTokenModeProvider value={mode}>
+          <FontFamilyField
+            id={id}
+            labelledBy={labelId}
+            stored={value}
+            tokens={tokens}
+            faces={fonts?.faces}
+            fromCode={fonts?.fromCode ?? []}
+            onCommit={next => {
+              if (next !== null) onValue(next);
+            }}
+            {...(fonts?.onManageFonts === undefined
+              ? {}
+              : { onManageFonts: fonts.onManageFonts })}
+          />
+        </CanvasTokenModeProvider>
       )}
     </div>
   );
@@ -617,11 +655,12 @@ function FontPart({
 /** A stored font in words, for a style shown but not changed. */
 function fontWords(
   value: StyleValue | undefined,
-  tokens: SiteTokenSet | undefined
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
 ): string {
   if (value === undefined) return "";
   return isTokenRef(value)
-    ? (valueText(value, tokens ?? { tokens: [] }, "light") ?? value.$token)
+    ? (valueText(value, tokens ?? { tokens: [] }, mode) ?? value.$token)
     : plain(value);
 }
 
@@ -785,12 +824,13 @@ function weightWords(key: string): string {
  */
 function useFontWeights(
   font: StyleValue | undefined,
-  tokens: SiteTokenSet | undefined
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
 ): ReadonlySet<number> | undefined {
   const fonts = React.useContext(FontChoicesContext);
   if (font === undefined || fonts?.faces === undefined) return undefined;
   const stack = isTokenRef(font)
-    ? valueText(font, tokens ?? { tokens: [] }, "light")
+    ? valueText(font, tokens ?? { tokens: [] }, mode)
     : plain(font);
   const family = stack === undefined ? undefined : firstFamily(stack);
   if (family === undefined) return undefined;
@@ -810,16 +850,18 @@ function WeightPart({
   value,
   font,
   tokens,
+  mode,
   readOnly,
   onValue,
 }: {
   value: StyleValue | undefined;
   font: StyleValue | undefined;
   tokens: SiteTokenSet | undefined;
+  mode: TokenMode;
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
 }): React.JSX.Element {
-  const own = useFontWeights(font, tokens);
+  const own = useFontWeights(font, tokens, mode);
   const current = weightKey(value);
   const shown = weightWords(current);
   return (

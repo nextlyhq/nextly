@@ -45,6 +45,7 @@ import { builtinEnvironments } from "vitest/runtime";
 
 import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
+import { withoutStarterValues } from "./site-without-starter";
 
 /** Where the editor's writes and reads are routed: the test database. */
 const database = vi.hoisted(() => ({
@@ -332,6 +333,8 @@ describe.each(getConfiguredTestDialects())(
         createTestNextly({ dialect, plugins: [pageBuilder()] })
       );
       current = nextly;
+      // Edited from a record holding no variables.
+      await onServer(() => withoutStarterValues(nextly));
       const singles = nextly.getService("singleEntryService");
       const stored = async (): Promise<Record<string, unknown>> => {
         const answer = (await onServer(() =>

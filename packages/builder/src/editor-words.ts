@@ -428,6 +428,21 @@ export function fontRoleNamed(
 }
 
 /**
+ * The starter spacing steps and corner sizes a new site starts with: the
+ * empty Radius group's one-click add for a site that has none, the import
+ * preview's offer to drop them while they are unchanged and unused, and how
+ * a corner large enough to round any block reads.
+ */
+export const STARTER_VALUE_WORDS = {
+  add: "Add the starter spacing and radius",
+  removeOnImport: "Remove the starter spacing steps and corners",
+  removeOnImportNote:
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+  startersHeading: "Starter values",
+  pill: "pill",
+} as const;
+
+/**
  * The style guide: the site's whole kit on the canvas, read-only, from the
  * Design panel's header and its ⋯ menu. Its sections are named as Design's
  * tabs are, and its groups as Design's groups are.
@@ -448,8 +463,6 @@ export const STYLE_GUIDE_WORDS = {
   default: "Default",
   /** What a Default text row draws its sample in. */
   bodySample: "Body text reads like this, at the size your page uses.",
-  /** A device column with no size of its own: "same as Desktop". */
-  sameAs: (device: string): string => `same as ${device}`,
   /** Said while the canvas's inputs aren't drawn yet. */
   loading: "Reading your kit…",
   empty: "Nothing here yet.",
