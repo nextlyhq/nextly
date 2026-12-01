@@ -56,6 +56,11 @@ const LAYER = [
   '[role="listbox"][data-state="open"]',
 ].join(", ");
 
+/** Whether a popup, menu or dialog is open over the editor. */
+function layerOpen(): boolean {
+  return document.querySelector(LAYER) !== null;
+}
+
 /** The editor's keys that act on the selected block, held while it's hidden. */
 const HELD_KEYS = [
   "Delete",
@@ -86,7 +91,7 @@ function useGuideKeys(close: () => void): void {
         keys: "Escape",
         description: STYLE_GUIDE_WORDS.closeHint,
         run: () => latest.current(),
-        when: () => document.querySelector(LAYER) === null,
+        when: () => !layerOpen(),
       },
       ...HELD_KEYS.map(keys => ({
         keys,
@@ -161,11 +166,10 @@ export function StyleGuideView(): React.JSX.Element {
       className="nx-style-guide absolute inset-0 z-[1] flex flex-col bg-[color:var(--nx-builder-well)]"
       aria-labelledby="nx-style-guide-title"
       data-style-guide=""
-      // A key pressed in the guide's frame reaches the editor's document
-      // here, through React, as one pressed in the header does there.
+      // Escape pressed in the guide, its frame included, closes it here,
+      // whatever answered the key on its way (a tooltip closing on it).
       onKeyDown={event => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        if ((event.target as Node).ownerDocument === document) return;
+        if (event.key !== "Escape" || layerOpen()) return;
         event.preventDefault();
         close();
       }}
