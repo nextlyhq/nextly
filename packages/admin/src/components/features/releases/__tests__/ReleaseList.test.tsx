@@ -201,27 +201,27 @@ beforeEach(() => {
 describe("the release list's tabs", () => {
   it("shows the four tabs, each with its count", () => {
     render(<ListOnPage />);
-    expect(screen.getByRole("tab", { name: "Upcoming (3)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Upcoming, 3" })).toBeTruthy();
     expect(
-      screen.getByRole("tab", { name: "Needs attention (1)" })
+      screen.getByRole("tab", { name: "Needs attention, 1" })
     ).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Drafts (2)" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Done (12)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Drafts, 2" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Done, 12" })).toBeTruthy();
   });
 
   it("names each tab with words that hold what it shows", () => {
     render(<ListOnPage />);
-    // A tab's spoken name must contain its visible words (WCAG 2.5.3), so a
-    // person saying what they see reaches it: read as axe reads both, with
-    // punctuation set aside and runs of space as one.
-    const words = (text: string | null) =>
-      (text ?? "")
-        .replace(/[()]/g, " ")
-        .replace(/\s+/g, " ")
+    // A tab's spoken name must contain its visible words, in order (WCAG
+    // 2.5.3), so a person saying what they see reaches it. Read as axe reads
+    // them: words only, and anything in brackets in the name set aside, as
+    // a reader may not say it.
+    const words = (text: string | null, name = false) =>
+      (name ? (text ?? "").replace(/\([^()]*\)/g, " ") : (text ?? ""))
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
         .trim()
         .toLowerCase();
     for (const tab of screen.getAllByRole("tab")) {
-      expect(words(tab.getAttribute("aria-label"))).toContain(
+      expect(words(tab.getAttribute("aria-label"), true)).toContain(
         words(tab.textContent)
       );
     }
@@ -231,7 +231,7 @@ describe("the release list's tabs", () => {
     render(<ListOnPage />);
     expect(
       screen
-        .getByRole("tab", { name: "Upcoming (3)" })
+        .getByRole("tab", { name: "Upcoming, 3" })
         .getAttribute("aria-selected")
     ).toBe("true");
     expect(mocks.listPage).toHaveBeenLastCalledWith({
@@ -266,7 +266,7 @@ describe("the release list's tabs", () => {
   it("moves to another tab through the address, dropping the narrowing", async () => {
     const user = userEvent.setup();
     render(<ListOnPage />);
-    await user.click(screen.getByRole("tab", { name: "Drafts (2)" }));
+    await user.click(screen.getByRole("tab", { name: "Drafts, 2" }));
     expect(mocks.setSearchParams).toHaveBeenCalledWith({
       tab: "drafts",
       reason: null,
