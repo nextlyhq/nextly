@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-In the Page Builder, undoing or redoing a change in the Design panel with the keyboard (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z) keeps the focus on the control the author was on, such as a color row or "Paste colors…", instead of leaving it on the page itself. The focus is put back only when it was in the panel when the undo started.
+In the Page Builder, undoing or redoing a change in the Design panel with the keyboard (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z) keeps the focus on the control the author was on, such as a color row or "Paste colors…", instead of leaving it on the page itself. The focus is put back only when it was in the panel when the undo started. A block style's editor shows its sample whole again: the sample of the style in each state no longer shrinks out of sight when the Right panel's content is taller than the window.
