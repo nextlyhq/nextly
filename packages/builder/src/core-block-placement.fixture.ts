@@ -99,7 +99,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/box",
@@ -183,7 +183,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/column",
@@ -246,7 +246,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/card",
@@ -365,7 +365,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/heading",
@@ -526,7 +526,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -598,7 +598,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -745,7 +745,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/embed",
@@ -836,7 +836,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/collection-loop",

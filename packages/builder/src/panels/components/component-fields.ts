@@ -204,17 +204,17 @@ export function exposeOffer(
 
 /** Why the engine refused an edit, as an author reads it. */
 const PROBLEM_SENTENCE: Readonly<Record<ExposureEditProblem, string>> = {
-  "not-a-component": "Fields can only be added in a component’s own view.",
-  "unknown-exposure": "That field is no longer on this component.",
+  "not-a-component": "Properties can only be added in a component’s own view.",
+  "unknown-exposure": "That property is no longer on this component.",
   "unknown-node": "That block is no longer in this component.",
   "unknown-prop": "That block no longer has this property.",
   "not-exposable":
     "Pages have no control for this property, so it stays the same everywhere it is used.",
   "content-only":
     "This block is in an area locked to its content, and this property isn’t content, so pages couldn’t change it. Loosen the lock to let each page change it.",
-  "invalid-label": "Give the field a name.",
+  "invalid-label": "Give the property a name.",
   "invalid-exposure":
-    "This component’s fields are stored in a shape that can’t be edited here. Remove the broken field first.",
+    "This component’s properties are stored in a shape that can’t be edited here. Remove the broken property first.",
   "exceeds-limits": "This change would make the component too large to save.",
 };
 
@@ -463,7 +463,7 @@ export function removalSentences(
         : ` This component is placed directly in ${where}.`;
   const placements =
     removing.kind === "field"
-      ? `When you publish this component, every use of it that set this field loses its value.${pages}`
+      ? `When you publish this component, every use of it that set this property loses its value.${pages}`
       : `When you publish this component, the blocks each use of it added here are removed.${pages}`;
   const variants = edit.prunedVariants.map(variant => ({
     variant: variant.variant,

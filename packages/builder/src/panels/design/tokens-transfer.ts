@@ -158,7 +158,7 @@ export function importDtcg(text: string, into: SiteTokenSet): ImportResult {
     return {
       ok: false,
       error:
-        "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
+        "That file is nested too deeply to read. A variables file groups its variables a few levels deep; this one goes thousands.",
       skipped: [],
     };
   }
@@ -170,7 +170,7 @@ export function importDtcg(text: string, into: SiteTokenSet): ImportResult {
     return {
       ok: false,
       error:
-        "No tokens in that file could be used by this site. Nothing was changed.",
+        "No variables in that file could be used by this site. Nothing was changed.",
       skipped,
     };
   }
@@ -301,7 +301,7 @@ export function planImport(
     return {
       ok: false,
       error:
-        "That file is nested too deeply to read. A design-token file groups its tokens a few levels deep; this one goes thousands.",
+        "That file is nested too deeply to read. A variables file groups its variables a few levels deep; this one goes thousands.",
       skipped: [],
     };
   }
@@ -791,7 +791,7 @@ function oneEach(
     const first = wanted.get(identity);
     if (first !== undefined) {
       refused.push(
-        `"${first.name}" and "${token.name}" are one token in that file — both carry the identity "${identity}" — so "${first.name}" was dropped in favour of "${token.name}".`
+        `"${first.name}" and "${token.name}" are one variable in that file — both carry the identity "${identity}" — so "${first.name}" was dropped in favor of "${token.name}".`
       );
     }
     wanted.set(identity, token);
@@ -933,7 +933,7 @@ function contestAt(
     return {
       holders,
       say: identity =>
-        `"${at.row.get(identity)?.name ?? identity}" and another token here both become "${key.value}", so it was not imported. Two tokens cannot share one custom property.`,
+        `"${at.row.get(identity)?.name ?? identity}" and another variable here both become "${key.value}", so it was not imported. Two variables cannot share one custom property.`,
     };
   }
   const same = at.named.get(key.value) ?? new Set<string>();
@@ -945,8 +945,8 @@ function contestAt(
     holders: new Set([...same, ...nested]),
     say: identity =>
       same.has(identity) && duplicated
-        ? `"${key.value}" is already the name of a different token on this site, so it was not imported. Rename one of them and try again.`
-        : `"${at.row.get(identity)?.name ?? identity}" cannot be imported beside "${key.value}", which is a token on this site too. A design-token file writes "${key.value}" as either a token or a group holding others, never both, so a file exported with these two would lose one of them.`,
+        ? `"${key.value}" is already the name of a different variable on this site, so it was not imported. Rename one of them and try again.`
+        : `"${at.row.get(identity)?.name ?? identity}" cannot be imported beside "${key.value}", which is a variable on this site too. A variables file writes "${key.value}" as either a variable or a group holding others, never both, so a file exported with these two would lose one of them.`,
   };
 }
 
@@ -1365,7 +1365,7 @@ function unwritable(tokens: SiteTokenSet): string[] {
     );
     if (carried.every(part => holdsOnlyJson(part))) continue;
     lost.push(
-      `"${token.name}" carries vendor data that a file cannot hold, so the exported token is missing it. Importing this file back would give that token a different identity.`
+      `"${token.name}" carries vendor data that a file cannot hold, so the exported variable is missing it. Importing this file back would give that variable a different identity.`
     );
   }
   return lost;

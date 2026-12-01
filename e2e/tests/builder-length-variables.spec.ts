@@ -17,6 +17,7 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { expectNoAxeViolations } from "./support/axe";
+import { openTextTabGroup } from "./support/design-groups";
 import { CANVAS_FRAME } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -202,6 +203,11 @@ test("a type size picked for a heading is stored as a reference, and follows the
       .getByRole("region", { name: "Design panel" })
       .getByRole("tab", { name: /^Text/ })
       .click();
+    // A first visit opens only the tab's first section: open the type scale.
+    await openTextTabGroup(
+      page.getByRole("region", { name: "Design panel" }),
+      "Type scale"
+    );
     await page
       .getByRole("button", { name: /^Display/ })
       .first()

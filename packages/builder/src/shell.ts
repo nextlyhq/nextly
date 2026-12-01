@@ -465,6 +465,8 @@ export type { TurnIntoChoice } from "./canvas/toolbar-actions";
  */
 export { EditorCommandPalette } from "./shell/editor-command-palette";
 export type { EditorCommandPaletteProps } from "./shell/editor-command-palette";
+/** The editor's places the search opens, by the host's openers. @experimental */
+export type { EditorPlace, GoToPlaces } from "./shell/go-to-commands";
 
 /**
  * The right-click menu over the canvas.

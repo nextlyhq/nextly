@@ -452,6 +452,17 @@ function useSiteSettingsEntry(open: boolean) {
   });
   const [siteOpen, setOpen] = useState(false);
   if (!open && siteOpen) setOpen(false);
+  // Site settings asked for with Page settings (the command search's
+  // "Screen sizes"): opened over it once the read says this author may
+  // change the site's settings. Taken once the read answers either way, so
+  // a later opening of Page settings never brings it back by itself.
+  const request = useContext(SettingsTabRequestContext);
+  const answered = read.data !== undefined || read.error !== null;
+  const mayManage = read.data?.mayManageSite === true;
+  useEffect(() => {
+    if (!open || !answered || request === null) return;
+    if (request.takeSite() && mayManage) setOpen(true);
+  }, [open, answered, mayManage, request]);
   return {
     read,
     open: siteOpen,

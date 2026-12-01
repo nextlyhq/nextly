@@ -24,6 +24,7 @@ import { useMemo, type JSX } from "react";
 
 import { useSharedStylesClient } from "../shared-styles-client";
 
+import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";
 import { useVariablesStudio } from "./site-style-tokens-studio";
 import { useUsageHere, useUsageReadKey } from "./usage-here";
@@ -48,6 +49,9 @@ export function TextStylesTab({
   const here = useUsageHere();
   const access = useSharedStylesClient(here, useUsageReadKey(here));
   const { writeStyles } = classes;
+  // The panel's folds and search: the section folds as the tab's other
+  // groups do, and a search opens it.
+  const { folds, search } = useDesignBrowse();
   const host = useMemo<SharedStylesHost>(
     () => ({ mayChange, writeStyles }),
     [mayChange, writeStyles]
@@ -68,6 +72,8 @@ export function TextStylesTab({
       // Each move of a text style ends the author's change, so it is its
       // own step to undo, as every other Design move is.
       onSettle={studio.onSettle}
+      folds={folds}
+      searching={search.trim() !== ""}
     />
   );
 }

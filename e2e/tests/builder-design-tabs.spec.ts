@@ -15,11 +15,15 @@
  * - F2 on a row opens its editor with the name ready to type over; Escape
  *   closes it back to the row, and neither press moves the canvas selection.
  * - At the panel's narrowest, the last row's editor opens whole in the window.
+ * - At the panel's narrowest, Text reads top to bottom: Fonts ("Manage
+ *   fonts…" on its header), Text styles, Default text ("How text works" on its
+ *   header), the screen sizes for fluid text, the type scale, then the font
+ *   and weight values.
  */
 import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith, selection } from "./canvas/editor-driver";
-import { openDesignGroup } from "./support/design-groups";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -97,6 +101,63 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  const panel = page.getByRole("region", { name: "Design panel" });
+  await page.getByRole("separator", { name: "Panel and canvas" }).focus();
+  await page.keyboard.press("Home");
+  await expect
+    .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+    .toBeLessThanOrEqual(240);
+  await switchTo(page, "Text");
+  // Every part drawn, the text styles' read included.
+  await expect(
+    panel.getByRole("button", { name: /^Text styles, \d+$/ })
+  ).toBeVisible();
+  const order = await panel
+    .locator("section[data-group]")
+    .evaluateAll(sections =>
+      sections.map(section => section.getAttribute("data-group"))
+    );
+  expect(order.slice(0, 5)).toEqual([
+    "font-roles",
+    "text-styles",
+    "site-text",
+    "fluid-range",
+    "type",
+  ]);
+  // The font and weight values, where the site has some, come last.
+  expect(order.slice(5).every(group => group === "fonts")).toBe(true);
+  // Each link on its section's header row.
+  const headOf = (name: string) =>
+    panel.locator(".nx-vars__group-head").filter({
+      has: page.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) }),
+    });
+  await expect(
+    headOf("Fonts").getByRole("button", { name: "Manage fonts…" })
+  ).toBeVisible();
+  await expect(
+    headOf("Default text").getByRole("link", { name: "How text works" })
+  ).toBeVisible();
+  // A first visit opens Fonts alone; the others say what they hold.
+  for (const name of [
+    "Text styles",
+    "Default text",
+    "Screen sizes for fluid text",
+  ]) {
+    await expect(
+      panel.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
+    ).toHaveAttribute("aria-expanded", "false");
+  }
+  await expect(
+    panel.getByRole("button", { name: /^Fonts, \d+$/ })
+  ).toHaveAttribute("aria-expanded", "true");
+});
+
 test("names its four tabs in order, each holding its own kind", async ({
   page,
 }) => {
@@ -114,7 +175,7 @@ test("names its four tabs in order, each holding its own kind", async ({
   // and Headings fonts, then the type sizes.
   await switchTo(page, "Text");
   await expect(
-    panel.getByRole("region", { name: "Fonts", exact: true })
+    panel.getByRole("region", { name: /^Fonts, \d+$/ })
   ).toBeVisible();
   await expect(
     panel.getByRole("button", { name: "Manage fonts…" })
@@ -299,6 +360,14 @@ test("keeps the rows' columns where they were across all four tabs, at the defau
     // room, and every tab's body is as wide as Colours'.
     for (const name of ["Text", "Spacing", "Styles"]) {
       await switchTo(page, name);
+      // A first visit opens only Text's Fonts: open its type scale, whose
+      // rows are the variable rows measured.
+      if (name === "Text") {
+        await openTextTabGroup(
+          page.getByRole("region", { name: "Design panel" }),
+          "Type scale"
+        );
+      }
       const widths = await bodyWidths(page);
       expect(widths, `${name} at the ${width} width`).toEqual(
         widths.map(() => before.body)

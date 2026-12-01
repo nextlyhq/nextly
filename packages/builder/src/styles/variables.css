@@ -621,12 +621,7 @@
   color: var(--nx-foreground);
 }
 
-/* "Fluid…" under a size, and its two sizes in place while it is open. */
-.nx-vars-editor__fluid {
-  align-self: flex-start;
-  font-size: var(--text-xs);
-}
-
+/* A fluid size's two sizes, the sentence and "Change range". */
 .nx-fluid {
   display: grid;
   gap: 0.5rem;
@@ -747,6 +742,17 @@
 
 /* The Text tab's "Screen sizes for fluid text": its two widths, the bar
    from phone to laptop, and the lines under it. */
+/* Folded, the box's two widths stay whole ("360 → 1280px"): its long name
+   is the part that wraps. */
+.nx-fluid-box .nx-vars__group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-fluid-box .nx-vars__group-summary {
+  flex: 0 0 auto;
+}
+
 .nx-fluid-box__body {
   display: grid;
   gap: 0.625rem;
