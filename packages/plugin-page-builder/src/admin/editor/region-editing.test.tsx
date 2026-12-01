@@ -1026,6 +1026,7 @@ describe("Preview while the header is edited", () => {
 
     expect(current().host.preview).toEqual({
       draftable: true,
+      busy: false,
       saveFirst: undefined,
     });
   });
@@ -1047,6 +1048,41 @@ describe("Preview while the header is edited", () => {
     expect(goOn).toBe(false);
   });
 
+  it("says it is busy while the header's save is under way, and opens nothing on a save that throws", async () => {
+    let settle: (outcome: DocumentSessionOutcome) => void = () => undefined;
+    const saveDraft = vi.fn(
+      () =>
+        new Promise<DocumentSessionOutcome>(resolve => {
+          settle = resolve;
+        })
+    );
+    hoisted.session = sessionWith({ saveDraft });
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    let first: Promise<boolean | undefined> = Promise.resolve(undefined);
+    act(() => {
+      first = current().host.preview?.saveFirst?.() ?? first;
+    });
+    await waitFor(() => expect(current().host.preview?.busy).toBe(true));
+    await act(async () => {
+      settle(STORED);
+      await first;
+    });
+    expect(current().host.preview?.busy).toBe(false);
+
+    // A store that throws rather than answering closes the preview's tab,
+    // rather than leaving the press waiting on a rejection.
+    editHeader("again");
+    saveDraft.mockImplementationOnce(() => Promise.reject(new Error("Down.")));
+    let goOn: boolean | undefined;
+    await act(async () => {
+      goOn = await current().host.preview?.saveFirst?.();
+    });
+    expect(goOn).toBe(false);
+  });
+
   it("saves nothing first where the header keeps no drafts, since its save would publish", async () => {
     const saveDraft = vi.fn(() => Promise.resolve(STORED));
     hoisted.session = sessionWith({
@@ -1062,6 +1098,7 @@ describe("Preview while the header is edited", () => {
 
     expect(current().host.preview).toEqual({
       draftable: false,
+      busy: false,
       saveFirst: undefined,
     });
   });

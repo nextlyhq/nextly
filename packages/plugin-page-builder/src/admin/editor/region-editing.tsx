@@ -247,6 +247,11 @@ export interface RegionPreview {
   /** Whether the region keeps drafts, so a save of it never publishes it. */
   readonly draftable: boolean;
   /**
+   * Whether a save or publish of the region is under way: Preview waits, as
+   * it does while the page is saved, so a second store never races it.
+   */
+  readonly busy: boolean;
+  /**
    * Saves the region's draft, never publishing it, and answers whether the
    * preview may open; a failure is said by the region's own Save. Absent
    * with nothing unsaved, and where the region keeps no drafts.
@@ -1257,8 +1262,22 @@ function regionPreviewOf(
 ): RegionPreview {
   return {
     draftable,
-    saveFirst: draftable && dirty ? () => store.store("save") : undefined,
+    busy: store.busy,
+    saveFirst: draftable && dirty ? () => savedForPreview(store) : undefined,
   };
+}
+
+/**
+ * The region's draft saved for a preview: whether the preview may open. A
+ * store that throws rather than answering closes the preview's tab, as a
+ * failed one does, instead of leaving the press on an unhandled rejection.
+ */
+async function savedForPreview(store: RegionStore): Promise<boolean> {
+  try {
+    return await store.store("save");
+  } catch {
+    return false;
+  }
 }
 
 /** The component a region's publish asks about first, and its checks. */

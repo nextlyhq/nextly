@@ -248,7 +248,8 @@ export function PreviewButton({
       : () => {
           void preview.open(step, AS_THE_CANVAS_DRAWS);
         };
-  const saving = saveState === "saving";
+  // The header's own save or publish holds Preview too, while it is edited.
+  const saving = saveState === "saving" || region?.busy === true;
 
   const words = (
     <>

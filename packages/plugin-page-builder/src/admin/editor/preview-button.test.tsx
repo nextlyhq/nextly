@@ -302,7 +302,11 @@ describe("Preview while the header is edited", () => {
     const saveWithoutPublishing = vi.fn(() => Promise.resolve({ ok: true }));
     const saveFirst = vi.fn(() => Promise.resolve(true));
     actions = { saveState: { kind: "unsaved" }, saveWithoutPublishing };
-    const { open } = press("Preview", { draftable: true, saveFirst });
+    const { open } = press("Preview", {
+      draftable: true,
+      busy: false,
+      saveFirst,
+    });
 
     expect(open.mock.calls[0]?.[1]).toEqual(WITH_EMBEDDED_DRAFTS);
     expect(saveFirst).not.toHaveBeenCalled();
@@ -316,6 +320,7 @@ describe("Preview while the header is edited", () => {
     actions = { saveState: { kind: "saved" } };
     const { open } = press("Preview", {
       draftable: true,
+      busy: false,
       saveFirst: () => Promise.resolve(false),
     });
     expect(await runStep(open)).toBe(false);
@@ -327,6 +332,7 @@ describe("Preview while the header is edited", () => {
     actions = { saveState: { kind: "unsaved" }, saveWithoutPublishing };
     const { open } = press("Preview", {
       draftable: true,
+      busy: false,
       saveFirst: undefined,
     });
     expect(open.mock.calls[0]).toEqual([undefined, WITH_EMBEDDED_DRAFTS]);
@@ -339,7 +345,11 @@ describe("Preview while the header is edited", () => {
     render(
       <PreviewButton
         visitor={visitorView()}
-        region={{ draftable: true, saveFirst: () => Promise.resolve(true) }}
+        region={{
+          draftable: true,
+          busy: false,
+          saveFirst: () => Promise.resolve(true),
+        }}
       />
     );
     await openMenu();
@@ -347,6 +357,25 @@ describe("Preview while the header is edited", () => {
       screen.getByRole("menuitem", { name: "Preview this version" })
     ).toBeTruthy();
     expect(screen.getByText("Saves a draft first")).toBeTruthy();
+  });
+
+  it("is unavailable while the header is being saved or published", () => {
+    // A second store of the header would race the one under way.
+    preview = { open: vi.fn() };
+    actions = { saveState: { kind: "saved" } };
+    render(
+      <PreviewButton
+        visitor={visitorView()}
+        region={{
+          draftable: true,
+          busy: true,
+          saveFirst: () => Promise.resolve(true),
+        }}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Preview" }).hasAttribute("disabled")
+    ).toBe(true);
   });
 
   it("names it Preview the saved version where the header keeps no drafts", () => {
@@ -358,7 +387,7 @@ describe("Preview while the header is edited", () => {
     render(
       <PreviewButton
         visitor={visitorView()}
-        region={{ draftable: false, saveFirst: undefined }}
+        region={{ draftable: false, busy: false, saveFirst: undefined }}
       />
     );
     expect(
