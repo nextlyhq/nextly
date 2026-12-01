@@ -21,6 +21,7 @@ import * as React from "react";
 import { ColourGroupHostContext, NewGroupButton } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
 import { ColoursTabEnd } from "./colours-of-view";
+import type { OnAddTo } from "./tokens-panel-open-variable";
 import type { VariableGroup } from "./tokens-studio";
 import { ColourAddEditor } from "./variable-adds";
 import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
@@ -226,11 +227,51 @@ function colourGroupOfFold(key: string): string | undefined {
     : undefined;
 }
 
+/** The commit key of a colour added from the Colours tab's foot. */
+const PINNED_ADD_KEY = "pinned-colour-add";
+
+/**
+ * The view's side of the pinned "Add color": the named group of colours last
+ * opened or added to, which its Group menu starts on. Hands back the folds
+ * and the add rows' add, each noting the group it opens or adds to; where
+ * the menu starts; and what a pinned add does: it commits the colours, then
+ * notes and opens the colour's group, so focus finds its row there.
+ */
+export function usePinnedAdd<Folds extends FoldsHost>(
+  hosted: Folds | undefined,
+  tokens: SiteTokenSet,
+  add: OnAddTo,
+  commitFrom: (key: string) => (next: SiteTokenSet) => void
+): {
+  readonly folds: FoldsHost | undefined;
+  readonly addTo: OnAddTo;
+  readonly startGroup: string | undefined;
+  readonly onAdd: (added: PinnedAdd) => void;
+} {
+  const [last, setLast] = React.useState<string | undefined>();
+  const folds = useNotedFolds(hosted, setLast);
+  return {
+    folds,
+    addTo: (what, from, group) => {
+      if (group !== undefined) setLast(group);
+      add(what, from, group);
+    },
+    startGroup: startGroupOf(last, tokens, folds),
+    onAdd: added => {
+      commitFrom(PINNED_ADD_KEY)(added.tokens);
+      if (added.group === undefined) return;
+      setLast(added.group);
+      const key = colourGroupFoldKey(added.group);
+      if (folds?.folded.has(key) === true) folds.onFold(key, false);
+    },
+  };
+}
+
 /**
  * The host's folds, noting each named group of colours as it is opened, so
  * the pinned "Add color" starts on the group last opened.
  */
-export function useNotedFolds<Folds extends FoldsHost>(
+function useNotedFolds<Folds extends FoldsHost>(
   folds: Folds | undefined,
   note: (group: string) => void
 ): FoldsHost | undefined {
@@ -254,7 +295,7 @@ export function useNotedFolds<Folds extends FoldsHost>(
  * Where the pinned "Add color" starts its Group menu: the group last opened
  * or added to while it still exists under that name, else the first open.
  */
-export function startGroupOf(
+function startGroupOf(
   last: string | undefined,
   tokens: SiteTokenSet,
   folds: FoldsHost | undefined

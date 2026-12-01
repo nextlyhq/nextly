@@ -63,8 +63,7 @@ import { useColoursOfView } from "./colours-of-view";
 import {
   ColoursTabFoot,
   colourGroupFoldKey,
-  startGroupOf,
-  useNotedFolds,
+  usePinnedAdd,
 } from "./colours-tab-foot";
 import {
   GroupSummary,
@@ -355,14 +354,8 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
-  // The named group of colours last opened or added to, where the pinned
-  // "Add color" starts its Group menu.
-  const [lastGroup, setLastGroup] = React.useState<string | undefined>();
-  const folds = useNotedFolds(hosted.folds, setLastGroup);
-  const addTo: OnAddTo = (what, from, group) => {
-    if (group !== undefined) setLastGroup(group);
-    add(what, from, group);
-  };
+  // The pinned "Add color", starting on the group last opened or added to.
+  const pinned = usePinnedAdd(hosted.folds, tokens, add, commitFrom);
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
   // A row just added stays shown while its editor is open, though the
@@ -451,8 +444,8 @@ function VariablesView({
         <VariableGroups
           shown={shown}
           searching={searching}
-          folds={folds}
-          onAdd={addTo}
+          folds={pinned.folds}
+          onAdd={pinned.addTo}
           rows={rowsHostOf({
             tokens,
             mode,
@@ -485,16 +478,9 @@ function VariablesView({
               readOnly={readOnly}
               searching={searching}
               suppliedOf={identity => suppliedFor(supplied, identity)}
-              startGroup={startGroupOf(lastGroup, tokens, folds)}
+              startGroup={pinned.startGroup}
               onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-              onAdd={added => {
-                commitFrom(PINNED_ADD_KEY)(added.tokens);
-                // Its group opened for it; the foot puts focus on its row.
-                if (added.group !== undefined) {
-                  setLastGroup(added.group);
-                  openFold(folds, colourGroupFoldKey(added.group));
-                }
-              }}
+              onAdd={pinned.onAdd}
             />
           }
         />
@@ -680,8 +666,7 @@ function VariableGroups({
           onNamed: (from, to) => namedOpen(folds, from, to),
         }}
       >
-        {/* No early return when nothing matches: the Colours tab's foot,
-            and its "Add color", stay drawn under the note. */}
+        {/* Drawn with no match too: the Colours tab's foot stays under it. */}
         {shown.length === 0 ? (
           <p className="nx-vars__note">No variables match this search.</p>
         ) : null}
@@ -805,9 +790,6 @@ const VALUE_ORDER_KEY = "value-order";
 
 /** What the Spacing steps keep their fold under. */
 const SPACING_STEPS_FOLD = "spacing-steps";
-
-/** The commit key of a colour added from the Colours tab's foot. */
-const PINNED_ADD_KEY = "pinned-colour-add";
 
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
