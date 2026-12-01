@@ -85,7 +85,10 @@ import {
   type SettingsBreakpoints,
   type SiteSettingsQuery,
 } from "./settings-site";
-import { SettingsTabRequestContext } from "./settings-tab-request";
+import {
+  SettingsTabRequestContext,
+  type SettingsTabRequest,
+} from "./settings-tab-request";
 import {
   CODE_TAB,
   FIELDS_TAB,
@@ -463,12 +466,44 @@ function useSiteSettingsEntry(open: boolean) {
     if (!open || !answered || request === null) return;
     if (request.takeSite() && mayManage) setOpen(true);
   }, [open, answered, mayManage, request]);
+  useSiteAskEnds(open, request);
   return {
     read,
     open: siteOpen,
     setOpen,
     offer: mayOpenSiteSettings(read) ? () => setOpen(true) : undefined,
   };
+}
+
+/**
+ * An ask for Site settings ends with the Page settings it came with: taken,
+ * unanswered, when Page settings closes, or goes away while open, before
+ * its read answers, so a later opening never brings Site settings up by
+ * itself. Going away is read once the effects have settled, so React's
+ * development replay of a mount (the clean-up, then the effect again) ends
+ * nothing.
+ */
+function useSiteAskEnds(
+  open: boolean,
+  request: SettingsTabRequest | null
+): void {
+  const latest = useRef(request);
+  latest.current = request;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) latest.current?.takeSite();
+    wasOpen.current = open;
+  }, [open]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => {
+        if (!mounted.current && wasOpen.current) latest.current?.takeSite();
+      });
+    };
+  }, []);
 }
 
 /** General: a page's own, or the settings another document keeps. */
