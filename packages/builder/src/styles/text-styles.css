@@ -121,6 +121,61 @@
 }
 
 /*
+ * "Show blocks that use it", at the editor's foot: a quiet text button, and
+ * under it the blocks on the open page wearing the style, each selecting its
+ * block, a long name cut with an ellipsis.
+ */
+.nx-text-styles__wearers {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.nx-text-styles__wearers-toggle,
+.nx-text-styles__wearer {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-foreground);
+  font-size: var(--text-xs);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Says it is a button that shows more, as a link would. */
+.nx-text-styles__wearers-toggle {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nx-text-styles__wearers-toggle:hover,
+.nx-text-styles__wearer:hover {
+  background: var(--nx-muted);
+}
+
+.nx-text-styles__wearers-toggle:focus-visible,
+.nx-text-styles__wearer:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-text-styles__wearers-list {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+/*
  * The live sample: a line per device, its caption ("Tablet · 13 · same as
  * Desktop") over the style drawn at that device's width, in a frame cut at
  * the popup's edge.

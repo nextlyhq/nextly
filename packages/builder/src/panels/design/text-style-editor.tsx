@@ -50,6 +50,7 @@ import { CanvasTokenModeProvider } from "../../canvas/prefers-dark";
 import {
   sameAsDevice,
   TEXT_STYLE_EDITOR_WORDS as WORDS,
+  TEXT_STYLE_FROM_BLOCK_WORDS,
 } from "../../editor-words";
 import { SegmentChoices } from "../../inspector/segment-choices";
 import { propertyVariableLeaf } from "../../inspector/style-inspector/style-value-fields";
@@ -93,6 +94,12 @@ export interface TextStyleSampleSource {
   readonly inputs: SampleRender;
   /** The canvas root, whose frame each device's sample is drawn like. */
   readonly canvasRoot?: HTMLElement | null | undefined;
+}
+
+/** A block on the open page wearing the text style, by its Layers name. */
+export interface TextStyleWearer {
+  readonly id: string;
+  readonly name: string;
 }
 
 /** What the editor is handed. */
@@ -140,6 +147,16 @@ export interface TextStyleEditorProps {
         sizes: FluidSizes,
         value: string
       ) => Promise<string | undefined>)
+    | undefined;
+  /**
+   * The blocks on the open page wearing it, listed on request, and the
+   * selection of one. Absent where no page is open: nothing is offered.
+   */
+  readonly wearers?:
+    | {
+        readonly blocks: readonly TextStyleWearer[];
+        readonly onSelect: (nodeId: string) => void;
+      }
     | undefined;
 }
 
@@ -292,10 +309,66 @@ export function TextStyleEditor(
         readOnly={readOnly}
         onValue={value => set(TEXT_STYLE_BASE, "textTransform", value)}
       />
+      {props.wearers === undefined ? null : (
+        <WearersPart name={props.name} {...props.wearers} />
+      )}
       {refusal === null ? null : (
         <p className="nx-vars-editor__issue" role="alert">
           {refusal}
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Show blocks that use it": the blocks on the open page wearing the style,
+ * by name, each selecting its block; a line saying none do where none do.
+ */
+function WearersPart({
+  name,
+  blocks,
+  onSelect,
+}: {
+  name: string;
+  blocks: readonly TextStyleWearer[];
+  onSelect: (nodeId: string) => void;
+}): React.JSX.Element {
+  const [shown, setShown] = React.useState(false);
+  const listId = React.useId();
+  return (
+    <div className="nx-vars-editor__field nx-text-styles__wearers">
+      <button
+        type="button"
+        className="nx-text-styles__wearers-toggle"
+        aria-expanded={shown}
+        aria-controls={listId}
+        onClick={() => setShown(open => !open)}
+      >
+        {TEXT_STYLE_FROM_BLOCK_WORDS.showBlocks}
+      </button>
+      {!shown ? null : blocks.length === 0 ? (
+        <p className="nx-inspector__note" id={listId}>
+          {TEXT_STYLE_FROM_BLOCK_WORDS.noBlocks}
+        </p>
+      ) : (
+        <ul
+          className="nx-text-styles__wearers-list"
+          id={listId}
+          aria-label={TEXT_STYLE_FROM_BLOCK_WORDS.listOf(name)}
+        >
+          {blocks.map(block => (
+            <li key={block.id}>
+              <button
+                type="button"
+                className="nx-text-styles__wearer"
+                onClick={() => onSelect(block.id)}
+              >
+                {block.name}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

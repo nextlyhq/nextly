@@ -437,7 +437,8 @@ export const TEXT_STYLE_FROM_BLOCK_WORDS = {
   open: (name: string): string => `Open ${name} in Design › Text`,
   notMade: "The text style could not be made.",
   showBlocks: "Show blocks that use it",
-  hideBlocks: "Hide blocks that use it",
+  /** The list's name: "Blocks that use Display". */
+  listOf: (name: string): string => `Blocks that use ${name}`,
   noBlocks: "No block on this page uses it.",
 } as const;
 
