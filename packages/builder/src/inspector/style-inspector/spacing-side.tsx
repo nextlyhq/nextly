@@ -34,6 +34,7 @@ import {
   variableFor,
   variableLabel,
   variablesFor,
+  type SiteVariable,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
 import {
@@ -41,6 +42,7 @@ import {
   type LogicalSide,
   type SideBox,
 } from "../../styles/style-sides";
+import { variableValueText } from "../../styles/style-variables";
 import { FieldHintWords, HintContent, OWN_TOOLTIP } from "../css-hint";
 
 import { InheritedSource } from "./inherited-value";
@@ -174,12 +176,38 @@ function inheritedText(
   mode: ReturnType<typeof useCanvasTokenMode>,
   tokenPrefix: string
 ): string {
-  const read = variableRead(inherited, tokenPrefix);
-  const variable =
-    read === undefined ? undefined : variableFor(read, tokens, mode);
+  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
   return variable === undefined
     ? inherited
     : variableLabel(variable, variablesFor(control.leaf, tokens, mode));
+}
+
+/** The site variable a value reaching a side reads whole, if it reads one. */
+function variableReaching(
+  inherited: string,
+  tokens: SiteTokenSet | undefined,
+  mode: ReturnType<typeof useCanvasTokenMode>,
+  tokenPrefix: string
+): SiteVariable | undefined {
+  const read = variableRead(inherited, tokenPrefix);
+  return read === undefined ? undefined : variableFor(read, tokens, mode);
+}
+
+/**
+ * The value in force on an unset side as its popover's number shows it: a
+ * site variable it reads by that variable's value, in words ("48 → 80 px"
+ * for a fluid one), never as the CSS that reads it; anything else as it was
+ * written.
+ */
+function useValueInForce(
+  inherited: string | undefined,
+  tokens: SiteTokenSet | undefined
+): string | undefined {
+  const mode = useCanvasTokenMode();
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  if (inherited === undefined) return undefined;
+  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
+  return variable === undefined ? inherited : variableValueText(variable);
 }
 
 /** A digit, a point or a minus sign: the start of a value typed on a side. */
@@ -229,6 +257,7 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
   const box = React.useContext(SpacingRingContext);
   const [applyTo, setApplyTo] = useApplyTo();
   const shown = useSideText(control, stored, props.inherited, props.tokens);
+  const inForce = useValueInForce(props.inherited, props.tokens);
   const [opened, setOpened] = React.useState<Opened>(false);
   const button = React.useRef<HTMLButtonElement>(null);
   const truncated = useTruncated();
@@ -323,6 +352,7 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
           control={control}
           stored={stored}
           tokens={props.tokens}
+          inherited={inForce}
           seed={opened.seed}
           applyTo={applyTo}
           pairLabel={pairLabel(box, control)}

@@ -329,6 +329,10 @@
    the page's mode, then the style drawn in each state, in a frame of its
    own laid out at the device's width and clipped to the panel's. */
 .nx-style-sample {
+  /* The inspector lays its parts out in a column it scrolls: a part that
+     clips what overflows it would otherwise give way to the parts below,
+     down to its borders, and the tiles would not show. */
+  flex-shrink: 0;
   margin-block-end: 0.875rem;
   border: 1px solid var(--nx-border);
   border-radius: 0.625rem;

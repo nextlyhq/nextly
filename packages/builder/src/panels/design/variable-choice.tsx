@@ -67,6 +67,7 @@ import {
   suitsField,
   variableSample,
   variableValueText,
+  variableValueTitle,
 } from "../../styles/style-variables";
 
 import { pickedTypeSize } from "./site-text-rows";
@@ -231,7 +232,8 @@ const GROUP_KIND_WORDS: Readonly<Record<VariableGroup, string>> = {
 /**
  * A held variable's tooltip: what kind it is, its name, its value and the
  * CSS custom property the page reads it from, as
- * "Spacing variable XL · 64px · --nx-space-xl".
+ * "Spacing variable XL · 64px · --nx-space-xl"; a fluid value in full, "16 px
+ * on small screens, growing to 48 px on large ones".
  *
  * The custom property is the engine's own spelling for the site's prefix,
  * so it is the name an author finds in the page's CSS.
@@ -243,7 +245,7 @@ export function variableTip(
 ): string {
   const { prefix } = resolveTokenPrefix(tokens?.prefix);
   const css = tokenCustomProperty(variable.identity, prefix);
-  return `${variableKindWord(variable)} variable ${name} · ${variable.value} · ${css}`;
+  return `${variableKindWord(variable)} variable ${name} · ${variableValueTitle(variable)} · ${css}`;
 }
 
 /**
@@ -391,7 +393,7 @@ export function VariableChoice({
         // Named as a colour's trigger is: the field, then what it holds.
         aria-label={`Variables for ${label}: ${named}`}
       >
-        <span className="nx-variable-chip__name">{named}</span>
+        <ChipNameText name={named} />
         <ChevronDown aria-hidden="true" size={12} />
       </button>
     );
@@ -618,7 +620,9 @@ function VariableList({
         renderChoice={entry => <VariableRow entry={entry} />}
         // The whole name and value on the row, which never collapses, where
         // the value itself may be cut short or given way entirely.
-        choiceTitle={entry => `${entry.label} ${entry.variable.value}`}
+        choiceTitle={entry =>
+          `${entry.label} ${variableValueTitle(entry.variable)}`
+        }
       />
     </div>
   );
@@ -851,6 +855,50 @@ export function VariableChip({
 }
 
 /**
+ * A saved value's name split where it is cut: everything but its last word,
+ * which gives way first, and its last word, which stays, so siblings that
+ * share a start ("QA Radius sm", "QA Radius md") stay told apart on a narrow
+ * chip ("QA Ra…md"). `undefined` for a name of one word, or one that already
+ * reads with a value after it ("H2 · 28 / 1.2", "Space × 2"), which is cut
+ * whole at its end.
+ */
+export function nameEnds(
+  name: string
+): { readonly head: string; readonly tail: string } | undefined {
+  if (/[·×]/.test(name)) return undefined;
+  const split = /^(.*\S)(\s+)(\S+)$/.exec(name);
+  if (split === null) return undefined;
+  return { head: `${split[1] ?? ""}${split[2] ?? ""}`, tail: split[3] ?? "" };
+}
+
+/**
+ * A held variable's name on its chip, its end kept in sight when it is cut
+ * ({@link nameEnds}). The text is the whole name, which its tooltip and its
+ * accessible name say too.
+ */
+function ChipNameText({ name }: { name: string }): React.JSX.Element {
+  const ends = nameEnds(name);
+  return (
+    <span
+      className={
+        ends === undefined
+          ? "nx-variable-chip__name"
+          : "nx-variable-chip__name nx-variable-chip__name--ends"
+      }
+    >
+      {ends === undefined ? (
+        name
+      ) : (
+        <>
+          <span className="nx-variable-chip__name-head">{ends.head}</span>
+          <span className="nx-variable-chip__name-tail">{ends.tail}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
  * A held variable's control with its tooltip saying what the variable is, or
  * none while nothing is held. Kept mounted without one, so the control stays
  * one element and keeps its focus as a variable comes and goes.
@@ -902,7 +950,7 @@ function ChipName({
 }): React.JSX.Element {
   return (
     <VariableTipped tip={tip}>
-      <span className="nx-variable-chip__name">{name}</span>
+      <ChipNameText name={name} />
     </VariableTipped>
   );
 }

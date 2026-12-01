@@ -165,11 +165,17 @@ function openEveryGroup(): void {
 
 /** The nth field drawn under a label, by the label's own words. */
 function fieldElement(label: string, nth: number): HTMLElement {
+  // "background › Color": a group's own row, named by the group already.
+  const [section, own] = label.includes(" › ")
+    ? (label.split(" › ") as [string, string])
+    : [undefined, label];
+  const within =
+    section === undefined ? "" : `[data-section="${section}"] `;
   const fields = [
-    ...document.querySelectorAll<HTMLElement>(".nx-inspector__field"),
+    ...document.querySelectorAll<HTMLElement>(`${within}.nx-inspector__field`),
   ].filter(
     element =>
-      element.querySelector("label")?.firstChild?.textContent?.trim() === label
+      element.querySelector("label")?.firstChild?.textContent?.trim() === own
   );
   const shown = fields[nth];
   if (shown === undefined) throw new Error(`no field ${label} #${nth}`);
@@ -251,7 +257,7 @@ describe("a placed Button's empty fields in a state", () => {
   for (const state of ["hover", "disabled"] as const) {
     it(`shows the block's default colour in ${state}, named by its variable and tagged Block defaults`, () => {
       placedButton(state);
-      const background = field("Background color");
+      const background = field("background › Color");
       expect(background.value).toBe("");
       // The variable's name, grayed, never the code that reads it.
       expect(background.placeholder).toBe("Primary");
@@ -273,7 +279,7 @@ describe("a placed Button's empty fields in a state", () => {
           base: { [BASE_BREAKPOINT]: { backgroundColor: "#ff0000" } },
         },
       });
-      const background = field("Background color");
+      const background = field("background › Color");
       expect(background.placeholder).toBe("#ff0000");
       expect(background.painted).toBe("#ff0000");
       expect(background.tag).toBe("Normal");
@@ -281,7 +287,7 @@ describe("a placed Button's empty fields in a state", () => {
 
     it(`names the block style the value comes from in ${state}`, () => {
       placedButton(state, { classes: ["look:core/button:secondary"] });
-      const background = field("Background color");
+      const background = field("background › Color");
       expect(background.placeholder).toBe("Surface");
       expect(background.tag).toBe("Secondary style");
       expect(background.whole).toBe(
@@ -296,7 +302,7 @@ describe("a placed Button's empty fields in a state", () => {
         hover: { [BASE_BREAKPOINT]: { backgroundColor: "#00ff00" } },
       },
     });
-    const background = field("Background color");
+    const background = field("background › Color");
     expect(background.value).toBe("#00ff00");
     expect(background.tag).toBeNull();
   });
@@ -305,10 +311,10 @@ describe("a placed Button's empty fields in a state", () => {
 describe("an inherited colour's code name", () => {
   it("shows only while Show CSS names is on", () => {
     placedButton("hover");
-    expect(field("Background color").cssNames).toBeNull();
+    expect(field("background › Color").cssNames).toBeNull();
     cleanup();
     placedButton("hover", {}, { cssNames: true });
-    expect(field("Background color").cssNames).toBe(
+    expect(field("background › Color").cssNames).toBe(
       "background-color, --site-color-primary"
     );
   });
@@ -374,7 +380,7 @@ const PRIMARY = "look:core/button:primary";
 describe("the Button's style editor (Design › Styles › Button › Primary)", () => {
   it("shows the block's defaults in Normal, grayed and tagged", () => {
     styleEditor(PRIMARY, looks());
-    const background = field("Background color");
+    const background = field("background › Color");
     expect(background.value).toBe("");
     expect(background.placeholder).toBe("Primary");
     expect(background.painted).toBe("#2563eb");
@@ -390,10 +396,10 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         looks({ base: { [BASE_BREAKPOINT]: { backgroundColor: "#123456" } } })
       );
       // Set here, in Normal: no tag.
-      expect(field("Background color").value).toBe("#123456");
-      expect(field("Background color").tag).toBeNull();
+      expect(field("background › Color").value).toBe("#123456");
+      expect(field("background › Color").tag).toBeNull();
       await chooseState(state);
-      const background = field("Background color");
+      const background = field("background › Color");
       expect(background.value).toBe("");
       expect(background.placeholder).toBe("#123456");
       expect(background.tag).toBe("Normal");
@@ -407,7 +413,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
   it("shows a worn style's Normal in its Hover", async () => {
     styleEditor("look:core/button:secondary", looks());
     await chooseState("Hover");
-    const background = field("Background color");
+    const background = field("background › Color");
     expect(background.placeholder).toBe("Surface");
     expect(background.tag).toBe("Normal");
   });
@@ -422,8 +428,8 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         : look
     );
     styleEditor(PRIMARY, library);
-    expect(field("Background color").tag).toBe("Block defaults");
-    expect(field("Background color").placeholder).toBe("Primary");
+    expect(field("background › Color").tag).toBe("Block defaults");
+    expect(field("background › Color").placeholder).toBe("Primary");
     await chooseState("Hover");
     expect(field("Color").tag).toBe("Block defaults");
     expect(field("Color").placeholder).toBe("Background");
@@ -467,10 +473,10 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     }));
     const blocks = [...coreBlocks, push];
     styleEditor("look:acme/push:plain", library, blocks, "acme/push");
-    expect(field("Background color").value).toBe("#ff0000");
-    expect(field("Background color").tag).toBeNull();
+    expect(field("background › Color").value).toBe("#ff0000");
+    expect(field("background › Color").tag).toBeNull();
     await chooseState("Hover");
-    const background = field("Background color");
+    const background = field("background › Color");
     expect(background.placeholder).toBe("#0000ff");
     expect(background.tag).toBe("Block defaults");
     // And the page agrees: a block of the type, hovered, draws blue.
@@ -515,8 +521,8 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
       />
     );
     openEveryGroup();
-    expect(field("Background color").tag).toBeNull();
-    expect(field("Background color").placeholder).toBe("Name or hex");
+    expect(field("background › Color").tag).toBeNull();
+    expect(field("background › Color").placeholder).toBe("Name or hex");
   });
 });
 
@@ -531,7 +537,7 @@ describe("what the style editor claims agrees with a block wearing the style on 
    */
   const SECONDARY = "look:core/button:secondary";
   const FIELDS = [
-    "Background color",
+    "background › Color",
     "Color",
     "Padding top",
     "Font size",
@@ -655,7 +661,7 @@ describe("a shared style in its editor", () => {
     sharedEditor({}, library);
     // Outline paints a Button wearing no block style transparent; Card sets
     // nothing, so a Button wearing Card shows Outline's background.
-    const background = field("Background color");
+    const background = field("background › Color");
     expect(background.tag ?? "").toMatch(/outline/i);
   });
 });

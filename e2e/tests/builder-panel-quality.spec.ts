@@ -256,7 +256,13 @@ async function settleLayout(inspector: Locator): Promise<void> {
   }
 }
 
-/** What overflows the inspector sideways: its own scroll, and boxes past its edge. */
+/**
+ * What overflows the inspector sideways: its own scroll, and boxes past its
+ * edge. A style sample's frame laid out at a device's width
+ * (`data-device-width`) is wider than the panel on purpose, so the site's
+ * screen-size rules answer for that device, and its view clips it: for it,
+ * the strip of tiles an author sees is what must end inside the edge.
+ */
 async function overflowOf(inspector: Locator) {
   return inspector.evaluate(root => {
     const edge = root.getBoundingClientRect().right;
@@ -267,6 +273,7 @@ async function overflowOf(inspector: Locator) {
     );
     const past = [...root.querySelectorAll("*")]
       .filter(element => {
+        if (element.matches("iframe[data-device-width]")) return false;
         const box = element.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && box.right > edge + 1;
       })
@@ -274,6 +281,25 @@ async function overflowOf(inspector: Locator) {
         element =>
           `${element.tagName.toLowerCase()}.${String(element.className).split(" ")[0]}`
       );
+    for (const frame of root.querySelectorAll<HTMLIFrameElement>(
+      "iframe[data-device-width]"
+    )) {
+      const strip = frame.contentDocument?.querySelector(".nx-sample-content");
+      if (strip === null || strip === undefined) {
+        past.push("iframe.nx-style-sample__frame (no strip of tiles)");
+        continue;
+      }
+      // The strip and every tile in it, whose boxes are in the frame's own
+      // page: moved by the frame's place in the inspector.
+      const right =
+        frame.getBoundingClientRect().left +
+        Math.max(
+          ...[strip, ...strip.querySelectorAll("*")].map(
+            each => each.getBoundingClientRect().right
+          )
+        );
+      if (right > edge + 1) past.push("div.nx-sample-content");
+    }
     return {
       scrolls: scroller.map(
         element =>
