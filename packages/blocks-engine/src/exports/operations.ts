@@ -81,7 +81,9 @@ export {
 // carries over the same things and refuses for the same reasons.
 export {
   planTurnInto,
+  retypedNode,
   turnIntoTargets,
+  type RetypedParts,
   type TurnIntoDefinitions,
   type TurnIntoPlan,
   type TurnIntoResult,

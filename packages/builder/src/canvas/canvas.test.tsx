@@ -50,6 +50,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   INSTANCE_ATTRIBUTE,
   LIST_ACTION_ATTRIBUTE,
   NODE_ID_ATTRIBUTE,
@@ -77,6 +78,10 @@ import {
   outermostElementsOf,
 } from "./canvas";
 import type { CanvasDragState } from "./canvas-drag";
+import {
+  PreviewedEntryProvider,
+  type PreviewedCollection,
+} from "./previewed-entry";
 
 // Explicit because this package does not enable vitest globals, and without
 // them testing-library never registers its own cleanup: every render stays
@@ -2768,5 +2773,155 @@ describe("a list note's action", () => {
     fireEvent.click(screen.getByTestId("words"));
     expect(onSelect).toHaveBeenCalledWith("list", "replace");
     expect(onListSortField).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an Entry content note's action", () => {
+  beforeAll(() => {
+    clearBlocks();
+    registerBlocks(
+      [
+        {
+          name: "acme/entry-noted",
+          version: 1,
+          description: "An Entry content block with a note to its author.",
+          example: { props: {} },
+          render: ({ className }: { className: string }) =>
+            createElement(
+              "div",
+              { className },
+              createElement(
+                "p",
+                { "data-nx-entry-content-note": "failed" },
+                createElement(
+                  "span",
+                  { "data-testid": "words" },
+                  "Posts have no Page Builder field."
+                ),
+                createElement(
+                  "button",
+                  {
+                    type: "button",
+                    [ENTRY_CONTENT_ACTION_ATTRIBUTE]: "use-rich-text",
+                  },
+                  "Replace with Rich text connected to Content"
+                )
+              )
+            ),
+        },
+      ] as never,
+      { source: "canvas-entry-content-action-test" }
+    );
+  });
+
+  afterAll(clearBlocks);
+
+  const page = {
+    formatVersion: 1,
+    kind: "template",
+    nodes: [{ id: "ec", type: "acme/entry-noted", version: 1, props: {} }],
+  } as never;
+
+  /** Posts whose bodies are rich text: no Page Builder field at all. */
+  const richPosts: PreviewedCollection = {
+    slug: "posts",
+    singular: "post",
+    plural: "Posts",
+    blocksFields: [],
+    richTextFields: [
+      { name: "content", label: "Content" },
+      { name: "summary", label: "Summary" },
+    ],
+    fieldLabel: name => name,
+    entryHref: id => `/admin/collections/posts/${id}`,
+  };
+
+  /** The canvas inside a template previewed with `collection`. */
+  function drawn(
+    collection: PreviewedCollection | undefined,
+    handlers: {
+      onSelect: ReturnType<typeof vi.fn>;
+      onUseRichText?: ReturnType<typeof vi.fn>;
+    }
+  ): void {
+    render(
+      <PreviewedEntryProvider
+        value={{ kind: "none", reason: "empty" }}
+        collection={collection}
+      >
+        <Canvas
+          document={page}
+          siteStyles={{ css: "", classes: {} } as never}
+          onSelect={handlers.onSelect as never}
+          {...(handlers.onUseRichText === undefined
+            ? {}
+            : { onUseRichText: handlers.onUseRichText as never })}
+        />
+      </PreviewedEntryProvider>
+    );
+  }
+
+  const button = () =>
+    screen.getByRole("button", {
+      name: "Replace with Rich text connected to Content",
+    });
+
+  it("asks the host to put a Rich text block connected to the note's field in the block's place, in place of a plain selection", () => {
+    const onSelect = vi.fn();
+    const onUseRichText = vi.fn();
+    drawn(richPosts, { onSelect, onUseRichText });
+    // A button's Enter and Space arrive as this same click.
+    fireEvent.click(button());
+    // The field the note names: the collection's first rich-text field.
+    expect(onUseRichText).toHaveBeenCalledWith("ec", "content");
+    expect(onSelect).not.toHaveBeenCalled();
+    // Anywhere else in the note selects the block, as before.
+    fireEvent.click(screen.getByTestId("words"));
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
+    expect(onUseRichText).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the press from the document, where a framed canvas hears a click on its ground", () => {
+    // The press replaces the block, so the button is gone by the time the
+    // click reaches the document: heard there, it reads as a click beside
+    // the page, which lets go of the block just selected.
+    const heard = vi.fn();
+    document.addEventListener("click", heard);
+    try {
+      drawn(richPosts, { onSelect: vi.fn(), onUseRichText: vi.fn() });
+      fireEvent.click(button());
+      expect(heard).not.toHaveBeenCalled();
+      // The control: a click elsewhere in the note reaches the document.
+      fireEvent.click(screen.getByTestId("words"));
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("click", heard);
+    }
+  });
+
+  it("selects the block where the collection's rich-text fields are not known", () => {
+    const onSelect = vi.fn();
+    const onUseRichText = vi.fn();
+    const { richTextFields: _unknown, ...notKnown } = richPosts;
+    drawn(notKnown, { onSelect, onUseRichText });
+    fireEvent.click(button());
+    expect(onUseRichText).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
+  });
+
+  it("selects the block where the collection has no rich-text field", () => {
+    const onSelect = vi.fn();
+    const onUseRichText = vi.fn();
+    drawn({ ...richPosts, richTextFields: [] }, { onSelect, onUseRichText });
+    fireEvent.click(button());
+    expect(onUseRichText).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
+  });
+
+  it("selects the block on a press of the button where the host offers nothing (the control)", () => {
+    const onSelect = vi.fn();
+    drawn(richPosts, { onSelect });
+    fireEvent.click(button());
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
   });
 });
