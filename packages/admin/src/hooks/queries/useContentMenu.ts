@@ -6,38 +6,40 @@
  * type another leaves out. Types a site or plugin declares `internal` never
  * arrive.
  *
- * Kept as one cached answer per kind, each under its kind's own key, so a
- * change to collections refreshes the collections and a change to Singles the
- * Singles, as every other read of them is refreshed. Both come from the same
- * read.
+ * Kept as one cached answer holding both halves, so a screen that reads its
+ * collections and its Singles asks once, and both halves come from the same
+ * answer. Its key sits under the collections' root, so every change that
+ * refreshes the collections (and every schema change) refreshes it; a Single's
+ * update asks it again by `contentMenuKey`.
  *
  * @module hooks/queries/useContentMenu
  */
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
-import { fetchContentMenu } from "@admin/services/collectionApi";
+import {
+  fetchContentMenu,
+  type ContentMenu,
+} from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
 import { collectionKeys } from "./useCollections";
-import { singleKeys } from "./useSingles";
 
 /** How long the reader's content types are kept before they are asked again. */
 const CONTENT_MENU_STALE_MS = 5 * 60 * 1000;
 
-/** The cache keys of the content menu's two halves. */
-const contentMenuKeys = {
-  collections: () => [...collectionKeys.all(), "content-menu"] as const,
-  singles: () => [...singleKeys.all(), "content-menu"] as const,
-};
+/** The cache key of the content menu's one answer. */
+export const contentMenuKey = () =>
+  [...collectionKeys.all(), "content-menu"] as const;
 
 /** The collections the reader's Content menu lists, before any filter of the admin's own. */
 export function useContentMenuCollections(): UseQueryResult<
   ApiCollection[],
   Error
 > {
-  return useQuery<ApiCollection[], Error>({
-    queryKey: contentMenuKeys.collections(),
-    queryFn: async ({ signal }) => (await fetchContentMenu(signal)).collections,
+  return useQuery({
+    queryKey: contentMenuKey(),
+    queryFn: ({ signal }) => fetchContentMenu(signal),
+    select: (menu: ContentMenu) => menu.collections,
     staleTime: CONTENT_MENU_STALE_MS,
   });
 }
@@ -46,9 +48,10 @@ export function useContentMenuCollections(): UseQueryResult<
 export function useContentMenuSingles({
   enabled = true,
 }: { enabled?: boolean } = {}): UseQueryResult<ApiSingle[], Error> {
-  return useQuery<ApiSingle[], Error>({
-    queryKey: contentMenuKeys.singles(),
-    queryFn: async ({ signal }) => (await fetchContentMenu(signal)).singles,
+  return useQuery({
+    queryKey: contentMenuKey(),
+    queryFn: ({ signal }) => fetchContentMenu(signal),
+    select: (menu: ContentMenu) => menu.singles,
     staleTime: CONTENT_MENU_STALE_MS,
     enabled,
   });

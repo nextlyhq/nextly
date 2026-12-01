@@ -46,6 +46,7 @@ import type { UseBulkMutationReturn } from "@admin/types/hooks/bulk-mutation";
 import { useBulkMutation } from "../useBulkMutation";
 
 import { refreshRemovedFromCodeSchema } from "./removed-from-code-refusal";
+import { contentMenuKey } from "./useContentMenu";
 
 /**
  * Default table parameters for Single queries
@@ -437,8 +438,10 @@ export function useUpdateSingle(): UseMutationResult<
       return await singleApi.update(slug, updates);
     },
     onSuccess: (_, { slug }) => {
-      // Invalidate all Single caches including schema
+      // Invalidate all Single caches including schema, and the Content menu's answer, which
+      // holds the Singles too under the collections' root.
       void queryClient.invalidateQueries({ queryKey: singleKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
       void queryClient.invalidateQueries({ queryKey: singleKeys.detail(slug) });
       void queryClient.invalidateQueries({ queryKey: singleKeys.schema(slug) });
     },
