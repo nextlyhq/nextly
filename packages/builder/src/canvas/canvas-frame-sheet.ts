@@ -31,6 +31,7 @@ import {
   tokenCustomProperty,
 } from "@nextlyhq/blocks-engine";
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
 } from "@nextlyhq/blocks-react";
@@ -677,6 +678,29 @@ ${ROOT} [${ENTRY_CONTENT_DRAWN_ATTRIBUTE}] * {
   flex: none;
   inline-size: 1.15em;
   block-size: 1.15em;
+}
+
+/* The note's one action ("Replace with Rich text connected to …"): an
+   outlined button in the note's own ink at the row's end, as a list note's
+   is. Pressing it is the editor's (see the canvas's click). */
+[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}] {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0.15em 0.6em;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm, 0.25rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Its focus ring in the note's own ink too: the note is drawn on the page,
+   which reads no admin token, so it stays legible on any section. */
+[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 /* A list whose new source waits for an input wears what it still draws

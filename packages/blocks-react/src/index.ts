@@ -32,6 +32,7 @@ export type {
   DefaultDataProviderOptions,
   EntryContentCanvas,
   EntryContentNote,
+  EntryContentNoteAction,
   FormAfterSendingDrawing,
   FormDrawing,
   FormFieldDrawing,
@@ -262,11 +263,13 @@ export { BlockBoundary, BlockList } from "./block-boundary";
 // container to draw an affordance on asks this attribute rather than keeping
 // its own copy of the string the renderer emits. `LIST_ACTION_ATTRIBUTE` too:
 // the editor's canvas acts on the action a list's note offers by it, and
-// `LIST_REF_ATTRIBUTE` is the reference its copy action copies. The two Entry
-// content attributes are what the canvas's sheet draws that block's content
-// and notes by.
+// `LIST_REF_ATTRIBUTE` is the reference its copy action copies. Two of the
+// Entry content attributes are what the canvas's sheet draws that block's
+// content and notes by; the third names the action its note offers, which
+// the canvas acts on.
 export {
   EDITOR_NAMESPACE,
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
   INSTANCE_ATTRIBUTE,

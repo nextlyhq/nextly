@@ -37,6 +37,7 @@ import type {
   PageContext,
 } from "../context";
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
 } from "../editor-markers";
@@ -86,7 +87,11 @@ function AlertMark(): ReactElement {
   );
 }
 
-/** The canvas's note, in its tone, the entry's title set apart before it. */
+/**
+ * The canvas's note, in its tone, the entry's title set apart before it,
+ * and the one action it offers after its words. Pressing the action is the
+ * canvas's (see its click): a block draws, it never edits the page.
+ */
 function Note({ note }: { note: EntryContentNote }): ReactElement {
   return (
     <p {...{ [ENTRY_CONTENT_NOTE_ATTRIBUTE]: note.tone }}>
@@ -97,6 +102,14 @@ function Note({ note }: { note: EntryContentNote }): ReactElement {
             fainter than the title it names. */}
         <span>{note.lead === undefined ? note.words : ` ${note.words}`}</span>
       </span>
+      {note.action === undefined ? null : (
+        <button
+          type="button"
+          {...{ [ENTRY_CONTENT_ACTION_ATTRIBUTE]: note.action.kind }}
+        >
+          {note.action.label}
+        </button>
+      )}
     </p>
   );
 }

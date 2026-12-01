@@ -231,6 +231,7 @@ function useSelectionPointer({
   onSelect,
   onDoubleClick,
   onListSortField,
+  onUseRichText,
   dragPointerDown,
 }: {
   selectedIds: CanvasProps["selectedIds"];
@@ -238,6 +239,7 @@ function useSelectionPointer({
   onSelect: CanvasProps["onSelect"];
   onDoubleClick: CanvasProps["onDoubleClick"];
   onListSortField: CanvasProps["onListSortField"];
+  onUseRichText: CanvasProps["onUseRichText"];
   dragPointerDown:
     | ((event: React.PointerEvent<HTMLDivElement>) => void)
     | undefined;
@@ -250,7 +252,8 @@ function useSelectionPointer({
     onSelect,
     onDoubleClick,
     marked,
-    onListSortField
+    onListSortField,
+    onUseRichText
   );
   const canvasPointerDown = pointer.onPointerDown;
   const pointerDown = useCallback(
@@ -261,6 +264,23 @@ function useSelectionPointer({
     [canvasPointerDown, dragPointerDown]
   );
   return { marked, pointer, pointerDown };
+}
+
+/** What `conditionMarksOf` composes the page under. */
+type MarkInputs = Parameters<typeof conditionMarksOf>[2];
+
+/**
+ * What the condition marks are judged under: the components the page places
+ * and the page's limits, each only where the render names it.
+ */
+function markInputsOf(
+  definitions: MarkInputs["definitions"],
+  limits: MarkInputs["limits"]
+): MarkInputs {
+  return {
+    ...(definitions === undefined ? {} : { definitions }),
+    ...(limits === undefined ? {} : { limits }),
+  };
 }
 
 /**
@@ -292,9 +312,12 @@ export function Canvas({
   conditionsApplied,
   composed,
   // The selected region, the ways to select and edit one, and the one edited
-  // in place, for the regions alone; and the placeholder for the page.
-  ...regionUse
+  // in place, for the regions alone; and the placeholder for the page. An
+  // Entry content note's action is taken apart from them below, so the
+  // regions are handed only their own.
+  ...rest
 }: CanvasProps): JSX.Element {
+  const { onUseRichText, ...regionUse } = rest;
   const root = useRef<HTMLDivElement | null>(null);
   usePublishedRoot(root, rootRef, onRoot, { document, siteStyles, render });
   useFrameGroundClick(root, onSelect);
@@ -309,6 +332,7 @@ export function Canvas({
     onSelect,
     onDoubleClick,
     onListSortField,
+    onUseRichText,
     dragPointerDown: dragHandlers?.onPointerDown,
   });
 
@@ -366,12 +390,7 @@ export function Canvas({
       conditionMarksOf(
         composedPage,
         conditionsUnchecked,
-        {
-          ...(render?.definitions === undefined
-            ? {}
-            : { definitions: render.definitions }),
-          ...(render?.limits === undefined ? {} : { limits: render.limits }),
-        },
+        markInputsOf(render?.definitions, render?.limits),
         conditionsApplied
       ),
     [
