@@ -289,7 +289,7 @@ describe("another block's Width", () => {
 });
 
 describe("a Divider's line color", () => {
-  it("shows the site's border color it inherits, tagged Border · site", () => {
+  it("shows the site's border color it inherits, named in the field and tagged with its tier", () => {
     mount(pageOf("a Stack"));
     openSection("border");
     const row = document.querySelector<HTMLElement>(
@@ -299,7 +299,17 @@ describe("a Divider's line color", () => {
     const tag = within(row!)
       .getAllByRole("note")
       .find(note => note.hasAttribute("data-source-tag"));
-    expect(tag?.textContent).toBe("Border · site");
+    // The variable is named once, in the field ("Border", grayed); the tag
+    // says where the value comes from, the site's part in its tooltip.
+    expect(tag?.textContent).toBe("Block defaults");
+    expect(tag?.getAttribute("aria-label")).toMatch(
+      /, as the Border variable$/
+    );
+    expect(
+      within(row!)
+        .getAllByRole("textbox")
+        .map(box => box.getAttribute("placeholder"))
+    ).toContain("Border");
     // The swatch painted in the site's border color, not left empty.
     const swatch = within(row!).getByRole("button", {
       name: /^Color for .*line color$/i,

@@ -269,7 +269,7 @@ const SITE_DEFAULT_TAG = "site default";
  *
  * The variable is named once: a control that names it itself, as a colour
  * field does ("Surface", grayed, its swatch painted), leaves the tag saying
- * only where the value comes from ("Hero style", or "site").
+ * only where the value comes from ("Hero style", "Block defaults").
  */
 export function sourceWords(
   described: Extract<
@@ -282,9 +282,18 @@ export function sourceWords(
   if (variable === undefined) {
     return { tag: described.source, full: described.full };
   }
+  // Named in the field, the variable carries the site's part, so the tag
+  // says where the value comes from as it does for a value reading none
+  // ("Block defaults", "Primary style", "H1 · site text").
+  if (namedInField) {
+    return {
+      tag: described.source,
+      full: `${described.full}, as the ${variable} variable`,
+    };
+  }
   const where = described.fromSite ? "site" : described.source;
   return {
-    tag: namedInField ? where : `${variable} · ${where}`,
+    tag: `${variable} · ${where}`,
     full: `${described.full}, as the ${variable} variable`,
   };
 }
