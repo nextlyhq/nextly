@@ -9,16 +9,18 @@
  * - at the panel's narrowest, ten long presets wrap inside the popover and
  *   scroll inside it while the rest stays in view;
  * - a color popover opened from the panel's last row stays inside it;
- * - a list scrolled with the wheel picks the row under the pointer;
+ * - a scrolled list picks the row under the pointer, and a
+ *   unit suffix is a 24 by 24 target;
  * - "Add CSS property"'s results stay above the panel's bottom edge;
- * - at the panel's narrowest, the Effects ranges and the Background group's
- *   "Color" are never cut.
+ * - at the panel's narrowest, the Effects ranges, the Background group's
+ *   "Color" and a Button's "Same as the text around it · 16 px" are never
+ *   cut.
  *
  * @module builder-panel-on-screen.spec
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clickBlock, openEditorWith } from "./canvas/editor-driver";
+import { clickBlock, openEditorWith, selection } from "./canvas/editor-driver";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -28,6 +30,7 @@ test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
 const SITE_STYLE = "/admin/api/singles/site-style";
 const SECTION = "on-screen-section";
 const BOX = "on-screen-box";
+const BUTTON = "on-screen-button";
 const NODES = [
   {
     id: SECTION,
@@ -43,6 +46,12 @@ const NODES = [
           props: {},
           styles: { base: { base: { minHeight: "80px" } } },
         },
+        {
+          id: BUTTON,
+          type: "core/button",
+          version: 1,
+          props: { label: "Go now" },
+        },
       ],
     },
   },
@@ -50,9 +59,13 @@ const NODES = [
 
 const WINDOW = { width: 1280, height: 720 };
 
+/** The right panel's narrowest width, which End on its divider takes it to. */
+const NARROWEST = 308;
+
 /** The Style tab of a block, every section open, so the panel is long. */
 async function styleOf(page: Page, id: string): Promise<Locator> {
   await clickBlock(page, id);
+  await expect.poll(() => selection(page)).toEqual([id]);
   const inspector = page.getByTestId("inspector");
   await inspector.getByRole("tab", { name: "Style" }).click();
   const closed = inspector.locator(
@@ -71,6 +84,33 @@ async function styleOf(page: Page, id: string): Promise<Locator> {
     }
     if (!opened) break;
   }
+  // Every section done opening: one still growing clips what is below it.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document
+            .getAnimations()
+            .filter(
+              each =>
+                each.playState === "running" &&
+                each.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY
+            ).length
+      )
+    )
+    .toBe(0);
+  // Playwright scrolls the clipped boxes around a control it clicks to reach
+  // it, which no author can; they are put back as the editor draws them.
+  await page.evaluate(() => {
+    for (const element of document.querySelectorAll<HTMLElement>("*")) {
+      if (
+        element.scrollTop > 0 &&
+        getComputedStyle(element).overflowY === "hidden"
+      ) {
+        element.scrollTop = 0;
+      }
+    }
+  });
   return inspector;
 }
 
@@ -188,7 +228,7 @@ test("at the panel's narrowest, ten long presets wrap and scroll inside the popo
     const inspector = page.getByTestId("inspector");
     await expect
       .poll(async () => Math.round((await inspector.boundingBox())?.width ?? 0))
-      .toBeLessThanOrEqual(290);
+      .toBeLessThanOrEqual(NARROWEST + 2);
     await styleOf(page, SECTION);
     await placeNear(inspector.locator(".nx-spacing-box"), "top");
     await side(inspector, "Padding top").click();
@@ -197,7 +237,10 @@ test("at the panel's narrowest, ten long presets wrap and scroll inside the popo
     const presets = page
       .getByRole("dialog", { name: "Padding top" })
       .getByRole("radiogroup", { name: "Presets" });
-    await expect(presets.getByRole("radio")).toHaveCount(11);
+    // "None", the ten, and any spacing the site has built in.
+    expect(await presets.getByRole("radio").count()).toBeGreaterThanOrEqual(
+      11
+    );
     const fit = await presets.evaluate(group => {
       const edge = group.getBoundingClientRect();
       const chips = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
@@ -254,47 +297,6 @@ test("a color popover opened from the panel's last row stays in the window", asy
   await page.keyboard.press("Escape");
 });
 
-test("a list scrolled with the wheel picks the row under the pointer", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  // Short enough that the unit menu's list has to scroll.
-  await page.setViewportSize({ width: 1280, height: 420 });
-  await openEditorWith(page, NODES, BOX);
-  const inspector = await styleOf(page, BOX);
-  const unit = inspector.getByRole("combobox", { name: /^Unit for Min width/ });
-  await placeNear(unit, "bottom");
-  await unit.click();
-  const list = page.locator('[data-slot="select-content"]');
-  await expect(list).toBeVisible();
-  const viewport = list.locator("[data-radix-select-viewport]");
-  expect(
-    await viewport.evaluate(element => element.scrollHeight > element.clientHeight)
-  ).toBe(true);
-  // Scrolled by the wheel, over the list, as an author does.
-  const listBox = await list.boundingBox();
-  if (listBox === null) throw new Error("no list");
-  await page.mouse.move(listBox.x + listBox.width / 2, listBox.y + listBox.height / 2);
-  await page.mouse.wheel(0, 48);
-  await page.waitForTimeout(300);
-  // A row inside the list's view, read where it is drawn now.
-  const row = list
-    .getByRole("option")
-    .filter({ hasNotText: /^(px|%)$/ })
-    .nth(2);
-  const at = await row.boundingBox();
-  if (at === null) throw new Error("no row");
-  const chosen = (await row.textContent())?.trim() ?? "";
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-  await page.waitForTimeout(300);
-  // Still where it was: nothing appeared above it and pushed it down.
-  expect((await row.boundingBox())?.y).toBeCloseTo(at.y, 0);
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect(list).toHaveCount(0);
-  await expect(unit).toHaveText(chosen);
-});
-
 test("Add CSS property's results stay above the panel's bottom edge", async ({
   page,
 }) => {
@@ -323,8 +325,17 @@ test("Add CSS property's results stay above the panel's bottom edge", async ({
     }
     return (scroller ?? element).getBoundingClientRect().bottom;
   });
-  const last = await results.getByRole("option").last().boundingBox();
-  expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(bottom + 1);
+  // Scrolled there, which may be animated.
+  await expect
+    .poll(async () => {
+      const last = await results.getByRole("option").last().boundingBox();
+      return (last?.y ?? Number.POSITIVE_INFINITY) + (last?.height ?? 0);
+    })
+    .toBeLessThanOrEqual(bottom + 1);
+  // Only the panel scrolled: the editor's top bar is still at the window's
+  // top.
+  const bar = await page.locator(".nx-builder-topbar").boundingBox();
+  expect(bar?.y ?? -1).toBe(0);
 });
 
 test("at the panel's narrowest, the Effects ranges and Background's Color are whole", async ({
@@ -341,7 +352,18 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
   const inspector = page.getByTestId("inspector");
   await expect
     .poll(async () => Math.round((await inspector.boundingBox())?.width ?? 0))
-    .toBeLessThanOrEqual(290);
+    .toBeLessThanOrEqual(NARROWEST + 2);
+  // A Button's text size, taken from the text around it, said whole under
+  // its empty box with the size it comes to.
+  await styleOf(page, BUTTON);
+  const note = inspector
+    .locator('[data-section="typography"] .nx-style-inspector__inherited-note')
+    .first();
+  await expect(note).toHaveText(/^Same as the text around it · \d+(\.\d)? px$/);
+  expect(
+    await note.evaluate(element => element.scrollWidth <= element.clientWidth + 1)
+  ).toBe(true);
+
   await styleOf(page, BOX);
   for (const [name, range] of [
     ["Opacity", "0 to 100"],
@@ -364,6 +386,12 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
     });
     expect(room, `${name}'s range fits`).toBeGreaterThanOrEqual(0);
   }
+  // The slider beside Opacity keeps room to be dragged: two thumbs' width.
+  const track = await inspector
+    .locator(".nx-style-inspector__opacity")
+    .first()
+    .evaluate(row => row.firstElementChild?.getBoundingClientRect().width ?? 0);
+  expect(track).toBeGreaterThanOrEqual(32);
   const label = inspector
     .locator('[data-section="background"] .nx-style-inspector__field-label-text')
     .first();
@@ -371,4 +399,68 @@ test("at the panel's narrowest, the Effects ranges and Background's Color are wh
   expect(
     await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)
   ).toBe(true);
+
+});
+
+// Last: it narrows the window, which the editor keeps until it reloads.
+test("a scrolled list picks the row under the pointer", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  // Short enough that the unit menu's list has to scroll.
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await openEditorWith(page, NODES, BOX);
+  const inspector = await styleOf(page, BOX);
+  const unit = inspector.getByRole("combobox", { name: /^Unit for Min width/ });
+  await placeNear(unit, "bottom");
+  // The unit suffix is a whole target: at least 24 by 24.
+  const target = await unit.boundingBox();
+  expect(target?.height ?? 0).toBeGreaterThanOrEqual(24);
+  expect(target?.width ?? 0).toBeGreaterThanOrEqual(24);
+  await unit.click();
+  const list = page.locator('[data-slot="select-content"]');
+  await expect(list).toBeVisible();
+  const viewport = list.locator("[data-radix-select-viewport]");
+  expect(
+    await viewport.evaluate(element => element.scrollHeight > element.clientHeight)
+  ).toBe(true);
+  // A row in the list's view, and where it is drawn before any scrolling.
+  const row = list
+    .getByRole("option")
+    .filter({ hasNotText: /^(px|%)$/ })
+    .nth(3);
+  const readRow = async (): Promise<{ y: number; scrolled: number }> => ({
+    y: (await row.boundingBox())?.y ?? Number.NaN,
+    scrolled: await viewport.evaluate(element => element.scrollTop),
+  });
+  const before = await readRow();
+  // Scrolled as an author does, by resting the pointer on the arrow at the
+  // list's foot: the arrow above the list appears as it leaves the top.
+  const down = list.locator('[data-slot="select-scroll-down-button"]');
+  await down.hover();
+  await expect(
+    list.locator('[data-slot="select-scroll-up-button"]')
+  ).toBeVisible();
+  // Off the arrow, onto the list, so it stops.
+  const listBox = await list.boundingBox();
+  if (listBox === null) throw new Error("no list");
+  await page.mouse.move(
+    listBox.x + listBox.width / 2,
+    listBox.y + listBox.height / 2
+  );
+  await page.waitForTimeout(300);
+  const after = await readRow();
+  expect(after.scrolled).toBeGreaterThan(0);
+  // Moved by the scroll and by nothing else, within a pixel's rounding: an
+  // arrow that took room pushed every row down by its 24px as it appeared.
+  const moved = before.y - (after.scrolled - before.scrolled);
+  expect(Math.abs(after.y - moved)).toBeLessThanOrEqual(2);
+  const at = await row.boundingBox();
+  if (at === null) throw new Error("no row");
+  const chosen = (await row.textContent())?.trim() ?? "";
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(list).toHaveCount(0);
+  await expect(unit).toHaveText(chosen);
 });

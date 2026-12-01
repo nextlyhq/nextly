@@ -153,8 +153,10 @@ function SelectContent({
       >
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
+          // Room at each end for the scroll arrows drawn over it, so a row
+          // the keyboard moves to stops clear of them, never under one.
           className={cn(
-            "p-1",
+            "p-1 scroll-py-7",
             position === "popper" &&
               "h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1"
           )}

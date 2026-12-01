@@ -24,8 +24,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { EditorState } from "../../editor-state";
 import { styleControlsFor } from "../../styles/style-controls";
+import { InheritedTag, InheritedValue } from "./inherited-value";
 import { RenderedLengths } from "./rendered-lengths";
-import type { CommitOutcome } from "./style-field-surroundings";
+import {
+  TypesLiveContext,
+  type CommitOutcome,
+} from "./style-field-surroundings";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 import { NumericField } from "./style-numeric-field";
 
@@ -116,6 +120,16 @@ function styleOf(
   }
 }
 
+/** The words said under a field, where its box has no room for them. */
+function noteOf(input: HTMLElement): string | null {
+  return (
+    input
+      .closest(".nx-inspector__field")
+      ?.querySelector(".nx-style-inspector__inherited-note")?.textContent ??
+    null
+  );
+}
+
 /** A field's text box, by the start of its name. */
 function field(name: RegExp): HTMLInputElement {
   return screen.getByRole("textbox", { name }) as HTMLInputElement;
@@ -129,15 +143,23 @@ describe("an empty size field", () => {
     expect(radius.placeholder).toBe("");
   });
 
-  it("shows a Button's inherited font size in words, with the size it comes to", () => {
+  it("says a Button's inherited font size in words under its empty box, with the size it comes to", () => {
     styleOf("core/button", { label: "Go" }, ["Text"], panel => (
       <RenderedLengths.Provider value={{ "font-size": "16px" }}>
         {panel}
       </RenderedLengths.Provider>
     ));
     const size = field(/^Font size/);
+    // The box stays empty: the words don't fit in it.
     expect(size.value).toBe("");
-    expect(size.placeholder).toBe("Same as the text around it · 16 px");
+    expect(size.placeholder).toBe("");
+    expect(noteOf(size)).toBe("Same as the text around it · 16 px");
+    // The words name the source, so no tag is drawn in the box.
+    expect(
+      size
+        .closest(".nx-inspector__field")
+        ?.querySelector(".nx-style-inspector__in-field-tag")
+    ).toBeNull();
   });
 
   it("rounds the size the canvas measured, as people say it", () => {
@@ -146,14 +168,14 @@ describe("an empty size field", () => {
         {panel}
       </RenderedLengths.Provider>
     ));
-    expect(field(/^Font size/).placeholder).toBe(
+    expect(noteOf(field(/^Font size/))).toBe(
       "Same as the text around it · 16 px"
     );
   });
 
   it("says the text around it alone where the canvas has not measured", () => {
     styleOf("core/button", { label: "Go" }, ["Text"]);
-    expect(field(/^Font size/).placeholder).toBe("Same as the text around it");
+    expect(noteOf(field(/^Font size/))).toBe("Same as the text around it");
   });
 });
 
@@ -213,3 +235,63 @@ describe("an empty Letter spacing", () => {
     expect(unit.textContent).toBe("px");
   });
 });
+
+describe("the source tag in an empty field's box", () => {
+  /** A Font size field reached by 16px, storing what it commits. */
+  function Live(): React.JSX.Element {
+    const [stored, setStored] = React.useState<string | undefined>(undefined);
+    const property = STYLE_CATALOG.find(each => each.property === "fontSize");
+    const control =
+      property === undefined
+        ? undefined
+        : styleControlsFor(property).controls[0];
+    if (control === undefined) throw new Error("fontSize has no control");
+    return (
+      <InheritedValue.Provider value={stored === undefined ? "16px" : undefined}>
+        <InheritedTag.Provider
+          value={{ tag: "Body · default text", full: "Comes from Default text: Body" }}
+        >
+          <NumericField
+            id="size"
+            control={control}
+            stored={stored}
+            tokens={undefined}
+            actionName="Font size"
+            describedBy={undefined}
+            onCommit={value => {
+              setStored(value === null ? undefined : String(value));
+              return "applied";
+            }}
+          />
+        </InheritedTag.Provider>
+      </InheritedValue.Provider>
+    );
+  }
+
+  const tagBox = (): HTMLElement | null =>
+    document.querySelector(".nx-style-inspector__in-field-tag");
+
+  it("marks the value in force inside the box, where it shows", () => {
+    render(<Live />);
+    expect(tagBox()?.textContent).toBe("Body · default text");
+    expect(tagBox()?.hasAttribute("data-held")).toBe(false);
+  });
+
+  it("keeps its place, out of sight, while a value of the field's own is typed", () => {
+    // As the Style tab draws it: each keystroke is written.
+    render(
+      <TypesLiveContext.Provider value={true}>
+        <Live />
+      </TypesLiveContext.Provider>
+    );
+    const input = document.getElementById("size") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "20" } });
+    // Written already, so nothing reaches the field now; the box doesn't
+    // shift beside the value being typed.
+    expect(tagBox()?.hasAttribute("data-held")).toBe(true);
+    fireEvent.blur(input);
+    expect(tagBox()).toBeNull();
+  });
+});
+

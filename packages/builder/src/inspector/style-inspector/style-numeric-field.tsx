@@ -176,8 +176,6 @@ export function NumericField({
   const unitWords = React.useContext(UnitWords);
   // The value reaching the field from another tier, which it shows as a hint.
   const inheritedHint = React.useContext(InheritedValue);
-  // Where that value comes from, said in the box beside it.
-  const inheritedTag = React.useContext(InheritedTag);
   const units = unitChoicesFor(control.leaf);
   // The draft lives HERE rather than inside the text field, because two
   // controls edit one value and the unit menu was reading the other copy. An
@@ -215,6 +213,7 @@ export function NumericField({
   const { unit, keywords } = unitMenu;
   const showUnits = !compact && unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
+  const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
     showUnits,
@@ -301,9 +300,7 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
-      {stored === undefined && !compact && inheritedHint !== undefined ? (
-        <InFieldTag words={inheritedTag} />
-      ) : null}
+      {compact ? null : <InFieldTag {...shownTag} />}
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
           None in a side of the box, or where the caller lists them itself. */}
@@ -321,6 +318,28 @@ export function NumericField({
 }
 
 /**
+ * The source tag the box shows: where the value in force comes from, while
+ * the field holds no value of its own. While one is being typed, the tag the
+ * empty field showed keeps its place out of sight: the panel writes the
+ * first keystroke, which ends what reached the field, and the box must not
+ * shift beside the value being typed. Gone once the typing ends.
+ */
+function useInFieldTag(
+  stored: StyleValue | undefined,
+  inherited: string | undefined,
+  typing: boolean
+): { words: SourceTagWords | undefined; held: boolean } {
+  const words = React.useContext(InheritedTag);
+  const shown = stored === undefined && inherited !== undefined;
+  const last = React.useRef<SourceTagWords | undefined>(undefined);
+  if (shown) last.current = words;
+  else if (!typing) last.current = undefined;
+  return shown
+    ? { words, held: false }
+    : { words: last.current, held: true };
+}
+
+/**
  * The source tag of the value in force, in the box beside the value it
  * marks, while the field holds no value of its own. Hidden from assistive
  * technology, which hears the source in the field's name from the label's
@@ -328,12 +347,19 @@ export function NumericField({
  */
 function InFieldTag({
   words,
+  held,
 }: {
   words: SourceTagWords | undefined;
+  /** Whether it only holds its place, the field having a value now. */
+  held: boolean;
 }): React.JSX.Element | null {
   if (words === undefined) return null;
   return (
-    <span className="nx-style-inspector__in-field-tag" aria-hidden="true">
+    <span
+      className="nx-style-inspector__in-field-tag"
+      aria-hidden="true"
+      data-held={held ? "" : undefined}
+    >
       <SourceTag {...words} />
     </span>
   );

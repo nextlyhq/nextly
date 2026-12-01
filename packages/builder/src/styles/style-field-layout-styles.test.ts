@@ -278,7 +278,7 @@ describe("opacity's slider and field", () => {
         CHROME,
         ".nx-style-inspector__opacity > .nx-style-inspector__numeric"
       )
-    ).toContain("flex: 0 0 5.25rem");
+    ).toContain("flex: 0 0 4.25rem");
     expect(ruleBody(CHROME, ".nx-style-inspector__percent")).toContain(
       "color: var(--nx-builder-text-muted)"
     );

@@ -385,7 +385,8 @@ export function StyleControlField({
     }),
     rendered
   );
-  const inherited = plain?.shown;
+  // Said under the field instead, its box left empty: see `InheritedNote`.
+  const inherited = plain?.note === undefined ? plain?.shown : undefined;
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -515,6 +516,7 @@ export function StyleControlField({
                 </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
+            <InheritedNote note={plain?.note} />
             {/* With an inherited variable's code name, which shows only
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
@@ -638,6 +640,20 @@ function clearsItself(
   stored: StyleValue | undefined
 ): boolean {
   return readOnly && !isTokenRef(stored);
+}
+
+/**
+ * The value in force said under a size field whose box has no room for the
+ * words, the box left empty: "Same as the text around it · 16 px". The words
+ * name where it comes from, so no source tag is drawn in the box.
+ */
+function InheritedNote({
+  note,
+}: {
+  note: string | undefined;
+}): React.JSX.Element | null {
+  if (note === undefined) return null;
+  return <p className="nx-style-inspector__inherited-note">{note}</p>;
 }
 
 /** The id a field's refusal is said under, or none while nothing is refused. */

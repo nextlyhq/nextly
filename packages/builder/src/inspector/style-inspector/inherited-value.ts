@@ -81,7 +81,23 @@ export interface PlainInherited {
   readonly shown: string;
   /** The declaration, where the words stand in for it. */
   readonly written?: string;
+  /**
+   * Words said on a line under a size field, whose box stays empty, where
+   * they would not fit in it: "Same as the text around it · 16 px".
+   */
+  readonly note?: string;
 }
+
+/**
+ * The sizes among them, drawn as a number field whose box has no room for
+ * the words: they are said under it instead.
+ */
+const SAID_UNDER: ReadonlySet<string> = new Set([
+  "font-size",
+  "letter-spacing",
+  "line-height",
+  "word-spacing",
+]);
 
 /**
  * The text settings a block can take from the text around it, which
@@ -104,7 +120,7 @@ const PX_LENGTH = /^(-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?)px$/i;
  * An inherited value in the words a field shows it in: a shrink that gives
  * way first by name; a text setting taken from the text around it as "Same
  * as the text around it", with the size the canvas measured where it has
- * ("· 16 px"); a length in px as people say it ("48px", not "47.9997px");
+ * ("· 16 px"), said under a size field rather than in it; a length in px as people say it ("48px", not "47.9997px");
  * every other value as written. The declaration stays in the field's
  * tooltip and its CSS names. `undefined` while nothing is inherited.
  */
@@ -125,13 +141,13 @@ export function plainInherited(
     FROM_TEXT_AROUND.has(cssProperty)
   ) {
     const size = PX_LENGTH.exec(rendered[cssProperty] ?? "")?.[1];
-    return {
-      shown:
-        size === undefined
-          ? INHERIT_WORDS.sameAsAround
-          : INHERIT_WORDS.withSize(readableNumber(Number(size))),
-      written,
-    };
+    const words =
+      size === undefined
+        ? INHERIT_WORDS.sameAsAround
+        : INHERIT_WORDS.withSize(readableNumber(Number(size)));
+    return SAID_UNDER.has(cssProperty)
+      ? { shown: words, note: words, written }
+      : { shown: words, written };
   }
   const px = PX_LENGTH.exec(trimmed)?.[1];
   if (px !== undefined && px.includes(".")) {

@@ -227,8 +227,25 @@ fieldset.nx-inspector__fields {
 .nx-style-inspector__in-field-tag {
   display: flex;
   flex: 0 100 auto;
-  min-width: 0;
+  /* A word of it at least, cut with an ellipsis, never a lone letter. */
+  min-width: 3.5rem;
   padding-inline-end: 0.25rem;
+}
+
+/*
+ * The value in force said under a size field, where its words don't fit in
+ * the box: "Same as the text around it · 16 px". Quiet, as a hint is.
+ */
+.nx-style-inspector__inherited-note {
+  margin: 0.25rem 0 0;
+  color: var(--nx-builder-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+/* Its place kept while the field's own value is typed over it. */
+.nx-style-inspector__in-field-tag[data-held] {
+  visibility: hidden;
 }
 
 .nx-inspector__field:has(.nx-style-inspector__in-field-tag)
