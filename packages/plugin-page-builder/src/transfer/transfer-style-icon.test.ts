@@ -99,7 +99,7 @@ function imported(raw: unknown, here: readonly NamedClass[] = []) {
 }
 
 describe("a block style's icon in a transfer file", () => {
-  it("is kept, with its place, from export to import", () => {
+  it("is kept, with its place, from a file as downloaded to the import's write", () => {
     expect(imported(exported([withArrow]))).toEqual([
       {
         id: withArrow.id,

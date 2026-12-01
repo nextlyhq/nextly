@@ -21,6 +21,7 @@ import { test } from "./support/test";
 test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
+const HOMEPAGE = "/admin/api/singles/homepage";
 const PAGES = "/admin/api/collections/pages/entries";
 
 type Stored = Record<string, unknown>;
@@ -142,7 +143,24 @@ test.describe("a button style that carries an icon", () => {
     ]);
   });
 
+  /** The pages a test published, taken away again after it. */
+  const published: string[] = [];
+
   test.afterEach(async ({ page }) => {
+    // Nothing may wear the style when it is taken away: the site refuses to
+    // remove a style still in use.
+    const cleared = await page.request.patch(HOMEPAGE, {
+      data: {
+        layout: { formatVersion: 1, kind: "page", nodes: [] },
+        _overwrite: true,
+      },
+    });
+    expect(cleared.ok(), `clearing the homepage: ${cleared.status()}`).toBe(
+      true
+    );
+    for (const id of published.splice(0)) {
+      await page.request.delete(`${PAGES}/${id}`);
+    }
     await storeClasses(page.request, before);
   });
 
@@ -160,7 +178,7 @@ test.describe("a button style that carries an icon", () => {
     const stored = styleWrite(page);
     await section.getByRole("button", { name: "Icon: Choose an icon" }).click();
     await page
-      .getByRole("textbox", { name: "Search icons" })
+      .getByRole("combobox", { name: "Search icons" })
       .fill("arrow-right");
     await page
       .getByRole("option", { name: "Arrow right", exact: true })
@@ -248,6 +266,9 @@ test.describe("a button style that carries an icon", () => {
       },
     });
     expect(created.ok(), `seeding the page: ${created.status()}`).toBe(true);
+    published.push(
+      ((await created.json()) as { item: { id: string } }).item.id
+    );
     await page.goto(`/${slug}`);
     const shop = page.getByRole("button", { name: "Shop now", exact: true });
     await expect(shop.locator("svg")).toHaveCount(1);
@@ -309,14 +330,35 @@ test.describe("a button style that carries an icon", () => {
       ...before.filter(entry => entry.id !== "e2e-look-arrow"),
       arrowStyle("lucide:arrow-right"),
     ]);
-    await openEditorWith(page, BUTTONS, "bsi-styled");
-    await editArrowStyle(page);
-    await iconSection(page);
-    await page.screenshot({
-      path: testInfo.outputPath("style-icon-editor-light.png"),
-    });
+    /** The editor's Icon section shot, and the colours it is drawn in. */
+    async function capture(on: Page, name: string): Promise<void> {
+      await openEditorWith(on, BUTTONS, "bsi-styled");
+      await editArrowStyle(on);
+      await iconSection(on);
+      const inspector = on.getByTestId("inspector");
+      await inspector.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+      await on.screenshot({ path: testInfo.outputPath(`${name}-page.png`) });
+      const drawn = await inspector.evaluate(element => {
+        const admin = element.closest(".nextly-admin");
+        const style = getComputedStyle(element);
+        const label = element.querySelector(".nx-look-inspector__name");
+        return {
+          adminDark: admin?.classList.contains("dark") ?? null,
+          rootClass: document.documentElement.className,
+          background: style.backgroundColor,
+          text: label === null ? null : getComputedStyle(label).color,
+          scheme: matchMedia("(prefers-color-scheme: dark)").matches,
+        };
+      });
+      await testInfo.attach(`${name}.json`, {
+        body: JSON.stringify(drawn),
+        contentType: "application/json",
+      });
+      console.log(`CAPTURE ${name} ${JSON.stringify(drawn)}`);
+    }
+    await capture(page, "style-icon-editor-light");
     // Dark: a fresh context in the dark scheme, no stored theme, so the
-    // builder follows the system.
+    // admin follows the system.
     const dark = await browser.newContext({
       colorScheme: "dark",
       storageState: await page.context().storageState(),
@@ -331,12 +373,7 @@ test.describe("a button style that carries an icon", () => {
           // No storage: the system's scheme is used anyway.
         }
       });
-      await openEditorWith(darkPage, BUTTONS, "bsi-styled");
-      await editArrowStyle(darkPage);
-      await iconSection(darkPage);
-      await darkPage.screenshot({
-        path: testInfo.outputPath("style-icon-editor-dark.png"),
-      });
+      await capture(darkPage, "style-icon-editor-dark");
     } finally {
       await dark.close();
     }
