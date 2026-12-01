@@ -111,6 +111,14 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
     isError: false,
   }),
 }));
+// The Content menu's read, which decides the rail's Content entry: the same one collection.
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
+    data: answers.contentLoading ? undefined : [{ name: "posts", admin: {} }],
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+}));
 vi.mock("@admin/hooks/queries/useSingles", () => ({
   NAV_SINGLES_PARAMS: {},
   useSingles: () => ({

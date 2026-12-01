@@ -45,7 +45,11 @@ const EVERYTHING: Partial<AdminCapabilities> = {
 };
 
 /** What the content answer says once in: the reader may read Posts. */
-const CONTENT_ANSWER = { posts: { canRead: true } };
+// The reader may read `posts` and a plugin's internal `form-uploads`, as an editor may.
+const CONTENT_ANSWER = {
+  posts: { canRead: true },
+  "form-uploads": { canRead: true },
+};
 
 vi.mock("@nextlyhq/ui", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -118,12 +122,26 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useSidebarCollectionList: () => ({ items: [], data: undefined }),
   useSidebarSingleList: () => ({ items: [], hasArrived: false }),
 }));
+// What each read answers: the general collections list, and the Content menu's read, which
+// leaves out the types declared internal. The rail's Content entry follows the second.
+const lists = vi.hoisted(() => ({
+  general: [{ name: "posts", admin: {} }] as { name: string; admin: object }[],
+  contentMenu: [{ name: "posts", admin: {} }] as {
+    name: string;
+    admin: object;
+  }[],
+}));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
   useCollections: () => ({
-    data: answers.contentLoading
-      ? undefined
-      : { items: [{ name: "posts", admin: {} }] },
+    data: answers.contentLoading ? undefined : { items: lists.general },
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
+}));
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
+    data: answers.contentLoading ? undefined : lists.contentMenu,
     isLoading: answers.contentLoading,
     isError: false,
   }),
@@ -152,6 +170,8 @@ const railLabels = () =>
 
 afterEach(() => {
   vi.clearAllMocks();
+  lists.general = [{ name: "posts", admin: {} }];
+  lists.contentMenu = [{ name: "posts", admin: {} }];
   siteLocales = localesOf("en", "fr");
   routedPath = "/admin";
 });
@@ -258,6 +278,23 @@ describe("DualSidebar's rail while its answers arrive", () => {
     };
     render(<DualSidebar />);
     expect(marker()).toBe("settled");
+  });
+});
+
+describe("the rail's Content entry and internal collections", () => {
+  it("offers no Content entry to a reader whose only readable collection is internal", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    // The general list still answers the plugin's internal collection; the Content menu's read
+    // leaves it out, so the panel would open empty.
+    lists.general = [{ name: "form-uploads", admin: {} }];
+    lists.contentMenu = [];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Media Library");
+    expect(railLabels()).not.toContain("Content");
   });
 });
 

@@ -16,6 +16,7 @@ import {
   NAV_COLLECTIONS_PARAMS,
   useCollections,
 } from "@admin/hooks/queries/useCollections";
+import { useContentMenuCollections } from "@admin/hooks/queries/useContentMenu";
 import {
   NAV_SINGLES_PARAMS,
   useSingles,
@@ -216,11 +217,8 @@ export function DualSidebar({
   // Fetch data for automatic navigation. The shared params keep these on the
   // cache entries the browser tab's title reads its labels from, so naming a
   // collection or Single in the tab costs no request of its own.
-  const {
-    data: collectionsData,
-    isLoading: isCollectionsLoading,
-    isError: isCollectionsError,
-  } = useCollections(NAV_COLLECTIONS_PARAMS);
+  const { data: collectionsData, isLoading: isCollectionsLoading } =
+    useCollections(NAV_COLLECTIONS_PARAMS);
 
   const {
     data: singlesData,
@@ -258,10 +256,20 @@ export function DualSidebar({
   // list: a list that failed would otherwise keep them pending for good.
   const contentAnswerPending = !isHydrated || content.isLoading;
 
+  // The Collections section is decided by the Content menu's own read, the one its panel
+  // draws: whole, and without the types declared internal. The general list still answers a
+  // plugin's internal collection, so a reader who may read only that one would otherwise get an
+  // entry that opens an empty panel.
+  const contentMenuCollections = useContentMenuCollections();
+  const listedCollections = useMemo(
+    () =>
+      filterCollectionItems(contentMenuCollections.data ?? [], capabilities),
+    [contentMenuCollections.data, capabilities]
+  );
   const hasCollectionsSection = hasCollectionsSectionHelper(capabilities, {
-    isPending: contentAnswerPending || isCollectionsLoading,
-    isError: isCollectionsError,
-    permittedCollections,
+    isPending: contentAnswerPending || contentMenuCollections.isLoading,
+    isError: contentMenuCollections.isError,
+    permittedCollections: listedCollections,
     placementOf: getCollectionPlacement,
   });
 
@@ -398,7 +406,9 @@ export function DualSidebar({
       hydrated: isHydrated,
       permissionsLoading: isPermissionsLoading,
       contentAnswerPending,
-      collectionsLoading: isCollectionsLoading,
+      // The Collections entry waits on the Content menu's read too, which decides it.
+      collectionsLoading:
+        isCollectionsLoading || contentMenuCollections.isLoading,
       singlesLoading: isSinglesLoading,
     });
     return {
@@ -413,6 +423,7 @@ export function DualSidebar({
     isPermissionsLoading,
     contentAnswerPending,
     isCollectionsLoading,
+    contentMenuCollections.isLoading,
     isSinglesLoading,
   ]);
 
