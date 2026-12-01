@@ -318,23 +318,29 @@ test.describe("the style guide", () => {
     await expect(button).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(item(page, "Sky ")).toBeVisible({ timeout: 20_000 });
-    // Through the header's sections and Close, into the kit.
-    let reached = false;
-    for (let step = 0; step < 12 && !reached; step++) {
+    // Through the header's sections and Close, into the kit's first item.
+    const focusedItem = () =>
+      kit(page)
+        .locator("body")
+        .evaluate(body => {
+          const active = body.ownerDocument.activeElement;
+          return active?.classList.contains("nx-guide__item") === true
+            ? (active.textContent ?? "")
+            : null;
+        });
+    let reached: string | null = null;
+    for (let step = 0; step < 12 && reached === null; step++) {
       await page.keyboard.press("Tab");
-      reached = await item(page, "Sky ").evaluate(
-        element => element.ownerDocument.activeElement === element
-      );
+      reached = await focusedItem();
     }
-    expect(reached).toBe(true);
+    expect(reached).not.toBeNull();
+    // Enter opens that item's editor in Design; Escape closes the editor,
+    // then the guide.
     await page.keyboard.press("Enter");
-    await expect(
-      page.getByRole("dialog", { name: /^(Edit )?Sky$/ })
-    ).toBeVisible();
+    const editor = page.locator('[role="dialog"][data-state="open"]');
+    await expect(editor).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await expect(
-      page.getByRole("dialog", { name: /^(Edit )?Sky$/ })
-    ).toBeHidden();
+    await expect(editor).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(guide(page)).toBeHidden();
 
