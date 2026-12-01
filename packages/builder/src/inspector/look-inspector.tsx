@@ -57,8 +57,8 @@ import {
   useStandInCascade,
 } from "./look-stand-in";
 import { stateLookLine } from "./style-inspector/editing-bar";
-import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
+import { RenderedLengths } from "./style-inspector/rendered-lengths";
 import { StyleStateField } from "./style-inspector/state-switcher";
 import {
   StyleInspectorPanel,
