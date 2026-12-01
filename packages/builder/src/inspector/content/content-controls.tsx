@@ -534,8 +534,12 @@ export function SegmentedChoice({
   );
 }
 
-/** An item field as a control sees it: a prop of its own, read from one record. */
-function itemProp(
+/**
+ * An item field as a control sees it: a prop of its own, read from one
+ * record. A style editor's own settings (a button style's Icon and Place)
+ * are read the same way, from the style.
+ */
+export function itemProp(
   name: string,
   schema: EditableProp["schema"],
   value: unknown
@@ -848,11 +852,7 @@ function IconControl({
       <IconField
         id={id}
         label={name}
-        value={
-          typeof prop.value === "string" && prop.value !== "" && !none
-            ? prop.value
-            : null
-        }
+        value={iconFieldValue(prop.value)}
         disabled={disabled}
         loadIcons={loadLucideIcons}
         {...(store === undefined ? {} : { recentIcons: recent })}
@@ -861,7 +861,7 @@ function IconControl({
           onCommit(prop.name, next ?? undefined);
         }}
       />
-      {prop.name !== "icon" || (styleIcon === undefined && !none) ? null : (
+      {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
           id={`${id}-none`}
           on={none}
@@ -871,6 +871,25 @@ function IconControl({
       )}
     </div>
   );
+}
+
+/** The icon the field shows: a stored id, or none for nothing or "No icon". */
+function iconFieldValue(value: unknown): string | null {
+  return typeof value === "string" && value !== "" && value !== NO_ICON
+    ? value
+    : null;
+}
+
+/**
+ * Whether a block's Icon offers "No icon": its own icon, while the styles it
+ * wears give it one, or while it is set to none already.
+ */
+function offersNoIcon(
+  name: string,
+  styleIcon: unknown,
+  none: boolean
+): boolean {
+  return name === "icon" && (styleIcon !== undefined || none);
 }
 
 /**

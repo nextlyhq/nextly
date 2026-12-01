@@ -28,3 +28,22 @@ export function iconChosen(
     library === undefined ? undefined : styleIconsOf(library)?.(node);
   return drawnIcon(node.props, style) !== null;
 }
+
+/**
+ * Whether Style › Icon's Size and Gap show for a block: in a style editor
+ * offering the block's icon, whether or not the style has one, since they
+ * size a button's own icon too; elsewhere while it draws one.
+ */
+export function iconShown(
+  node: BlockNode,
+  options:
+    | {
+        readonly iconOffered?: boolean;
+        readonly classLibrary?: readonly NamedClass[];
+      }
+    | undefined
+): boolean {
+  return (
+    options?.iconOffered === true || iconChosen(node, options?.classLibrary)
+  );
+}

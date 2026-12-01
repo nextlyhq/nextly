@@ -86,7 +86,7 @@ import {
   type TierContext,
 } from "../inspector-sections";
 
-import { iconChosen } from "./icon-chosen";
+import { iconShown } from "./icon-chosen";
 
 /** Which state × breakpoint the panel reads and writes, and what the site is. */
 export interface StyleInspectionOptions extends StyleControlOptions {
@@ -381,10 +381,7 @@ export function inspectStyle(
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
-    // In a style editor offering the block's icon, Size and Gap show
-    // whether or not the style has one: they size a button's own icon too.
-    iconChosen:
-      options?.iconOffered === true || iconChosen(node, options?.classLibrary),
+    iconChosen: iconShown(node, options),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which

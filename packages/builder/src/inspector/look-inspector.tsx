@@ -430,7 +430,7 @@ export function LookInspector({
     blockType: look.blockType,
     library,
     editClasses: host?.editClasses,
-    held: target?.kind !== "shared" || target.readOnly !== undefined,
+    target,
   });
   const sampleEdit = useSampleEdit(look, sampleType, target, iconEditing);
   return (

@@ -432,6 +432,17 @@ export function StyleInspectorPanel(
   );
 }
 
+/** What the inspection reads of a block's icon, beyond the block. */
+function iconOptions(
+  classLibrary: readonly NamedClass[] | undefined,
+  iconOffered: boolean
+): { classLibrary?: readonly NamedClass[]; iconOffered?: true } {
+  return {
+    ...(classLibrary === undefined ? {} : { classLibrary }),
+    ...(iconOffered ? { iconOffered: true as const } : {}),
+  };
+}
+
 /** The panel reading its block's mode itself, where no caller hands it one. */
 function StyleInspectorOwnMode(
   props: StyleInspectorPanelProps
@@ -519,9 +530,9 @@ function StyleInspectorBody({
     styles: targetStyles(target),
     // And judged by the block types wearing it rather than by this block.
     styledTypes: targetWearers(target),
-    // The site's styles, whose icon a block wearing one draws.
-    ...(classLibrary === undefined ? {} : { classLibrary }),
-    ...(iconEditing === undefined ? {} : { iconOffered: true }),
+    // The site's styles, whose icon a block wearing one draws, and whether a
+    // style editor offers the block's icon.
+    ...iconOptions(classLibrary, iconEditing !== undefined),
   });
 
   const chooseForm = (property: string, path: readonly string[], arm: number) =>

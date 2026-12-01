@@ -378,6 +378,20 @@ function settle(
   return choice;
 }
 
+/**
+ * Whether a style here is the file's, as the import would write it: the same
+ * look binding (a box's shared style and a button's look with one name are
+ * not one class), the same values and the same icon (a style drawing another
+ * icon is another style).
+ */
+function sameStyleHere(named: NamedClass, written: NamedClass): boolean {
+  return (
+    named.blockType === written.blockType &&
+    sameJsonValue(named.styles, written.styles) &&
+    sameJsonValue(classIconOf(named), classIconOf(written))
+  );
+}
+
 /** Shared styles: reused when identical, else added, renamed or pointed at one here. */
 function planClasses(
   listed: readonly NamedClass[],
@@ -406,15 +420,7 @@ function planClasses(
       entry.orderIndex,
       maps
     );
-    // The same look binding too: a box's shared style and a button's look
-    // with one name and one look are not one class.
-    if (
-      named !== undefined &&
-      named.blockType === written.blockType &&
-      sameJsonValue(named.styles, written.styles) &&
-      // And the same icon: a style drawing another icon is another style.
-      sameJsonValue(classIconOf(named), classIconOf(written))
-    ) {
+    if (named !== undefined && sameStyleHere(named, written)) {
       map.set(entry.id, named.id);
       ledger.reused.push({
         kind: "class",

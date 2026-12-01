@@ -22,9 +22,11 @@ import {
 import * as React from "react";
 
 import type { EditClasses } from "../../styles/block-style-actions";
-import { contentControlFor } from "../content/content-controls";
+import { contentControlFor, itemProp } from "../content/content-controls";
 import { ContentServicesContext } from "../content/content-services";
 import type { EditableProp } from "../inspector";
+
+import type { StyleTarget } from "./style-target";
 
 /** What a style editor lends its Icon section. */
 export interface StyleIconEditing {
@@ -52,7 +54,7 @@ export const StyleIconEditingContext: React.Context<
 > = React.createContext<StyleIconEditing | undefined>(undefined);
 
 /** A block type's own Icon and Place settings, or `undefined` for none. */
-export function iconSettingsOf(
+function iconSettingsOf(
   blockType: string
 ): { readonly icon: PropSchema; readonly place: PropSchema } | undefined {
   const props = getBlock(blockType)?.props;
@@ -62,27 +64,16 @@ export function iconSettingsOf(
   return { icon, place };
 }
 
-/** A setting as a content control reads it. */
+/** A setting as a content control reads it, with what it holds unset. */
 function settingOf(
   name: string,
   schema: PropSchema,
   value: unknown,
   defaultValue?: unknown
 ): EditableProp {
-  const options = Array.isArray(schema.options)
-    ? schema.options.filter(
-        (option): option is string => typeof option === "string"
-      )
-    : [];
   return {
-    name,
-    schema,
-    value,
+    ...itemProp(name, schema, value),
     ...(defaultValue === undefined ? {} : { defaultValue }),
-    supported: true,
-    options,
-    offered: true,
-    readOnly: false,
   };
 }
 
@@ -180,10 +171,14 @@ export function useStyleIconEditing(args: {
   readonly blockType: string;
   readonly library: readonly NamedClass[];
   readonly editClasses: EditClasses | undefined;
-  /** Whether the style's values are held (no right, locked, ambiguous). */
-  readonly held: boolean;
+  /**
+   * The style's values as the editor reads them: held (no right, locked,
+   * ambiguous) where it says why, and wholly where it can't be read.
+   */
+  readonly target: StyleTarget | undefined;
 }): StyleIconEditing | undefined {
-  const { id, blockType, library, editClasses, held } = args;
+  const { id, blockType, library, editClasses, target } = args;
+  const held = target?.kind !== "shared" || target.readOnly !== undefined;
   const entry = library.find(each => each.id === id);
   const icon = classIconOf(entry);
   const offered = iconSettingsOf(blockType) !== undefined;
