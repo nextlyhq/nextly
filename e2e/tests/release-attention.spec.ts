@@ -207,7 +207,7 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
   }) => {
     test.setTimeout(180_000);
     const stamp = Date.now().toString(36);
-    const stoppedTitle = `Stopped by its post ${stamp}`;
+    const stoppedTitle = `Halted by its post ${stamp}`;
     const overdueTitle = `Left overdue ${stamp}`;
     const brokenPost = await post(page, `stopped-${stamp}`);
     const stopped = await release(page, stoppedTitle, brokenPost);
@@ -216,13 +216,14 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       overdueTitle,
       await post(page, `overdue-${stamp}`)
     );
+    let restoreTitle = (): void => undefined;
     try {
       for (const id of [stopped, overdue]) {
         await schedule(page, id, new Date(Date.now() + 40 * DAY), "UTC");
       }
       // The post loses its title after the release was scheduled, and a
       // save of it is the event the server stops the release on.
-      await emptyPostTitle(page, brokenPost);
+      restoreTitle = await emptyPostTitle(page, brokenPost);
       expect((await readRelease(page, stopped)).state).toBe("scheduled");
       await saveDraft(page, brokenPost);
       await expect
@@ -242,12 +243,17 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
         strip
           .getByRole("listitem")
           .filter({ has: page.getByRole("link", { name: title }) });
-      await expect(lineOf(stoppedTitle)).toContainText("Stopped");
+      // The state by its badge's own word, which no title here contains.
+      await expect(
+        lineOf(stoppedTitle).getByText("Stopped", { exact: true })
+      ).toBeVisible();
       await expect(lineOf(stoppedTitle)).toContainText("Was due");
       await expect(lineOf(stoppedTitle)).toContainText(
         "1 document needs a fix"
       );
-      await expect(lineOf(overdueTitle)).toContainText("Overdue");
+      await expect(
+        lineOf(overdueTitle).getByText("Overdue", { exact: true })
+      ).toBeVisible();
       await expect(lineOf(overdueTitle)).toContainText("Missed its time");
       const counted = Number(
         /^(\d+)/.exec(
@@ -255,7 +261,10 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
         )?.[1]
       );
       const tab = page.getByRole("tab", { name: /^Needs attention/ });
-      await expect(tab).toContainText(String(counted));
+      // The whole count, so a tab saying 12 is not taken for the strip's 2.
+      await expect(tab).toHaveText(
+        new RegExp(`^Needs attention\\s*${counted}$`)
+      );
       await tab.click();
       const rows = page.getByRole("table");
       await expect(rows).toContainText(stoppedTitle);
@@ -322,6 +331,8 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       for (const id of [stopped, overdue]) {
         await cancel(page, id).catch(() => undefined);
       }
+      // Left as it was found: a post with no title would trip later specs.
+      restoreTitle();
     }
   });
 
@@ -331,8 +342,9 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
     const stamp = Date.now().toString(36);
     const brokenPost = await post(page, `missing-${stamp}`);
     const id = await release(page, `Missing a title ${stamp}`, brokenPost);
+    let restoreTitle = (): void => undefined;
     try {
-      await emptyPostTitle(page, brokenPost);
+      restoreTitle = await emptyPostTitle(page, brokenPost);
 
       await gotoAdmin(page, `/releases/${id}`);
       const main = page.getByRole("main");
@@ -374,6 +386,7 @@ test.describe("a stopped and an overdue release, followed everywhere", () => {
       expect((await readRelease(page, id)).state).toBe("draft");
     } finally {
       await cancel(page, id).catch(() => undefined);
+      restoreTitle();
     }
   });
 });
