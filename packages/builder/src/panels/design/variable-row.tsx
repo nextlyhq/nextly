@@ -166,13 +166,9 @@ export function VariableRow({
             onKeyDown={onKeyDown}
             choice={choice}
           />
-          {choice.chosen ? (
-            <span className="nx-vars__tick" aria-hidden="true">
-              <Check size={12} />
-            </span>
-          ) : null}
           <RowActions
-            changing={changing && !choice.chosen}
+            changing={changing}
+            chosen={choice.chosen}
             entry={entry}
             token={token}
             tokens={tokens}
@@ -227,15 +223,27 @@ function menuActionsOf(row: {
   };
 }
 
-/** The row's ⋯ menu, where its variable can be changed; nothing otherwise. */
+/**
+ * The row's ⋯ menu, where its variable can be changed; a tick in its place
+ * while the colour is one of several chosen; nothing otherwise.
+ */
 function RowActions({
   changing,
+  chosen,
   token,
   ...menu
 }: Omit<React.ComponentProps<typeof RowMenu>, "token"> & {
   changing: boolean;
+  chosen: boolean;
   token: SiteToken | undefined;
 }): React.JSX.Element | null {
+  if (chosen) {
+    return (
+      <span className="nx-vars__tick" aria-hidden="true">
+        <Check size={12} />
+      </span>
+    );
+  }
   if (!changing || token === undefined) return null;
   return <RowMenu token={token} {...menu} />;
 }
