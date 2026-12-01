@@ -191,7 +191,7 @@ test.describe("keyboard region cycling", () => {
     expect(await shell.focusedRegion()).toBe("Canvas");
 
     await page.keyboard.press("F6");
-    expect(await shell.focusedRegion()).toBe("Inspector");
+    expect(await shell.focusedRegion()).toBe("Right panel");
 
     // The cycle wraps to the top bar, the first area, then back to the rail.
     await page.keyboard.press("F6");

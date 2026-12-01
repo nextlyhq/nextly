@@ -159,7 +159,7 @@ async function openMenu(): Promise<HTMLElement> {
 }
 
 /** The design token export's name: its words, then the format it draws. */
-const EXPORT_TOKENS = "Export design tokens (.json), DTCG 2025.10";
+const EXPORT_TOKENS = "Export variables (.json), DTCG 2025.10";
 
 async function choose(item: string): Promise<void> {
   await openMenu();
@@ -195,7 +195,7 @@ describe("the More design actions menu", () => {
     const menu = await openMenu();
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map(nameOf)).toEqual([
-      "Import design tokens…",
+      "Import variables…",
       EXPORT_TOKENS,
       "Export for Figma",
       "Copy CSS variables",
@@ -245,7 +245,7 @@ describe("an export ends with a toast", () => {
     render(<Host tokens={WITH_DARK} />);
     await choose(EXPORT_TOKENS);
     await toastSaying(
-      "Design tokens exported: variables, and dark values in a theme file (2 files)"
+      "Variables exported: variables, and dark values in a theme file (2 files)"
     );
     // Nothing lasting is drawn in the panel: no report, no Dismiss.
     expect(screen.getByTestId("panel").textContent).toBe("");
@@ -263,7 +263,7 @@ describe("an export ends with a toast", () => {
       />
     );
     await choose(EXPORT_TOKENS);
-    await toastSaying("Design tokens exported: variables (1 file)");
+    await toastSaying("Variables exported: variables (1 file)");
   });
 
   it("names the Figma files by mode", async () => {
@@ -326,9 +326,7 @@ describe("What wasn't exported", () => {
       />
     );
     await choose(EXPORT_TOKENS);
-    const toast = await toastSaying(
-      "Design tokens exported: variables (1 file)"
-    );
+    const toast = await toastSaying("Variables exported: variables (1 file)");
     fireEvent.click(
       within(toast).getByRole("button", { name: "What wasn't exported" })
     );
@@ -781,7 +779,7 @@ describe("a value an import can't take", () => {
     const panel = screen.getByTestId("panel");
     const first = "Imported 3 variables. 1 value was skipped:";
     await within(panel).findByRole("group", { name: first });
-    await choose("Import design tokens…");
+    await choose("Import variables…");
     expect(within(panel).queryByRole("group", { name: first })).toBeNull();
     // A second import's own messages are its alone.
     const second = await previewOf(

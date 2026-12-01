@@ -120,9 +120,7 @@ async function openBuilder(page: Page): Promise<Frame> {
 }
 
 /** The family the canvas draws the paragraph and the heading in. */
-function canvasFonts(
-  frame: Frame
-): Promise<{ heading: string; text: string }> {
+function canvasFonts(frame: Frame): Promise<{ heading: string; text: string }> {
   return frame.evaluate(texts => {
     const drawn = (text: string): string => {
       const holds = (each: Element) => (each.textContent ?? "").trim() === text;
@@ -145,7 +143,7 @@ async function manageFonts(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
   await panel.getByRole("button", { name: "Manage fonts…" }).click();
   const fonts = panel.getByRole("region", { name: "Fonts" });
   await expect(
@@ -185,9 +183,7 @@ async function details(
   fonts: Locator,
   family: string
 ): Promise<Locator> {
-  await fonts
-    .getByRole("button", { name: new RegExp(`^${family},`) })
-    .click();
+  await fonts.getByRole("button", { name: new RegExp(`^${family},`) }).click();
   const open = page.getByRole("dialog", { name: family });
   await expect(open).toBeVisible();
   return open;
@@ -281,9 +277,9 @@ test("Remove lists the variables using a font and their fallback, then removes i
       "Display falls back to “Georgia, serif”",
     ]);
     await confirm.getByRole("button", { name: "Remove Lora" }).click();
-    await expect(
-      fonts.getByRole("button", { name: /^Lora,/ })
-    ).toHaveCount(0, { timeout: 30_000 });
+    await expect(fonts.getByRole("button", { name: /^Lora,/ })).toHaveCount(0, {
+      timeout: 30_000,
+    });
   } finally {
     await seed(page, before);
   }

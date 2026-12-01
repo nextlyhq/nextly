@@ -156,7 +156,7 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
   // collection's entries are served.
   libraryItem("Collection templates", TEMPLATES_SLUG, "LayoutDashboard"),
   {
-    label: "Bindings to fix",
+    label: "Connected fields to fix",
     to: BINDINGS_TO_FIX_PAGE_HREF,
     // Neutral: the entry is there whether or not anything needs fixing; the
     // badge says how many when something does.

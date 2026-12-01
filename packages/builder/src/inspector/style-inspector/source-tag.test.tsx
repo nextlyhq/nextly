@@ -73,8 +73,8 @@ describe("the source tag's words", () => {
         { property: "font-size", value: "48px" }
       )
     ).toEqual({
-      tag: "H1 · site text",
-      full: "Comes from Site text: Heading 1",
+      tag: "H1 · default text",
+      full: "Comes from Default text: Heading 1",
     });
   });
 
