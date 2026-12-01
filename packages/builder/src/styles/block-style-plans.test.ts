@@ -313,12 +313,7 @@ describe("a duplicated block style", () => {
       slug: "button-long",
       label: "L".repeat(80),
     };
-    const first = duplicateStylePlan(
-      [long],
-      long.id,
-      "Button",
-      () => "c1"
-    );
+    const first = duplicateStylePlan([long], long.id, "Button", () => "c1");
     if (!first.ok) throw new Error(first.reason);
     const copy = first.classes.at(-1);
     expect(copy?.label?.length).toBeLessThanOrEqual(80);
@@ -356,12 +351,10 @@ describe("a duplicated block style", () => {
       ok: false,
       reason: "This block style is no longer on the site.",
     };
-    expect(duplicateStylePlan(library, "nope", "Button", mint)).toEqual(
+    expect(duplicateStylePlan(library, "nope", "Button", mint)).toEqual(gone);
+    expect(duplicateStylePlan(library, primary.id, "Button", mint)).toEqual(
       gone
     );
-    expect(
-      duplicateStylePlan(library, primary.id, "Button", mint)
-    ).toEqual(gone);
   });
 });
 

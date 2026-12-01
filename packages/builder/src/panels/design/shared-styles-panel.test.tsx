@@ -2083,3 +2083,96 @@ describe("a removal under a search the host keeps", () => {
     );
   });
 });
+
+describe("a row opening its style in the style editor", () => {
+  /** The panel with the style editor's ways in, and a class write. */
+  async function editable() {
+    const onEdit = vi.fn();
+    const written: NamedClass[][] = [];
+    const onEditClasses = vi.fn(
+      async (compose: (existing: readonly NamedClass[]) => unknown) => {
+        const out = compose([CARD, HERO, OLD]) as { classes?: NamedClass[] };
+        if (out.classes !== undefined) written.push(out.classes);
+        return undefined;
+      }
+    );
+    const view = await panel({
+      looks: { onEdit, editing: null },
+      onEditClasses: onEditClasses as never,
+      access: accessOf({}).access,
+    });
+    return { onEdit, onEditClasses, written, view };
+  }
+
+  /** A row's ⋯ menu, opened. */
+  async function menuOf(name: string) {
+    const more = screen.getByRole("button", {
+      name: `More actions for ${name}`,
+    });
+    fireEvent.pointerDown(more, { button: 0, pointerType: "mouse" });
+    return screen.findByRole("menu");
+  }
+
+  it("opens the style in the style editor on a click, as a block style's card does", async () => {
+    const { onEdit } = await editable();
+    fireEvent.click(row(/^Card/));
+    expect(onEdit).toHaveBeenCalledWith({ id: CARD.id, blockType: "" });
+    // Its details don't open: the click is the editor's.
+    expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull();
+  });
+
+  it("marks the row of the style the editor has open", async () => {
+    await panel({
+      looks: { onEdit: vi.fn(), editing: { id: CARD.id, blockType: "" } },
+    });
+    expect(row(/^Card/).getAttribute("aria-pressed")).toBe("true");
+    expect(row(/^hero/).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("offers Edit, Rename, Lock, Duplicate, Where it's used and Remove in its ⋯ menu", async () => {
+    await editable();
+    const menu = await menuOf("Card");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(item => item.textContent)
+    ).toEqual([
+      "Edit",
+      "Rename",
+      "Lock",
+      "Duplicate",
+      "Where it’s used…",
+      "Remove…",
+    ]);
+  });
+
+  it("opens the style's details from Rename, Lock, Where it's used and Remove", async () => {
+    await editable();
+    for (const item of ["Rename", "Lock", "Where it’s used…", "Remove…"]) {
+      const menu = await menuOf("Card");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+      const details = await screen.findByRole("dialog", { name: "Card" });
+      expect(details).toBeTruthy();
+      fireEvent.keyDown(details, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull()
+      );
+    }
+  });
+
+  it("makes a copy with Duplicate, through the one copy every style's menu makes", async () => {
+    const { written } = await editable();
+    const menu = await menuOf("Card");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Duplicate" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    const copy = written[0]?.at(-1);
+    expect(copy).toMatchObject({ label: "Card copy", slug: "card-copy" });
+    expect(copy?.blockType).toBeUndefined();
+    expect(written[0]?.slice(0, 3)).toEqual([CARD, HERO, OLD]);
+  });
+
+  it("opens its details on a click where the host offers no style editor", async () => {
+    await panel();
+    expect(await open(/^Card/, "Card")).toBeTruthy();
+  });
+});

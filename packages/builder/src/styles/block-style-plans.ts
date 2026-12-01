@@ -23,6 +23,8 @@ import {
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 
+import { STYLE_COPY_WORDS } from "../editor-words";
+
 import { sharedStyleName, sharedStyleSlug } from "./shared-style-library";
 
 /** A block style action's answer: the classes to store and the style it made, or why not. */
@@ -270,10 +272,12 @@ export function firstCopyName(
   name: string,
   free: (candidate: string) => boolean
 ): string | undefined {
-  const room = MAX_TOKEN_LABEL_LENGTH - ` copy ${MAX_COPIES}`.length;
+  const copy = STYLE_COPY_WORDS.copy;
+  const room = MAX_TOKEN_LABEL_LENGTH - ` ${copy} ${MAX_COPIES}`.length;
   const base = name.slice(0, room).trimEnd();
   for (let count = 1; count <= MAX_COPIES; count += 1) {
-    const candidate = count === 1 ? `${base} copy` : `${base} copy ${count}`;
+    const candidate =
+      count === 1 ? `${base} ${copy}` : `${base} ${copy} ${count}`;
     if (free(candidate)) return candidate;
   }
   return undefined;
