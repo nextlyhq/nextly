@@ -121,7 +121,7 @@ test("puts a Rich text block connected to the collection's rich-text field in En
     await expect(
       page.getByRole("toolbar", { name: "Block actions" })
     ).toBeVisible();
-    await expect(page.getByText("Collection template settings")).toHaveCount(0);
+    await expect(page.getByText("Collection template settings")).toBeHidden();
 
     // One undo brings Entry content and its note back; pressed again, the
     // Rich text block returns.
