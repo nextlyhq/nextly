@@ -165,6 +165,32 @@ describe("linked containers publish valid HTML", () => {
     expect(await findings(await documentOf(nodes))).toEqual([]);
   });
 
+  // Why a linked container counts as interactive content for what may hold
+  // it: it holds a link, so a block drawn as a link around it would nest one
+  // link in another. The placement rule refuses that pair
+  // (`placement.test.tsx`), and this is the markup it would have made.
+  it("refuses a linked Box drawn inside a link, and passes the same Box unlinked", async () => {
+    const inLink = async (props: Record<string, unknown>) => {
+      const page = await documentOf([
+        node("x", "core/box", props, [
+          node("h", "core/heading", { text: "Inner", level: "h3" }),
+        ]),
+      ]);
+      return findings(
+        page.replace(
+          /<body>([\s\S]*)<\/body>/,
+          '<body><a href="/outer">$1</a></body>'
+        )
+      );
+    };
+    expect(await inLink({ link: "/inner" })).toContainEqual(
+      expect.stringMatching(/^element-permitted-content: /)
+    );
+    // The control: the same Box with no link sits in a link validly, so the
+    // refusal above is the Box's own link.
+    expect(await inLink({})).toEqual([]);
+  });
+
   // The control: the markup a linked Card was drawn with before, its root a
   // link around a Button, is refused by the same rules.
   it("refuses a link wrapping a link, as the old markup did", async () => {
