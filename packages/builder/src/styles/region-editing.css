@@ -66,37 +66,11 @@
   }
 }
 
-/* Layers' heading while a region is edited in place, "Layers · Site header":
-   the panel's one title, in the editor's section title. */
-.nx-layers-panel__heading {
-  margin: 0;
-  padding: 0.5rem 0.75rem 0;
-  color: var(--nx-builder-text);
-  font-size: var(--nx-builder-title-size);
-  font-weight: var(--nx-builder-title-weight);
-  line-height: var(--nx-builder-line-height);
-}
-
-/* The dim: boxes over the page and the other region, laid in the chrome
-   layer, which take the pointer so nothing under them is reached. */
-.nx-region-scrim {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.nx-region-scrim__dim {
-  position: absolute;
-  background: var(--nx-builder-region-dim);
-  pointer-events: auto;
-  cursor: default;
-}
-
-/* A collection template's bar: the region bar's warning plate and edge, as
-   every bar for an edit that reaches many pages is, with its words, then
-   "Previewing" and the entry's chip right after them rather than at the
-   bar's far end. Only the words give way to a narrow canvas: "Previewing"
-   keeps the template's status and the entry's apart. */
+/* A collection template's bar: the region bar's plate and edge, from its
+   tokens, as every bar for an edit that reaches many pages is, with its
+   words, then "Previewing" and the entry's chip right after them rather
+   than at the bar's far end. Only the words give way to a narrow canvas:
+   "Previewing" keeps the template's status and the entry's apart. */
 .nx-template-bar > .nx-region-bar__words {
   flex: 0 1 auto;
 }
@@ -133,4 +107,30 @@
   flex: 0 1 auto;
   max-width: min(20rem, 45%);
   border-color: color-mix(in oklch, var(--nx-builder-warning) 45%, transparent);
+}
+
+/* Layers' heading while a region is edited in place, "Layers · Site header":
+   the panel's one title, in the editor's section title. */
+.nx-layers-panel__heading {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0;
+  color: var(--nx-builder-text);
+  font-size: var(--nx-builder-title-size);
+  font-weight: var(--nx-builder-title-weight);
+  line-height: var(--nx-builder-line-height);
+}
+
+/* The dim: boxes over the page and the other region, laid in the chrome
+   layer, which take the pointer so nothing under them is reached. */
+.nx-region-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.nx-region-scrim__dim {
+  position: absolute;
+  background: var(--nx-builder-region-dim);
+  pointer-events: auto;
+  cursor: default;
 }
