@@ -12,12 +12,12 @@
  * @module page-checks/link-text-check
  */
 import {
-  isLinkableUrl,
+  getBlock,
   walkNodes,
   type BlockNode,
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
-import { writtenLinkName } from "@nextlyhq/blocks-react";
+import { drawsStretchedLink, writtenLinkName } from "@nextlyhq/blocks-react";
 
 import { LINK_NAME_WORDS } from "../editor-words";
 import { iconChosen } from "../inspector/style-inspector/icon-chosen";
@@ -267,24 +267,17 @@ function linkFindings(node: BlockNode): PageCheckResult[] {
   return found;
 }
 
-/** The containers drawn as one stretched link while linked, by their label. */
-const LINKABLE_CONTAINERS: Readonly<Record<string, string>> = {
-  "core/box": "box",
-  "core/card": "card",
-  "core/column": "column",
-};
-
 /**
- * Whether a linkable container draws its link: an address the page follows,
- * or an entry. Read as the Link section reads it, from what is stored, so
- * the block listed is one whose Link asks for link text too.
+ * What a linked container is called in its finding ("box"), where it draws a
+ * stretched link: asked of its definition as the page's compile asks it
+ * (`drawsStretchedLink`), so the blocks checked are the ones the page draws
+ * that way. `undefined` for any other block, or a container with no link it
+ * would draw.
  */
-function containerLinks(node: BlockNode): boolean {
-  const { link, entryCollection, entryId } = node.props;
-  return (
-    isLinkableUrl(link) ||
-    (textOf(entryCollection) !== "" && textOf(entryId) !== "")
-  );
+function linkedContainerName(node: BlockNode): string | undefined {
+  const definition = getBlock(node.type);
+  if (!drawsStretchedLink(definition, node.props)) return undefined;
+  return (definition?.editor?.label ?? "block").toLowerCase();
 }
 
 /**
@@ -293,9 +286,7 @@ function containerLinks(node: BlockNode): boolean {
  * address. Judged by the order the page names it by (`writtenLinkName`), so
  * the block listed is the one the page names by its address.
  */
-function containerFindings(node: BlockNode): PageCheckResult[] {
-  const block = LINKABLE_CONTAINERS[node.type];
-  if (block === undefined || !containerLinks(node)) return [];
+function containerFindings(node: BlockNode, block: string): PageCheckResult[] {
   if (bound(node, "linkLabel")) return [];
   if (writtenLinkName(node, node.props.linkLabel) !== undefined) return [];
   return [
@@ -319,9 +310,14 @@ export const LINK_TEXT_CHECK: PageCheck = {
       if (node.type === "core/button") {
         found.push(...buttonFindings(node, page.classes));
       } else if (node.type === "core/icon") found.push(...iconFindings(node));
-      else if (Object.hasOwn(LINKABLE_CONTAINERS, node.type)) {
-        found.push(...containerFindings(node));
-      } else found.push(...linkFindings(node));
+      else {
+        const container = linkedContainerName(node);
+        found.push(
+          ...(container === undefined
+            ? linkFindings(node)
+            : containerFindings(node, container))
+        );
+      }
     });
     return found;
   },

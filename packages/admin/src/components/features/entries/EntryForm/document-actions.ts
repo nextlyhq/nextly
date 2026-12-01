@@ -460,7 +460,21 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
     edits: true,
   },
   /*
-   * The one action that survives a historical view, and deliberately so.
+   * The document's id, copied whole, where the title's menu is open anyway:
+   * the panel's Details, which also offers it, sits at the panel's foot.
+   * Reading only, so it survives a historical view as the API response does.
+   */
+  {
+    id: "copy-id",
+    applies: state => state.mode === "edit",
+    label: () => "Copy ID",
+    placement: "menu",
+    group: "document",
+    mutates: false,
+    edits: false,
+  },
+  /*
+   * An action that survives a historical view, and deliberately so.
    *
    * Everything else here WRITES, and the document on screen is not the live one
    * — so a mutation would write the wrong thing. Reading what the API returns

@@ -11,7 +11,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { layerRow, openLayers, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock, canvasFrame } from "./support/canvas-frame";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
 
@@ -158,7 +158,9 @@ test.describe("Use light text", () => {
       hasText: "Text in Section is now light",
     });
     await expect(toast).toBeVisible();
-    await expect(page.getByText(HINT)).toHaveCount(0);
+    // Absent from a hidden copy of the page too, which a visible-only
+    // locator would leave out.
+    await expect(includingHidden(page).getByText(HINT)).toHaveCount(0);
     await expect
       .poll(async () =>
         contrastOnHero(page, await textColor(page, String(textId)))
@@ -175,7 +177,7 @@ test.describe("Use light text", () => {
         contrastOnHero(page, await textColor(page, String(heading)))
       )
       .toBeGreaterThanOrEqual(4.5);
-    await expect(page.getByText(HINT)).toHaveCount(0);
+    await expect(includingHidden(page).getByText(HINT)).toHaveCount(0);
 
     // Undo in the toast: both dark again, and the hint is back.
     // The toast's own Undo, not the top bar's.
@@ -216,6 +218,6 @@ test.describe("Use light text", () => {
         return contrastOf(page, String(color), String(ground));
       })
       .toBeGreaterThanOrEqual(4.5);
-    await expect(page.getByText(HINT)).toHaveCount(0);
+    await expect(includingHidden(page).getByText(HINT)).toHaveCount(0);
   });
 });

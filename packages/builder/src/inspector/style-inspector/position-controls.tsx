@@ -13,20 +13,24 @@
  */
 import {
   findNode,
+  getBlock,
   type BlockDocument,
   type BreakpointId,
   type BreakpointSet,
   type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
+import { drawsStretchedLink } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
 import {
+  drawnRelativeAsLink,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
   POSITION_WORDS,
+  sharedStyleDrawsDefault,
 } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
 import { radioGroupStep } from "../../roving-radios";
@@ -302,11 +306,109 @@ function positionInForce({
     }
     return values;
   }
+  return storedPosition(styles, state, breakpoint, breakpoints);
+}
+
+/**
+ * What a target stores for Position at the edited state and device: its own
+ * values cascading across devices and from the Normal state, with nothing a
+ * shared style or the page's compile adds.
+ */
+function storedPosition(
+  styles: NodeStyles | undefined,
+  state: StyleState,
+  breakpoint: BreakpointId,
+  breakpoints: BreakpointSet | undefined
+): PositionValues {
   return ownCascade<PositionKey>(
     compiledViewportOrder(breakpoints),
     device => ownPositionAt(styles, state, device),
     device => ownPositionAt(styles, "base", device)
   )(breakpoint);
+}
+
+/**
+ * What a linked Box, Card or Column is called in Position's lines ("card"),
+ * while it draws a stretched link (`drawsStretchedLink`, the page compile's
+ * own question); `undefined` for any other block.
+ */
+function linkedBlockName(
+  editor: EditorState,
+  nodeId: string
+): string | undefined {
+  const node = findNode(editor.document.nodes, nodeId);
+  if (node === undefined) return undefined;
+  const definition = getBlock(node.type);
+  if (!drawsStretchedLink(definition, node.props)) return undefined;
+  return (definition?.editor?.label ?? "block").toLowerCase();
+}
+
+/**
+ * Which line a linked container's Position draws. Its link is laid over it
+ * and fills it while it is positioned: `drawnRelative` where its Position is
+ * Default, which the page compiles as Relative for it, and `sharedDefault`
+ * where a shared style it wears draws it as Default, which the compile leaves
+ * as it is, so the link's click area reaches past it. Nothing for a Position
+ * that already frames the link.
+ */
+function linkedNoteKind(
+  stored: PositionValues,
+  inForce: ReturnType<CascadeAt>
+): "drawnRelative" | "sharedDefault" | undefined {
+  const sharedDefault =
+    inForce !== undefined &&
+    !inForce.own &&
+    keywordOf(inForce.value) === "static";
+  if (sharedDefault) return "sharedDefault";
+  const own = keywordOf(stored.scheme);
+  if (own === "static") return "drawnRelative";
+  return own === undefined && inForce === undefined
+    ? "drawnRelative"
+    : undefined;
+}
+
+/**
+ * Under Position on a linked Box, Card or Column: that its Default is drawn as
+ * Relative, or that a shared style draws it as Default. Nothing on another
+ * block or on a shared style being edited, which no one link belongs to.
+ */
+function LinkedPositionNote({
+  editor,
+  nodeId,
+  target,
+  styles,
+  applied,
+  state,
+  breakpoint,
+  breakpoints,
+}: {
+  editor: EditorState;
+  nodeId: string;
+  target: StyleTarget;
+  styles: NodeStyles | undefined;
+  applied: CascadeAt | undefined;
+  state: StyleState;
+  breakpoint: BreakpointId;
+  breakpoints: BreakpointSet | undefined;
+}): React.JSX.Element | null {
+  if (target.kind !== "block") return null;
+  const block = linkedBlockName(editor, nodeId);
+  if (block === undefined) return null;
+  const kind = linkedNoteKind(
+    storedPosition(styles, state, breakpoint, breakpoints),
+    applied?.(breakpoint, POSITION_VALUES.scheme.css)
+  );
+  if (kind === undefined) return null;
+  return (
+    <p
+      className="nx-inspector__note"
+      data-position-linked={kind === "sharedDefault" ? "shared" : ""}
+    >
+      {kind === "sharedDefault"
+        ? sharedStyleDrawsDefault(block)
+        : drawnRelativeAsLink(block)}
+    </p>
+  );
 }
 
 /** The point an arrow moves to, wrapping at an edge, as every 3×3 here does. */
@@ -407,6 +509,16 @@ export function PositionExtras({
       <p className="nx-inspector__note" data-position-hint="">
         {SCHEME_HINTS[shown] ?? POSITION_WORDS.defaultHint}
       </p>
+      <LinkedPositionNote
+        editor={editor}
+        nodeId={nodeId}
+        target={field.target}
+        styles={field.styles}
+        applied={applied}
+        state={state}
+        breakpoint={breakpoint}
+        breakpoints={breakpoints}
+      />
       {absolute && shared ? (
         <p className="nx-inspector__note" data-position-frame="shared">
           {POSITION_WORDS.framedOnlyIfPositioned}
