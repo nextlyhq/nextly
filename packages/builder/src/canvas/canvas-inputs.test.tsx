@@ -4,8 +4,9 @@ import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
-import { Canvas } from "../canvas/canvas";
 import { BuilderShell } from "../shell/builder-shell";
+
+import { Canvas } from "./canvas";
 
 import {
   CanvasInputsHost,

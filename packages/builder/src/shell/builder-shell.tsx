@@ -9,6 +9,7 @@ import { cn } from "@nextlyhq/ui/utils";
 import * as React from "react";
 
 import { CanvasFrameShortcuts } from "../canvas/canvas-frame-context";
+import { CanvasInputsHost } from "../canvas/canvas-inputs";
 import { FIT_ZOOM, type CanvasZoom } from "../canvas/canvas-zoom";
 import { HoveredBlockProvider } from "../canvas/hovered-block";
 import { InsertionPreviewProvider } from "../canvas/insertion-preview";
@@ -28,7 +29,6 @@ import {
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
 } from "../shell-state";
-import { CanvasInputsHost } from "../style-guide/canvas-inputs";
 
 import {
   BuilderNoticeRegion,

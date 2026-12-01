@@ -14,13 +14,13 @@
  * Kept by the shell, beside the canvas, for as long as the editor is open.
  * Nothing here is stored or sent anywhere.
  *
- * @module style-guide/canvas-inputs
+ * @module canvas-inputs
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { CanvasProps } from "../canvas/canvas-props";
+import type { CanvasProps } from "./canvas-props";
 
 /** What the canvas draws the page with. */
 export interface CanvasInputs {
