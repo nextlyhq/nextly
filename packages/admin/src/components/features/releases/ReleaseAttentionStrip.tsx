@@ -4,10 +4,20 @@
  * The strip at the top of the Releases page, drawn while any release is
  * stopped or overdue.
  *
- * It names the first few of them, each with its state and linked to its page,
- * says how many there are in all, and leads to the Needs attention tab, where
- * all of them are. What counts as stopped or overdue is the server's rule for
- * that tab, read as the tab reads it, so the strip and the tab always agree.
+ * It names the first few of them, each with its state, linked to its page,
+ * when it was due and why it needs attention, says how many there are in all,
+ * and leads to the Needs attention tab, where all of them are. What counts as
+ * stopped or overdue is the server's rule for that tab, read as the tab reads
+ * it, so the strip and the tab always agree.
+ *
+ * Why a stopped release stopped is what its checks say now, asked of the
+ * releases it names in one read, as the list asks of a page of rows: how many
+ * of its documents need a fix, or that nothing stops it any longer. An
+ * overdue release missed its time, which its state already says. While the
+ * checks are on their way, or failed, no reason is given rather than a guess.
+ *
+ * It reads its times on the page's chosen clock, as the list and the board
+ * below it do, so a release's time reads the same in the strip and the list.
  *
  * Not drawn while nothing needs attention, nor while the read is on its way:
  * a strip that appears only to say "nothing" is noise above every visit. A
@@ -16,15 +26,26 @@
  *
  * @module components/features/releases/ReleaseAttentionStrip
  */
-import { useState, type JSX } from "react";
+import { useMemo, useState, type JSX } from "react";
 
 import { AlertTriangle } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { useReleasesNeedingAttention } from "@admin/hooks/queries/useReleases";
+import {
+  useReleasesNeedingAttention,
+  useReleasesReadiness,
+} from "@admin/hooks/queries/useReleases";
+import type { Release, ReleaseReadinessEntry } from "@admin/types/releases";
 
-import { releaseRowStatus } from "./release-list";
+import {
+  useReleaseZoneChoice,
+  zoneChoiceLabel,
+  type ReleaseZoneChoice,
+} from "./release-calendar-zones";
+import { releaseRowStatus, summariseReadiness } from "./release-list";
+import { releaseTimeText } from "./release-time";
 import { ReleaseStatusBadge } from "./ReleaseListCells";
+import { useMinuteClock } from "./useMinuteClock";
 
 /** How many releases the strip names: enough to act on, few enough to stay a strip. */
 const STRIP_RELEASES = 3;
@@ -41,6 +62,31 @@ export interface ReleaseAttentionStripProps {
    * to the list, where the tab it leads to is drawn.
    */
   onShowAll?: () => void;
+  /**
+   * The zone the page reads its times in, shared with the list and the
+   * board; the reader's own zone where the page offers no choice.
+   */
+  zoneChoice?: ReleaseZoneChoice;
+}
+
+/**
+ * Why a release the strip names needs attention, or `null` when that is not
+ * known: an overdue one missed its time; a stopped one needs as many
+ * documents fixed as its checks find, or nothing more than scheduling again.
+ */
+function attentionReason(
+  release: Release,
+  status: "stopped" | "overdue",
+  checks: ReleaseReadinessEntry | undefined
+): string | null {
+  if (status === "overdue") return "Missed its time";
+  if (checks === undefined || !checks.checked) return null;
+  const { needFix } = summariseReadiness(
+    release.memberCounts?.total ?? 0,
+    checks
+  );
+  if (needFix === 0) return "Nothing stops it now";
+  return `${needFix} ${needFix === 1 ? "document needs" : "documents need"} a fix`;
 }
 
 /**
@@ -59,11 +105,30 @@ export function useAttentionStripKnown(): boolean {
 
 export function ReleaseAttentionStrip({
   onShowAll,
+  zoneChoice,
 }: ReleaseAttentionStripProps): JSX.Element | null {
   const read = useReleasesNeedingAttention(STRIP_RELEASES);
+  const ownZone = useReleaseZoneChoice();
+  const zone = zoneChoice ?? ownZone;
+  const now = useMinuteClock();
+  // The checks of the releases named, asked in one read, again whenever the
+  // strip's own read is; a release holding nothing has nothing to check.
+  const ids = useMemo(
+    () =>
+      (read.data?.items ?? [])
+        .filter(release => (release.memberCounts?.total ?? 0) > 0)
+        .map(release => release.id),
+    [read.data]
+  );
+  const checks = useReleasesReadiness(ids, read.dataUpdatedAt);
   const total = read.data?.meta.total ?? 0;
   if (read.data === undefined || total === 0) return null;
 
+  const checkOf = (id: string): ReleaseReadinessEntry | undefined =>
+    checks.data?.items.find(entry => entry.releaseId === id);
+  // "your time" says nothing beside a time in a strip; another zone's name
+  // does, so it is named only when the page is read on another clock.
+  const zoneName = zone.zone === zone.reader ? null : zoneChoiceLabel(zone);
   const rows = read.data.items;
   const more = total - rows.length;
   const heading =
@@ -94,22 +159,48 @@ export function ReleaseAttentionStrip({
         </Link>
       </div>
       <ul className="mt-2 flex flex-col gap-1.5">
-        {rows.map(release => (
-          <li
-            key={release.id}
-            className="flex flex-wrap items-center gap-2 text-sm"
-          >
-            <ReleaseStatusBadge
-              status={releaseRowStatus(release, "attention")}
-            />
-            <Link
-              href={buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })}
-              className={LINK_CLASS}
+        {rows.map(release => {
+          const status = releaseRowStatus(release, "attention");
+          const due = releaseTimeText(release.scheduledAt, {
+            readerZone: zone.zone,
+            now,
+          });
+          const reason =
+            status === "stopped" || status === "overdue"
+              ? attentionReason(
+                  release,
+                  status,
+                  checks.isError ? undefined : checkOf(release.id)
+                )
+              : null;
+          return (
+            <li
+              key={release.id}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
             >
-              {release.title}
-            </Link>
-          </li>
-        ))}
+              <ReleaseStatusBadge status={status} />
+              <Link
+                href={buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })}
+                className={LINK_CLASS}
+              >
+                {release.title}
+              </Link>
+              {due ? (
+                <span className="text-muted-foreground">
+                  <span aria-hidden="true">· </span>
+                  Was due <span className="tabular-nums">{due.local}</span>
+                  {zoneName ? ` ${zoneName}` : null}
+                </span>
+              ) : null}
+              {reason ? (
+                <span className="text-foreground">
+                  <span aria-hidden="true">· </span>
+                  {reason}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
       {more > 0 ? (
         <p className="mt-1.5 text-xs text-muted-foreground">and {more} more</p>

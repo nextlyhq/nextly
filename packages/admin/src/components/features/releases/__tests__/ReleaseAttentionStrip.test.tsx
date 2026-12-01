@@ -26,13 +26,20 @@ import {
 import type { ReleaseListResponse } from "@admin/services/releaseApi";
 import type { Release } from "@admin/types/releases";
 
-const mocks = vi.hoisted(() => ({ fetchReleases: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  fetchReleases: vi.fn(),
+  fetchReleasesReadiness: vi.fn(),
+}));
 
 vi.mock("@admin/services/releaseApi", async () => {
   const actual = await vi.importActual<
     typeof import("@admin/services/releaseApi")
   >("@admin/services/releaseApi");
-  return { ...actual, fetchReleases: mocks.fetchReleases };
+  return {
+    ...actual,
+    fetchReleases: mocks.fetchReleases,
+    fetchReleasesReadiness: mocks.fetchReleasesReadiness,
+  };
 });
 
 import {
@@ -48,8 +55,40 @@ function release(id: string, title: string, state: Release["state"]): Release {
     scheduledAt: "2026-11-04T09:00:00.000Z",
     timezone: "Europe/London",
     state,
+    memberCounts: { total: 2, goLive: 2, comeDown: 0 },
   } as Release;
 }
+
+/** A hard problem on one member of a release, as the checks report it. */
+function hard(releaseId: string, memberId: string) {
+  return {
+    memberId,
+    code: "REQUIRED_FIELD_MISSING",
+    source: "core.required-fields",
+    action: "publish",
+    scopeKind: "collection",
+    scopeSlug: "posts",
+    entryId: `${releaseId}-${memberId}`,
+    detail: { fields: ["title"] },
+  };
+}
+
+/** The checks' answer for these releases, each with these hard problems. */
+function checks(
+  entries: Array<{ releaseId: string; hard: ReturnType<typeof hard>[] }>
+) {
+  return {
+    items: entries.map(entry => ({ ...entry, soft: [], checked: true })),
+    meta: { total: entries.length },
+  };
+}
+
+/** The page's zone choice, read on the reader's own clock in London. */
+const LONDON = {
+  zone: "Europe/London",
+  reader: "Europe/London",
+  onChange: () => undefined,
+};
 
 function answer(items: Release[], total = items.length): ReleaseListResponse {
   return {
@@ -60,6 +99,8 @@ function answer(items: Release[], total = items.length): ReleaseListResponse {
 
 beforeEach(() => {
   mocks.fetchReleases.mockReset();
+  mocks.fetchReleasesReadiness.mockReset();
+  mocks.fetchReleasesReadiness.mockResolvedValue(checks([]));
 });
 
 describe("the Releases page's needs-attention strip", () => {
@@ -94,6 +135,89 @@ describe("the Releases page's needs-attention strip", () => {
     expect(
       within(strip).getByRole("link", { name: "View all in Needs attention" })
     ).toHaveAttribute("href", "/admin/releases?tab=attention");
+  });
+
+  it("says when each was due and why it needs attention, from one read of the checks", async () => {
+    mocks.fetchReleases.mockResolvedValue(
+      answer([
+        release("r-1", "Autumn launch", "blocked"),
+        release("r-2", "Spring sale", "scheduled"),
+      ])
+    );
+    mocks.fetchReleasesReadiness.mockResolvedValue(
+      checks([
+        { releaseId: "r-1", hard: [hard("r-1", "m-1"), hard("r-1", "m-1")] },
+        { releaseId: "r-2", hard: [] },
+      ])
+    );
+    render(<ReleaseAttentionStrip zoneChoice={LONDON} />);
+
+    const strip = await screen.findByRole("region", {
+      name: "2 releases need attention",
+    });
+    const line = (title: string) =>
+      within(strip).getByRole("link", { name: title }).closest("li");
+    // Read on the page's chosen clock, as the list beside it reads it.
+    expect(line("Autumn launch")).toHaveTextContent(
+      /Was due Wed, Nov 4, 2026 9:00\sAM/
+    );
+    // One document with two problems is one document to fix.
+    await waitFor(() =>
+      expect(line("Autumn launch")).toHaveTextContent("1 document needs a fix")
+    );
+    expect(line("Spring sale")).toHaveTextContent("Missed its time");
+    expect(mocks.fetchReleasesReadiness).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchReleasesReadiness).toHaveBeenCalledWith(["r-1", "r-2"]);
+  });
+
+  it("says a stopped release whose problems are gone needs only scheduling again", async () => {
+    mocks.fetchReleases.mockResolvedValue(
+      answer([release("r-1", "Autumn launch", "blocked")])
+    );
+    mocks.fetchReleasesReadiness.mockResolvedValue(
+      checks([{ releaseId: "r-1", hard: [] }])
+    );
+    render(<ReleaseAttentionStrip zoneChoice={LONDON} />);
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    await waitFor(() =>
+      expect(strip).toHaveTextContent("Nothing stops it now")
+    );
+  });
+
+  it("names the zone beside the time when the page is read on another clock", async () => {
+    mocks.fetchReleases.mockResolvedValue(
+      answer([release("r-1", "Autumn launch", "blocked")])
+    );
+    render(
+      <ReleaseAttentionStrip zoneChoice={{ ...LONDON, zone: "Asia/Karachi" }} />
+    );
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    expect(strip).toHaveTextContent(
+      /Was due Wed, Nov 4, 2026 2:00\sPM Asia\/Karachi/
+    );
+  });
+
+  it("says no reason it cannot know, while the checks fail", async () => {
+    mocks.fetchReleases.mockResolvedValue(
+      answer([release("r-1", "Autumn launch", "blocked")])
+    );
+    mocks.fetchReleasesReadiness.mockRejectedValue(new Error("offline"));
+    render(<ReleaseAttentionStrip zoneChoice={LONDON} />);
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    await waitFor(() =>
+      expect(mocks.fetchReleasesReadiness).toHaveBeenCalled()
+    );
+    expect(strip).toHaveTextContent(/Was due/);
+    expect(strip).not.toHaveTextContent(/fix|Nothing stops/);
   });
 
   it("counts every release that needs attention, beyond the ones it names", async () => {
