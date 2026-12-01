@@ -9,7 +9,6 @@
  * - On the published page, a change of the style's icon shows on the next
  *   view, with no save of the page.
  * - Duplicating the style keeps its icon.
- * - Light and dark captures of the editor, for the review.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -320,62 +319,5 @@ test.describe("a button style that carries an icon", () => {
           .map(entry => entry.icon)
       )
       .toEqual(["lucide:arrow-right"]);
-  });
-
-  test("captures of the editor, light and dark", async ({
-    page,
-    browser,
-  }, testInfo) => {
-    await storeClasses(page.request, [
-      ...before.filter(entry => entry.id !== "e2e-look-arrow"),
-      arrowStyle("lucide:arrow-right"),
-    ]);
-    /** The editor's Icon section shot, and the colours it is drawn in. */
-    async function capture(on: Page, name: string): Promise<void> {
-      await openEditorWith(on, BUTTONS, "bsi-styled");
-      await editArrowStyle(on);
-      await iconSection(on);
-      const inspector = on.getByTestId("inspector");
-      await inspector.screenshot({ path: testInfo.outputPath(`${name}.png`) });
-      await on.screenshot({ path: testInfo.outputPath(`${name}-page.png`) });
-      const drawn = await inspector.evaluate(element => {
-        const admin = element.closest(".nextly-admin");
-        const style = getComputedStyle(element);
-        const label = element.querySelector(".nx-look-inspector__name");
-        return {
-          adminDark: admin?.classList.contains("dark") ?? null,
-          rootClass: document.documentElement.className,
-          background: style.backgroundColor,
-          text: label === null ? null : getComputedStyle(label).color,
-          scheme: matchMedia("(prefers-color-scheme: dark)").matches,
-        };
-      });
-      await testInfo.attach(`${name}.json`, {
-        body: JSON.stringify(drawn),
-        contentType: "application/json",
-      });
-      console.log(`CAPTURE ${name} ${JSON.stringify(drawn)}`);
-    }
-    await capture(page, "style-icon-editor-light");
-    // Dark: a fresh context in the dark scheme, no stored theme, so the
-    // admin follows the system.
-    const dark = await browser.newContext({
-      colorScheme: "dark",
-      storageState: await page.context().storageState(),
-      baseURL: testInfo.project.use.baseURL,
-    });
-    try {
-      const darkPage = await dark.newPage();
-      await darkPage.addInitScript(() => {
-        try {
-          window.localStorage.removeItem("nextly-theme");
-        } catch {
-          // No storage: the system's scheme is used anyway.
-        }
-      });
-      await capture(darkPage, "style-icon-editor-dark");
-    } finally {
-      await dark.close();
-    }
   });
 });
