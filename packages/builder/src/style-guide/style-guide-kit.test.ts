@@ -1,4 +1,9 @@
-import type { NamedClass, SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  resolveSiteTokens,
+  tokenIdentity,
+  type NamedClass,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import { guideKit } from "./style-guide-kit";
@@ -18,6 +23,7 @@ const TOKENS: SiteTokenSet = {
       kind: "color",
       values: { light: "#FFDE00" },
       label: "Yellow",
+      group: "Brand",
     },
     {
       name: "color.text",
@@ -86,10 +92,19 @@ const CLASSES: readonly NamedClass[] = [
   },
 ] as unknown as readonly NamedClass[];
 
-describe("the kit the style guide lists", () => {
-  const kit = guideKit(TOKENS, CLASSES, "light");
+/** The engine's own colors this kit doesn't state, hidden as Design hides them. */
+const OURS = new Set(TOKENS.tokens.map(tokenIdentity));
+const BUILT_IN_HIDDEN = new Set(
+  resolveSiteTokens(undefined)
+    .tokens.filter(t => t.kind === "color")
+    .map(tokenIdentity)
+    .filter(identity => !OURS.has(identity))
+);
 
-  it("lists colors by group, with their names and their light and dark values", () => {
+describe("the kit the style guide lists", () => {
+  const kit = guideKit(TOKENS, CLASSES, "light", BUILT_IN_HIDDEN);
+
+  it("lists colors by group, with their names and their light and dark values, leaving out the ones Design hides", () => {
     expect(
       kit.colours.map(group => [
         group.name,
@@ -101,15 +116,24 @@ describe("the kit the style guide lists", () => {
     ]);
   });
 
+  it("lists every color the canvas draws with, the engine's own included, while none is hidden", () => {
+    const all = guideKit(TOKENS, CLASSES, "light");
+    const listed = all.colours.flatMap(g => g.colours.map(c => c.identity));
+    expect(listed).toEqual(expect.arrayContaining([...BUILT_IN_HIDDEN]));
+  });
+
   it("lists type sizes in the author's order, as Design does", () => {
-    expect(kit.typeSizes.map(entry => entry.label)).toEqual(["Small", "Large"]);
+    const ours = kit.typeSizes.filter(e => OURS.has(e.row.identity));
+    expect(ours.map(entry => entry.label)).toEqual(["Small", "Large"]);
   });
 
   it("parts the spacing steps from the other spacing, and lists radius and shadows", () => {
-    expect(kit.spacingSteps.map(e => e.label)).toEqual(["Space 4"]);
-    expect(kit.spacing.map(e => e.label)).toEqual(["Section"]);
-    expect(kit.radius.map(e => e.label)).toEqual(["Small"]);
-    expect(kit.shadows.map(e => e.label)).toEqual(["Card"]);
+    const ours = (entries: typeof kit.spacing) =>
+      entries.filter(e => OURS.has(e.row.identity)).map(e => e.label);
+    expect(ours(kit.spacingSteps)).toEqual(["Space 4"]);
+    expect(ours(kit.spacing)).toEqual(["Section"]);
+    expect(ours(kit.radius)).toEqual(["Small"]);
+    expect(ours(kit.shadows)).toEqual(["Card"]);
   });
 
   it("lists every Default text row, the text styles, block styles by type and the shared styles", () => {
@@ -135,10 +159,10 @@ describe("the kit the style guide lists", () => {
     expect(kit.sharedStyles.map(row => row.name)).toEqual(["Eyebrow"]);
   });
 
-  it("lists nothing while the site's kit is unread", () => {
+  it("lists no styles while the site's library is unread", () => {
     const empty = guideKit(undefined, undefined, "light");
-    expect(empty.colours).toEqual([]);
     expect(empty.textStyles).toEqual([]);
     expect(empty.blockStyles).toEqual([]);
+    expect(empty.sharedStyles).toEqual([]);
   });
 });

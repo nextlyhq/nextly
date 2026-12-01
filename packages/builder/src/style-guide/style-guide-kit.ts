@@ -11,6 +11,7 @@
  */
 
 import {
+  resolveSiteTokens,
   tokenDisplayLabel,
   tokenIdentity,
   type NamedClass,
@@ -70,21 +71,26 @@ export interface GuideKit {
   readonly sharedStyles: readonly SharedStyleRow[];
 }
 
-/** Nothing supplied in code is marked: the guide shows the kit, not its source. */
+/** Nothing marked: the guide shows the kit, not where each part came from. */
 const NONE_SUPPLIED: ReadonlySet<string> = new Set();
 
+/**
+ * The kit, from the site's variables as the canvas resolves them (the
+ * engine's own under the site's) and its library of styles. `hidden` are the
+ * built-in colors Design leaves out while "Show built-in colors" is off.
+ */
 export function guideKit(
-  tokens: SiteTokenSet | undefined,
+  stored: SiteTokenSet | undefined,
   library: readonly NamedClass[] | undefined,
-  mode: TokenMode
+  mode: TokenMode,
+  hidden: ReadonlySet<string> = NONE_SUPPLIED
 ): GuideKit {
-  const set = tokens ?? { tokens: [] };
+  const set = resolveSiteTokens(stored);
   const byIdentity = new Map(set.tokens.map(t => [tokenIdentity(t), t]));
-  const colours = colourGroups(set).map(group => ({
-    name: group.name,
-    colours: group.identities.flatMap(identity => {
+  const colours = colourGroups(set).flatMap(group => {
+    const listed = group.identities.flatMap(identity => {
       const token = byIdentity.get(identity);
-      if (token === undefined) return [];
+      if (token === undefined || hidden.has(identity)) return [];
       return [
         {
           identity,
@@ -93,8 +99,10 @@ export function guideKit(
           dark: token.values.dark,
         },
       ];
-    }),
-  }));
+    });
+    // A group whose every color is hidden isn't listed, as in Design.
+    return listed.length === 0 ? [] : [{ name: group.name, colours: listed }];
+  });
   const groups = variableGroups(set, mode);
   const entries = (group: string) =>
     groups.find(each => each.group === group)?.entries ?? [];

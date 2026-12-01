@@ -19,6 +19,7 @@ import * as React from "react";
 import { useCanvasInputs } from "../canvas/canvas-inputs";
 import { ChromeTooltip } from "../chrome-tooltip";
 import { STYLE_GUIDE_WORDS } from "../editor-words";
+import { HiddenColours } from "../panels/design/built-in-colours";
 import { useCanvasMode } from "../specimen/canvas-mirror";
 import { SampleFrame } from "../specimen/sample-frame";
 import { useAccent } from "../specimen/style-sample";
@@ -57,6 +58,39 @@ function jumpTo(scroller: HTMLElement | null, id: string): void {
   scroller.scrollTo({ top });
 }
 
+/** A popup, menu or dialog open over the editor, which Escape closes first. */
+const LAYER =
+  '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
+
+/**
+ * Escape closes the guide wherever focus is in the editor, as its Close
+ * button says, once nothing over it is open: an editor or a menu opened
+ * from the guide takes the first Escape, as it always does.
+ */
+function useEscapeCloses(close: () => void): void {
+  const latest = React.useRef(close);
+  latest.current = close;
+  React.useEffect(() => {
+    let layered = false;
+    // Read before anything answers the key, since a layer closes on it.
+    const before = (event: KeyboardEvent): void => {
+      if (event.key === "Escape")
+        layered = document.querySelector(LAYER) !== null;
+    };
+    const after = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || layered || event.defaultPrevented) return;
+      event.preventDefault();
+      latest.current();
+    };
+    document.addEventListener("keydown", before, true);
+    document.addEventListener("keydown", after);
+    return () => {
+      document.removeEventListener("keydown", before, true);
+      document.removeEventListener("keydown", after);
+    };
+  }, []);
+}
+
 export function StyleGuideView(): React.JSX.Element {
   const { setOpen } = useStyleGuide();
   const inputs = useCanvasInputs();
@@ -71,19 +105,35 @@ export function StyleGuideView(): React.JSX.Element {
   React.useEffect(() => heading.current?.focus(), []);
   const siteStyles = inputs?.siteStyles;
   const sheet = siteStyles === false ? undefined : siteStyles;
+  // The built-in colors Design leaves out, left out here too.
+  const hidden = React.useContext(HiddenColours);
   const kit = React.useMemo(
-    () => guideKit(sheet?.tokens, sheet?.classes, mode.dark ? "dark" : "light"),
-    [sheet, mode.dark]
+    () =>
+      guideKit(
+        sheet?.tokens,
+        sheet?.classes,
+        mode.dark ? "dark" : "light",
+        hidden
+      ),
+    [sheet, mode.dark, hidden]
   );
   const tokenPrefix = sheet?.tokens?.prefix ?? sheet?.tokenPrefix;
-  const close = (): void => setOpen(false);
+  const close = React.useCallback(() => setOpen(false), [setOpen]);
+  useEscapeCloses(close);
   return (
     <section
       className="nx-style-guide absolute inset-0 z-[1] flex flex-col bg-[color:var(--nx-builder-well)]"
       aria-labelledby="nx-style-guide-title"
       data-style-guide=""
+      // A key pressed in the guide's frame reaches the editor's document
+      // here, through React, as one pressed in the header does there.
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (
+          event.target instanceof Node &&
+          event.target.ownerDocument === document
+        )
+          return;
         event.preventDefault();
         close();
       }}

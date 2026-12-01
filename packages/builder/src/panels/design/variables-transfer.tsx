@@ -59,11 +59,11 @@ import {
   STYLE_GUIDE_WORDS,
 } from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
+import { useStyleGuide } from "../../style-guide/style-guide-state";
 import type {
   ClassListEdit,
   EditClasses,
 } from "../../styles/block-style-actions";
-import { useStyleGuide } from "../../style-guide/style-guide-state";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
