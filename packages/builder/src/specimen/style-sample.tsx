@@ -177,8 +177,13 @@ export function sampleContext(context: PageContext | undefined): PageContext {
   return made;
 }
 
-/** One state's tile: the block in that state, and the state's name. */
-function SampleTile({
+/**
+ * One state's tile: the block in that state, and the state's name. Drawn
+ * inside a {@link SampleFrame}, whose sheet lays it out.
+ *
+ * @experimental Shared by the style editor's sample and the style guide.
+ */
+export function SampleTile({
   name,
   edit,
   state,

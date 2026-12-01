@@ -19,6 +19,7 @@ import {
   PanelFoldsContext,
   type PanelFolds,
 } from "../inspector/panel-folds-context";
+import type { DesignTab } from "../panels/design/tokens-studio";
 import {
   browserStore,
   BUILDER_CHROME_CLASS,
@@ -28,7 +29,10 @@ import {
   MIN_SHELL_WIDTH,
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
+  type ShellPreferences,
 } from "../shell-state";
+import { StyleGuideStage } from "../style-guide/style-guide-stage";
+import { StyleGuideHost } from "../style-guide/style-guide-state";
 
 import {
   BuilderNoticeRegion,
@@ -263,23 +267,17 @@ export function BuilderShell({
     if (!loadedFromCurrentStore) return;
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
-    const { panel, view, unlessHidden = false, keepViews } = openPanelRequest;
-    update(current =>
-      // The author's own hiding outranks a request the editor made itself.
-      unlessHidden && current.leftPanelHidden
-        ? current
-        : {
-            ...current,
-            leftPanel: panel,
-            leftPanelHidden: false,
-            leftPanelView: requestedView(
-              current.leftPanelView,
-              view,
-              keepViews
-            ),
-          }
-    );
+    update(current => withPanelOpened(current, openPanelRequest));
   }, [openPanelRequest, update, loadedFromCurrentStore]);
+
+  // The style guide opens Design on an item's tab the way a request does.
+  const showDesignTab = React.useCallback(
+    (tab: DesignTab) =>
+      update(current =>
+        withPanelOpened(current, { panel: "design", view: tab })
+      ),
+    [update]
+  );
 
   /*
    * Applies an `editingBreakpointRequest` at most once per count, and only
@@ -614,10 +612,16 @@ export function BuilderShell({
                   >
                     <PanelFoldsContext.Provider value={panelFolds}>
                       <CssNamesContext.Provider value={cssNames}>
+                        <StyleGuideHost showTab={showDesignTab}>
                         <ShellRegions
                           appliedScale={appliedScale}
                           onZoomPick={onZoomPick}
                           {...props}
+                          // The canvas, which the style guide takes the
+                          // place of while it is open.
+                          children={
+                            <StyleGuideStage>{props.children}</StyleGuideStage>
+                          }
                           preferences={preferences}
                           update={update}
                           active={shellFits}
@@ -630,6 +634,7 @@ export function BuilderShell({
                            */
                           className={undefined}
                         />
+                        </StyleGuideHost>
                       </CssNamesContext.Provider>
                     </PanelFoldsContext.Provider>
                   </SettingsRequestContext.Provider>
@@ -675,6 +680,26 @@ export { DEFAULT_PREFERENCES };
  * request keeps it (no view asked for, or one of `keepViews` remembered),
  * else the one asked for.
  */
+/**
+ * The preferences with a requested panel open on its view: the one way a
+ * panel is opened for something other than the rail, by a host's request or
+ * by the style guide sending the author to an item in Design.
+ */
+function withPanelOpened(
+  current: ShellPreferences,
+  request: Omit<NonNullable<BuilderShellProps["openPanelRequest"]>, "count">
+): ShellPreferences {
+  const { panel, view, unlessHidden = false, keepViews } = request;
+  // The author's own hiding outranks a request the editor made itself.
+  if (unlessHidden && current.leftPanelHidden) return current;
+  return {
+    ...current,
+    leftPanel: panel,
+    leftPanelHidden: false,
+    leftPanelView: requestedView(current.leftPanelView, view, keepViews),
+  };
+}
+
 function requestedView(
   remembered: string | null,
   asked: string | undefined,
