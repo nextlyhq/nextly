@@ -102,6 +102,8 @@ export {
 export type {
   CssValueRejection,
   MayFetchUrl,
+  // What `shadowColourOpacity` returns, named so a caller can hold it.
+  ShadowColourOpacity,
   ShadowPart,
   ShadowPartKind,
 } from "../style/css-value";
