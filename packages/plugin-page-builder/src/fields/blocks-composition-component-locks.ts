@@ -25,6 +25,7 @@ import type {
 import type { ComponentStoreAddress } from "../component-cycle-guard";
 import {
   heldLibrary,
+  holdsStyleProperty,
   type BoundedReader,
   type HeldLibrary,
 } from "../composition-reading";
@@ -71,9 +72,16 @@ export async function judgeVariantLocks(args: {
     read,
     setup.limits
   );
+  // With the site's styles where the component, or one it places, has a
+  // style property, so a variant's new block style on a locked block (its
+  // own, or one it sets on a nested component) is a change; read only then.
+  const namedClasses = holdsStyleProperty([document, ...library.held.values()])
+    ? (await setup.siteDefinitions?.())?.classes
+    : undefined;
   const changes = variantLockChanges(document, newest, {
     limits: setup.limits,
     components: lookupOf(library),
+    ...(namedClasses === undefined ? {} : { namedClasses }),
   });
   const label = fieldLabel(field, path);
   for (const change of changes) {

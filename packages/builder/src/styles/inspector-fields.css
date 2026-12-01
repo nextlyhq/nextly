@@ -131,6 +131,16 @@
 }
 
 /*
+ * A placement row's notes (a copy's Style saying the style it holds is not
+ * worn), in the note room a colour's notes keep, under the row across its
+ * whole width.
+ */
+.nx-inspector__field--exposed > .nx-style-inspector__colour-notes {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+/*
  * Where a row's value came from, as a quiet line under the field ("From the
  * component", "Set on this page") in sentence case at the panel's small size,
  * where a 10px capitalised tag read as an internal term. Muted for the

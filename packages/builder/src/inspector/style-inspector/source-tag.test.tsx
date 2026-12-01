@@ -171,6 +171,39 @@ describe("a source tag naming a variable", () => {
     ).toBe("Body font · site");
   });
 
+  it("names the site after a variable a block's defaults read", () => {
+    // A Divider's line reads the site's border color: the site sets it.
+    expect(
+      withVariable(
+        { kind: "blockType", type: "core/divider" },
+        {
+          property: "border-block-start-color",
+          value: "var(--site-color-border)",
+        },
+        "Border"
+      ).tag
+    ).toBe("Border · site");
+  });
+
+  it("names no site for a block default that reads no site variable", () => {
+    const described = describeProvenance(
+      {
+        kind: "inherited",
+        entry: {
+          state: "base",
+          breakpoint: BASE_BREAKPOINT,
+          property: "border-block-start-color",
+          value: "var(--acme-line)",
+        },
+        from: { kind: "blockType", type: "core/divider" },
+      } as never,
+      editing as never,
+      undefined,
+      DEFAULT_TOKEN_PREFIX
+    );
+    expect(described).toMatchObject({ kind: "inherited", fromSite: false });
+  });
+
   it("names a block style after the variable", () => {
     expect(
       withVariable(

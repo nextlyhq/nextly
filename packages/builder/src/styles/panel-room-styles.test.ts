@@ -73,6 +73,14 @@ describe("a colour's notes", () => {
       )
     ).toContain("grid-column: 1 / -1");
   });
+
+  it("sit the same way under a copy's Style row, below its label and menu", () => {
+    const notes = ruleBody(
+      ".nx-inspector__field--exposed > .nx-style-inspector__colour-notes"
+    );
+    expect(notes).toContain("grid-column: 1 / -1");
+    expect(notes).toContain("grid-row: 2");
+  });
 });
 
 describe("the minimum and maximum of a dimension", () => {

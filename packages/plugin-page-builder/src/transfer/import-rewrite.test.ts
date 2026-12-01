@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  ownStylesIn,
   rewriteClass,
   rewriteDocument,
   type ReferenceMaps,
@@ -340,6 +341,104 @@ describe("rewriteDocument", () => {
   });
 });
 
+describe("a component's block style values", () => {
+  const styled = {
+    ...lookups,
+    styleExposures: (id: string): ReadonlySet<string> =>
+      new Set(id === "c-src" ? ["look"] : []),
+    // The component's own style, as the file holds it.
+    ownStyle: (id: string, exposure: string): string =>
+      id === "c-src" && exposure === "look" ? "k-src" : "",
+  };
+
+  it("maps a copy's style to the style as the site will hold it, and gives one the file doesn't carry the component's own", () => {
+    const page: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "a",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "c-src", overrides: { look: "k-src" } },
+        },
+        {
+          id: "b",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: {
+            componentId: "c-src",
+            overrides: { look: "k-gone", title: "Kept" },
+          },
+        },
+        {
+          id: "c",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "c-src", overrides: { look: "" } },
+        },
+      ],
+    };
+    const rewritten = rewriteDocument(page, maps, styled);
+    expect(rewritten.nodes.map(node => node.props.overrides)).toEqual([
+      { look: "k-dst" },
+      // Not carried: the component's own style, as the site will hold it,
+      // so the copy draws it ahead of any variant, as it did on the source,
+      // never a style this site holds under the same id. The import is not
+      // refused for it.
+      { look: "k-dst", title: "Kept" },
+      // The block's own look names no style.
+      { look: "" },
+    ]);
+  });
+
+  it("maps the style a component's variant chooses", () => {
+    const definition: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "chip",
+          type: "core/button",
+          version: 1,
+          props: {},
+          classes: ["k-src"],
+        },
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "chip",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+      variants: { active: { label: "Active", overrides: { look: "k-src" } } },
+    };
+    const rewritten = rewriteDocument(definition, maps, styled);
+    expect(rewritten.nodes[0]?.classes).toEqual(["k-dst"]);
+    expect(rewritten.variants).toEqual({
+      active: { label: "Active", overrides: { look: "k-dst" } },
+    });
+    // A variant's style the file does not carry is dropped: below a
+    // variant comes only the component's own style.
+    const gone = rewriteDocument(
+      {
+        ...definition,
+        variants: {
+          active: { label: "Active", overrides: { look: "k-gone" } },
+        },
+      },
+      maps,
+      styled
+    );
+    expect(gone.variants).toEqual({
+      active: { label: "Active", overrides: {} },
+    });
+  });
+});
+
 describe("a file from a site with another variable prefix", () => {
   /** A file written under `--acme-`, read on a site writing `--site-`. */
   const acme: ReferenceMaps = {
@@ -472,5 +571,49 @@ describe("rewriteClass", () => {
       orderIndex: 9,
       styles: { base: { md: { color: { $token: "color.dst" } } } },
     });
+  });
+});
+
+describe("ownStylesIn", () => {
+  it("reads the style a component's block wears by the engine's rule, the last of two in library order", () => {
+    const look = (id: string, orderIndex: number) => ({
+      id,
+      slug: id,
+      orderIndex,
+      styles: {},
+      blockType: "core/button",
+    });
+    const own = ownStylesIn(
+      [
+        {
+          id: "chip",
+          content: {
+            formatVersion: 1,
+            kind: "component",
+            nodes: [
+              {
+                id: "b",
+                type: "core/button",
+                version: 1,
+                props: {},
+                classes: ["early", "late", "shared"],
+              },
+            ],
+            exposed: [
+              {
+                id: "look",
+                label: "Style",
+                nodeId: "b",
+                propPath: "blockStyle",
+                type: "style",
+              },
+            ],
+          },
+        },
+      ],
+      [look("early", 1), look("late", 2)]
+    );
+    expect(own("chip", "look")).toBe("late");
+    expect(own("chip", "other")).toBe("");
   });
 });

@@ -35,7 +35,11 @@ import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 
 import { FieldPathWrites } from "./field-path-writes";
-import { InheritedSource, InheritedValue } from "./inherited-value";
+import {
+  InheritedSource,
+  InheritedValue,
+  plainInherited,
+} from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
 import { useFrameFor } from "./position-controls";
@@ -327,7 +331,13 @@ export function StyleControlField({
   const answer = provenanceOf(control.leaf);
   // The sizes the canvas drew the block at, for an inherited variable.
   const rendered = React.useContext(RenderedLengths);
-  const inherited = inheritedShown(stored, answer, control.leaf, rendered);
+  // In words where its number says nothing ("Gives way first"); the
+  // declaration it stands for is kept for the tooltip and the CSS names.
+  const plain = plainInherited(
+    control.leaf.cssProperty,
+    inheritedShown(stored, answer, control.leaf, rendered)
+  );
+  const inherited = plain?.shown;
   const tokenPrefix = React.useContext(TokenPrefixContext);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
@@ -394,7 +404,7 @@ export function StyleControlField({
       <FieldNamesId.Provider value={namesId}>
         <CssHint
           summary={summary}
-          writes={controlWrites(control, stored, tokenPrefix)}
+          writes={plain?.written ?? controlWrites(control, stored, tokenPrefix)}
         >
           <div
             className="nx-inspector__field"
@@ -445,7 +455,10 @@ export function StyleControlField({
                 </InheritedSource.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
-            <CssNamesLine id={namesId} names={[control.leaf.cssProperty]} />
+            <CssNamesLine
+              id={namesId}
+              names={[plain?.written ?? control.leaf.cssProperty]}
+            />
             <TypeSizeLineHint
               address={address}
               styles={nodeStyles}
