@@ -15,7 +15,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import type { MinimalUser } from "@nextly/types/auth";
 
@@ -25,7 +25,6 @@ import { toDbError } from "../../../database/errors";
 import { appPasswordDigester } from "../../../di/password-digester";
 import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
-import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { parseInterfaceLanguage } from "../interface-language";
@@ -113,24 +112,34 @@ export class UserAccountService extends BaseService {
    */
   async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
     const user = await this.queryService.getUserById(userId);
-    return { ...user, roleNames: await this.roleNamesOf(user.id) };
+    return { ...user, roleNames: await this.roleNamesOf(user.roles ?? []) };
   }
 
   /**
-   * The names of the roles a user holds now, in alphabetical order so they
-   * read the same on every request and database, and without an unnamed
-   * one. Empty when they cannot be read, as `getUserById` leaves `roles`
-   * empty then: the profile is still answered, only the role is missing
-   * beside the email, and the failure is logged.
+   * The names of the roles with these ids: the ids the profile itself
+   * carries, so its ids and names always describe the same roles, however the
+   * person's assignments change between reads. In alphabetical order, so they
+   * read the same on every request and database, and without an unnamed one.
+   * Empty when they cannot be read: the profile is still answered, only the
+   * role is missing beside the email, and the failure is logged.
    */
-  private async roleNamesOf(userId: number | string): Promise<string[]> {
+  private async roleNamesOf(roleIds: readonly string[]): Promise<string[]> {
+    if (roleIds.length === 0) return [];
     try {
-      const services = await serviceContainerFor(this.adapter);
-      const names = await services.userRoles.listUserRoleNames(String(userId));
-      return names.filter(name => name !== "").sort();
+      const { roles } = this.tables;
+      const rows = (await this.db
+        .select({ name: roles.name })
+        .from(roles)
+        .where(inArray(roles.id, [...roleIds]))) as Array<{
+        name: string | null;
+      }>;
+      return rows
+        .map(row => row.name ?? "")
+        .filter(name => name !== "")
+        .sort();
     } catch (error) {
       this.logger.warn("The current user's role names could not be read.", {
-        userId: String(userId),
+        roleIds: [...roleIds],
         error: error instanceof Error ? error.message : String(error),
       });
       return [];

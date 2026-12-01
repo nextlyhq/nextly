@@ -105,20 +105,26 @@ describe("the person's menu", () => {
     expect(rowsOf(who)).toEqual([]);
   });
 
-  it("cuts a long email short before the role, so the role stays in view", async () => {
+  it("cuts a long email short before the role, and bounds a long role, so neither leaves the menu", async () => {
     const user = userEvent.setup();
     renderMenu();
     const menu = await openMenu(user);
 
-    // The browser cuts what is marked to truncate, and nothing that may not
-    // shrink. jsdom draws no layout, so this reads the marks that decide it:
-    // the email alone truncates, and the role sits outside it, unshrinkable.
+    // The browser cuts what is marked to truncate, and only within the width
+    // it is given. jsdom draws no layout, so this reads the marks that decide
+    // it: the email truncates and may shrink; the role keeps its width up to
+    // the line's greater part, then truncates too; the two never nest.
     const email = within(menu).getByText("ada@example.com");
-    const role = within(menu).getByText(/· Admin$/);
-    expect(email).toHaveClass("truncate");
-    expect(email.contains(role)).toBe(false);
-    expect(role.closest(".truncate")).toBeNull();
-    expect(role).toHaveClass("shrink-0");
+    const role = within(menu).getByText("Admin");
+    expect(email).toHaveClass("truncate", "min-w-0");
+    expect(email).not.toHaveClass("shrink-0");
+    expect(role).toHaveClass("truncate", "shrink-0", "max-w-[60%]");
+    expect(email.contains(role) || role.contains(email)).toBe(false);
+    // The whole line stays readable on hover.
+    expect(email.parentElement).toHaveAttribute(
+      "title",
+      "ada@example.com · Admin"
+    );
   });
 
   it("offers no interface language, Documentation, GitHub or Discord", async () => {
