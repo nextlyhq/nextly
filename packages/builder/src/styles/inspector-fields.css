@@ -640,24 +640,25 @@
 
 /*
  * The banner over a component's own view: Webflow's banner over a main
- * component, a band tinted with the component's hue, so the author reads the
- * whole view as "this is the shared thing". A band rather than a toast,
- * because it holds for the whole view. It carries the builder's token class,
- * so the hue resolves here above the shell.
+ * component, a band tinted with the warning amber, as every bar for an edit
+ * that reaches many pages is, so the author reads the whole view as "this
+ * changes everywhere it is used". A band rather than a toast, because it
+ * holds for the whole view. It carries the builder's token class, so the hue
+ * resolves here above the shell.
  *
- * The tint is stronger on the dark ground: 8% of the purple over a near-black
+ * The tint is stronger on the dark ground: 8% of the amber over a near-black
  * page is barely there, so dark takes 16% over the card surface, as the
  * accepted proposal draws it.
  */
 .nx-component-banner {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 8%,
+    var(--nx-builder-warning) 8%,
     var(--nx-background)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 35%,
+    var(--nx-builder-warning) 35%,
     var(--nx-background)
   );
   display: flex;
@@ -675,12 +676,12 @@
 .nx-component-banner.dark {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 16%,
+    var(--nx-builder-warning) 16%,
     var(--nx-card)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 45%,
+    var(--nx-builder-warning) 45%,
     var(--nx-background)
   );
 }

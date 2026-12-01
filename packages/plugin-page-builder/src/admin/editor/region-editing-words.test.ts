@@ -20,7 +20,7 @@ import {
   publishToLabel,
   PUBLISHED,
   PUBLISHING,
-  SAVE_AS_DRAFT,
+  SAVE_DRAFT,
   saveLabel,
   TRY_AGAIN,
 } from "./region-editing-words";
@@ -80,8 +80,8 @@ describe("the words of editing a header in place", () => {
     );
     expect(doneQuestion("header")).toBe("Publish your header changes?");
     expect(publishToLabel(ELEVEN)).toBe("Publish to 11 pages");
-    expect([SAVE_AS_DRAFT, DISCARD, KEEP_EDITING, DONE, TRY_AGAIN]).toEqual([
-      "Save as draft",
+    expect([SAVE_DRAFT, DISCARD, KEEP_EDITING, DONE, TRY_AGAIN]).toEqual([
+      "Save draft",
       "Discard",
       "Keep editing",
       "Done",

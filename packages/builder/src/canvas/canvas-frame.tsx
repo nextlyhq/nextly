@@ -1155,7 +1155,8 @@ const PAGE_CHROME_TOKENS: readonly {
 }[] = [
   {
     // A header or footer's edge, and its outline and tag, which take the
-    // select hue for the page's ground as the block marks do.
+    // component purple for the page's ground, a region being a component
+    // shared by many pages.
     selector: ".nx-canvas-region",
     tokens: [
       "--nx-builder-border",
@@ -1163,6 +1164,10 @@ const PAGE_CHROME_TOKENS: readonly {
       "--nx-builder-select-on-dark",
       "--nx-builder-select-text-on-light",
       "--nx-builder-select-text-on-dark",
+      "--nx-builder-component-on-light",
+      "--nx-builder-component-on-dark",
+      "--nx-builder-component-text-on-light",
+      "--nx-builder-component-text-on-dark",
       "--nx-builder-halo",
     ],
   },
