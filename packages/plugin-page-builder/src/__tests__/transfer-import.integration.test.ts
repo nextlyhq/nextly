@@ -990,6 +990,57 @@ describe.each(getConfiguredTestDialects())(
         ]);
       });
 
+      it("maps to the built-in sizes on a site that states none, and adding keeps them", async () => {
+        // No sizes stored or configured: the site draws at the built-in
+        // Tablet (1024) and Mobile (640), so a file's 1024 is the Tablet and
+        // an added size joins both rather than replacing them.
+        const t = await boot();
+        const { cookie } = await holding(t, [
+          ...WRITES_EVERYTHING,
+          "manage-page-builder-site",
+        ]);
+        const node: BlockNode = {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "x", level: "h2" },
+          styles: {
+            base: {
+              base: { color: "#111111" },
+              wide: { color: "#222222" },
+              phone: { color: "#333333" },
+            },
+          },
+        };
+        const file = fileOf([{ id: "bp", nodes: [node] }], {
+          breakpoints: [
+            { id: "wide", label: "Wide", axis: "viewport", maxWidth: 1024 },
+            { id: "phone", label: "Phone", axis: "viewport", maxWidth: 479 },
+          ],
+        });
+
+        const seen = await preview(cookie, file);
+        expect(
+          seen.breakpoints.matched.map(entry => [entry.fileId, entry.to.id])
+        ).toEqual([["wide", "tablet"]]);
+        expect(seen.breakpoints.unmatched.map(entry => entry.fileId)).toEqual([
+          "phone",
+        ]);
+
+        const answer = await apply(cookie, file, {
+          breakpoints: { phone: "add" },
+        });
+        expect(answer.status).toBe(201);
+        const style = await siteStyle(t);
+        expect(
+          style.breakpoints?.viewport.map(def => [def.id, def.maxWidth])
+        ).toEqual([
+          ["tablet", 1024],
+          ["mobile", 640],
+          ["phone", 479],
+        ]);
+      });
+
       it("does not offer add to an author who may not manage site settings, and drops on request", async () => {
         const { t, cookie } = await destination(WRITES_EVERYTHING);
         const file = breakpointFile();

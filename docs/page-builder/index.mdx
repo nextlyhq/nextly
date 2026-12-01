@@ -428,7 +428,9 @@ ones: **Tablet** at 1024px and **Mobile** at 640px. The canvas and the published
 same set, so a Menu left at its default shows "☰" on phones from the start. They are never
 stored: the screen size editor lists them, and changing one saves your own set, which then
 replaces them whole. A site always keeps at least one screen size, since removing them all
-would bring the built-in ones back.
+would bring the built-in ones back. A host stating its own set in code states it in
+`pageBuilder({ siteStyle })` as well as in its route's `styleContext`, so the editor draws
+the same sizes the route publishes.
 
 In the editor, the device buttons choose which breakpoint you are styling. The base
 breakpoint is named **Desktop**. The width the canvas lays the page out at is shown beside

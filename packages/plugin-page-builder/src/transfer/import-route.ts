@@ -71,7 +71,7 @@ import {
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import { JudgedAndRolledBack, verdictOf } from "../judged-writes";
 import { readingAsUser, type ComponentStore } from "../library-route";
-import type { SiteStyleData } from "../site-style";
+import { siteBreakpoints, type SiteStyleData } from "../site-style";
 import { checkStoredClasses, checkStoredTokens } from "../site-style-record";
 import {
   loadSiteStyle,
@@ -287,11 +287,10 @@ async function readSite(
     // The whole set, its unbounded base row included: a file breakpoint
     // always has a width, so it never matches the base, and the base counts
     // toward an axis's room as the stored set's own check counts it.
+    // The sizes the site draws with, the built-in ones where it states none,
+    // so a file's size maps to one the site has.
     breakpoints: readsStyle
-      ? {
-          viewport: [...(style.breakpoints?.viewport ?? [])],
-          container: [...(style.breakpoints?.container ?? [])],
-        }
+      ? copiedSet(siteBreakpoints(style))
       : { viewport: [], container: [] },
     media: (await can("read", "media"))
       ? await existingMedia(ctx, file)
@@ -1016,10 +1015,9 @@ async function appendBreakpoints(
     slug: undo.slug,
     ...(undo.defaults === undefined ? {} : { defaults: undo.defaults }),
   });
-  const set: BreakpointSet = {
-    viewport: [...(style.breakpoints?.viewport ?? [])],
-    container: [...(style.breakpoints?.container ?? [])],
-  };
+  // The built-in sizes too where the site states none, so an added size
+  // joins them rather than replacing them.
+  const set = copiedSet(siteBreakpoints(style));
   const held = new Set([...set.viewport, ...set.container].map(def => def.id));
   const added = plan.addBreakpoints.filter(entry => !held.has(entry.id));
   if (added.length === 0) return;
@@ -1207,4 +1205,12 @@ export function importRoute(setup: ImportRouteSetup): {
     // other right the writes need.
     handler: (req, ctx) => importFile(req, ctx, setup),
   };
+}
+
+/**
+ * A copy of a set an import may add to: the axes copied, since the set read
+ * can be the engine's frozen built-in one, shared by every render.
+ */
+function copiedSet(set: BreakpointSet): BreakpointSet {
+  return { viewport: [...set.viewport], container: [...set.container] };
 }
