@@ -37,6 +37,7 @@
 import {
   resolveSiteTokens,
   resolveTokenPrefix,
+  sameJsonValue,
   tokenIdentity,
   usableNamedClasses,
   COMPONENT_INSTANCE_TYPE,
@@ -72,10 +73,16 @@ import { documentVersionOf, withVersionFrom } from "../document-version";
 import { JudgedAndRolledBack, verdictOf } from "../judged-writes";
 import { readingAsUser, type ComponentStore } from "../library-route";
 import { siteBreakpoints, type SiteStyleData } from "../site-style";
-import { checkStoredClasses, checkStoredTokens } from "../site-style-record";
+import {
+  checkStoredClasses,
+  checkStoredTokens,
+  readSiteStyleRecord,
+} from "../site-style-record";
 import {
   loadSiteStyle,
   loadSiteStyleVersioned,
+  readStoredSiteStyleVersioned,
+  resolvedSiteStyleOf,
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "../site-style-storage";
@@ -859,6 +866,12 @@ interface StyleUndo {
   /** The variables added, by identity (`id`, else `name`), as `$token` names them. */
   readonly tokenNames: Set<string>;
   readonly breakpointIds: Set<string>;
+  /**
+   * The set the breakpoint append started from, where the site stored none
+   * and it came from the config or the built-in sizes: written with the
+   * additions, it is taken back to storing none again, not left stored.
+   */
+  unstoredBefore?: BreakpointSet;
   readonly slug: string;
   /** The configured site style, which the stored breakpoints sit over. */
   readonly defaults: SiteStyleData | undefined;
@@ -1010,14 +1023,15 @@ async function appendBreakpoints(
 ): Promise<void> {
   // The set the site draws with, the configured one included, so writing it
   // back with the additions drops none of the configured breakpoints.
-  const { style, rev } = await loadSiteStyleVersioned({
+  const { stored, rev } = await readStoredSiteStyleVersioned({
     nextly: requireNextly(),
     slug: undo.slug,
-    ...(undo.defaults === undefined ? {} : { defaults: undo.defaults }),
   });
+  const style = resolvedSiteStyleOf(stored, undo.defaults);
   // The built-in sizes too where the site states none, so an added size
   // joins them rather than replacing them.
   const set = copiedSet(siteBreakpoints(style));
+  const storedNone = !storesBreakpoints(readSiteStyleRecord(stored));
   const held = new Set([...set.viewport, ...set.container].map(def => def.id));
   const added = plan.addBreakpoints.filter(entry => !held.has(entry.id));
   if (added.length === 0) return;
@@ -1028,8 +1042,17 @@ async function appendBreakpoints(
       maxWidth: entry.maxWidth,
     });
   }
+  const before = copiedSet(set);
   await writeBreakpoints(ctx, undo.slug, set, rev);
   for (const entry of added) undo.breakpointIds.add(entry.id);
+  if (storedNone) {
+    undo.unstoredBefore = {
+      viewport: before.viewport.filter(def => !undo.breakpointIds.has(def.id)),
+      container: before.container.filter(
+        def => !undo.breakpointIds.has(def.id)
+      ),
+    };
+  }
 }
 
 /**
@@ -1145,24 +1168,7 @@ async function takeBack(
       });
     }
     if (style.breakpointIds.size > 0) {
-      const { style: now, rev } = await loadSiteStyleVersioned({
-        nextly,
-        slug: style.slug,
-        ...(style.defaults === undefined ? {} : { defaults: style.defaults }),
-      });
-      const without = (axis: "viewport" | "container") =>
-        (now.breakpoints?.[axis] ?? []).filter(
-          def => !style.breakpointIds.has(def.id)
-        );
-      await writeBreakpoints(
-        ctx,
-        style.slug,
-        {
-          viewport: without("viewport"),
-          container: without("container"),
-        },
-        rev
-      );
+      await takeBackBreakpoints(ctx, style);
     }
   } catch (error) {
     ctx.logger?.warn(
@@ -1170,6 +1176,39 @@ async function takeBack(
       { error }
     );
   }
+}
+
+/**
+ * Take back the breakpoints a failed import added, keeping every other size
+ * as it is now; back to storing none where the site stored none before and
+ * nothing has changed the sizes since, as an empty stored set reads as none.
+ */
+async function takeBackBreakpoints(
+  ctx: ImportContext,
+  style: StyleUndo
+): Promise<void> {
+  const { style: now, rev } = await loadSiteStyleVersioned({
+    nextly: requireNextly(),
+    slug: style.slug,
+    ...(style.defaults === undefined ? {} : { defaults: style.defaults }),
+  });
+  const without = (axis: "viewport" | "container") =>
+    (now.breakpoints?.[axis] ?? []).filter(
+      def => !style.breakpointIds.has(def.id)
+    );
+  const kept = {
+    viewport: without("viewport"),
+    container: without("container"),
+  };
+  const untouched =
+    style.unstoredBefore !== undefined &&
+    sameJsonValue(kept, style.unstoredBefore);
+  await writeBreakpoints(
+    ctx,
+    style.slug,
+    untouched ? { viewport: [], container: [] } : kept,
+    rev
+  );
 }
 
 /** A stored variable's identity, as `tokenIdentity` reads it, whatever its shape. */
@@ -1213,4 +1252,10 @@ export function importRoute(setup: ImportRouteSetup): {
  */
 function copiedSet(set: BreakpointSet): BreakpointSet {
   return { viewport: [...set.viewport], container: [...set.container] };
+}
+
+/** Whether a stored record holds any screen size, as the merge reads it. */
+function storesBreakpoints(record: SiteStyleData): boolean {
+  const set = record.breakpoints;
+  return set !== undefined && set.viewport.length + set.container.length > 0;
 }

@@ -19,8 +19,8 @@ import type { SiteStylesInput } from "./next-page-config";
  * The site sheet input a route hands its renderer: the site's configured style
  * whole, compiled under the site's screen sizes.
  *
- * The sizes are the configured style's, else the route context's, else the
- * engine's built-in ones (`breakpointsOrBuiltIn`), the fallback the editor's
+ * The sizes are the configured style's (a stated `null` kept), else the route
+ * context's, else the engine's built-in ones (`breakpointsOrBuiltIn`), the fallback the editor's
  * canvas takes too, so a site stating none is drawn at the same sizes in both.
  * The configured style is always carried: dropping it for a site stating no
  * sizes lost the site's stored tokens and classes on its published pages.
@@ -31,10 +31,12 @@ export function routeSiteStyles(
   configured: SiteStylesInput | undefined,
   styleContext: Pick<StyleCompileContext, "breakpoints"> | undefined
 ): SiteSheetInput {
-  return {
-    ...configured,
-    breakpoints: breakpointsOrBuiltIn(
-      configured?.breakpoints ?? styleContext?.breakpoints
-    ),
-  };
+  // The configured tier wherever it states anything, `null` included: a
+  // stated null is the site's own "none", which the renderer reads as no
+  // tiers, so only an unstated (`undefined`) tier falls through.
+  const stated =
+    configured?.breakpoints === undefined
+      ? styleContext?.breakpoints
+      : configured.breakpoints;
+  return { ...configured, breakpoints: breakpointsOrBuiltIn(stated) };
 }
