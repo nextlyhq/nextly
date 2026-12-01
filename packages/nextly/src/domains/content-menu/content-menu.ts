@@ -7,8 +7,9 @@
  * count describe the same set. It composes the pieces the dispatcher's
  * `listCollections` and `listSingles` use rather than restating them:
  *
- * - who may read what: `readableSlugAllowlist`, the shared resolver both
- *   lists scope by, handed the caller `readAccessCaller` built;
+ * - who may read what: `readableSlugsOfKind`, the shared resolver both
+ *   lists scope by (through `readableSlugAllowlist`), handed the caller
+ *   `readAccessCaller` built; a registry it could not enumerate fails the read;
  * - the rows: the same registry reads the lists make, with the allowlist and
  *   the internal slugs as conditions on them, so the database leaves both out;
  * - the "removed from code" mark: `withRemovedFromCodeMarks`, as both lists
@@ -20,7 +21,8 @@ import type { ReadAccessCaller } from "../../auth/entity-read-access";
 import { getService } from "../../di";
 import { withRemovedFromCodeMarks } from "../../dispatcher/helpers/removed-from-code-marks";
 import { unwrapServiceResult } from "../../dispatcher/helpers/service-envelope";
-import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
+import { NextlyError } from "../../errors/nextly-error";
+import { readableSlugsOfKind } from "../../services/lib/readable-slug-allowlist";
 
 import { internalContentSlugs } from "./internal-content-slugs";
 
@@ -63,7 +65,7 @@ async function readCollections(
   caller: ReadAccessCaller,
   internal: string[]
 ): Promise<Record<string, unknown>[]> {
-  const slugAllowlist = await readableSlugAllowlist(caller, "collection");
+  const slugAllowlist = await readableSlugsReachable(caller, "collection");
   const handler = getService("collectionsHandler");
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; page <= MAX_COLLECTION_PAGES; page += 1) {
@@ -95,6 +97,28 @@ async function readCollections(
 }
 
 /**
+ * The slugs of `kind` `caller` may read, from the shared resolver the lists
+ * scope by. A registry that could not be enumerated fails the read rather than
+ * answering an empty allowlist, which the lists take as "nothing visible": the
+ * admin would then say the site has no content instead of offering to try
+ * again.
+ */
+async function readableSlugsReachable(
+  caller: ReadAccessCaller,
+  kind: "collection" | "single"
+): Promise<string[]> {
+  const read = await readableSlugsOfKind(caller, kind);
+  if (!read.reachable) {
+    throw NextlyError.serviceUnavailable({
+      publicMessage: "The content types could not be read. Please try again.",
+      logMessage: `content menu: the ${kind} registry could not be enumerated`,
+      logContext: { kind },
+    });
+  }
+  return read.slugs;
+}
+
+/**
  * The Singles `caller` may read, the internal ones left out by the query. The
  * registry answers every row when no limit is given, so one read is whole.
  * Each row is the registry's as stored, its fields included.
@@ -103,7 +127,7 @@ async function readSingles(
   caller: ReadAccessCaller,
   internal: string[]
 ): Promise<Record<string, unknown>[]> {
-  const slugAllowlist = await readableSlugAllowlist(caller, "single");
+  const slugAllowlist = await readableSlugsReachable(caller, "single");
   const result = await getService("singleRegistryService").listSingles({
     slugAllowlist,
     slugDenylist: internal,

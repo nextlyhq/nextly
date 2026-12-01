@@ -26,6 +26,13 @@ import {
 
 import { ContentTable, type ContentTableProps } from "./ContentTable";
 
+// The server's answer about what the reader may do: by default arrived; a case holds it back or
+// fails it.
+const answer = vi.hoisted(() => ({
+  content: { isLoading: false, hasAnswer: true, error: null as Error | null },
+  retry: vi.fn(),
+}));
+
 // The lists the Content panel and the Content page draw, which decide the types the card shows
 // and counts. By default every row a test draws is listed; a test names them to leave one out.
 const lists = vi.hoisted(() => ({
@@ -107,6 +114,9 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
     useCurrentUserPermissions: () => ({
       ...original.useCurrentUserPermissions(),
       canAccessCollection: () => true,
+      // The server's answer about what the reader may do, which the lists are filtered through.
+      content: answer.content,
+      retry: answer.retry,
     }),
   };
 });
@@ -235,6 +245,7 @@ function bodyWidth(width: number) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  answer.content = { isLoading: false, hasAnswer: true, error: null };
 });
 
 /** Lists holding `collections` collections and `singles` Singles, by made-up slugs. */
@@ -535,6 +546,33 @@ describe("the Content table", () => {
       );
     }
   );
+
+  it("draws its loading state, not its empty state, while the answer about what the reader may do is still out", () => {
+    answer.content = { isLoading: true, hasAnswer: false, error: null };
+    draw([collectionRow("posts")], {
+      listed: { collections: [], singles: [] },
+    });
+    expect(screen.queryByText("No content to show")).toBeNull();
+    expect(screen.queryAllByTestId("content-table-row")).toEqual([]);
+  });
+
+  it("says it could not read the content types, with Retry that asks for the answer again, when that answer fails", () => {
+    answer.retry.mockClear();
+    answer.content = {
+      isLoading: false,
+      hasAnswer: false,
+      error: new Error("offline"),
+    };
+    draw([collectionRow("posts")], {
+      listed: { collections: [], singles: [] },
+    });
+    expect(screen.queryByText("No content to show")).toBeNull();
+    expect(
+      screen.getByText("We couldn't read your content types just now.")
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(answer.retry).toHaveBeenCalledTimes(1);
+  });
 
   it("draws five rows until its reader sets a number, and nothing under them: no footer, no count, no link to all", () => {
     draw([HOME, ...collectionRows(10)], {

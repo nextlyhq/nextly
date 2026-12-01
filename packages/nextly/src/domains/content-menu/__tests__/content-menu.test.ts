@@ -18,9 +18,15 @@ vi.mock("../../../di", () => ({
   getService: (name: string) => services.get(name),
 }));
 // The one read decision every list asks: mocked so a case can allow any slugs
-// without the RBAC stack, and observed so it is seen to be asked.
+// without the RBAC stack, and observed so it is seen to be asked. A case makes
+// a registry unreadable by answering `UNREACHABLE` for its kind.
 vi.mock("../../../services/lib/readable-slug-allowlist", () => ({
-  readableSlugAllowlist: allowlist,
+  readableSlugsOfKind: async (caller: unknown, kind: string) => {
+    const slugs = (await allowlist(caller, kind)) as string[] | "unreachable";
+    return slugs === "unreachable"
+      ? { slugs: [], reachable: false }
+      : { slugs, reachable: true };
+  },
 }));
 vi.mock("../../../dispatcher/helpers/removed-from-code-marks", () => ({
   withRemovedFromCodeMarks: mark,
@@ -166,4 +172,20 @@ describe("readContentMenu", () => {
 
     await expect(readContentMenu(caller as never)).rejects.toThrow();
   });
+
+  it.each(["collection", "single"])(
+    "fails, rather than answering no content, when the %s registry cannot be read",
+    async unreadable => {
+      allowlist.mockImplementation(async (_caller: unknown, kind: string) =>
+        kind === unreadable
+          ? "unreachable"
+          : kind === "collection"
+            ? ["posts"]
+            : ["homepage"]
+      );
+      await expect(readContentMenu(caller as never)).rejects.toMatchObject({
+        code: "SERVICE_UNAVAILABLE",
+      });
+    }
+  );
 });

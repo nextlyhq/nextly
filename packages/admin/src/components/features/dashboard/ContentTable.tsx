@@ -66,6 +66,7 @@ import { useMeasuredWidth } from "@admin/components/shared/preview/useMeasuredWi
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import {
   useEveryListedCollection,
   useSidebarSingleList,
@@ -637,6 +638,51 @@ function ContentListForm({
   );
 }
 
+/**
+ * Which types the card shows, and how many it says there are: the lists the Content panel and the
+ * Content page draw, so the card never shows or counts a type they leave out (a plugin's internal
+ * collection among them). The answer's rows still carry each type's own counts and last change.
+ *
+ * The lists are filtered through the server's answer about what the reader may do, so they have
+ * not arrived until that answer has. A failed read of either list, or of that answer, leaves the
+ * card unable to say which types it may show or how many there are: `failure` then carries a
+ * Retry that asks again for what failed, rather than the card waiting on a list that will not
+ * arrive or drawing a count of none.
+ */
+function useListedContent(): {
+  listed: { collection: Set<string>; single: Set<string> };
+  failure: { retry: () => void } | null;
+  arrived: boolean;
+} {
+  const collections = useEveryListedCollection();
+  const singles = useSidebarSingleList();
+  const { content, retry: askAnswerAgain } = useCurrentUserPermissions();
+  const listed = useMemo(
+    () => ({
+      collection: new Set(collections.items.map(collection => collection.name)),
+      single: new Set(singles.items.map(single => single.slug)),
+    }),
+    [collections.items, singles.items]
+  );
+  const answerFailed = !content.hasAnswer && content.error !== null;
+  const failed = [answerFailed, collections.error, singles.error].some(Boolean);
+  const failure = failed
+    ? {
+        retry: () => {
+          if (answerFailed) askAnswerAgain();
+          if (collections.error) collections.retry();
+          if (singles.error) singles.retry();
+        },
+      }
+    : null;
+  const arrived =
+    !failed &&
+    !content.isLoading &&
+    !collections.isLoading &&
+    singles.isComplete;
+  return { listed, failure, arrived };
+}
+
 /** What the Content card is handed: its declaration's props, with the rows its `load` read. */
 export type ContentTableProps = Omit<DeclaredComponentProps, "data"> & {
   data: CoreListWidgetData;
@@ -653,24 +699,7 @@ export function ContentTable({
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const bodyRef = useMemo(() => ({ current: body }), [body]);
   const bodyWidth = useMeasuredWidth(bodyRef);
-  // Which types the card shows, and how many it says there are, come from the lists the
-  // Content panel and the Content page draw, so the card never shows or counts a type they leave
-  // out (a plugin's internal collection among them). The answer's rows still carry each type's
-  // own counts and last change.
-  const collections = useEveryListedCollection();
-  const singles = useSidebarSingleList();
-  const listed = useMemo(
-    () => ({
-      collection: new Set(collections.items.map(collection => collection.name)),
-      single: new Set(singles.items.map(single => single.slug)),
-    }),
-    [collections.items, singles.items]
-  );
-  // A failed read of either list leaves the card unable to say which types it may show or how
-  // many there are: it says so, with Retry, rather than waiting on a list that will not arrive or
-  // drawing a count of none.
-  const failed = Boolean(collections.error) || Boolean(singles.error);
-  const arrived = !failed && !collections.isLoading && singles.isComplete;
+  const { listed, failure, arrived } = useListedContent();
   useCardSubtitle(
     arrived
       ? contentSubtitle({
@@ -685,16 +714,13 @@ export function ContentTable({
     const row = contentRowOf(item);
     return row === undefined || !listed[row.kind].has(row.slug) ? [] : [row];
   });
-  if (failed) {
+  if (failure !== null) {
     return (
       <FrameState
         state={{
           kind: "error",
           message: "We couldn't read your content types just now.",
-          retry: () => {
-            if (collections.error) collections.retry();
-            if (singles.error) singles.retry();
-          },
+          retry: failure.retry,
         }}
       />
     );
