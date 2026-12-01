@@ -57,7 +57,11 @@ import {
   fluidSizesKept,
   textStyleFromBlockPlan,
 } from "../../panels/design/text-style-plans";
-import { useStyleGuide } from "../../style-guide/style-guide-state";
+import { TEXT_STYLES_FOLD } from "../../panels/design/text-styles-section";
+import {
+  useStyleGuide,
+  type StyleGuideItem,
+} from "../../style-guide/style-guide-state";
 import type { EditClasses } from "../../styles/block-style-actions";
 import { lockViewOf } from "../inspector";
 
@@ -173,7 +177,7 @@ export function TextStylePicker({
     drawnIn,
     making,
     say,
-    open: id => guide.openItem({ kind: "text-style", id }),
+    open: id => guide.openItem(textStyleItem(id)),
   });
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
@@ -193,7 +197,7 @@ export function TextStylePicker({
           {worn === undefined ? null : (
             <EditTag
               name={nameOf(worn)}
-              onOpen={() => guide.openItem({ kind: "text-style", id: worn.id })}
+              onOpen={() => guide.openItem(textStyleItem(worn.id))}
             />
           )}
         </span>
@@ -216,6 +220,14 @@ function widestFirst(breakpoints: BreakpointSet | undefined): string[] {
   return breakpointContexts(breakpoints)
     .filter(context => context.axis === "viewport")
     .map(context => context.id);
+}
+
+/**
+ * A text style as Design is asked to open it: on the Text tab, its section
+ * unfolded to show its row, whose editor then opens.
+ */
+function textStyleItem(id: string): StyleGuideItem {
+  return { kind: "text-style", id, fold: TEXT_STYLES_FOLD };
 }
 
 /** A text style's name as the picker shows it. */

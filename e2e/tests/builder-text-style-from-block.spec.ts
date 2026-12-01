@@ -157,6 +157,10 @@ test.describe("a text style made from a block", () => {
       popup.getByRole("radio", { name: "Uppercase" })
     ).toHaveAttribute("aria-checked", "true");
 
+    // Closed, so the panel behind it is read as an author sees it.
+    await page.keyboard.press("Escape");
+    await expect(popup).toHaveCount(0);
+
     // The block wears it and looks the same.
     await expect(picker(page)).toHaveAccessibleName("Text style, Heading text");
     await expect(heading).toHaveCSS("font-size", "40px");
@@ -202,24 +206,19 @@ test.describe("a text style made from a block", () => {
       .getByRole("radio", { name: /^Desktop/ })
       .click();
 
-    // The text style lists the Heading, and pressing it selects it.
-    await popup
-      .getByRole("button", { name: "Show blocks that use it" })
-      .click();
-    const wearers = popup.getByRole("list", {
-      name: "Blocks that use Heading text",
-    });
-    await expect(wearers.getByRole("button")).toHaveText(["Hero title"]);
-    await page.keyboard.press("Escape");
-    await expect(popup).toHaveCount(0);
-
-    // Edit beside the picker opens it again.
+    // Edit beside the picker opens it again, and it lists the Heading.
     await textSectionOf(page, H2);
     await page
       .getByRole("button", { name: "Edit Heading text in Design › Text" })
       .click();
-    await expect(
-      page.getByRole("dialog", { name: "Edit Heading text" })
-    ).toBeVisible();
+    const again = page.getByRole("dialog", { name: "Edit Heading text" });
+    await expect(again).toBeVisible();
+    await again
+      .getByRole("button", { name: "Show blocks that use it" })
+      .click();
+    const wearers = again.getByRole("list", {
+      name: "Blocks that use Heading text",
+    });
+    await expect(wearers.getByRole("button")).toHaveText(["Hero title"]);
   });
 });

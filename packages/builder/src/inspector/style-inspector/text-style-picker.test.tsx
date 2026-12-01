@@ -451,7 +451,10 @@ describe("a text style made from the block", () => {
       },
     ]);
     expect(showTab).toHaveBeenCalledWith("type");
-    expect(asked()).toBe(JSON.stringify({ kind: "text-style", id: made?.id }));
+    // With the fold its Design group is kept under, which opens to show it.
+    expect(asked()).toBe(
+      JSON.stringify({ kind: "text-style", id: made?.id, fold: "text-styles" })
+    );
   });
 
   it("is offered on a site with no text styles yet, the picker saying None", () => {
@@ -523,7 +526,11 @@ describe("the tag of the text style a block wears", () => {
     );
     expect(showTab).toHaveBeenCalledWith("type");
     expect(asked()).toBe(
-      JSON.stringify({ kind: "text-style", id: "t-eyebrow" })
+      JSON.stringify({
+        kind: "text-style",
+        id: "t-eyebrow",
+        fold: "text-styles",
+      })
     );
   });
 
