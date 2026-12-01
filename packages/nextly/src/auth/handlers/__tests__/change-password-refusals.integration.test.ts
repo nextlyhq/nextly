@@ -160,7 +160,10 @@ describe.each(getConfiguredTestDialects())(
       return rows.map(row => String(row.id)).sort();
     }
 
-    /** Whose session `cookies` carry, as the session route reads it. */
+    /**
+     * Whose session `cookies` carry, as the session route reads it, or null
+     * when the route refuses the session as signed out.
+     */
     async function signedInAs(
       deps: ReturnType<typeof buildAuthRouterDeps>,
       cookies: string
@@ -174,7 +177,15 @@ describe.each(getConfiguredTestDialects())(
         deps
       );
       if (!res) throw new Error("the router did not answer the session read");
-      if (!res.ok) return null;
+      // Signed out is the route's own refusal of the session, and only that:
+      // any other answer, a server error included, fails the test rather
+      // than reading as a session that ended.
+      if (res.status === 401) {
+        const refusal = (await res.json()) as { error?: { code?: string } };
+        expect(refusal.error?.code).toBe("AUTH_REQUIRED");
+        return null;
+      }
+      expect(res.status).toBe(200);
       const body = (await res.json()) as { user?: { email?: string } | null };
       return body.user?.email ?? null;
     }
