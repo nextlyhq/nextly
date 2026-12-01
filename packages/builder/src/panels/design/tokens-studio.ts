@@ -38,6 +38,7 @@
  */
 import {
   checkTokenKind,
+  codeNameOf,
   emitTokenBlocks,
   inStoredOrder,
   tokenDisplayLabel,
@@ -356,7 +357,7 @@ export function tokenNameIssue(
   name: string
 ): string | undefined {
   const trimmed = name.trim();
-  if (trimmed === "") return "A token needs a name.";
+  if (trimmed === "") return "A variable needs a name.";
   // Asked of the token the rename would PRODUCE, not of the label alone. A
   // rename keeps a working identity pinned, so a long label is fine — but where
   // the current identity is one the engine cannot write, the rename re-pins to
@@ -376,7 +377,7 @@ export function tokenNameIssue(
     return `A name holds at most ${MAX_TOKEN_NAME_SEGMENTS} dot-separated parts.`;
   }
   if (problem?.reason === "length") {
-    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the token is written under.`;
+    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the variable is written under.`;
   }
   // Compared by the custom property each token is WRITTEN under, not by the
   // name an author reads. The mapping is deliberately not injective — a dot and
@@ -390,7 +391,7 @@ export function tokenNameIssue(
   // reads: two tokens answering to one name is a table nobody can use, whatever
   // each is written under.
   if (others.some(token => token.name === trimmed)) {
-    return `Another token is already called "${trimmed}".`;
+    return `Another variable is already called "${trimmed}".`;
   }
 
   // And this one is what the engine writes. The name-to-property mapping is
@@ -1246,7 +1247,9 @@ const NEW_VARIABLES: Readonly<
   Record<NewVariable, { prefix: string; kind: TokenKind; value: string }>
 > = {
   colour: { prefix: "color", kind: "color", value: "#000000" },
-  "type size": { prefix: "font-size", kind: "dimension", value: "16px" },
+  // In rem, as the built-in type sizes are, so it follows the reader's
+  // text size.
+  "type size": { prefix: "font-size", kind: "dimension", value: "1rem" },
   spacing: { prefix: "space", kind: "dimension", value: "16px" },
   radius: { prefix: "radius", kind: "dimension", value: "4px" },
   shadow: { prefix: "shadow", kind: "shadow", value: TOKEN_KIND_SEEDS.shadow },
@@ -1342,7 +1345,8 @@ export function labelNewVariable(
     return relabelToken(tokens, at, label);
   }
   const relabelled = relabelToken(tokens, at, label);
-  const slug = slugOf(label);
+  // The engine's one code-name rule, which an imported name follows too.
+  const slug = codeNameOf(label);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);
@@ -1410,7 +1414,7 @@ export function duplicateVariable(
   const words = freeWords(
     tokens,
     prefix,
-    slugOf(copyLabel) || "copy",
+    codeNameOf(copyLabel) || "copy",
     partner !== undefined
   );
   const copies: SiteToken[] = [
@@ -1452,15 +1456,6 @@ function copyLabelFor(tokens: SiteTokenSet, label: string): string {
 function withoutId(token: SiteToken): SiteToken {
   const { id: _id, ...rest } = token;
   return rest;
-}
-
-/** A label as code-name words: lowercase letters, digits and dashes. */
-function slugOf(label: string): string {
-  return label
-    .normalize("NFKD")
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "");
 }
 
 /**

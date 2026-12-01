@@ -142,7 +142,7 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
   });
   await section
     .getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Let each page change Kicker · Text",
     })
     .click();
   await page

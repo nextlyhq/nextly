@@ -67,6 +67,7 @@ import {
   unique,
   type SourceSite,
 } from "./transfer-harness";
+import { withoutStarterValues } from "./site-without-starter";
 
 /** Everything an import of the source site's items writes. */
 const WRITES_EVERYTHING = [
@@ -275,6 +276,8 @@ describe.each(getConfiguredTestDialects())(
       // The instance's first user is its super admin, so it is made here and
       // never acts: every author below holds only what it is granted.
       await person(current, "owner");
+      // Judged against a record holding no variables.
+      await withoutStarterValues(current);
       return current;
     }
 
@@ -435,6 +438,136 @@ describe.each(getConfiguredTestDialects())(
       expect(style.tokens?.tokens.map(token => token.name)).toContain(
         "color.brand"
       );
+    });
+
+    it("carries the block style a copy and a variant choose, remapped to the style as the site holds it", async () => {
+      // The source: a chip whose Button's style each page may change, an
+      // Active variant wearing Yellow, and a pattern of two copies, one
+      // choosing Yellow itself and one through Active.
+      const source = await boot();
+      const site = await sourceSite(source);
+      const look = (id: string, colour: string) => ({
+        id,
+        slug: id,
+        orderIndex: 5,
+        blockType: "core/button",
+        styles: { base: { base: { backgroundColor: colour } } },
+      });
+      const sourceStyle = (await source.nextly.findSingle({
+        slug: SITE_STYLE_SLUG,
+        overrideAccess: true,
+      })) as unknown as { classes: unknown[] };
+      await source.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          classes: [
+            ...sourceStyle.classes,
+            look("chip-dark", "#1f2933"),
+            look("chip-yellow", "#f5c518"),
+          ],
+          _overwrite: true,
+        },
+      });
+      const chip = await created(source, COMPONENTS_SLUG, {
+        title: "Category chip",
+        slug: unique("chip"),
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "component",
+          nodes: [
+            {
+              id: "b",
+              type: "core/button",
+              version: 1,
+              props: { label: "News" },
+              classes: ["chip-dark"],
+            },
+          ],
+          exposed: [
+            {
+              id: "look",
+              label: "Style",
+              nodeId: "b",
+              propPath: "blockStyle",
+              type: "style",
+            },
+          ],
+          variants: {
+            active: { label: "Active", overrides: { look: "chip-yellow" } },
+          },
+        },
+      });
+      const chips = await created(source, PATTERNS_SLUG, {
+        title: "Chips",
+        slug: unique("chips"),
+        granularity: "section",
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "pattern",
+          nodes: [
+            {
+              id: "own",
+              type: COMPONENT_INSTANCE_TYPE,
+              version: 1,
+              props: { componentId: chip, overrides: { look: "chip-yellow" } },
+            },
+            {
+              id: "active",
+              type: COMPONENT_INSTANCE_TYPE,
+              version: 1,
+              props: { componentId: chip, variant: "active" },
+            },
+          ],
+        },
+      });
+      const reader = await holding(source, READS_EVERYTHING);
+      const exportedFile = await post(reader.cookie, [
+        "transfer",
+        "patterns",
+        chips,
+        "export",
+      ]);
+      expect(exportedFile.status).toBe(200);
+      const file = exportedFile.body as unknown as TransferFile;
+      expect(file.classes.map(entry => entry.id)).toEqual(
+        expect.arrayContaining(["chip-dark", "chip-yellow"])
+      );
+      void site;
+
+      // The destination already holds another style under the Yellow's id,
+      // so the file's comes in under a new one.
+      const t = await boot();
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          breakpoints: SOURCE_BREAKPOINTS,
+          classes: [look("chip-yellow", "#000000")],
+          _overwrite: true,
+        },
+      });
+      const { cookie } = await holding(t, WRITES_EVERYTHING);
+      const answer = await apply(cookie, file);
+      expect(answer.status).toBe(201);
+      const style = await siteStyle(t);
+      const yellow = style.classes?.find(
+        entry =>
+          entry.id !== "chip-yellow" &&
+          JSON.stringify(entry.styles).includes("#f5c518")
+      );
+      expect(yellow).toBeDefined();
+      const chipId = answer.result.created?.components[chip] ?? "";
+      const definition = (await row(t, COMPONENTS_SLUG, chipId)).content as {
+        variants: Record<string, { overrides: Record<string, unknown> }>;
+      };
+      expect(definition.variants.active?.overrides).toEqual({
+        look: yellow?.id,
+      });
+      const pattern = (await row(t, PATTERNS_SLUG, answer.result.rootId ?? ""))
+        .content as { nodes: BlockNode[] };
+      expect(pattern.nodes[0]?.props.overrides).toEqual({ look: yellow?.id });
+      expect(pattern.nodes[1]?.props.variant).toBe("active");
     });
 
     describe("a file that clashes with what the site holds", () => {
@@ -715,6 +848,9 @@ describe.each(getConfiguredTestDialects())(
       const file = fileOf([
         { id: "w", nodes: [{ id: "x", type: WIDGET, version: 1, props: {} }] },
       ]);
+      // A new site starts with its starter header and footer, so what the
+      // import adds is counted from what is already there.
+      const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
 
       const missing = blocksOf(builder).has(WIDGET) ? [] : [WIDGET];
       const seen = await preview(cookie, file);
@@ -726,14 +862,16 @@ describe.each(getConfiguredTestDialects())(
           expect: seen.fingerprint,
         });
         expect(refused.status).toBe(422);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       }
 
       // The plugin providing it is installed.
       registerWidget(t);
       const answer = await apply(cookie, file);
       expect(answer.status).toBe(201);
-      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(1);
+      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(
+        componentsBefore + 1
+      );
     });
 
     describe("breakpoints", () => {
@@ -919,6 +1057,8 @@ describe.each(getConfiguredTestDialects())(
         const choices: ImportChoices = {
           breakpoints: { phone: "drop", tiny: "drop", watch: "drop" },
         };
+        // Counted from the starter header and footer a new site starts with.
+        const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
         const seen = await preview(cookie, file, choices);
         expect(seen.ready).toBe(true);
 
@@ -947,7 +1087,7 @@ describe.each(getConfiguredTestDialects())(
         const fresh = await preview(cookie, file, choices);
         expect(fresh.breakpoints.matched).toEqual([]);
         expect(fresh.fingerprint).not.toBe(seen.fingerprint);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       });
     });
 

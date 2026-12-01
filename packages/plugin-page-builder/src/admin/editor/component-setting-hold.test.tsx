@@ -632,7 +632,7 @@ describe("leaving the editor for the form", () => {
     expect(editor.document.nodes[0]?.bindings).toBeUndefined();
     const [words] = toastError.mock.calls[0] as [string];
     expect(words).toContain(
-      "“Title” wasn't added to Card, so this page's binding to it was taken off."
+      "“Title” wasn't added to Card, so this page's connection to it was taken off."
     );
   });
 });
@@ -783,7 +783,7 @@ describe("the page's Save", () => {
         { action: { label: string; onClick: () => void } },
       ];
       expect(words).toContain(
-        "“Title” wasn't added to Card, so this page's binding to it was taken off."
+        "“Title” wasn't added to Card, so this page's connection to it was taken off."
       );
       expect(options.action.label).toBe("Save again");
       options.action.onClick();

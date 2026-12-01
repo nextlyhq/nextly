@@ -99,7 +99,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/box",
@@ -183,7 +183,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/column",
@@ -246,7 +246,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/card",
@@ -365,7 +365,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/heading",
@@ -526,7 +526,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -570,6 +570,14 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Button",
     label: "Screen reader label",
   },
+  // Visitors can't press it: offered while the button has no link.
+  {
+    block: "core/button",
+    setting: "disabled",
+    tab: "content",
+    section: "Button",
+    label: "Disabled",
+  },
   // A button's icon and where it sits beside the label.
   {
     block: "core/button",
@@ -590,7 +598,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -737,7 +745,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/embed",
@@ -828,7 +836,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/collection-loop",

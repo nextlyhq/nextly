@@ -19,8 +19,9 @@ import * as React from "react";
 import { isElement } from "../canvas/dom-kind";
 import type { ParentArrangement } from "../styles/plain-layout";
 
+import type { BlockFamily } from "./inspector-sections";
 import {
-  filterEntries,
+  filterSettings,
   filtering,
   resultsAnnouncement,
   SETTING_TABS,
@@ -113,7 +114,7 @@ export function settingsMatch(
   filter: SettingsFilter
 ): SettingsMatch {
   if (!filtering(filter)) return NO_MATCH;
-  const kept = filterEntries(entries, filter);
+  const kept = filterSettings(entries, filter);
   const byTab = (key: (entry: SettingEntry) => string) =>
     new Map(
       SETTING_TABS.map(tab => [
@@ -456,6 +457,8 @@ export interface ReportedStyle {
   readonly kept?: ReadonlySet<string> | undefined;
   /** Where the block's Width field is drawn, so a search finds it there. */
   readonly widthPlace?: WidthPlace | undefined;
+  /** The block's family, which decides the Width choices it is found by. */
+  readonly family?: BlockFamily | undefined;
 }
 
 /**
@@ -499,7 +502,8 @@ export function useReportStyle(
   arranges: boolean | undefined = undefined,
   added: ReadonlySet<string> | undefined = undefined,
   kept: ReadonlySet<string> | undefined = undefined,
-  widthPlace: WidthPlace | undefined = undefined
+  widthPlace: WidthPlace | undefined = undefined,
+  family: BlockFamily | undefined = undefined
 ): void {
   const report = React.useContext(StyleReportContext);
   // Told only while the panel is filtered: unfiltered, nothing reads it, and
@@ -528,10 +532,21 @@ export function useReportStyle(
             added: now.added,
             kept: now.kept,
             widthPlace,
+            family,
           }
         : undefined
     );
-  }, [report, nodeId, signature, on, shared, parent, arranges, widthPlace]);
+  }, [
+    report,
+    nodeId,
+    signature,
+    on,
+    shared,
+    parent,
+    arranges,
+    widthPlace,
+    family,
+  ]);
   React.useEffect(() => () => report?.(undefined), [report]);
 }
 

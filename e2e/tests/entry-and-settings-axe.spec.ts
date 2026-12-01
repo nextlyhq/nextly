@@ -101,7 +101,7 @@ for (const theme of THEMES) {
     const visits: Array<[string, readonly (string | RegExp)[]]> = [
       [
         `/collections/pages/${pageId}/builder?field=content`,
-        ["General", "Fields", "Code"],
+        ["General", "More details", "Code"],
       ],
       [`/collections/seo-pages/${seoId}/builder?field=body`, [/^SEO\b/]],
     ];

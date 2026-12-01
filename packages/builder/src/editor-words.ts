@@ -13,7 +13,7 @@
  *
  * @module editor-words
  */
-import type { TokenKind } from "@nextlyhq/blocks-engine";
+import type { ContrastLevel, TokenKind } from "@nextlyhq/blocks-engine";
 
 export const EDITOR_WORDS = {
   add: "Add",
@@ -23,16 +23,16 @@ export const EDITOR_WORDS = {
   design: "Design",
   // The Design panel's tabs, by kind.
   colours: "Colors",
-  type: "Type",
+  type: "Text",
   spacing: "Spacing",
   styles: "Styles",
   variables: "Variables",
   sharedStyles: "Shared styles",
   blockStyles: "Block styles",
   fonts: "Fonts",
-  // The Type tab's section setting every page's text.
-  siteText: "Site text",
-  // The Type tab's named looks of text, which any block can wear.
+  // The Text tab's section setting every page's text.
+  siteText: "Default text",
+  // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
   sections: "Saved sections",
   content: "Content",
@@ -146,8 +146,7 @@ export const VARIABLE_LOSS_WORDS: Readonly<
  */
 export const DESIGN_ACTION_WORDS = {
   more: "More design actions",
-  importTokens: "Import design tokens…",
-  exportTokens: "Export design tokens (.json)",
+  // Import and export are the glossary's VARIABLE_WORDS.
   exportTokensHint: "DTCG 2025.10",
   exportFigma: "Export for Figma",
   copyCss: "Copy CSS variables",
@@ -225,4 +224,220 @@ export const DESIGN_ORDER_WORDS = {
   atBottom: "Already at the bottom",
   spacingSteps: "Spacing steps",
   noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/**
+ * The WCAG detail behind a block's contrast readout, in its tooltip: the
+ * readout itself says the Design panel's words and the ratio ("Readable as
+ * text · 8.60:1"), and this says which level of the guidelines that meets.
+ */
+export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
+  AAA: "Meets AAA for body text (7:1 and up).",
+  AA: "Meets AA for body text (4.5:1 and up), not AAA (7:1).",
+  "AA-large":
+    "Meets AA for large text only (3:1 and up). Body text needs 4.5:1.",
+  fail: "Below AA, even for large text, which needs 3:1.",
+};
+
+/**
+ * The note under a colour written as a value rather than through a variable:
+ * what it says in its row, and the advice its tooltip adds.
+ */
+export const DARK_MODE_NOTE_WORDS = {
+  note: "Not adapted to dark mode.",
+  advice: "Choose a variable to follow light and dark.",
+} as const;
+
+/**
+ * The link toggle of a value set on four sides as one, a border's width:
+ * pressed, one value sets all four; not pressed, each side is set on its
+ * own, and the row says when they differ.
+ */
+export const SIDE_LINK_WORDS = {
+  sameOnAllSides: "Same on all sides",
+  sidesDiffer: "Sides differ",
+} as const;
+
+/**
+ * How a size is set in Design: "Fixed", one number and its unit, or
+ * "Fluid", two sizes the size grows between across the site's screen sizes,
+ * and the Text tab's box for those screen sizes. A fluid value no editor
+ * made is named for what it is, never shown as its code.
+ */
+export const FLUID_WORDS = {
+  size: "Size",
+  fixed: "Fixed",
+  fluid: "Fluid",
+  onSmall: "On small screens",
+  onLarge: "On large screens",
+  custom: "Custom fluid size",
+  changeRange: "Change range",
+  screenSizes: "Screen sizes for fluid text",
+  startsAt: "Starts growing at",
+  stopsAt: "Stops growing at",
+  aboutPhone: "About a phone",
+  aboutLaptop: "About a laptop",
+  spacingToo: "Fluid spacing uses the same screen sizes.",
+  typeTwo: "Type two sizes in px.",
+  rangeRefused: "Starts growing at must be the smaller width, both in px.",
+} as const;
+
+/** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */
+export function fluidSentence(
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): string {
+  return `${String(small)}px at ${String(range.min)}px, growing to ${String(large)}px at ${String(range.max)}px`;
+}
+
+/** A fluid value no editor made, by its smallest and largest sizes. */
+export function customFluidSizes(smallest: number, largest: number): string {
+  return `${String(smallest)}px to ${String(largest)}px`;
+}
+
+/**
+ * The screen-sizes box's example, from one of the site's fluid type sizes,
+ * in parts so its two sizes can stand out: "For example, Heading 1 is 32px
+ * on a 360px screen and grows to 48px on a 1280px screen".
+ */
+export function fluidExampleParts(
+  name: string,
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): readonly [string, string, string, string, string] {
+  return [
+    `For example, ${name} is `,
+    `${String(small)}px`,
+    ` on a ${String(range.min)}px screen and grows to `,
+    `${String(large)}px`,
+    ` on a ${String(range.max)}px screen`,
+  ];
+}
+
+/**
+ * The import preview's words for a file's colors: the groups it adds, the
+ * question where its colors without a group go, and the panel's message
+ * about what an import skipped, which stays until dismissed.
+ */
+export const IMPORT_COLOR_WORDS = {
+  newGroup: "New group",
+  withoutGroup: "Colors without a group",
+  putInto: "Put colors without a group in:",
+  newGroupOption: "New group…",
+  groupName: "Group name",
+  dismiss: "Dismiss",
+} as const;
+
+/**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
+} as const;
+
+/**
+ * A text style's editor in Design: its parts' names, the four cases as
+ * their buttons are named on hover and to assistive technology, and what a
+ * device with no size of its own says it draws.
+ */
+export const TEXT_STYLE_EDITOR_WORDS = {
+  name: "Name",
+  size: "Size",
+  lineHeight: "Line height",
+  letterSpacing: "Letter spacing",
+  weight: "Weight",
+  font: "Font",
+  case: "Case",
+  asTyped: "As typed",
+  uppercase: "Uppercase",
+  lowercase: "Lowercase",
+  capitalize: "Capitalize",
+  sample: "Sample",
+} as const;
+
+/**
+ * What a device's empty size field says it draws: "Same as Desktop (13)",
+ * or "Same as Desktop" where that device sets no size either.
+ */
+export function sameAsDevice(device: string, size: string | undefined): string {
+  return size === undefined || size === ""
+    ? `Same as ${device}`
+    : `Same as ${device} (${size})`;
+}
+
+/**
+ * A shared style opened in the style editor from Design: what it is, and
+ * what its edit reaches, as the bar says it ("Changes every block using
+ * Card look, on every page").
+ */
+export const SHARED_STYLE_EDITOR_WORDS = {
+  kind: "A shared style",
+  block: "block",
+} as const;
+
+/**
+ * A shared style row's ⋯ menu in Design. Rename, Lock, Where it's used and
+ * Remove open the style's details beside the row, where each is done.
+ */
+export const SHARED_STYLE_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  lock: "Lock",
+  unlock: "Unlock",
+  duplicate: "Duplicate",
+  whereUsed: "Where it’s used…",
+  remove: "Remove…",
+} as const;
+
+/**
+ * The word a copy of a style is named with: "Card look copy", then "Card
+ * look copy 2"; one for block styles, shared styles and text styles alike.
+ */
+export const STYLE_COPY_WORDS = {
+  copy: "copy",
+} as const;
+
+/**
+ * Design's font pickers and weight menus: the sections every font picker
+ * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
+ * a weight menu says of a weight the chosen font has no file for.
+ */
+export const FONT_PICK_WORDS = {
+  onThisSite: "On this site",
+  system: "System",
+  search: "Search fonts",
+  noMatch: "No fonts match this search.",
+  manage: "Manage fonts…",
+  notInFont: "Not in this font",
+  fakedWeight: "Browsers fake this weight",
+} as const;
+
+/** A site-wide font named with the font it is: "Body font (Inter)". */
+export function fontRoleNamed(
+  role: keyof Pick<typeof FONT_ROLE_WORDS, "body" | "heading">,
+  font: string | undefined
+): string {
+  const name = FONT_ROLE_WORDS[role];
+  return font === undefined || font === "" ? name : `${name} (${font})`;
+}
+
+/**
+ * The starter spacing steps and corner sizes a new site starts with: the
+ * empty Radius group's one-click add for a site that has none, the import
+ * preview's offer to drop them while they are unchanged and unused, and how
+ * a corner large enough to round any block reads.
+ */
+export const STARTER_VALUE_WORDS = {
+  add: "Add the starter spacing and radius",
+  removeOnImport: "Remove the starter spacing steps and corners",
+  removeOnImportNote:
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+  startersHeading: "Starter values",
+  pill: "pill",
 } as const;

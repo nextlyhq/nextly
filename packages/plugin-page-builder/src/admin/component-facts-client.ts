@@ -31,15 +31,15 @@ import {
 
 /** Said while the live definition's ids are being read. */
 export const FACTS_PENDING =
-  "Checking which fields this component’s published version uses…";
+  "Checking which properties this component’s published version uses…";
 
 /** Said where the store records no retired ids, so none can be avoided. */
 export const FACTS_UNRECORDED =
-  "Removed fields aren’t recorded for where this component is stored (per language, or outside the Components collection), so a new field can’t be added here. Rename or remove the fields it has.";
+  "Removed properties aren’t recorded for where this component is stored (per language, or outside the Components collection), so a new property can’t be added here. Rename or remove the properties it has.";
 
 /** Said when they could not be read. */
 export const FACTS_FAILED =
-  "This component’s published fields could not be read, so a new field can’t be added yet. Reload to try again.";
+  "This component’s published properties could not be read, so a new property can’t be added yet. Reload to try again.";
 
 /**
  * The inspector's component facts, or `undefined` for a document with no live

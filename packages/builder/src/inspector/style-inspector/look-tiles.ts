@@ -12,13 +12,16 @@
 
 import {
   MAX_CLASSES_PER_NODE,
-  isLook,
+  blockStyleIndex,
+  blockStyleSwap,
+  getBlock,
   isPlainRecord,
   isTokenRef,
   resolveSiteTokens,
   scaledTokenText,
   starredLooksOf,
   tokenIdentity,
+  type BlockStyleSwap,
   type NamedClass,
   type NodeStyles,
   type SiteTokenSet,
@@ -27,6 +30,7 @@ import {
   type TokenRef,
 } from "@nextlyhq/blocks-engine";
 
+import { variationLabel } from "../../panels/add/inserter";
 import {
   classDeclarations,
   usableSiteClasses,
@@ -47,37 +51,35 @@ export interface LookTile {
 /**
  * The looks a block of this type may wear, in library order: those the
  * compiler renders, read from the same view the class picker reads, so a
- * look whose name a site's own style holds is not offered.
+ * look whose name a site's own style holds is not offered. The engine's
+ * rule, which a component's style property is resolved by too.
  */
 export function looksOfType(
   library: readonly NamedClass[],
   blockType: string
 ): NamedClass[] {
-  return usableSiteClasses(library).filter(
-    entry => isLook(entry) && entry.blockType === blockType
-  );
+  return [...blockStyleIndex(library).offered(blockType)];
 }
 
 /**
  * Every look bound to this block type, offered or not: what choosing a tile
  * takes off, so a look a site's style hides now cannot return beside the
- * chosen one when that style goes.
+ * chosen one when that style goes. An id a rendering shared style holds is
+ * that style's, never taken off. The engine's rule, as {@link looksOfType}.
  */
 export function boundLooksOf(
   library: readonly NamedClass[],
   blockType: string
 ): NamedClass[] {
-  // An id a rendering shared style holds is that style's, as the engine gives
-  // it: never taken off as though it were the look that lost it.
-  const styles = new Set(
-    usableSiteClasses(library)
-      .filter(entry => !isLook(entry))
-      .map(entry => entry.id)
+  return [...blockStyleIndex(library).bound(blockType)];
+}
+
+/** The block's own look's name, as its definition names it. */
+export function ownLookName(blockType: string): string | undefined {
+  const own = getBlock(blockType)?.editor?.variations?.find(
+    each => each.isDefault === true
   );
-  return library.filter(
-    entry =>
-      isLook(entry) && entry.blockType === blockType && !styles.has(entry.id)
-  );
+  return own === undefined ? undefined : variationLabel(own);
 }
 
 /**
@@ -145,44 +147,22 @@ export function wornLook(
 }
 
 /**
- * A block's classes wearing another look: every look of its type taken off,
- * then the chosen one added (none for the block's own look). Its shared
- * style, and anything else it lists, are kept as they are.
- */
-export function withLook(
-  classes: readonly string[] | undefined,
-  looks: readonly NamedClass[],
-  id: string | null
-): string[] {
-  const ids = new Set(looks.map(look => look.id));
-  const kept = (classes ?? []).filter(each => !ids.has(each));
-  return id === null ? kept : [id, ...kept];
-}
-
-/**
  * What choosing a tile does to a block's classes: nothing, when they would
  * stay as they are (the no-op is the stored list's, not the visible tiles',
  * so a hidden look still comes off); a refusal, when the new list would pass
- * the classes the engine reads per node; else the classes to store.
+ * the classes the engine reads per node; else the classes to store. The
+ * engine's one swap, which a component's style property wears by too.
  */
 export function lookChoice(
   classes: readonly string[] | undefined,
   removable: readonly NamedClass[],
   id: string | null
-):
-  | { readonly kind: "unchanged" }
-  | { readonly kind: "full" }
-  | { readonly kind: "apply"; readonly classes: string[] } {
-  const current = classes ?? [];
-  const next = withLook(current, removable, id);
-  if (
-    next.length === current.length &&
-    next.every((each, index) => each === current[index])
-  ) {
-    return { kind: "unchanged" };
-  }
-  if (next.length > MAX_CLASSES_PER_NODE) return { kind: "full" };
-  return { kind: "apply", classes: next };
+): BlockStyleSwap {
+  return blockStyleSwap(
+    classes,
+    removable.map(look => look.id),
+    id
+  );
 }
 
 /**

@@ -190,7 +190,7 @@ describe("the address", () => {
     expect((input as HTMLInputElement).value).toBe("events");
     expect(
       within(dialog).getByText(
-        "Each event gets a page at /events/<event address>. Only people who manage template routing can change it."
+        "Each event gets a page at /events/<event address>. Only someone with the “Manage template routing” permission can change it."
       )
     ).toBeTruthy();
     fireEvent.change(input, { target: { value: "" } });

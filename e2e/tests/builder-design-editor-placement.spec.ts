@@ -340,8 +340,8 @@ const KINDS: readonly Kind[] = [
     tab: /^(Type|Text)$/,
     rows: panel =>
       panel
-        .getByRole("region", { name: "Site text" })
-        .getByRole("button", { name: /^Site text: / }),
+        .getByRole("region", { name: "Default text" })
+        .getByRole("button", { name: /^Default text: / }),
     edit: async (_page, editor) => {
       // Held by its own name: "the first unchecked radio" is another one
       // once this one is checked.

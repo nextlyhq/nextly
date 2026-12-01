@@ -74,6 +74,7 @@ import { EntryFieldControl } from "./entry-field-control";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
 import { MenuLinksControl } from "./menu-links-control";
+import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
@@ -259,6 +260,10 @@ function CheckboxControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A block's words for what "on" means beyond the label (a Button's
+  // Disabled: "Visitors can't press it."), under the row and read as the
+  // switch's description, as a typed field's hint is.
+  const hint = propHint(prop);
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
@@ -269,7 +274,13 @@ function CheckboxControl({
         disabled={disabled}
         checked={(prop.value ?? prop.defaultValue) === true}
         onCheckedChange={checked => onCommit(prop.name, checked)}
+        {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -355,6 +366,19 @@ function SelectControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
+  // A Menu's "Show ☰ menu on", which its block asks to offer the site's
+  // own screen sizes.
+  if (prop.schema.display === "menu-phone-on") {
+    return (
+      <MenuPhoneMenuOnControl
+        id={id}
+        prop={prop}
+        disabled={disabled}
+        onCommit={onCommit}
+        Segmented={SegmentedChoice}
+      />
+    );
+  }
   const name = label ?? propLabel(prop.name, prop.schema);
   const labels = prop.options.map(option => optionLabel(prop.schema, option));
   // The stored choice, or the block's default while none is stored.

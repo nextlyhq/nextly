@@ -215,7 +215,7 @@ function ItemFields({
       aria-label="Item fields"
       className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
     >
-      Insert an item field:
+      Add an item field:
       {paths.map(path => (
         <Button
           key={path}
@@ -226,7 +226,7 @@ function ItemFields({
           onClick={() => {
             if (!edit.insertItemField(list, path)) {
               toast.info(
-                "Click into a block inside this list, then insert the item field."
+                "Click into a block inside this list, then add the item field."
               );
             }
           }}

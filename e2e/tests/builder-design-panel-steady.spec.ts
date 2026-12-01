@@ -133,9 +133,9 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
         .first()
         .evaluate(body => body.clientWidth);
     const scrolling = await room();
-    await switchTo(page, "Type");
+    await switchTo(page, "Text");
     expect(await room()).toBe(scrolling);
-    for (const tab of ["Styles", "Colors", "Type", "Spacing", "Colors"]) {
+    for (const tab of ["Styles", "Colors", "Text", "Spacing", "Colors"]) {
       await switchTo(page, tab);
     }
     // And once the counts are in, which each row says in its name.

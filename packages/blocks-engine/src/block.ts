@@ -828,6 +828,21 @@ export interface BlockDefinition<
   /** Style capabilities this block opts into. */
   supports?: BlockSupports;
   /**
+   * Declared by a block that can really be disabled: one that renders a
+   * control a visitor may be unable to press, such as a `<button>` with the
+   * `disabled` attribute. Only such a block may store values for the
+   * `disabled` style state; validation refuses them on any other, and the
+   * editor offers the state only here.
+   *
+   * Declared, not guessed from the markup, because a link can't be disabled
+   * on the web: a block that sometimes renders an `<a>` still declares this
+   * when its other form is a real button, and the compiled `:disabled` rule
+   * simply never matches the link.
+   *
+   * @experimental
+   */
+  mayBeDisabled?: boolean;
+  /**
    * The replaced content this block renders, where it renders one: a
    * picture, a video or an embedded frame. That is where a picture's settings
    * (how it fits its box, its focal point) have an effect.

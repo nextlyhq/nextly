@@ -104,7 +104,7 @@ const MAX_CHANGES = 3;
 
 /** Said when the hold cannot be had, so the publish is refused. */
 export const HOLD_FAILED =
-  "This component wasn’t published: how many documents lose the removed fields’ values couldn’t be checked. Try again.";
+  "This component wasn’t published: how many documents lose the removed properties’ values couldn’t be checked. Try again.";
 
 /** Said when the count kept growing while the designer was asked. */
 const HOLD_MOVING =
@@ -378,7 +378,7 @@ function recountWords(recount: Recount): string {
   const now =
     recount.confirmed === undefined
       ? `This component is placed directly in ${documentsWord(recount.reach)}.`
-      : `When you removed its fields, this component was placed directly in ${documentsWord(recount.confirmed)}. It is now placed in ${documentsWord(recount.reach)}.`;
+      : `When you removed its properties, this component was placed directly in ${documentsWord(recount.confirmed)}. It is now placed in ${documentsWord(recount.reach)}.`;
   return `${now} Publishing removes those fields, and every use that filled one in loses that value.`;
 }
 

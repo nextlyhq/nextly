@@ -6,7 +6,11 @@
 import * as engine from "@nextlyhq/blocks-engine";
 import { describe, expect, it, vi } from "vitest";
 
-import { contrastLine, contrastTable } from "./variable-contrast";
+import {
+  contrastLine,
+  contrastTable,
+  contrastWords,
+} from "./variable-contrast";
 
 describe("a colour's contrast, in words", () => {
   it("says #6b7280 on white is 4.83:1, readable as text", () => {
@@ -109,5 +113,22 @@ describe("a colour's contrast table: On background and With text, by Light and D
     );
     expect(onBackground?.cells.light).toBeUndefined();
     expect(onBackground?.cells.dark).toBeDefined();
+  });
+});
+
+describe("one wording for a verdict already made", () => {
+  it("reads a verdict as the Design panel reads the pair it came from", () => {
+    // A block's colour field has the engine's verdict in hand, not the two
+    // colours: the same words for the same pair, whichever reads it.
+    for (const [text, background] of [
+      ["#6b7280", "#ffffff"],
+      ["#949494", "#ffffff"],
+      ["#e5e7eb", "#ffffff"],
+      ["#111111", "#ffffff"],
+    ] as const) {
+      const verdict = engine.checkContrast(text, background);
+      if (verdict === undefined) throw new Error(`${text} is not a colour`);
+      expect(contrastWords(verdict)).toEqual(contrastLine(text, background));
+    }
   });
 });

@@ -111,9 +111,12 @@ export function EmptyGroup({ text }: { text: string }): React.JSX.Element {
 export type OnAdd = (what: NewVariable, from: HTMLElement | null) => void;
 
 /**
- * A group's add rows, at the end of its list. Given the named group of
- * colours it ends, each row is named for it ("Add color to Brand"), so the
- * rows of several groups, and the tab's own "Add color", are told apart.
+ * A group's add rows, at the end of its list. Given `into`, each row is
+ * named for it too: the named group of colours it ends ("Add color to
+ * Brand"), or the list's own heading where a group holds a second list
+ * ("Add spacing to Spacing steps"). Rows reading the same, the Colours
+ * tab's own "Add color" among them, are then told apart by assistive
+ * technology.
  */
 export function AddRows({
   group,
@@ -122,7 +125,7 @@ export function AddRows({
 }: {
   group: VariableGroup;
   onAdd: OnAdd;
-  /** The named group of colours the rows add to. */
+  /** What the rows add to: a named group of colours, or a list's heading. */
   into?: string | undefined;
 }): React.JSX.Element {
   return (
@@ -142,10 +145,10 @@ function AddRow({
 }: {
   spec: AddRowSpec;
   onAdd: OnAdd;
-  into?: string | undefined;
+  into: string | undefined;
 }): React.JSX.Element {
   const trigger = React.useRef<HTMLButtonElement>(null);
-  // The words shown come first in the name, as speech input expects.
+  // The words drawn stay first in the name.
   const named = into === undefined ? undefined : `${spec.label} to ${into}`;
   const face = (
     <>
@@ -171,7 +174,12 @@ function AddRow({
     // its rows stay focusable (axe: aria-hidden-focus).
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button ref={trigger} type="button" className="nx-vars__add-row">
+        <button
+          ref={trigger}
+          type="button"
+          className="nx-vars__add-row"
+          aria-label={named}
+        >
           {face}
         </button>
       </DropdownMenuTrigger>

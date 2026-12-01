@@ -42,6 +42,7 @@ import {
   type BreakpointId,
   type BreakpointSet,
   type ComponentLookup,
+  type NamedClass,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
@@ -55,6 +56,7 @@ import { FieldsOfDocument } from "../field-edit";
 import { TypingCancel } from "../live-draft";
 import {
   blockLookGroups,
+  isSharedLook,
   sameLook,
   type BlockLookRow,
 } from "../panels/design/block-look-rows";
@@ -102,7 +104,7 @@ import { openingTabFor, shownTab } from "./inspector-style-state";
 import { StyleTab } from "./inspector-style-tab";
 import { inspectInstance, type InstanceInspection } from "./instance-inspector";
 import { InstanceInspectorPanel } from "./instance-inspector-panel";
-import { LookInspector } from "./look-inspector";
+import { LookInspector, sharedLookRow } from "./look-inspector";
 import { ManyBlocksPanel } from "./many-blocks-panel";
 import { PanelFoldsProvider } from "./panel-folds-context";
 import { PanelOptions } from "./panel-options";
@@ -221,7 +223,9 @@ function surfaceFor(
   /** The canvas's root, where the instance panel marks a placement's parts. */
   canvasRoot: HTMLElement | null | undefined,
   /** The host's view of the open document, drawn while nothing is selected. */
-  documentSettings: DocumentSettingsView | undefined
+  documentSettings: DocumentSettingsView | undefined,
+  /** The site's styles, for a component's Style choices. */
+  classLibrary: readonly NamedClass[] | undefined
 ):
   | { readonly tabless: React.JSX.Element }
   | { readonly block: BlockInspection } {
@@ -258,6 +262,7 @@ function surfaceFor(
           verbs={verbs}
           definition={placedDefinition(definitions, instance.componentId)}
           canvasRoot={canvasRoot}
+          library={classLibrary}
         />
       ),
     };
@@ -281,6 +286,7 @@ function surfaceFor(
           <ComponentVariantsSection
             editor={editor}
             component={fields.context.component}
+            library={classLibrary}
           />
         </ExposedFieldsList>
       ) : null;
@@ -343,6 +349,7 @@ export function InspectorPanel({
           onExit={panel.lookEditing.onExit}
           library={panel.classLibrary ?? []}
           canvasRoot={panel.canvasRoot}
+          sampleRender={panel.sampleRender}
           policy={panel.policy}
           breakpoint={panel.breakpoint}
           cascade={panel.cascade}
@@ -389,7 +396,9 @@ function editedLook(
 ): BlockLookRow | undefined {
   const key = panel.lookEditing?.look;
   if (key === undefined || panel.editor.selectedId !== null) return undefined;
-  return blockLookGroups(panel.classLibrary ?? [], new Set())
+  const library = panel.classLibrary ?? [];
+  if (isSharedLook(key)) return sharedLookRow(library, key.id);
+  return blockLookGroups(library, new Set())
     .flatMap(group => group.rows)
     .find(row => sameLook(row, key));
 }
@@ -717,7 +726,8 @@ function SelectionInspector({
     fields,
     (componentLibrary ?? NO_LIBRARY).definitions,
     canvasRoot,
-    documentSettings
+    documentSettings,
+    styleOnly.classLibrary
   );
   // A tabless surface still reaches the host's media library: a component
   // placement's exposed image chooses a file as the Content tab does.
@@ -966,7 +976,7 @@ function blockEntries(
   block: BlockInspection,
   at: MatchAt
 ): SettingEntry[] {
-  const { sections, parent } = styleOfBlock(document, block, at);
+  const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
   return [
     ...contentEntries(block, node, at.breakpoints),
@@ -981,7 +991,8 @@ function blockEntries(
       // What the author added there, and what stays where it was drawn.
       { added: at.reported?.added, kept: at.reported?.kept },
       // Where the open Style tab draws the Width field.
-      at.reported?.widthPlace
+      at.reported?.widthPlace,
+      family
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
@@ -1060,19 +1071,25 @@ function styleOfBlock(
 ): {
   sections: ReportedStyle["sections"];
   parent: ReportedStyle["parent"];
+  family: ReportedStyle["family"];
 } {
   const { reported } = at;
   if (reported !== undefined) {
     return {
       sections: reported.sections,
       parent: reported.parent,
+      family: reported.family,
     };
   }
   const inspected = inspectStyle(document, block.nodeId, {
     state: at.state ?? "base",
     breakpoint: at.breakpoint ?? BASE_BREAKPOINT,
   });
-  return { sections: inspected?.sections ?? [], parent: inspected?.parent };
+  return {
+    sections: inspected?.sections ?? [],
+    parent: inspected?.parent,
+    family: inspected?.family,
+  };
 }
 
 /**

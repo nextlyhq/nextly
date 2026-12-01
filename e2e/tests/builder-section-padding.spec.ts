@@ -244,7 +244,9 @@ test("Padding sits above the spacing box at Normal, is chosen from the keyboard,
   ).not.toBe("none");
 
   // At the panel's narrowest, and narrower still, the row fits its panel.
-  const divider = page.getByRole("separator", { name: "Canvas and inspector" });
+  const divider = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   await divider.focus();
   await page.keyboard.press("End");
   const fits = () =>
@@ -303,7 +305,8 @@ test("a side's own value reads as Custom; a preset chosen again clears it, and o
     0
   );
   await expect(sideText(page, "Padding top")).toHaveText("10px");
-  await expect.poll(() => chosen(group)).toEqual([]);
+  // A side of its own reads as "Custom", chosen in place of a preset.
+  await expect.poll(() => chosen(group)).toEqual(["Custom"]);
   await expect(page.getByText(/^Custom:/)).toBeVisible();
   const band = await block(page, "sp-own");
   await expect.poll(async () => (await paddingOf(band)).top).toBe(10);
@@ -321,7 +324,8 @@ test("a side's own value reads as Custom; a preset chosen again clears it, and o
   // One undo: the own value and Custom are back.
   await page.keyboard.press(UNDO);
   await expect(sideText(page, "Padding top")).toHaveText("10px");
-  await expect.poll(() => chosen(group)).toEqual([]);
+  // A side of its own reads as "Custom", chosen in place of a preset.
+  await expect.poll(() => chosen(group)).toEqual(["Custom"]);
   await expect.poll(async () => (await paddingOf(band)).top).toBe(10);
   // And redo takes it to Roomy again.
   await page.keyboard.press(REDO);

@@ -357,13 +357,17 @@ async function settle(): Promise<void> {
   });
 }
 
-/** A style's details, opened from its row. */
+/**
+ * A style's details, opened as an author opens them: from its row's ⋯ menu
+ * (a click on the row itself opens the style editor).
+ */
 async function details(slug: string): Promise<HTMLElement> {
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: new RegExp(`^${slug}, \\.nx-c-${slug}`),
-    })
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: `More actions for ${slug}` }),
+    { button: 0, pointerType: "mouse" }
   );
+  const menu = await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
   const dialog = await screen.findByRole("dialog", { name: slug });
   await settle();
   return dialog;
