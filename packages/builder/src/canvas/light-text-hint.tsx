@@ -40,7 +40,7 @@ import { styleClearOp, styleWriteOp } from "../styles/style-values";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { useCanvasFrame } from "./canvas-frame-context";
-import { watchCanvasFor } from "./canvas-geometry-watch";
+import { watchCanvasFor, watchScreenBand } from "./canvas-geometry-watch";
 import { isHTMLElement } from "./dom-kind";
 import {
   canvasContentRect,
@@ -240,7 +240,8 @@ function revertOp(
 
 /**
  * Where the block the hint is for is drawn, in the overlay's pixels, kept
- * current as the canvas moves (`watchCanvasFor`); `null` while it isn't drawn.
+ * current as the canvas moves (`watchCanvasFor`) and as what of it is on
+ * screen moves (`watchScreenBand`); `null` while it isn't drawn.
  */
 function useHintPlace(
   layer: React.RefObject<HTMLDivElement | null>,
@@ -281,6 +282,18 @@ function useHintPlace(
     () => watchCanvasFor(() => layer.current, measure),
     [layer, measure, canvasFrame]
   );
+  // And when what of the canvas is on screen moves without the page moving:
+  // a scroll of the canvas's scroller or of the host's around a zoomed frame,
+  // or one of them resizing. The room above and below the block is judged
+  // against that band, so it is heard from the same scrollers it is read from.
+  React.useEffect(() => {
+    if (shownId === undefined) return;
+    const element = layer.current;
+    const space =
+      element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
+    if (space === null) return;
+    return watchScreenBand(space.root, space.frame, measure);
+  }, [layer, measure, shownId, canvasFrame]);
   return place;
 }
 

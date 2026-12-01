@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The "Use light text" hint beside new text on a dark section reads the part of the canvas on screen from the editor's one geometry module, as the block marks and toolbar do, so it moves above the block exactly where they would.
+The "Use light text" hint beside new text on a dark section reads the part of the canvas on screen from the editor's one geometry module, as the block marks and toolbar do, so it moves above the block exactly where they would. It also moves when the canvas is scrolled or resized around the page, for example a zoomed canvas scrolled in its region, not only when the page itself changes.
