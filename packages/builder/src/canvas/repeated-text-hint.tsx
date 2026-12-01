@@ -97,8 +97,15 @@ const GAP_PX = 8;
 /** The hint's width, in the overlay's pixels. */
 const HINT_WIDTH_PX = 300;
 
-/** The room the hint needs below a block before it is drawn above instead. */
-const HINT_ROOM_PX = 140;
+/**
+ * The room each state of the hint needs, in the overlay's pixels: the
+ * question, and the open field picker, whose list may grow to 24rem
+ * (`bindings.css`), with its heading, Back and the hint's padding.
+ */
+const ROOM_PX = { question: 140, picker: 480 } as const;
+
+/** What the hint shows: the question, or the field picker in its place. */
+type HintShows = keyof typeof ROOM_PX;
 
 /** Whether the person has seen the hint; a store that cannot be read says no. */
 function seenBy(store: PreferenceStore | undefined): boolean {
@@ -231,18 +238,21 @@ function useHintPlace(
 
 /**
  * Where the hint is drawn: under the block, its right edge at the block's;
- * above the block where the canvas shows too little below it and enough
- * above. Always inside what of the canvas is on screen, which clips what is
- * drawn past it, so its buttons can always be pressed: moved in from either
- * edge, and no wider than the canvas shows.
+ * above the block where there is too little room below for what it shows
+ * and more above. Always inside what of the canvas is on screen, which
+ * clips what is drawn past it, so its buttons can always be pressed: moved
+ * in from either edge, no wider than the canvas shows, and no taller than
+ * the side it is on has room for, scrolling inside where it must.
  */
 export function hintBox(
   block: Rect,
-  screen: Rect
+  screen: Rect,
+  shows: HintShows = "question"
 ): {
   readonly left: number;
   readonly top: number;
   readonly width: number;
+  readonly maxHeight: number;
   readonly transform?: string;
 } {
   const width = Math.min(HINT_WIDTH_PX, screen.width);
@@ -254,18 +264,19 @@ export function hintBox(
     Math.min(aligned, screen.x + screen.width - width)
   );
   const below = block.y + block.height + GAP_PX;
-  if (
-    below + HINT_ROOM_PX > screen.y + screen.height &&
-    block.y - HINT_ROOM_PX > screen.y
-  ) {
+  const roomBelow = screen.y + screen.height - below;
+  const roomAbove = block.y - GAP_PX - screen.y;
+  // Below while what it shows fits there; else on the side with more room.
+  if (roomBelow < ROOM_PX[shows] && roomAbove > roomBelow) {
     return {
       left,
       top: block.y - GAP_PX,
       width,
+      maxHeight: Math.max(0, roomAbove),
       transform: "translateY(-100%)",
     };
   }
-  return { left, top: below, width };
+  return { left, top: below, width, maxHeight: Math.max(0, roomBelow) };
 }
 
 /**
@@ -371,8 +382,13 @@ export function RepeatedTextHint({
                 tabIndex: -1,
               }
             : {})}
-          className="pointer-events-auto absolute flex flex-col gap-2.5 rounded-lg border border-info-border bg-info-surface p-3 text-xs text-foreground shadow-md"
-          style={hintBox(place.block, place.screen)}
+          // Scrolls inside where the side it is on has too little room.
+          className="pointer-events-auto absolute flex flex-col gap-2.5 overflow-y-auto rounded-lg border border-info-border bg-info-surface p-3 text-xs text-foreground shadow-md"
+          style={hintBox(
+            place.block,
+            place.screen,
+            picking ? "picker" : "question"
+          )}
           // Kept off the canvas, which would select what lies under it.
           onClick={event => event.stopPropagation()}
           onPointerDown={event => event.stopPropagation()}

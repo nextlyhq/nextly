@@ -522,4 +522,32 @@ describe("where the hint is drawn", () => {
     const box = hintBox({ x: 40, y: 740, width: 500, height: 40 }, SCREEN);
     expect(box.transform).toBe("translateY(-100%)");
   });
+
+  /** The part of the canvas the box takes, from its place and its cap. */
+  const span = (box: ReturnType<typeof hintBox>) =>
+    box.transform === undefined
+      ? { from: box.top, to: box.top + box.maxHeight }
+      : { from: box.top - box.maxHeight, to: box.top };
+
+  it("sizes the open field picker's place by its own height, not the question's", () => {
+    // Room under the block for the question, but not for the picker.
+    const block = { x: 40, y: 500, width: 500, height: 20 };
+    const question = hintBox(block, SCREEN, "question");
+    expect(question.transform).toBeUndefined();
+    const picker = hintBox(block, SCREEN, "picker");
+    expect(picker.transform).toBe("translateY(-100%)");
+    expect(span(picker).from).toBeGreaterThanOrEqual(SCREEN.y);
+  });
+
+  it("never reaches past the canvas: where neither side has room, it scrolls", () => {
+    const short = { x: 0, y: 0, width: 640, height: 400 };
+    for (const y of [40, 150, 300]) {
+      for (const shown of ["question", "picker"] as const) {
+        const box = hintBox({ x: 40, y, width: 500, height: 20 }, short, shown);
+        const { from, to } = span(box);
+        expect(from).toBeGreaterThanOrEqual(short.y);
+        expect(to).toBeLessThanOrEqual(short.y + short.height);
+      }
+    }
+  });
 });
