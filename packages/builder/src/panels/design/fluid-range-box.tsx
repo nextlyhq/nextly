@@ -26,6 +26,7 @@ import {
   type FluidSizes,
 } from "../../styles/fluid-size";
 
+import { SectionHeading, type SectionFold } from "./design-group-toggle";
 import { FluidRangeFields } from "./fluid-popover";
 import {
   fluidRangeOf,
@@ -90,38 +91,58 @@ function fluidExampleOf(
     : { name: first.name, sizes: first.sizes };
 }
 
-/** "Screen sizes for fluid text", in the Text tab. */
+/** What the box's fold is kept under in the author's folds. */
+export const FLUID_RANGE_FOLD = "fluid-range";
+
+/**
+ * "Screen sizes for fluid text", in the Text tab. Given a fold, its heading
+ * folds it, and while folded it shows the two widths ("360 → 1280px").
+ */
 export function FluidRangeBox({
   tokens,
   onChange,
   readOnly,
+  fold,
 }: {
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
+  fold?: SectionFold | undefined;
 }): React.JSX.Element {
   const id = React.useId();
   const range = fluidRangeOf(tokens);
   const example = fluidExampleOf(tokens, range);
   return (
-    <section className="nx-vars__group nx-fluid-box" aria-labelledby={id}>
+    <section
+      className="nx-vars__group nx-fluid-box"
+      aria-labelledby={id}
+      // Which group this is, for the panel finding the tab's first group.
+      data-group={FLUID_RANGE_FOLD}
+      data-folded={fold?.folded === true ? "" : undefined}
+    >
       <div className="nx-vars__group-head">
-        <h3 className="nx-vars__group-name" id={id}>
-          {FLUID_WORDS.screenSizes}
-        </h3>
-      </div>
-      <div className="nx-fluid-box__body">
-        <FluidRangeFields
-          range={range}
-          onRange={next => onChange(setFluidRange(tokens, next))}
-          readOnly={readOnly}
+        <SectionHeading
+          id={id}
+          heading={FLUID_WORDS.screenSizes}
+          count={2}
+          fold={fold}
+          summary={`${String(range.min)} → ${String(range.max)}px`}
         />
-        <RangeBar range={range} />
-        <p className="nx-fluid-box__line">{FLUID_WORDS.spacingToo}</p>
-        {example === undefined ? null : (
-          <Example example={example} range={range} />
-        )}
       </div>
+      {fold?.folded === true ? null : (
+        <div className="nx-fluid-box__body">
+          <FluidRangeFields
+            range={range}
+            onRange={next => onChange(setFluidRange(tokens, next))}
+            readOnly={readOnly}
+          />
+          <RangeBar range={range} />
+          <p className="nx-fluid-box__line">{FLUID_WORDS.spacingToo}</p>
+          {example === undefined ? null : (
+            <Example example={example} range={range} />
+          )}
+        </div>
+      )}
     </section>
   );
 }

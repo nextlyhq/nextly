@@ -477,6 +477,42 @@ describe("the Design panel's search and folds", () => {
     });
   });
 
+  it("opens the tab's declared first group on a first visit, though a part drawn above it arrives late", async () => {
+    /** Fonts, a part whose code arrives after the rest of the tab. */
+    function LateFonts(): React.JSX.Element | null {
+      const [arrived, setArrived] = React.useState(false);
+      React.useEffect(() => {
+        const timer = window.setTimeout(() => setArrived(true), 20);
+        return () => window.clearTimeout(timer);
+      }, []);
+      return arrived ? <Group id="font-roles" rows="font rows" /> : null;
+    }
+    const tabs = {
+      colours: () => null,
+      type: () => (
+        <>
+          <LateFonts />
+          <Group id="site-text" rows="site text rows" />
+        </>
+      ),
+      spacing: () => null,
+      styles: () => null,
+    };
+    render(
+      <DesignPanel
+        view={{ current: "type", choose: vi.fn() }}
+        tabs={tabs}
+        foldStore={memoryStore()}
+        firstGroups={{ type: "font-roles" }}
+      />
+    );
+    // Before Fonts arrives, the group drawn first is not the one a first
+    // visit opens, so it is never shown open.
+    expect(screen.queryByText("site text rows")).toBeNull();
+    await screen.findByText("font rows");
+    expect(screen.queryByText("site text rows")).toBeNull();
+  });
+
   it("reads the author's folds when their store arrives after the panel opened, and builds on them", () => {
     const tabs = {
       colours: () => <Reporting />,
@@ -487,9 +523,16 @@ describe("the Design panel's search and folds", () => {
     const view = { current: "colours", choose: vi.fn() };
     const { rerender } = render(<DesignPanel view={view} tabs={tabs} />);
     expect(screen.getByText("brand rows")).toBeTruthy();
-    // The author becomes known: their store holds the groups they opened.
+    // The author becomes known: their store holds the groups they opened,
+    // and the first one, which they folded.
     const store = memoryStore();
-    store.write(JSON.stringify({ colours: ["surfaces"], type: ["fonts"] }));
+    store.write(
+      JSON.stringify({
+        colours: ["surfaces"],
+        type: ["fonts"],
+        "~folded": { colours: ["brand"] },
+      })
+    );
     rerender(<DesignPanel view={view} tabs={tabs} foldStore={store} />);
     expect(screen.queryByText("brand rows")).toBeNull();
     expect(screen.getByText("surface rows")).toBeTruthy();

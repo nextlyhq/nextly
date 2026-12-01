@@ -20,7 +20,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { setCssNamesShown } from "./support/css-names";
-import { openDesignGroups } from "./support/design-groups";
+import { openDesignGroups, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -400,6 +400,8 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
 
   // The Site text rows, on the Type tab.
   await panel.getByRole("tab", { name: /^Text/ }).click();
+  // A first visit opens only the tab's first section: open Site text.
+  await openTextTabGroup(panel, "Default text");
   const siteText = panel.locator(".nx-site-text");
   await expect(siteText.locator(".nx-site-text__row").first()).toBeVisible();
   const textRows = await siteText.locator(".nx-site-text__row").count();

@@ -57,6 +57,11 @@ import {
 
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
 import { dragHandle, dropPlace, UpAndDown } from "./colour-move-items";
+import {
+  SectionHeading,
+  sectionFold,
+  type GroupFolds,
+} from "./design-group-toggle";
 import { usePanelFontStyle } from "./panel-fonts";
 import { removeSharedStylesThrough } from "./shared-style-details";
 import type {
@@ -115,6 +120,18 @@ export interface TextStylesSectionProps {
    * after each move, as each move of a block or a value is its own step.
    */
   readonly onSettle?: (() => void) | undefined;
+  /** The panel's folds, under which the section folds. Absent: it doesn't. */
+  readonly folds?: GroupFolds | undefined;
+  /** Whether the panel's search is on, which opens the section. */
+  readonly searching?: boolean | undefined;
+}
+
+/** What the section's fold is kept under in the author's folds. */
+const TEXT_STYLES_FOLD = "text-styles";
+
+/** What the folded section shows of itself: "3 styles". */
+function stylesSummary(count: number): string {
+  return `${String(count)} ${count === 1 ? "style" : "styles"}`;
 }
 
 /** The sample every row previews its look with, as Site text's rows do. */
@@ -139,10 +156,18 @@ export function TextStylesSection(
     sharedStyleRows(textStylesOf(library), new Set()).map(row => [row.id, row])
   );
   const writable = !props.readOnly && props.onEditClasses !== undefined;
+  const fold = sectionFold(
+    props.folds,
+    TEXT_STYLES_FOLD,
+    props.searching === true
+  );
   return (
     <section
       className="nx-vars__group nx-text-styles"
       aria-labelledby={headingId}
+      // Which group this is, for the panel finding the tab's first group.
+      data-group={TEXT_STYLES_FOLD}
+      data-folded={fold?.folded === true ? "" : undefined}
     >
       <div
         className="nx-vars__group-head"
@@ -153,10 +178,46 @@ export function TextStylesSection(
             })
           : {})}
       >
-        <h3 className="nx-vars__group-name" id={headingId}>
-          {EDITOR_WORDS.textStyles}
-        </h3>
+        <SectionHeading
+          id={headingId}
+          heading={EDITOR_WORDS.textStyles}
+          count={options.length}
+          fold={fold}
+          summary={stylesSummary(options.length)}
+        />
       </div>
+      {fold?.folded === true ? null : (
+        <TextStylesBody
+          options={options}
+          rows={rows}
+          panel={props}
+          writable={writable}
+          drag={{ dragging, setDragging }}
+          listed={listed}
+        />
+      )}
+    </section>
+  );
+}
+
+/** The open section: its rows, its empty line, and "+ Add text style". */
+function TextStylesBody({
+  options,
+  rows,
+  panel: props,
+  writable,
+  drag,
+  listed,
+}: {
+  options: readonly TextStyleOption[];
+  rows: ReadonlyMap<string, SharedStyleRow>;
+  panel: TextStylesSectionProps;
+  writable: boolean;
+  drag: TextStyleDrag;
+  listed: readonly string[];
+}): React.JSX.Element {
+  return (
+    <>
       <ul className="nx-vars__list">
         {options.map(option => {
           const row = rows.get(option.id);
@@ -167,7 +228,7 @@ export function TextStylesSection(
               row={row}
               panel={props}
               writable={writable}
-              drag={{ dragging, setDragging }}
+              drag={drag}
               listed={listed}
             />
           );
@@ -180,7 +241,7 @@ export function TextStylesSection(
         </p>
       ) : null}
       {writable ? <AddRow panel={props} /> : null}
-    </section>
+    </>
   );
 }
 
@@ -430,7 +491,6 @@ function TextStyleRow({
             type="button"
             className="nx-vars__row nx-site-text__row"
             data-text-style={row.id}
-            aria-label={named}
             aria-describedby={refusal === null ? undefined : issueId}
             onKeyDown={event => {
               const by = writable ? moveBy(event) : undefined;
@@ -447,7 +507,11 @@ function TextStyleRow({
               }
             }}
           >
-            <span className="nx-vars__name" title={option.name}>
+            <span
+              className="nx-vars__name"
+              title={option.name}
+              aria-hidden="true"
+            >
               {option.name}
             </span>
             <span
@@ -457,10 +521,18 @@ function TextStyleRow({
             >
               {SAMPLE}
             </span>
-            <span className="nx-vars__chip" title={option.pair}>
+            <span
+              className="nx-vars__chip"
+              title={option.pair}
+              aria-hidden="true"
+            >
               {row.locked ? <Lock aria-hidden="true" size={11} /> : null}
               {option.pair}
             </span>
+            {/* The row's name, in one element, as a Default text row's is: text
+                rather than an aria-label, which would have to hold every
+                drawn word, the sample included, wherever the row is seen. */}
+            <span className="nx-sr-only">{named}</span>
           </button>
         </PopoverTrigger>
         {writable ? (
