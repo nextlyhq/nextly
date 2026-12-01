@@ -2064,4 +2064,22 @@ describe("the built-in gap variables' names", () => {
     const token = resolved.tokens.find(each => each.name === "space.stack");
     expect(token && tokenDisplayLabel(token)).toBe("Breathing room");
   });
+
+  it("look up only the built-ins' own former names, never one an object inherits", () => {
+    // A duplicate name reaches the lookup with the earlier token as the one it
+    // replaces; a name every object answers to must not read as listed.
+    const resolved = resolveSiteTokens({
+      tokens: [
+        { name: "constructor", kind: "dimension", values: { light: "1rem" } },
+        {
+          name: "constructor",
+          kind: "dimension",
+          label: "Gutter",
+          values: { light: "2rem" },
+        },
+      ],
+    });
+    const token = resolved.tokens.find(each => each.name === "constructor");
+    expect(token).toMatchObject({ label: "Gutter", values: { light: "2rem" } });
+  });
 });

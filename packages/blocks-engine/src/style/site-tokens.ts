@@ -636,10 +636,12 @@ function typeInstead(kind: TokenKind): string {
  * name. A site that gave one its own value stored the whole token, the name
  * of the day with it; a name listed here was the code's, never the site's.
  */
-const FORMER_DEFAULT_LABELS: Readonly<Record<string, readonly string[]>> = {
-  "space.stack": ["Space between blocks"],
-  "space.columns": ["Space between columns"],
-};
+// A Map, not an object: a site's token may be named "constructor" or any
+// other key every object inherits, and that name must not read as listed.
+const FORMER_DEFAULT_LABELS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["space.stack", ["Space between blocks"]],
+  ["space.columns", ["Space between columns"]],
+]);
 
 /**
  * A site's own token over the one it replaces, keeping the replaced token's
@@ -657,7 +659,7 @@ function withDefaultWords(
   const former =
     replaced !== undefined &&
     token.label !== undefined &&
-    (FORMER_DEFAULT_LABELS[replaced.name]?.includes(token.label) ?? false);
+    (FORMER_DEFAULT_LABELS.get(replaced.name)?.includes(token.label) ?? false);
   // A former name is left out, not carried, so the built-in's name of now
   // (its own label, or the plain name the display derives) is what shows.
   const { label: _stored, ...rest } = token;
