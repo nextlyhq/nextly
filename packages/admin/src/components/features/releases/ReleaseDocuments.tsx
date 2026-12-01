@@ -190,7 +190,9 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       aria-labelledby="release-documents"
       className="flex flex-col gap-4"
     >
-      {readiness.ahead && view.total > 0 ? (
+      {/* Drawn while there is something to check, and for an overdue
+          release even with nothing in it: its panel says it missed its time. */}
+      {readiness.ahead && (view.total > 0 || readiness.status === "overdue") ? (
         <ReadinessPanel
           release={release}
           total={view.total}
@@ -412,13 +414,17 @@ function ReadinessPanel({
             <span className="text-muted-foreground"> {headline.detail}</span>
           ) : null}
         </p>
-        <Progress
-          value={headline.summary.ready}
-          max={headline.summary.total}
-          variant="success"
-          className="h-1.5 w-full max-w-xs"
-          aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
-        />
+        {/* Nothing to count in an empty release, so no bar of how many are
+            ready. */}
+        {headline.summary.total > 0 ? (
+          <Progress
+            value={headline.summary.ready}
+            max={headline.summary.total}
+            variant="success"
+            className="h-1.5 w-full max-w-xs"
+            aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
+          />
+        ) : null}
       </div>
       {firstProblemId ? (
         <Button

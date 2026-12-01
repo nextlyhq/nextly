@@ -632,6 +632,18 @@ describe("where a release stands", () => {
     expect(panel.getByText("Publish it now, or reschedule it.")).toBeTruthy();
   });
 
+  it("says an overdue release with no documents missed its time too", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // Nothing in it at all, hidden or not.
+    setUp({ ...past, members: [], hidden: [] });
+    render(<ReleaseDetail id="r1" />);
+    expect(
+      screen.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    // Nothing to count, so no bar of how many are ready.
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
   it("says Scheduled when the read does not hold it", () => {
     mocks.overdue.mockReturnValue({ data: ["someone-else"], isError: false });
     setUp(past);
