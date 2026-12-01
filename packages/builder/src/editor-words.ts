@@ -342,6 +342,36 @@ export const STYLE_SAMPLE_WORDS = {
 } as const;
 
 /**
+ * A text style's editor in Design: its parts' names, the four cases as
+ * their buttons are named on hover and to assistive technology, and what a
+ * device with no size of its own says it draws.
+ */
+export const TEXT_STYLE_EDITOR_WORDS = {
+  name: "Name",
+  size: "Size",
+  lineHeight: "Line height",
+  letterSpacing: "Letter spacing",
+  weight: "Weight",
+  font: "Font",
+  case: "Case",
+  asTyped: "As typed",
+  uppercase: "Uppercase",
+  lowercase: "Lowercase",
+  capitalize: "Capitalize",
+  sample: "Sample",
+} as const;
+
+/**
+ * What a device's empty size field says it draws: "Same as Desktop (13)",
+ * or "Same as Desktop" where that device sets no size either.
+ */
+export function sameAsDevice(device: string, size: string | undefined): string {
+  return size === undefined || size === ""
+    ? `Same as ${device}`
+    : `Same as ${device} (${size})`;
+}
+
+/**
  * A shared style opened in the style editor from Design: what it is, and
  * what its edit reaches, as the bar says it ("Changes every block using
  * Card look, on every page").

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Design → Type → "Text styles": the site's text styles, each row previewing
- * sample text in its look beside its size and line height, and "+ Add text
+ * Design → Text → "Text styles": the site's text styles, each row its name
+ * and its Desktop size over a sample line in its look, and "+ Add text
  * style". A row opens its parts in a popup beside the panel
  * (`text-style-editor`); its ⋯ menu renames, duplicates, locks and removes.
  *
@@ -468,7 +468,8 @@ function TextStyleRow({
   };
   const move = (to: OrderMove): void => moveOne(row.id, to);
   const dragged = writable ? lineDrag(row.id, drag, moveOne) : {};
-  const named = `${EDITOR_WORDS.textStyles}: ${option.name}${option.pair === "" ? "" : `, ${option.pair}`}${row.locked ? ", locked" : ""}`;
+  // Its name, its Desktop size and, under them, a sample line in the style.
+  const named = `${EDITOR_WORDS.textStyles}: ${option.name}${option.size === "" ? "" : `, ${option.size}`}${row.locked ? ", locked" : ""}`;
   return (
     <PopupRow
       open={open}
@@ -523,11 +524,11 @@ function TextStyleRow({
             </span>
             <span
               className="nx-vars__chip"
-              title={option.pair}
+              title={option.size}
               aria-hidden="true"
             >
               {row.locked ? <Lock aria-hidden="true" size={11} /> : null}
-              {option.pair}
+              {option.size}
             </span>
             {/* The row's name, in one element, as a Default text row's is: text
                 rather than an aria-label, which would have to hold every
@@ -601,11 +602,18 @@ function RowEditor({
         : undefined;
   return (
     <TextStyleEditor
+      id={row.id}
       name={name}
       styles={queued?.style.styles ?? row.styles}
       tokens={panel.tokens}
+      mode={panel.mode}
       devices={textStyleDevices(panel.breakpoints)}
       heldBy={heldBy}
+      onRename={next =>
+        runPlan(panel.onEditClasses, existing =>
+          renameTextStylePlan(existing, row.id, next)
+        ).then(answer => ("refused" in answer ? answer.refused : undefined))
+      }
       write={change =>
         queued === undefined ? Promise.resolve(NO_WRITE) : queued.write(change)
       }

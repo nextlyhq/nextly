@@ -1,7 +1,8 @@
 /**
- * The parts of a text style as Design's Type → "Text styles" editor reads
+ * The parts of a text style as Design's Text → "Text styles" editor reads
  * and writes them: its size for each device (Desktop, then the site's own
- * devices), its case in the author's words, its letter spacing with a unit
+ * devices) and the size a device with none of its own follows, its case
+ * in the author's words, its letter spacing with a unit
  * (`em` unless another is typed), and its font as the Body font, the
  * Headings font or a family the site loads.
  *
@@ -18,6 +19,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { TEXT_STYLE_EDITOR_WORDS } from "../../editor-words";
 import { deviceOptions } from "../../shell/breakpoint-switcher";
 
 /** One device a text style's size is set for. */
@@ -25,6 +27,8 @@ export interface TextStyleDevice {
   readonly id: BreakpointId;
   /** "Desktop", "Tablet", "Mobile": the site's own words for it. */
   readonly label: string;
+  /** The width the canvas lays the device out at, which its sample is drawn at. */
+  readonly preview: number | undefined;
 }
 
 /**
@@ -37,7 +41,42 @@ export function textStyleDevices(
   return deviceOptions(breakpoints).map(option => ({
     id: option.id,
     label: option.label,
+    preview: option.preview,
   }));
+}
+
+/** The size a device with none of its own draws, and the device it is from. */
+export interface FollowedSize {
+  readonly from: TextStyleDevice;
+  /** That device's size, or `undefined` where Desktop sets none either. */
+  readonly value: StyleValue | undefined;
+}
+
+/**
+ * The size a device with no size of its own draws: the nearest wider
+ * device's, as the page's rules cascade (a phone gets the tablet's size
+ * where the tablet has one), else Desktop's. `undefined` for Desktop, and
+ * for a device holding a size of its own.
+ */
+export function followedSize(
+  styles: NodeStyles,
+  devices: readonly TextStyleDevice[],
+  id: BreakpointId
+): FollowedSize | undefined {
+  const at = devices.findIndex(device => device.id === id);
+  if (at <= 0 || partAt(styles, id, "fontSize") !== undefined) return undefined;
+  for (let wider = at - 1; wider > 0; wider--) {
+    const device = devices[wider];
+    const value =
+      device === undefined ? undefined : partAt(styles, device.id, "fontSize");
+    if (device !== undefined && value !== undefined) {
+      return { from: device, value };
+    }
+  }
+  const desktop = devices[0];
+  return desktop === undefined
+    ? undefined
+    : { from: desktop, value: partAt(styles, desktop.id, "fontSize") };
 }
 
 /** A part's value at one device in the normal state, or `undefined`. */
@@ -53,12 +92,17 @@ export function partAt(
     : undefined;
 }
 
-/** The text style's cases: what each stores, and what it is called. */
-export const TEXT_STYLE_CASES: ReadonlyArray<readonly [string, string]> = [
-  ["none", "As typed"],
-  ["uppercase", "UPPERCASE"],
-  ["lowercase", "lowercase"],
-  ["capitalize", "Capitalized"],
+/**
+ * The text style's cases: what each stores, the letters its button draws,
+ * and what it is called on hover and to assistive technology.
+ */
+export const TEXT_STYLE_CASES: ReadonlyArray<
+  readonly [stored: string, drawn: string, name: string]
+> = [
+  ["none", "Aa", TEXT_STYLE_EDITOR_WORDS.asTyped],
+  ["uppercase", "AA", TEXT_STYLE_EDITOR_WORDS.uppercase],
+  ["lowercase", "aa", TEXT_STYLE_EDITOR_WORDS.lowercase],
+  ["capitalize", "Aa Bb", TEXT_STYLE_EDITOR_WORDS.capitalize],
 ];
 
 /** The units a letter spacing is offered in, its default first. */

@@ -42,6 +42,8 @@ export interface TextStyleOption {
   readonly name: string;
   /** Its size and line height ("12 / 1.4"), its variables read. */
   readonly pair: string;
+  /** Its size at Desktop ("12"), its variable read; "" where it sets none. */
+  readonly size: string;
   /** What its sample text is drawn with. */
   readonly preview: TextStylePreview;
 }
@@ -92,6 +94,7 @@ export function textStyleOptions(
         valueText(values.fontSize, set, mode),
         valueText(values.lineHeight, set, mode)
       ),
+      size: pairWords(valueText(values.fontSize, set, mode), undefined),
       preview: textStylePreview(style.styles, set, mode),
     };
   });
