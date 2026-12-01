@@ -8,8 +8,9 @@
  * and "☰" opening the links as a panel on a phone.
  *
  * Seeded through the admin API: the pages, a header component holding the
- * site's name, and a set of its own placing it, which the two pages use. The
- * site's default set is never touched, so no lock is needed.
+ * site's name, and a set of its own placing it, which the two pages use. It
+ * holds the site default's lock: on a site whose default has no header yet,
+ * the first header published fills it.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
@@ -26,9 +27,16 @@ import {
 import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-test.describe.configure({ mode: "serial", timeout: 240_000 });
+// The site's default set is never chosen here, but the first header anyone
+// publishes fills an empty default, and these seeds publish one.
+test.describe.configure({
+  mode: "serial",
+  timeout: 240_000,
+  lock: [LOCK.siteDefaultLayout],
+});
 
 const API = "/admin/api";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
@@ -200,6 +208,9 @@ test("a Menu added while editing the header in place, published, shows on every 
   // Its first question: three pages ticked.
   const question = page.locator(".nx-first-add__plate");
   await expect(question).toContainText("Which pages should this menu link to?");
+  // Once the first answer is in: the search shows only where the site has
+  // more pages than one answer holds, and then narrows to this test's.
+  await expect(question.locator('[aria-busy="false"]')).toBeVisible();
   const narrow = question.getByRole("searchbox", { name: "Search pages" });
   if (await narrow.isVisible()) await narrow.fill(STAMP);
   for (const linked of [LINKED.home, LINKED.services, LINKED.about]) {

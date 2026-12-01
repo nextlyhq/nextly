@@ -15,6 +15,7 @@
  * The headers:
  * - Sticky, at the page's top;
  * - Fixed, after scrolling 600px down the page;
+ * - a Fixed bar inside a plain block of the header, after scrolling;
  * - Absolute over the hero: the floating header (`e2e/fixtures/floating-
  *   header`), a rounded bar that cuts off what overflows it, 16px from the
  *   window's edges;
@@ -138,6 +139,14 @@ interface Header {
   readonly nodes: object[];
   /** How far down the page it is read. */
   readonly scroll: number;
+  /**
+   * Firefox reads a named anchor where it would be with the page unscrolled,
+   * so a panel under a Fixed bar inside a block that scrolls away opens
+   * where that block's bottom was: never over the bar, but a gap below it.
+   */
+  readonly firefoxGap?: true;
+  /** Whether the bar is rounded and cuts off what overflows it. */
+  readonly clips?: true;
 }
 
 const HEADERS: readonly Header[] = [
@@ -160,14 +169,38 @@ const HEADERS: readonly Header[] = [
     scroll: 600,
   },
   {
+    name: "a Fixed bar inside a plain header block, 600px down the page",
+    nodes: [
+      {
+        id: "wrapper",
+        type: "core/section",
+        version: 1,
+        props: { as: "section", contained: false },
+        slots: {
+          children: bar({
+            position: {
+              type: "fixed",
+              inset: { blockStart: "0", inlineStart: "0", inlineEnd: "0" },
+              zIndex: 10,
+            },
+          }),
+        },
+      },
+    ],
+    scroll: 600,
+    firefoxGap: true,
+  },
+  {
     name: "an Absolute header floating over the hero, rounded and cutting off what overflows it",
     nodes: floatingHeaderNodes(LINKS),
     scroll: 0,
+    clips: true,
   },
   {
     name: "a rounded header in the page's flow that cuts off what overflows it",
     nodes: bar({ borderRadius: "16px", overflow: "hidden" }),
     scroll: 0,
+    clips: true,
   },
 ];
 
@@ -305,6 +338,7 @@ function expectInWindow(
  * drawn, on screen, and with nothing over it.
  */
 async function expectReachable(page: Page, controls: Locator): Promise<void> {
+  expect(await controls.count(), "controls to read").toBeGreaterThan(0);
   for (const control of await controls.all()) {
     const name = (await control.textContent())?.trim() ?? "";
     const box = await control.boundingBox();
@@ -320,19 +354,18 @@ async function expectReachable(page: Page, controls: Locator): Promise<void> {
   }
 }
 
-/** The bottom of the header's bar holding the menu. */
+/**
+ * The bottom of the header's bar: the block the menu sits in, which is where
+ * a Sticky, Fixed or Absolute header is drawn, whichever block of the header
+ * is the positioned one.
+ */
 async function barBottom(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const nav = document.querySelector("header[data-nextly-region] nav");
-    const pageRoot = document.querySelector(
-      "header[data-nextly-region] > .nx-pb-page"
-    );
-    let bar: Element | null | undefined = nav;
-    while (bar?.parentElement && bar.parentElement !== pageRoot) {
-      bar = bar.parentElement;
-    }
-    return bar?.getBoundingClientRect().bottom ?? Number.NaN;
-  });
+  return page.evaluate(
+    () =>
+      document
+        .querySelector("header[data-nextly-region] nav")
+        ?.parentElement?.getBoundingClientRect().bottom ?? Number.NaN
+  );
 }
 
 for (const engine of ENGINES) {
@@ -376,6 +409,15 @@ for (const engine of ENGINES) {
         // CONTROL: the header is on screen where the test reads it.
         const toggle = nav.getByRole("button", { name: "More in Machines" });
         await expect(toggle).toBeInViewport();
+        if (header.clips) {
+          // CONTROL: the bar is rounded and cuts off what overflows it.
+          expect(
+            await nav.evaluate(element => {
+              const look = getComputedStyle(element.parentElement!);
+              return [look.overflow, look.borderTopLeftRadius !== "0px"];
+            })
+          ).toEqual(["hidden", true]);
+        }
         await toggle.click();
         const dropdown = nav.locator("[data-nx-menu-dropdown]");
         await expect(dropdown).toBeVisible();
@@ -411,9 +453,11 @@ for (const engine of ENGINES) {
           CSS.supports("anchor-name: --nx-a")
         );
         if (anchored) {
-          expect(Math.abs(box.y - (await barBottom(page)))).toBeLessThanOrEqual(
-            1
-          );
+          const under = await barBottom(page);
+          expect(box.y, "not over the bar").toBeGreaterThanOrEqual(under - 1);
+          if (!(header.firefoxGap && engine.name === "firefox")) {
+            expect(box.y, "right under the bar").toBeLessThanOrEqual(under + 1);
+          }
         }
         await expectReachable(
           page,

@@ -17,9 +17,10 @@
  *
  * Seeded through the admin API: the linked pages, the saved section, a
  * header component and a set of its own placing it, and the page with the
- * hero, which uses that set. The site's default set is never touched, so no
- * lock is needed. The saved section is deleted afterwards, so no later
- * spec's Saved sections tab lists it.
+ * hero, which uses that set. It holds the site default's lock: on a site
+ * whose default has no header yet, the first header published fills it. The
+ * saved section is deleted afterwards, so no later spec's Saved sections tab
+ * lists it.
  *
  * @module tests/menu-header-over-hero.spec
  */
@@ -39,9 +40,16 @@ import {
 import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-test.describe.configure({ mode: "serial", timeout: 300_000 });
+// The site's default set is never chosen here, but the first header anyone
+// publishes fills an empty default, and this seed publishes one.
+test.describe.configure({
+  mode: "serial",
+  timeout: 300_000,
+  lock: [LOCK.siteDefaultLayout],
+});
 
 const API = "/admin/api";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
@@ -187,9 +195,13 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await page.request.delete(
+    const deleted = await page.request.delete(
       `${API}/collections/patterns/entries/${seeded.section}`
     );
+    expect(
+      deleted.ok(),
+      `deleting the saved section: ${deleted.status()}`
+    ).toBe(true);
   } finally {
     await page.close();
   }
@@ -231,6 +243,7 @@ function expectInWindow(box: Box, width: number, what: string): void {
 
 /** That the browser hits each control itself at its middle: nothing over it. */
 async function expectReachable(controls: Locator): Promise<void> {
+  expect(await controls.count(), "controls to read").toBeGreaterThan(0);
   for (const control of await controls.all()) {
     const box = (await control.boundingBox({ timeout: 10_000 }))!;
     const hit = await control.evaluate(
@@ -271,10 +284,27 @@ async function barBox(page: Page): Promise<Box> {
   return box;
 }
 
+/** How the white bar holding the menu treats what overflows it. */
+async function cutOff(
+  page: Page
+): Promise<{ overflow: string; rounded: boolean }> {
+  return page.evaluate(() => {
+    const bar = document.querySelector(
+      "header[data-nextly-region] nav"
+    )?.parentElement;
+    if (!bar) return { overflow: "", rounded: false };
+    const look = getComputedStyle(bar);
+    return {
+      overflow: look.overflow,
+      rounded: look.borderTopLeftRadius !== "0px",
+    };
+  });
+}
+
 /** The box of the hero: the page's first section. */
 async function heroBox(page: Page): Promise<Box> {
   const box = await page.evaluate(() => {
-    const hero = document.querySelector(".nx-pb-page section");
+    const hero = document.querySelector(".nx-pb-part-page section");
     if (hero === null) return null;
     const { x, y, width, height } = hero.getBoundingClientRect();
     return { x, y, width, height };
@@ -408,6 +438,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Floating over the hero: 16px from the window's top, the hero under it.
     const barAt = await barBox(wide);
     expect(Math.round(barAt.y)).toBe(16);
+    // CONTROL: the bar is rounded and cuts off what overflows it, so a
+    // dropdown drawn inside it would be clipped.
+    expect(await cutOff(wide)).toEqual({ overflow: "hidden", rounded: true });
     await expect(wide.getByRole("heading", { name: HERO })).toBeVisible();
     const hero = await heroBox(wide);
     expect(hero.y).toBeLessThan(barAt.y);
