@@ -129,26 +129,33 @@ export async function emptyPostTitle(
   } finally {
     db.close();
   }
-  const response = await page.request.get(
-    `/admin/api/collections/posts/entries/${postId}?status=all`
-  );
-  expect(response.ok(), await response.text()).toBe(true);
-  // A detail read answers the entry itself; an envelope is unwrapped.
-  type Read = { title?: unknown };
-  const body = (await response.json()) as Read | { item: Read };
-  const read = "item" in body ? body.item : body;
-  expect(read.title ?? "", `post ${postId}`).toBe("");
-
-  return () => {
-    const restore = new DatabaseSync(E2E_DB);
-    restore.exec("PRAGMA busy_timeout = 5000");
+  // Made before the read-back, so a read-back that fails still puts the
+  // title back rather than leaving the shared database without one.
+  const restore = (): void => {
+    const back = new DatabaseSync(E2E_DB);
+    back.exec("PRAGMA busy_timeout = 5000");
     try {
-      const write = restore.prepare(
+      const write = back.prepare(
         "UPDATE dc_posts_locales SET title = ? WHERE _parent = ? AND _locale = ?"
       );
       for (const { locale, title } of kept) write.run(title, postId, locale);
     } finally {
-      restore.close();
+      back.close();
     }
   };
+  try {
+    const response = await page.request.get(
+      `/admin/api/collections/posts/entries/${postId}?status=all`
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+    // A detail read answers the entry itself; an envelope is unwrapped.
+    type Read = { title?: unknown };
+    const body = (await response.json()) as Read | { item: Read };
+    const read = "item" in body ? body.item : body;
+    expect(read.title ?? "", `post ${postId}`).toBe("");
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  return restore;
 }
