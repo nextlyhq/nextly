@@ -10,6 +10,7 @@
  */
 import type { Release, ReleaseReadiness } from "@admin/types/releases";
 
+import { releaseWhenLead } from "./release-board";
 import {
   describeNeedFix,
   describeReadiness,
@@ -47,7 +48,10 @@ export function releaseWhenLine(
     case "scheduled":
       return scheduled(status === "overdue" ? "Was due" : "Goes live");
     case "blocked":
-      return scheduled("Was due");
+      // Stopped before its time, that time is still to come.
+      return scheduled(
+        releaseWhenLead("stopped", release.scheduledAt, context.now)
+      );
     case "published":
       // When it happened, in the reader's zone alone: a record of when
       // something went out was never promised in another zone.
