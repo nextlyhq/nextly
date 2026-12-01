@@ -123,8 +123,8 @@ export function placesOf(
  * The set with moved colours put back where they were, on the set as it is
  * now, so a change made since to anything else stays. The last is put back
  * first, so each lands before the colour that followed it, which is back
- * already or never moved. A colour removed since is skipped. The groups are
- * then listed in their recorded order, any made since after them.
+ * already or never moved. A colour removed since is skipped. A group the
+ * move emptied comes back after the group it followed then.
  */
 export function putBack(
   tokens: SiteTokenSet,
@@ -137,19 +137,25 @@ export function putBack(
         placeColour(set, place.identity, place.group, place.before),
       tokens
     );
-  const rank = (name: string): number => {
-    const at = record.groups.indexOf(name);
-    return at === -1 ? record.groups.length : at;
-  };
-  const groups = colourGroups(placed).map((group, at) => ({ group, at }));
-  const ordered = [...groups].sort(
-    (a, b) => rank(a.group.name) - rank(b.group.name) || a.at - b.at
-  );
-  if (ordered.every((each, at) => each.at === at)) return placed;
-  return laidOut(
-    placed,
-    ordered.map(each => each.group)
-  );
+  // Only a group the move emptied, and this put back, is placed by the
+  // record: after the group it followed then. Every other group keeps the
+  // place it has now, a group renamed or moved since included.
+  const now = new Set(colourGroups(tokens).map(group => group.name));
+  const placedGroups = colourGroups(placed);
+  const kept = placedGroups.filter(group => now.has(group.name));
+  const back = placedGroups.filter(group => !now.has(group.name));
+  if (back.length === 0) return placed;
+  const ordered = [...kept];
+  for (const group of back) {
+    const at = record.groups.indexOf(group.name);
+    const after = record.groups
+      .slice(0, Math.max(at, 0))
+      .reverse()
+      .map(name => ordered.findIndex(each => each.name === name))
+      .find(index => index !== -1);
+    ordered.splice(after === undefined ? 0 : after + 1, 0, group);
+  }
+  return laidOut(placed, ordered);
 }
 
 /**

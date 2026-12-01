@@ -251,6 +251,8 @@ export const COLOUR_SELECTION_WORDS = {
   removeGo: (count: number): string =>
     `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
   builtInStays: (name: string): string => `${name} is built in, so it stays.`,
+  pageStays: (name: string): string =>
+    `${name} is used on this page, so it stays.`,
   usedStays: (name: string, used: string): string =>
     `${name} is ${used}, so it stays.`,
   removed: (count: number): string =>

@@ -5,7 +5,7 @@
 import type { SiteToken, SiteTokenSet } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { colourGroups } from "./colour-groups";
+import { colourGroups, renameColourGroup } from "./colour-groups";
 import { moveColoursToGroup, placesOf, putBack } from "./colour-move-items";
 
 const colour = (name: string, group?: string): SiteToken => ({
@@ -97,6 +97,19 @@ describe("putting moved colours back", () => {
       "C: color.c1 color.a1 color.a2 color.a3",
     ]);
     expect(shape(putBack(moved, record))).toEqual(shape(SET));
+  });
+
+  it("leaves the place of a group renamed since as it is now", () => {
+    const chosen = ["color.a1", "color.a2", "color.a3"];
+    const record = placesOf(SET, chosen);
+    const moved = moveColoursToGroup(SET, chosen, "C");
+    const renamed = renameColourGroup(moved, "B", "D");
+    // D keeps B's place before C, and A comes back first.
+    expect(shape(putBack(renamed, record))).toEqual([
+      "A: color.a1 color.a2 color.a3",
+      "D: color.b1 color.b2",
+      "C: color.c1",
+    ]);
   });
 
   it("puts back two neighbours that moved together, in their order", () => {

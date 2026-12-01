@@ -104,4 +104,23 @@ describe("removing several colours", () => {
     );
     expect(plan).toEqual({ go: [], stay: [] });
   });
+
+  it("keeps a colour the open page uses, saved or not, and never sends it", () => {
+    const plan = removalOfSeveral(
+      SET,
+      ["color.free", "color.unread"],
+      () => false,
+      () => undefined,
+      new Set(["color.unread"])
+    );
+    expect(plan.go.map(each => each.identity)).toEqual(["color.free"]);
+    expect(plan.stay).toEqual([
+      {
+        identity: "color.unread",
+        name: "Unread",
+        why: "Unread is used on this page, so it stays.",
+        kind: "page",
+      },
+    ]);
+  });
 });

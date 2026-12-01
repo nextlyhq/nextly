@@ -70,6 +70,8 @@ export interface SelectionRemoval {
   readonly usage: VariableUsageHere | undefined;
   /** Whether the site's code or the engine supplies a colour. */
   readonly builtIn: (identity: string) => boolean;
+  /** The colours the open page uses, its unsaved edits included. */
+  readonly usedOnPage: ReadonlySet<string> | undefined;
   /** The host's clean-up; absent, "Remove…" is not offered. */
   readonly onCleanUp: CleanUpColours | undefined;
 }
@@ -479,7 +481,8 @@ function RemoveChosen({
     tokens,
     chosen,
     removal.builtIn,
-    removal.usage?.reachOf
+    removal.usage?.reachOf,
+    removal.usedOnPage
   );
   const close = (): void => {
     if (step.kind === "removing") return;
@@ -497,9 +500,10 @@ function RemoveChosen({
     hold(true);
     // Every chosen colour but a built-in one: the site judges each again and
     // names where a used one is used, which the editor's count cannot.
-    const sent = [...plan.go, ...plan.stay.filter(each => !each.builtIn)].map(
-      each => each.identity
-    );
+    const sent = [
+      ...plan.go,
+      ...plan.stay.filter(each => each.kind === "used"),
+    ].map(each => each.identity);
     let result: ColourCleanUpResult;
     try {
       result = await onCleanUp(sent);
@@ -609,7 +613,9 @@ function RemoveSettled({
       {result.kind === "done" ? (
         <StaysList
           stays={[
-            ...stayed.filter(each => each.builtIn).map(each => each.why),
+            ...stayed
+              .filter(each => each.kind !== "used")
+              .map(each => each.why),
             ...result.kept.map(each => each.reason),
           ]}
         />

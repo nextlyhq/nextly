@@ -80,7 +80,8 @@ function Host({
   readOnly = false,
   supplied,
   onCleanUp,
-}: Pick<TokensPanelProps, "supplied" | "onCleanUp"> & {
+  usedOnPage,
+}: Pick<TokensPanelProps, "supplied" | "onCleanUp" | "usedOnPage"> & {
   readOnly?: boolean;
 }): React.JSX.Element {
   const [set, setSet] = React.useState(SITE);
@@ -92,6 +93,7 @@ function Host({
       readOnly={readOnly}
       groups={["colours"]}
       {...(supplied === undefined ? {} : { supplied })}
+      {...(usedOnPage === undefined ? {} : { usedOnPage })}
       {...(onCleanUp === undefined
         ? {}
         : {
@@ -428,6 +430,29 @@ describe("removing the chosen colours", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it("never sends a colour the open page uses, unsaved edits included, and says why it stays", async () => {
+    const onCleanUp = vi.fn<CleanUpColours>(async ids => ({
+      kind: "done" as const,
+      removed: [...ids],
+      kept: [],
+    }));
+    render(<Host onCleanUp={onCleanUp} usedOnPage={new Set(["color.a2"])} />);
+    fireEvent.click(row("color.a1"), { metaKey: true });
+    fireEvent.click(row("color.a2"), { metaKey: true });
+    fireEvent.click(row("color.a3"), { metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain(
+      "A2 is used on this page, so it stays."
+    );
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Remove 2 colors" })
+    );
+    await waitFor(() => expect(onCleanUp).toHaveBeenCalledTimes(1));
+    expect(onCleanUp.mock.calls[0]?.[0]).toEqual(["color.a1", "color.a3"]);
+    expect(await screen.findByText("Removed 2 colors.")).toBeTruthy();
   });
 
   it("is not offered where the host cannot clean up", () => {

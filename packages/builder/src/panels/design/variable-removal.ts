@@ -172,8 +172,12 @@ export interface NamedColour {
 /** A chosen colour Remove… keeps, with why in words that name it. */
 export interface ColourStays extends NamedColour {
   readonly why: string;
-  /** Built in, so never sent to be removed; otherwise known to be used. */
-  readonly builtIn: boolean;
+  /**
+   * Why it stays: built in, or used by the page open now (saved or not),
+   * so never sent to be removed; or known to be used elsewhere, which the
+   * clean-up is still asked about, to name where.
+   */
+  readonly kind: "built-in" | "page" | "used";
 }
 
 /**
@@ -188,7 +192,9 @@ export function removalOfSeveral(
   tokens: SiteTokenSet,
   identities: readonly string[],
   builtIn: (identity: string) => boolean,
-  reachOf: ((identity: string) => VariableReach | undefined) | undefined
+  reachOf: ((identity: string) => VariableReach | undefined) | undefined,
+  /** The colours the open page uses, its unsaved edits included. */
+  onPage: ReadonlySet<string> = new Set()
 ): { readonly go: NamedColour[]; readonly stay: ColourStays[] } {
   const byIdentity = new Map(
     tokens.tokens.map(token => [tokenIdentity(token), token])
@@ -205,7 +211,17 @@ export function removalOfSeveral(
         identity,
         name,
         why: COLOUR_SELECTION_WORDS.builtInStays(name),
-        builtIn: true,
+        kind: "built-in",
+      });
+    } else if (onPage.has(identity)) {
+      // The site's count reads saved pages only: an edit not saved yet may
+      // be all that uses it, and removing it would leave the page pointing
+      // at nothing.
+      stay.push({
+        identity,
+        name,
+        why: COLOUR_SELECTION_WORDS.pageStays(name),
+        kind: "page",
       });
     } else if (variableRemoval(reach) === "in-use") {
       const used = variableStatus(reach);
@@ -216,7 +232,7 @@ export function removalOfSeveral(
           name,
           used.charAt(0).toLowerCase() + used.slice(1)
         ),
-        builtIn: false,
+        kind: "used",
       });
     } else {
       go.push({ identity, name });

@@ -462,6 +462,7 @@ function VariablesView({
           removal={{
             usage,
             builtIn: identity => suppliedFor(supplied, identity) !== undefined,
+            usedOnPage: hosted.usedOnPage,
             onCleanUp: hosted.onCleanUp,
           }}
         >
