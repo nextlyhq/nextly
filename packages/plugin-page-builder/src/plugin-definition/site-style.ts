@@ -31,8 +31,8 @@ import {
 } from "../site-style-route";
 import { judgeStarterAtStart } from "../site-style-starter";
 import { SITE_STYLE_SLUG, suppliedVariableIds } from "../site-style-storage";
-import { readStoredJson } from "../stored-json";
 import { storedDocumentsOnTransaction } from "../stored-documents-on-transaction";
+import { readStoredJson } from "../stored-json";
 import { tokenUsageIndex } from "../token-usage";
 import {
   variableRemovalChecks,
@@ -255,7 +255,7 @@ export function judgeDesignStarter(
         slug,
         data: { tokens, ...(rev === undefined ? {} : { _rev: rev }) },
         overrideAccess: true,
-      } as never);
+      });
     },
     defaults: def.configStyle,
     info: message => ctx.logger.info(message),
