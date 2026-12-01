@@ -963,9 +963,15 @@ test.describe("the block panel", () => {
       const inspector = await openRow(page, false);
       // Gap: one field named for the space between the blocks inside.
       const gap = arrange(inspector).locator('[data-property="gap"]');
-      await expect(gap).toBeVisible();
-      await expect(gap).toContainText("Gap");
-      await expect(arrange(inspector)).not.toContainText("Space between");
+      await expect(gap.getByText("Gap", { exact: true })).toBeVisible();
+      // The Spread choice that pushes them apart is "Spread out", and no
+      // choice is named "Space between" any more.
+      await expect(
+        arrange(inspector).getByRole("radio", { name: "Spread out" })
+      ).toHaveCount(1);
+      await expect(
+        arrange(inspector).getByRole("radio", { name: "Space between" })
+      ).toHaveCount(0);
 
       // Align: nine named points, one tab stop, moved by the arrow keys.
       const group = align(inspector);
@@ -987,11 +993,16 @@ test.describe("the block panel", () => {
 
       // Spread turned on: the points along the row are marked not in use and
       // the note under them says why, while nothing above Align moves.
-      const alignTop = (await group.boundingBox())?.y ?? 0;
-      const before = await controlsAbove(inspector, alignTop);
       const spreadOut = arrange(inspector).getByRole("radio", {
         name: "Spread out",
       });
+      // Both on screen before anything is measured, so the clicks below
+      // scroll nothing and every box is compared where it was.
+      await spreadOut.scrollIntoViewIfNeeded();
+      await group.scrollIntoViewIfNeeded();
+      await settleLayout(inspector);
+      const alignTop = (await group.boundingBox())?.y ?? 0;
+      const before = await controlsAbove(inspector, alignTop);
       await spreadOut.click();
       await expect(spreadOut).toHaveAttribute("aria-checked", "true");
       await expect(group.locator('[data-not-in-use="x"]')).toHaveCount(9);
@@ -1009,13 +1020,25 @@ test.describe("the block panel", () => {
       ).toEqual(before);
       expect((await group.boundingBox())?.y).toBe(alignTop);
 
-      // A press on a place Spread holds moves nothing drawn, and says so
-      // under the grid, where nothing above it moves either.
+      // A press on a place Spread holds moves nothing drawn and stores
+      // nothing new, and says so under the grid, where nothing above it
+      // moves either.
       const checked = group.locator('[role="radio"][aria-checked="true"]');
       const name = await checked.getAttribute("aria-label");
+      expect(name, "a point is chosen").not.toBeNull();
       const across = name === "Top left" ? "Top right" : "Top left";
       await group.getByRole("radio", { name: across }).click();
-      await expect(arrange(inspector).getByRole("status")).toBeVisible();
+      await expect(
+        arrange(inspector).getByText(
+          "Nothing moves: Spread is on. Choose Packed, then pick left, center or right.",
+          { exact: true }
+        )
+      ).toBeVisible();
+      // Nothing new stored: the same point chosen, Spread still on, and the
+      // points still marked.
+      await expect(checked).toHaveAttribute("aria-label", String(name));
+      await expect(spreadOut).toHaveAttribute("aria-checked", "true");
+      await expect(group.locator('[data-not-in-use="x"]')).toHaveCount(9);
       await settleLayout(inspector);
       expect(
         await controlsAbove(inspector, alignTop),
