@@ -27,6 +27,7 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
+"@nextlyhq/mcp": patch
 ---
 
 Several colors on the Design panel's Colors tab can be chosen and moved to a group, or removed, in one action.
