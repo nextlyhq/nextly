@@ -325,10 +325,14 @@ export interface CollectionAdminComponents {
  */
 export interface CollectionAdminOptions {
   /**
-   * Group name for organizing collections in the sidebar.
-   * Collections with the same group appear together.
+   * The Content menu group: the heading the collection is listed under in the
+   * admin's Content panel, written as it is shown ("Blog"). Collections that
+   * name the same group are listed together under it. A plugin's
+   * collection uses it for the headings inside the plugin's own panel.
    *
-   * @example 'Content', 'Settings', 'Commerce'
+   * This is the one group setting; it replaces `sidebarGroup`.
+   *
+   * @example 'Blog', 'Marketing', 'Shop'
    */
   group?: string;
 
@@ -439,7 +443,13 @@ export interface CollectionAdminOptions {
   /** Sort order within sidebar group (lower = higher position, default: 100) */
   order?: number;
 
-  /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+  /**
+   * A custom group's slug, named through the site's stored custom groups.
+   * Still read as the Content menu group when `group` is not set, with a note
+   * at a development start; where both are set and differ, `group` wins.
+   *
+   * @deprecated Use `group`, the group's name as shown (`group: "Blog"`).
+   */
   sidebarGroup?: string;
 
   /**

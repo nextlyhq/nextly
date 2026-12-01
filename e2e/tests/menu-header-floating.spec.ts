@@ -13,7 +13,8 @@
  * header's own layer.
  *
  * The headers:
- * - Sticky, at the page's top;
+ * - Sticky, at the page's top and 600px down the page, alone and under a
+ *   notice;
  * - Fixed, after scrolling 600px down the page;
  * - a Fixed bar inside a plain block of the header, after scrolling;
  * - Absolute over the hero: the floating header (`e2e/fixtures/floating-
@@ -29,9 +30,10 @@
  * - a dropdown reaches past the bar that would cut it, and the panel starts
  *   under the bar, never above the window's top.
  *
- * Sticky after scrolling waits on the sticky-header fix: a Sticky block at
- * the header's top can't leave the header landmark, which is only as tall as
- * it, so it scrolls away with the page today (marked `fixme` below).
+ * A Sticky bar, read 600px down the page, holds at the window's top, and one
+ * under a notice holds there while the notice scrolls away. In Chromium, the
+ * only engine whose own accessibility tree Playwright reads, the header is
+ * still the page's banner, holding the menu.
  *
  * @module e2e/tests/menu-header-floating.spec
  */
@@ -145,6 +147,8 @@ interface Header {
    * where that block's bottom was: never over the bar, but a gap below it.
    */
   readonly firefoxGap?: true;
+  /** Where the bar holds, read after scrolling, from the window's top. */
+  readonly holdsAt?: number;
   /** Whether the bar is rounded and cuts off what overflows it. */
   readonly clips?: true;
 }
@@ -156,6 +160,30 @@ const HEADERS: readonly Header[] = [
       position: { type: "sticky", inset: { blockStart: "0" }, zIndex: 10 },
     }),
     scroll: 0,
+  },
+  {
+    name: "a Sticky header, 600px down the page",
+    nodes: bar({
+      position: { type: "sticky", inset: { blockStart: "0" }, zIndex: 10 },
+    }),
+    scroll: 600,
+    holdsAt: 0,
+  },
+  {
+    name: "a Sticky bar under a notice, 600px down the page",
+    nodes: [
+      {
+        id: "notice",
+        type: "core/text",
+        version: 1,
+        props: { text: "Free delivery this week" },
+      },
+      ...bar({
+        position: { type: "sticky", inset: { blockStart: "0" }, zIndex: 10 },
+      }),
+    ],
+    scroll: 600,
+    holdsAt: 0,
   },
   {
     name: "a Fixed header, 600px down the page",
@@ -294,9 +322,60 @@ const ENGINES: readonly {
   { name: "webkit", type: webkit },
 ];
 
+/** A Sticky bar whose Menu slides in from the right as the page loads. */
+const SLIDING: Header = {
+  name: "a Sticky bar whose menu slides in",
+  nodes: [
+    {
+      id: "bar",
+      type: "core/box",
+      version: 1,
+      props: { as: "div", contained: false },
+      styles: styled({
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: {
+          blockStart: "12px",
+          blockEnd: "12px",
+          inlineStart: "20px",
+          inlineEnd: "20px",
+        },
+        backgroundColor: "#ffffff",
+        position: { type: "sticky", inset: { blockStart: "0" }, zIndex: 10 },
+      }),
+      slots: {
+        children: [
+          {
+            id: "brand",
+            type: "core/text",
+            version: 1,
+            props: { text: "Riverside" },
+          },
+          {
+            id: "main-menu",
+            type: "core/menu",
+            version: 1,
+            props: { links: LINKS },
+            styles: styled({
+              appear: {
+                effect: "slide-in-right",
+                start: "load",
+                duration: 4000,
+              },
+            }),
+          },
+        ],
+      },
+    },
+  ],
+  scroll: 0,
+};
+
 const pages = new Map<string, string>();
 test.beforeAll(async () => {
-  for (const header of HEADERS) {
+  for (const header of [...HEADERS, SLIDING]) {
     pages.set(header.name, await sitePage(header.nodes));
   }
 });
@@ -341,6 +420,8 @@ async function expectReachable(page: Page, controls: Locator): Promise<void> {
   expect(await controls.count(), "controls to read").toBeGreaterThan(0);
   for (const control of await controls.all()) {
     const name = (await control.textContent())?.trim() ?? "";
+    // As a visitor would, scrolling a part that scrolls inside itself.
+    await control.scrollIntoViewIfNeeded();
     const box = await control.boundingBox();
     expect(box, `${name} is drawn`).not.toBeNull();
     const hit = await control.evaluate(
@@ -359,6 +440,15 @@ async function expectReachable(page: Page, controls: Locator): Promise<void> {
  * a Sticky, Fixed or Absolute header is drawn, whichever block of the header
  * is the positioned one.
  */
+async function barTop(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      document
+        .querySelector("header[data-nextly-region] nav")
+        ?.parentElement?.getBoundingClientRect().top ?? Number.NaN
+  );
+}
+
 async function barBottom(page: Page): Promise<number> {
   return page.evaluate(
     () =>
@@ -409,6 +499,10 @@ for (const engine of ENGINES) {
         // CONTROL: the header is on screen where the test reads it.
         const toggle = nav.getByRole("button", { name: "More in Machines" });
         await expect(toggle).toBeInViewport();
+        if (header.holdsAt !== undefined) {
+          // Held at the top while the page moved on under it.
+          expect(Math.round(await barTop(page))).toBe(header.holdsAt);
+        }
         if (header.clips) {
           // CONTROL: the bar is rounded and cuts off what overflows it.
           expect(
@@ -474,18 +568,74 @@ for (const engine of ENGINES) {
       });
     }
 
-    test.fixme(
-      "a Sticky header after scrolling holds at the top, with its dropdown and panel (waits on the sticky-header fix)",
-      async () => {
-        const sticky = HEADERS[0]!;
-        const page = await open({ ...sticky, scroll: 600 }, WIDE);
-        await expect(
-          page
-            .getByRole("navigation", { name: "Main menu" })
-            .getByRole("button", { name: "More in Machines" })
-        ).toBeInViewport();
+    test("a Sticky bar whose menu slides in never widens the page while it slides, and still holds at the top", async () => {
+      const page = await open(SLIDING, NARROW);
+      // CONTROL: the slide is running.
+      expect(
+        await page.evaluate(() => document.getAnimations().length)
+      ).toBeGreaterThan(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth
+        )
+      ).toBeLessThanOrEqual(0);
+      await page.evaluate(() => window.scrollTo(0, 600));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600);
+      expect(Math.round(await barTop(page))).toBe(0);
+      await page.context().close();
+    });
+
+    test("a header holding a Sticky bar is still the page's banner, holding the menu, in the browser's own accessibility tree", async () => {
+      // Only Chromium's own tree is readable from Playwright (through the
+      // DevTools protocol); a person checks VoiceOver in Safari.
+      test.skip(engine.name !== "chromium", "reads Chromium's own tree");
+      for (const header of HEADERS.filter(each => each.holdsAt !== undefined)) {
+        const page = await open(header, WIDE);
+        // CONTROL: the landmark takes no box of its own here.
+        expect(
+          await page.evaluate(
+            () =>
+              getComputedStyle(
+                document.querySelector("header[data-nextly-region]")!
+              ).display
+          )
+        ).toBe("contents");
+        const session = await page.context().newCDPSession(page);
+        const { nodes } = (await session.send(
+          "Accessibility.getFullAXTree"
+        )) as {
+          nodes: {
+            nodeId: string;
+            parentId?: string;
+            ignored?: boolean;
+            role?: { value?: string };
+            name?: { value?: string };
+          }[];
+        };
+        const byId = new Map(nodes.map(node => [node.nodeId, node]));
+        const banners = nodes.filter(
+          node => !node.ignored && node.role?.value === "banner"
+        );
+        expect(banners, header.name).toHaveLength(1);
+        const menu = nodes.find(
+          node =>
+            !node.ignored &&
+            node.role?.value === "navigation" &&
+            node.name?.value === "Main menu"
+        );
+        expect(menu, `${header.name}: the menu`).toBeDefined();
+        let at = menu?.parentId;
+        const above: string[] = [];
+        while (at !== undefined) {
+          const node = byId.get(at);
+          above.push(node?.role?.value ?? "");
+          at = node?.parentId;
+        }
+        expect(above, `${header.name}: the menu inside the banner`).toContain(
+          "banner"
+        );
         await page.context().close();
       }
-    );
+    });
   });
 }

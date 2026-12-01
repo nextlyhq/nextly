@@ -10,6 +10,10 @@
 
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
+import {
+  namedCustomGroups,
+  warnAboutContentMenuGroups,
+} from "../collections/config/content-menu-group";
 import { repairSqliteRegistryTimestamps } from "../database/repair-sqlite-registry-timestamps";
 import {
   repairSqliteTimestamps,
@@ -180,6 +184,25 @@ export async function runPostInitTasks(): Promise<void> {
       // Silently skip — the adapter may not be registered, or the tables may not exist yet. A
       // diagnostic must never be the reason a server fails to start.
     }
+  }
+
+  // Say which collections and Singles the code still groups with the deprecated
+  // `admin.sidebarGroup`, and which set it to a different group than `admin.group`, once per
+  // development start (`warnAboutContentMenuGroups` says nothing in any other).
+  try {
+    const settings = getService("generalSettingsService");
+    const logger = getService("logger");
+    await warnAboutContentMenuGroups(
+      getService("config"),
+      async () =>
+        namedCustomGroups(
+          settings.getCustomSidebarGroups(await settings.getSettings())
+        ),
+      message => logger.warn(message)
+    );
+  } catch {
+    // Silently skip — the settings service may not be registered, or its table may not exist
+    // yet. A diagnostic must never be the reason a server fails to start.
   }
 
   // Say so when a stored provider needs a package this install does not have.

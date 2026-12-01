@@ -438,13 +438,14 @@ describe("the Content overview", () => {
         id: "c2",
         name: "products",
         label: "Products",
-        admin: { sidebarGroup: "shop", order: 20 },
+        // Each group as the server answers it, a named slug included.
+        admin: { sidebarGroup: "shop", group: "Online shop", order: 20 },
       },
       {
         id: "c3",
         name: "case-studies",
         label: "Case Studies",
-        admin: { sidebarGroup: "marketing", order: 10 },
+        admin: { group: "Marketing", order: 10 },
       },
     ];
     state.caps = {
@@ -453,7 +454,6 @@ describe("the Content overview", () => {
       "case-studies": { canRead: true },
       homepage: { canRead: true },
     };
-    state.branding = { customGroups: [{ slug: "shop", name: "Online shop" }] };
     await draw("collections");
 
     // Each group's heading, in order: the groups as their first collection
