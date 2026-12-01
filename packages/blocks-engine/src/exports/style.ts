@@ -468,6 +468,7 @@ export {
   MAX_ICON_ID_LENGTH,
   NO_ICON,
   styleIconIssue,
+  styleIconsKey,
   styleIconsOf,
 } from "../style/style-icon";
 /**

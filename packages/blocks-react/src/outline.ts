@@ -674,7 +674,7 @@ const BEFORE_OUTLINE = new WeakMap<PageContext, PageContext>();
  * more than one render. A plain object is copied with the outline added. A
  * host's own class instance is not copied, since a copy loses its prototype
  * methods and a method reading a native private field throws on anything but
- * the instance itself; it is viewed instead (`outlineView`), with every
+ * the instance itself; it is viewed instead (`contextView`), with every
  * method called on the host's own instance.
  *
  * Either way the result remembers the context it was made from
@@ -688,33 +688,53 @@ export function withOutline(
   ctx: PageContext,
   outline: PageOutline
 ): PageContext {
-  const proto: unknown = Object.getPrototypeOf(ctx);
-  const made: PageContext =
-    proto === Object.prototype || proto === null
-      ? { ...ctx, outline }
-      : outlineView(ctx, outline);
+  const made = contextWith(ctx, "outline", outline);
   BEFORE_OUTLINE.set(made, contextBeforeOutline(ctx));
   return made;
 }
 
 /**
- * A view of a host's context with `outline` added: every other property is
+ * `ctx` with one of its fields set, never by writing to the host's object:
+ * a plain object is copied with the field added, and a host's own class
+ * instance is viewed (`contextView`), its methods called on the instance
+ * itself, for the reasons `withOutline` gives. The page outline and the
+ * icon each block's styles give it are put on a context this way.
+ *
+ * @experimental
+ */
+export function contextWith<K extends keyof PageContext>(
+  ctx: PageContext,
+  key: K,
+  value: PageContext[K]
+): PageContext {
+  const proto: unknown = Object.getPrototypeOf(ctx);
+  return proto === Object.prototype || proto === null
+    ? { ...ctx, [key]: value }
+    : contextView(ctx, key, value);
+}
+
+/**
+ * A view of a host's context with one field (`key`) added: every other property is
  * read from the host's object, and a method is called with the host's object
  * as its receiver (bound once per method, so a method read twice is the same
- * function both times). The outline is also one of its own properties, so a
- * copy of the view keeps it.
+ * function both times). That field is also one of its own properties, so a copy
+ * of the view keeps it.
  *
  * The proxy's target is an empty object of its own, not the host's: a proxy
  * may not report a frozen target's property as anything but what it holds,
- * and this one reports the outline and bound methods in place of them.
+ * and this one reports the field and bound methods in place of them.
  */
-function outlineView(ctx: PageContext, outline: PageOutline): PageContext {
+function contextView(
+  ctx: PageContext,
+  field: string,
+  fieldValue: unknown
+): PageContext {
   const bound = new Map<unknown, unknown>();
   const view = new Proxy<object>(
     {},
     {
       get(_target, key) {
-        if (key === "outline") return outline;
+        if (key === field) return fieldValue;
         const value: unknown = Reflect.get(ctx, key, ctx);
         if (typeof value !== "function") return value;
         let method = bound.get(value);
@@ -728,16 +748,16 @@ function outlineView(ctx: PageContext, outline: PageOutline): PageContext {
         return Reflect.set(ctx, key, value, ctx);
       },
       has(_target, key) {
-        return key === "outline" || Reflect.has(ctx, key);
+        return key === field || Reflect.has(ctx, key);
       },
       ownKeys() {
         const keys = Reflect.ownKeys(ctx);
-        return keys.includes("outline") ? keys : [...keys, "outline"];
+        return keys.includes(field) ? keys : [...keys, field];
       },
       getOwnPropertyDescriptor(_target, key) {
-        if (key === "outline") {
+        if (key === field) {
           return {
-            value: outline,
+            value: fieldValue,
             writable: false,
             enumerable: true,
             configurable: true,

@@ -123,6 +123,30 @@ export interface IconWearer {
 export function styleIconsOf(
   library: unknown
 ): ((block: IconWearer) => StyleIcon | undefined) | undefined {
+  const parts = iconReading(library);
+  if (parts === undefined) return undefined;
+  const { own, worn, read, written } = parts;
+  const index = blockStyleIndex(read);
+  const starred = starredLooksOf(written);
+  return block => {
+    const wornId = index.worn(block.classes, block.type);
+    const applied = wornId ?? starred.get(block.type)?.id;
+    return (
+      (applied === undefined ? undefined : worn.get(applied)) ??
+      own.get(block.type)
+    );
+  };
+}
+
+/** What a library's style icons are read from, or nothing for none. */
+function iconReading(library: unknown):
+  | {
+      readonly own: Map<string, StyleIcon>;
+      readonly worn: Map<string, StyleIcon>;
+      readonly read: readonly NamedClass[];
+      readonly written: NamedClass[];
+    }
+  | undefined {
   if (!Array.isArray(library)) return undefined;
   const read = namedClassesRead(library as readonly NamedClass[]);
   const written = usableNamedClasses(read);
@@ -138,16 +162,24 @@ export function styleIconsOf(
     if (icon !== undefined) worn.set(cls.id, icon);
   }
   if (own.size === 0 && worn.size === 0) return undefined;
-  const index = blockStyleIndex(read);
-  const starred = starredLooksOf(written);
-  return block => {
-    const wornId = index.worn(block.classes, block.type);
-    const applied = wornId ?? starred.get(block.type)?.id;
-    return (
-      (applied === undefined ? undefined : worn.get(applied)) ??
-      own.get(block.type)
-    );
-  };
+  return { own, worn, read, written };
+}
+
+/**
+ * Every decision {@link styleIconsOf} makes for a library, as one string:
+ * the icons by style, which styles each type offers and which carries ★.
+ * Two libraries with the same key give every block the same icon, so a
+ * reader may keep what it drew under one while the key holds.
+ */
+export function styleIconsKey(library: unknown): string {
+  const parts = iconReading(library);
+  if (parts === undefined) return "";
+  return JSON.stringify([
+    [...parts.own],
+    [...parts.worn],
+    blockStyleIndex(parts.read).signature,
+    [...starredLooksOf(parts.written)].map(([type, cls]) => [type, cls.id]),
+  ]);
 }
 
 /**

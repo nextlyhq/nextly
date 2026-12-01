@@ -11,6 +11,7 @@ import {
   drawnIcon,
   NO_ICON,
   styleIconIssue,
+  styleIconsKey,
   styleIconsOf,
 } from "./style-icon";
 
@@ -173,5 +174,24 @@ describe("a block's own icon against its style's", () => {
 
   it("draws nothing with neither", () => {
     expect(drawnIcon({}, undefined)).toBeNull();
+  });
+});
+
+describe("the key of a library's style icons", () => {
+  const arrow = look("arrow", { icon: "lucide:arrow-right", orderIndex: 1 });
+
+  it("is empty for a library with no style icon", () => {
+    expect(styleIconsKey([look("plain")])).toBe("");
+    expect(styleIconsKey(undefined)).toBe("");
+  });
+
+  it("is the same for two copies of one library, and moves with an icon, a place or ★", () => {
+    const key = styleIconsKey([arrow]);
+    expect(styleIconsKey([{ ...arrow }])).toBe(key);
+    expect(styleIconsKey([{ ...arrow, icon: "lucide:map-pin" }])).not.toBe(
+      key
+    );
+    expect(styleIconsKey([{ ...arrow, iconPlace: "before" }])).not.toBe(key);
+    expect(styleIconsKey([{ ...arrow, starred: true }])).not.toBe(key);
   });
 });
