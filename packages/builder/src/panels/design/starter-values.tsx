@@ -344,27 +344,37 @@ export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
   starter: StarterValuesSource | undefined
 ): T {
   if (!ticked || starter === undefined) return applied;
-  const named = namedByTheRest(applied, starter.values);
+  // Only the starter values still as the host gave them may go; any the
+  // rest of the import names stays, and so does whatever a kept one names.
+  let removable = new Set(
+    starter.values
+      .filter(value => startersUnchanged(applied.tokens, [value]))
+      .map(tokenIdentity)
+  );
+  for (;;) {
+    const named = namedByTheRest(applied, removable);
+    const next = new Set([...removable].filter(id => !named(id)));
+    if (next.size === removable.size) break;
+    removable = next;
+  }
   return {
     ...applied,
     tokens: withoutStarters(
       applied.tokens,
-      starter.values.filter(token => !named(tokenIdentity(token)))
+      starter.values.filter(token => removable.has(tokenIdentity(token)))
     ),
   };
 }
 
 /**
- * Whether anything an import leaves, beside the starter values themselves,
- * names a variable: another variable through `var()`, or a text style or a
- * Default text row by its `$token`. Such a starter value stays, so nothing
- * the import stores names a variable it removed.
+ * Whether anything an import leaves, beside the starter values it would
+ * remove, names a variable: another variable through `var()`, or a text
+ * style or a Default text row by its `$token`.
  */
 function namedByTheRest(
   applied: { readonly tokens: SiteTokenSet },
-  starter: readonly SiteToken[]
+  removable: ReadonlySet<string>
 ): (identity: string) => boolean {
-  const starters = new Set(starter.map(tokenIdentity));
   const { prefix } = resolveTokenPrefix(applied.tokens.prefix);
   // The stored order lists identities, and names nothing a page reads.
   const { order: _order, ...set } = applied.tokens;
@@ -372,7 +382,7 @@ function namedByTheRest(
     ...applied,
     tokens: {
       ...set,
-      tokens: set.tokens.filter(token => !starters.has(tokenIdentity(token))),
+      tokens: set.tokens.filter(token => !removable.has(tokenIdentity(token))),
     },
   });
   const whole = (text: string) =>

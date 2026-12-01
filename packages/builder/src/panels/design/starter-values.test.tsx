@@ -390,6 +390,41 @@ describe("removing the starter values on import", () => {
     expect(kept).not.toContain("space.xs");
   });
 
+  it("keeps what a starter value the import changed names, and what those name in turn", () => {
+    // The host's S names XS; the site holds them as given.
+    const host = STARTER.map(token =>
+      token.name === "space.s"
+        ? { ...token, values: { light: "calc(var(--site-space-xs) + 4px)" } }
+        : token
+    );
+    const applied = {
+      tokens: {
+        tokens: [
+          // The import changed M to name S: M stays, so S stays, so XS stays.
+          ...host.map(token =>
+            token.name === "space.m"
+              ? { ...token, values: { light: "calc(var(--site-space-s) * 2)" } }
+              : token
+          ),
+          {
+            name: "space.gutter",
+            kind: "dimension" as const,
+            values: { light: "20px" },
+          },
+        ],
+      },
+    };
+    const names = withoutStartersIf(applied, true, {
+      values: host,
+    }).tokens.tokens.map(token => token.name);
+
+    expect(names).toEqual(
+      expect.arrayContaining(["space.m", "space.s", "space.xs", "space.gutter"])
+    );
+    expect(names).not.toContain("space.l");
+    expect(names).not.toContain("radius.round");
+  });
+
   it("removes nothing unticked", () => {
     const applied = { tokens: site };
     expect(withoutStartersIf(applied, false, { values: STARTER })).toBe(
