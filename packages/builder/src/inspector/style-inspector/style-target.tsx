@@ -108,6 +108,22 @@ export type StyleTarget =
       readonly wornBy?: readonly string[];
       /** Why its values can't be changed, when they can't. */
       readonly readOnly: string | undefined;
+      /**
+       * Set while the style is edited on its own and the panel's cascade is
+       * the page's compile of a stand-in block of its type: the block's
+       * provenance is then the style's, so an empty field shows what it
+       * inherits and from where. "worn" for a style a block wears, whose
+       * values the stand-in carries as its own; "own" for the type's own
+       * style, whose values the compile lays over the type's defaults, as
+       * it does for every block of the type.
+       */
+      readonly standIn?:
+        | { readonly kind: "worn" }
+        | {
+            readonly kind: "own";
+            /** Each declaration the own style writes, by `declarationKey`. */
+            readonly writes: ReadonlySet<string>;
+          };
       /** Apply a change to its styles and store it; resolves to the refusal, or nothing. */
       readonly write: (
         change: SharedStyleChange
