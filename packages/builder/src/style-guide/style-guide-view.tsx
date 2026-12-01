@@ -91,7 +91,10 @@ function useGuideKeys(close: () => void): void {
     ],
     []
   );
-  useShortcuts(bindings, { name: "builder-style-guide", priority: 1 });
+  // Above the editor's own Escape (priority 1), which would send focus to
+  // the hidden canvas; a popup over the guide still takes the key first,
+  // through `when`.
+  useShortcuts(bindings, { name: "builder-style-guide", priority: 2 });
 }
 
 /**

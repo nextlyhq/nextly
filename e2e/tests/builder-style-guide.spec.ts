@@ -213,9 +213,13 @@ test.describe("the style guide", () => {
     }
     const outline = item(page, "Button style Outline");
     await expect(outline).toHaveCount(1);
+    // Its tiles beside its name, one per state.
+    const outlineRow = kit(page).locator(".nx-guide__stretch", {
+      has: outline,
+    });
     for (const state of ["Normal", "Hover", "Focus", "Pressed"]) {
       await expect(
-        outline.getByRole("img", { name: `Outline, ${state}` })
+        outlineRow.getByRole("img", { name: `Outline, ${state}` })
       ).toHaveCount(1);
     }
     await expect(item(page, "Shared styles: Guide eyebrow")).toHaveCount(1);
