@@ -151,12 +151,32 @@ export function firstTokensOf(
   };
 }
 
+/** The design record as the boot step reads it. */
+export interface StarterRecordRead {
+  /** The stored variables, or null where none were ever stored. */
+  readonly tokens: unknown;
+  /** The version the read gave, which the write is made from. */
+  readonly rev: string | undefined;
+}
+
 /** What the boot step reads and writes through. */
 export interface StarterBootDeps {
   /** Whether the database holds an account, and a page. */
   readonly facts: () => Promise<NewSiteFacts>;
-  /** A creating read of the design record, through the booted instance. */
-  readonly createRecord: () => Promise<unknown>;
+  /**
+   * The design record, read through the booted instance by a read that
+   * creates it where there is none (with the starter values, by the field
+   * default).
+   */
+  readonly readRecord: () => Promise<StarterRecordRead>;
+  /** Store `tokens` over the version `rev`, refused if it has moved on. */
+  readonly writeTokens: (
+    tokens: SiteTokenSet,
+    rev: string | undefined
+  ) => Promise<void>;
+  /** The host's code tier, whose groups and code names the seed leaves be. */
+  readonly defaults: SiteStyleData | undefined;
+  readonly info: (message: string) => void;
   readonly warn: (message: string, meta?: Record<string, unknown>) => void;
 }
 
@@ -166,10 +186,10 @@ export interface StarterBootDeps {
  * changes the answer. Asked again on every boot, a reload under HMR
  * included, so a site that has gained an account is never new again.
  *
- * On a new site the record is then created after the boot, not awaited: the
- * Direct API waits for the boot this runs in. A failure is logged, never
- * thrown, since a throw from `onReady` fails the boot; a site that could not
- * be judged is treated as an existing one and gets no seed.
+ * On a new site the record is then made sure of after the boot, not
+ * awaited: the Direct API waits for the boot this runs in. A failure is
+ * logged, never thrown, since a throw from `onReady` fails the boot; a site
+ * that could not be judged is treated as an existing one and gets no seed.
  */
 export async function judgeStarterAtStart(
   key: object,
@@ -186,10 +206,35 @@ export async function judgeStarterAtStart(
   }
   FOUND.set(key, isNew);
   if (!isNew) return;
-  void deps.createRecord().catch((error: unknown) => {
+  void storeStarterOnNewSite(key, deps).catch((error: unknown) => {
     deps.warn(
-      "[page-builder] the new site's design record could not be created at start; it gets the starter values when it is first read",
+      "[page-builder] the new site's starter spacing and radius could not be stored at start; the design record gets them when it is first created",
       { error: error instanceof Error ? error.message : String(error) }
     );
   });
+}
+
+/**
+ * The new site's record, with the starter values. Created with them where
+ * there is none. A record the database already holds was created this
+ * moment, by a read during the same start of a site with no account: where
+ * it holds no variables (none were ever stored, which only an account could
+ * have done), they are written over its version, so a write made meanwhile
+ * refuses this one rather than being lost.
+ */
+export async function storeStarterOnNewSite(
+  key: object,
+  deps: Pick<
+    StarterBootDeps,
+    "readRecord" | "writeTokens" | "defaults" | "info"
+  >
+): Promise<void> {
+  const record = await deps.readRecord();
+  if (record.tokens !== null && record.tokens !== undefined) return;
+  const tokens = firstTokensOf(key, deps.defaults)();
+  if (tokens === undefined) return;
+  await deps.writeTokens(tokens, record.rev);
+  deps.info(
+    "[page-builder] a new site: its design starts with the starter spacing steps and corner sizes"
+  );
 }

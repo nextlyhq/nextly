@@ -38,6 +38,7 @@ import {
   siteDatabase,
   type SiteDatabase,
 } from "./site-database-harness";
+import { withoutStarterValues } from "./site-without-starter";
 
 type Doc = Record<string, unknown> | null;
 
@@ -162,6 +163,23 @@ describe.each(getConfiguredTestDialects())(
       ]) {
         expect(css).toContain(written);
       }
+    });
+
+    it("stores them on a new site whose record was created empty before the start judged it", async () => {
+      // A record a read created with no variables, on a database with no
+      // account and no page: what an earlier start's read leaves.
+      const first = await startOn([pageBuilder()]);
+      await recordOnceStored(first);
+      await withoutStarterValues(first);
+      expect(tokensOf(await storedRecord(first))).toEqual([]);
+
+      const t = await startOn([pageBuilder()]);
+
+      await expect
+        .poll(async () => tokensOf(await storedRecord(t)).length, {
+          timeout: 5_000,
+        })
+        .toBe(STARTER_DESIGN_VALUES.length);
     });
 
     it("leaves the record as it is when the site starts again, once it has an account", async () => {

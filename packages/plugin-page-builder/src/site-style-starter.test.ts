@@ -14,8 +14,19 @@ import {
   firstTokensOf,
   isNewSite,
   judgeStarterAtStart,
+  storeStarterOnNewSite,
   suppliesStarterGroups,
+  type StarterBootDeps,
 } from "./site-style-starter";
+
+/** A boot step's reads and writes that do nothing and say nothing. */
+const QUIET: Omit<StarterBootDeps, "facts"> = {
+  readRecord: async () => ({ tokens: {}, rev: "1" }),
+  writeTokens: async () => undefined,
+  defaults: undefined,
+  info: () => undefined,
+  warn: () => undefined,
+};
 
 const row = (name: string) =>
   STARTER_DESIGN_VALUES.find(token => token.name === name);
@@ -101,8 +112,7 @@ describe("the new-site rule", () => {
 
     await judgeStarterAtStart(key, {
       facts: async () => ({ accounts: false, pages: false }),
-      createRecord: async () => undefined,
-      warn: () => undefined,
+      ...QUIET,
     });
     expect(first()).toEqual({ tokens: STARTER_DESIGN_VALUES });
     // A copy each time: nothing a write does to one reaches the next.
@@ -110,47 +120,47 @@ describe("the new-site rule", () => {
 
     await judgeStarterAtStart(key, {
       facts: async () => ({ accounts: true, pages: false }),
-      createRecord: async () => undefined,
-      warn: () => undefined,
+      ...QUIET,
     });
     expect(first()).toBeUndefined();
   });
 
-  it("creates the record after the boot only on a new site", async () => {
-    const createRecord = vi.fn(async () => undefined);
+  it("reads the record after the boot only on a new site", async () => {
+    const readRecord = vi.fn(async () => ({ tokens: {}, rev: "1" }));
     await judgeStarterAtStart(
       {},
       {
         facts: async () => ({ accounts: true, pages: true }),
-        createRecord,
-        warn: () => undefined,
+        ...QUIET,
+        readRecord,
       }
     );
-    expect(createRecord).not.toHaveBeenCalled();
+    expect(readRecord).not.toHaveBeenCalled();
     await judgeStarterAtStart(
       {},
       {
         facts: async () => ({ accounts: false, pages: false }),
-        createRecord,
-        warn: () => undefined,
+        ...QUIET,
+        readRecord,
       }
     );
-    expect(createRecord).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(readRecord).toHaveBeenCalledTimes(1));
   });
 
   it("seeds nothing, and says so, when the site can't be judged", async () => {
     const key = {};
     const warn = vi.fn();
-    const createRecord = vi.fn(async () => undefined);
+    const readRecord = vi.fn(async () => ({ tokens: null, rev: "1" }));
     await judgeStarterAtStart(key, {
       facts: async () => {
         throw new Error("users table unreadable");
       },
-      createRecord,
+      ...QUIET,
+      readRecord,
       warn,
     });
     expect(firstTokensOf(key, undefined)()).toBeUndefined();
-    expect(createRecord).not.toHaveBeenCalled();
+    expect(readRecord).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -158,8 +168,7 @@ describe("the new-site rule", () => {
     const key = {};
     await judgeStarterAtStart(key, {
       facts: async () => ({ accounts: false, pages: false }),
-      createRecord: async () => undefined,
-      warn: () => undefined,
+      ...QUIET,
     });
     const radius = {
       tokens: {
@@ -218,5 +227,58 @@ describe("the new-site rule", () => {
     expect(firstTokensOf(key, colour)()).toEqual({
       tokens: STARTER_DESIGN_VALUES,
     });
+  });
+});
+
+describe("storing the starter values on a new site's record", () => {
+  async function judgedNew(): Promise<object> {
+    const key = {};
+    await judgeStarterAtStart(key, {
+      ...QUIET,
+      facts: async () => ({ accounts: false, pages: false }),
+    });
+    return key;
+  }
+
+  it("writes them over the version read where the record holds no variables", async () => {
+    const key = await judgedNew();
+    const writeTokens = vi.fn(async () => undefined);
+    await storeStarterOnNewSite(key, {
+      ...QUIET,
+      readRecord: async () => ({ tokens: null, rev: "3" }),
+      writeTokens,
+    });
+    expect(writeTokens).toHaveBeenCalledWith(
+      { tokens: STARTER_DESIGN_VALUES },
+      "3"
+    );
+  });
+
+  it("leaves a record holding variables as it is, even an empty list", async () => {
+    const key = await judgedNew();
+    const writeTokens = vi.fn(async () => undefined);
+    for (const tokens of [{ tokens: [] }, { tokens: [{ name: "color.x" }] }]) {
+      await storeStarterOnNewSite(key, {
+        ...QUIET,
+        readRecord: async () => ({ tokens, rev: "3" }),
+        writeTokens,
+      });
+    }
+    expect(writeTokens).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for a site the boot found existing", async () => {
+    const key = {};
+    await judgeStarterAtStart(key, {
+      ...QUIET,
+      facts: async () => ({ accounts: true, pages: false }),
+    });
+    const writeTokens = vi.fn(async () => undefined);
+    await storeStarterOnNewSite(key, {
+      ...QUIET,
+      readRecord: async () => ({ tokens: null, rev: "3" }),
+      writeTokens,
+    });
+    expect(writeTokens).not.toHaveBeenCalled();
   });
 });
