@@ -69,8 +69,10 @@ const SYNONYMS: readonly (readonly string[])[] = [
   ["colour", "color"],
   ["corners", "radius", "rounded"],
   ["z-index", "layer order", "stacking"],
-  // Not "rel" alone: it is the start of "Relative", Position's choice.
-  ["nofollow", "link relationship"],
+  // Not "rel" alone: it is the start of "Relative", Position's choice. The
+  // field's label is "Tell search engines"; "link relationship" is what the
+  // HTML calls it, and still finds it.
+  ["nofollow", "tell search engines", "link relationship"],
   ["hide", "hide on", "visible on"],
   ["padding", "spacing"],
   ["margin", "spacing"],

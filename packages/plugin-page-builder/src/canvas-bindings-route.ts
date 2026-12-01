@@ -262,7 +262,7 @@ export function canvasBindingsRoute(): {
       const body = await readBodyWith(
         req,
         CanvasBindingsBody,
-        "canvas bindings"
+        "canvas connected fields"
       );
       // The change check's mark of what this reads, taken BEFORE it reads:
       // a save landing while it reads is then not in the mark, so the

@@ -141,28 +141,49 @@ const NONE: readonly SharedStyleRow[] = Object.freeze([]);
 /** No block types, as one value. */
 const NO_TYPES: readonly string[] = Object.freeze([]);
 
+/** The blocks on a page wearing a shared style: their ids and their types. */
+export interface StyleWearers {
+  readonly ids: ReadonlySet<string>;
+  readonly types: readonly string[];
+}
+
 /**
- * The block types of the blocks on a page wearing a shared style, as the
- * page renders a block's classes (`appliedClasses`), components composed in:
- * what a shared style edited from one of them is judged by.
+ * The blocks on a page wearing a shared style, as the page renders a block's
+ * classes (`appliedClasses`), components composed in: the one reading of who
+ * wears it, from which the blocks an edit reaches and the block types it is
+ * judged by are both taken.
+ */
+export function styleWearers(
+  document: BlockDocument,
+  library: readonly NamedClass[],
+  styleId: string
+): StyleWearers {
+  const ids = new Set<string>();
+  const types = new Set<string>();
+  walkNodes(document.nodes, node => {
+    if ((node.classes ?? []).length === 0) return;
+    if (
+      appliedClasses(library, node.classes ?? []).some(
+        choice => choice.id === styleId
+      )
+    ) {
+      ids.add(node.id);
+      types.add(node.type);
+    }
+  });
+  return { ids, types: [...types] };
+}
+
+/**
+ * The block types of the blocks on a page wearing a shared style: what a
+ * shared style edited from one of them is judged by.
  */
 export function wearerTypes(
   document: BlockDocument,
   library: readonly NamedClass[],
   styleId: string
 ): readonly string[] {
-  const types = new Set<string>();
-  walkNodes(document.nodes, node => {
-    if (types.has(node.type) || (node.classes ?? []).length === 0) return;
-    if (
-      appliedClasses(library, node.classes ?? []).some(
-        choice => choice.id === styleId
-      )
-    ) {
-      types.add(node.type);
-    }
-  });
-  return [...types];
+  return styleWearers(document, library, styleId).types;
 }
 
 /**

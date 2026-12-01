@@ -150,35 +150,15 @@ function traceOptions(
 }
 
 /**
- * The look as its sample and stand-in are drawn: by id, with the values
- * being edited, one value per change of them, or `undefined` while the
- * look can't be read.
- */
-export function useSampleEdit(
-  look: Pick<SampleEdit, "id" | "blockType" | "own">,
-  target: StyleTarget | undefined
-): SampleEdit | undefined {
-  const working = target?.kind === "shared" ? target.style.styles : undefined;
-  const { id, blockType, own } = look;
-  return React.useMemo(
-    () =>
-      working === undefined
-        ? undefined
-        : { id, blockType, own, styles: working },
-    [id, blockType, own, working]
-  );
-}
-
-/**
  * What the look's controls edit and read: the look, read over the stand-in
  * while it is compiled, so the stand-in's provenance is the look's; else
  * the look alone, with the page's cascade.
  */
 export function overStandIn(
-  target: StyleTarget,
+  target: StyleTarget | undefined,
   standIn: StandIn | undefined
-): { target: StyleTarget; cascade?: PageStyleCascade } {
-  if (standIn === undefined || target.kind !== "shared") return { target };
+): { target: StyleTarget | undefined; cascade?: PageStyleCascade } {
+  if (standIn === undefined || target?.kind !== "shared") return { target };
   return {
     target: {
       ...target,
