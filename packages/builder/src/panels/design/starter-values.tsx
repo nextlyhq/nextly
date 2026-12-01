@@ -92,7 +92,8 @@ const plain = (text: string): string => text.trim().toLowerCase();
 
 /**
  * The set with the starter values added after the site's own, and how many
- * were added. A value is skipped where the site already uses its code name,
+ * were added. A value is skipped where the site already writes its CSS
+ * variable (under its code name or one spelled the same in CSS),
  * or already shows a value of the same kind (spacing, radius) under its
  * name: nothing the author has is renamed, changed or moved, and the stored
  * order is left as it is.
@@ -102,7 +103,11 @@ export function addStarterValues(
   starter: readonly SiteToken[]
 ): { tokens: SiteTokenSet; added: number } {
   const base = tokens ?? { tokens: [] };
-  const identities = new Set(base.tokens.map(tokenIdentity));
+  // By the CSS variable each writes, as the engine names it: `space-m` and
+  // `space.m` both write `--…space-m`, and the site refuses two of one name.
+  const written = (token: SiteToken): string =>
+    tokenCustomProperty(tokenIdentity(token), "");
+  const identities = new Set(base.tokens.map(written));
   const shown = new Set(
     base.tokens.map(
       token =>
@@ -111,7 +116,7 @@ export function addStarterValues(
   );
   const added = starter.filter(
     token =>
-      !identities.has(tokenIdentity(token)) &&
+      !identities.has(written(token)) &&
       !shown.has(
         `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
       )

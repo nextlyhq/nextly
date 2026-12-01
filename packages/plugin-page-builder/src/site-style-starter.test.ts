@@ -223,6 +223,19 @@ describe("the new-site rule", () => {
     const seeded = firstTokensOf(key, ownM)();
     expect(seeded?.tokens.map(token => token.name)).not.toContain("space.m");
     expect(seeded?.tokens).toHaveLength(11);
+    // A code name that writes the same CSS variable counts the same.
+    const dashed = firstTokensOf(key, {
+      tokens: {
+        tokens: [
+          {
+            name: "space-m",
+            kind: "dimension" as const,
+            values: { light: "20px" },
+          },
+        ],
+      },
+    })();
+    expect(dashed?.tokens.map(token => token.name)).not.toContain("space.m");
     // CONTROL: a host supplying other variables still seeds.
     expect(firstTokensOf(key, colour)()).toEqual({
       tokens: STARTER_DESIGN_VALUES,

@@ -124,6 +124,23 @@ describe("adding the starter values", () => {
     expect(names).toContain("radius.large");
   });
 
+  it("skips a value whose CSS variable another code name already writes", () => {
+    // `space-m` writes --site-space-m, as `space.m` would.
+    const site: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space-m",
+          label: "Custom gap",
+          kind: "dimension",
+          values: { light: "18px" },
+        },
+      ],
+    };
+    const { tokens, added } = addStarterValues(site, STARTER);
+    expect(added).toBe(11);
+    expect(tokens.tokens.map(token => token.name)).not.toContain("space.m");
+  });
+
   it("adds nothing to a site that already has them all", () => {
     expect(addStarterValues({ tokens: [...STARTER] }, STARTER).added).toBe(0);
   });
