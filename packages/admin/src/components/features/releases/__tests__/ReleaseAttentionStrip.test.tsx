@@ -19,6 +19,7 @@ import {
   createTestQueryClient,
   render,
   renderHook,
+  renderWithProviders,
   screen,
   waitFor,
   within,
@@ -166,8 +167,9 @@ describe("the Releases page's needs-attention strip", () => {
       expect(line("Autumn launch")).toHaveTextContent("1 document needs a fix")
     );
     expect(line("Spring sale")).toHaveTextContent("Missed its time");
+    // Asked of the stopped one only: an overdue release's reason is its time.
     expect(mocks.fetchReleasesReadiness).toHaveBeenCalledTimes(1);
-    expect(mocks.fetchReleasesReadiness).toHaveBeenCalledWith(["r-1", "r-2"]);
+    expect(mocks.fetchReleasesReadiness).toHaveBeenCalledWith(["r-1"]);
   });
 
   it("says a stopped release whose problems are gone needs only scheduling again", async () => {
@@ -203,11 +205,11 @@ describe("the Releases page's needs-attention strip", () => {
     );
   });
 
-  it("says no reason it cannot know, while the checks fail", async () => {
+  it("says no reason while the checks are on their way", async () => {
     mocks.fetchReleases.mockResolvedValue(
       answer([release("r-1", "Autumn launch", "blocked")])
     );
-    mocks.fetchReleasesReadiness.mockRejectedValue(new Error("offline"));
+    mocks.fetchReleasesReadiness.mockReturnValue(new Promise(() => {}));
     render(<ReleaseAttentionStrip zoneChoice={LONDON} />);
 
     const strip = await screen.findByRole("region", {
@@ -218,6 +220,39 @@ describe("the Releases page's needs-attention strip", () => {
     );
     expect(strip).toHaveTextContent(/Was due/);
     expect(strip).not.toHaveTextContent(/fix|Nothing stops/);
+  });
+
+  it("takes back a reason the checks can no longer vouch for, once they fail", async () => {
+    const client = createTestQueryClient();
+    mocks.fetchReleases.mockResolvedValue(
+      answer([release("r-1", "Autumn launch", "blocked")])
+    );
+    mocks.fetchReleasesReadiness.mockResolvedValue(
+      checks([{ releaseId: "r-1", hard: [hard("r-1", "m-1")] }])
+    );
+    renderWithProviders(<ReleaseAttentionStrip zoneChoice={LONDON} />, {
+      queryClient: client,
+    });
+
+    const strip = await screen.findByRole("region", {
+      name: "1 release needs attention",
+    });
+    await waitFor(() =>
+      expect(strip).toHaveTextContent("1 document needs a fix")
+    );
+    // The same checks asked again, and failing: the answer held from before
+    // is no longer what the checks say.
+    mocks.fetchReleasesReadiness.mockRejectedValue(new Error("offline"));
+    await client
+      .refetchQueries({ queryKey: ["release-page-readiness"] })
+      .catch(() => undefined);
+    await waitFor(() =>
+      expect(mocks.fetchReleasesReadiness).toHaveBeenCalledTimes(2)
+    );
+    await waitFor(() =>
+      expect(strip).not.toHaveTextContent("1 document needs a fix")
+    );
+    expect(strip).toHaveTextContent(/Was due/);
   });
 
   it("counts every release that needs attention, beyond the ones it names", async () => {

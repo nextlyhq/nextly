@@ -16,8 +16,9 @@
  * overdue release missed its time, which its state already says. While the
  * checks are on their way, or failed, no reason is given rather than a guess.
  *
- * It reads its times on the page's chosen clock, as the list and the board
- * below it do, so a release's time reads the same in the strip and the list.
+ * Its time line is the board's own for the Needs attention column, read on
+ * the page's chosen clock, so a release's time reads the same in the strip,
+ * the list and the board.
  *
  * Not drawn while nothing needs attention, nor while the read is on its way:
  * a strip that appears only to say "nothing" is noise above every visit. A
@@ -37,13 +38,12 @@ import {
 } from "@admin/hooks/queries/useReleases";
 import type { Release, ReleaseReadinessEntry } from "@admin/types/releases";
 
+import { releaseBoardWhen } from "./release-board";
 import {
   useReleaseZoneChoice,
-  zoneChoiceLabel,
   type ReleaseZoneChoice,
 } from "./release-calendar-zones";
 import { releaseRowStatus, summariseReadiness } from "./release-list";
-import { releaseTimeText } from "./release-time";
 import { ReleaseStatusBadge } from "./ReleaseListCells";
 import { useMinuteClock } from "./useMinuteClock";
 
@@ -111,12 +111,17 @@ export function ReleaseAttentionStrip({
   const ownZone = useReleaseZoneChoice();
   const zone = zoneChoice ?? ownZone;
   const now = useMinuteClock();
-  // The checks of the releases named, asked in one read, again whenever the
-  // strip's own read is; a release holding nothing has nothing to check.
+  // The checks of the stopped releases named, asked in one read, again
+  // whenever the strip's own read is. An overdue release's reason is its
+  // time, and a release holding nothing has nothing to check.
   const ids = useMemo(
     () =>
       (read.data?.items ?? [])
-        .filter(release => (release.memberCounts?.total ?? 0) > 0)
+        .filter(
+          release =>
+            release.state === "blocked" &&
+            (release.memberCounts?.total ?? 0) > 0
+        )
         .map(release => release.id),
     [read.data]
   );
@@ -126,9 +131,6 @@ export function ReleaseAttentionStrip({
 
   const checkOf = (id: string): ReleaseReadinessEntry | undefined =>
     checks.data?.items.find(entry => entry.releaseId === id);
-  // "your time" says nothing beside a time in a strip; another zone's name
-  // does, so it is named only when the page is read on another clock.
-  const zoneName = zone.zone === zone.reader ? null : zoneChoiceLabel(zone);
   const rows = read.data.items;
   const more = total - rows.length;
   const heading =
@@ -161,10 +163,7 @@ export function ReleaseAttentionStrip({
       <ul className="mt-2 flex flex-col gap-1.5">
         {rows.map(release => {
           const status = releaseRowStatus(release, "attention");
-          const due = releaseTimeText(release.scheduledAt, {
-            readerZone: zone.zone,
-            now,
-          });
+          const when = releaseBoardWhen(release, "attention", zone, now);
           const reason =
             status === "stopped" || status === "overdue"
               ? attentionReason(
@@ -185,13 +184,10 @@ export function ReleaseAttentionStrip({
               >
                 {release.title}
               </Link>
-              {due ? (
-                <span className="text-muted-foreground">
-                  <span aria-hidden="true">· </span>
-                  Was due <span className="tabular-nums">{due.local}</span>
-                  {zoneName ? ` ${zoneName}` : null}
-                </span>
-              ) : null}
+              <span className="text-muted-foreground">
+                <span aria-hidden="true">· </span>
+                {when}
+              </span>
               {reason ? (
                 <span className="text-foreground">
                   <span aria-hidden="true">· </span>
