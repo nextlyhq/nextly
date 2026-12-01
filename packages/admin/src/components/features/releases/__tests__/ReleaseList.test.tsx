@@ -209,6 +209,24 @@ describe("the release list's tabs", () => {
     expect(screen.getByRole("tab", { name: "Done (12)" })).toBeTruthy();
   });
 
+  it("names each tab with words that hold what it shows", () => {
+    render(<ListOnPage />);
+    // A tab's spoken name must contain its visible words (WCAG 2.5.3), so a
+    // person saying what they see reaches it: read as axe reads both, with
+    // punctuation set aside and runs of space as one.
+    const words = (text: string | null) =>
+      (text ?? "")
+        .replace(/[()]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(words(tab.getAttribute("aria-label"))).toContain(
+        words(tab.textContent)
+      );
+    }
+  });
+
   it("opens on Upcoming and asks for its first page of twenty", () => {
     render(<ListOnPage />);
     expect(

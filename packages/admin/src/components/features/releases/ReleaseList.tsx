@@ -336,6 +336,9 @@ function TabLabel({
       ) : null}
       {count === undefined ? null : (
         <>
+          {/* A space between the label and its count, which the tab's flex
+              layout does not draw: without it the tab's words run together
+              ("Upcoming3") and no longer match its spoken name. */}{" "}
           <span
             aria-hidden
             className={cn(
