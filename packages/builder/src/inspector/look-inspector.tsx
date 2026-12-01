@@ -235,6 +235,28 @@ function LookPlace({
   );
 }
 
+/**
+ * The blocks on this page the edit reaches, marked on the canvas while the
+ * look is edited. Over the page as the canvas draws it, components composed
+ * in, so a block a placement draws is marked too. Keyed as JSON, which
+ * spells any id.
+ */
+function useReachMarks(
+  canvasRoot: HTMLElement | null | undefined,
+  editor: EditorState,
+  library: readonly NamedClass[],
+  look: BlockLookRow
+): void {
+  const reachKey = JSON.stringify([
+    ...lookReach(editor.composed() ?? editor.document, library, look),
+  ]);
+  React.useEffect(() => {
+    if (canvasRoot === null || canvasRoot === undefined) return;
+    markLookReach(canvasRoot, new Set(JSON.parse(reachKey) as string[]));
+    return () => markLookReach(canvasRoot, null);
+  }, [canvasRoot, reachKey]);
+}
+
 export function LookInspector({
   editor,
   look,
@@ -253,17 +275,7 @@ export function LookInspector({
     read !== undefined && read.kind === "shared" && look.sharedId
       ? { ...read, readOnly: SHARED_ID_REASON }
       : read;
-  // The blocks on this page the edit reaches, marked while the look is edited.
-  // Over the page as the canvas draws it, components composed in, so a block
-  // a placement draws is marked too. Keyed as JSON, which spells any id.
-  const reachKey = JSON.stringify([
-    ...lookReach(editor.composed() ?? editor.document, library, look),
-  ]);
-  React.useEffect(() => {
-    if (canvasRoot === null || canvasRoot === undefined) return;
-    markLookReach(canvasRoot, new Set(JSON.parse(reachKey) as string[]));
-    return () => markLookReach(canvasRoot, null);
-  }, [canvasRoot, reachKey]);
+  useReachMarks(canvasRoot, editor, library, look);
   const stand = React.useMemo(
     () => standInEditor(editor, look.blockType),
     [editor, look.blockType]
