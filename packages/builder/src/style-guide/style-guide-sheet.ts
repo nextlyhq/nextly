@@ -5,8 +5,9 @@
  * each item outlined in the editor's accent under the pointer and the
  * keyboard, as the sample's current tile is.
  *
- * The labels around the samples are set in the system's face, not the
- * site's: they name the kit, they aren't part of it.
+ * The guide sets no face of its own on the page: its names and the samples
+ * inherit the site's, as the agreed design draws them and as a block on the
+ * canvas inherits it; only the section headings are in the system's face.
  *
  * @module style-guide/style-guide-sheet
  */
@@ -26,14 +27,13 @@ export function styleGuideSheet(tokenPrefix: string | undefined): string {
   return `
 html, body { margin: 0; background: ${ground}; }
 .nx-guide { padding: 8px 28px 40px; background: ${ground}; color: ${ink}; }
-.nx-guide, .nx-guide__label { font-family: system-ui, sans-serif; }
 .nx-guide__section { padding-top: 22px; }
 .nx-guide__section > h2 {
   margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid ${line};
   font: 600 11px/1 system-ui, sans-serif; letter-spacing: .06em;
   text-transform: uppercase; color: ${muted};
 }
-.nx-guide__group-head { margin: 16px 0 8px; font: 600 12.5px/1.2 system-ui, sans-serif; }
+.nx-guide__group-head { margin: 16px 0 8px; font-weight: 600; font-size: 12.5px; line-height: 1.2; }
 .nx-guide__item {
   display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: inherit;
