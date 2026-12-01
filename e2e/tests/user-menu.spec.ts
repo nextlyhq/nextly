@@ -8,6 +8,11 @@
  * gives focus back to the avatar. Help sits directly above the avatar, and on
  * a phone at the menu drawer's foot.
  *
+ * The suite's playground loads a fixture plugin that places one item, "What's
+ * new", in the person's menu, under its own divider after the theme row. The
+ * keyboard walk passes it, and the menu's height without plugin items is
+ * measured by taking that row and its divider away.
+ *
  * @module tests/user-menu.spec
  */
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -51,9 +56,32 @@ for (const viewport of [
     ).toBeVisible();
     const box = await menu.boundingBox();
     expect(box, "the menu is drawn").not.toBeNull();
-    // About 220px: four rows and a divider, never the ten rows it had.
-    expect(box!.height).toBeGreaterThanOrEqual(180);
-    expect(box!.height).toBeLessThanOrEqual(240);
+    // POSITIVE CONTROL: the fixture's item is in the menu.
+    await expect(
+      menu.getByRole("menuitem", { name: "What's new" })
+    ).toBeVisible();
+    // The plugins' part: from the divider before the plugin row (and the
+    // divider's margin above) to the bottom of the row.
+    const pluginPart = await menu.evaluate(element => {
+      const rows = Array.from(
+        element.querySelectorAll('[role="separator"], [role^="menuitem"]')
+      );
+      const plugin = rows.find(row => row.textContent?.includes("What's new"));
+      const divider = plugin ? rows[rows.indexOf(plugin) - 1] : undefined;
+      if (!plugin || divider?.getAttribute("role") !== "separator") return null;
+      const marginTop = parseFloat(getComputedStyle(divider).marginTop);
+      return (
+        plugin.getBoundingClientRect().bottom -
+        divider.getBoundingClientRect().top +
+        marginTop
+      );
+    });
+    expect(pluginPart, "a divider stands before the plugin row").not.toBeNull();
+    const withoutPlugins = box!.height - pluginPart!;
+    // About 220px without plugin items: four rows and a divider, never the
+    // ten rows it had.
+    expect(withoutPlugins).toBeGreaterThanOrEqual(180);
+    expect(withoutPlugins).toBeLessThanOrEqual(240);
     // Inside the window, whole.
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
@@ -79,9 +107,10 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
         document.activeElement?.getAttribute("aria-label") ??
         document.activeElement?.textContent?.trim()
     );
-  // Opened from the keyboard, the first row has focus; Down walks the rest.
+  // Opened from the keyboard, the first row has focus; Down walks the rest,
+  // the fixture plugin's item included.
   const walked: (string | undefined)[] = [await focusedName()];
-  for (let step = 0; step < 4; step += 1) {
+  for (let step = 0; step < 5; step += 1) {
     await page.keyboard.press("ArrowDown");
     walked.push(await focusedName());
   }
@@ -90,13 +119,12 @@ test("the person's menu by keyboard: every row, the theme group by arrows, Escap
     "Light",
     "Dark",
     "System",
+    "What's new",
     "Sign out",
   ]);
 
   // Back to Light, then across the theme group with Right, wrapping.
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowUp");
   expect(await focusedName()).toBe("Light");
   await page.keyboard.press("ArrowRight");
   expect(await focusedName()).toBe("Dark");

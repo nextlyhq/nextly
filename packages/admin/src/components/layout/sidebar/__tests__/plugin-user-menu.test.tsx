@@ -229,6 +229,16 @@ describe("plugins' items in the person's menu", () => {
     expect(link.getAttribute("href")).toBe("https://status.example.com");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link).toHaveAccessibleDescription("Opens in a new tab");
+  });
+
+  it("describes no admin path as leaving the admin", async () => {
+    const user = userEvent.setup();
+    renderMenu([SUPPORT]);
+    await user.click(trigger());
+    const link = screen.getByRole("menuitem", { name: "Support desk" });
+    expect(link.getAttribute("target")).toBeNull();
+    expect(link).not.toHaveAccessibleDescription();
   });
 
   it("runs an action through the declared-action runner on no rows, and closes the menu", async () => {

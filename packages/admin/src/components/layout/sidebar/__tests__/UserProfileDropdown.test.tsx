@@ -221,6 +221,16 @@ describe("the person's menu by keyboard", () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it("reaches a theme button by typing its first letter, as any other row", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    trigger().focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("d");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Dark");
+  });
+
   it("leaves the page announced while the menu is open, and closes on a click outside", async () => {
     const user = userEvent.setup();
     renderMenu();

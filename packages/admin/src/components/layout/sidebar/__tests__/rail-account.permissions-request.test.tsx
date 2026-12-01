@@ -89,12 +89,8 @@ vi.mock("@admin/hooks/useDashboardUser", () => ({
 vi.mock("@admin/hooks/useLogout", () => ({
   useLogout: () => () => {},
 }));
-vi.mock("../UserProfileDropdown", () => ({
-  UserProfileDropdown: () => <div data-testid="account-menu" />,
-}));
-vi.mock("../RailHelp", () => ({
-  RailHelp: () => <div data-testid="help" />,
-}));
+// Help and the account menu are the real ones, so a permissions read added
+// to either would be counted here too.
 
 import { RailAccount } from "../RailAccount";
 
@@ -118,7 +114,10 @@ describe("the rail's account foot on a cold load", () => {
     );
 
     expect(await screen.findByRole("button", { name: "Inbox" })).toBeVisible();
-    expect(screen.getByTestId("account-menu")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Help" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "User profile menu" })
+    ).toBeVisible();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(server.asked).not.toContain("/me/permissions");
   });
@@ -136,11 +135,13 @@ describe("the rail's account foot on a cold load", () => {
     );
 
     // Drawn, and drawn again, as the shell redraws it.
+    const avatar = () =>
+      screen.findByRole("button", { name: "User profile menu" });
     const { unmount } = render(foot);
-    expect(await screen.findByTestId("account-menu")).toBeInTheDocument();
+    expect(await avatar()).toBeInTheDocument();
     unmount();
     render(foot);
-    expect(await screen.findByTestId("account-menu")).toBeInTheDocument();
+    expect(await avatar()).toBeInTheDocument();
     await waitFor(() => expect(client.isFetching()).toBe(0));
 
     expect(server.asked).not.toContain("/me/permissions");

@@ -20,7 +20,7 @@ import {
   DialogTitle,
   DropdownMenuItem,
 } from "@nextlyhq/ui";
-import { useCallback, useRef, useState, type JSX } from "react";
+import { useCallback, useId, useRef, useState, type JSX } from "react";
 
 import { runDeclaredAction } from "@admin/components/features/entries/EntryList/declared-actions";
 import { resolveIconName } from "@admin/components/features/widgets/archetypes/icon";
@@ -50,19 +50,32 @@ function LinkItem({
   to: string;
 }): JSX.Element {
   const external = isExternalHref(to);
+  // Described as leaving the admin, as the help links beside it are.
+  const newTabNote = useId();
   return (
     <DropdownMenuItem asChild className="cursor-pointer text-sm">
       <Link
         href={to}
-        {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        {...(external
+          ? {
+              target: "_blank",
+              rel: "noopener noreferrer",
+              "aria-describedby": newTabNote,
+            }
+          : {})}
       >
         <ItemIcon name={item.icon} />
         {item.label}
         {external && (
-          <ExternalLink
-            className="ml-auto h-3.5 w-3.5 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <>
+            <ExternalLink
+              className="ml-auto h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span id={newTabNote} hidden>
+              Opens in a new tab
+            </span>
+          </>
         )}
       </Link>
     </DropdownMenuItem>

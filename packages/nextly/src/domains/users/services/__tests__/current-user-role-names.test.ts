@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** The role service the profile asks for names, watched. */
 const roles = vi.hoisted(() => ({
-  listUserRoleNames: vi.fn(async (_userId: string) => ["Admin", "Editor"]),
+  listUserRoleNames: vi.fn(async (_userId: string) => ["Editor", "", "Admin"]),
 }));
 vi.mock("../../../../services/service-container-for", () => ({
   serviceContainerFor: async () => ({ userRoles: roles }),
@@ -24,22 +24,25 @@ const ADA = {
   roles: ["role-1", "role-2"],
 };
 
+const warn = vi.fn();
+
 function accountService(): UserAccountService {
   // A database the profile never reaches: the user read and the role names
   // are both replaced, and only the dialect is asked for at construction.
   return new UserAccountService(
     { getCapabilities: () => ({ dialect: "sqlite" as const }) } as never,
-    { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never
+    { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() } as never
   );
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
+  warn.mockReset();
   roles.listUserRoleNames.mockClear();
 });
 
 describe("the current user's profile", () => {
-  it("carries their roles' names, and keeps their role ids as they were", async () => {
+  it("carries their roles' names, in one order and none unnamed, and keeps their role ids as they were", async () => {
     vi.spyOn(UserQueryService.prototype, "getUserById").mockResolvedValue(
       ADA as never
     );
@@ -62,5 +65,9 @@ describe("the current user's profile", () => {
 
     expect(profile.roleNames).toEqual([]);
     expect(profile.name).toBe("Ada");
+    expect(warn).toHaveBeenCalledWith(
+      "The current user's role names could not be read.",
+      expect.objectContaining({ userId: "u-1", error: "db down" })
+    );
   });
 });

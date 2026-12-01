@@ -68,14 +68,21 @@ export function ThemeChoice(): ReactElement {
               aria-checked={chosen}
               aria-label={label}
               title={label}
+              // Its words, which the icon alone lacks, so typing a letter in
+              // the menu reaches it as it reaches every other row.
+              textValue={label}
               // Kept open: the person sees the theme change under the menu.
               onSelect={event => {
                 event.preventDefault();
                 setTheme(value);
               }}
+              // The chosen one keeps its fill and an outline while focused,
+              // so the current theme reads apart from the focused one in
+              // both schemes, and not by colour alone.
               className={cn(
                 "flex h-7 w-8 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground",
-                chosen && "bg-accent text-foreground"
+                chosen &&
+                  "bg-accent text-foreground ring-1 ring-inset ring-ring data-[highlighted]:bg-accent"
               )}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />

@@ -117,15 +117,22 @@ export class UserAccountService extends BaseService {
   }
 
   /**
-   * The names of the roles a user holds now. Empty when they cannot be read,
-   * as `getUserById` leaves `roles` empty then: the profile is still
-   * answered, and only the role is missing beside the email.
+   * The names of the roles a user holds now, in alphabetical order so they
+   * read the same on every request and database, and without an unnamed
+   * one. Empty when they cannot be read, as `getUserById` leaves `roles`
+   * empty then: the profile is still answered, only the role is missing
+   * beside the email, and the failure is logged.
    */
   private async roleNamesOf(userId: number | string): Promise<string[]> {
     try {
       const services = await serviceContainerFor(this.adapter);
-      return await services.userRoles.listUserRoleNames(String(userId));
-    } catch {
+      const names = await services.userRoles.listUserRoleNames(String(userId));
+      return names.filter(name => name !== "").sort();
+    } catch (error) {
+      this.logger.warn("The current user's role names could not be read.", {
+        userId: String(userId),
+        error: error instanceof Error ? error.message : String(error),
+      });
       return [];
     }
   }
