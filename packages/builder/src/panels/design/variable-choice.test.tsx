@@ -26,7 +26,12 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { SiteVariable } from "../../styles/style-colour";
-import { unlinkedValue, VariableChip, VariableChoice } from "./variable-choice";
+import {
+  OpenDesignTabContext,
+  unlinkedValue,
+  VariableChip,
+  VariableChoice,
+} from "./variable-choice";
 
 afterEach(cleanup);
 
@@ -60,8 +65,8 @@ const leafOf = (property: string): StyleLeaf => {
 
 const FONT_SIZE = leafOf("fontSize");
 const OPACITY = leafOf("opacity");
-/** A length with no family of its own, so every length is offered there. */
-const WIDTH = leafOf("width");
+/** A gap, which offers the spacing values. */
+const GAP = leafOf("gap");
 
 const TOKENS: SiteTokenSet = {
   tokens: [
@@ -71,8 +76,9 @@ const TOKENS: SiteTokenSet = {
   ],
 };
 
-const trigger = (label = "Font size"): HTMLElement =>
-  screen.getByRole("button", { name: `Variables for ${label}` });
+/** The saved-values button: "◇ 4", named "Saved spacing (4)". */
+const trigger = (): HTMLElement =>
+  screen.getByRole("button", { name: /^Saved .+ \(\d+\)$/ });
 
 describe("the variables menu of a field with no menu of its own", () => {
   it("opens the variables by name, each with its value", () => {
@@ -174,18 +180,30 @@ describe("the variables menu of a field with no menu of its own", () => {
   it("draws a length as a bar scaled to it, capped", () => {
     render(
       <VariableChoice
-        leaf={WIDTH}
+        leaf={GAP}
+        tokens={TOKENS}
+        current={undefined}
+        label="Gap"
+        onPick={vi.fn()}
+      />
+    );
+    fireEvent.click(trigger());
+    const bar = screen
+      .getByRole("option", { name: "Sm 8px" })
+      .querySelector(".nx-variable-choice__bar") as HTMLElement;
+    expect(bar.style.inlineSize).toBe("8px");
+    cleanup();
+    // A content width, on the field it is offered on.
+    render(
+      <VariableChoice
+        leaf={leafOf("width")}
         tokens={TOKENS}
         current={undefined}
         label="Width"
         onPick={vi.fn()}
       />
     );
-    fireEvent.click(trigger("Width"));
-    const bar = screen
-      .getByRole("option", { name: "Sm 8px" })
-      .querySelector(".nx-variable-choice__bar") as HTMLElement;
-    expect(bar.style.inlineSize).toBe("8px");
+    fireEvent.click(trigger());
     const wide = screen
       .getByRole("option", { name: "Content width 72rem" })
       .querySelector(".nx-variable-choice__bar") as HTMLElement;
@@ -193,38 +211,36 @@ describe("the variables menu of a field with no menu of its own", () => {
   });
 
   it("opens on the first row drawn, and the arrows follow the drawn order", () => {
-    // Grouped as Design groups them, so the order drawn is not the order the
-    // site lists them in: the engine's own Content width comes first there
-    // and is drawn last, under Other.
+    // Split by what suits the field, so the order drawn is not the order the
+    // site lists them in: a gap's own values first, under Suggested, and the
+    // site's Sm, named for no use, under More.
     render(
       <VariableChoice
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={TOKENS}
         current={undefined}
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
       />
     );
-    fireEvent.click(trigger("Width"));
+    fireEvent.click(trigger());
     const drawn = screen
       .getAllByRole("option")
       .map(option => option.textContent ?? "");
-    // The type sizes first, the engine's built-in heading sizes leading, and
-    // the engine's own Content width under Other, late, though the site's
-    // list starts with it.
-    expect(drawn.slice(0, 2)).toEqual(["H1 2.25rem", "H2 1.75rem"]);
-    expect(drawn.indexOf("Content width 72rem")).toBeGreaterThan(
-      drawn.indexOf("Sm 8px")
-    );
+    const suggested = within(screen.getByRole("group", { name: "Suggested" }))
+      .getAllByRole("option")
+      .map(option => option.textContent ?? "");
+    expect(drawn.slice(0, suggested.length)).toEqual(suggested);
+    expect(drawn.indexOf("Sm 8px")).toBeGreaterThanOrEqual(suggested.length);
     const selected = (): string | null =>
       screen
         .getAllByRole("option")
         .find(option => option.getAttribute("aria-selected") === "true")
         ?.textContent ?? null;
-    expect(selected()).toBe("H1 2.25rem");
+    expect(selected()).toBe(drawn[0]);
     const list = screen.getByRole("listbox", { name: "Variables" });
     fireEvent.keyDown(list, { key: "ArrowDown" });
-    expect(selected()).toBe("H2 1.75rem");
+    expect(selected()).toBe(drawn[1]);
     fireEvent.keyDown(list, { key: "End" });
     expect(selected()).toBe(drawn.at(-1));
     fireEvent.keyDown(list, { key: "ArrowUp" });
@@ -234,14 +250,14 @@ describe("the variables menu of a field with no menu of its own", () => {
   it("opens on the variable the field holds, wherever it is drawn", () => {
     render(
       <VariableChoice
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={TOKENS}
         current="space.sm"
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
       />
     );
-    fireEvent.click(trigger("Width"));
+    fireEvent.click(trigger());
     expect(
       screen
         .getByRole("option", { name: "Sm 8px" })
@@ -249,7 +265,7 @@ describe("the variables menu of a field with no menu of its own", () => {
     ).toBe("true");
   });
 
-  it("is a value menu's chevron, never a ◇", () => {
+  it("is a ◇ with how many saved values fit, named for what they are", () => {
     render(
       <VariableChoice
         leaf={FONT_SIZE}
@@ -260,11 +276,74 @@ describe("the variables menu of a field with no menu of its own", () => {
       />
     );
     const menu = trigger();
-    expect(menu.textContent).toBe("");
-    expect(menu.querySelector(".lucide-chevron-down")).not.toBeNull();
+    const count = /^◇ (\d+)$/.exec(menu.textContent ?? "")?.[1];
+    expect(count).toBeDefined();
+    expect(menu.getAttribute("aria-label")).toBe(
+      `Saved type sizes (${String(count)})`
+    );
+    // An icon is never the ◇: it is the button's own words.
     expect(menu.querySelector(".lucide-diamond")).toBeNull();
     // Always drawn as it is: nothing marks it to be hidden until hover.
-    expect(menu.className).toBe("nx-variable-menu");
+    expect(menu.className).toBe("nx-variable-menu nx-saved-values");
+    // The count is the list's.
+    fireEvent.click(menu);
+    expect(
+      within(screen.getByRole("listbox", { name: "Variables" })).getAllByRole(
+        "option"
+      )
+    ).toHaveLength(Number(count));
+  });
+
+  it("is described by the field it fills, so like buttons are told apart", () => {
+    // Four padding sides' buttons share their name, "Saved spacing (n)".
+    render(
+      <VariableChoice
+        leaf={GAP}
+        tokens={TOKENS}
+        current={undefined}
+        label="Row gap"
+        onPick={vi.fn()}
+      />
+    );
+    const id = trigger().getAttribute("aria-describedby");
+    expect(id === null ? null : document.getElementById(id)?.textContent).toBe(
+      "Row gap"
+    );
+  });
+
+  it("is not drawn where no saved value fits the field", () => {
+    const { container } = render(
+      <VariableChoice
+        leaf={leafOf("letterSpacing")}
+        tokens={TOKENS}
+        current={undefined}
+        label="Letter spacing"
+        onPick={vi.fn()}
+      />
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("ends the list with the way to Design's tab the values are kept on", () => {
+    const open = vi.fn();
+    render(
+      <OpenDesignTabContext.Provider value={open}>
+        <VariableChoice
+          leaf={GAP}
+          tokens={TOKENS}
+          current={undefined}
+          label="Gap"
+          onPick={vi.fn()}
+        />
+      </OpenDesignTabContext.Provider>
+    );
+    fireEvent.click(trigger());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Manage in Design › Spacing" })
+    );
+    expect(open).toHaveBeenCalledWith("spacing");
+    // The list closes as Design opens.
+    expect(screen.queryByRole("listbox", { name: "Variables" })).toBeNull();
   });
 
   it("searches once the list is long", () => {
@@ -277,14 +356,14 @@ describe("the variables menu of a field with no menu of its own", () => {
     };
     render(
       <VariableChoice
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={many}
         current={undefined}
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
       />
     );
-    fireEvent.click(trigger("Width"));
+    fireEvent.click(trigger());
     const search = screen.getByRole("combobox", { name: "Search variables" });
     fireEvent.change(search, { target: { value: "step 3" } });
     expect(
@@ -368,16 +447,16 @@ describe("the chip a held variable shows", () => {
   it("says what the variable is in its tooltip: kind, name, value and CSS name", async () => {
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={XL}
         identity="space.xl"
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
         onUnlink={vi.fn()}
       />
     );
     const name = screen.getByRole("button", {
-      name: "Variables for Width: XL",
+      name: "Variables for Gap: XL",
     });
     expect(await tooltipOf(name)).toBe(
       "Spacing variable XL · 64px · --site-space-xl"
@@ -390,17 +469,17 @@ describe("the chip a held variable shows", () => {
   it("names the CSS property with the site's own prefix", async () => {
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={{ ...XL, prefix: "--acme-" }}
         identity="space.xl"
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
         onUnlink={vi.fn()}
       />
     );
     expect(
       await tooltipOf(
-        screen.getByRole("button", { name: "Variables for Width: XL" })
+        screen.getByRole("button", { name: "Variables for Gap: XL" })
       )
     ).toBe("Spacing variable XL · 64px · --acme-space-xl");
   });
@@ -409,15 +488,15 @@ describe("the chip a held variable shows", () => {
     const onUnlink = vi.fn();
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={XL}
         identity="space.xl"
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
         onUnlink={onUnlink}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: "Unlink Width" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Gap" }));
     expect(onUnlink.mock.calls).toEqual([["64px"]]);
   });
 
@@ -425,17 +504,17 @@ describe("the chip a held variable shows", () => {
     const onUnlink = vi.fn();
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={XL}
         identity="space.xl"
         times={0.75}
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
         onUnlink={onUnlink}
       />
     );
     expect(screen.getByRole("group").textContent).toContain("XL × 0.75");
-    fireEvent.click(screen.getByRole("button", { name: "Unlink Width" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Gap" }));
     expect(onUnlink.mock.calls).toEqual([["48px"]]);
   });
 
@@ -443,16 +522,16 @@ describe("the chip a held variable shows", () => {
     const onPick = vi.fn();
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={XL}
         identity="space.xl"
-        label="Width"
+        label="Gap"
         onPick={onPick}
         onUnlink={vi.fn()}
       />
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Variables for Width: XL" })
+      screen.getByRole("button", { name: "Variables for Gap: XL" })
     );
     expect(
       screen
@@ -530,14 +609,14 @@ describe("a fluid variable in the list and on the chip", () => {
   it("lists it as Fluid with a fluid bar, its whole value on hover", () => {
     render(
       <VariableChoice
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={FLUID}
         current={undefined}
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
       />
     );
-    fireEvent.click(trigger("Width"));
+    fireEvent.click(trigger());
     const row = screen.getByRole("option", { name: "Gutter fluid Fluid" });
     expect(row.title).toBe("Gutter fluid clamp(1rem, 4vw, 3rem)");
     expect(
@@ -565,20 +644,20 @@ describe("a fluid variable in the list and on the chip", () => {
   it("puts the whole value in the chip's tooltip, where the chip says Fluid", async () => {
     render(
       <VariableChip
-        leaf={WIDTH}
+        leaf={GAP}
         tokens={FLUID}
         identity="space.gutter-fluid"
-        label="Width"
+        label="Gap"
         onPick={vi.fn()}
         onUnlink={vi.fn()}
       />
     );
-    const chip = screen.getByRole("group", { name: "Width" });
+    const chip = screen.getByRole("group", { name: "Gap" });
     expect(chip.textContent).toBe("Gutter fluid Fluid");
     expect(
       await tooltipOf(
         screen.getByRole("button", {
-          name: "Variables for Width: Gutter fluid",
+          name: "Variables for Gap: Gutter fluid",
         })
       )
     ).toBe(

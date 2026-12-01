@@ -15,7 +15,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -23,18 +25,14 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import {
-  focusVariableAfterPick,
-  pickedVariable,
-  useOfferedVariables,
-  VariableSelectItems,
-} from "../../panels/design/variable-choice";
-import type { SiteVariable } from "../../styles/style-colour";
+import { UNIT_MENU_WORDS } from "../../editor-words";
+import { VariableChoice } from "../../panels/design/variable-choice";
 import type { StyleControl } from "../../styles/style-controls";
 import {
   CSS_NUMBER,
   measurementOf,
   measurementOfText,
+  pxReadingOf,
   scrubbedValue,
   scrubOrigin,
   steppedValue,
@@ -148,8 +146,8 @@ export function NumericField({
    */
   seed?: string | undefined;
   /**
-   * Whether its unit menu lists the site's variables first; a spacing
-   * side's popover lists them as its presets instead.
+   * Whether the field offers the site's saved values beside it (the ◇); a
+   * spacing side's popover lists them as its presets instead.
    */
   offerVariables?: boolean;
   /**
@@ -217,20 +215,14 @@ export function NumericField({
   const hold = useHeldBlur(storedText(stored));
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
-    // None in a side of the box, or where the caller lists them itself.
-    offered: offerVariables && !compact,
-    control,
-    tokens,
     showUnits,
     suffix,
-    hold,
     // A unit picked straight after typing finishes the same edit: one undo
     // step takes the number and its unit back together.
     chooseUnit: choice => {
       live.join(() => unitMenu.choose(choice));
       live.end();
     },
-    onCommit,
   });
   // A stored unit the candidate list does not carry — `ch`, or an uppercase
   // `PX` the validator folds — is live and compiles while matching no item, and
@@ -300,7 +292,45 @@ export function NumericField({
         keywords={keywords}
         draft={draft}
       />
+      {showUnits && !unitMenu.isKeyword ? (
+        // An empty field reads out the value reaching it, which it shows.
+        <PxReading
+          draft={draft === "" ? (inheritedHint ?? "") : draft}
+          unit={unit}
+        />
+      ) : null}
+      {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
+          one, the saved values that fit the field, where any do: "◇ 4".
+          None in a side of the box, or where the caller lists them itself. */}
+      {offerVariables && !compact ? (
+        <VariableChoice
+          leaf={control.leaf}
+          tokens={tokens}
+          current={undefined}
+          label={actionName}
+          onPick={identity => onCommit({ $token: identity })}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * A value in rem or em read in px beside its unit, "· 36 px" after "2.25"
+ * and "rem", so a size written relative to the text reads as the size the
+ * page draws at the site's root. Nothing for any other unit.
+ */
+function PxReading({
+  draft,
+  unit,
+}: {
+  draft: string;
+  unit: string;
+}): React.JSX.Element | null {
+  const px = pxReadingOf(draft, unit);
+  if (px === undefined) return null;
+  return (
+    <span className="nx-style-inspector__px-reading">{`· ${String(px)} px`}</span>
   );
 }
 
@@ -320,70 +350,37 @@ function typedWrite(
   };
 }
 
-/** No variables, as one value, for a field that offers none. */
-const NO_VARIABLES: readonly SiteVariable[] = Object.freeze([]);
-
 /**
- * What a numeric field's value menu holds and shows: the site's variables
- * the field takes, first, where it offers them; the unit in its trigger
- * while units are listed, and nothing there while only variables are; and
- * what a choice does: a unit or keyword goes to the unit's own choice, a
- * variable is stored as `{ $token }`, the field becoming its chip.
+ * What a numeric field's unit menu shows: the unit in its trigger while units
+ * are listed, and what a choice does, which is the unit's own choice. The
+ * site's saved values are never in it: they have the ◇ beside the field.
  */
 function useValueMenu({
-  offered,
-  control,
-  tokens,
   showUnits,
   suffix,
-  hold,
   chooseUnit,
-  onCommit,
 }: {
-  offered: boolean;
-  control: StyleControl;
-  tokens: SiteTokenSet | undefined;
   showUnits: boolean;
   suffix: { value: string; placeholder: string };
-  hold: ReturnType<typeof useHeldBlur>;
   chooseUnit: (choice: string) => void;
-  onCommit: (value: StyleValue | null) => CommitOutcome;
 }): {
-  variables: readonly SiteVariable[];
   value: string;
   placeholder: string;
   choose: (choice: string) => void;
 } {
-  const variables = useOfferedVariables(control.leaf, tokens);
   const shown = showUnits ? suffix : { value: "", placeholder: "" };
-  return {
-    variables: offered ? variables : NO_VARIABLES,
-    ...shown,
-    choose: choice => {
-      const identity = pickedVariable(choice);
-      if (identity === undefined) {
-        chooseUnit(choice);
-        return;
-      }
-      // The field becomes the variable's chip, and its menu goes with it.
-      focusVariableAfterPick(hold.trigger.current);
-      onCommit({ $token: identity });
-    },
-  };
+  return { ...shown, choose: chooseUnit };
 }
 
 /**
- * A length field's value menu: the site's variables it takes first ("Your
- * spacing", "Your sizes"), then its units, a stored unit it doesn't list, and
- * its keywords after a line.
+ * A length field's unit menu: its units, a stored unit it doesn't list, and
+ * its keywords after a line. Units only, never saved values.
  *
  * The units are listed only where a choice of one could act. Over a value
- * they cannot act on (`calc()`, an inherited `auto`) the menu still opens on
- * the variables, the one way to them; with neither, nothing is drawn.
+ * they cannot act on (`calc()`, an inherited `auto`) nothing is drawn.
  */
 function UnitMenu({
   unitsShown,
-  variables,
   value,
   placeholder,
   hold,
@@ -398,7 +395,6 @@ function UnitMenu({
   draft,
 }: {
   unitsShown: boolean;
-  variables: readonly SiteVariable[];
   value: string;
   placeholder: string;
   hold: ReturnType<typeof useHeldBlur>;
@@ -412,7 +408,7 @@ function UnitMenu({
   keywords: readonly string[];
   draft: string;
 }): React.JSX.Element | null {
-  if (!unitsShown && variables.length === 0) return null;
+  if (!unitsShown) return null;
   return (
     <Select
       // The empty string, never `undefined`. Radix reads `""` as "no
@@ -429,11 +425,7 @@ function UnitMenu({
         ref={hold.trigger}
         onBlur={hold.onTriggerBlur}
         className="nx-style-inspector__unit"
-        // Named for what it changes: the unit where units are listed, the
-        // variable where only variables are.
-        aria-label={
-          unitsShown ? `Unit for ${actionName}` : `Variables for ${actionName}`
-        }
+        aria-label={`Unit for ${actionName}`}
         // A unit change can be refused — a document at its byte limit, a
         // value the validator rejects — and the message that explains it is
         // rendered once for the field. Pointed at from HERE as well as from
@@ -446,7 +438,6 @@ function UnitMenu({
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent ref={hold.content}>
-        <VariableSelectItems offered={variables} before={unitsShown} />
         <UnitItems
           shown={unitsShown}
           extraUnit={extraUnit}
@@ -460,9 +451,48 @@ function UnitMenu({
   );
 }
 
+/** The units an author reaches for first, listed above "More". */
+const FIRST_UNITS: readonly string[] = ["px", "%"];
+
+/** The widths, whose menus list Fit content first too. */
+const WIDTH_PROPERTIES: ReadonlySet<string> = new Set([
+  "width",
+  "min-width",
+  "max-width",
+]);
+
 /**
- * A unit menu's own choices: a stored unit it doesn't list, its units, and
- * its keywords after a line. Nothing where no unit choice could act.
+ * A unit menu's choices by how often an author reaches for them: px, %,
+ * Auto and, on a width, Fit content first; the other units under "More";
+ * the other keywords after a line. Each only where the field takes it, in
+ * the order the field lists them.
+ */
+function unitMenuGroups(
+  units: readonly string[],
+  keywords: readonly string[],
+  cssProperty: string
+): {
+  readonly first: readonly string[];
+  readonly firstKeywords: readonly string[];
+  readonly more: readonly string[];
+  readonly otherKeywords: readonly string[];
+} {
+  const common = WIDTH_PROPERTIES.has(cssProperty)
+    ? ["auto", "fit-content"]
+    : ["auto"];
+  const firstKeywords = common.filter(keyword => keywords.includes(keyword));
+  return {
+    first: units.filter(unit => FIRST_UNITS.includes(unit)),
+    firstKeywords,
+    more: units.filter(unit => !FIRST_UNITS.includes(unit)),
+    otherKeywords: keywords.filter(keyword => !firstKeywords.includes(keyword)),
+  };
+}
+
+/**
+ * A unit menu's own choices: a stored unit it doesn't list, then its units
+ * and keywords as {@link unitMenuGroups} orders them. Nothing where no unit
+ * choice could act.
  */
 function UnitItems({
   shown,
@@ -480,22 +510,57 @@ function UnitItems({
   draft: string;
 }): React.JSX.Element | null {
   if (!shown) return null;
+  const groups = unitMenuGroups(units, keywords, cssProperty);
   return (
     <>
       {extraUnit === null ? null : (
         <SelectItem value={extraUnit}>{extraUnit}</SelectItem>
       )}
-      {units.map(choice => (
+      {groups.first.map(choice => (
         <SelectItem key={choice} value={choice}>
           {choice}
         </SelectItem>
       ))}
+      {groups.firstKeywords.map(keyword => (
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
+      ))}
+      {groups.more.length === 0 ? null : (
+        <SelectGroup>
+          <SelectLabel className="nx-style-inspector__unit-more">
+            {UNIT_MENU_WORDS.more}
+          </SelectLabel>
+          {groups.more.map(choice => (
+            <SelectItem key={choice} value={choice}>
+              {choice}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      )}
       <KeywordItems
         cssProperty={cssProperty}
-        keywords={keywords}
+        keywords={groups.otherKeywords}
         draft={draft}
       />
     </>
+  );
+}
+
+/** One keyword in a unit menu, in words, with its CSS spelling in the tooltip. */
+function KeywordItem({
+  cssProperty,
+  keyword,
+}: {
+  cssProperty: string;
+  keyword: string;
+}): React.JSX.Element {
+  return (
+    <SelectItem value={keyword} title={keyword}>
+      {keywordLabel(cssProperty, keyword)}
+    </SelectItem>
   );
 }
 
@@ -536,9 +601,11 @@ function KeywordItems({
     <>
       <SelectSeparator />
       {offered.map(keyword => (
-        <SelectItem key={keyword} value={keyword} title={keyword}>
-          {keywordLabel(cssProperty, keyword)}
-        </SelectItem>
+        <KeywordItem
+          key={keyword}
+          cssProperty={cssProperty}
+          keyword={keyword}
+        />
       ))}
     </>
   );

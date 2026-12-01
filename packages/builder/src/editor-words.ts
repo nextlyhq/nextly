@@ -512,6 +512,42 @@ export const STARTER_VALUE_WORDS = {
 } as const;
 
 /**
+ * A size field's unit menu: the heading the less common units sit under,
+ * after px, %, Auto and, on a width, Fit content.
+ */
+export const UNIT_MENU_WORDS = {
+  more: "More",
+} as const;
+
+/**
+ * A size field's saved-values button and its list: the button shows a ◇ and
+ * how many saved values fit the field ("◇ 4"), and is named for a screen
+ * reader by what they are ("Saved spacing (4)"); the list ends with the way
+ * to where those values are kept ("Manage in Design › Spacing"), and puts the
+ * values made for the field first, the rest of their family under "More".
+ */
+export const SAVED_VALUES_WORDS = {
+  button: (count: number): string => `◇ ${String(count)}`,
+  name: (kind: string, count: number): string =>
+    `Saved ${kind} (${String(count)})`,
+  manage: (tab: string): string => `Manage in Design › ${tab}`,
+  suggested: "Suggested",
+  more: "More",
+  kinds: {
+    spacing: "spacing",
+    radius: "corner sizes",
+    content: "widths",
+    typeSizes: "type sizes",
+    lineHeights: "line heights",
+    shadows: "shadows",
+    colours: "colors",
+    fonts: "fonts",
+    weights: "weights",
+    other: "values",
+  },
+} as const;
+
+/**
  * The style guide: the site's whole kit on the canvas, read-only, from the
  * Design panel's header and its ⋯ menu. Its sections are named as Design's
  * tabs are, and its groups as Design's groups are.

@@ -1354,3 +1354,58 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+
+/*
+ * A size in rem or em read out in px after its unit ("2.25 rem ▾ · 36 px"),
+ * inside the field's one box: muted as the unit is, kept on one line, and
+ * never shrunk past its words, so the number and the unit keep their room.
+ */
+.nx-style-inspector__px-reading {
+  flex: 0 0 auto;
+  padding-inline-end: 0.5rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-builder-text-muted);
+}
+
+/*
+ * The saved-values button beside a size field: a ◇ and how many saved values
+ * fit it ("◇ 4"). As wide as its words need, never narrower than the 24px
+ * square WCAG 2.2 asks of a target, and held to one line so the field beside
+ * it never moves.
+ */
+.nx-variable-menu.nx-saved-values {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The saved values' last row, the way to where they are kept: "Manage in
+ * Design › Spacing", set apart from the values above it by a line.
+ */
+.nx-saved-values__manage {
+  display: flex;
+  inline-size: 100%;
+  min-block-size: 1.5rem;
+  align-items: center;
+  margin-block-start: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border-block-start: 1px solid var(--nx-border);
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-foreground);
+  text-align: start;
+  cursor: pointer;
+}
+
+.nx-saved-values__manage:hover {
+  background: var(--nx-muted);
+}
+
+.nx-saved-values__manage:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: -2px;
+}

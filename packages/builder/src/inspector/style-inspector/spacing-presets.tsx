@@ -16,12 +16,17 @@ import * as React from "react";
 import type { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { variableGroupOf } from "../../panels/design/tokens-studio";
 import {
+  spacingFieldLeaf,
   variableLabel,
   variablesFor,
   type SiteVariable,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
-import { lengthInPx, variableValueText } from "../../styles/style-variables";
+import {
+  lengthInPx,
+  suitsField,
+  variableValueText,
+} from "../../styles/style-variables";
 
 import { storedText } from "./style-text-field";
 
@@ -45,11 +50,12 @@ export function identityOfKey(key: string): string | undefined {
 const ZERO = /^[+-]?0*(?:\.0*)?(?:[a-z%]+)?$/i;
 
 /**
- * The site's spacing variables in the order an author put them in Design,
- * and smallest first, the order a scale is read in, for any the site's order
- * doesn't name (all of them, on a site where no one ordered the spacing).
- * One with no single size (fluid, or through a function) goes last among
- * those.
+ * The site's spacing variables: those suited to what the field is for first
+ * (a padding's presets on a padding), then the rest of the spacing. Each part
+ * keeps the order an author put them in in Design, and smallest first, the
+ * order a scale is read in, for any the site's order doesn't name (all of
+ * them, on a site where no one ordered the spacing). One with no single size
+ * (fluid, or through a function) goes last among those.
  */
 export function spacingPresets(
   control: StyleControl,
@@ -58,8 +64,14 @@ export function spacingPresets(
 ): readonly SiteVariable[] {
   const size = (variable: SiteVariable): number =>
     lengthInPx(variable.value) ?? Number.POSITIVE_INFINITY;
-  // As Design lists them: `variablesFor` keeps the site's stored order.
-  const listed = variablesFor(control.leaf, tokens, mode).filter(
+  // As Design lists them: `variablesFor` keeps the site's stored order. Read
+  // as a spacing field, so a Spacer's height, which writes a height, keeps
+  // the spacing values.
+  const listed = variablesFor(
+    spacingFieldLeaf(control.leaf),
+    tokens,
+    mode
+  ).filter(
     variable =>
       variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
   );
@@ -68,7 +80,11 @@ export function spacingPresets(
   const rest = listed
     .filter(variable => !named.has(variable.identity))
     .sort((a, b) => size(a) - size(b));
-  return [...ordered, ...rest];
+  // Those suited to the field first; a stable sort keeps each part's order.
+  const css = control.leaf.cssProperty;
+  const part = (variable: SiteVariable): number =>
+    suitsField(variable, css) ? 0 : 1;
+  return [...ordered, ...rest].sort((a, b) => part(a) - part(b));
 }
 
 /**
