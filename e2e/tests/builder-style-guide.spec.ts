@@ -8,8 +8,8 @@
  *   page back with the same block selected.
  * - A color changed in Design with the guide open shows in the guide.
  * - The guide follows the page preview into Dark.
- * - A type size, a text style, a Default text row, a block style and a
- *   color clicked in the guide open their editors in Design.
+ * - A type size, a Default text row, a text style, a shared style, a
+ *   block style and a color clicked in the guide open their editors.
  * - It is reached, used and closed by keyboard alone, and opens from
  *   Design's ⋯ menu too.
  * - A role that may only read the site's style opens it, and an item opens
@@ -23,7 +23,7 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { block, openEditorWith } from "./canvas/editor-driver";
+import { block, canvasRoot, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
@@ -157,7 +157,10 @@ async function openGuide(page: Page): Promise<void> {
 
 async function selectHeading(page: Page): Promise<void> {
   await (await block(page, "sg-heading")).click();
-  await expect(page.getByTestId("inspector")).toContainText("Heading");
+  await expect(await canvasRoot(page)).toHaveAttribute(
+    "data-nx-selected-id",
+    "sg-heading"
+  );
 }
 
 test.describe("the style guide", () => {
@@ -222,7 +225,11 @@ test.describe("the style guide", () => {
     await guide(page).getByRole("button", { name: "Close" }).click();
     await expect(guide(page)).toBeHidden();
     await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
-    await expect(page.getByTestId("inspector")).toContainText("Heading");
+    // The same block selected, as before the guide opened.
+    await expect(await canvasRoot(page)).toHaveAttribute(
+      "data-nx-selected-id",
+      "sg-heading"
+    );
   });
 
   test("shows a color changed in Design while it is open, and follows the preview into Dark", async ({
@@ -238,14 +245,15 @@ test.describe("the style guide", () => {
     await expect(item(page, "Sky: light #FF8800")).toHaveCount(1);
     await page.keyboard.press("Escape");
 
+    const ground = () =>
+      kit(page)
+        .locator(".nx-guide")
+        .evaluate(element => getComputedStyle(element).backgroundColor);
+    const light = await ground();
     await page.getByRole("button", { name: "Preview in dark mode" }).click();
-    await expect
-      .poll(() =>
-        kit(page)
-          .locator(".nx-guide")
-          .evaluate(element => getComputedStyle(element).backgroundColor)
-      )
-      .not.toBe("rgb(255, 255, 255)");
+    await expect.poll(ground).not.toBe(light);
+    // The site's own dark ground, as the canvas paints it.
+    await expect.poll(ground).toBe("rgb(11, 15, 25)");
   });
 
   test("opens the editor of what is clicked, in Design", async ({ page }) => {
@@ -264,6 +272,17 @@ test.describe("the style guide", () => {
     await item(page, "Heading 2:").click();
     await expect(page.getByRole("dialog", { name: /Heading 2/ })).toBeVisible();
     await page.keyboard.press("Escape");
+
+    await item(page, "Guide headline:").click();
+    await expect(
+      page.getByRole("dialog", { name: "Edit Guide headline" })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await item(page, "Shared styles: Guide eyebrow").click();
+    await expect(
+      page.getByRole("group", { name: "Editing Guide eyebrow" })
+    ).toBeVisible();
 
     await item(page, "Button style Outline").click();
     await expect(panel.getByRole("tab", { name: /^Styles/ })).toHaveAttribute(
@@ -287,6 +306,11 @@ test.describe("the style guide", () => {
     await button.focus();
     await page.keyboard.press("Enter");
     await expect(guide(page)).toBeVisible();
+    // Escape from its header closes it, and focus is back on the button.
+    await page.keyboard.press("Escape");
+    await expect(guide(page)).toBeHidden();
+    await expect(button).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(item(page, "Sky:")).toBeVisible({ timeout: 20_000 });
     // Through the header's sections and Close, into the kit.
     let reached = false;
