@@ -21,11 +21,14 @@ import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
 import type { EditorState } from "../../editor-state";
-import { styleChangedTo } from "../../glossary/words";
-import { variationLabel } from "../../panels/add/inserter";
+import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
 import { radioGroupStep } from "../../roving-radios";
 import { useNoticeSink } from "../../shell/builder-notices";
+import {
+  ComponentFieldsContext,
+  StyleExposeControl,
+} from "../component-fields-panel";
 import { PanelSections } from "../panel-section";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
@@ -36,6 +39,7 @@ import {
   lookStageStyle,
   lookTileStyle,
   looksOfType,
+  ownLookName,
   wornLook,
   type LookTile,
 } from "./look-tiles";
@@ -258,14 +262,6 @@ function sampleOfNode(
   };
 }
 
-/** The block's own look's name, as its definition names it. */
-function ownLookName(blockType: string): string | undefined {
-  const own = getBlock(blockType)?.editor?.variations?.find(
-    each => each.isDefault === true
-  );
-  return own === undefined ? undefined : variationLabel(own);
-}
-
 /** The node's classes after choosing a tile, as the op that stores them. */
 function lookOp(nodeId: string, next: readonly string[]) {
   return next.length > 0
@@ -392,6 +388,8 @@ export function LookTiles({
   // What the canvas draws of the selected block: an Image's tiles draw its
   // picture in each shape, a Quote's its words in each style.
   const rendered = React.useContext(RenderedSample);
+  // The component's own view, where each page may be let choose the style.
+  const fields = React.useContext(ComponentFieldsContext);
   const notify = useNoticeSink();
   // The newest editor and library, which a notice's Undo reads when it is
   // pressed, after later renders.
@@ -498,6 +496,10 @@ export function LookTiles({
                 {held === undefined ? null : (
                   <p className="nx-look-tiles__held">{held}</p>
                 )}
+                {/* In a component's own view: "Let each page change Style". */}
+                {fields === undefined ? null : (
+                  <StyleExposeControl binding={fields} nodeId={node.id} />
+                )}
                 <BlockStyleLine
                   blockType={node.type}
                   onEditBlockStyles={onEditBlockStyles}
@@ -602,7 +604,7 @@ function TileGrid({
   );
 }
 
-/** A tile's name, with "Default" on the block's own style and "Hidden" on one no longer offered. */
+/** A tile's name, with "Default" on the block's own style and "Not offered" on one no longer offered. */
 function TileName({ tile }: { readonly tile: LookTile }): React.JSX.Element {
   return (
     <span className="nx-look-tile__name">
@@ -611,14 +613,16 @@ function TileName({ tile }: { readonly tile: LookTile }): React.JSX.Element {
         <span className="nx-look-tile__tag">Default</span>
       ) : null}
       {/* Worn, and no longer offered to other blocks. */}
-      {tile.hidden ? <span className="nx-look-tile__tag">Hidden</span> : null}
+      {tile.hidden ? (
+        <span className="nx-look-tile__tag">{CHOICE_WORDS.notOffered}</span>
+      ) : null}
     </span>
   );
 }
 
 /**
  * The line under the tiles: what a block style is, by the block's own name
- * ("A saved style for every Section."), and the way to the Design panel's
+ * ("A block style for every Section."), and the way to the Design panel's
  * Block styles at this type, where its styles are added, renamed and removed.
  */
 function BlockStyleLine({
@@ -631,7 +635,7 @@ function BlockStyleLine({
   const label = getBlock(blockType)?.editor?.label ?? "block";
   return (
     <p className="nx-block-style__line">
-      {`A saved style for every ${label}.`}
+      {`A block style for every ${label}.`}
       {onEditBlockStyles === undefined ? null : (
         <>
           {" "}

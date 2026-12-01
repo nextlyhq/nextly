@@ -46,7 +46,7 @@ import {
 } from "@nextlyhq/blocks-react";
 import { listShownCount, readList } from "@nextlyhq/blocks-react/blocks";
 import { useCurrentUserId, useMediaResolver } from "@nextlyhq/plugin-sdk/admin";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { rowPreviews } from "../../binding-preview";
 import type { ListEntriesVisitor } from "../../list-entries-contract";
@@ -242,6 +242,8 @@ export function useCanvasPageContext(
         diagnostics: true,
         // The canvas acts on a note's action: see `onListSortField`.
         listNoteActions: true,
+        // Blocks are selected by a click here: see `PageContext.canvas`.
+        canvas: true,
         ...(entryCollection === undefined || entryId === undefined
           ? {}
           : { entry: { id: entryId }, entryCollection }),
@@ -301,6 +303,20 @@ export function useCanvasPageContext(
           }),
     };
   }, [base, listsShowingEmpty, listsStillShowing, pagedList, visitorNotes]);
+}
+
+/**
+ * What the canvas reads through (its page context and its bindings' values),
+ * as the canvas draws with them. The first are drawn at once, the async
+ * blocks drawing their waiting marks. Later ones (the kept reads dropped by
+ * a save, a new round of picked forms, another language) are drawn in the
+ * background: what the canvas shows stays until every block reading through
+ * them has answered, so a header's links or a list never blink back to
+ * waiting after a save. Only these reads wait; the document an author edits
+ * is never held back by them.
+ */
+export function useDrawnCanvasReads<Reads>(reads: Reads): Reads {
+  return useDeferredValue(reads);
 }
 
 /**

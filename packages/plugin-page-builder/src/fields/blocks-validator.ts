@@ -60,15 +60,15 @@ export interface BlocksValidationOptions {
  * engine never reads storage, so core validates against whatever set it is
  * handed. The plugin factory passes the config-supplied set in per call; a
  * caller with no set falls back to `siteBreakpoints()` with nothing, which is
- * the empty set — and against an empty set the engine treats a document's
- * breakpoint reference as a warning rather than an error, so an unwired
- * caller stays permissive rather than wrong.
+ * the built-in screen sizes the canvas draws a site stating none at. An
+ * unknown breakpoint reference is a warning rather than an error, so an
+ * unwired caller stays permissive rather than wrong.
  *
  * Fallen back to through `site-style` rather than a set declared here,
  * because the editor canvas compiles its stylesheet against the same one
- * answer. Two declarations agree while both are empty and diverge the day one
- * gains a breakpoint, leaving the canvas drawing a layout this validator
- * rejects — each side internally consistent, so neither looks wrong.
+ * answer. Two declarations diverge the day one gains a breakpoint, leaving
+ * the canvas drawing a layout this validator rejects — each side internally
+ * consistent, so neither looks wrong.
  */
 
 /** What a field accepts when it says nothing, from the one statement of it. */

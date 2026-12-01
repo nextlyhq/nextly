@@ -170,7 +170,7 @@ describe("getSidebarCollectionsForLanding", () => {
   });
 });
 
-describe("getSidebarCollectionsForLanding with sidebar groups", () => {
+describe("getSidebarCollectionsForLanding with Content menu groups", () => {
   const deps = (pinned: string[] = []) => ({
     branding: noBranding,
     capabilities: superAdmin,
@@ -180,7 +180,7 @@ describe("getSidebarCollectionsForLanding with sidebar groups", () => {
   it("lists a collection naming a group of its own, before the ungrouped ones", () => {
     const items = [
       makeCollection("posts", { order: 1 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 50 }),
+      makeCollection("products", { group: "Shop", order: 50 }),
     ];
     expect(
       getSidebarCollectionsForLanding(items, deps()).map(c => c.name)
@@ -189,10 +189,10 @@ describe("getSidebarCollectionsForLanding with sidebar groups", () => {
 
   it("puts each group where its first collection appears, its collections together", () => {
     const items = [
-      makeCollection("newsletters", { sidebarGroup: "marketing", order: 30 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 20 }),
-      makeCollection("case-studies", { sidebarGroup: "marketing", order: 10 }),
-      makeCollection("orders", { sidebarGroup: "shop", order: 40 }),
+      makeCollection("newsletters", { group: "Marketing", order: 30 }),
+      makeCollection("products", { group: "Shop", order: 20 }),
+      makeCollection("case-studies", { group: "Marketing", order: 10 }),
+      makeCollection("orders", { group: "Shop", order: 40 }),
     ];
     expect(
       getSidebarCollectionsForLanding(items, deps()).map(c => c.name)
@@ -201,19 +201,21 @@ describe("getSidebarCollectionsForLanding with sidebar groups", () => {
 
   it("moves a pinned collection up its own group, not its group past others", () => {
     const items = [
-      makeCollection("case-studies", { sidebarGroup: "marketing", order: 10 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 20 }),
-      makeCollection("orders", { sidebarGroup: "shop", order: 40 }),
+      makeCollection("case-studies", { group: "Marketing", order: 10 }),
+      makeCollection("products", { group: "Shop", order: 20 }),
+      makeCollection("orders", { group: "Shop", order: 40 }),
     ];
     expect(
       getSidebarCollectionsForLanding(items, deps(["orders"])).map(c => c.name)
     ).toEqual(["case-studies", "orders", "products"]);
   });
 
+  // The server answers no `group` for a `sidebarGroup` naming a built-in
+  // section, so the collection is ungrouped.
   it("reads the built-in section's name as no group", () => {
     const items = [
       makeCollection("pages", { sidebarGroup: "collections", order: 1 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 50 }),
+      makeCollection("products", { group: "Shop", order: 50 }),
     ];
     expect(
       getSidebarCollectionsForLanding(items, deps()).map(c => c.name)

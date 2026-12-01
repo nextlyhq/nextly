@@ -183,7 +183,7 @@ describe("Find a setting", () => {
     openTab("Style");
     type("nofollow");
     expect(shownPanel().textContent).toContain("No setting matches here.");
-    // A Button's Link relationship is an HTML detail, in Advanced.
+    // A Button's Tell search engines is an HTML detail, in Advanced.
     fireEvent.click(
       within(shownPanel()).getByRole("button", { name: "1 in Advanced" })
     );
@@ -194,7 +194,7 @@ describe("Find a setting", () => {
       slot => !slot.hasAttribute("hidden") && slot.childElementCount > 0
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]?.textContent).toContain("Link relationship");
+    expect(kept[0]?.textContent).toContain("Tell search engines");
   });
 
   it("says when no tab has a match", () => {

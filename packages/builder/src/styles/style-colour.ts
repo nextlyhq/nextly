@@ -62,6 +62,7 @@
 import {
   checkContrast,
   emitTokenBlocks,
+  inStoredOrder,
   isPlainRecord,
   isStyleLeaf,
   isTokenRef,
@@ -92,8 +93,10 @@ import { parseColour, toHex } from "@nextlyhq/ui/color";
 import { colourOrder } from "../panels/design/colour-groups";
 import {
   lengthFamilyOf,
+  variableGroupOf,
   type LengthFamily,
 } from "../panels/design/tokens-studio";
+import { listedOrder } from "../panels/design/tokens-studio-order";
 
 import { CSS_NUMBER } from "./style-numeric";
 
@@ -414,8 +417,9 @@ function offeredTokens(
   const hit = byMode.get(mode);
   if (hit !== undefined) return hit;
   const resolved = resolveSiteTokens(tokens);
-  const built = inColourOrder(
+  const built = inListedOrder(
     emittableTokens(resolved, mode).map(token => siteVariableOf(token, mode)),
+    listedOrder(resolved, mode),
     colourOrder(resolved)
   );
   byMode.set(mode, built);
@@ -424,25 +428,44 @@ function offeredTokens(
 }
 
 /**
- * The variables with their colours in the site's colour order, the one the
- * Design panel lists them in; every other variable keeps its place.
+ * The variables with each of Design's lists in the order Design lists it
+ * (`listedOrder`): colours in the site's colour order, every other kind in
+ * the site's stored order. Each list is ordered within the places its
+ * variables already hold, so a field offering several kinds of length lists
+ * them interleaved as stored, as it always did, while each family keeps its
+ * own order.
  */
-function inColourOrder(
+function inListedOrder(
   variables: readonly SiteVariable[],
-  order: readonly string[]
+  order: readonly string[],
+  /** The colours' own order, which every colour is ranked by. */
+  colours: readonly string[]
 ): SiteVariable[] {
-  const rank = new Map(order.map((identity, at) => [identity, at]));
-  const colours = variables
-    .filter(variable => variable.kind === "color")
-    .sort(
-      (a, b) =>
-        (rank.get(a.identity) ?? order.length) -
-        (rank.get(b.identity) ?? order.length)
+  const listOf = (variable: SiteVariable): string => variableGroupOf(variable);
+  const lists = new Map<string, SiteVariable[]>();
+  for (const variable of variables) {
+    const key = listOf(variable);
+    const list = lists.get(key);
+    if (list === undefined) lists.set(key, [variable]);
+    else list.push(variable);
+  }
+  for (const [key, list] of lists) {
+    lists.set(
+      key,
+      inStoredOrder(
+        list,
+        variable => variable.identity,
+        key === "colours" ? colours : order
+      )
     );
-  let next = 0;
-  return variables.map(variable =>
-    variable.kind === "color" ? (colours[next++] ?? variable) : variable
-  );
+  }
+  const taken = new Map<string, number>();
+  return variables.map(variable => {
+    const key = listOf(variable);
+    const at = taken.get(key) ?? 0;
+    taken.set(key, at + 1);
+    return lists.get(key)?.[at] ?? variable;
+  });
 }
 
 /**

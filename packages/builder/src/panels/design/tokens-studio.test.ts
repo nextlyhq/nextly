@@ -661,7 +661,9 @@ describe("variables, grouped as the Design panel shows them", () => {
     const made = addVariable({ tokens: [] }, "type size");
     const type = variableGroups(made.tokens).find(g => g.group === "type");
     expect(type?.entries).toHaveLength(1);
-    expect(type?.entries[0]?.row.value).toBe("16px");
+    // In rem, as the built-in type sizes are, so it follows the reader's
+    // text size.
+    expect(type?.entries[0]?.row.value).toBe("1rem");
     // Unitless, so it scales with whatever size the author gives the step,
     // and held as a number so the engine reports nothing about it.
     expect(type?.entries[0]?.lineHeight?.value).toBe("1.25");

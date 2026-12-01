@@ -14,14 +14,22 @@ import {
   type BlockNode,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LIGHT_TEXT_WORDS } from "../editor-words";
+import type { Rect } from "../geometry";
 import type { EditorState } from "../editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { HoveredBlockProvider, useLightTextWarning } from "./hovered-block";
 import { LightTextHint } from "./light-text-hint";
 
@@ -38,6 +46,35 @@ vi.mock("./light-text-fix", async original => {
     },
   };
 });
+// The on-screen band, set by a test to stand for a scrolled canvas; `null`
+// reads the real one. jsdom scrolls nothing, so a band is the only way to
+// place the block near the foot of what is shown.
+const band = vi.hoisted(() => ({ rect: null as Rect | null }));
+vi.mock("./geometry-dom", async original => {
+  const real = await original<typeof import("./geometry-dom")>();
+  return {
+    ...real,
+    onScreenOf: (...args: Parameters<typeof real.onScreenOf>) =>
+      band.rect ?? real.onScreenOf(...args),
+  };
+});
+// Who listens for the on-screen band moving, so a test can move it.
+const bandListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock("./canvas-geometry-watch", async original => {
+  const real = await original<typeof import("./canvas-geometry-watch")>();
+  return {
+    ...real,
+    watchScreenBand: (...args: Parameters<typeof real.watchScreenBand>) => {
+      const moved = args[2];
+      bandListeners.add(moved);
+      const stop = real.watchScreenBand(...args);
+      return () => {
+        bandListeners.delete(moved);
+        stop();
+      };
+    },
+  };
+});
 vi.mock("@nextlyhq/ui", async original => ({
   ...(await original<typeof import("@nextlyhq/ui")>()),
   toast: { success: toastSuccess, dismiss: vi.fn() },
@@ -47,6 +84,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   toastSuccess.mockReset();
+  band.rect = null;
 });
 
 beforeEach(() => {
@@ -161,7 +199,64 @@ function landOn(
 
 const hint = () => screen.queryByText(LIGHT_TEXT_WORDS.hint);
 
+/** The hint's box, as it is placed over the canvas. */
+const hintStyle = (): CSSStyleDeclaration => {
+  const box = document.querySelector<HTMLElement>("[data-light-text-hint]");
+  if (box === null) throw new Error("no hint is shown");
+  return box.style;
+};
+
+/** Move the on-screen band, as a scroll or a resize around the canvas does. */
+function moveBand(rect: Rect): void {
+  band.rect = rect;
+  act(() => {
+    for (const moved of bandListeners) moved();
+  });
+}
+
+/** Land a text block in a dark section, and say where the hint's top sits. */
+function landBelow(): number {
+  landOn(
+    page(section("hero", "#111827", [])),
+    page(section("hero", "#111827", [text("t")])),
+    "t"
+  );
+  expect(hintStyle().transform).toBe("");
+  return Number.parseFloat(hintStyle().top);
+}
+
+/** A band ending where the hint would start: no room below, plenty above. */
+const endingAt = (bottom: number): Rect => ({
+  x: 0,
+  y: bottom - 1000,
+  width: 640,
+  height: 1000,
+});
+
 describe("the Use light text hint", () => {
+  /*
+   * The layer the hint is placed in covers the whole canvas and is always
+   * drawn. The chrome marker claims presses back with an unlayered rule
+   * (`canvas.css`) that outranks a layered utility such as
+   * `pointer-events-none`, so on the layer it would take every click meant
+   * for the page beneath. Only the hint box itself claims its presses.
+   */
+  it("leaves every press on the page to the page, claiming only its own box's", () => {
+    const { view } = landOn(
+      page(section("hero", "#111827", [])),
+      page(section("hero", "#111827", [text("t")])),
+      "t"
+    );
+    const box = view.container.querySelector("[data-light-text-hint]");
+    const layer = box?.parentElement;
+    expect(box?.hasAttribute(CHROME_ATTRIBUTE)).toBe(true);
+    expect(layer?.hasAttribute(CHROME_ATTRIBUTE)).toBe(false);
+    // Nothing else of the hint's claims presses, with the hint shown or not.
+    expect(
+      view.container.querySelectorAll(`[${CHROME_ATTRIBUTE}]`)
+    ).toHaveLength(1);
+  });
+
   it("shows for a text block added to a dark section, and marks it in the block card", () => {
     landOn(
       page(section("hero", "#111827", [])),
@@ -589,5 +684,49 @@ describe("the Use light text hint", () => {
     view.rerender(<Canvas editor={editorAt(header, 0, null)} />);
     view.rerender(<Canvas editor={editorAt(after, 1, "t")} />);
     expect(hint()).toBeNull();
+  });
+});
+
+describe("where the Use light text hint is placed", () => {
+  it("is drawn above the block at once where the shown canvas already ends under it", () => {
+    const below = landBelow();
+    cleanup();
+    // The same block landing on a page already scrolled to its foot: placed
+    // from the shown band when it first appears, before anything moves.
+    band.rect = endingAt(below);
+    landOn(
+      page(section("hero", "#111827", [])),
+      page(section("hero", "#111827", [text("t")])),
+      "t"
+    );
+    expect(hintStyle().transform).toBe("translateY(-100%)");
+  });
+
+  it("goes above the block where the canvas shown ends just under it", () => {
+    const below = landBelow();
+    // The page scrolled so the block sits at the foot of the shown band: the
+    // hint below would be off screen, so it is drawn above the block.
+    moveBand(endingAt(below));
+    expect(hintStyle().transform).toBe("translateY(-100%)");
+    expect(Number.parseFloat(hintStyle().top)).toBeLessThan(below);
+  });
+
+  it("follows the band as it moves, though the page does not", () => {
+    const below = landBelow();
+    moveBand(endingAt(below));
+    expect(hintStyle().transform).toBe("translateY(-100%)");
+    // Scrolled back: room below again, and the hint returns there.
+    moveBand(endingAt(below + 1000));
+    expect(hintStyle().transform).toBe("");
+    expect(Number.parseFloat(hintStyle().top)).toBe(below);
+  });
+
+  it("stays below the block while none of the canvas is on screen", () => {
+    const below = landBelow();
+    moveBand(endingAt(below));
+    expect(hintStyle().transform).toBe("translateY(-100%)");
+    moveBand({ x: 0, y: below, width: 640, height: 0 });
+    expect(hintStyle().transform).toBe("");
+    expect(Number.parseFloat(hintStyle().top)).toBe(below);
   });
 });

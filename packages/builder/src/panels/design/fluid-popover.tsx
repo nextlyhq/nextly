@@ -1,20 +1,27 @@
 /**
- * "Fluid…" on a size: two sizes, "On small screens" and "On large screens",
- * the sentence that says what they make ("16px at 360px, growing to 20px at
- * 1280px"), and "Make fluid", which stores the size grown evenly between
- * them across the site's fluid range, with the two sizes kept beside it.
+ * A fluid size's parts: its two sizes, "On small screens" and "On large
+ * screens", the sentence that says what they make ("16px at 360px, growing
+ * to 20px at 1280px"), "Change range", and the site's two screen sizes the
+ * sizes grow between, "Starts growing at" and "Stops growing at".
  *
- * Opened in place inside the variable's editor rather than as a second
- * popover over it, so it stays in the editor's one dialog for focus and for
- * a screen reader. A value written by hand opens on its nearest two sizes,
- * and making it fluid converts it.
+ * Every size editor (a variable's, a Default text row's, a text style's)
+ * has a Fixed / Fluid switch, and on Fluid its two sizes are written as each
+ * is left ({@link FluidSizeFields}). A value written by hand starts from its
+ * nearest two sizes, and making it fluid converts it.
+ *
+ * "Change range" opens the site's screen sizes in a popup beside the editor
+ * it is pressed in: the same fields as the Text tab's box, so the range has
+ * one control wherever it is changed.
  *
  * @module fluid-popover
  */
 import { isFluidSize } from "@nextlyhq/blocks-engine";
-import { Button, Input } from "@nextlyhq/ui";
+import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { boxInFrameViewport } from "../../canvas/geometry-dom";
+import { FLUID_WORDS, fluidSentence } from "../../editor-words";
+import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
   DEFAULT_FLUID_RANGE,
   lengthInPx,
@@ -23,7 +30,7 @@ import {
   type FluidSizes,
 } from "../../styles/fluid-size";
 
-/** What a size field needs to offer "Fluid…". */
+/** What a size field needs to offer Fluid. */
 export interface FluidHook {
   /** The sizes the value was made from, where it was made fluid. */
   readonly sizes: FluidSizes | undefined;
@@ -36,15 +43,31 @@ export interface FluidHook {
   readonly onRange?: (range: FluidRangeWidths) => void;
 }
 
-/** The sizes to start from: the stored ones, else the value's nearest. */
-function startingSizes(hook: FluidHook, range: FluidRangeWidths): FluidSizes {
+/**
+ * The sizes to start from: the stored ones; else a plain length's own size
+ * at both ends; else what the value comes to at the range's two ends; else
+ * 16px at both ends, for a value no fluid size can grow from (a zero, a
+ * negative, a percentage).
+ */
+export function startingSizes(
+  hook: Pick<FluidHook, "sizes" | "value">,
+  range: FluidRangeWidths
+): FluidSizes {
   if (hook.sizes !== undefined) return hook.sizes;
-  const nearest = nearestFluidSizes(hook.value, range);
-  if (nearest !== undefined) return nearest;
+  // A plain length grows from exactly its size, unrounded.
   const fixed = lengthInPx(hook.value);
-  return fixed === undefined
-    ? { small: 16, large: 16 }
-    : { small: fixed, large: fixed };
+  if (fixed !== undefined && isFluidSize(fixed)) {
+    return { small: fixed, large: fixed };
+  }
+  const nearest = nearestFluidSizes(hook.value, range);
+  if (
+    nearest !== undefined &&
+    isFluidSize(nearest.small) &&
+    isFluidSize(nearest.large)
+  ) {
+    return nearest;
+  }
+  return { small: 16, large: 16 };
 }
 
 /**
@@ -56,93 +79,216 @@ function sizeOf(text: string): number | undefined {
   return text.trim() !== "" && isFluidSize(value) ? value : undefined;
 }
 
-/** "Fluid…", and its two sizes under it while it is open. */
-export function FluidButton({ hook }: { hook: FluidHook }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
+/** Both typed sizes, once each is one. */
+function readySizes(small: string, large: string): FluidSizes | undefined {
+  const sizes = { small: sizeOf(small), large: sizeOf(large) };
+  return sizes.small !== undefined && sizes.large !== undefined
+    ? { small: sizes.small, large: sizes.large }
+    : undefined;
+}
+
+/** A number field with its unit, px, beside it. */
+function PxInput({
+  id,
+  value,
+  readOnly,
+  invalid,
+  describedBy,
+  onChange,
+  onCommit,
+}: {
+  id: string;
+  value: string;
+  readOnly: boolean;
+  invalid?: boolean;
+  describedBy?: string | undefined;
+  onChange: (text: string) => void;
+  /** The field was left, or Enter pressed in it. */
+  onCommit?: () => void;
+}): React.JSX.Element {
   return (
-    <>
-      <button
-        type="button"
-        className="nx-vars__link nx-vars-editor__fluid"
-        aria-expanded={open}
-        onClick={() => setOpen(current => !current)}
-      >
-        Fluid…
-      </button>
-      {open ? <FluidForm hook={hook} onDone={() => setOpen(false)} /> : null}
-    </>
+    <span className="nx-fluid__px">
+      <Input
+        id={id}
+        inputMode="decimal"
+        autoComplete="off"
+        readOnly={readOnly}
+        value={value}
+        aria-invalid={invalid === true ? true : undefined}
+        aria-describedby={describedBy}
+        onChange={event => onChange(event.currentTarget.value)}
+        onBlur={onCommit}
+        onKeyDown={event => {
+          if (event.key === "Enter") onCommit?.();
+        }}
+      />
+      <span className="nx-fluid__unit" aria-hidden="true">
+        px
+      </span>
+    </span>
   );
 }
 
-/** The two sizes, what they make, and "Make fluid". */
-function FluidForm({
-  hook,
-  onDone,
+/** "On small screens" and "On large screens", side by side. */
+function SizePair({
+  small,
+  large,
+  readOnly,
+  onSmall,
+  onLarge,
+  onCommit,
 }: {
-  hook: FluidHook;
-  onDone: () => void;
+  small: string;
+  large: string;
+  readOnly: boolean;
+  onSmall: (text: string) => void;
+  onLarge: (text: string) => void;
+  onCommit?: () => void;
 }): React.JSX.Element {
-  const range = hook.range ?? DEFAULT_FLUID_RANGE;
-  const start = startingSizes(hook, range);
-  const [small, setSmall] = React.useState(String(start.small));
-  const [large, setLarge] = React.useState(String(start.large));
   const id = React.useId();
-  const sizes = { small: sizeOf(small), large: sizeOf(large) };
-  const ready =
-    sizes.small !== undefined && sizes.large !== undefined
-      ? { small: sizes.small, large: sizes.large }
-      : undefined;
+  const field = (
+    end: "small" | "large",
+    label: string,
+    value: string,
+    onChange: (text: string) => void
+  ): React.JSX.Element => (
+    <div className="nx-fluid__size">
+      <label className="nx-vars-editor__label" htmlFor={`${id}-${end}`}>
+        {label}
+      </label>
+      <PxInput
+        id={`${id}-${end}`}
+        value={value}
+        readOnly={readOnly}
+        onChange={onChange}
+        {...(onCommit === undefined ? {} : { onCommit })}
+      />
+    </div>
+  );
   return (
-    <div className="nx-fluid" role="group" aria-label="Fluid size">
-      <div className="nx-fluid__sizes">
-        <label className="nx-vars-editor__label" htmlFor={`${id}-small`}>
-          On small screens
-        </label>
-        <Input
-          id={`${id}-small`}
-          inputMode="decimal"
-          autoComplete="off"
-          value={small}
-          onChange={event => setSmall(event.currentTarget.value)}
-        />
-        <label className="nx-vars-editor__label" htmlFor={`${id}-large`}>
-          On large screens
-        </label>
-        <Input
-          id={`${id}-large`}
-          inputMode="decimal"
-          autoComplete="off"
-          value={large}
-          onChange={event => setLarge(event.currentTarget.value)}
-        />
-      </div>
-      <p className="nx-fluid__said" role="status">
-        {ready === undefined
-          ? "Type two sizes in px."
-          : `${String(ready.small)}px at ${String(range.min)}px, growing to ${String(ready.large)}px at ${String(range.max)}px`}
-      </p>
-      {hook.onRange === undefined ? null : (
-        <RangeLink range={range} onRange={hook.onRange} />
-      )}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className="nx-vars-editor__button"
-        disabled={ready === undefined}
-        onClick={() => {
-          if (ready === undefined) return;
-          hook.onFluid(ready);
-          onDone();
-        }}
-      >
-        Make fluid
-      </Button>
+    <div className="nx-fluid__sizes">
+      {field("small", FLUID_WORDS.onSmall, small, onSmall)}
+      {field("large", FLUID_WORDS.onLarge, large, onLarge)}
     </div>
   );
 }
 
-/** "Change range", and the site's fluid range under it while it is open. */
+/**
+ * A stored size's two sizes as the fields show them, until the stored ones
+ * change underneath (an undo, a change of range), which replaces both.
+ */
+function useSizeDrafts(
+  start: FluidSizes
+): [
+  { small: string; large: string },
+  React.Dispatch<React.SetStateAction<{ small: string; large: string }>>,
+] {
+  const stored = `${String(start.small)} ${String(start.large)}`;
+  const [drafts, setDrafts] = React.useState(() => ({
+    small: String(start.small),
+    large: String(start.large),
+  }));
+  const [shown, setShown] = React.useState(stored);
+  if (shown !== stored) {
+    setShown(stored);
+    setDrafts({ small: String(start.small), large: String(start.large) });
+  }
+  return [drafts, setDrafts];
+}
+
+/**
+ * A fluid variable's two sizes, each written as it is left, the sentence
+ * they make, and "Change range". Read-only, the sizes can still be read and
+ * copied, and the range is not offered.
+ */
+export function FluidSizeFields({
+  hook,
+  readOnly,
+}: {
+  hook: FluidHook;
+  readOnly: boolean;
+}): React.JSX.Element {
+  const range = hook.range ?? DEFAULT_FLUID_RANGE;
+  const start = startingSizes(hook, range);
+  const [drafts, setDrafts] = useSizeDrafts(start);
+  const ready = readySizes(drafts.small, drafts.large);
+  const commit = (): void => {
+    if (readOnly || ready === undefined) return;
+    if (ready.small !== start.small || ready.large !== start.large) {
+      hook.onFluid(ready);
+    }
+  };
+  return (
+    <div
+      className="nx-fluid nx-fluid--set"
+      role="group"
+      aria-label="Fluid size"
+    >
+      <SizePair
+        small={drafts.small}
+        large={drafts.large}
+        readOnly={readOnly}
+        onSmall={text => setDrafts(current => ({ ...current, small: text }))}
+        onLarge={text => setDrafts(current => ({ ...current, large: text }))}
+        onCommit={commit}
+      />
+      <p className="nx-fluid__said" role="status">
+        {ready === undefined
+          ? FLUID_WORDS.typeTwo
+          : fluidSentence(ready.small, ready.large, range)}
+      </p>
+      {readOnly || hook.onRange === undefined ? null : (
+        <RangeLink range={range} onRange={hook.onRange} />
+      )}
+    </div>
+  );
+}
+
+/** The gap between an editor and the screen sizes opened beside it. */
+const BESIDE_EDITOR_GAP = 8;
+
+/**
+ * Where "Change range" opens its popup: beside the whole editor it is
+ * pressed in, the dialog around it, so the editor stays in view; beside
+ * the link itself where it is in no dialog.
+ */
+function useBesideEditor(link: React.RefObject<HTMLElement | null>): {
+  readonly current: {
+    getBoundingClientRect: () => DOMRect;
+    readonly contextElement: HTMLElement | undefined;
+  };
+} {
+  // Handed over again once the link is mounted: the popover takes its
+  // anchor when it is first given one, before the link exists to measure.
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
+  return React.useMemo(
+    () => ({
+      current: {
+        // Which handing-over this box is: the first, or the one after mount.
+        handedOverMounted: mounted,
+        // Measured when the popover asks, so it is the editor's place now.
+        getBoundingClientRect: (): DOMRect => {
+          const from = link.current;
+          // The page itself stands in for a link not there yet.
+          const editor =
+            from?.closest<HTMLElement>('[role="dialog"]') ??
+            from ??
+            document.body;
+          const box = boxInFrameViewport(editor);
+          return new DOMRect(box.x, box.y, box.width, box.height);
+        },
+        // Where the popover listens for the scrolls that move the editor.
+        get contextElement(): HTMLElement | undefined {
+          return link.current ?? undefined;
+        },
+      },
+    }),
+    [link, mounted]
+  );
+}
+
+/** "Change range", which opens the site's screen sizes beside the editor. */
 function RangeLink({
   range,
   onRange,
@@ -150,21 +296,30 @@ function RangeLink({
   range: FluidRangeWidths;
   onRange: (range: FluidRangeWidths) => void;
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
+  const link = React.useRef<HTMLButtonElement>(null);
+  const beside = useBesideEditor(link);
   return (
-    <>
-      <button
-        type="button"
-        className="nx-vars__link nx-fluid__range-link"
-        aria-expanded={open}
-        onClick={() => setOpen(current => !current)}
+    <Popover>
+      <PopoverAnchor virtualRef={beside} />
+      <PopoverTrigger asChild>
+        <button
+          ref={link}
+          type="button"
+          className="nx-vars__link nx-fluid__range-link"
+        >
+          {FLUID_WORDS.changeRange}
+        </button>
+      </PopoverTrigger>
+      <BuilderPopoverContent
+        side="right"
+        align="start"
+        sideOffset={BESIDE_EDITOR_GAP}
+        className="nx-fluid__range-popup"
+        aria-label={FLUID_WORDS.screenSizes}
       >
-        Change range
-      </button>
-      {open ? (
         <FluidRangeFields range={range} onRange={onRange} readOnly={false} />
-      ) : null}
-    </>
+      </BuilderPopoverContent>
+    </Popover>
   );
 }
 
@@ -207,11 +362,11 @@ function unreadableEnd(next: {
 }
 
 /**
- * The site's fluid range: "Smallest screen" and "Largest screen", in px.
- * Each field commits when it is left or on Enter; a range whose smallest
- * screen is not the smaller is refused in its field, saying why, and not
- * written. The one control for the range, in the Type tab and from every
- * "Fluid…".
+ * The site's fluid range: "Starts growing at" ("About a phone") and "Stops
+ * growing at" ("About a laptop"), in px. Each field commits when it is left
+ * or on Enter; a range that starts no earlier than it stops is refused in
+ * its field, saying why, and not written. The one control for the range, in
+ * the Text tab's box and from every "Change range".
  */
 export function FluidRangeFields({
   range,
@@ -229,6 +384,7 @@ export function FluidRangeFields({
   // screen: a refused width stays typed, and putting the other right saves
   // both rather than the stored one beside it.
   const commit = (end: "min" | "max"): void => {
+    if (readOnly) return;
     const next = { min: sizeOf(drafts.min), max: sizeOf(drafts.max) };
     if (
       next.min === undefined ||
@@ -243,37 +399,38 @@ export function FluidRangeFields({
       onRange({ min: next.min, max: next.max });
     }
   };
-  const field = (end: "min" | "max", label: string): React.JSX.Element => (
-    <>
+  const field = (
+    end: "min" | "max",
+    label: string,
+    hint: string
+  ): React.JSX.Element => (
+    <div className="nx-fluid__width">
       <label className="nx-vars-editor__label" htmlFor={`${id}-${end}`}>
         {label}
       </label>
-      <Input
+      <PxInput
         id={`${id}-${end}`}
-        inputMode="decimal"
-        autoComplete="off"
-        readOnly={readOnly}
         value={drafts[end]}
-        aria-invalid={refused === end ? true : undefined}
-        aria-describedby={refused === end ? `${id}-said` : undefined}
-        onChange={event => {
-          const text = event.currentTarget.value;
-          setDrafts(current => ({ ...current, [end]: text }));
-        }}
-        onBlur={() => commit(end)}
-        onKeyDown={event => {
-          if (event.key === "Enter") commit(end);
-        }}
+        readOnly={readOnly}
+        invalid={refused === end}
+        describedBy={refused === end ? `${id}-said` : undefined}
+        onChange={text => setDrafts(current => ({ ...current, [end]: text }))}
+        onCommit={() => commit(end)}
       />
-    </>
+      <span className="nx-fluid__hint">{hint}</span>
+    </div>
   );
   return (
-    <div className="nx-fluid__range" role="group" aria-label="Fluid range">
-      {field("min", "Smallest screen")}
-      {field("max", "Largest screen")}
+    <div
+      className="nx-fluid__range"
+      role="group"
+      aria-label={FLUID_WORDS.screenSizes}
+    >
+      {field("min", FLUID_WORDS.startsAt, FLUID_WORDS.aboutPhone)}
+      {field("max", FLUID_WORDS.stopsAt, FLUID_WORDS.aboutLaptop)}
       {refused === undefined ? null : (
         <p className="nx-fluid__said" id={`${id}-said`} role="status">
-          The smallest screen comes first, and both are widths in px.
+          {FLUID_WORDS.rangeRefused}
         </p>
       )}
     </div>

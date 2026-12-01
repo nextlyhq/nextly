@@ -621,12 +621,7 @@
   color: var(--nx-foreground);
 }
 
-/* "Fluid…" under a size, and its two sizes in place while it is open. */
-.nx-vars-editor__fluid {
-  align-self: flex-start;
-  font-size: var(--text-xs);
-}
-
+/* A fluid size's two sizes, the sentence and "Change range". */
 .nx-fluid {
   display: grid;
   gap: 0.5rem;
@@ -635,20 +630,55 @@
   border-radius: var(--radius-sm);
 }
 
-.nx-fluid__sizes {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 0.375rem 0.5rem;
+/* A size's Fluid: its two sizes, the sentence and "Change range", in the
+   flow of the editor under the Fixed / Fluid switch, with no box of its
+   own. */
+.nx-fluid--set {
+  padding: 0;
+  border: 0;
 }
 
-/* The site's fluid range: two widths, in the Type tab and from "Fluid…". */
+/* Two sizes or two widths side by side, each a label over its number. */
+.nx-fluid__sizes,
 .nx-fluid__range {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 0.375rem 0.5rem;
-  margin-bottom: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.nx-fluid__size,
+.nx-fluid__width {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* A number with its unit, px, inside the field's right end. */
+.nx-fluid__px {
+  position: relative;
+  display: block;
+}
+
+.nx-fluid__px input {
+  padding-right: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-fluid__unit {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  transform: translateY(-50%);
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+  pointer-events: none;
+}
+
+/* What a width is about ("About a phone"), under its field. */
+.nx-fluid__hint {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
 }
 
 .nx-fluid__range > .nx-fluid__said {
@@ -656,14 +686,131 @@
 }
 
 .nx-fluid__range-link {
-  align-self: flex-start;
+  justify-self: start;
   font-size: var(--text-xs);
+}
+
+/* The screen sizes "Change range" opens beside the editor. */
+.nx-fluid__range-popup {
+  width: 16rem;
+  padding: 0.75rem;
 }
 
 .nx-fluid__said {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--nx-muted-foreground);
+}
+
+/* A size's "Fixed / Fluid" switch, on one line with its heading. */
+.nx-size-modes {
+  gap: 0.375rem;
+}
+
+.nx-size-modes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nx-size-modes__switch {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A fluid value no editor made: what it is, and its smallest and largest. */
+.nx-size-modes__custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  border: 1px dashed var(--nx-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--nx-foreground);
+}
+
+.nx-size-modes__range {
+  color: var(--nx-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The Text tab's "Screen sizes for fluid text": its two widths, the bar
+   from phone to laptop, and the lines under it. */
+/* Folded, the box's two widths stay whole ("360 → 1280px"): its long name
+   is the part that wraps. */
+.nx-fluid-box .nx-vars__group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-fluid-box .nx-vars__group-summary {
+  flex: 0 0 auto;
+}
+
+.nx-fluid-box__body {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--nx-background);
+}
+
+.nx-fluid-box__bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+.nx-fluid-box__end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-fluid-box__track {
+  flex: 1;
+  min-width: 1.5rem;
+  height: 6px;
+  /* The admin's small radius, as the spacing bars use: a pill at this
+     height. */
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--nx-info-solid) 25%, transparent),
+    var(--nx-info-solid)
+  );
+}
+
+.nx-fluid-box__line,
+.nx-fluid-box__example {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.nx-fluid-box__line {
+  color: var(--nx-muted-foreground);
+}
+
+.nx-fluid-box__example {
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--nx-border);
+  color: var(--nx-foreground);
+}
+
+.nx-fluid-box__example b {
+  font-weight: 600;
 }
 
 /* What a built-in variable is for, under its name. */
@@ -769,10 +916,6 @@
   color: var(--nx-muted-foreground);
 }
 
-.nx-vars-editor__contrast-line .nx-vars-editor__mode-icon {
-  margin-inline-end: 0;
-}
-
 /* "Code name: --site-…", Copy at its end, the rename note under it. */
 .nx-vars-editor__code-name {
   display: grid;
@@ -814,49 +957,6 @@
 
 .nx-vars-editor__usage > .nx-vars-editor__status {
   margin-inline-end: 0;
-}
-
-/* Contrast with Background and Text: each a name over its light and dark
-   lines, the ratio in figures of one width so the two lines read down. */
-.nx-vars-editor__contrast {
-  display: grid;
-  gap: 0.375rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--nx-border);
-}
-
-.nx-vars-editor__contrast-pair {
-  display: grid;
-  gap: 0.125rem;
-  font-size: 11px;
-}
-
-.nx-vars-editor__contrast-name {
-  color: var(--nx-muted-foreground);
-}
-
-.nx-vars-editor__contrast-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 0.25rem;
-}
-
-.nx-vars-editor__ratio {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-/* The admin's red TEXT token, not its fill: the fill read about 3.7:1 as this
-   small bold ratio on the popover, and the text token holds 6.4:1 in the light
-   theme and 9.6:1 in the dark one. */
-.nx-vars-editor__contrast-line[data-band="Low contrast"]
-  .nx-vars-editor__ratio {
-  color: var(--nx-danger-text);
-}
-
-.nx-vars-editor__same-dark {
-  color: var(--nx-muted-foreground);
 }
 
 .nx-vars-editor__mono {

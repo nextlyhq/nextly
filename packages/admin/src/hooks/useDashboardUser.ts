@@ -21,6 +21,8 @@ export interface DashboardUser {
   avatar: string | undefined;
   /** Their own interface language; null follows the browser, then English. */
   interfaceLanguage: string | null;
+  /** The names of the roles they hold now, shown beside their email. */
+  roleNames: string[];
 }
 
 /**
@@ -30,13 +32,18 @@ export interface DashboardUser {
 export async function fetchDashboardUser(
   api: ReturnType<typeof useApi>["api"]
 ): Promise<DashboardUser> {
-  const userData = await api.protected.get<User>("/me");
+  // `/me` answers the person's own roles by name too, which they may read
+  // without any permission to read roles.
+  const userData = await api.protected.get<User & { roleNames?: string[] }>(
+    "/me"
+  );
   return {
     id: userData.id,
     name: userData.name,
     email: userData.email,
     avatar: userData.image ?? undefined,
     interfaceLanguage: userData.interfaceLanguage ?? null,
+    roleNames: userData.roleNames ?? [],
   };
 }
 

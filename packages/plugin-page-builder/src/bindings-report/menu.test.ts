@@ -16,7 +16,7 @@ describe("the Bindings to fix menu entry", () => {
   it("links to the page and asks the page's own permission", () => {
     const admin = pageBuilder().contributes?.admin;
     const entry = (admin?.menu ?? []).find(
-      item => item.label === "Bindings to fix"
+      item => item.label === "Connected fields to fix"
     );
     const page = (admin?.pages ?? []).find(
       candidate => candidate.path === BINDINGS_TO_FIX_ROUTE_PATH

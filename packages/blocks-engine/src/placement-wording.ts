@@ -82,7 +82,9 @@ export function asPermittedList(
  * Why HTML refuses a kind beneath an ancestor, in plain words. Keyed by the
  * kind refused, because that is what the author has to change.
  */
-const CONTENT_REASONS: Readonly<Record<ContentKind, string>> = {
+const CONTENT_REASONS: Readonly<
+  Record<Exclude<ContentKind, "linked-heading">, string>
+> = {
   interactive: "Nothing clickable can sit inside a link or a button.",
   header: "A header can't sit inside a header or a footer.",
   footer: "A footer can't sit inside a header or a footer.",
@@ -91,6 +93,23 @@ const CONTENT_REASONS: Readonly<Record<ContentKind, string>> = {
   flow: "Only text-level blocks can sit there.",
   phrasing: "That block can't sit there.",
 };
+
+/**
+ * A linked heading refused inside a linked container, in the decided words:
+ * the container named in lower case, as "a linked card" reads in a sentence,
+ * whichever block was being moved. No remedy line: the editor offers the
+ * remedy as a button that moves the heading's link to the container.
+ */
+function linkedHeadingWording(
+  verdict: Extract<PlacementRefused, { reason: "content-model" }>,
+  labelOf: (type: string) => string
+): PlacementWording {
+  const container = labelOf(verdict.refusedBy.type).toLowerCase();
+  return {
+    headline: `A linked heading can't sit in a linked ${container}.`,
+    remedy: null,
+  };
+}
 
 /** Why this placement will not happen, and what would. */
 export function placementRefusalWording(
@@ -161,6 +180,9 @@ export function placementRefusalWording(
         remedy: null,
       };
     case "content-model":
+      if (verdict.kind === "linked-heading") {
+        return linkedHeadingWording(verdict, labelOf);
+      }
       return {
         headline: `${Subject} can't go inside this ${labelOf(verdict.refusedBy.type)}.`,
         remedy: CONTENT_REASONS[verdict.kind],

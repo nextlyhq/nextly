@@ -50,8 +50,10 @@ import {
   type AppliesContext,
   type BlockDocument,
   type BlockNode,
+  type BlockReplacedContent,
   type BreakpointId,
   type BreakpointSet,
+  type NamedClass,
   type NodeStyles,
   type StyleState,
   type StyleSubject,
@@ -59,7 +61,8 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
-import { GAP_WORDS } from "../../glossary/words";
+import { propertyTip } from "../../glossary/property-tips";
+import { GAP_WORDS, IMAGE_FIT_WORDS } from "../../glossary/words";
 import { liveBreakpointsFor } from "../../styles/breakpoints";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import {
@@ -77,12 +80,13 @@ import {
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type BlockFamily,
   type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
 } from "../inspector-sections";
 
-import { iconChosen } from "./icon-chosen";
+import { iconShown } from "./icon-chosen";
 
 /** Which state × breakpoint the panel reads and writes, and what the site is. */
 export interface StyleInspectionOptions extends StyleControlOptions {
@@ -123,10 +127,26 @@ export interface StyleInspectionOptions extends StyleControlOptions {
    */
   readonly media?: boolean;
   /**
+   * Whether that media is a picture (an image, or a picture element the block
+   * draws), which names its fit "Image fit". Otherwise it is plainly "Fit":
+   * on an Embed's frame or a video, and wherever nothing says what the block
+   * draws, as a block style edited from Design, with no block on the canvas.
+   */
+  readonly picture?: boolean;
+  /**
    * The styles the controls read, when they are not the node's own: a shared
    * style the block wears, chosen as the target. The node's own otherwise.
    */
   readonly styles?: NodeStyles;
+  /**
+   * The block types a style edited on its own is judged by, while `styles`
+   * holds that style: a block style's own type, or the types of the blocks
+   * wearing a shared style, a row showing where it fits any of them. Absent,
+   * the edited block's own type; empty, nothing wears it, and every row
+   * shows. Read only with `styles`: a block's own values are judged by what
+   * the canvas reads of it.
+   */
+  readonly styledTypes?: readonly string[] | undefined;
   /**
    * The site's breakpoints, so the display a tier is judged by can be read
    * through the wider tiers that also apply at this one. Without them only
@@ -142,6 +162,16 @@ export interface StyleInspectionOptions extends StyleControlOptions {
     readonly trace: readonly StyleTraceEntry[];
     readonly subject: StyleSubject;
   };
+  /**
+   * The site's class library, so a block wearing a block style that carries
+   * an icon is read as drawing one. Without it only the block's own icon is.
+   */
+  readonly classLibrary?: readonly NamedClass[];
+  /**
+   * A style editor offering the block type's icon (its Icon and Place):
+   * Style › Icon's Size and Gap show whether or not the style has one.
+   */
+  readonly iconOffered?: boolean;
 }
 
 /** One catalog property as the Style tab offers it. */
@@ -150,7 +180,10 @@ export interface InspectedStyleProperty {
   readonly property: string;
   /** The property's name as a human reads it. */
   readonly label: string;
-  /** The catalog's own one-line description, for a tooltip or a hint. */
+  /**
+   * What it does in plain words, from the glossary, for its tooltip; never
+   * the catalog's note, which documents the CSS for plugin authors.
+   */
   readonly summary: string;
   /** One descriptor per editable position inside the property's value. */
   readonly controls: readonly StyleControl[];
@@ -247,6 +280,13 @@ export interface StyleInspection {
    * nothing sets one: what decides what the focal point says it does.
    */
   readonly objectFit?: string | undefined;
+  /**
+   * What kind of block it is, from what it supports and what it draws
+   * ({@link blockFamilyOf}): what decides the rows kept out of view, and the
+   * Width choices "Inside its parent" offers a line. Absent where it can't
+   * be told.
+   */
+  readonly family?: BlockFamily;
 }
 
 /**
@@ -340,15 +380,15 @@ export function inspectStyle(
     cascade: options?.cascade,
   };
   const objectFit = cascadedKeyword(styles, at, "object-fit", "objectFit");
-  const context = appliesContextOf(document, node, styles, at, options);
+  const judged = judgedBy(document, node, styles, at, options);
   const tiers: TierContext = {
-    replaced: context.replaced,
+    replaced: judged.replaced,
     // Read as the engine reads the keyword, escapes and all, so the icon a
     // page draws is the one the tier judges.
     disclosureIcon: keywordIdentity(
       cascadedKeyword(styles, at, DISCLOSURE_ICON_PROPERTY, "disclosureIcon")
     ),
-    iconChosen: iconChosen(node),
+    iconChosen: iconShown(node, options),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which
@@ -377,15 +417,21 @@ export function inspectStyle(
     ) {
       return [];
     }
-    const has = applies(property, context);
+    // A Menu's part rows are written in Normal alone (a state on the Menu
+    // is the whole menu hovered), so another state neither draws nor adds
+    // one, but for a value it already holds, drawn so it can be cleared.
+    if (placement.tier === "normal-state" && state !== "base" && !row.set) {
+      return [];
+    }
+    const has = judged.applies(property);
     const folded = familyFold(family, property);
-    // One the family adds from "Add CSS property" is out of view until the
-    // target holds a value for it, at this device and state or any other,
-    // then drawn in its section like any other.
-    const shows =
-      tierShows(placement.tier, tiers) &&
-      (folded !== "add" || storedAnywhere(styles, property));
-    const fields = fieldAnswers(property, context);
+    const shows = showsUnasked(property, placement, {
+      tiers,
+      folded,
+      styles,
+      inParent: judged.inParent,
+    });
+    const fields = fieldAnswers(property, judged);
     return [
       {
         placement,
@@ -415,18 +461,47 @@ export function inspectStyle(
     }
   }
 
-  const parentLayout = laidOutBy(document, node, at, options, {
-    position: context.position,
-    sized: offered.has("width"),
-  });
+  // A style edited on its own sits in no parent, so none lays it out.
+  const parentLayout = judged.inParent
+    ? laidOutBy(document, node, at, options, {
+        position: judged.position,
+        sized: offered.has("width"),
+      })
+    : undefined;
   return {
     nodeId: node.id,
     state,
     breakpoint,
     sections,
     ...(objectFit === undefined ? {} : { objectFit }),
+    ...(family === undefined ? {} : { family }),
     ...parentFields(parentLayout),
   };
+}
+
+/**
+ * Whether a row shows without being asked for, whether or not it applies:
+ * its tier shows it here. One the family adds from "Add CSS property" is out
+ * of view until the target holds a value for it, at this device and state
+ * or any other, then drawn in its section like any other. A style edited on
+ * its own has no parent to sit in, so what "Inside its parent" holds is
+ * added from "Add CSS property" there, and the section isn't drawn.
+ */
+function showsUnasked(
+  property: string,
+  placement: ReturnType<typeof placementOf>,
+  at: {
+    readonly tiers: TierContext;
+    readonly folded: FamilyFold | undefined;
+    readonly styles: NodeStyles | undefined;
+    readonly inParent: boolean;
+  }
+): boolean {
+  if (!at.inParent && placement.section === "inside-parent") return false;
+  if (at.folded === "add" && !storedAnywhere(at.styles, property)) {
+    return false;
+  }
+  return tierShows(placement.tier, at.tiers);
 }
 
 /**
@@ -477,12 +552,12 @@ function withLoneRowShown(
  */
 function fieldAnswers(
   property: string,
-  context: AppliesContext
+  judged: Judged
 ): Readonly<Record<string, boolean>> | undefined {
   const fields = getStyleProperty(property)?.fieldAppliesWhen;
   if (fields === undefined) return undefined;
   return Object.fromEntries(
-    Object.keys(fields).map(field => [field, applies(property, context, field)])
+    Object.keys(fields).map(field => [field, judged.applies(property, field)])
   );
 }
 
@@ -492,6 +567,124 @@ interface ReadAt {
   readonly breakpoint: BreakpointId;
   readonly breakpoints: BreakpointSet | undefined;
   readonly cascade: StyleInspectionOptions["cascade"];
+}
+
+/**
+ * What the rows are judged by: whether each property has an effect, as the
+ * engine answers it, and the parts of that reading the panel draws by.
+ */
+interface Judged {
+  /** Whether a property (or one of its fields) has an effect here. */
+  readonly applies: (property: string, field?: string) => boolean;
+  /** Whether a replaced element is drawn, `undefined` where not known. */
+  readonly replaced: boolean | undefined;
+  /** The block's own position type, which decides whether its parent lays it out. */
+  readonly position: string | undefined;
+  /** Whether it sits in a parent: false for a style edited on its own. */
+  readonly inParent: boolean;
+}
+
+/**
+ * The block on the page is judged by what it is there, as the canvas reads
+ * it. A style edited on its own (a block style, or a shared style) has no
+ * block on the page to read and no parent, so it is judged by the block
+ * types it styles: a row shows where it has an effect on any of them, and
+ * every row shows where none is known.
+ */
+function judgedBy(
+  document: BlockDocument,
+  node: BlockNode,
+  styles: NodeStyles | undefined,
+  at: ReadAt,
+  options: StyleInspectionOptions | undefined
+): Judged {
+  if (options?.styles === undefined) {
+    const context = appliesContextOf(document, node, styles, at, options);
+    return {
+      applies: (property, field) => applies(property, context, field),
+      replaced: context.replaced,
+      position: context.position,
+      inParent: true,
+    };
+  }
+  const types = options.styledTypes ?? [node.type];
+  // Nothing wears it: nothing is known, and every row shows.
+  const contexts =
+    types.length === 0
+      ? [{}]
+      : [...new Set(types)].map(type => styledTypeContext(type, styles, at));
+  return {
+    applies: (property, field) =>
+      contexts.some(context => applies(property, context, field)),
+    replaced: anyReplaced(contexts),
+    position: undefined,
+    inParent: false,
+  };
+}
+
+/**
+ * What a block of a type is while a style edited on its own styles it, with
+ * no parent:
+ *
+ * - its display, wrap and position: the style's own; else, where a block of
+ *   the type can't set the property itself, the type's base styles' (its own
+ *   default arrangement, as a Button's is a row); else not known, since each
+ *   block of a type that offers the property (a Box made a Row) arranges
+ *   itself, and a row hidden here could then not be added at all;
+ * - whether it renders a replaced element, as the type says
+ *   (`replacedContent`): a registered type that says nothing renders none,
+ *   and a type the site doesn't register is not known at all.
+ */
+function styledTypeContext(
+  type: string,
+  styles: NodeStyles | undefined,
+  at: ReadAt
+): AppliesContext {
+  const definition = getBlock(type);
+  const offered = offeredStyleProperties(type);
+  const keyword = (
+    cssProperty: string,
+    property: string,
+    path: readonly string[] = []
+  ) =>
+    cascadedKeyword(styles, at, cssProperty, property, path) ??
+    (offered.has(property)
+      ? undefined
+      : cascadedKeyword(
+          definition?.baseStyles,
+          at,
+          cssProperty,
+          property,
+          path
+        ));
+  return {
+    display: keyword("display", "display"),
+    flexWrap: keyword("flex-wrap", "flexWrap"),
+    position: keyword("position", "position", ["type"]),
+    parentDisplay: undefined,
+    replaced:
+      definition === undefined
+        ? undefined
+        : REPLACED_CONTENT.has(definition.replacedContent ?? ""),
+  };
+}
+
+/** The replaced content a block type may say it renders. */
+const REPLACED_CONTENT: ReadonlySet<string> = new Set<BlockReplacedContent>([
+  "picture",
+  "video",
+  "embed",
+]);
+
+/**
+ * Whether any of the contexts draws a replaced element: true where one does,
+ * `undefined` where one isn't known, false where none does.
+ */
+function anyReplaced(contexts: readonly AppliesContext[]): boolean | undefined {
+  if (contexts.some(context => context.replaced === true)) return true;
+  return contexts.some(context => context.replaced === undefined)
+    ? undefined
+    : false;
 }
 
 /**
@@ -841,7 +1034,7 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   justifyContent: "Justify",
   alignItems: "Align",
   textTransform: "Letter case",
-  objectFit: "Fit",
+  objectFit: IMAGE_FIT_WORDS.imageFit,
   // Which part of the picture stays in view: what an author is choosing.
   objectPosition: "Focal point",
   // In an Accordion's own Icon section, where "Disclosure" says nothing an
@@ -851,6 +1044,35 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   // In a Button's own Icon section, where "Icon" already says whose they are.
   iconSize: "Size",
   iconGap: "Gap",
+  // In a Menu's own sections ("Links", "Dropdown"…), which say whose they
+  // are; a link's states as their own rows, named for the state.
+  menuGap: GAP_WORDS.gap,
+  menuAlign: "Align",
+  menuLinkColor: "Color",
+  menuLinkBackground: "Background",
+  menuLinkHoverColor: "Hover color",
+  menuLinkHoverBackground: "Hover background",
+  menuLinkFocusColor: "Focus color",
+  menuLinkFocusBackground: "Focus background",
+  menuLinkPressedColor: "Press color",
+  menuLinkPressedBackground: "Press background",
+  menuFocusRing: "Focus ring",
+  menuCurrentColor: "Color",
+  menuCurrentBackground: "Background",
+  menuCurrentWeight: "Weight",
+  menuAreaColor: "Color",
+  menuAreaBackground: "Background",
+  menuDropdownBackground: "Background",
+  menuDropdownCorners: "Corners",
+  menuDropdownShadow: "Shadow",
+  menuDropdownPadding: "Padding",
+  menuButtonColor: "Color",
+  menuButtonBackground: "Background",
+  menuButtonCorners: "Corners",
+  menuButtonPadding: "Padding",
+  menuPanelColor: "Color",
+  menuPanelBackground: "Background",
+  menuPanelPadding: "Padding",
   // In the Background section, where "Background" already says whose it is;
   // the whole name was cut to "Background gradi…".
   backgroundGradient: "Gradient",
@@ -871,18 +1093,6 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   columnGap: GAP_WORDS.columnGap,
   // What it is in an author's words: an entrance animation.
   appear: "Animation when it appears",
-};
-
-/**
- * What a property's label says on hover, where the inspector edits it on
- * another scale than the catalog describes: opacity is a percent here.
- */
-const SUMMARIES: Readonly<Record<string, string>> = {
-  opacity: "How solid the element is, from 0 (clear) to 100 percent.",
-  // What a gap is, in the panel's words, set apart or not.
-  gap: GAP_WORDS.hint,
-  rowGap: GAP_WORDS.hint,
-  columnGap: GAP_WORDS.hint,
 };
 
 /**
@@ -931,15 +1141,19 @@ function inspectProperty(
     // told only the path would answer for whichever asked first.
     variantAt: path => options.variantAt?.(property, path),
   });
-  const short = SHORT_LABELS[property];
+  // The fit is named for a picture only where the block is known to draw one.
+  const short =
+    property === "objectFit" && options.picture !== true
+      ? IMAGE_FIT_WORDS.mediaFit
+      : SHORT_LABELS[property];
+  const label = short ?? fieldLabel(property);
   return {
     property,
-    label: short ?? fieldLabel(property),
-    // A shortened label keeps the property's CSS name in its tooltip.
-    summary:
-      short === undefined
-        ? (SUMMARIES[property] ?? entry.summary)
-        : `${fieldLabel(property)}: ${SUMMARIES[property] ?? entry.summary}`,
+    label,
+    // What the setting does in the glossary's plain words, never the engine's
+    // note, which documents the CSS for plugin authors; the CSS it writes
+    // follows in the tooltip as code.
+    summary: propertyTip(property, label),
     controls: set.controls,
     variants: set.variants,
     value,

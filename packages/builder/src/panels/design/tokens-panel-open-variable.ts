@@ -9,7 +9,8 @@
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { inColourGroup } from "./colour-groups";
+import { useStyleGuideVariables } from "../../style-guide/style-guide-state";
+
 import { commitFocusedField } from "./editor-field-commit";
 import {
   addVariable,
@@ -17,6 +18,7 @@ import {
   labelNewVariable,
   type VariableEntry,
 } from "./tokens-studio";
+import { inAddedGroup } from "./tokens-studio-order";
 import type { OnAdd } from "./variable-adds";
 
 /** An add, with the named group of colours whose list its add row ends. */
@@ -156,11 +158,11 @@ export function useOpenVariable({
   };
 
   // The search is kept: the new row is added where the author is, in the
-  // named group of colours its add row ends.
+  // group its add row ends: a named group of colours, or the Spacing steps.
   const add: OnAddTo = (what, from, group) => {
     origin.current = from;
     const made = addVariable(currentTokens() ?? tokens, what);
-    opened({ ...made, tokens: inColourGroup(made.tokens, made.at, group) });
+    opened({ ...made, tokens: inAddedGroup(made.tokens, made.at, group) });
   };
 
   const duplicate = (entry: VariableEntry): void => {
@@ -200,6 +202,12 @@ export function useOpenVariable({
     else close(key);
   };
 
+  // The style guide's click on a variable opens its editor beside its row,
+  // as the row's own click does: a variable this panel's set holds.
+  useStyleGuideVariables(
+    identity => (tokens?.tokens ?? []).some(t => tokenIdentity(t) === identity),
+    setOpenKey
+  );
   const commitFrom = useCommitsSettled(onChange, onSettle, openKey);
   return {
     root,

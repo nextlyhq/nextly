@@ -69,8 +69,12 @@ const kept = new Map<string, string>();
 
 // The Collection templates group reads its own routes; tested on its own.
 vi.mock("./collection-templates-group", () => ({
+  TEMPLATES_GROUP: "collection-templates",
   CollectionTemplatesGroup: () => (
-    <section aria-label="Collection templates">
+    <section
+      aria-label="Collection templates"
+      data-pages-group="collection-templates"
+    >
       <button type="button" aria-label="Collection templates, 1" />
     </section>
   ),
@@ -189,6 +193,9 @@ function Harness() {
       </output>
       <button type="button" onClick={mount.revealSets}>
         Reveal sets
+      </button>
+      <button type="button" onClick={mount.revealTemplates}>
+        Reveal templates
       </button>
       {mount.renderPagesPanel({ unsavedWork })}
     </>
@@ -511,6 +518,28 @@ describe("showing the sets", () => {
     );
     await vi.waitFor(() =>
       expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    );
+  });
+});
+
+describe("showing Collection templates", () => {
+  it("unfolds the group, brings it into view and focuses its heading", async () => {
+    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["collection-templates"]));
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    await mount([item("a", "Home")]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reveal templates" })
+    );
+    await vi.waitFor(() =>
+      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+    );
+    const group = screen.getByRole("region", { name: "Collection templates" });
+    await vi.waitFor(() => expect(scrolled).toContain(group));
+    expect(document.activeElement).toBe(
+      within(group).getByRole("button", { name: "Collection templates, 1" })
     );
   });
 });

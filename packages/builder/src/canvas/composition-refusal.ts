@@ -30,7 +30,17 @@
  * @module composition-refusal
  */
 
-import type { PlanProblem, PlanRefusal } from "@nextlyhq/blocks-engine";
+import {
+  findNode,
+  type BlockNode,
+  type BuilderOp,
+  type LocatedPlacementBreak,
+  type PlanProblem,
+  type PlanRefusal,
+} from "@nextlyhq/blocks-engine";
+
+import { MESSAGE_WORDS } from "../glossary/words";
+import type { RefusedEdit } from "../refused-edit";
 
 import { asPermittedList, permittedLabel } from "./permitted-prose";
 
@@ -56,10 +66,8 @@ const REFUSAL_COPY: Record<PlanProblem, string> = {
 
   // From the shape of what would be stored.
   "invalid-node": "Part of this selection cannot be copied. Try a smaller one.",
-  "duplicate-dom-id":
-    "Two of these blocks share one HTML id. Give one of them a different id.",
-  "dom-id-collision":
-    "An HTML id here keeps colliding. Change it and try again.",
+  "duplicate-dom-id": MESSAGE_WORDS.duplicateAnchor,
+  "dom-id-collision": MESSAGE_WORDS.anchorClashes,
   "unusable-document":
     "This page cannot be read well enough to copy from. Reload and try again.",
   "exceeds-limits": "This selection is too large to save. Try a smaller one.",
@@ -79,8 +87,7 @@ const REFUSAL_COPY: Record<PlanProblem, string> = {
     "One of the values chosen can’t be changed per use. Untick it and try again.",
   "ambiguous-exposure":
     "Two blocks here answer to one name. Rename one and try again.",
-  "self-reference":
-    "This selection already uses the component being created. Remove that instance first.",
+  "self-reference": MESSAGE_WORDS.componentInSelection,
   "not-a-component": "That library entry is not a component.",
   "condition-gated":
     "This selection is shown conditionally and holds conditions of its own. Simplify one of them first.",
@@ -135,4 +142,88 @@ export function isPlanProblem(value: unknown): value is PlanProblem {
     typeof value === "string" &&
     Object.prototype.hasOwnProperty.call(REFUSAL_COPY, value)
   );
+}
+
+/**
+ * A heading's link settings, as every linking block stores them, and the
+ * name a linked container keeps its address under (`link`) where a heading
+ * keeps it under `href`. Its other link settings share their names.
+ */
+const HEADING_LINK = ["href", "entryCollection", "entryId", "target", "rel"];
+const CONTAINER_NAME: Readonly<Record<string, string>> = { href: "link" };
+const CONTAINER_LINK = HEADING_LINK.map(key => CONTAINER_NAME[key] ?? key);
+
+/** What a refusal offers to do instead: a button's words and its edit. */
+export interface RefusalOffer {
+  readonly label: string;
+  readonly ops: readonly BuilderOp[];
+}
+
+/** `props` without the named keys. */
+function without(
+  props: Readonly<Record<string, unknown>>,
+  keys: readonly string[]
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(props).filter(([key]) => !keys.includes(key))
+  );
+}
+
+/**
+ * For a heading with a link of its own refused inside a linked Box, Card or
+ * Column: "Use this heading's link for the <block>", which makes the refused
+ * edit with the heading's link moved to the container, replacing the
+ * container's own, and cleared from the heading. One group, so one Undo
+ * reverses both. Nothing is offered for any other refusal, or for a heading
+ * whose link a field fills, which is the field's to move.
+ *
+ * @param labelOf - what the author calls a block type ("Card").
+ */
+export function headingLinkMove(
+  refusal: LocatedPlacementBreak,
+  edit: Pick<RefusedEdit, "ops" | "result">,
+  labelOf: (type: string) => string
+): RefusalOffer | undefined {
+  const { verdict } = refusal;
+  if (verdict.reason !== "content-model") return undefined;
+  if (verdict.kind !== "linked-heading") return undefined;
+  const containerId = verdict.refusedBy.id;
+  if (refusal.id === undefined || containerId === undefined) return undefined;
+  const heading = findNode(edit.result.nodes, refusal.id);
+  const container = findNode(edit.result.nodes, containerId);
+  if (heading === undefined || container === undefined) return undefined;
+  // A link a field fills is the field's to move, on the heading or on the
+  // container, where a moved one would not be drawn.
+  const bound = (node: BlockNode, keys: readonly string[]) =>
+    keys.some(key => node.bindings?.[key] !== undefined);
+  if (bound(heading, HEADING_LINK) || bound(container, CONTAINER_LINK)) {
+    return undefined;
+  }
+  return {
+    label: `Use this heading's link for the ${labelOf(container.type).toLowerCase()}`,
+    ops: [
+      ...edit.ops,
+      linkOnContainer(container, heading),
+      {
+        kind: "update",
+        id: heading.id,
+        patch: { props: without(heading.props, HEADING_LINK) },
+      },
+    ],
+  };
+}
+
+/** The container's props with the heading's link in place of its own. */
+function linkOnContainer(container: BlockNode, heading: BlockNode): BuilderOp {
+  const moved = Object.fromEntries(
+    HEADING_LINK.filter(key => heading.props[key] !== undefined).map(key => [
+      CONTAINER_NAME[key] ?? key,
+      heading.props[key],
+    ])
+  );
+  return {
+    kind: "update",
+    id: container.id,
+    patch: { props: { ...without(container.props, CONTAINER_LINK), ...moved } },
+  };
 }

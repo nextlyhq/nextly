@@ -413,6 +413,19 @@ describe("sending, with no script", () => {
     expect(out).not.toContain('name="_form"');
   });
 
+  it("keeps Send pressable, never disabled, while a required field is empty", async () => {
+    // A Send button that looks disabled would hide which field is missing:
+    // pressed, the browser names it. So a form never disables its Send
+    // button, and nothing Disabled is drawn on it.
+    const out = await html({
+      fields: [{ label: "Email", type: "email", required: true }],
+    });
+    expect(out).toContain('required=""');
+    expect(out).toMatch(/<button class="[^"]*" type="submit">Send<\/button>/);
+    expect(out).not.toMatch(/<button[^>]*disabled/);
+    expect(form.mayBeDisabled).toBeUndefined();
+  });
+
   it("gives the button words when none were stored", async () => {
     expect(await html({})).toContain('type="submit">Send</button>');
     expect(await html({ submitText: "Ask us" })).toContain(">Ask us</button>");

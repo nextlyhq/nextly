@@ -607,14 +607,27 @@ async function readRun(
 }
 
 /**
- * Each read-ahead call's own answer to whether it primed all it was asked,
- * by the promise the call returned. Kept apart from the published methods,
- * which answer nothing, so a host's own `ListBatchReads` keeps its type:
- * the route's steps and the editor's count's give theirs (`judgedStep`).
- * By call, not by step, so two lists reading ahead at once never read each
- * other's answer.
+ * Where a read-ahead call keeps its own answer to whether it primed all it
+ * was asked: on the promise the call returned, under a key from the
+ * runtime's shared symbol registry. Kept apart from the published methods,
+ * which answer nothing, so a host's own `ListBatchReads` keeps its type: the
+ * route's steps and the editor's count's give theirs (`judgedStep`). By call,
+ * not by step, so two lists reading ahead at once never read each other's
+ * answer.
+ *
+ * On the promise, not in a map this module holds: a host's bundler can load
+ * this package more than once in one render, and the route making a step and
+ * the Collection list scheduling it can then run in different copies, each
+ * with its own maps. `Symbol.for` gives every copy the same key.
  */
-const ANSWERS = new WeakMap<Promise<void>, Promise<boolean>>();
+const ANSWER_KEY: unique symbol = Symbol.for(
+  "@nextlyhq/blocks-react/read-ahead-answer"
+);
+
+/** A read-ahead call's promise, with its own answer kept on it. */
+type AnsweredCall = Promise<void> & {
+  readonly [ANSWER_KEY]?: Promise<boolean>;
+};
 
 /**
  * A read-ahead step, published as `ListBatchReads` takes it, with its own
@@ -632,8 +645,7 @@ export function judgedStep<A extends readonly unknown[]>(
     // The scheduler awaits the answer; a host awaiting the published
     // promise still sees a failure, and nothing is left unhandled.
     published.catch(() => undefined);
-    ANSWERS.set(published, answer);
-    return published;
+    return Object.defineProperty(published, ANSWER_KEY, { value: answer });
   };
 }
 
@@ -643,9 +655,9 @@ export function judgedStep<A extends readonly unknown[]>(
  * having primed what it was asked, as before; and no step at all goes no
  * further, since each of those blocks then reads as it is drawn.
  */
-async function stepGoesOn(called: Promise<void> | undefined): Promise<boolean> {
+async function stepGoesOn(called: AnsweredCall | undefined): Promise<boolean> {
   if (called === undefined) return false;
-  const answer = ANSWERS.get(called);
+  const answer = called[ANSWER_KEY];
   if (answer !== undefined) return await answer;
   await called;
   return true;

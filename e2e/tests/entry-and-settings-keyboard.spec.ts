@@ -176,13 +176,15 @@ test("opens a page as a form from the builder and back, by keyboard alone", asyn
     timeout: 60_000,
   });
 
-  // The top bar's ⋯, then down its menu to "Open as form".
+  // The top bar's ⋯, then down its menu to "Open in the content editor".
   const more = page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: "More actions" });
   await tabTo(page, more);
   await page.keyboard.press("Enter");
-  const asForm = page.getByRole("menuitem", { name: "Open as form" });
+  const asForm = page.getByRole("menuitem", {
+    name: "Open in the content editor",
+  });
   await expect(asForm).toBeVisible();
   await pressUntilFocused(page, asForm, "ArrowDown", 20);
   await page.keyboard.press("Enter");

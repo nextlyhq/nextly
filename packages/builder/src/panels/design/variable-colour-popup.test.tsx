@@ -28,6 +28,14 @@ import type {
   VariablesUsage,
 } from "./variable-usage";
 
+/** The last colour group's own add row, which adds at the end of its list. */
+function lastAddRow(): HTMLElement {
+  const rows = screen.getAllByRole("button", { name: /^Add color to / });
+  const row = rows[rows.length - 1];
+  if (row === undefined) throw new Error("no colour add row");
+  return row;
+}
+
 type HostedProps = Omit<TokensPanelProps, "currentTokens" | "onChange"> &
   Partial<Pick<TokensPanelProps, "onChange">>;
 
@@ -110,6 +118,24 @@ async function open(name: RegExp): Promise<HTMLElement> {
 }
 
 describe("a colour's popup", () => {
+  it("leads with a large swatch of the colour beside its name, and none for another kind", async () => {
+    render(<Hosted tokens={SITE} />);
+    const editor = await open(/^Muted/);
+    const swatch = editor.querySelector<HTMLElement>("[data-colour-swatch]");
+    expect(swatch?.style.getPropertyValue("--nx-swatch")).toBe("#6b7280");
+    // Before the name field, for sight: the field names the colour.
+    const name = within(editor).getByLabelText("Name");
+    expect(
+      swatch !== null &&
+        swatch.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(swatch?.getAttribute("aria-hidden")).toBe("true");
+    cleanup();
+    render(<Hosted tokens={SITE} />);
+    const space = await open(/^Space 4/);
+    expect(space.querySelector("[data-colour-swatch]")).toBeNull();
+  });
+
   it("has its name, ☀ Light with its value and picker, and ☾ Dark with its value and picker", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Brand/);
@@ -194,7 +220,7 @@ describe("a colour's popup", () => {
         <Hosted tokens={SITE} />
       </CssNamesContext.Provider>
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     const editor = await screen.findByRole("dialog", {
       name: "Edit New colour",
     });
@@ -264,52 +290,52 @@ describe("a type size's usage", () => {
 });
 
 describe("a colour's contrast", () => {
-  it("shows its ratio with Background and Text, in light and in dark, in words", async () => {
+  /** A row of the editor's contrast table, by its heading. */
+  const rowOf = (editor: HTMLElement, name: string): HTMLElement | null =>
+    within(within(editor).getByRole("table", { name: "Contrast" }))
+      .queryByRole("rowheader", { name })
+      ?.closest("tr") ?? null;
+
+  it("shows its ratio with Background and Text, in light and in dark, in words, as a table", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Muted/);
-    const contrast = within(editor).getByRole("group", { name: "Contrast" });
-    const on = within(contrast).getByRole("group", { name: "On Background" });
-    // #6b7280 on #ffffff in light; on #111827 in dark, the colour unchanged.
-    expect(on.textContent).toContain("4.83:1");
-    expect(on.textContent).toContain("Readable as text");
+    const table = within(editor).getByRole("table", { name: "Contrast" });
     expect(
-      within(contrast).getByRole("group", { name: "With Text" })
-    ).toBeDefined();
+      within(table)
+        .getAllByRole("columnheader")
+        .map(cell => cell.textContent)
+    ).toEqual(["Light", "Dark"]);
+    const on = rowOf(editor, "On background");
+    // #6b7280 on #ffffff in light; on #111827 in dark, the colour unchanged.
+    expect(on?.textContent).toContain("4.83:1");
+    expect(on?.textContent).toContain("Readable as text");
+    expect(rowOf(editor, "With text")).not.toBeNull();
   });
 
-  it('says "Same in dark mode" beside the dark ratios where the colour has no dark value and Background has one', async () => {
+  it('says "Same in dark mode" in the dark column where the colour has no dark value and Background has one', async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Muted/);
-    const dark = within(editor)
-      .getByRole("group", { name: "On Background" })
-      .querySelector('[data-mode="dark"]');
+    const dark = rowOf(editor, "On background")?.querySelectorAll("td")[1];
     expect(dark?.textContent).toContain("Same in dark mode");
     cleanup();
     render(<Hosted tokens={SITE} />);
     const brand = await open(/^Brand/);
-    const brandDark = within(brand)
-      .getByRole("group", { name: "On Background" })
-      .querySelector('[data-mode="dark"]');
+    const brandDark = rowOf(brand, "On background")?.querySelectorAll("td")[1];
     expect(brandDark?.textContent).not.toContain("Same in dark mode");
   });
 
   it("measures Background against Text only, and Text against Background only", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Background/);
-    const contrast = within(editor).getByRole("group", { name: "Contrast" });
-    expect(
-      within(contrast).queryByRole("group", { name: "On Background" })
-    ).toBeNull();
-    expect(
-      within(contrast).getByRole("group", { name: "With Text" })
-    ).toBeDefined();
+    expect(rowOf(editor, "On background")).toBeNull();
+    expect(rowOf(editor, "With text")).not.toBeNull();
   });
 
   it("is not shown on a variable that is not a colour", async () => {
     render(<Hosted tokens={SITE} />);
     const editor = await open(/^Space 4/);
     expect(
-      within(editor).queryByRole("group", { name: "Contrast" })
+      within(editor).queryByRole("table", { name: "Contrast" })
     ).toBeNull();
   });
 });

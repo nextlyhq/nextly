@@ -7,12 +7,17 @@
  * rule the set's own name takes. What the seed records about them, and when it
  * creates them at all, is `ensure-default`'s and `starter-record`'s.
  *
+ * The header's page links are one Menu holding the published pages the site
+ * has when the seed runs, oldest first (`starterHeaderPageIds`), read once
+ * before anything is created: the design "Create a header" makes too
+ * (`starterDocument`).
+ *
  * @module default-layout/starter-seed
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { starterSlug, starterTitle, type StarterArea } from "./seed-names";
-import { starterDocument } from "./starter-documents";
+import { HEADER_PAGE_LINKS, starterDocument } from "./starter-documents";
 import {
   starterFingerprint,
   type StarterComponents,
@@ -59,9 +64,10 @@ export async function createStarterComponents(
   deps: StarterSeedDeps
 ): Promise<StarterComponents> {
   const taken = await takenNames(deps.nextly, deps.starter.components);
-  const header = await createStarterComponent(deps, "header", taken);
+  const pages = await starterHeaderPageIds(deps.nextly, deps.pagesSlug);
+  const header = await createStarterComponent(deps, "header", taken, pages);
   try {
-    const footer = await createStarterComponent(deps, "footer", taken);
+    const footer = await createStarterComponent(deps, "footer", taken, pages);
     return { header, footer };
   } catch (error) {
     await removeStarterComponents(deps, [header.id]);
@@ -92,13 +98,40 @@ export async function removeStarterComponents(
   }
 }
 
+/**
+ * The pages a starter header's Menu links to: the site's published pages,
+ * at most as many as the header shows, oldest first (ties in id order), as
+ * a visitor read them in the list of pages the starter held before. Read
+ * as the system, ids only, whoever makes the header: each link's title and
+ * address are read as the visitor when the page is drawn.
+ */
+export async function starterHeaderPageIds(
+  nextly: Pick<DefaultLayoutDirectApi, "find">,
+  pagesSlug: string
+): Promise<string[]> {
+  const found = await nextly.find({
+    collection: pagesSlug,
+    status: "published",
+    sort: "createdAt",
+    limit: HEADER_PAGE_LINKS,
+    depth: 0,
+    select: { id: true },
+    overrideAccess: true,
+  });
+  return found.items.flatMap(item => {
+    const id = relationId(item);
+    return id === null ? [] : [id];
+  });
+}
+
 /** One starter component, created under the first free title and slug. */
 async function createStarterComponent(
   deps: StarterSeedDeps,
   area: StarterArea,
-  taken: { titles: Set<string>; slugs: Set<string> }
+  taken: { titles: Set<string>; slugs: Set<string> },
+  pageIds: readonly string[]
 ): Promise<{ id: string; fingerprint: string }> {
-  const content = starterDocument(area, deps.pagesSlug);
+  const content = starterDocument(area, deps.pagesSlug, pageIds);
   const title = starterTitle(area, taken.titles);
   for (let attempt = 1; ; attempt += 1) {
     const slug = starterSlug(area, taken.slugs);

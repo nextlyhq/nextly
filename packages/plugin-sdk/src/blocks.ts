@@ -109,6 +109,13 @@ export interface BlockSupportKeys {
    * @experimental
    */
   icon: never;
+  /**
+   * How a menu's parts look: the gap and alignment of its links, their
+   * colors in each state, the current link and area, a dropdown, the ☰
+   * button and the phone panel (a Menu's).
+   * @experimental
+   */
+  menu: never;
   /** Author-written CSS on this block. Gates a capability, not a style group. */
   customCss: never;
 }
@@ -371,6 +378,12 @@ export type { BlockInspectorProps } from "@nextlyhq/blocks-engine";
  * with, so a block author declares what their block is as HTML content
  * without importing the engine.
  *
+ * `BlockReplacedContent` is what `replacedContent` says: the picture, video or
+ * embedded frame a block renders, which the editor reads where no page has
+ * drawn the block (a style edited on its own) to offer a picture's settings
+ * only where they have an effect. A block that says nothing is judged as one
+ * that renders none there.
+ *
  * @experimental Carried by the same freeze as `defineBlock`.
  */
 export type {
@@ -379,6 +392,7 @@ export type {
   BlockIcon,
   BlockIsland,
   BlockPart,
+  BlockReplacedContent,
   BlockSeoContribution,
   BlockSeoImage,
   BlockVariation,

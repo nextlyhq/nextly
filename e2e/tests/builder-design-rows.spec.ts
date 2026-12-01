@@ -20,7 +20,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { setCssNamesShown } from "./support/css-names";
-import { openDesignGroups } from "./support/design-groups";
+import { openDesignGroups, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -199,7 +199,7 @@ test("+ Add color keeps the search and the list's place, and opens the new colou
   await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
   const body = panel.locator(".nx-vars__body").first();
   // Part way down, where the add row is in view.
-  const add = panel.getByRole("button", { name: "Add color" });
+  const add = panel.getByRole("button", { name: /^Add color to / }).last();
   await add.scrollIntoViewIfNeeded();
   const scrolled = await body.evaluate(
     element => element.scrollTop,
@@ -258,7 +258,10 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
     await openDesign(page, "Colors");
     const panel = page.getByRole("region", { name: "Design panel" });
 
-    await panel.getByRole("button", { name: "Add color" }).click();
+    await panel
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
     const editor = page.getByRole("dialog", { name: "Edit New colour" });
     await expect(editor).toBeVisible();
     const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
@@ -399,7 +402,9 @@ test("at the panel's narrowest, no spacing row or Site text row cuts its name or
   );
 
   // The Site text rows, on the Type tab.
-  await panel.getByRole("tab", { name: /^Type/ }).click();
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // A first visit opens only the tab's first section: open Site text.
+  await openTextTabGroup(panel, "Default text");
   const siteText = panel.locator(".nx-site-text");
   await expect(siteText.locator(".nx-site-text__row").first()).toBeVisible();
   const textRows = await siteText.locator(".nx-site-text__row").count();

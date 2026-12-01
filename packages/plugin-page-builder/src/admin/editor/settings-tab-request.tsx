@@ -19,6 +19,16 @@ export interface SettingsTabRequest {
   readonly ask: (tab: string) => void;
   /** The tab asked for, once: the dialog's first tab when it opens. */
   readonly take: () => string | undefined;
+  /**
+   * Opens Page settings with Site settings over it, where the author may
+   * change the site's settings: the command search's "Screen sizes".
+   */
+  readonly askSite: () => void;
+  /**
+   * Whether Site settings was asked for, once: Page settings takes it when
+   * its read of the site's settings answers.
+   */
+  readonly takeSite: () => boolean;
   /** How many times Page settings has closed. */
   readonly closed: number;
   /** Counts a close of Page settings. */
@@ -34,6 +44,7 @@ export function useSettingsTabRequestState(
   openSettings: () => void
 ): SettingsTabRequest {
   const pending = useRef<string | undefined>(undefined);
+  const pendingSite = useRef(false);
   const [closed, setClosed] = useState(0);
   return useMemo(
     () => ({
@@ -45,6 +56,15 @@ export function useSettingsTabRequestState(
         const tab = pending.current;
         pending.current = undefined;
         return tab;
+      },
+      askSite: () => {
+        pendingSite.current = true;
+        openSettings();
+      },
+      takeSite: () => {
+        const asked = pendingSite.current;
+        pendingSite.current = false;
+        return asked;
       },
       closed,
       noteClosed: () => setClosed(count => count + 1),

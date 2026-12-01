@@ -115,8 +115,11 @@ export interface CanvasReading {
   readonly lengths?: Readonly<Record<string, string>> | undefined;
 }
 
-/** The node's computed sizes, or `undefined` when it isn't drawn. */
-function lengthsOf(
+/**
+ * The node's computed sizes, or `undefined` when it isn't drawn. Read for a
+ * style's sample block too, which a style's editor shows its sizes from.
+ */
+export function lengthsOf(
   element: Element | undefined | null
 ): Readonly<Record<string, string>> | undefined {
   if (element == null) return undefined;
@@ -132,7 +135,7 @@ function lengthsOf(
 }
 
 /** Whether two readings of the drawn sizes agree. */
-function sameLengths(
+export function sameLengths(
   a: Readonly<Record<string, string>> | undefined,
   b: Readonly<Record<string, string>> | undefined
 ): boolean {

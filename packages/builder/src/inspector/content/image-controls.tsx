@@ -37,6 +37,7 @@ import { Button, Checkbox, Label, Textarea } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { useBoundFieldOf } from "../../bindings/binding-controls";
+import { LINK_WORDS } from "../../glossary/words";
 import { useVisitorUnreadable } from "../../shell/visitor-unreadable-context";
 import { HeldByLock } from "../held-by-lock";
 import { propLabel, type EditableProp } from "../inspector";
@@ -141,7 +142,7 @@ function allWritable(
 }
 
 const SOURCE_MODES: readonly SourceMode[] = ["library", "url"];
-const SOURCE_LABELS: readonly string[] = ["Library", "URL"];
+const SOURCE_LABELS: readonly string[] = ["Library", LINK_WORDS.imageLink];
 
 /** The address field, as the registry's own URL control draws it. */
 function AddressField({
@@ -607,7 +608,7 @@ function BoundPictureAltNote({
   if (unreadable !== undefined) {
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="unreadable">
-        Visitors can&apos;t read the bound field, so they see{" "}
+        Visitors can&apos;t read the connected field, so they see{" "}
         {instead(unreadable.fallback !== undefined)}. Type alt text to describe
         the image they see.
       </p>
@@ -619,8 +620,8 @@ function BoundPictureAltNote({
     // an empty one shows what the binding falls back to, so the note says so.
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="media">
-        The image comes from a bound library file, so its own alt text is used.
-        Where the field is empty, visitors see{" "}
+        The image comes from a connected library file, so its own alt text is
+        used. Where the field is empty, visitors see{" "}
         {instead("fallback" in binding && binding.fallback !== undefined)}. Type
         alt text to describe it here instead.
       </p>
@@ -640,9 +641,9 @@ function BoundPictureAltNote({
   }
   return (
     <p className="nx-inspector__note" id={id}>
-      The image comes from a bound field. A library file it holds is described
-      by its own alt text; an image address has none, so type alt text to
-      describe it.
+      The image comes from a connected field. A library file it holds is
+      described by its own alt text; an image address has none, so type alt text
+      to describe it.
     </p>
   );
 }

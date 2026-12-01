@@ -285,7 +285,7 @@ describe("the rail's panel keys", () => {
       renderPanel: panel => <p>{panel} panel</p>,
       inspector: <p>Style tab</p>,
     });
-    screen.getByRole("complementary", { name: "Inspector" }).focus();
+    screen.getByRole("complementary", { name: "Right panel" }).focus();
 
     for (const key of ["l", "p", "a"]) {
       fireEvent.keyDown(document.activeElement ?? document, { key });
@@ -555,7 +555,7 @@ describe("the regions the shell exposes", () => {
     ).toBeTruthy();
     expect(screen.getByRole("region", { name: "Canvas" })).toBeTruthy();
     expect(
-      screen.getByRole("complementary", { name: "Inspector" })
+      screen.getByRole("complementary", { name: "Right panel" })
     ).toBeTruthy();
   });
 
@@ -861,6 +861,18 @@ describe("Settings, as the host's dialog", () => {
     expect(handed.at(-1)?.returnFocus()).toBe(item);
   });
 
+  it("returns focus to the rail's Settings item from a dialog a request opened", () => {
+    // Opened by the command search or a page's row, nothing was pressed: focus
+    // goes back to where Settings lives, never to the page's body.
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    const rail = screen.getByRole("navigation", { name: "Editor panels" });
+    expect(handed.at(-1)?.returnFocus()).toBe(
+      within(rail).getByRole("button", { name: "Settings" })
+    );
+  });
+
   it("opens from a host's request once per count, and not again on a re-render", () => {
     const { renderSettings } = settingsHost();
     const { rerender } = renderShell({
@@ -1022,6 +1034,45 @@ describe("a panel's view", () => {
     expect(screen.getByText("design panel")).toBeTruthy();
     expect(seen.at(-1)).toBe("variables");
   });
+
+  it.each([
+    ["type", "type"],
+    ["spacing", "spacing"],
+    ["styles", "colours"],
+    [null, "colours"],
+  ] as const)(
+    "keeps a remembered %s where the request keeps it, else shows the view asked for",
+    (remembered, shown) => {
+      const store = memoryStore(
+        JSON.stringify({
+          ...DEFAULT_PREFERENCES,
+          leftPanel: "layers",
+          leftPanelView: remembered,
+        })
+      );
+      const seen: Array<string | null> = [];
+      stubContainerFits(true);
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          renderPanel={(panel, view) => {
+            seen.push(view.current);
+            return <p>{panel} panel</p>;
+          }}
+          openPanelRequest={{
+            panel: "design",
+            view: "colours",
+            keepViews: ["colours", "type", "spacing"],
+            count: 1,
+          }}
+        />
+      );
+
+      expect(screen.getByText("design panel")).toBeTruthy();
+      expect(seen.at(-1)).toBe(shown);
+    }
+  );
 });
 
 describe("opening the Add panel from outside the shell", () => {
@@ -1472,7 +1523,7 @@ describe("where overlays inside the shell portal to", () => {
     const host = overlayHost();
     for (const region of [
       screen.getByRole("region", { name: "Canvas" }),
-      screen.getByRole("complementary", { name: "Inspector" }),
+      screen.getByRole("complementary", { name: "Right panel" }),
       screen.getByRole("navigation", { name: "Editor panels" }),
     ]) {
       expect(region.contains(host)).toBe(false);
@@ -1640,7 +1691,7 @@ describe("Shift+F6", () => {
       back.push(document.activeElement?.getAttribute("aria-label") ?? "");
     }
     expect(back).toEqual([
-      "Inspector",
+      "Right panel",
       "Canvas",
       "Layers",
       "Editor panels",
@@ -1655,7 +1706,9 @@ describe("F6 and the top bar", () => {
     // zoom, the side toggles): a keyboard author must be able to land there
     // without tabbing through the whole canvas.
     renderShell({ inspector: <p>inspector body</p> });
-    const inspector = screen.getByRole("complementary", { name: "Inspector" });
+    const inspector = screen.getByRole("complementary", {
+      name: "Right panel",
+    });
     inspector.focus();
 
     fireEvent.keyDown(document, { key: "F6" });
@@ -2700,15 +2753,15 @@ describe("hiding the side panels", () => {
   it("hides and shows the inspector, and remembers it", () => {
     const { store } = sidesShell();
     expect(screen.getByText("inspector body")).toBeTruthy();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("true");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(toggle(/^Inspector$/));
+    fireEvent.click(toggle(/^Right panel$/));
 
     expect(screen.queryByText("inspector body")).toBeNull();
     expect(
-      screen.queryByRole("complementary", { name: "Inspector" })
+      screen.queryByRole("complementary", { name: "Right panel" })
     ).toBeNull();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("false");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("false");
     expect(stored(store).inspectorHidden).toBe(true);
   });
 
@@ -2742,7 +2795,7 @@ describe("hiding the side panels", () => {
   it("restores a hidden inspector when nothing else differs from the defaults", () => {
     sidesShell({ inspectorHidden: true });
     expect(screen.queryByText("inspector body")).toBeNull();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("false");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("hides the left panel without forgetting which one was open", () => {
@@ -2841,7 +2894,7 @@ describe("hiding the side panels", () => {
       />
     );
     expect(screen.queryByRole("button", { name: /^Left panel$/ })).toBeNull();
-    expect(toggle(/^Inspector$/)).toBeTruthy();
+    expect(toggle(/^Right panel$/)).toBeTruthy();
   });
 
   it("opens the first panel the host offers when it offers no Add", () => {
@@ -2951,7 +3004,7 @@ describe("the top bar's three columns", () => {
     expect(centre?.textContent).toContain("centre content");
     expect(centre?.querySelector(".nx-zoom-control")).not.toBeNull();
     expect(end?.textContent).toContain("end content");
-    expect(end?.querySelector('[aria-label="Inspector"]')).not.toBeNull();
+    expect(end?.querySelector('[aria-label="Right panel"]')).not.toBeNull();
   });
 
   it("ends on the host's actions: the panel buttons come first, then a rule", () => {
@@ -2971,7 +3024,7 @@ describe("the top bar's three columns", () => {
     const names = Array.from(end?.querySelectorAll("button") ?? []).map(
       button => button.getAttribute("aria-label") ?? button.textContent
     );
-    expect(names).toEqual(["Left panel", "Inspector", "Publish"]);
+    expect(names).toEqual(["Left panel", "Right panel", "Publish"]);
     const publish = screen.getByRole("button", { name: "Publish" });
     expect(publish.previousElementSibling?.getAttribute("aria-hidden")).toBe(
       "true"

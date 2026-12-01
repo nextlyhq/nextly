@@ -67,6 +67,7 @@ import {
   HTML_SECTION,
   VISIBILITY_SECTION,
 } from "./inspector-advanced-tab";
+import type { BlockFamily } from "./inspector-sections";
 import { offersNeverQuote } from "./never-quote";
 import {
   sectionEntries,
@@ -88,6 +89,7 @@ import {
 } from "./style-inspector/css-properties";
 import {
   ALIGN_WORDS,
+  axisChoiceWords,
   CHILD_SIZE_IDS,
   offersHeightChoices,
   widthFieldPlace,
@@ -451,10 +453,11 @@ function childSizeRows(
   sections: readonly StyleSection[],
   flow: PlainFlow | undefined,
   /** Whether the tab's sections draw Height's choices (`offersHeightChoices`). */
-  heightOffered: boolean
+  heightOffered: boolean,
+  /** The block's family, which decides a line's Width choices. */
+  family: BlockFamily | undefined
 ): IndexedRow[] {
   if (parent === undefined) return [];
-  const choices = ["Fill", "Fit", "Fixed"];
   // Each axis is set by what it writes, wherever its rows are (a width is
   // Size's): a share's or an order's value says nothing of the other axis.
   const stored = new Set(
@@ -474,7 +477,7 @@ function childSizeRows(
     {
       id: CHILD_SIZE_IDS.width,
       label: "Width",
-      options: [...choices, ...align],
+      options: [...axisChoiceWords("width", family), ...align],
       css: cssNamesOf([...new Set([...written("width"), ...place])]),
       set: holds(written("width")),
     },
@@ -483,7 +486,7 @@ function childSizeRows(
           {
             id: CHILD_SIZE_IDS.height,
             label: "Height",
-            options: choices,
+            options: axisChoiceWords("height", family),
             css: cssNamesOf(written("height")),
             set: holds(written("height")),
           },
@@ -587,7 +590,9 @@ export function styleEntries(
     readonly added?: ReadonlySet<string> | undefined;
     readonly kept?: ReadonlySet<string> | undefined;
   },
-  widthPlace?: WidthPlace
+  widthPlace?: WidthPlace,
+  /** The block's family, as the open Style tab reads it. */
+  family?: BlockFamily
 ): SettingEntry[] {
   const props = inspection?.sections.styleProps ?? [];
   // Arranged as the tab draws them, so a search finds a row where it is
@@ -617,13 +622,13 @@ export function styleEntries(
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
       return sectionEntries("style", section, [
-        ...childSizeRows(parent, sections, flow, heightOffered).filter(
+        ...childSizeRows(parent, sections, flow, heightOffered, family).filter(
           row => CHILD_ROW_SECTIONS[row.id] === section.key
         ),
         ...(section.key === "size" && shortcuts !== undefined
           ? withFullWidthAsFill(
               shortcutRows(shortcuts.node, shortcuts.at),
-              childSizeRows(parent, sections, flow, heightOffered)
+              childSizeRows(parent, sections, flow, heightOffered, family)
             )
           : []),
         ...drawnRows(own, new Set()).map(withDrawnChoices),

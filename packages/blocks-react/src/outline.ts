@@ -52,6 +52,7 @@ import {
   renderedDomId,
   walkNodes,
   type BlockNode,
+  type BreakpointDef,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
@@ -307,7 +308,7 @@ function countEntryPassage(
   if (!passageInList.has(key)) passageInList.set(key, passageInList.size + 1);
 }
 
-/** What an outline keeps beside its headings, for this module alone. */
+/** What an outline keeps beside its headings (`recordOf`). */
 interface OutlineRecord {
   /** Each part's blocks' anchors, by node id: ids are unique within a part. */
   readonly byPart: ReadonlyMap<OutlineArea, ReadonlyMap<string, string[]>>;
@@ -321,6 +322,11 @@ interface OutlineRecord {
    * from 1, in page order.
    */
   readonly passageInList: ReadonlyMap<string, number>;
+  /**
+   * The site's screen sizes (its viewport breakpoints) each part's styles
+   * are compiled under, by part, for the parts that were given them.
+   */
+  readonly screenSizes: ReadonlyMap<OutlineArea, readonly BreakpointDef[]>;
   /** The part a view of the outline answers for; the page's content if none. */
   readonly area?: OutlineArea;
 }
@@ -330,8 +336,46 @@ function passageKey(area: OutlineArea | undefined, nodeId: string): string {
   return `${area ?? "content"}\u0000${nodeId}`;
 }
 
-/** The record of each outline this module made, and of each part's view. */
-const RECORDS = new WeakMap<PageOutline, OutlineRecord>();
+/**
+ * Where an outline this module made keeps its record: a property of the
+ * outline value itself, under a key from the runtime's shared symbol registry.
+ *
+ * Not a map held by this module. A host's bundler can load this package more
+ * than once in one render (Next.js loads its shared chunk many times over), and
+ * the copy that outlines a page in parts is then not always the copy a block
+ * reading the outline runs in. A map would be each copy's own, so a Menu in
+ * the site header would find no record and read itself as part of the page,
+ * with no screen sizes. A property travels with the value to every copy, and
+ * `Symbol.for` gives every copy the same key.
+ *
+ * Not enumerable, so the outline's own shape (its headings and `anchorsOf`)
+ * is all a spread, `Object.keys` or JSON sees.
+ */
+const RECORD_KEY: unique symbol = Symbol.for("@nextlyhq/blocks-react/outline");
+
+/** An outline with the record this module keeps on it. */
+type RecordedOutline = PageOutline & { readonly [RECORD_KEY]?: OutlineRecord };
+
+/** `outline`, with `record` kept on it (`RECORD_KEY`). */
+function recorded<T extends PageOutline>(outline: T, record: OutlineRecord): T {
+  Object.defineProperty(outline, RECORD_KEY, {
+    value: record,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return outline;
+}
+
+/**
+ * The record of an outline this module made, or of a part's view of one, in
+ * whichever copy of the module made it. The one reader of `RECORD_KEY`.
+ */
+function recordOf(
+  outline: RecordedOutline | undefined
+): OutlineRecord | undefined {
+  return outline?.[RECORD_KEY];
+}
 
 /**
  * The outline of a page drawn in these parts, in this order.
@@ -351,7 +395,11 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
   const byPart = new Map<OutlineArea, Map<string, string[]>>();
   const firstById = new Map<string, string[]>();
   const passageInList = new Map<string, number>();
+  const screenSizes = new Map<OutlineArea, readonly BreakpointDef[]>();
   for (const part of parts) {
+    if (part.breakpoints !== undefined && !screenSizes.has(part.area)) {
+      screenSizes.set(part.area, part.breakpoints.viewport);
+    }
     const byNode = byPart.get(part.area) ?? new Map<string, string[]>();
     byPart.set(part.area, byNode);
     const placeOf = placeReader(part.breakpoints);
@@ -379,17 +427,16 @@ export function pageOutline(parts: readonly OutlinePart[]): PageOutline {
       }
     });
   }
-  const outline: PageOutline = {
-    headings,
-    anchorsOf: nodeId => firstById.get(nodeId) ?? NONE,
-  };
-  RECORDS.set(outline, {
-    byPart,
-    taken,
-    drawn: new Set([...taken, ...headings.map(heading => heading.anchor)]),
-    passageInList,
-  });
-  return outline;
+  return recorded<PageOutline>(
+    { headings, anchorsOf: nodeId => firstById.get(nodeId) ?? NONE },
+    {
+      byPart,
+      taken,
+      drawn: new Set([...taken, ...headings.map(heading => heading.anchor)]),
+      passageInList,
+      screenSizes,
+    }
+  );
 }
 
 /**
@@ -403,15 +450,16 @@ export function outlineForPart(
   outline: PageOutline,
   area: OutlineArea
 ): PageOutline {
-  const record = RECORDS.get(outline);
+  const record = recordOf(outline);
   if (record === undefined) return outline;
   const byNode = record.byPart.get(area);
-  const view: PageOutline = {
-    headings: outline.headings,
-    anchorsOf: nodeId => byNode?.get(nodeId) ?? NONE,
-  };
-  RECORDS.set(view, { ...record, area });
-  return view;
+  return recorded<PageOutline>(
+    {
+      headings: outline.headings,
+      anchorsOf: nodeId => byNode?.get(nodeId) ?? NONE,
+    },
+    { ...record, area }
+  );
 }
 
 /**
@@ -424,8 +472,28 @@ export function outlineForPart(
  * @experimental
  */
 export function outlineAreaOf(outline: PageOutline | undefined): OutlineArea {
-  if (outline === undefined) return "content";
-  return RECORDS.get(outline)?.area ?? "content";
+  return recordOf(outline)?.area ?? "content";
+}
+
+/**
+ * The site's screen sizes (its viewport breakpoints, widest first as the
+ * site lists them) that the part a view of the outline answers for is
+ * compiled under, else those any other part of the page is compiled under:
+ * one site, one set. `undefined` where no part was given any, as on a
+ * document drawn on its own, so a block asking (a Menu choosing where "☰"
+ * shows) says what it does with no sizes known rather than guessing some.
+ *
+ * @experimental
+ */
+export function outlineScreenSizesOf(
+  outline: PageOutline | undefined
+): readonly BreakpointDef[] | undefined {
+  const record = recordOf(outline);
+  if (record === undefined) return undefined;
+  return (
+    record.screenSizes.get(record.area ?? "content") ??
+    record.screenSizes.values().next().value
+  );
 }
 
 /**
@@ -445,7 +513,7 @@ export function outlineAnchors(
   const anchors = outline?.anchorsOf(nodeId) ?? NONE;
   const place = ctx.itemPosition;
   if (place === undefined || anchors.length === 0) return anchors;
-  const taken = outline === undefined ? undefined : RECORDS.get(outline)?.taken;
+  const taken = recordOf(outline)?.taken;
   return anchors.map(anchor => entryId(`${anchor}--${place}`, taken));
 }
 
@@ -506,7 +574,7 @@ function entryAnchors(
   nodeId: string,
   drawn: readonly string[]
 ): readonly string[] {
-  const record = RECORDS.get(outline);
+  const record = recordOf(outline);
   const area = record?.area ?? "content";
   const read = outline.headings.filter(
     heading => heading.node.id === nodeId && heading.area === area
@@ -571,7 +639,7 @@ export function anchorsWithin(
   node: BlockNode
 ): readonly string[] {
   if (ctx.outline === undefined) return NONE;
-  const record = RECORDS.get(ctx.outline);
+  const record = recordOf(ctx.outline);
   const anchors: string[] = [];
   let holdsPassage = false;
   walkNodes([node], each => {
@@ -606,7 +674,7 @@ const BEFORE_OUTLINE = new WeakMap<PageContext, PageContext>();
  * more than one render. A plain object is copied with the outline added. A
  * host's own class instance is not copied, since a copy loses its prototype
  * methods and a method reading a native private field throws on anything but
- * the instance itself; it is viewed instead (`outlineView`), with every
+ * the instance itself; it is viewed instead (`contextView`), with every
  * method called on the host's own instance.
  *
  * Either way the result remembers the context it was made from
@@ -620,33 +688,53 @@ export function withOutline(
   ctx: PageContext,
   outline: PageOutline
 ): PageContext {
-  const proto: unknown = Object.getPrototypeOf(ctx);
-  const made: PageContext =
-    proto === Object.prototype || proto === null
-      ? { ...ctx, outline }
-      : outlineView(ctx, outline);
+  const made = contextWith(ctx, "outline", outline);
   BEFORE_OUTLINE.set(made, contextBeforeOutline(ctx));
   return made;
 }
 
 /**
- * A view of a host's context with `outline` added: every other property is
+ * `ctx` with one of its fields set, never by writing to the host's object:
+ * a plain object is copied with the field added, and a host's own class
+ * instance is viewed (`contextView`), its methods called on the instance
+ * itself, for the reasons `withOutline` gives. The page outline and the
+ * icon each block's styles give it are put on a context this way.
+ *
+ * @experimental
+ */
+export function contextWith<K extends keyof PageContext>(
+  ctx: PageContext,
+  key: K,
+  value: PageContext[K]
+): PageContext {
+  const proto: unknown = Object.getPrototypeOf(ctx);
+  return proto === Object.prototype || proto === null
+    ? { ...ctx, [key]: value }
+    : contextView(ctx, key, value);
+}
+
+/**
+ * A view of a host's context with one field (`key`) added: every other property is
  * read from the host's object, and a method is called with the host's object
  * as its receiver (bound once per method, so a method read twice is the same
- * function both times). The outline is also one of its own properties, so a
- * copy of the view keeps it.
+ * function both times). That field is also one of its own properties, so a copy
+ * of the view keeps it.
  *
  * The proxy's target is an empty object of its own, not the host's: a proxy
  * may not report a frozen target's property as anything but what it holds,
- * and this one reports the outline and bound methods in place of them.
+ * and this one reports the field and bound methods in place of them.
  */
-function outlineView(ctx: PageContext, outline: PageOutline): PageContext {
+function contextView(
+  ctx: PageContext,
+  field: string,
+  fieldValue: unknown
+): PageContext {
   const bound = new Map<unknown, unknown>();
   const view = new Proxy<object>(
     {},
     {
       get(_target, key) {
-        if (key === "outline") return outline;
+        if (key === field) return fieldValue;
         const value: unknown = Reflect.get(ctx, key, ctx);
         if (typeof value !== "function") return value;
         let method = bound.get(value);
@@ -660,16 +748,16 @@ function outlineView(ctx: PageContext, outline: PageOutline): PageContext {
         return Reflect.set(ctx, key, value, ctx);
       },
       has(_target, key) {
-        return key === "outline" || Reflect.has(ctx, key);
+        return key === field || Reflect.has(ctx, key);
       },
       ownKeys() {
         const keys = Reflect.ownKeys(ctx);
-        return keys.includes("outline") ? keys : [...keys, "outline"];
+        return keys.includes(field) ? keys : [...keys, field];
       },
       getOwnPropertyDescriptor(_target, key) {
-        if (key === "outline") {
+        if (key === field) {
           return {
-            value: outline,
+            value: fieldValue,
             writable: false,
             enumerable: true,
             configurable: true,

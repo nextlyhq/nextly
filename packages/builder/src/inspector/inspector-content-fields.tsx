@@ -11,17 +11,31 @@
 import {
   authoredText,
   findNode,
+  getBlock,
+  resolveContentModel,
   type BlockDocument,
   type BlockNode,
   type BuilderOp,
+  type StyleValues,
 } from "@nextlyhq/blocks-engine";
-import { detectApplePlatform, Input, Label } from "@nextlyhq/ui";
+import {
+  drawsStretchedLink,
+  stretchedLinkName,
+  writtenLinkName,
+} from "@nextlyhq/blocks-react";
+import { Button, detectApplePlatform, Input, Label } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
 import type { EditorState } from "../editor-state";
-import { LINK_HINT_WORDS } from "../editor-words";
+import {
+  effectShrinksLink,
+  LINK_EFFECT_WORDS,
+  LINK_HINT_WORDS,
+  LINK_NAME_WORDS,
+} from "../editor-words";
 import { useLiveDraft } from "../live-draft";
+import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
   useVisitorUnreadable,
@@ -131,9 +145,6 @@ function listGroupView(listView: ListView | undefined): {
 /** The Text block, whose words are linked on the page with the format bar. */
 const TEXT_BLOCK = "core/text";
 
-/** The block whose words name a linked container's link first. */
-const HEADING_BLOCK = "core/heading";
-
 /** The prop a linkable container keeps its "Screen reader label" in. */
 const LINK_LABEL_PROP = "linkLabel";
 
@@ -161,43 +172,136 @@ function isLinkLabel(
   );
 }
 
+/** Whether a stored value sets a CSS value other than the one doing nothing. */
+function setsOtherThan(value: StyleValues[string] | undefined, inert: string) {
+  if (value === undefined) return false;
+  // A variable may hold anything, so it is read as setting something.
+  if (typeof value !== "string") return true;
+  const written = value.trim().toLowerCase();
+  return written !== "" && written !== inert;
+}
+
+/** Whether a stored opacity leaves a block less than fully opaque. */
+function fadesBelowOne(value: StyleValues[string] | undefined): boolean {
+  if (value === undefined) return false;
+  if (typeof value === "number") return value < 1;
+  return setsOtherThan(value, "1");
+}
+
 /**
- * The words of the first heading inside `node`, in page order, or
- * `undefined` where no heading inside holds words.
+ * Whether one device's values give a block an effect that draws it on a layer
+ * of its own: a transform (perspective among them), a filter, an opacity
+ * below 1 or a blend mode. Such a block is drawn over its container's
+ * stretched link, so a click on it stops following the link.
  */
-export function firstHeadingWords(node: BlockNode): string | undefined {
-  for (const children of Object.values(node.slots ?? {})) {
+function drawsOwnLayer(values: StyleValues | undefined): boolean {
+  if (values === undefined) return false;
+  return (
+    setsOtherThan(values.transform, "none") ||
+    setsOtherThan(values.filter, "none") ||
+    setsOtherThan(values.mixBlendMode, "normal") ||
+    fadesBelowOne(values.opacity)
+  );
+}
+
+/** Whether a block draws something a visitor presses: a control. */
+function isControl(node: BlockNode): boolean {
+  return resolveContentModel(
+    getBlock(node.type)?.contentModel,
+    node.props
+  ).is.includes("interactive");
+}
+
+/**
+ * The first block inside a linked container, in page order, whose own effect
+ * in its Normal state, on any device, draws it over the container's link.
+ * A control is drawn above the link whatever its effect, and an inner linked
+ * container is a link of its own, so neither, nor anything inside them, is
+ * read.
+ */
+function effectOverLink(container: BlockNode): BlockNode | undefined {
+  for (const children of Object.values(container.slots ?? {})) {
     for (const child of children) {
-      if (child.type === HEADING_BLOCK) {
-        const words = authoredText(child.props.text).trim();
-        if (words !== "") return words;
+      if (isControl(child)) continue;
+      const devices = child.styles?.base;
+      if (devices !== undefined && Object.values(devices).some(drawsOwnLayer)) {
+        return child;
       }
-      const inner = firstHeadingWords(child);
-      if (inner !== undefined) return inner;
+      const deeper = effectOverLink(child);
+      if (deeper !== undefined) return deeper;
     }
   }
   return undefined;
 }
 
 /**
- * What a linkable container's link is called while its "Screen reader label"
- * is empty, which the empty field shows: the first heading inside it, else
- * the linked page's or entry's title (`linkedTitle`, where it is known),
- * else the address. Empty where none of them is set.
- *
- * @param address - the link's address as the link is read (`linkValueOf`):
- *   an address the renderer would refuse, so draws no link with, names none.
+ * Under a linked container's Link: the block whose effect draws it over the
+ * link, so only part of the container is clickable, and "Show me", which
+ * selects it. Nothing where the container draws no link or no effect does.
  */
-export function unlabelledLinkName(
-  node: BlockNode,
-  linkedTitle: string | undefined,
-  address: string | undefined
-): string {
-  const heading = firstHeadingWords(node);
-  if (heading !== undefined) return heading;
-  const title = linkedTitle?.trim() ?? "";
-  if (title !== "") return title;
-  return address ?? "";
+function LinkEffectNote({
+  node,
+  onShow,
+}: {
+  node: BlockNode | undefined;
+  onShow: ((nodeId: string) => void) | undefined;
+}): React.JSX.Element | null {
+  if (node === undefined) return null;
+  const definition = getBlock(node.type);
+  if (!drawsStretchedLink(definition, node.props)) return null;
+  const effect = effectOverLink(node);
+  if (effect === undefined) return null;
+  const container = (definition?.editor?.label ?? "block").toLowerCase();
+  return (
+    <div className="nx-inspector__entry-content" data-link-effect="">
+      <p className="nx-inspector__note">
+        {effectShrinksLink(layerLabel(effect), container)}
+      </p>
+      {onShow === undefined ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onShow(effect.id)}
+        >
+          {LINK_EFFECT_WORDS.showMe}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The lines under "Screen reader label": the setting's own hint, the line
+ * asking for link text where nothing names the link, and an effect inside
+ * that draws over the link.
+ */
+function LinkLabelNotes({
+  hintId,
+  hint,
+  unnamed,
+  node,
+  onShow,
+}: {
+  hintId: string;
+  hint: string | undefined;
+  unnamed: boolean;
+  node: BlockNode | undefined;
+  onShow: ((nodeId: string) => void) | undefined;
+}): React.JSX.Element {
+  return (
+    <>
+      {hint === undefined ? null : (
+        <p className="nx-inspector__note" id={hintId}>
+          {hint}
+        </p>
+      )}
+      {unnamed ? (
+        <p className="nx-inspector__note">{LINK_NAME_WORDS.addLinkText}</p>
+      ) : null}
+      <LinkEffectNote node={node} onShow={onShow} />
+    </>
+  );
 }
 
 /**
@@ -212,8 +316,11 @@ function LinkLabelField({
   services,
   disabled,
   onCommit,
+  onShow,
 }: {
   prop: EditableProp;
+  /** Select a block, for "Show me" under the Link. */
+  onShow: ((nodeId: string) => void) | undefined;
   /** The block's props, for the link the label names. */
   props: readonly EditableProp[];
   /** The container, for the name its link has without a label. */
@@ -244,14 +351,19 @@ function LinkLabelField({
   const send = (): void => {
     live.end();
   };
+  // The name the page gives the link without a label, in the page's own
+  // order: the first heading inside, the linked entry's title, the address.
+  const address = linked.kind === "address" ? linked.href : "";
   const placeholder =
     node === undefined
       ? ""
-      : unlabelledLinkName(
-          node,
-          title,
-          linked.kind === "address" ? linked.href : undefined
-        );
+      : stretchedLinkName({ node, label: "", title, address });
+  // A linked block that only its address or its entry's title would name:
+  // neither the label typed nor a heading inside it.
+  const unnamed =
+    node !== undefined &&
+    linked.kind !== "none" &&
+    writtenLinkName(node, live.draft) === undefined;
   // The words a block gives the setting to explain it, as any field's.
   const hint =
     typeof prop.schema.hint === "string" && prop.schema.hint !== ""
@@ -274,11 +386,13 @@ function LinkLabelField({
           commitOnEnter(event, send);
         }}
       />
-      {hint === undefined ? null : (
-        <p className="nx-inspector__note" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
+      <LinkLabelNotes
+        hintId={`${id}-hint`}
+        hint={hint}
+        unnamed={unnamed}
+        node={node}
+        onShow={onShow}
+      />
     </div>
   );
 }
@@ -326,6 +440,7 @@ export function ContentFields({
   document,
   listView,
   onApply,
+  onShow,
 }: {
   inspection: BlockInspection;
   /**
@@ -336,6 +451,11 @@ export function ContentFields({
   rows: readonly EditableProp[];
   /** Apply one op as an edit: a binding's, which writes props and bindings at once. */
   onApply: (op: BuilderOp) => boolean;
+  /**
+   * Select a block, for a line that points at another one ("Show me" under a
+   * linked container's Link). Left out, the line is drawn with no button.
+   */
+  onShow?: ((nodeId: string) => void) | undefined;
   /** The document the block is in, for a group that reads around it. */
   document: BlockDocument;
   /** Whether the canvas draws this block's empty state, and the switch. */
@@ -521,6 +641,7 @@ export function ContentFields({
                 services={services}
                 disabled={!writable(prop.name)}
                 onCommit={onCommit}
+                onShow={onShow}
               />
             ) : (
               <PropField

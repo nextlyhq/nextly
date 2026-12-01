@@ -141,6 +141,55 @@ const colorBackground: ShownGroup = {
 /** A fold icon's place, on the blocks that draw one (beside the family). */
 const icon: ShownGroup = { group: "Icon", rows: ["disclosurePosition"] };
 
+/**
+ * A Menu's parts, a group each, after its family's: their own Style values,
+ * a link's states among them.
+ */
+const MENU_GROUPS: readonly ShownGroup[] = [
+  { group: "Menu", rows: ["menuGap", "menuAlign"] },
+  {
+    group: "Links",
+    rows: [
+      "menuLinkColor",
+      "menuLinkBackground",
+      "menuLinkHoverColor",
+      "menuLinkHoverBackground",
+      "menuLinkFocusColor",
+      "menuLinkFocusBackground",
+      "menuLinkPressedColor",
+      "menuLinkPressedBackground",
+      "menuFocusRing",
+    ],
+  },
+  {
+    group: "Current link",
+    rows: ["menuCurrentColor", "menuCurrentBackground", "menuCurrentWeight"],
+  },
+  { group: "Current area", rows: ["menuAreaColor", "menuAreaBackground"] },
+  {
+    group: "Dropdown",
+    rows: [
+      "menuDropdownBackground",
+      "menuDropdownCorners",
+      "menuDropdownShadow",
+      "menuDropdownPadding",
+    ],
+  },
+  {
+    group: "☰ button",
+    rows: [
+      "menuButtonColor",
+      "menuButtonBackground",
+      "menuButtonCorners",
+      "menuButtonPadding",
+    ],
+  },
+  {
+    group: "Phone menu",
+    rows: ["menuPanelColor", "menuPanelBackground", "menuPanelPadding"],
+  },
+];
+
 /** The agreed groups of each family, in the panel's order. */
 const FAMILY_GROUPS: Readonly<Record<StandardFamily, readonly ShownGroup[]>> = {
   containers: [
@@ -188,6 +237,8 @@ const FAMILY_GROUPS: Readonly<Record<StandardFamily, readonly ShownGroup[]>> = {
     effects,
   ],
   // The line's words, and no corner radius or outline up front; no Shadow.
+  // Inside its parent's Width offers Fill and Fixed, Fill by default: a line
+  // has no content to fit (`divider-width.test.tsx` draws it).
   divider: [
     inside,
     spacing,
@@ -217,6 +268,7 @@ export function standardGroupsOf(block: string): readonly ShownGroup[] {
   if (block === "core/accordion" || block === "core/table-of-contents") {
     return [...groups, icon];
   }
+  if (block === "core/menu") return [...groups, ...MENU_GROUPS];
   return groups;
 }
 

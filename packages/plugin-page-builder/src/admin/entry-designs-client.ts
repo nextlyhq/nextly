@@ -40,6 +40,7 @@ import {
   type TemplateAction,
   type TemplateActionResult,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 export type { EntryDesignItem, EntryDesignsResponse };
 
@@ -73,6 +74,22 @@ export function useEntryDesign(
     enabled: collection !== "" && entryId !== "",
     staleTime: 0,
   });
+}
+
+/**
+ * The entry's own page as the site answers it now: what "View page" opens
+ * when pressed, so a slug saved since the card was read is followed. Null
+ * where the entry has no page now.
+ */
+export async function currentEntryPage(
+  collection: string,
+  entryId: string
+): Promise<string | null> {
+  const read = await readPluginRoute<EntryDesignsResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: entryDesignPath(collection, entryId),
+  });
+  return read?.meta.entryPage ?? null;
 }
 
 /**
@@ -280,7 +297,10 @@ export const TEMPLATE_CREATE_WORDS = {
   /** The part of an entry's address its own value fills. */
   entryPart: (singular: string): string => `/<${inSentence(singular)} address>`,
   setInCode: "Set in code by your developer.",
-  onlyRouting: "Only people who manage template routing can change it.",
+  // Who may change it, by the permission's name, as every place says it.
+  get onlyRouting(): string {
+    return TEMPLATE_ROUTING_WORDS.onlyTheyCanChange;
+  },
   savedAs: (address: string): string => `Will be saved as ${address}.`,
   leaveEmpty: (plural: string): string =>
     `Leave it empty to set it later. ${capitalized(inSentence(plural))} won't get pages until it's set.`,
@@ -333,19 +353,32 @@ export const OWN_DESIGN_WORDS = {
     "It starts as a copy of the published template. Later changes to the template won't reach it.",
   /** The Design card's heading, naming the collection template that draws the entry. */
   heading: (template: string): string => `Design: ${template}`,
-  everyUses: (singular: string, plural: string): string =>
-    `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
   /**
-   * Said in place of `everyUses`, and of what visitors see of an own design,
-   * while the collection has no address: no entry is a page yet, whatever
-   * its design.
+   * Said under the card's line, and in place of what visitors see of an own
+   * design, while the collection has no address: no entry is a page yet,
+   * whatever its design.
    */
   noAddress: (plural: string): string =>
     `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
   setAddress: "Set the address",
   /** Said instead of "Set the address" to someone who may not set it. */
-  whoSetsAddress: "Someone who manages template routing can set the address.",
+  get whoSetsAddress(): string {
+    return TEMPLATE_ROUTING_WORDS.theyCanSetTheAddress;
+  },
   preview: "Preview",
+  /** The entry's own page on the site, opened from the card's line. */
+  viewPage: "View page",
+  /** Said where "View page" is pressed and the entry has no page now. */
+  pageGone: (singular: string): string =>
+    `This ${inSentence(singular)} has no page on the site now.`,
+  /**
+   * Said where "View page" is pressed and the site could not be asked: the
+   * page may well be there, so nothing is said about whether it is.
+   */
+  pageUnchecked: (singular: string): string =>
+    `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
+  /** The one-line card's ⋯ menu, named for a screen reader. */
+  moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",
   remove: "Remove own design…",

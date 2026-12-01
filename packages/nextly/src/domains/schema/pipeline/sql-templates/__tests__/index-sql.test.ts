@@ -102,3 +102,45 @@ describe("sqlite index SQL", () => {
     );
   });
 });
+
+describe("a hash index (an equality lookup on a value of any length)", () => {
+  const addHash = {
+    type: "add_index" as const,
+    tableName: "users",
+    index: {
+      name: "users_image_idx",
+      columns: ["image"],
+      unique: false,
+      method: "hash" as const,
+    },
+  };
+
+  it("is created USING hash on PostgreSQL", () => {
+    expect(generatePgSQL(addHash)).toContain(
+      'CREATE INDEX IF NOT EXISTS "users_image_idx" ON "users" USING hash ("image")'
+    );
+  });
+
+  it("is a plain index on MySQL and SQLite, which have no length problem to avoid here", () => {
+    expect(generateMysqlSQL(addHash)).not.toMatch(/USING/i);
+    expect(generateSqliteSQL(addHash)).not.toMatch(/USING/i);
+  });
+
+  it("is refused where PostgreSQL could not build it: unique, or more than one column", () => {
+    const refusal = (index: typeof addHash.index) => {
+      try {
+        generatePgSQL({ ...addHash, index });
+      } catch (error) {
+        return (error as { publicData?: { errors?: { path?: string }[] } })
+          .publicData?.errors?.[0]?.path;
+      }
+      return "built";
+    };
+    expect(refusal({ ...addHash.index, unique: true })).toBe(
+      "indexes.users_image_idx.method"
+    );
+    expect(refusal({ ...addHash.index, columns: ["image", "email"] })).toBe(
+      "indexes.users_image_idx.method"
+    );
+  });
+});
