@@ -107,7 +107,7 @@ test.describe("the data picker inside a collection list", () => {
 
     // The second row's heading, clicked on the canvas.
     await selectRow(page, 1);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     await expect(picker).toBeVisible();
 
@@ -139,7 +139,7 @@ test.describe("the data picker inside a collection list", () => {
     // The first row, clicked, gives the first entry's values.
     await page.keyboard.press("Escape");
     await selectRow(page, 0);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     await expect(
       page
         .getByRole("listbox", { name: "Fields for Text" })

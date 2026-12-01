@@ -81,7 +81,7 @@ async function openTab(panel: Locator, tab: RegExp): Promise<void> {
 /** The Type tab's "Screen sizes for fluid text". */
 async function textTabRange(page: Page): Promise<Locator> {
   const panel = await openDesign(page);
-  await openTab(panel, /^Type/);
+  await openTab(panel, /^Text/);
   return panel
     .getByRole("region", { name: "Screen sizes for fluid text" })
     .getByRole("group", { name: "Screen sizes for fluid text" });

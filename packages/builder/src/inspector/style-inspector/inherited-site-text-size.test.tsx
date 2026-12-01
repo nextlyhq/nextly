@@ -134,7 +134,7 @@ describe("a heading's Font size while Site text sets it", () => {
     textSection();
     expect(
       screen.getByRole("textbox", {
-        name: /^Font size\s*Comes from Site text: Heading 2$/,
+        name: /^Font size\s*Comes from Default text: Heading 2$/,
       })
     ).toBe(fontSize());
   });

@@ -31,7 +31,7 @@ const seoTab = (scope: Page | ReturnType<typeof settingsDialog>) =>
   scope.getByRole("tab", { name: /^SEO\b/ });
 const pagePanel = (page: Page) =>
   page
-    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("complementary", { name: "Right panel" })
     .getByRole("region", { name: "Page settings" });
 
 async function openBuilder(page: Page, path: string): Promise<void> {

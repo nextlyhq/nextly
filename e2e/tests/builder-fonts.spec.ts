@@ -107,7 +107,7 @@ async function openFonts(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: "Type" }).click();
+  await panel.getByRole("tab", { name: "Text" }).click();
   await panel.getByRole("button", { name: "Manage fonts…" }).click();
   const fonts = panel.getByRole("region", { name: "Fonts" });
   await expect(
