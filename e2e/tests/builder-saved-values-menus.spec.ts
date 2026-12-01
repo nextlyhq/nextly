@@ -12,6 +12,9 @@ import { clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
+/** A box as Playwright measures one. */
+type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
+
 // The homepage is reseeded, as the other builder files do.
 test.describe.configure({ lock: [LOCK.homepage] });
 
@@ -65,10 +68,9 @@ async function placeNear(row: Locator, edge: "top" | "bottom"): Promise<void> {
  * not have fit below.
  */
 async function sideOf(
-  trigger: Locator,
+  from: Box | null,
   popup: Locator
 ): Promise<"below" | "above"> {
-  const from = await trigger.boundingBox();
   const opened = await popup.boundingBox();
   if (from === null || opened === null) throw new Error("nothing to measure");
   if (opened.y >= from.y + from.height - 1) {
@@ -77,7 +79,11 @@ async function sideOf(
   }
   // Wholly above the field, never over it, and with no room below it.
   expect(opened.y + opened.height).toBeLessThanOrEqual(from.y + 1);
-  expect(from.y + from.height + opened.height).toBeGreaterThan(WINDOW.height);
+  // A popup keeps a small gap from the window's edge, so "no room" is
+  // judged against the window less that gap.
+  expect(from.y + from.height + opened.height).toBeGreaterThan(
+    WINDOW.height - 16
+  );
   return "above";
 }
 
@@ -98,18 +104,22 @@ async function openEverySection(page: Page): Promise<void> {
 async function openBoth(page: Page): Promise<Array<"below" | "above">> {
   const row = gapRow(page);
   const unit = row.getByRole("combobox", { name: /^Unit for Gap/ });
+  // Measured before it opens: an open menu hides the rest of the page from
+  // the accessibility tree, the trigger with it.
+  const unitBox = await unit.boundingBox();
   await unit.click();
   const menu = page.locator('[data-slot="select-content"]');
   await expect(menu).toBeVisible();
-  const unitSide = await sideOf(unit, menu);
+  const unitSide = await sideOf(unitBox, menu);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
   const saved = row.getByRole("button", { name: /^Saved spacing \(\d+\)$/ });
+  const savedBox = await saved.boundingBox();
   await saved.click();
   const list = page.locator(".nx-style-inspector__picker");
   await expect(list).toBeVisible();
-  const listSide = await sideOf(saved, list);
+  const listSide = await sideOf(savedBox, list);
   // The list ends with the way to where the values are kept.
   await expect(
     list.getByRole("button", { name: "Manage in Design › Spacing" })

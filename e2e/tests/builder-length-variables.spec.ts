@@ -155,8 +155,10 @@ test("a type size picked for a heading is stored as a reference, and follows the
       throw new Error("nothing to measure");
     if (opened.y < button.y) {
       expect(opened.y + opened.height).toBeLessThanOrEqual(button.y + 1);
+      // A popup keeps a small gap from the window's edge, so "no room" is
+      // judged against the window less that gap.
       expect(button.y + button.height + opened.height).toBeGreaterThan(
-        page.viewportSize()?.height ?? 0
+        (page.viewportSize()?.height ?? 0) - 16
       );
     }
     await expectNoAxeViolations(page, {
