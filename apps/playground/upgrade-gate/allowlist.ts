@@ -74,6 +74,14 @@ const TRANSLATION_SOURCES_KEPT =
 const ATTRIBUTION_COLUMN_ADDED =
   "The activity log, the audit log and content events gain nullable columns saying which agent acted for the actor, through which door, and who approved. Each is new and NULL on every row an installation already holds, so nothing it held changes.";
 
+/**
+ * Why the users' avatar index is created: media's Unused view and its count
+ * ask, for every item, whether it is someone's avatar. A hash index on
+ * PostgreSQL, where `users.image` is unbounded text.
+ */
+const AVATAR_INDEX_ADDED =
+  "An index on users.image backs media's check of whether an item is someone's avatar. Building an index changes no row.";
+
 /** Why the activity log's two agent indexes are created. */
 const ATTRIBUTION_INDEX_ADDED =
   "Two indexes on the activity log back reading one agent's or one agent session's rows, newest first. Building an index changes no row.";
@@ -497,6 +505,11 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: ATTRIBUTION_INDEX_ADDED,
   },
   {
+    operation: "create index users.users_image_idx: (image)",
+    dialects: ["sqlite"],
+    reason: AVATAR_INDEX_ADDED,
+  },
+  {
     operation:
       "add column activity_log.agent_name: character varying(191) null",
     dialects: ["postgresql"],
@@ -638,6 +651,11 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index activity_log.idx_activity_log_agent_session: USING btree (agent_session_id, created_at)",
     dialects: ["postgresql"],
     reason: ATTRIBUTION_INDEX_ADDED,
+  },
+  {
+    operation: "create index users.users_image_idx: USING hash (image)",
+    dialects: ["postgresql"],
+    reason: AVATAR_INDEX_ADDED,
   },
   {
     operation:
@@ -788,6 +806,11 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index activity_log.idx_activity_log_agent_session: btree (agent_session_id, created_at)",
     dialects: ["mysql"],
     reason: ATTRIBUTION_INDEX_ADDED,
+  },
+  {
+    operation: "create index users.users_image_idx: btree (image)",
+    dialects: ["mysql"],
+    reason: AVATAR_INDEX_ADDED,
   },
   {
     operation: "add column activity_log.approval_decision: text null",
