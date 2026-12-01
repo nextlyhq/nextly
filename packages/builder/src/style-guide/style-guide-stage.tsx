@@ -8,12 +8,16 @@
  *
  * Hidden rather than unmounted: the canvas keeps its frame laid out at the
  * device's width, which the guide's samples are drawn like, and nothing the
- * host holds inside it is lost.
+ * host holds inside it is lost. What listens on the page's behalf (the
+ * block clipboard) is told the page is not active meanwhile, so nothing
+ * done in the guide reaches the hidden page.
  *
  * @module style-guide/style-guide-stage
  */
 
 import * as React from "react";
+
+import { ShellActiveContext, useShellIsActive } from "../shell/shell-active";
 
 import { useStyleGuide } from "./style-guide-state";
 import { StyleGuideView } from "./style-guide-view";
@@ -27,6 +31,9 @@ export function StyleGuideStage({
   readonly children?: React.ReactNode;
 }): React.JSX.Element {
   const { open } = useStyleGuide();
+  // The page's own listeners (its clipboard's cut and paste among them) stand
+  // down while the guide has its place, as they do while the editor is.
+  const active = useShellIsActive();
   return (
     <>
       {/* No box of its own, so the canvas lays out as it did without it. */}
@@ -37,7 +44,9 @@ export function StyleGuideStage({
         inert={open}
         aria-hidden={open ? true : undefined}
       >
-        {children}
+        <ShellActiveContext.Provider value={active && !open}>
+          {children}
+        </ShellActiveContext.Provider>
       </div>
       {open ? <StyleGuideView /> : null}
     </>

@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import {
+  BASE_BREAKPOINT,
+  clearBlocks,
+  registerBlocks,
+  type NamedClass,
+  type NodeStyles,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import type { CanvasInputs } from "../canvas/canvas-inputs";
+
+import { lookTileInputs, StyleGuideBody } from "./style-guide-body";
+import { guideKit } from "./style-guide-kit";
+
+beforeAll(() => {
+  registerBlocks(coreBlocks, { source: "style-guide-body-test" });
+});
+afterAll(clearBlocks);
+afterEach(cleanup);
+
+/** A site with four devices, as a site may define. */
+const FOUR_DEVICES = {
+  viewport: [
+    { id: "base", label: "Desktop" },
+    { id: "tablet", label: "Tablet", maxWidth: 1024 },
+    { id: "mobile", label: "Mobile", maxWidth: 640 },
+    { id: "watch", label: "Watch", maxWidth: 320 },
+  ],
+  container: [],
+};
+
+const HEADLINE = {
+  id: "headline",
+  slug: "headline",
+  label: "Headline",
+  role: "text",
+  orderIndex: 1,
+  styles: { base: { [BASE_BREAKPOINT]: { fontSize: "40px" } } } as NodeStyles,
+} as NamedClass;
+
+/** A Button's own look, and Outline carrying the ★ every Button wears. */
+const OWN = {
+  id: "look:core/button",
+  slug: "button",
+  label: "Button",
+  orderIndex: 2,
+  blockType: "core/button",
+  own: true,
+  styles: { base: { [BASE_BREAKPOINT]: { opacity: 0.4 } } } as NodeStyles,
+} as unknown as NamedClass;
+const OUTLINE = {
+  id: "look:core/button:outline",
+  slug: "button-outline",
+  label: "Outline",
+  orderIndex: 3,
+  blockType: "core/button",
+  starred: true,
+  styles: { base: { [BASE_BREAKPOINT]: { opacity: 0.9 } } } as NodeStyles,
+} as NamedClass;
+
+function inputsWith(classes: readonly NamedClass[]): CanvasInputs {
+  return {
+    document: { formatVersion: 1, kind: "page", nodes: [] },
+    siteStyles: { breakpoints: FOUR_DEVICES, classes } as never,
+    render: {
+      styleContext: { breakpoints: FOUR_DEVICES, namedClasses: classes },
+    } as never,
+    canvasRoot: document.createElement("div"),
+  };
+}
+
+describe("the style guide's sections", () => {
+  it("lays every text style row out in as many device columns as the site has", () => {
+    const inputs = inputsWith([HEADLINE]);
+    render(
+      <StyleGuideBody
+        kit={guideKit(undefined, [HEADLINE], "light")}
+        inputs={inputs}
+        tokenPrefix={undefined}
+      />
+    );
+    const row = screen
+      .getByRole("button", { name: /^Headline:/ })
+      .closest(".nx-guide__devices");
+    const counted = row?.closest<HTMLElement>("[data-devices]");
+    expect(counted?.style.getPropertyValue("--nx-guide-devices")).toBe("4");
+  });
+
+  it("draws a block type's own look without the ★ look another style carries", () => {
+    const inputs = inputsWith([OWN, OUTLINE]);
+    const own = lookTileInputs(inputs, {
+      id: OWN.id,
+      blockType: "core/button",
+      own: true,
+      styles: OWN.styles,
+    });
+    const library = own.siteStyles === false ? [] : own.siteStyles.classes;
+    expect(library?.find(entry => entry.id === OUTLINE.id)?.starred).toBe(
+      undefined
+    );
+    // Any other look is drawn from the canvas's inputs as they are.
+    expect(
+      lookTileInputs(inputs, {
+        id: OUTLINE.id,
+        blockType: "core/button",
+        own: false,
+        styles: OUTLINE.styles,
+      })
+    ).toBe(inputs);
+  });
+});

@@ -33,7 +33,7 @@ html, body { margin: 0; background: ${ground}; }
   font: 600 11px/1 system-ui, sans-serif; letter-spacing: .06em;
   text-transform: uppercase; color: ${muted};
 }
-.nx-guide h3 { margin: 16px 0 8px; font: 600 12.5px/1.2 system-ui, sans-serif; }
+.nx-guide__group-head { margin: 16px 0 8px; font: 600 12.5px/1.2 system-ui, sans-serif; }
 .nx-guide__item {
   display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: inherit;

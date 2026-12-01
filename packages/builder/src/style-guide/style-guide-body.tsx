@@ -40,6 +40,13 @@ import {
 import type { DesignTab, VariableEntry } from "../panels/design/tokens-studio";
 import { tailWords } from "../panels/design/variable-row";
 import { deviceOptions } from "../shell/breakpoint-switcher";
+import { useCanvasMode } from "../specimen/canvas-mirror";
+import {
+  sampleInputs,
+  type SampleEdit,
+  type SampleRender,
+} from "../specimen/sample-document";
+import { SampleFrame } from "../specimen/sample-frame";
 import { sampleStates } from "../specimen/sample-states";
 import { SampleTile } from "../specimen/style-sample";
 import { TextStyleSample } from "../specimen/text-style-sample";
@@ -171,7 +178,7 @@ function Group({
 }): React.JSX.Element {
   return (
     <>
-      <h3>{heading}</h3>
+      <h3 className="nx-guide__group-head">{heading}</h3>
       {count === 0 ? (
         <p className="nx-guide__empty">{STYLE_GUIDE_WORDS.empty}</p>
       ) : (
@@ -197,7 +204,7 @@ function Colours({ kit }: Pick<BodyProps, "kit">): React.JSX.Element {
       ) : null}
       {kit.colours.map(group => (
         <React.Fragment key={group.name}>
-          <h3>{group.name}</h3>
+          <h3 className="nx-guide__group-head">{group.name}</h3>
           <div className="nx-guide__colours">
             {group.colours.map(colour => {
               return (
@@ -314,42 +321,48 @@ function Text({
         ))}
       </Group>
       <Group heading={EDITOR_WORDS.textStyles} count={kit.textStyles.length}>
+        {/* One column per device the site has, for the heading row and
+            every style's row alike. */}
         <div
-          className="nx-guide__devices"
-          data-head=""
+          data-devices=""
           style={
             { "--nx-guide-devices": devices.length } as React.CSSProperties
           }
-          aria-hidden="true"
         >
-          <span />
-          {devices.map(device => (
-            <span key={device.id}>{device.label}</span>
+          <div className="nx-guide__devices" data-head="" aria-hidden="true">
+            <span />
+            {devices.map(device => (
+              <span key={device.id}>{device.label}</span>
+            ))}
+          </div>
+          {kit.textStyles.map(style => (
+            <Stretched
+              key={style.id}
+              item={{
+                kind: "text-style",
+                id: style.id,
+                fold: TEXT_STYLES_FOLD,
+              }}
+              label={`${style.name}: ${style.pair}`}
+              className="nx-guide__devices"
+              name={style.name}
+              nameClassName="nx-guide__muted"
+            >
+              {devices.map(device => (
+                <span className="nx-guide__sample" key={device.id}>
+                  <TextStyleSample
+                    name={`${style.name} on ${device.label}`}
+                    id={style.id}
+                    styles={stylesOf(style.id)}
+                    width={device.width}
+                    inputs={inputs}
+                    canvasRoot={inputs.canvasRoot}
+                  />
+                </span>
+              ))}
+            </Stretched>
           ))}
         </div>
-        {kit.textStyles.map(style => (
-          <Stretched
-            key={style.id}
-            item={{ kind: "text-style", id: style.id, fold: TEXT_STYLES_FOLD }}
-            label={`${style.name}: ${style.pair}`}
-            className="nx-guide__devices"
-            name={style.name}
-            nameClassName="nx-guide__muted"
-          >
-            {devices.map(device => (
-              <span className="nx-guide__sample" key={device.id}>
-                <TextStyleSample
-                  name={`${style.name} on ${device.label}`}
-                  id={style.id}
-                  styles={stylesOf(style.id)}
-                  width={device.width}
-                  inputs={inputs}
-                  canvasRoot={inputs.canvasRoot}
-                />
-              </span>
-            ))}
-          </Stretched>
-        ))}
       </Group>
     </Section>
   );
@@ -525,28 +538,17 @@ function Styles({
                   </>
                 }
               >
-                <span className="nx-sample-tiles">
-                  {sampleStates({
+                <LookTiles
+                  name={row.name}
+                  edit={{
+                    id: row.id,
                     blockType: group.blockType,
+                    own: row.own,
                     styles: row.styles,
-                    editing: "base",
-                    breakpoints,
-                  }).map(state => (
-                    <SampleTile
-                      key={state}
-                      name={row.name}
-                      edit={{
-                        id: row.id,
-                        blockType: group.blockType,
-                        own: row.own,
-                        styles: row.styles,
-                      }}
-                      state={state}
-                      current={false}
-                      inputs={inputs}
-                    />
-                  ))}
-                </span>
+                  }}
+                  breakpoints={breakpoints}
+                  inputs={inputs}
+                />
               </Stretched>
             ))}
           </Group>
@@ -594,6 +596,79 @@ function Styles({
     </Section>
   );
 }
+
+/**
+ * What a look's tiles are drawn with: the canvas's inputs as they are, or,
+ * for a block type's own look, with the ★ another look carries left off,
+ * as the style editor's sample draws it, since a block wearing no look
+ * wears the ★ one.
+ */
+export function lookTileInputs(
+  inputs: CanvasInputs,
+  edit: SampleEdit
+): SampleRender {
+  return edit.own ? sampleInputs(inputs, edit) : inputs;
+}
+
+/**
+ * A look drawn in each of its states. A block type's own look is drawn in
+ * a frame of its own, so the ★ rule the guide's other tiles are drawn with
+ * can't reach it.
+ */
+function LookTiles({
+  name,
+  edit,
+  breakpoints,
+  inputs,
+}: {
+  readonly name: string;
+  readonly edit: SampleEdit;
+  readonly breakpoints: BreakpointSet | undefined;
+  readonly inputs: CanvasInputs;
+}): React.JSX.Element {
+  const drawnWith = React.useMemo(
+    () => lookTileInputs(inputs, edit),
+    [inputs, edit]
+  );
+  const mode = useCanvasMode(inputs.canvasRoot);
+  const tiles = (
+    <span className="nx-sample-tiles">
+      {sampleStates({
+        blockType: edit.blockType,
+        styles: edit.styles,
+        editing: "base",
+        breakpoints,
+      }).map(state => (
+        <SampleTile
+          key={state}
+          name={name}
+          edit={edit}
+          state={state}
+          current={false}
+          inputs={drawnWith}
+        />
+      ))}
+    </span>
+  );
+  if (!edit.own) return tiles;
+  const sheet = inputs.siteStyles === false ? undefined : inputs.siteStyles;
+  return (
+    <SampleFrame
+      title={`${name}, ${STYLE_GUIDE_WORDS.title}`}
+      canvasRoot={inputs.canvasRoot}
+      mode={mode}
+      accent={undefined}
+      tokenPrefix={sheet?.tokens?.prefix ?? sheet?.tokenPrefix}
+    >
+      <style>{OWN_LOOK_TILES}</style>
+      {tiles}
+    </SampleFrame>
+  );
+}
+
+/** An own look's tiles in one row, as every other look's are. */
+const OWN_LOOK_TILES =
+  ".nx-sample-tiles { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }";
 
 /**
  * The block a shared style worn by nothing on the page is drawn on, as its

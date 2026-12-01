@@ -11,7 +11,7 @@ import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PreferenceStore } from "../shell-state";
-import { BuilderShell } from "../shell/builder-shell";
+import { BuilderShell, useShellIsActive } from "../shell/builder-shell";
 
 import { StyleGuideButton } from "./style-guide-button";
 import {
@@ -244,5 +244,23 @@ describe("the style guide in the editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
     rerender(<Host late />);
     expect(answers).toBe(0);
+  });
+
+  it("stands the hidden page's own listeners down while it is open, its clipboard among them", () => {
+    function PageListener() {
+      return (
+        <p>{useShellIsActive() ? "page listening" : "page standing down"}</p>
+      );
+    }
+    render(
+      <BuilderShell store={memoryStore()} inspector={<StyleGuideButton />}>
+        <PageListener />
+      </BuilderShell>
+    );
+    expect(screen.getByText("page listening")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    expect(screen.getByText("page standing down")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    expect(screen.getByText("page listening")).toBeTruthy();
   });
 });

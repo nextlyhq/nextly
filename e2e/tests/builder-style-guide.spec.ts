@@ -222,6 +222,15 @@ test.describe("the style guide", () => {
         outlineRow.getByRole("img", { name: `Outline, ${state}` })
       ).toHaveCount(1);
     }
+    // A block type's own look, drawn in a frame of its own so the ★ look
+    // another style carries doesn't reach it.
+    const plain = item(page, "Section style Plain");
+    await expect(
+      kit(page)
+        .locator(".nx-guide__stretch", { has: plain })
+        .frameLocator("iframe")
+        .getByRole("img", { name: /^Plain, Normal/ })
+    ).toHaveCount(1);
     await expect(item(page, "Shared styles: Guide eyebrow")).toHaveCount(1);
     await expect(item(page, "Guide step 24px")).toHaveCount(1);
     await expect(item(page, "Guide card 12px")).toHaveCount(1);
