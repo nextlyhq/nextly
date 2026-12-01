@@ -62,4 +62,5 @@ export {
   turnedIntoComponent,
   type ReuseFamily,
 } from "./words";
+export { PROPERTY_TIPS } from "./property-tips";
 export { RETIRED_WORDS } from "./retired-words";

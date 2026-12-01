@@ -39,6 +39,7 @@ import { ColumnsLayoutPicker } from "./columns-layout-picker";
 import { isHTMLElement } from "./dom-kind";
 import type { FirstAdd } from "./first-add";
 import { layoutFragments, overlaySpaceOf, renderSkips } from "./geometry-dom";
+import { MenuCanvasEditing } from "./menu-canvas-editing";
 import { MenuEmptyStates } from "./menu-empty-states";
 import {
   MenuPagesPicker,
@@ -347,6 +348,9 @@ export function FirstAddChoosers({
         hidden={hidden}
         asking={firstAdd?.nodeId}
       />
+      {/* A link clicked opens its row; the open row's dropdown and the
+          phone menu's preview show on the canvas. */}
+      <MenuCanvasEditing editor={editor} />
       {firstAdd === undefined ? null : (
         <div
           className="nx-first-add__plate"

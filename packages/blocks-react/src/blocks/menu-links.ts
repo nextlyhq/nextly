@@ -65,6 +65,29 @@ export const MENU_LINKS_PROP: PropSchema = {
   },
 };
 
+/** What a link's label name starts with; its link's id follows, as stored. */
+const LABEL_PROP = "links#";
+
+/**
+ * The name a link's label goes by where an author edits it on the canvas:
+ * `links#` and the link's id, which is any text, kept as it is. The canvas
+ * marks the label with it, and reads the link back from it to open its row
+ * or edit its words in place. @experimental
+ */
+export function menuLabelProp(id: string): string {
+  return `${LABEL_PROP}${id}`;
+}
+
+/**
+ * The link a label name ({@link menuLabelProp}) is made from, or
+ * `undefined` for any other value's name. @experimental
+ */
+export function menuLinkOfLabelProp(name: string): string | undefined {
+  return name.startsWith(LABEL_PROP)
+    ? name.slice(LABEL_PROP.length)
+    : undefined;
+}
+
 /**
  * A stored list of links, read safely: a record that is not one is skipped,
  * every field is read as its type or left out, and a sub-link's own

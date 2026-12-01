@@ -48,6 +48,7 @@ import { ChevronDown, Database, ExternalLink, Unlink } from "lucide-react";
 import * as React from "react";
 
 import type { UnbindAnswer } from "../composition-actions";
+import { MESSAGE_WORDS } from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { propLabel, type EditableProp } from "../inspector/inspector";
 import { BuilderPopoverContent } from "../popups/builder-popover";
@@ -474,9 +475,7 @@ function useUnbind(args: {
     const now = latest.current;
     const still = findNode(now.nodes, nodeId)?.bindings?.[prop.name];
     if (!sameJsonValue(still, binding)) {
-      args.onRefused(
-        "The binding changed while the unbind was planned. Unbind it again."
-      );
+      args.onRefused(MESSAGE_WORDS.connectionChanged);
       return;
     }
     const op = unbindOp(now, nodeId, prop.name, plan.kept);
@@ -514,7 +513,7 @@ async function planOf(
   try {
     return await services?.planUnbind?.(ask);
   } catch {
-    return { refusal: "The unbind could not be planned. Try again." };
+    return { refusal: MESSAGE_WORDS.disconnectFailed };
   }
 }
 

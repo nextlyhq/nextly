@@ -18,6 +18,7 @@
  *
  * @module settings-index
  */
+import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
 export type SettingTab = "content" | "style" | "advanced";
@@ -121,8 +122,15 @@ function findableBy(entry: SettingEntry): readonly string[] {
 export function entryMatches(entry: SettingEntry, query: string): boolean {
   if (compact(query) === "") return true;
   const wanted = searchedFor(query);
-  return findableBy(entry).some(text =>
-    wanted.some(word => text.includes(word))
+  return (
+    findableBy(entry).some(text => wanted.some(word => text.includes(word))) ||
+    // An industry word finds the plain word it names, said as whole words:
+    // "z-index" finds Overlap order, and "insert" no Padding.
+    industryWordsFor(query).some(word =>
+      [entry.label, entry.sectionLabel, ...entry.options].some(text =>
+        saysWord(text, word)
+      )
+    )
   );
 }
 
@@ -132,7 +140,7 @@ export function filtering(filter: SettingsFilter): boolean {
 }
 
 /** The entries a filter keeps, in the panel's order. */
-export function filterEntries(
+export function filterSettings(
   entries: readonly SettingEntry[],
   filter: SettingsFilter
 ): SettingEntry[] {

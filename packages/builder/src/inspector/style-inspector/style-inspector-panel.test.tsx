@@ -1871,7 +1871,7 @@ describe("controls", () => {
     // "Justify", its CSS name in the label's tooltip: "Justify content" was cut
     // short in the 7rem label column.
     const group = screen.getByRole("radiogroup", { name: "Justify" });
-    expect(await hintOf("Justify")).toMatch(/^Justify content/);
+    expect(await hintOf("Justify")).toMatch(/^How .*justify-content$/);
     const start = within(group).getByRole("radio", { name: "Start" });
     expect(start.getAttribute("data-icon")).toBe("AlignVerticalJustifyStart");
 
@@ -6157,7 +6157,7 @@ describe("an image's fit", () => {
     )!;
     fireEvent.pointerMove(row.querySelector(".nx-inspector__field")!);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toMatch(/^Object fit/);
+    expect(tip.textContent).toMatch(/^How the picture fills .*object-fit/);
   });
 });
 

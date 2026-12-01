@@ -231,4 +231,36 @@ describe("an item of a setting's list asked for", () => {
     );
     expect(screen.queryByLabelText("Label")).toBeNull();
   });
+
+  it("opens that item where focus is asked to stay, as a click on the canvas asks, its row saying so", async () => {
+    const { ask } = await mountMenu();
+    // Focus is elsewhere (the canvas), and stays there.
+    const canvas = document.createElement("button");
+    document.body.append(canvas);
+    canvas.focus();
+    const scrolled = vi.spyOn(window.Element.prototype, "scrollIntoView");
+    ask({
+      id: "m",
+      tab: "content",
+      setting: "links",
+      item: "two",
+      focus: false,
+      seq: 1,
+    });
+    const label = await screen.findByLabelText("Label");
+    expect(label.closest("[data-setting-item]")).toBe(
+      document.querySelector('[data-setting-item="two"]')
+    );
+    // The row's title says it is open, to a screen reader as to sight.
+    expect(
+      screen
+        .getByRole("button", { name: /^Two/, expanded: true })
+        .getAttribute("aria-expanded")
+    ).toBe("true");
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(canvas);
+    scrolled.mockRestore();
+    canvas.remove();
+  });
 });

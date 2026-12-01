@@ -29,7 +29,7 @@ import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from ".";
 import { menu } from "./menu";
-import { phoneMenuWidthOf } from "./menu-phone";
+import { phoneMenuSizeOf, phoneMenuWidthOf } from "./menu-phone";
 
 const blocks = createBlockResolver([...coreBlocks, menu]);
 
@@ -445,5 +445,30 @@ describe("where a menu's \"☰\" shows, from the choice and the site's screen si
         { id: "bad", label: "Bad", maxWidth: -1 },
       ])
     ).toBe("never");
+  });
+});
+
+describe("the screen size a menu's \"☰\" shows at, the one rule its width, the editor's choice and a removal's warning read", () => {
+  const sizes = SIZES.viewport;
+
+  it("is the chosen size, else the default, as the width is", () => {
+    for (const choice of [
+      undefined,
+      "mobile",
+      "tablet",
+      "phablet",
+      "never",
+      "always",
+    ]) {
+      const size = phoneMenuSizeOf(choice, sizes);
+      const width = phoneMenuWidthOf(choice, sizes);
+      expect(
+        typeof size === "string" ? size : size.maxWidth,
+        String(choice)
+      ).toBe(width);
+    }
+    expect(phoneMenuSizeOf("mobile", sizes)).toMatchObject({ id: "mobile" });
+    expect(phoneMenuSizeOf("phablet", sizes)).toMatchObject({ id: "tablet" });
+    expect(phoneMenuSizeOf(undefined, [])).toBe("never");
   });
 });
