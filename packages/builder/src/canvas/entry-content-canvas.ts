@@ -44,6 +44,7 @@ import { useMemo } from "react";
 import {
   entryFieldRemoved,
   fieldName,
+  richTextBodyField,
   usePreviewedCollection,
   usePreviewedEntry,
   type PreviewedCollection,
@@ -57,8 +58,8 @@ type CanvasRender = Omit<PageRendererProps, "document" | "siteStyles">;
  * The note of a block that names no field yet: which field to choose, or,
  * where the collection has no Page Builder field, how its rich-text body is
  * shown instead, with the button that does it (`use-rich-text`). The field
- * offered is the collection's first rich-text field; with none, or while
- * they are not known, the note says only that there is no Page Builder field.
+ * offered is `richTextBodyField`'s; with none, or while they are not known,
+ * the note says only that there is no Page Builder field.
  */
 function unsetNote(
   collection: PreviewedCollection | undefined
@@ -67,7 +68,7 @@ function unsetNote(
     return { tone: "muted", words: "Choose the field this shows." };
   }
   const none = `${collection.plural} have no Page Builder field.`;
-  const richText = collection.richTextFields?.[0];
+  const richText = richTextBodyField(collection);
   if (richText === undefined) return { tone: "failed", words: none };
   return {
     tone: "failed",

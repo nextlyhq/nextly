@@ -26,6 +26,7 @@ import type { CanvasProps } from "./canvas-props";
 import { keepClickedEntriesFor, rememberClickedEntries } from "./clicked-entry";
 import { isElement } from "./dom-kind";
 import { useHoveredBlockSetter } from "./hovered-block";
+import { richTextBodyField, usePreviewedCollection } from "./previewed-entry";
 import { selectionModeFor, type SelectionMode } from "./selection";
 
 /**
@@ -162,7 +163,8 @@ interface NoteActions {
   readonly onListSortField?: (id: string) => void;
   /**
    * An Entry content note's "Replace with Rich text connected to …": put
-   * that Rich text block in the block's place.
+   * that Rich text block, connected to the field the note names, in the
+   * block's place.
    */
   readonly onUseRichText?: (id: string) => void;
 }
@@ -225,7 +227,7 @@ export function useCanvasPointer(
     | undefined,
   marked: readonly string[],
   onListSortField?: (id: string) => void,
-  onUseRichText?: (id: string) => void
+  onUseRichText?: (id: string, field: string) => void
 ): {
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -235,12 +237,17 @@ export function useCanvasPointer(
   // A selection made any other way than a click on an entry forgets the
   // entries clicked, which the binding picker samples.
   useEffect(() => keepClickedEntriesFor(marked), [marked]);
+  // The field an Entry content note offers to connect, the one the note
+  // names.
+  const richTextField = richTextBodyField(usePreviewedCollection())?.name;
   const notes = useMemo(
     (): NoteActions => ({
       ...(onListSortField === undefined ? {} : { onListSortField }),
-      ...(onUseRichText === undefined ? {} : { onUseRichText }),
+      ...(onUseRichText === undefined || richTextField === undefined
+        ? {}
+        : { onUseRichText: (id: string) => onUseRichText(id, richTextField) }),
     }),
-    [onListSortField, onUseRichText]
+    [onListSortField, onUseRichText, richTextField]
   );
   const click = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {

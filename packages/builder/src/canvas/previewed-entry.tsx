@@ -241,5 +241,20 @@ export function entryFieldRemoved(
   );
 }
 
+/**
+ * The rich-text field an Entry content block's note offers to connect a
+ * Rich text block to, where the collection has no Page Builder field: its
+ * first, in the collection's order. `undefined` where it has none, or while
+ * they are not known. The one answer both the note's words and the press of
+ * its button read.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export function richTextBodyField(
+  collection: PreviewedCollection | undefined
+): PreviewedRichTextField | undefined {
+  return collection?.richTextFields?.[0];
+}
+
 /** The block's own name, as the Add panel reads it. */
 const ENTRY_CONTENT_NAME = "Entry content";

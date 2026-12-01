@@ -78,6 +78,10 @@ import {
   outermostElementsOf,
 } from "./canvas";
 import type { CanvasDragState } from "./canvas-drag";
+import {
+  PreviewedEntryProvider,
+  type PreviewedCollection,
+} from "./previewed-entry";
 
 // Explicit because this package does not enable vitest globals, and without
 // them testing-library never registers its own cleanup: every render stays
@@ -2818,24 +2822,58 @@ describe("an Entry content note's action", () => {
     nodes: [{ id: "ec", type: "acme/entry-noted", version: 1, props: {} }],
   } as never;
 
-  it("asks the host to put a Rich text block in the block's place, in place of a plain selection", () => {
+  /** Posts whose bodies are rich text: no Page Builder field at all. */
+  const richPosts: PreviewedCollection = {
+    slug: "posts",
+    singular: "post",
+    plural: "Posts",
+    blocksFields: [],
+    richTextFields: [
+      { name: "content", label: "Content" },
+      { name: "summary", label: "Summary" },
+    ],
+    fieldLabel: name => name,
+    entryHref: id => `/admin/collections/posts/${id}`,
+  };
+
+  /** The canvas inside a template previewed with `collection`. */
+  function drawn(
+    collection: PreviewedCollection | undefined,
+    handlers: {
+      onSelect: ReturnType<typeof vi.fn>;
+      onUseRichText?: ReturnType<typeof vi.fn>;
+    }
+  ): void {
+    render(
+      <PreviewedEntryProvider
+        value={{ kind: "none", reason: "empty" }}
+        collection={collection}
+      >
+        <Canvas
+          document={page}
+          siteStyles={{ css: "", classes: {} } as never}
+          onSelect={handlers.onSelect as never}
+          {...(handlers.onUseRichText === undefined
+            ? {}
+            : { onUseRichText: handlers.onUseRichText as never })}
+        />
+      </PreviewedEntryProvider>
+    );
+  }
+
+  const button = () =>
+    screen.getByRole("button", {
+      name: "Replace with Rich text connected to Content",
+    });
+
+  it("asks the host to put a Rich text block connected to the note's field in the block's place, in place of a plain selection", () => {
     const onSelect = vi.fn();
     const onUseRichText = vi.fn();
-    render(
-      <Canvas
-        document={page}
-        siteStyles={{ css: "", classes: {} } as never}
-        onSelect={onSelect as never}
-        onUseRichText={onUseRichText}
-      />
-    );
+    drawn(richPosts, { onSelect, onUseRichText });
     // A button's Enter and Space arrive as this same click.
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Replace with Rich text connected to Content",
-      })
-    );
-    expect(onUseRichText).toHaveBeenCalledWith("ec");
+    fireEvent.click(button());
+    // The field the note names: the collection's first rich-text field.
+    expect(onUseRichText).toHaveBeenCalledWith("ec", "content");
     expect(onSelect).not.toHaveBeenCalled();
     // Anywhere else in the note selects the block, as before.
     fireEvent.click(screen.getByTestId("words"));
@@ -2843,20 +2881,29 @@ describe("an Entry content note's action", () => {
     expect(onUseRichText).toHaveBeenCalledTimes(1);
   });
 
+  it("selects the block where the collection's rich-text fields are not known", () => {
+    const onSelect = vi.fn();
+    const onUseRichText = vi.fn();
+    const { richTextFields: _unknown, ...notKnown } = richPosts;
+    drawn(notKnown, { onSelect, onUseRichText });
+    fireEvent.click(button());
+    expect(onUseRichText).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
+  });
+
+  it("selects the block where the collection has no rich-text field", () => {
+    const onSelect = vi.fn();
+    const onUseRichText = vi.fn();
+    drawn({ ...richPosts, richTextFields: [] }, { onSelect, onUseRichText });
+    fireEvent.click(button());
+    expect(onUseRichText).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("ec", "replace");
+  });
+
   it("selects the block on a press of the button where the host offers nothing (the control)", () => {
     const onSelect = vi.fn();
-    render(
-      <Canvas
-        document={page}
-        siteStyles={{ css: "", classes: {} } as never}
-        onSelect={onSelect as never}
-      />
-    );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Replace with Rich text connected to Content",
-      })
-    );
+    drawn(richPosts, { onSelect });
+    fireEvent.click(button());
     expect(onSelect).toHaveBeenCalledWith("ec", "replace");
   });
 });
