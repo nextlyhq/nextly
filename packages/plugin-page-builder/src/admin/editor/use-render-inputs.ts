@@ -87,6 +87,7 @@ import { useStoredSiteStyle } from "../site-style-read";
 
 import {
   useCanvasPageContext,
+  useDrawnCanvasReads,
   useRenewedForForms,
   type VisitorLists,
 } from "./canvas-page-context";
@@ -1262,13 +1263,19 @@ export function useBoundCanvasRender(
   // in the Layout's header or footer counts, not only the page's own.
   const formsRound = useFormsShownAgain(trees);
   const context = useRenewedForForms(canvasRender.context, formsRound);
+  // Drawn with the reads it last drew whole until new ones have answered, so
+  // a save (which drops the kept reads) blinks nothing on the canvas.
+  const reads = useMemo(() => ({ context, bindings }), [context, bindings]);
+  const drawnReads = useDrawnCanvasReads(reads);
   const bound = useMemo(
     () => ({
       ...canvasRender,
-      ...(context === undefined ? {} : { context }),
-      bindings,
+      ...(drawnReads.context === undefined
+        ? {}
+        : { context: drawnReads.context }),
+      bindings: drawnReads.bindings,
     }),
-    [canvasRender, context, bindings]
+    [canvasRender, drawnReads]
   );
   // Judged on the page's tree as the canvas draws it (repaired, composed and
   // gated by the renderer's own pipeline), so a mark lands on the block that
