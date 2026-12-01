@@ -257,7 +257,12 @@ export function componentSource(
     if (embedded.kind === "granted") {
       // The drafts the preview may show, over the published definitions:
       // an id whose draft it may not show keeps the published one read above.
-      const allowed = await allowedIds(wanted, collection, embedded.grant);
+      const allowed = await allowedIds(
+        wanted,
+        collection,
+        embedded.grant,
+        budget
+      );
       if (allowed.length > 0) {
         const drafted = await readDraftDefinitions(allowed, {
           reader,
@@ -266,6 +271,7 @@ export function componentSource(
           locale,
           budget,
           placements,
+          fieldAccessAs: embedded.readAs,
         });
         for (const [id, document] of drafted) found.set(id, document);
       }
@@ -332,7 +338,20 @@ function overlaysDrafts(config: BlocksPageConfig): boolean {
 export type EmbeddedDrafts =
   | { readonly kind: "published" }
   | { readonly kind: "all" }
-  | { readonly kind: "granted"; readonly grant: EmbeddedDraftsGrant };
+  | {
+      readonly kind: "granted";
+      readonly grant: EmbeddedDraftsGrant;
+      /** The person who made the link, whose field rules each draft is read by. */
+      readonly readAs: SharerIdentity;
+    };
+
+/**
+ * Whose field-level read rules a read is judged by, as the reader names it:
+ * the sharer of a preview, never the requester.
+ */
+type SharerIdentity = NonNullable<
+  Parameters<NextlyContentReader["findByID"]>[0]["fieldAccessUser"]
+>;
 
 const PUBLISHED_ONLY: EmbeddedDrafts = { kind: "published" };
 const ALL_DRAFTS: EmbeddedDrafts = { kind: "all" };
@@ -393,8 +412,10 @@ async function askedDrafts(
     slug: context.slug,
     ...(context.locale === undefined ? {} : { locale: context.locale }),
   });
-  const grant = embeddedGrantOf(answer, entry.id);
-  return grant === undefined ? PUBLISHED_ONLY : { kind: "granted", grant };
+  const granted = embeddedGrantOf(answer, entry.id);
+  return granted === undefined
+    ? PUBLISHED_ONLY
+    : { kind: "granted", ...granted };
 }
 
 /**
@@ -405,33 +426,48 @@ async function askedDrafts(
 function embeddedGrantOf(
   answer: unknown,
   entryId: unknown
-): EmbeddedDraftsGrant | undefined {
+): { grant: EmbeddedDraftsGrant; readAs: SharerIdentity } | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
-  const granted = answer as { entryId?: unknown; embeddedDrafts?: unknown };
+  const granted = answer as {
+    entryId?: unknown;
+    readAs?: unknown;
+    embeddedDrafts?: unknown;
+  };
   // The grant names ONE entry; a page drawn from another row, which the
   // route reaches through its published fall-through, is not it.
   if (typeof granted.entryId !== "string" || granted.entryId !== entryId) {
     return undefined;
   }
+  // No sharer, no draft: a draft read with nobody's field rules would show
+  // every field, whatever the person who made the link may see.
+  const readAs = granted.readAs;
+  if (typeof readAs !== "object" || readAs === null) return undefined;
   const embedded = granted.embeddedDrafts;
   if (typeof embedded !== "object" || embedded === null) return undefined;
   const allows = (embedded as { allows?: unknown }).allows;
   return typeof allows === "function"
-    ? (embedded as EmbeddedDraftsGrant)
+    ? {
+        grant: embedded as EmbeddedDraftsGrant,
+        readAs: readAs as SharerIdentity,
+      }
     : undefined;
 }
 
 /**
  * The ids whose drafts the grant allows, asked one at a time: each answer
- * reads the sharer's access, so a page's worth is not fired at once.
+ * reads the sharer's access, so each is charged to the page's allowance like
+ * any other read, and none is asked once it is spent. An id not asked is
+ * drawn published.
  */
 async function allowedIds(
   wanted: readonly string[],
   collection: string,
-  grant: EmbeddedDraftsGrant
+  grant: EmbeddedDraftsGrant,
+  budget: QueryBudget
 ): Promise<string[]> {
   const allowed: string[] = [];
   for (const id of wanted) {
+    if (!budget.take(COMPONENT_CLAIM)) break;
     if ((await grant.allows(collection, id)) === true) allowed.push(id);
   }
   return allowed;
@@ -496,7 +532,12 @@ function layoutRowReader(
     if (embedded.kind !== "granted") return found.items;
     // The Layout drafts the preview may show, in place of their published
     // rows; every other row stays as published.
-    const allowed = await allowedIds(wanted, collection, embedded.grant);
+    const allowed = await allowedIds(
+      wanted,
+      collection,
+      embedded.grant,
+      budget
+    );
     if (allowed.length === 0) return found.items;
     const drafted = await readDraftRows(allowed, {
       reader,
@@ -504,6 +545,7 @@ function layoutRowReader(
       locale,
       budget,
       depth: 0,
+      fieldAccessAs: embedded.readAs,
     });
     const byId = new Map(drafted.map(row => [row.id, row]));
     return [
@@ -570,6 +612,8 @@ async function readDraftDefinitions(
     budget: QueryBudget;
     /** Who asks for each id, named unread when its read is refused. */
     placements: ComponentPlacements | undefined;
+    /** Whose field rules the drafts are read by; see `readDraftRows`. */
+    fieldAccessAs?: SharerIdentity;
   }
 ): Promise<DefinitionsById> {
   const { field, placements, ...rest } = args;
@@ -608,9 +652,16 @@ async function readDraftRows(
     depth?: number;
     /** The claim the read of the id at `at` is made with; unnamed if none. */
     claimAt?: (at: number) => ReadClaim;
+    /**
+     * Whose field-level read rules each draft is judged by: a preview's
+     * sharer, so a field they may not read stays out of what their link
+     * shows. Beside the request rather than as it, which stays anonymous to
+     * every hook, as the page's own draft read keeps it.
+     */
+    fieldAccessAs?: SharerIdentity;
   }
 ): Promise<Record<string, unknown>[]> {
-  const { reader, collection, locale, budget, depth } = args;
+  const { reader, collection, locale, budget, depth, fieldAccessAs } = args;
   const rows: Record<string, unknown>[] = [];
   for (const [at, id] of wanted.entries()) {
     // One claim per QUERY, exactly as the batched path charges. Here that is
@@ -629,6 +680,9 @@ async function readDraftRows(
       req: undefined,
       ...(locale ? { locale } : {}),
       ...(depth === undefined ? {} : { depth }),
+      ...(fieldAccessAs === undefined
+        ? {}
+        : { fieldAccessUser: fieldAccessAs, enforceFieldAccess: true }),
     });
     if (row !== null && row !== undefined) rows.push(row);
   }

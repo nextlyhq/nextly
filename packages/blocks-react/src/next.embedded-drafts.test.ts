@@ -102,7 +102,13 @@ const DRAFTS: Record<string, unknown> = {
  * so a case can say no draft was read at all.
  */
 function siteReader() {
-  const draftReads: { collection: string; id: string }[] = [];
+  const draftReads: {
+    collection: string;
+    id: string;
+    user?: unknown;
+    fieldAccessUser?: unknown;
+    enforceFieldAccess?: unknown;
+  }[] = [];
   return {
     draftReads,
     nextly: {
@@ -166,11 +172,13 @@ const SHARER = { id: "author-1", roles: ["editor"], role: "editor" };
 /** A draft gate as a signed preview answers it, for entry `entryId`. */
 function gate(
   entryId: string,
-  embedded?: (collection: string, id: string) => boolean
+  embedded?: (collection: string, id: string) => boolean,
+  /** Whom the grant names as its sharer; `null` for nobody. */
+  readAs: unknown = SHARER
 ) {
   return vi.fn(async () => ({
     entryId,
-    readAs: SHARER,
+    ...(readAs === null ? {} : { readAs }),
     ...(embedded === undefined
       ? {}
       : {
@@ -189,7 +197,8 @@ const layouts = {
 
 async function render(
   draft: unknown,
-  factory: typeof createBlocksPage = createBlocksPage
+  factory: typeof createBlocksPage = createBlocksPage,
+  extra: Record<string, unknown> = {}
 ) {
   const r = siteReader();
   const route = factory({
@@ -200,6 +209,7 @@ async function render(
     styleContext: { breakpoints: { viewport: [], container: [] } },
     layouts,
     ...(draft === undefined ? {} : { draft }),
+    ...extra,
   } as Parameters<typeof createBlocksPage>[0]);
   const element = await throughBoundary(
     route.ContentPage({ params: { slug: ["about"] } })
@@ -256,6 +266,44 @@ describe("a preview minted to show embedded drafts", () => {
     expect(html).toContain("Published card");
     expect(html).not.toContain("Draft card");
     expect(embeddedDraftReads(draftReads)).not.toContain("components:card");
+  });
+});
+
+describe("an allowed draft is read as the sharer would see it", () => {
+  it("judges each embedded draft's fields by the sharer, keeping the request anonymous", async () => {
+    // A field the sharer may not read stays out of what the link shows, as
+    // on the page's own draft: the sharer is a redaction basis, never the
+    // requester a hook sees.
+    const { draftReads } = await render(gate("p1", () => true));
+
+    const embedded = draftReads.filter(read => read.collection !== "pages");
+    expect(
+      embedded.map(read => `${read.collection}:${read.id}`).sort()
+    ).toEqual(expect.arrayContaining(["components:card", "layouts:main"]));
+    for (const read of embedded) {
+      expect(read).toMatchObject({
+        user: undefined,
+        fieldAccessUser: SHARER,
+        enforceFieldAccess: true,
+      });
+    }
+  });
+
+  it("draws published where the grant names no sharer to judge by", async () => {
+    const { html, draftReads } = await render(gate("p1", () => true, null));
+
+    expect(html).toContain("Published header");
+    expect(html).toContain("Published card");
+    expect(embeddedDraftReads(draftReads)).toEqual([]);
+  });
+
+  it("asks about no more drafts than the page's reads allow", async () => {
+    // Each answer reads the sharer's access, so it is charged to the page's
+    // allowance like any read, and none is asked once it is spent.
+    const allows = vi.fn(() => true);
+    await render(gate("p1", allows), createBlocksPage, { maxQueries: 0 });
+
+    expect(allows).not.toHaveBeenCalled();
   });
 });
 
