@@ -7,7 +7,7 @@
  * field, never through its unit menu, which holds units only:
  *
  * - a size field shows a ◇ with how many saved values fit it ("◇ 4", named
- *   "Saved spacing (4)"), and only where some do; it opens the list below the
+ *   "Saved spacing: 4"), and only where some do; it opens the list below the
  *   field, ending with "Manage in Design › Spacing" ({@link VariableChoice});
  * - a list of options that takes variables too (a font weight) lists them
  *   first in its own menu ({@link VariableSelectItems});
@@ -116,7 +116,7 @@ function savedKindOfOne(variable: SiteVariable): string {
 
 /**
  * What the saved values a field offers are, for the button's name ("Saved
- * spacing (4)"): their one kind, or plainly "values" where they are of more
+ * spacing: 4"): their one kind, or plainly "values" where they are of more
  * than one.
  */
 function savedKindOf(offered: readonly SiteVariable[]): string {
@@ -375,12 +375,13 @@ export function VariableChoice({
         className="nx-variable-menu nx-saved-values"
         aria-label={savedName}
         // The field it fills, said after its name, so four sides' buttons,
-        // each "Saved spacing (4)", are told apart: "Padding block start".
+        // each "Saved spacing: 4", are told apart: "Padding block start".
         aria-describedby={fieldNameId}
       >
-        <span aria-hidden="true">
-          {SAVED_VALUES_WORDS.button(offered.length)}
-        </span>
+        {/* The count alone is its text, which its name holds ("Saved
+            spacing: 4"); the ◇ before it is drawn by its style, a mark
+            that is not read. */}
+        {String(offered.length)}
       </button>
     ) : (
       <button

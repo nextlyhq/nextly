@@ -1052,8 +1052,9 @@
 }
 
 /*
- * The 3×3 Align: nine named points, the chosen one filled. Small enough to sit
- * beside its label at the panel's narrowest width.
+ * The 3×3 Align: nine named points, the chosen one filled, each 24 by 24 so
+ * it can be hit. Small enough to sit beside its label at the panel's
+ * narrowest width.
  */
 .nx-align-grid__wrap {
   display: flex;
@@ -1069,8 +1070,8 @@
 
 .nx-align-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1.25rem);
-  grid-template-rows: repeat(3, 1.25rem);
+  grid-template-columns: repeat(3, 1.5rem);
+  grid-template-rows: repeat(3, 1.5rem);
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--nx-border);
@@ -1374,6 +1375,17 @@
  * square WCAG 2.2 asks of a target, and held to one line so the field beside
  * it never moves.
  */
+/*
+ * The ◇ before the count, drawn here so the button's text is the count its
+ * name holds ("Saved spacing: 4"). Its alternative text is empty: a mark,
+ * not a word to read.
+ */
+.nx-variable-menu.nx-saved-values::before {
+  content: "◇";
+  content: "◇" / "";
+  margin-inline-end: 0.25em;
+}
+
 .nx-variable-menu.nx-saved-values {
   inline-size: auto;
   min-inline-size: 1.5rem;
