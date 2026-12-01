@@ -7,9 +7,11 @@
  * stand-in for the React DevTools hook receives every commit, and for each of
  * the frame's parts finds the component that draws it (from its element on the
  * page, as the built admin's component names are minified) and notes whether
- * that component ran in the commit. React times each component it runs
- * (`actualStartTime`, kept by development and profiling builds), so a later
- * time than the last one seen is one more render.
+ * that component ran in the commit. React times each component it works on
+ * (`actualStartTime`, kept by development and profiling builds), including one
+ * it only passes through on the way to a change below it, so a render is a
+ * component worked on in this commit that also carries React's flag that its
+ * function ran, as React DevTools tells them apart.
  */
 import { expect, type Page, type Route } from "@playwright/test";
 
@@ -41,15 +43,32 @@ async function countFrameRenders(page: Page): Promise<void> {
     const counts = Object.fromEntries(
       Object.keys(parts).map(part => [part, 0])
     ) as Record<string, number>;
-    const lastSeen = new Map<string, number>();
     // Function, forward-ref and memo components: what a part's drawer is.
     const COMPOSITE = new Set([0, 11, 14, 15]);
     type Fiber = {
       tag: number;
       return: Fiber | null;
       alternate: Fiber | null;
+      flags: number;
       actualStartTime?: number;
     };
+    // React's flag on a component whose function ran in a render, as React
+    // DevTools reads it; a component React only passed through has none.
+    const PERFORMED_WORK = 1;
+    // Every render of a commit starts after the previous commit was seen.
+    let previousCommit = -1;
+    /**
+     * Whether a component's function ran in this commit: of its pair of
+     * fibers, the one React worked on now (timed after the previous commit),
+     * with the flag that its function ran rather than bailed out.
+     */
+    const ranThisCommit = (fiber: Fiber): boolean =>
+      [fiber, fiber.alternate].some(
+        f =>
+          f !== null &&
+          (f.actualStartTime ?? -1) > previousCommit &&
+          (f.flags & PERFORMED_WORK) === PERFORMED_WORK
+      );
     const fiberOf = (node: Element): Fiber | null => {
       const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
       return key
@@ -65,16 +84,9 @@ async function countFrameRenders(page: Page): Promise<void> {
       for (const [part, selector] of Object.entries(parts)) {
         const node = document.querySelector(selector);
         const drawer = node ? drawerOf(fiberOf(node)) : null;
-        if (!drawer) continue;
-        const ran = Math.max(
-          drawer.actualStartTime ?? -1,
-          drawer.alternate?.actualStartTime ?? -1
-        );
-        if (ran >= 0 && ran > (lastSeen.get(part) ?? -1)) {
-          counts[part] += 1;
-          lastSeen.set(part, ran);
-        }
+        if (drawer && ranThisCommit(drawer)) counts[part] += 1;
       }
+      previousCommit = performance.now();
     };
     let id = 0;
     Object.defineProperty(window, "__REACT_DEVTOOLS_GLOBAL_HOOK__", {
