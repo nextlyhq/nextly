@@ -459,7 +459,7 @@ test.describe("a block style's sample", () => {
     await openEditorWith(page, [heading], heading.id);
     await openStyles(page);
     await page
-      .getByRole("button", { name: "More actions for Card look" })
+      .getByRole("button", { name: "More actions for Card look", exact: true })
       .click();
     const made = styleWrite(page);
     await page.getByRole("menuitem", { name: "Duplicate" }).click();

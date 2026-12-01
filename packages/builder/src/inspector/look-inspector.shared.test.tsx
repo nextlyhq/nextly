@@ -82,7 +82,7 @@ const inputs: SampleRender = {
   },
 };
 
-function mount(nodes: BlockNode[]) {
+function mount(nodes: BlockNode[], canvasRoot?: HTMLElement) {
   return render(
     <InspectorPanel
       editor={editorOf(nodes)}
@@ -99,6 +99,7 @@ function mount(nodes: BlockNode[]) {
         onExit: () => {},
       }}
       sampleRender={inputs}
+      {...(canvasRoot === undefined ? {} : { canvasRoot })}
     />
   );
 }
@@ -160,5 +161,29 @@ describe("a shared style in the style editor", () => {
         frame.querySelector('[data-sample-state="base"] button')
       ).not.toBeNull()
     );
+  });
+
+  it("marks on the canvas the blocks wearing it, read with the types it is judged by", () => {
+    const canvas = document.createElement("div");
+    canvas.innerHTML =
+      '<div data-nx-node="worn"></div><div data-nx-node="bare"></div>';
+    mount(
+      [
+        {
+          id: "worn",
+          type: "core/button",
+          version: 1,
+          props: { label: "Go" },
+          classes: [card.id],
+        },
+        { id: "bare", type: "core/button", version: 1, props: { label: "No" } },
+      ],
+      canvas
+    );
+    expect(
+      Array.from(canvas.querySelectorAll("[data-nx-look-reach]")).map(element =>
+        element.getAttribute("data-nx-node")
+      )
+    ).toEqual(["worn"]);
   });
 });

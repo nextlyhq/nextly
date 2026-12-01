@@ -136,7 +136,9 @@ export function StyleRow({
     </button>
   );
   return (
-    <li className="nx-shared-styles__item">
+    // With its ⋯ menu beside it, the row and the menu share one line, as a
+    // block style's card and its menu do.
+    <li className={editing === undefined ? undefined : "nx-vars__line"}>
       <Popover open={open} onOpenChange={onOpenChange} modal>
         {/* Its details open beside the row, just outside the panel, as
             every Design editor does. */}
@@ -155,7 +157,6 @@ export function StyleRow({
             locked={row.locked}
             editing={editing}
             onDetails={() => onOpenChange(true)}
-            returnTo={button}
           />
         )}
         <BesidePanelContent
@@ -314,24 +315,19 @@ function SharedStyleMenu({
   locked,
   editing,
   onDetails,
-  returnTo,
 }: {
   readonly name: string;
   readonly useLine: string;
   readonly locked: boolean;
   readonly editing: RowEditing;
   readonly onDetails: () => void;
-  readonly returnTo: React.RefObject<HTMLElement | null>;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const words = SHARED_STYLE_MENU_WORDS;
   return (
-    <RowMenuFrame
-      name={name}
-      open={open}
-      onOpenChange={setOpen}
-      returnTo={returnTo}
-    >
+    // Closing gives focus back to the ⋯, the menu's own trigger: the row's
+    // element is the details' anchor and is never handed over as a return.
+    <RowMenuFrame name={name} open={open} onOpenChange={setOpen}>
       {handOff => (
         <>
           {useLine === "" ? null : (

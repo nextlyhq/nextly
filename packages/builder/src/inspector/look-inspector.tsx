@@ -33,7 +33,6 @@ import {
   type BreakpointSet,
   type NamedClass,
   type StyleState,
-  walkNodes,
 } from "@nextlyhq/blocks-engine";
 import { ArrowLeft } from "lucide-react";
 import * as React from "react";
@@ -52,7 +51,6 @@ import {
 import { deviceLabel } from "../shell/breakpoint-switcher";
 import type { SampleEdit, SampleRender } from "../specimen/sample-document";
 import { StyleSample } from "../specimen/style-sample";
-import { appliedClasses } from "../styles/class-library";
 import { sharedStyleRows } from "../styles/shared-style-library";
 
 import { stateLookLine } from "./style-inspector/editing-bar";
@@ -64,8 +62,8 @@ import {
 } from "./style-inspector/style-inspector-panel";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
+  styleWearers,
   useLookTarget,
-  wearerTypes,
   type SharedStylesHost,
   type StyleTarget,
 } from "./style-inspector/style-target";
@@ -136,28 +134,6 @@ const SHARED_LOOK_TITLE = SHARED_STYLE_EDITOR_WORDS.block;
 
 /** What a shared style is, under its name. */
 const SHARED_LOOK_KIND = SHARED_STYLE_EDITOR_WORDS.kind;
-
-/**
- * The blocks in `document` wearing a shared style, as the page renders a
- * block's classes, so the canvas marks the blocks an edit to it reaches.
- */
-function sharedReach(
-  document: BlockDocument,
-  library: readonly NamedClass[],
-  styleId: string
-): Set<string> {
-  const reached = new Set<string>();
-  walkNodes(document.nodes, node => {
-    if (
-      appliedClasses(library, node.classes ?? []).some(
-        choice => choice.id === styleId
-      )
-    ) {
-      reached.add(node.id);
-    }
-  });
-  return reached;
-}
 
 /** Why an own look whose id another entry in the library carries is held. */
 const SHARED_ID_REASON =
@@ -336,16 +312,15 @@ function useEditedStyle(
 } {
   const shared = isSharedLook(look);
   const page = editor.composed() ?? editor.document;
-  const wornBy = React.useMemo(
-    () => (shared ? wearerTypes(page, library, look.id) : undefined),
+  const wearers = React.useMemo(
+    () => (shared ? styleWearers(page, library, look.id) : undefined),
     [shared, page, library, look.id]
   );
   useReachMarks(
     canvasRoot,
-    shared
-      ? sharedReach(page, library, look.id)
-      : lookReach(page, library, look)
+    wearers === undefined ? lookReach(page, library, look) : wearers.ids
   );
+  const wornBy = wearers?.types;
   if (!shared) {
     return {
       judged: target,

@@ -2171,6 +2171,30 @@ describe("a row opening its style in the style editor", () => {
     expect(written[0]?.slice(0, 3)).toEqual([CARD, HERO, OLD]);
   });
 
+  it("lays the row and its ⋯ on one line", async () => {
+    await editable();
+    const line = row(/^Card/).closest("li");
+    expect(line?.classList.contains("nx-vars__line")).toBe(true);
+    expect(
+      line?.querySelector('[aria-label="More actions for Card"]')
+    ).not.toBeNull();
+  });
+
+  it("opens its details from the menu again after the menu was closed with Escape", async () => {
+    await editable();
+    const first = await menuOf("Card");
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    // The row is still the details' anchor: closing the menu gave focus to
+    // its own ⋯, not through the row's element.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "More actions for Card"
+    );
+    const again = await menuOf("Card");
+    fireEvent.click(within(again).getByRole("menuitem", { name: "Rename" }));
+    expect(await screen.findByRole("dialog", { name: "Card" })).toBeTruthy();
+  });
+
   it("opens its details on a click where the host offers no style editor", async () => {
     await panel();
     expect(await open(/^Card/, "Card")).toBeTruthy();

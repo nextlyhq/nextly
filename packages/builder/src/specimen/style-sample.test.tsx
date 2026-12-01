@@ -29,6 +29,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 
 import { sampleNodeId, type SampleRender } from "./sample-document";
+import { SAMPLE_FALLBACK_SHEET } from "./sample-frame";
 import {
   sampleContext,
   StyleSample,
@@ -240,8 +241,9 @@ describe("a style's sample", () => {
       <StyleSample {...props} canvasRoot={canvas.root} />
     );
     const frame = loadedFrame(container);
+    // After the sample's own fallback face, the canvas frame's sheets.
     const first = (): string | null | undefined =>
-      frame.body.querySelector("style")?.textContent;
+      frame.body.querySelectorAll("style")[1]?.textContent;
     await waitFor(() => expect(first()).toBe(".site-rule { color: red }"));
     expect(frame.body.innerHTML).not.toContain("stale-page-rule");
     act(() => {
@@ -361,16 +363,20 @@ describe("a style's sample", () => {
     expect(sampleContext(createStandaloneContext({}))).not.toBe(first);
   });
 
-  it("draws in the canvas's fallback face, at no weight, and leaves room for a block's shadow", () => {
+  it("draws in the canvas's fallback face, in the first and weakest layer, and leaves room for a block's shadow", () => {
     const { container } = render(<StyleSample {...props} />);
     const frame = loadedFrame(container);
-    const own = frame.body.querySelector("style")?.textContent ?? "";
-    // The canvas's blank page face, which any site sheet overrides.
-    expect(own).toContain(
-      ":where(body) { font-family: system-ui, sans-serif; }"
+    const styles = Array.from(frame.body.querySelectorAll("style")).map(
+      style => style.textContent ?? ""
+    );
+    // The canvas's blank page face, declared before any other sheet in a
+    // layer of its own, so a site's face wins even from a layer.
+    expect(styles[0]).toBe(SAMPLE_FALLBACK_SHEET);
+    expect(SAMPLE_FALLBACK_SHEET).toMatch(
+      /^@layer [\w-]+ \{ :where\(html\) \{ font-family: system-ui, sans-serif; \} \}$/
     );
     // The block's clip has room for a shadow inside it.
-    expect(own).toMatch(
+    expect(styles.join("\n")).toMatch(
       /\.nx-sample-tile__block \{[^}]*padding: 12px;[^}]*overflow: hidden;/
     );
   });
