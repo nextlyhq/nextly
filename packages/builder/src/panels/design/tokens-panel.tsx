@@ -82,6 +82,12 @@ import {
   type VariableEntry,
   type VariableGroup,
 } from "./tokens-studio";
+import {
+  StarterValues,
+  StarterValuesAdd,
+  useListedWhileUsed,
+  useStarterValuesHost,
+} from "./starter-values";
 import { ADDS, AddRows, EmptyGroup, type OnAdd } from "./variable-adds";
 import { VariableRow } from "./variable-row";
 import { useReachTogether } from "./variable-together-reads";
@@ -217,6 +223,11 @@ export interface TokensPanelProps {
    * @experimental Settles with the Colours tab's clean-up.
    */
   onCleanUp?: CleanUpColours;
+  /**
+   * The host's starter spacing steps and corner sizes, which the empty
+   * Radius group offers to add in one click. Absent: not offered.
+   */
+  starter?: readonly SiteToken[];
 }
 
 /**
@@ -349,10 +360,13 @@ function VariablesView({
   // search would hide it: added where the author is, it is not lost.
   const { shown: matched, held } = searched(groups, needle, fresh);
   const usage = useUsageOfRows(hosted, groups, issue);
+  // Without the built-ins listed only while used, where nothing uses them.
+  const listed = useListedWhileUsed(matched, usage, hosted.usedOnPage);
+  const starter = useStarterValuesHost(hosted.starter, currentTokens, onChange);
   // The Colours tab's usage filter, over what the search matched, without
   // the built-in colours the site hides.
   const colourFilter = useColoursOfView({
-    shown: matched,
+    shown: listed,
     groups,
     tokens,
     usage,
@@ -423,30 +437,32 @@ function VariablesView({
           readOnly={readOnly}
           onCleanUp={hosted.onCleanUp}
         />
-        <VariableGroups
-          shown={shown}
-          searching={searching}
-          folds={hosted.folds}
-          onAdd={add}
-          rows={rowsHostOf({
-            tokens,
-            mode,
-            readOnly,
-            openKey,
-            supplied,
-            toggle,
-            commitFrom,
-            duplicate,
-            usage,
-            held,
-            fresh,
-            forget,
-            search,
-            focus,
-            hidden,
-            marksBuiltIn,
-          })}
-        />
+        <StarterValues.Provider value={starter}>
+          <VariableGroups
+            shown={shown}
+            searching={searching}
+            folds={hosted.folds}
+            onAdd={add}
+            rows={rowsHostOf({
+              tokens,
+              mode,
+              readOnly,
+              openKey,
+              supplied,
+              toggle,
+              commitFrom,
+              duplicate,
+              usage,
+              held,
+              fresh,
+              forget,
+              search,
+              focus,
+              hidden,
+              marksBuiltIn,
+            })}
+          />
+        </StarterValues.Provider>
         <ColoursTabEnd
           groups={groups}
           tokens={tokens}
@@ -1232,6 +1248,13 @@ function Group({
         >
           {children}
         </GroupRows>
+      )}
+      {folded ? null : (
+        <StarterValuesAdd
+          group={group}
+          empty={entries.length === 0 && !searching}
+          readOnly={readOnly}
+        />
       )}
       {readOnly ? null : (
         <GroupEnd

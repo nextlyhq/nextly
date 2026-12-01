@@ -541,3 +541,38 @@ describe("the order a picker lists variables in", () => {
     expect(site(older, RADIUS)).toEqual(["radius.small", "radius.large"]);
   });
 });
+
+describe("a corner large enough to round any block", () => {
+  it("reads as a pill, from the radius's own value", () => {
+    expect(
+      variableValueText({
+        name: "radius.round",
+        kind: "dimension",
+        value: "9999px",
+      })
+    ).toBe("pill");
+    expect(
+      variableValueText({
+        name: "radius.capsule",
+        kind: "dimension",
+        value: "10000px",
+      })
+    ).toBe("pill");
+  });
+
+  it("is a radius only: a smaller corner, and a spacing or width as large, read as themselves", () => {
+    expect(
+      variableValueText({
+        name: "radius.large",
+        kind: "dimension",
+        value: "16px",
+      })
+    ).toBe("16px");
+    expect(
+      variableValueText({ name: "space.huge", kind: "dimension", value: "9999px" })
+    ).toBe("9999px");
+    expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
+      "9999px"
+    );
+  });
+});
