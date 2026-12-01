@@ -195,8 +195,9 @@ test.describe("the Page Builder's own screen", () => {
         .filter({ hasText: /You have unsaved changes from/ })
     ).toHaveCount(0);
 
-    // Save says what is waiting, and keeps it.
-    await save.click();
+    // Save says what is waiting, and keeps it: its offer opens by itself as
+    // the page opens, so it is in front of the author before Save is
+    // pressed (pressing Save would close it again).
     const offer = page.getByRole("dialog");
     await expect(
       offer.getByText("Changes from your last visit aren't saved yet.")
