@@ -194,3 +194,48 @@
 .nx-shadow-field > .nx-shadow {
   flex: 1 1 auto;
 }
+
+/*
+ * A block's shadow row in the Style tab stacks at every width: its label on
+ * a line of its own, then the builder across the row with the reset's slot at
+ * its end, as every style row stacks where the inspector is narrow. Beside a
+ * label the builder had too little room: each size's number keeps its width,
+ * so the slider beside it shrank to nothing.
+ */
+.nx-style-inspector .nx-inspector__field:has(.nx-shadow-field) {
+  grid-template-columns: minmax(0, 1fr) 1.5rem;
+}
+
+.nx-style-inspector .nx-inspector__field:has(.nx-shadow-field) > * {
+  grid-column: 1;
+}
+
+.nx-style-inspector .nx-inspector__field:has(.nx-shadow-field) > label,
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field)
+  > .nx-inspector__field-name,
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field)
+  > [data-action="jump"],
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field)
+  > .nx-inspector__error {
+  grid-column: 1 / -1;
+}
+
+/* Stacked, a jump to another tier follows the builder, across the row. */
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field):has(> [data-action="jump"])
+  > :not(label, [data-action="jump"], .nx-inspector__error),
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field)
+  > [data-action="jump"] {
+  grid-row: auto;
+}
+
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-shadow-field)
+  > .nx-style-inspector__breakpoint-action[data-action="reset"] {
+  grid-column: 2;
+  grid-row: 2;
+}
