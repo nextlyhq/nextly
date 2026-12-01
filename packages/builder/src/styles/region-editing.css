@@ -68,6 +68,49 @@
   }
 }
 
+/* A collection template's bar: the region bar's plate and edge, from its
+   tokens, as every bar for an edit that reaches many pages is, with its
+   words, then "Previewing" and the entry's chip right after them rather
+   than at the bar's far end. Only the words give way to a narrow canvas:
+   "Previewing" keeps the template's status and the entry's apart. */
+.nx-template-bar > .nx-region-bar__words {
+  flex: 0 1 auto;
+}
+
+.nx-template-bar__icon,
+.nx-template-bar__previewing {
+  flex: none;
+}
+
+.nx-template-bar__previewing {
+  font-weight: 500;
+}
+
+.nx-template-bar__dot {
+  opacity: 0.7;
+}
+
+/* The count says who it leaves out on hover or focus. */
+.nx-template-bar__count {
+  border-bottom: 1px dotted currentColor;
+  cursor: help;
+}
+
+.nx-template-bar__count:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--nx-builder-region-bar-text);
+  outline-offset: 2px;
+}
+
+/* The entry's chip on the amber: its own ground, edged in the amber, and
+   capped below half the bar, so a long title is cut before the words of
+   what is edited and how far it reaches are. */
+.nx-template-bar > .nx-preview-strip__chip {
+  flex: 0 1 auto;
+  max-width: min(20rem, 45%);
+  border-color: color-mix(in oklch, var(--nx-builder-warning) 45%, transparent);
+}
+
 /* Layers' heading while a region is edited in place, "Layers · Site header":
    the panel's one title, in the editor's section title. */
 .nx-layers-panel__heading {
