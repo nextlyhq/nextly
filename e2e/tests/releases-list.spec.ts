@@ -147,10 +147,10 @@ test.describe("the Releases list", () => {
       await searchFor(page, stamp);
 
       const tab = (label: string) => page.getByRole("tab", { name: label });
-      await expect(tab("Upcoming (27)")).toBeVisible();
-      await expect(tab("Needs attention (2)")).toBeVisible();
-      await expect(tab("Drafts (1)")).toBeVisible();
-      await expect(tab("Done (2)")).toBeVisible();
+      await expect(tab("Upcoming, 27")).toBeVisible();
+      await expect(tab("Needs attention, 2")).toBeVisible();
+      await expect(tab("Drafts, 1")).toBeVisible();
+      await expect(tab("Done, 2")).toBeVisible();
 
       // Upcoming pages like the other tables: 25, then the rest, soonest first.
       const inUpcoming = await titlesInTab(page, 27);
@@ -158,9 +158,9 @@ test.describe("the Releases list", () => {
 
       const seen: Record<string, string[]> = { upcoming: inUpcoming };
       for (const [key, label, total] of [
-        ["attention", "Needs attention (2)", 2],
-        ["drafts", "Drafts (1)", 1],
-        ["done", "Done (2)", 2],
+        ["attention", "Needs attention, 2", 2],
+        ["drafts", "Drafts, 1", 1],
+        ["done", "Done, 2", 2],
       ] as const) {
         await tab(label).click();
         await expect(tab(label)).toHaveAttribute("aria-selected", "true");
@@ -404,10 +404,10 @@ test.describe("the Releases list, under a brand colour", () => {
         await searchFor(page, stamp);
 
         for (const label of [
-          "Upcoming (1)",
-          "Needs attention (2)",
-          "Drafts (1)",
-          "Done (2)",
+          "Upcoming, 1",
+          "Needs attention, 2",
+          "Drafts, 1",
+          "Done, 2",
         ]) {
           const tab = page.getByRole("tab", { name: label });
           await tab.click();
@@ -416,6 +416,13 @@ test.describe("the Releases list, under a brand colour", () => {
           // draw each badge on a different surface.
           for (const width of [1440, 390]) {
             await page.setViewportSize({ width, height: 900 });
+            // In view first: contrast is measured only on screen, and at a
+            // phone's width the page above the list can be taller than it.
+            await page
+              .locator(STATE_BADGES)
+              .filter({ visible: true })
+              .first()
+              .scrollIntoViewIfNeeded();
             await expectNoAxeViolations(page, { include: STATE_BADGES });
           }
           await page.setViewportSize({ width: 1440, height: 900 });

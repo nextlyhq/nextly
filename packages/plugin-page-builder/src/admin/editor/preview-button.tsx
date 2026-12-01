@@ -28,6 +28,11 @@
  * Unavailable while the document is being saved, as the admin's own Preview
  * is: a preview minted mid-save could show the revision before the save.
  *
+ * The preview draws the header, footer and components as the canvas does:
+ * their latest saved drafts, where the author may see them, never their
+ * unsaved changes. While the header or footer is edited, the page's own save
+ * waits for Done, so the press saves the header's draft first instead.
+ *
  * @module admin/editor/preview-button
  */
 import {
@@ -46,6 +51,15 @@ import {
 } from "@nextlyhq/ui";
 import { ChevronDown, Eye } from "lucide-react";
 import { useId } from "react";
+
+import type { RegionPreview } from "./region-editing";
+
+/**
+ * What every press asks of the preview: the saved drafts of what the page
+ * embeds, as the canvas draws them. The site shows each only where the
+ * author may preview it, and a shared link never asks.
+ */
+const AS_THE_CANVAS_DRAWS = { embeddedDrafts: true } as const;
 
 /** Said when the save before a preview did not store, with its reason under it. */
 const FAILED = "Couldn't save, so the preview didn't open.";
@@ -193,9 +207,15 @@ function VisitorRow({
 
 export function PreviewButton({
   visitor,
+  region,
 }: {
   /** "Preview as visitor", the author's own view of the canvas. */
   readonly visitor: VisitorPreview;
+  /**
+   * The header or footer edited in place, whose draft is saved first in
+   * place of the page's; absent while the page is edited.
+   */
+  readonly region?: RegionPreview | undefined;
 }): React.JSX.Element {
   const preview = useDocumentPreview();
   const actions = useDocumentActions();
@@ -206,21 +226,30 @@ export function PreviewButton({
   // Whether any is left is the save's to answer: with nothing new it answers
   // stored at once, and a held Save closes the tab and says why.
   const unstored = saveState === "unsaved" || saveState === "failed";
-  const action =
-    save === undefined ? "Preview the saved version" : "Preview this version";
+  const draftable =
+    region === undefined ? save !== undefined : region.draftable;
+  const action = draftable
+    ? "Preview this version"
+    : "Preview the saved version";
   // Handed to the preview rather than awaited here: it runs once the preview
   // has claimed its tab, so the save's round trip does not cost the click its
-  // gesture and get the tab blocked.
+  // gesture and get the tab blocked. While a region is edited, its own save:
+  // the page's waits for Done, and a failure is said by the region's Save.
   const step =
-    save !== undefined && unstored ? () => savedFirst(save) : undefined;
+    region !== undefined
+      ? region.saveFirst
+      : save !== undefined && unstored
+        ? () => savedFirst(save)
+        : undefined;
 
   const open =
     preview === null
       ? undefined
       : () => {
-          void (step === undefined ? preview.open() : preview.open(step));
+          void preview.open(step, AS_THE_CANVAS_DRAWS);
         };
-  const saving = saveState === "saving";
+  // The header's own save or publish holds Preview too, while it is edited.
+  const saving = saveState === "saving" || region?.busy === true;
 
   const words = (
     <>

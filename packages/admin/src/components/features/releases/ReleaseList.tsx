@@ -336,6 +336,9 @@ function TabLabel({
       ) : null}
       {count === undefined ? null : (
         <>
+          {/* A space between the label and its count, which the tab's flex
+              layout does not draw: without it the tab's words run together
+              ("Upcoming3") and no longer match its spoken name. */}{" "}
           <span
             aria-hidden
             className={cn(
@@ -353,11 +356,16 @@ function TabLabel({
   );
 }
 
-/** A tab's accessible name: its label, and its count once known. */
+/**
+ * A tab's accessible name: its label, and its count once known, after a
+ * comma ("Upcoming, 3"). Never in brackets: a reader may leave out what is
+ * bracketed, and the name must hold every word the tab shows, so someone
+ * saying "Upcoming 3" reaches it.
+ */
 function tabName(tab: ReleaseListTab, count: number | undefined): string {
   return count === undefined
     ? RELEASE_TAB_LABEL[tab]
-    : `${RELEASE_TAB_LABEL[tab]} (${count})`;
+    : `${RELEASE_TAB_LABEL[tab]}, ${count}`;
 }
 
 /** The note above a Needs attention list narrowed to one of its parts. */

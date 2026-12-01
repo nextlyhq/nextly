@@ -116,7 +116,7 @@ export function publishToLabel(reach: RegionReach): string {
 }
 
 /** Done's other answers, and a failed save's way on. */
-export const SAVE_AS_DRAFT = "Save as draft";
+export const SAVE_DRAFT = "Save draft";
 export const DISCARD = "Discard";
 export const KEEP_EDITING = "Keep editing";
 export const TRY_AGAIN = "Try again";
