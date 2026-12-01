@@ -384,8 +384,7 @@ export function inspectStyle(
     // In a style editor offering the block's icon, Size and Gap show
     // whether or not the style has one: they size a button's own icon too.
     iconChosen:
-      options?.iconOffered === true ||
-      iconChosen(node, options?.classLibrary),
+      options?.iconOffered === true || iconChosen(node, options?.classLibrary),
     state,
   };
   // What kind of block it is, from what it supports and what it draws: which

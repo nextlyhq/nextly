@@ -14,10 +14,7 @@ import {
   styleIconsOf,
 } from "./style-icon";
 
-function look(
-  id: string,
-  extra: Partial<NamedClass> & Record<string, unknown> = {}
-): NamedClass {
+function look(id: string, extra: Record<string, unknown> = {}): NamedClass {
   return {
     id,
     slug: id,
@@ -75,9 +72,7 @@ describe("a style's icon as stored", () => {
     expect(
       styleIconIssue(look("a", { icon: "lucide:x", iconPlace: "left" }))
     ).toMatch(/place/);
-    expect(styleIconIssue(look("a", { iconPlace: "before" }))).toMatch(
-      /place/
-    );
+    expect(styleIconIssue(look("a", { iconPlace: "before" }))).toMatch(/place/);
   });
 
   it("names an icon on a style that isn't a block style", () => {

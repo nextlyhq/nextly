@@ -5,7 +5,11 @@
  * site's styles. Its own icon goes over the style's, and "No icon" removes
  * it. A Button whose styles carry no icon renders byte for byte as before.
  */
-import type { BlockDocument, BlockNode, NamedClass } from "@nextlyhq/blocks-engine";
+import type {
+  BlockDocument,
+  BlockNode,
+  NamedClass,
+} from "@nextlyhq/blocks-engine";
 import { prerender } from "react-dom/static";
 import { describe, expect, it } from "vitest";
 
@@ -166,7 +170,9 @@ describe("a site whose styles carry no icon", () => {
     const host = await draw(nodes, [plainStyle]);
     // Each button as it was drawn before a style could carry an icon, taken
     // from this render on the code before the change.
-    expect(["A", "B", "C"].map(label => buttonOf(host, label).outerHTML)).toEqual([
+    expect(
+      ["A", "B", "C"].map(label => buttonOf(host, label).outerHTML)
+    ).toEqual([
       '<button class="nx-pb-1vx24ypc2tq nx-l-button-plain nx-bt-core--button" type="button">A</button>',
       '<button class="nx-pb-1wyh4k6gu62 nx-bt-core--button nx-bp-core--button--with-icon" type="button">B<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true" class="nx-bp-core--button--icon"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg></button>',
       '<a class="nx-pb-1wm04p168g0 nx-bt-core--button" href="/c">C</a>',

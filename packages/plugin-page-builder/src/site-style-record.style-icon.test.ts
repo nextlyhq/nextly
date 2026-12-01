@@ -81,7 +81,9 @@ describe("a block style's icon in the stored site style", () => {
       icon: "lucide:star",
     };
     expect(check([card]).issues).toEqual([
-      expect.stringMatching(/^classes\[0\] has an icon, which only a block style/),
+      expect.stringMatching(
+        /^classes\[0\] has an icon, which only a block style/
+      ),
     ]);
   });
 });

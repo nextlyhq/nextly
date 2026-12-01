@@ -113,6 +113,7 @@ import {
   targetCascade,
   targetStyles,
 } from "./style-field-target";
+import { StyleIconEditingContext } from "./style-icon-fields";
 import { inspectStyle, type StyleInspection } from "./style-inspector";
 import {
   appliedAtReader,
@@ -125,7 +126,6 @@ import {
 import { StyleSections, rendersMedia } from "./style-panel-sections";
 import { breakpointLabel } from "./style-provenance-indicators";
 import type { StyleTarget } from "./style-target";
-import { StyleIconEditingContext } from "./style-icon-fields";
 import { TextStyleLibrary } from "./text-style-picker";
 
 export { commitsFor, supersedes } from "./style-colour-field";

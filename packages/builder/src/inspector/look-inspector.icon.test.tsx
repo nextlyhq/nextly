@@ -249,7 +249,9 @@ describe("a button style's Icon, in its editor", () => {
   it("can't be changed by an author who may not change the design", async () => {
     mount(withArrow, { mayChange: false });
     openIconSection();
-    const icon = await screen.findByRole("button", { name: "Icon: Arrow right" });
+    const icon = await screen.findByRole("button", {
+      name: "Icon: Arrow right",
+    });
     expect((icon as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Clear icon" })).toBeNull();
   });

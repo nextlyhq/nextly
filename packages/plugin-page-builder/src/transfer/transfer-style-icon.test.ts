@@ -135,9 +135,9 @@ describe("a block style's icon in a transfer file", () => {
     const read = readTransferFile(exported([withArrow]));
     if (!("file" in read)) throw new Error("unread");
     const plan = planImport(read.file, site([here]));
-    expect(
-      plan.preview.reused.filter(entry => entry.kind === "class")
-    ).toEqual([]);
+    expect(plan.preview.reused.filter(entry => entry.kind === "class")).toEqual(
+      []
+    );
   });
 
   it("is taken for the same style here, icon and all", () => {

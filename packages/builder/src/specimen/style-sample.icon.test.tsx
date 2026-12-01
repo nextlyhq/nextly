@@ -20,7 +20,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
 
-import { sampleNodeId, type SampleEdit, type SampleRender } from "./sample-document";
+import {
+  sampleNodeId,
+  type SampleEdit,
+  type SampleRender,
+} from "./sample-document";
 import { StyleSample } from "./style-sample";
 
 beforeAll(() => {

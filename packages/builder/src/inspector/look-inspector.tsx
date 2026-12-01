@@ -57,15 +57,15 @@ import { stateLookLine } from "./style-inspector/editing-bar";
 import { lookReach, markLookReach } from "./style-inspector/look-reach";
 import { StyleStateField } from "./style-inspector/state-switcher";
 import {
-  StyleInspectorPanel,
-  type StyleInspectorPanelProps,
-} from "./style-inspector/style-inspector-panel";
-import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
-import {
   StyleIconEditingContext,
   useStyleIconEditing,
   type StyleIconEditing,
 } from "./style-inspector/style-icon-fields";
+import {
+  StyleInspectorPanel,
+  type StyleInspectorPanelProps,
+} from "./style-inspector/style-inspector-panel";
+import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
 import {
   styleWearers,
   useLookTarget,
@@ -105,13 +105,16 @@ export interface LookInspectorProps
 }
 
 /** The style's icon as its sample draws it, or nothing for none. */
-function iconOf(
-  editing: StyleIconEditing | undefined
-): { icon?: string; iconPlace?: "before" | "after" } {
+function iconOf(editing: StyleIconEditing | undefined): {
+  icon?: string;
+  iconPlace?: "before" | "after";
+} {
   if (editing?.icon === undefined) return {};
   return {
     icon: editing.icon,
-    ...(editing.iconPlace === undefined ? {} : { iconPlace: editing.iconPlace }),
+    ...(editing.iconPlace === undefined
+      ? {}
+      : { iconPlace: editing.iconPlace }),
   };
 }
 

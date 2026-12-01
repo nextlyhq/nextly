@@ -22,8 +22,8 @@ import {
 import * as React from "react";
 
 import type { EditClasses } from "../../styles/block-style-actions";
-import { ContentServicesContext } from "../content/content-services";
 import { contentControlFor } from "../content/content-controls";
+import { ContentServicesContext } from "../content/content-services";
 import type { EditableProp } from "../inspector";
 
 /** What a style editor lends its Icon section. */

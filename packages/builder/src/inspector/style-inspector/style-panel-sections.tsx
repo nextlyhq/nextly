@@ -72,10 +72,10 @@ import {
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import { fieldStyles } from "./style-field-target";
+import { StyleIconFields } from "./style-icon-fields";
 import type { InspectedStyleProperty, StyleSection } from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 import type { StyleTarget } from "./style-target";
-import { StyleIconFields } from "./style-icon-fields";
 import { TextStylePicker } from "./text-style-picker";
 
 /**

@@ -814,24 +814,24 @@ function SelectionInspector({
                 styleOnly.classLibrary
               )}
             >
-            <ContentTabPanel
-              tabs={tabs}
-              shown={shown}
-              onChoose={choose}
-              status={<HiddenStatus {...hidden} onChoose={choose} />}
-              block={block}
-              editor={editor}
-              onCommit={commit}
-              inspectors={inspectors}
-              services={contentServices}
-              reasonId={reasonId}
-              fields={fields}
-              around={{
-                breakpoints: styleOnly.breakpoints,
-                cascade,
-                renderedTag: canvas.tag,
-              }}
-            />
+              <ContentTabPanel
+                tabs={tabs}
+                shown={shown}
+                onChoose={choose}
+                status={<HiddenStatus {...hidden} onChoose={choose} />}
+                block={block}
+                editor={editor}
+                onCommit={commit}
+                inspectors={inspectors}
+                services={contentServices}
+                reasonId={reasonId}
+                fields={fields}
+                around={{
+                  breakpoints: styleOnly.breakpoints,
+                  cascade,
+                  renderedTag: canvas.tag,
+                }}
+              />
             </BlockStyleIconContext.Provider>
 
             <TabsContent value="style" tabIndex={-1}>

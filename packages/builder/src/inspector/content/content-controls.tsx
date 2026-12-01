@@ -65,6 +65,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { propLabel, type EditableProp } from "../inspector";
 
+import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
 import {
   CONTENT_CONTROL_TYPES,
@@ -73,7 +74,6 @@ import {
 } from "./content-control-types";
 import type { ContentControl, ContentControlProps } from "./content-services";
 import { EntryFieldControl } from "./entry-field-control";
-import { BlockStyleIconContext } from "./block-style-icon";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
 import { MenuLinksControl } from "./menu-links-control";
@@ -904,7 +904,6 @@ function NoIconSwitch({
     </div>
   );
 }
-
 
 /**
  * A `textarea` prop: typed words, or, for a value restricted to one paragraph

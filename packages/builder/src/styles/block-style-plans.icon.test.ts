@@ -20,8 +20,11 @@ const withArrow: NamedClass = {
 
 describe("a duplicated block style with an icon", () => {
   it("keeps the icon and its place in the copy", () => {
-    const plan = duplicateStylePlan([withArrow], withArrow.id, "Button", () =>
-      "copy-id"
+    const plan = duplicateStylePlan(
+      [withArrow],
+      withArrow.id,
+      "Button",
+      () => "copy-id"
     );
     if (!plan.ok) throw new Error(plan.reason);
     expect(plan.classes.at(-1)).toEqual({

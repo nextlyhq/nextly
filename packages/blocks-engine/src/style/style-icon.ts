@@ -17,6 +17,7 @@
  */
 import { isPlainRecord } from "../plain-record";
 
+import { blockStyleIndex } from "./component-style";
 import {
   isDefaultLook,
   isLook,
@@ -26,7 +27,6 @@ import {
   usableNamedClasses,
   type NamedClass,
 } from "./named-class";
-import { blockStyleIndex } from "./component-style";
 
 /** Where an icon sits beside a block's text. */
 export const ICON_PLACES = ["before", "after"] as const;
@@ -72,7 +72,7 @@ function isIconPlace(value: unknown): value is IconPlace {
  */
 export function styleIconIssue(entry: unknown): string | undefined {
   if (!isPlainRecord(entry)) return undefined;
-  const { icon, iconPlace } = entry as Record<string, unknown>;
+  const { icon, iconPlace } = entry;
   if (icon === undefined) {
     return iconPlace === undefined
       ? undefined
@@ -98,7 +98,7 @@ export function styleIconIssue(entry: unknown): string | undefined {
 export function classIconOf(entry: unknown): StyleIcon | undefined {
   if (!isPlainRecord(entry)) return undefined;
   if (!isLook(entry as unknown as NamedClass)) return undefined;
-  const { icon, iconPlace } = entry as Record<string, unknown>;
+  const { icon, iconPlace } = entry;
   if (!isIconId(icon)) return undefined;
   return { icon, iconPlace: isIconPlace(iconPlace) ? iconPlace : "after" };
 }

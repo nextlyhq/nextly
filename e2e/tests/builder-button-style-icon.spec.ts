@@ -11,11 +11,7 @@
  * - Duplicating the style keeps its icon.
  * - Light and dark captures of the editor, for the review.
  */
-import {
-  expect,
-  type APIRequestContext,
-  type Page,
-} from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { block, openEditorWith } from "./canvas/editor-driver";
 import { openDesignGroup } from "./support/design-groups";
@@ -163,14 +159,19 @@ test.describe("a button style that carries an icon", () => {
 
     const stored = styleWrite(page);
     await section.getByRole("button", { name: "Icon: Choose an icon" }).click();
-    await page.getByRole("textbox", { name: "Search icons" }).fill("arrow-right");
-    await page.getByRole("option", { name: "Arrow right", exact: true }).click();
+    await page
+      .getByRole("textbox", { name: "Search icons" })
+      .fill("arrow-right");
+    await page
+      .getByRole("option", { name: "Arrow right", exact: true })
+      .click();
     await stored;
     await expect
-      .poll(async () =>
-        (await storedClasses(page.request)).find(
-          entry => entry.id === "e2e-look-arrow"
-        )?.icon
+      .poll(
+        async () =>
+          (await storedClasses(page.request)).find(
+            entry => entry.id === "e2e-look-arrow"
+          )?.icon
       )
       .toBe("lucide:arrow-right");
 
@@ -178,14 +179,14 @@ test.describe("a button style that carries an icon", () => {
     // but not over a button's own icon.
     await expect(
       page
-        .frameLocator('iframe[title="Sample of Primary with arrow in each state"]')
+        .frameLocator(
+          'iframe[title="Sample of Primary with arrow in each state"]'
+        )
         .locator('[data-sample-state="base"] button svg')
     ).toHaveCount(1);
     await expect(await canvasIcon(page, "bsi-styled")).toHaveCount(1);
     await expect(await canvasIcon(page, "bsi-bare")).toHaveCount(1);
-    await expect(
-      await canvasIcon(page, "bsi-own")
-    ).toHaveCount(1);
+    await expect(await canvasIcon(page, "bsi-own")).toHaveCount(1);
     const own = await (await canvasIcon(page, "bsi-own")).innerHTML();
     const styled = await (await canvasIcon(page, "bsi-styled")).innerHTML();
     expect(own).not.toBe(styled);
@@ -194,10 +195,11 @@ test.describe("a button style that carries an icon", () => {
     await section.getByRole("combobox", { name: "Place" }).click();
     await page.getByRole("option", { name: "Before the text" }).click();
     await expect
-      .poll(async () =>
-        (await storedClasses(page.request)).find(
-          entry => entry.id === "e2e-look-arrow"
-        )?.iconPlace
+      .poll(
+        async () =>
+          (await storedClasses(page.request)).find(
+            entry => entry.id === "e2e-look-arrow"
+          )?.iconPlace
       )
       .toBe("before");
   });
@@ -286,7 +288,9 @@ test.describe("a button style that carries an icon", () => {
       .getByRole("list", { name: "Button styles" })
       .getByRole("button", { name: "More actions for Primary with arrow" })
       .click();
-    await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+    await page
+      .getByRole("menuitem", { name: "Duplicate", exact: true })
+      .click();
     await stored;
     await expect
       .poll(async () =>
@@ -297,7 +301,10 @@ test.describe("a button style that carries an icon", () => {
       .toEqual(["lucide:arrow-right"]);
   });
 
-  test("captures of the editor, light and dark", async ({ page, browser }, testInfo) => {
+  test("captures of the editor, light and dark", async ({
+    page,
+    browser,
+  }, testInfo) => {
     await storeClasses(page.request, [
       ...before.filter(entry => entry.id !== "e2e-look-arrow"),
       arrowStyle("lucide:arrow-right"),
