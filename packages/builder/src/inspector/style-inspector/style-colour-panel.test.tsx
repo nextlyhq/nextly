@@ -204,6 +204,26 @@ function openPicker(name = /^Color for Color/): void {
 const variables = (): HTMLElement =>
   screen.getByRole("listbox", { name: "Site colors" });
 
+/**
+ * The Text section's Color field. Background's own row is "Color" too, the
+ * group naming whose, so the field is found inside its own section.
+ */
+function queryTextColour(): HTMLElement | null {
+  const text = document.querySelector<HTMLElement>(
+    '[data-section="typography"]'
+  );
+  // The section is there whatever the field shows: an absent field is then
+  // the field's own absence, never the section's.
+  if (text === null) throw new Error("no Text section");
+  return within(text).queryByRole("textbox", { name: "Color" });
+}
+
+function textColour(): HTMLElement {
+  const field = queryTextColour();
+  if (field === null) throw new Error("no Text › Color field");
+  return field;
+}
+
 describe("the picker leads with the site's colour variables", () => {
   it("opens on the variables by name, each with its light and dark pair", () => {
     mount(styles(), PAIRED);
@@ -375,7 +395,7 @@ describe("a colour leaf draws a colour control", () => {
     // beside it is the regression this holds: the control is a colour surface
     // rather than a string box that happens to hold a colour.
     expect(swatch("Color for Color")).toBeDefined();
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#3b82f6"
     );
@@ -395,7 +415,7 @@ describe("a colour leaf draws a colour control", () => {
     const button = swatch("Color for Color");
     expect(button.style.getPropertyValue("--nx-swatch")).toBe("");
     expect(button.getAttribute("data-empty")).toBe("");
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "oklch(0.7 0.1 200)"
     );
@@ -413,7 +433,7 @@ describe("a colour leaf draws a colour control", () => {
 
   it("writes a typed colour as it is typed, before blur", () => {
     const editor = mount(styles("#3b82f6"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     fireEvent.change(field, { target: { value: "#ff0000" } });
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
     // The selected block's text colour, not merely some write of the value.
@@ -434,7 +454,7 @@ describe("a colour leaf draws a colour control", () => {
 
   it("CLEARS rather than storing an empty colour", () => {
     const editor = mount(styles("#3b82f6"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     fireEvent.change(field, { target: { value: "" } });
     fireEvent.blur(field);
     const op = editor.applyAll.mock.calls[0]?.[0]?.[0] as { patch?: unknown };
@@ -530,7 +550,7 @@ describe("the contrast readout", () => {
     expect(screen.getAllByText(/Low contrast · /).length).toBeGreaterThan(0);
     // Still editable: a low ratio is a warning about a valid value, never a
     // refusal. The same position Gutenberg's contrast checker takes.
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#777777"
     );
@@ -590,7 +610,7 @@ describe("a value no colour surface can represent", () => {
     // value goes on compiling — and the one action that would remove it, Clear,
     // is the one the field does not offer.
     mount(styles({ value: "#fff" }));
-    expect(screen.queryByRole("textbox", { name: "Color" })).toBeNull();
+    expect(queryTextColour()).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Color for Color" })
     ).toBeNull();
@@ -618,7 +638,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
     expect(note).not.toBeNull();
     const noteId = note?.getAttribute("id");
     expect(noteId).toBeTruthy();
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     const swatchButton = screen.getByRole("button", {
       name: "Color for Color",
     });
@@ -631,8 +651,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
   it("describes nothing when there is no verdict to describe", () => {
     mount(styles("#000000"));
     expect(
-      screen
-        .getByRole("textbox", { name: "Color" })
+      textColour()
         .getAttribute("aria-describedby")
     ).toBeNull();
   });
@@ -695,7 +714,7 @@ describe("the contrast readout keeps up with the picker", () => {
     mount(styles("#000000", "#ffffff"));
     // The text colour's own section: Background, open as well since it
     // holds a value, says its own verdict on what is stored.
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     const section = field.closest<HTMLElement>("[data-section]");
     if (section === null) throw new Error("no section");
     expect(
@@ -721,7 +740,7 @@ describe("a contrast verdict is not a complaint", () => {
     // invalidity from having a description announced a perfectly good colour
     // with a passing 21:1 result as invalid.
     mount(styles("#000000", "#ffffff"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     // Described...
     expect(field.getAttribute("aria-describedby")).toBeTruthy();
     // ...and still valid.
@@ -837,7 +856,7 @@ describe("a picker gesture survives the field being replaced", () => {
     // the flush exists.
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -874,7 +893,7 @@ describe("a discrete choice supersedes an unfinished gesture", () => {
 
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -937,7 +956,7 @@ describe("a superseded gesture stays superseded even when the choice is refused"
     fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -1050,7 +1069,7 @@ describe("a dismissal that is NOT a superseding control", () => {
     await settle();
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -1170,8 +1189,7 @@ describe("the room a colour's notes take", () => {
     // Text color alone: no verdict yet, and its room is there all the same,
     // so the verdict arriving with a background moves nothing below.
     render_with({ base: { base: { color: "#000000" } } });
-    const notes = screen
-      .getByRole("textbox", { name: "Color" })
+    const notes = textColour()
       .closest(".nx-inspector__field")
       ?.querySelector(".nx-style-inspector__colour-notes");
     expect(notes?.getAttribute("data-reserve")).toBe("2");
@@ -1308,7 +1326,7 @@ describe("a malformed stored document does not take the Style tab down", () => {
     // The guard must skip the broken tier, not abandon the read. A document
     // with one bad address and one good one must still show the good value.
     render_with({ base: { base: { color: "#3b82f6" } }, hover: null });
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#3b82f6"
     );
