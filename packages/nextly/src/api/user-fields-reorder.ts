@@ -21,6 +21,7 @@ import { SYSTEM_WRITE_POLICY } from "../domains/auth/system-write-policy";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import type { UserFieldDefinitionService } from "../services/users/user-field-definition-service";
+import { requireBuilderEnabled } from "../shared/builder-access";
 
 import { respondAction } from "./response-shapes";
 import { requireRouteAnyPermission } from "./route-auth";
@@ -62,6 +63,9 @@ const reorderSchema = z.object({
  */
 export const PATCH = withErrorHandler(
   async (request: Request): Promise<Response> => {
+    // The definitions' order is part of them: refused wherever the schema
+    // builder is off, as their other changes are.
+    requireBuilderEnabled("reorder-user-fields");
     await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.update.anyOf,
     ]);

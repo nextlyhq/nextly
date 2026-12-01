@@ -413,6 +413,16 @@ export const STYLE_COPY_WORDS = {
 } as const;
 
 /**
+ * A Button's "No icon", under its Icon where the style it wears carries
+ * one: the switch, and what each side of it does.
+ */
+export const NO_ICON_WORDS = {
+  label: "No icon",
+  off: "Shows its style's icon.",
+  on: "Its style's icon is hidden on this button.",
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.

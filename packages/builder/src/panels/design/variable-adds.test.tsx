@@ -185,7 +185,7 @@ describe("adding a shadow", () => {
     const light = within(editor).getByRole("group", { name: "Light" });
     const layer = within(light).getByRole("group", { name: "Layer 1" });
     expect(
-      (within(layer).getByLabelText("Y offset") as HTMLInputElement).value
+      (within(layer).getByLabelText("Down") as HTMLInputElement).value
     ).toBe("4");
     expect(
       (within(layer).getByLabelText("Blur") as HTMLInputElement).value

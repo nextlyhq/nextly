@@ -8,8 +8,9 @@
  * keeps a header it has drawn whole before at that height while its links are
  * on their way.
  *
- * Here a fresh copy of the starter's header is made the site default's, and
- * the editor is opened once, so the header is drawn whole in this
+ * Here a header whose links are such a list, as starter headers stored
+ * before the header held a Menu are, is made the site default's, and the
+ * editor is opened once, so the header is drawn whole in this
  * browser, then opened again with the list's read held back, and the page's
  * first block is watched on every frame from the moment the editor opens:
  * from the first frame it is painted to after the header's links have come,
@@ -37,13 +38,18 @@ const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 let previousDefault: string | null | undefined;
 
 /** A write to a plugin route, with the admin's CSRF token. */
-async function pluginPost(page: Page, path: string) {
+async function pluginPost(
+  page: Page,
+  path: string,
+  method: "post" | "patch" = "post",
+  data: unknown = {}
+) {
   const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
     token: string;
   };
-  const written = await page.request.post(`${PLUGIN}${path}`, {
+  const written = await page.request[method](`${PLUGIN}${path}`, {
     headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+    data,
   });
   expect(
     written.ok(),
@@ -51,18 +57,112 @@ async function pluginPost(page: Page, path: string) {
   ).toBe(true);
 }
 
+/** A header whose links to the site's pages are a Collection list. */
+const LIST_HEADER = {
+  formatVersion: 1,
+  kind: "component",
+  nodes: [
+    {
+      id: "list-header",
+      type: "core/section",
+      version: 1,
+      props: { as: "header", contained: true },
+      slots: {
+        children: [
+          {
+            id: "list-header-bar",
+            type: "core/box",
+            version: 1,
+            props: { as: "div", contained: false },
+            styles: {
+              base: {
+                base: {
+                  display: "flex",
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: "16px",
+                },
+              },
+            },
+            slots: {
+              children: [
+                {
+                  id: "list-header-name",
+                  type: "core/button",
+                  version: 1,
+                  props: { label: "Header still", href: "/" },
+                },
+                {
+                  id: "list-header-pages",
+                  type: "core/collection-loop",
+                  version: 1,
+                  props: {
+                    collection: "pages",
+                    sort: "createdAt",
+                    limit: 5,
+                    as: "div",
+                    contained: false,
+                  },
+                  styles: {
+                    base: {
+                      base: {
+                        display: "flex",
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                      },
+                    },
+                  },
+                  slots: {
+                    children: [
+                      {
+                        id: "list-header-pages-link",
+                        type: "core/button",
+                        version: 1,
+                        props: { label: "Page", entryCollection: "pages" },
+                        bindings: {
+                          label: {
+                            $bind: "title",
+                            source: "item",
+                            fallback: "Page",
+                          },
+                          entryId: { $bind: "id", source: "item" },
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: "list-header-contact",
+                  type: "core/button",
+                  version: 1,
+                  props: { label: "Contact us", href: "/contact" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+};
+
 /**
- * The site's default made a set whose header is a fresh copy of the
- * starter's, which links to the site's pages through a Collection list.
- * Other specs edit the seeded starter header in place, so the one the fresh
- * site boots with may no longer hold that list by the time this runs.
+ * The site's default made a set whose header links to the site's pages
+ * through a Collection list, as starter headers stored before the header
+ * held a Menu do. Made here, not taken from the site: other specs edit the
+ * seeded starter header in place, and a new site's starter holds a Menu.
  */
-async function starterHeaderDefault(page: Page): Promise<void> {
+async function listHeaderDefault(page: Page): Promise<void> {
   await gotoAdmin(page, "/");
   const choices = (await (
     await page.request.get(`${PLUGIN}/layouts/choices`)
   ).json()) as { meta: { defaultLayout: string | null } };
   previousDefault = choices.meta.defaultLayout;
+  // The set is made the default BEFORE the header is published: a site's
+  // first published header fills a seeded default that still holds its
+  // untouched starter, and other specs read that starter.
   const set = await page.request.post(`${API}/collections/layouts/entries`, {
     data: {
       title: `Header still ${STAMP}`,
@@ -74,8 +174,23 @@ async function starterHeaderDefault(page: Page): Promise<void> {
   expect(set.ok(), `creating the set: ${set.status()}`).toBe(true);
   const id = ((await set.json()) as { item: { id: string } }).item.id;
   await pluginPost(page, `/layouts/${id}/make-default`);
-  // The starter's design for the header, put in the default's header.
-  await pluginPost(page, "/default-layout/areas/header");
+  const header = await page.request.post(
+    `${API}/collections/components/entries`,
+    {
+      data: {
+        title: `List header ${STAMP}`,
+        slug: `list-header-${STAMP}`,
+        area: "header",
+        content: LIST_HEADER,
+        status: "published",
+      },
+    }
+  );
+  expect(header.ok(), `creating the header: ${header.status()}`).toBe(true);
+  const headerId = ((await header.json()) as { item: { id: string } }).item.id;
+  await pluginPost(page, `/layouts/${id}/areas/header`, "patch", {
+    component: headerId,
+  });
 }
 
 test.afterAll(async ({ browser }) => {
@@ -222,7 +337,7 @@ test("a block below the site's header stays where it is first painted while the 
   // The first open of the builder compiles it, on a development server.
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await starterHeaderDefault(page);
+  await listHeaderDefault(page);
   const id = await createPage(page.request);
   // The header's list of pages answers late, as on a slow connection.
   await page.route("**/list-entries", async route => {
