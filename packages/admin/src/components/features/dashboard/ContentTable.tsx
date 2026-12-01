@@ -20,12 +20,8 @@
  *   one click away on the row;
  * - a small card stacks each row, the name on its own line and the counts and Updated under it.
  *
- * Which types it shows, and the header's subtitle saying how many collections and Singles the
- * reader may see in all ("8 collections · 5 Singles"), follow the content-menu read every
- * listing place shares (`useContentMenu`), less what the dashboard keeps off, so a plugin's
- * internal collection never appears or counts here. Unlike the Content panel, the card keeps a
- * plugin's collections that the plugin places in its own panel: the dashboard shows work across
- * the whole site, so its count can exceed the panel's by those. The rows come in the server's order (latest update first, collections
+ * The header's subtitle says how many collections and Singles the reader may see in all ("8
+ * collections · 5 Singles"). The rows come in the server's order (latest update first, collections
  * holding no entries last), and the card draws as many as its body holds, by the rule its `load`
  * asked them by at its size, with no footer: the admin has no page listing the collections to link to
  * (`/admin/collections` only redirects to one collection's entries), and the subtitle already
@@ -52,7 +48,6 @@ import type {
 } from "nextly/widget-result";
 import { Fragment, useMemo, useState, type JSX, type ReactNode } from "react";
 
-import { keptOffDashboard } from "@admin/components/features/dashboard/kept-off-dashboard";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { CardFigure } from "@admin/components/features/widgets/frame/figure";
 import {
@@ -68,10 +63,6 @@ import { useListCard } from "@admin/components/features/widgets/frame/list-card-
 import { useMeasuredWidth } from "@admin/components/shared/preview/useMeasuredWidth";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import {
-  useContentMenuCollections,
-  useContentMenuSingles,
-} from "@admin/hooks/queries/useContentMenu";
 import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { countWord, plural } from "@admin/lib/count-words";
 import {
@@ -640,47 +631,6 @@ function ContentListForm({
   );
 }
 
-/**
- * Which types the card shows, and how many it says there are: every type the content-menu read
- * answers (readable, none declared internal) less the ones the dashboard keeps off
- * (`keptOffDashboard`), the set the server picks the card's rows from. A plugin's collections the
- * plugin places in its own panel are kept, as the dashboard has always shown them. The answer's
- * rows still carry each type's own counts and last change.
- *
- * A failed read leaves the card unable to say which types it may show or how many there are:
- * `failure` then carries a Retry that asks again, rather than the card waiting on a read that will
- * not arrive or drawing a count of none. Both halves are one cached answer, so one Retry asks for
- * both.
- */
-function useListedContent(): {
-  listed: { collection: Set<string>; single: Set<string> };
-  failure: { retry: () => void } | null;
-  arrived: boolean;
-} {
-  const collections = useContentMenuCollections();
-  const singles = useContentMenuSingles();
-  const listed = useMemo(
-    () => ({
-      collection: new Set(
-        (collections.data ?? [])
-          .filter(collection => !keptOffDashboard(collection))
-          .map(collection => collection.name)
-      ),
-      single: new Set(
-        (singles.data ?? [])
-          .filter(single => !keptOffDashboard(single))
-          .map(single => single.slug)
-      ),
-    }),
-    [collections.data, singles.data]
-  );
-  const failed = Boolean(collections.error) || Boolean(singles.error);
-  const failure = failed ? { retry: () => void collections.refetch() } : null;
-  const arrived =
-    !failed && collections.data !== undefined && singles.data !== undefined;
-  return { listed, failure, arrived };
-}
-
 /** What the Content card is handed: its declaration's props, with the rows its `load` read. */
 export type ContentTableProps = Omit<DeclaredComponentProps, "data"> & {
   data: CoreListWidgetData;
@@ -697,35 +647,12 @@ export function ContentTable({
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const bodyRef = useMemo(() => ({ current: body }), [body]);
   const bodyWidth = useMeasuredWidth(bodyRef);
-  const { listed, failure, arrived } = useListedContent();
-  useCardSubtitle(
-    arrived
-      ? contentSubtitle({
-          collection: listed.collection.size,
-          single: listed.single.size,
-        })
-      : undefined
-  );
-  // A row this build cannot read is left out rather than drawn from guesses, and so is a type
-  // the lists leave out.
+  useCardSubtitle(contentSubtitle(data.totalByKind));
+  // A row this build cannot read is left out rather than drawn from guesses.
   const rows = data.items.flatMap(item => {
     const row = contentRowOf(item);
-    return row === undefined || !listed[row.kind].has(row.slug) ? [] : [row];
+    return row === undefined ? [] : [row];
   });
-  if (failure !== null) {
-    return (
-      <FrameState
-        state={{
-          kind: "error",
-          message: "We couldn't read your content types just now.",
-          retry: failure.retry,
-        }}
-      />
-    );
-  }
-  if (!arrived) {
-    return <FrameState state={{ kind: "loading" }} />;
-  }
   if (rows.length === 0) {
     return (
       <FrameState
