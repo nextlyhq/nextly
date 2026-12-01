@@ -265,6 +265,22 @@ export function parentOffersNoPosition(name: string): string {
   return `Its parent ${name} doesn't offer Position, so it can't be its frame: the block is placed against a box further up.`;
 }
 
+/**
+ * Under Position, on a linked Box, Card or Column whose Position is Default:
+ * its link is laid over it, so the page draws it as Relative.
+ */
+export function drawnRelativeAsLink(block: string): string {
+  return `Drawn as Relative, because this ${block} is a link.`;
+}
+
+/**
+ * Under Position, on a linked Box, Card or Column that a shared style draws
+ * as Default: its link's click area reaches past it.
+ */
+export function sharedStyleDrawsDefault(block: string): string {
+  return `A shared style draws this ${block} as Default, so only part of it is clickable.`;
+}
+
 /** What the panel says when a locked parent could not be made the frame. */
 export function parentLockedNotFrame(name: string): string {
   return `Its parent ${name} is locked, so it can't be its frame: the block is placed against a box further up.`;
@@ -273,6 +289,9 @@ export function parentLockedNotFrame(name: string): string {
 /** How a picture fills its box. */
 export const IMAGE_FIT_WORDS = {
   imageFit: "Image fit",
+  // The same control on a block drawing a frame or a video: an Embed may
+  // hold a video, a map or a page, which "Image" would misname.
+  mediaFit: "Fit",
   cover: "Cover",
   contain: "Contain",
   stretch: "Stretch",

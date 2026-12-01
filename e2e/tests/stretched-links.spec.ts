@@ -28,7 +28,13 @@ import { deflateSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clickBlock, pressSave } from "./canvas/editor-driver";
+import {
+  clickBlock,
+  layerRow,
+  openLayers,
+  pressSave,
+  selection,
+} from "./canvas/editor-driver";
 import { ADMIN } from "./support/admin";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
@@ -425,6 +431,96 @@ test.describe("a linked card on a published page", () => {
 });
 
 /**
+ * A linked card for each Position, its words saying which: Absolute and Fixed
+ * pinned to a corner of their frame, Absolute inside a Relative Box so its
+ * frame is that Box.
+ */
+const POSITIONS = ["static", "relative", "absolute", "fixed", "sticky"];
+function positionedCard(type: string) {
+  const pinned = type === "absolute" || type === "fixed";
+  return {
+    ...node(`pos-${type}`, "core/card", { link: `/pos-${type}` }, [
+      node(`pos-${type}-words`, "core/text", { text: `A ${type} card` }),
+    ]),
+    styles: {
+      base: {
+        base: {
+          position: {
+            type,
+            ...(pinned ? { inset: { blockEnd: "0", inlineEnd: "0" } } : {}),
+          },
+        },
+      },
+    },
+  };
+}
+const POSITIONED_PAGE = POSITIONS.map(type =>
+  type === "absolute"
+    ? {
+        ...node("pos-frame", "core/box", {}, [
+          node("pos-frame-words", "core/text", { text: "The frame's words" }),
+          positionedCard(type),
+        ]),
+        styles: { base: { base: { position: { type: "relative" } } } },
+      }
+    : positionedCard(type)
+);
+
+test.describe("a linked card's Position on a published page", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("keeps its link filling the card whichever Position is set, Default among them", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { slug } = await seedPage(page, "positions", POSITIONED_PAGE);
+    await page.goto(`/${slug}`);
+    for (const type of POSITIONS) {
+      const card = page
+        .locator("[data-nx-linked]")
+        .filter({ hasText: `A ${type} card` });
+      // The link is laid over the box the card positions, its padding box:
+      // inside its border, which the link does not cover.
+      const boxes = await card.evaluate(element => {
+        const link = element.querySelector("[data-nx-stretched-link]");
+        if (link === null) return null;
+        const outer = element.getBoundingClientRect();
+        const inner = link.getBoundingClientRect();
+        return {
+          card: {
+            x: outer.x + element.clientLeft,
+            y: outer.y + element.clientTop,
+            width: element.clientWidth,
+            height: element.clientHeight,
+          },
+          link: {
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: inner.height,
+          },
+        };
+      });
+      if (boxes === null)
+        throw new Error(`[e2e] the ${type} card drew no link`);
+      // The link's box is the card's: a Default card is drawn as Relative,
+      // so its link does not reach out to the page around it.
+      for (const side of ["x", "y", "width", "height"] as const) {
+        expect(
+          Math.abs(boxes.link[side] - boxes.card[side]),
+          `${type}: link ${side}`
+        ).toBeLessThanOrEqual(1);
+      }
+    }
+    await pressLeadsTo(
+      page,
+      page.getByText("A static card", { exact: true }),
+      "/pos-static"
+    );
+  });
+});
+
+/**
  * The published card captured in a fresh context per color scheme, as a
  * visitor's browser set to that scheme first opens it.
  */
@@ -552,6 +648,113 @@ for (const scheme of ["light", "dark"] as const) {
       await expect
         .poll(() => storedLinks(page, id))
         .toEqual({ card: "/pricing", heading: null });
+    });
+    test("selects the block under the pointer inside a linked card, and stays in the builder", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { id } = await seedPage(
+        page,
+        `select-${scheme}`,
+        [
+          node("sel-card", "core/card", { as: "article", link: "/pricing" }, [
+            node("sel-title", "core/heading", {
+              text: "Pricing plans",
+              level: "h2",
+            }),
+            node("sel-words", "core/text", { text: "Simple monthly plans." }),
+            node("sel-trial", "core/button", {
+              label: "Start free trial",
+              href: "/signup",
+            }),
+          ]),
+        ],
+        "draft"
+      );
+      await openBuilder(page, id);
+      const builder = page.url();
+      // The canvas draws no link over the card, so the press reaches the
+      // block under the pointer, and the editor's link guard keeps any link
+      // from leaving.
+      await clickBlock(page, "sel-words");
+      await expect.poll(() => selection(page)).toEqual(["sel-words"]);
+      expect(page.url()).toBe(builder);
+      await clickBlock(page, "sel-trial");
+      await expect.poll(() => selection(page)).toEqual(["sel-trial"]);
+      expect(page.url()).toBe(builder);
+    });
+
+    test("says an effect inside makes only part of the card clickable, and that its Default is drawn as Relative", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { id } = await seedPage(
+        page,
+        `effect-${scheme}`,
+        [
+          {
+            ...node(
+              "fx-card",
+              "core/card",
+              { as: "article", link: "/pricing" },
+              [
+                node("fx-title", "core/heading", {
+                  text: "Pricing plans",
+                  level: "h2",
+                }),
+                {
+                  ...node("fx-tilted", "core/box", {}, [
+                    node("fx-words", "core/text", { text: "Tilted words." }),
+                  ]),
+                  styles: { base: { base: { transform: "rotate(2deg)" } } },
+                },
+              ]
+            ),
+            styles: { base: { base: { position: { type: "static" } } } },
+          },
+        ],
+        "draft"
+      );
+      await openBuilder(page, id);
+      await openLayers(page);
+      await layerRow(page, "fx-card").click();
+      await expect.poll(() => selection(page)).toEqual(["fx-card"]);
+
+      const content = page.getByRole("tabpanel", { name: "Content" });
+      const effect = content.getByText(
+        "An effect on Box makes only part of this card clickable."
+      );
+      if (!(await effect.isVisible())) {
+        await content
+          .getByRole("button", { name: /^Link\b/ })
+          .first()
+          .click();
+      }
+      await expect(effect).toBeVisible();
+      await effect.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: test.info().outputPath(`builder-effect-${scheme}-1440.png`),
+      });
+      await content.getByRole("button", { name: "Show me" }).click();
+      await expect.poll(() => selection(page)).toEqual(["fx-tilted"]);
+
+      await layerRow(page, "fx-card").click();
+      await expect.poll(() => selection(page)).toEqual(["fx-card"]);
+      await page.getByRole("tab", { name: "Style" }).click();
+      const position = page.locator(
+        '.nx-style-inspector [data-section="position"]'
+      );
+      if ((await position.getAttribute("data-state")) !== "open") {
+        await position.locator("button").first().click();
+      }
+      const note = position.getByText(
+        "Drawn as Relative, because this card is a link."
+      );
+      await expect(note).toBeVisible();
+      await note.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: test.info().outputPath(`builder-position-${scheme}-1440.png`),
+      });
     });
   });
 }

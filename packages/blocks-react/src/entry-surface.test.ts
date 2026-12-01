@@ -206,8 +206,9 @@ const SOURCE_MODULES: ReadonlyArray<{
   {
     name: "blocks/container-root",
     module: containerRootModule,
-    // Its one value is the consumer surface: which element a Section or Box
-    // renders as its root, asked by an editor.
+    // Both values are the consumer surface: which element a Section or Box
+    // renders as its root, and whether a block draws a stretched link, each
+    // asked by an editor.
     internal: [],
   },
   {
@@ -807,6 +808,10 @@ describe("the root entry", () => {
       // Which provider an Embed's link is from, by the block's own table:
       // the editor says what it found and the thumbnail copy fetches from it.
       "detectEmbed",
+      // Added deliberately: whether a block draws a stretched link, so the
+      // editor says a linked container's Default Position is drawn as
+      // Relative, as the page's compile draws it.
+      "drawsStretchedLink",
       "emptyDataProvider",
       "fetchPolicyLabel",
       // The image and embed blocks' one filter on an address, public so a
@@ -1135,6 +1140,10 @@ describe("the next entry", () => {
       // reader a route passes, so the editor's canvas reads its binding
       // sources by the published page's own implementation.
       "readBindingSources",
+      // Added deliberately: the site style a route draws a page with, the
+      // built-in screen sizes where the site states none, so the editor's
+      // canvas can be checked against the published page's own answer.
+      "routeSiteStyles",
     ]);
   });
 });

@@ -20,6 +20,11 @@ import {
   type JSX,
 } from "react";
 
+import type { PluginUserMenuEntry } from "@admin/components/layout/header/header-visibility";
+import {
+  PluginMenuActionDialog,
+  usePluginMenuAction,
+} from "@admin/components/layout/sidebar/plugin-user-menu";
 import { ROUTES } from "@admin/constants/routes";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
@@ -107,6 +112,9 @@ function PaletteDialog(): JSX.Element {
     () => false
   );
   const [search, setSearch] = useState("");
+  // A plugin's menu item run from here runs as the person's menu runs it, and
+  // what it opens is held here, where it outlives the palette closing.
+  const pluginAction = usePluginMenuAction();
 
   const handleOpenChange = useCallback((next: boolean) => {
     setPaletteOpen(next);
@@ -182,46 +190,64 @@ function PaletteDialog(): JSX.Element {
   );
 
   return (
-    <CommandDialog
-      open={open}
-      onOpenChange={handleOpenChange}
-      // Read after the dialog's name ("Command palette", the kit's default),
-      // so a screen reader hears what the palette offers before the field.
-      description="Go to a collection, a Single, a page or a person, or run an action, and press Enter to choose it."
-      contentProps={{
-        // Focus goes back to what had it when the palette opened (the
-        // Search button, a field), not to the top of the page.
-        onCloseAutoFocus: event => {
-          const back = takeReturnFocus();
-          if (!back) return;
-          event.preventDefault();
-          back.focus();
-        },
-      }}
-    >
-      <CommandInput
-        placeholder="Search or jump to…"
-        value={search}
-        onValueChange={setSearch}
+    <>
+      <CommandDialog
+        open={open}
+        onOpenChange={handleOpenChange}
+        // Read after the dialog's name ("Command palette", the kit's default),
+        // so a screen reader hears what the palette offers before the field.
+        description="Go to a collection, a Single, a page or a person, or run an action, and press Enter to choose it."
+        contentProps={{
+          // Focus goes back to what had it when the palette opened (the
+          // Search button, a field), not to the top of the page.
+          onCloseAutoFocus: event => {
+            const back = takeReturnFocus();
+            if (!back) return;
+            event.preventDefault();
+            back.focus();
+          },
+        }}
+      >
+        <CommandInput
+          placeholder="Search or jump to…"
+          value={search}
+          onValueChange={setSearch}
+        />
+        {/* Drawn only while open, so what it reads is fetched only then. */}
+        <PaletteResultsList
+          search={search}
+          onSelect={handleSelect}
+          onPluginAction={item => {
+            void pluginAction.run(item);
+          }}
+        />
+      </CommandDialog>
+      {/* Outside the palette, which has closed by the time an action opens
+        its plugin's component. */}
+      <PluginMenuActionDialog
+        opened={pluginAction.opened}
+        close={pluginAction.close}
       />
-      {/* Drawn only while open, so what it reads is fetched only then. */}
-      <PaletteResultsList search={search} onSelect={handleSelect} />
-    </CommandDialog>
+    </>
   );
 }
 
 function PaletteResultsList({
   search,
   onSelect,
+  onPluginAction,
 }: {
   search: string;
   onSelect: (run: () => void) => void;
+  onPluginAction: (item: PluginUserMenuEntry) => void;
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
   const pick = (row: PaletteRow) =>
     onSelect(() => {
-      if (row.external) {
+      if (row.pluginAction) {
+        onPluginAction(row.pluginAction);
+      } else if (row.external) {
         window.open(row.href, "_blank", "noopener,noreferrer");
       } else {
         // Within the admin, through its router, keeping the loaded app state.

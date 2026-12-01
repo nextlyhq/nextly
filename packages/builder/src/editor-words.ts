@@ -258,6 +258,20 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where a block inside it has an
+ * effect that draws it over the container's link, so a click there stops
+ * following it; "Show me" selects that block.
+ */
+export const LINK_EFFECT_WORDS = {
+  showMe: "Show me",
+} as const;
+
+/** The line naming the block whose effect shrinks a container's link. */
+export function effectShrinksLink(block: string, container: string): string {
+  return `An effect on ${block} makes only part of this ${container} clickable.`;
+}
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.
@@ -337,6 +351,42 @@ export const IMPORT_COLOR_WORDS = {
   newGroupOption: "New group…",
   groupName: "Group name",
   dismiss: "Dismiss",
+} as const;
+
+/** "s" after a count other than one. */
+const plural = (n: number): string => (n === 1 ? "" : "s");
+
+/**
+ * Paste colors: the box that takes a list of colors, one per line, reads
+ * each back with what will happen to it, and adds them in one step.
+ */
+export const PASTE_COLOR_WORDS = {
+  open: "Paste colors…",
+  title: "Paste colors",
+  onePerLine: "One color per line",
+  hint: "A name and a value, or a value alone. Values as hex, rgb() or hsl().",
+  putInto: "Put new colors in:",
+  isNew: "New",
+  unreadable: "Can't read this line",
+  cancel: "Cancel",
+  undo: "Undo",
+  notLoaded: "This site's variables are not loaded, so nothing can be added.",
+  updates: (name: string): string => `Updates ${name}`,
+  linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
+  nameFor: (value: string): string => `Name for ${value}`,
+  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  summary: (adds: number, updates: number, skipped: number): string =>
+    [
+      `${String(adds)} new`,
+      `${String(updates)} update${plural(updates)}`,
+      ...(skipped === 0 ? [] : [`${String(skipped)} skipped`]),
+    ].join(" · "),
+  added: (adds: number, updates: number): string =>
+    adds === 0
+      ? `Updated ${String(updates)} color${plural(updates)}.`
+      : `Added ${String(adds)} color${plural(adds)}${
+          updates === 0 ? "" : ` and updated ${String(updates)}`
+        }.`,
 } as const;
 
 /**

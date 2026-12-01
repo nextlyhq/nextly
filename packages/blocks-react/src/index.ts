@@ -241,7 +241,10 @@ export { EMBED_EMPTY_ATTRIBUTE } from "./blocks/embed";
 export { type WhenClicked, whenClickedOf } from "./blocks/props";
 // The element a container preset (Section, Box) renders its root as, which an
 // editor reads to say what the page will hold.
-export { containerRootTag } from "./blocks/container-root";
+// Whether a block draws a stretched link (a linked Box, Card or Column),
+// which the editor asks to say that its Default Position is drawn as
+// Relative, as the page's compile draws it.
+export { containerRootTag, drawsStretchedLink } from "./blocks/container-root";
 // What a linked Box, Card or Column's link is named for screen readers, in
 // the order the page names it, which the editor shows and checks too.
 export {

@@ -58,7 +58,7 @@ import {
 } from "../composition-route-kit";
 import { relationId } from "../default-layout/store";
 import { readingAsUser, type ComponentStore } from "../library-route";
-import type { SiteStyleData } from "../site-style";
+import { siteBreakpoints, type SiteStyleData } from "../site-style";
 import { loadSiteStyle, SITE_STYLE_SLUG } from "../site-style-storage";
 
 import {
@@ -451,7 +451,12 @@ async function siteStyleFor(
     classes,
     tokens: [...tokens],
     prefix: prefixNamed(style, tokens),
-    breakpoints: breakpointsUsed(style.breakpoints, references.breakpoints),
+    // The sizes the site draws with, the built-in ones where it states none,
+    // so a style at the built-in Tablet travels with its definition.
+    breakpoints: breakpointsUsed(
+      siteBreakpoints(style),
+      references.breakpoints
+    ),
   };
 }
 

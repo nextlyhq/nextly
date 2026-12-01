@@ -226,6 +226,9 @@ export { isRawColour } from "../style/raw-colour";
 // The code name a name as written makes: the one rule for the Design
 // panel's new variable and an imported name with spaces. @experimental
 export { codeNameOf } from "../style/colour-text";
+// One pasted line read as a colour, the reader an imported string goes
+// through too, so Paste colors and import accept the same. @experimental
+export { readColourLine, type ColourLine } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {
@@ -527,7 +530,12 @@ export { BREAKPOINT_AXES } from "../style/breakpoint-axes";
  * two would agree about what a breakpoint IS and disagree about which rows an
  * author defined and in what order they apply.
  */
-export { authoredBreakpoints, inCascadeOrder } from "../style/breakpoint-set";
+export {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "../style/breakpoint-set";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public

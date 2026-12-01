@@ -7,7 +7,7 @@
  * the CSS spelling is kept for the tooltip of whoever wants it.
  *
  * ONE map, keyed by the CSS property and then the keyword, because a keyword's
- * meaning depends on its property: `none` is "Hidden" for `display` and "None"
+ * meaning depends on its property: `none` is "None (hidden)" for `display` and "None"
  * for `border-style`. A keyword this map does not name falls back to the words
  * many properties share (`auto`, `normal`), and then to the keyword itself in
  * words, so a keyword the catalog gains later still reads as words.
@@ -24,7 +24,11 @@ import {
   trimCssWhitespace,
 } from "@nextlyhq/blocks-engine";
 
-import { POSITION_WORDS } from "../../glossary/words";
+import {
+  CHOICE_WORDS,
+  IMAGE_FIT_WORDS,
+  POSITION_WORDS,
+} from "../../glossary/words";
 
 const SIZE_KEYWORDS: Readonly<Record<string, string>> = {
   auto: "Auto",
@@ -49,7 +53,7 @@ const KEYWORD_LABELS: Readonly<
     "inline-grid": "Inline grid",
     "flow-root": "Contain floats",
     contents: "Contents only",
-    none: "Hidden",
+    none: CHOICE_WORDS.noneHidden,
     "list-item": "List item",
     table: "Table",
   },
@@ -99,16 +103,17 @@ const KEYWORD_LABELS: Readonly<
     "line-through": "Strikethrough",
     overline: "Overline",
   },
+  // A picture's fit, in the panel's words for it (Image fit).
   "object-fit": {
-    fill: "Stretch to fill",
-    contain: "Fit inside",
-    cover: "Cover",
-    none: "Original size",
-    "scale-down": "Shrink to fit",
+    fill: IMAGE_FIT_WORDS.stretch,
+    contain: IMAGE_FIT_WORDS.contain,
+    cover: IMAGE_FIT_WORDS.cover,
+    none: IMAGE_FIT_WORDS.originalSize,
+    "scale-down": IMAGE_FIT_WORDS.shrinkIfTooBig,
   },
   overflow: {
     visible: "Visible",
-    hidden: "Hidden",
+    hidden: CHOICE_WORDS.cutOff,
     clip: "Clip",
     scroll: "Scroll",
     auto: "Scroll when needed",
@@ -182,7 +187,7 @@ const KEYWORD_LABELS: Readonly<
   },
   "background-attachment": {
     scroll: "Scroll with the page",
-    fixed: "Fixed",
+    fixed: CHOICE_WORDS.staysPutWhileScrolling,
     local: "Scroll with the content",
   },
   "border-style": {
