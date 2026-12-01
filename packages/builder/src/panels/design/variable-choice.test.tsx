@@ -276,7 +276,8 @@ describe("the variables menu of a field with no menu of its own", () => {
       />
     );
     const menu = trigger();
-    const count = /^◇ (\d+)$/.exec(menu.textContent ?? "")?.[1];
+    // Its text is the count; the ◇ is drawn by its style.
+    const count = /^(\d+)$/.exec(menu.textContent ?? "")?.[1];
     expect(count).toBeDefined();
     expect(menu.getAttribute("aria-label")).toBe(
       `Saved type sizes (${String(count)})`
@@ -292,6 +293,22 @@ describe("the variables menu of a field with no menu of its own", () => {
         "option"
       )
     ).toHaveLength(Number(count));
+  });
+
+  it("holds its visible text within its name, so one spoken by what is seen is found", () => {
+    render(
+      <VariableChoice
+        leaf={FONT_SIZE}
+        tokens={TOKENS}
+        current={undefined}
+        label="Font size"
+        onPick={vi.fn()}
+      />
+    );
+    const menu = trigger();
+    const visible = (menu.textContent ?? "").trim();
+    expect(visible).not.toBe("");
+    expect(menu.getAttribute("aria-label")).toContain(visible);
   });
 
   it("is described by the field it fills, so like buttons are told apart", () => {

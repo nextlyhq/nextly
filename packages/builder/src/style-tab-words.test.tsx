@@ -180,7 +180,7 @@ describe("the Style tab draws a ◇ only as a field's saved-values button", () =
     mount({});
     expect(diamondsInEverySection()).toEqual([]);
     // The fields saved values fit draw the button, its ◇ and their count.
-    expect(savedValuesOf("fontSize")?.textContent).toMatch(/^◇ \d+$/);
+    expect(savedValuesOf("fontSize")?.textContent).toMatch(/^\d+$/);
     expect(savedValuesOf("lineHeight")?.getAttribute("aria-label")).toMatch(
       /^Saved line heights \(\d+\)$/
     );

@@ -886,7 +886,11 @@ test.describe("the block panel", () => {
                     base: {
                       display: "flex",
                       flexDirection: "row",
+                      alignItems: "flex-start",
                       gap: "16px",
+                      // Taller than its blocks, so the Section has an empty
+                      // area of its own below them to be clicked.
+                      minHeight: "200px",
                       ...(spread ? { justifyContent: "space-between" } : {}),
                     },
                   },
@@ -911,10 +915,10 @@ test.describe("the block panel", () => {
       );
       const row = canvasBlock(page, ROW).first();
       await expect(row).toBeVisible({ timeout: 60_000 });
-      // The Section's own edge, clear of the blocks inside it.
+      // The Section's own empty area, below the blocks inside it.
       const box = await row.boundingBox();
       if (box === null) throw new Error("the Section has no box");
-      await page.mouse.click(box.x + box.width - 4, box.y + box.height - 4);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height - 24);
       const inspector = page.getByRole("complementary", {
         name: "Right panel",
       });

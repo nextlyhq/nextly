@@ -1374,6 +1374,17 @@
  * square WCAG 2.2 asks of a target, and held to one line so the field beside
  * it never moves.
  */
+/*
+ * The ◇ before the count, drawn here so the button's text is the count its
+ * name holds ("Saved spacing (4)"). Its alternative text is empty: a mark,
+ * not a word to read.
+ */
+.nx-variable-menu.nx-saved-values::before {
+  content: "◇";
+  content: "◇" / "";
+  margin-inline-end: 0.25em;
+}
+
 .nx-variable-menu.nx-saved-values {
   inline-size: auto;
   min-inline-size: 1.5rem;

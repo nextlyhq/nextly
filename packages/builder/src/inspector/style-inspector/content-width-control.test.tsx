@@ -415,7 +415,7 @@ describe("a site variable as the width", () => {
       screen.getByRole("button", { name: "Change for this section" })
     );
     const menu = screen.getByRole("button", { name: /^Saved widths \(\d+\)$/ });
-    expect(menu.textContent).toMatch(/^◇ \d+$/);
+    expect(menu.textContent).toMatch(/^\d+$/);
     expect(menu.querySelector(".lucide-diamond")).toBeNull();
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole("option", { name: /1600px$/ }));

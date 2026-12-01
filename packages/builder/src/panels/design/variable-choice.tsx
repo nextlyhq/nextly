@@ -378,9 +378,10 @@ export function VariableChoice({
         // each "Saved spacing (4)", are told apart: "Padding block start".
         aria-describedby={fieldNameId}
       >
-        <span aria-hidden="true">
-          {SAVED_VALUES_WORDS.button(offered.length)}
-        </span>
+        {/* The count alone is its text, which its name holds ("Saved
+            spacing (4)"); the ◇ before it is drawn by its style, a mark
+            that is not read. */}
+        {String(offered.length)}
       </button>
     ) : (
       <button

@@ -521,13 +521,13 @@ export const UNIT_MENU_WORDS = {
 
 /**
  * A size field's saved-values button and its list: the button shows a ◇ and
- * how many saved values fit the field ("◇ 4"), and is named for a screen
- * reader by what they are ("Saved spacing (4)"); the list ends with the way
+ * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
+ * is named for a screen reader by what they are ("Saved spacing (4)"), a
+ * name that holds the count it shows; the list ends with the way
  * to where those values are kept ("Manage in Design › Spacing"), and puts the
  * values made for the field first, the rest of their family under "More".
  */
 export const SAVED_VALUES_WORDS = {
-  button: (count: number): string => `◇ ${String(count)}`,
   name: (kind: string, count: number): string =>
     `Saved ${kind} (${String(count)})`,
   manage: (tab: string): string => `Manage in Design › ${tab}`,

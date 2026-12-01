@@ -242,7 +242,7 @@ describe("a field whose property takes a variable", () => {
     expect(saved.getAttribute("aria-label")).toMatch(
       /^Saved line heights \(\d+\)$/
     );
-    expect(saved.textContent).toMatch(/^◇ \d+$/);
+    expect(saved.textContent).toMatch(/^\d+$/);
   });
 
   it("offers none on a field whose kind the site defines no variable of", () => {
