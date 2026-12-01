@@ -157,7 +157,7 @@ const headings = (tab: HTMLElement): string[] =>
   );
 
 describe("the Block style section", () => {
-  it("is the Style tab's first section on a Section: Plain, marked the default, and Hero", () => {
+  it("is the Style tab's first section on a Section: Plain, marked the default, Hero and Dark", () => {
     const tab = mountStyle(nodeOf("core/section"));
     expect(headings(tab)[0]).toBe("Block style");
     // The tiles sit in the section, and the section is above the editing
@@ -173,7 +173,9 @@ describe("the Block style section", () => {
           Node.DOCUMENT_POSITION_FOLLOWING) !==
           0
     ).toBe(true);
-    expect(tileNames()).toEqual(["PlainDefault", "Hero"]);
+    // A Section's looks: its own Plain, the Hero band, and the Dark band in
+    // the site's own colors.
+    expect(tileNames()).toEqual(["PlainDefault", "Hero", "Dark"]);
     // Wearing no style is wearing the default.
     expect(
       within(tiles()).getByRole("radio", { checked: true }).textContent
@@ -546,9 +548,9 @@ describe("a Quote's block styles, drawn as that Quote", () => {
 });
 
 describe("a Section's block styles, drawn as a section band", () => {
-  it("shows Plain and Hero as a band of the page in each style", () => {
+  it("shows Plain, Hero and Dark as a band of the page in each style", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
-    expectBlockStylesFirst(tab, ["PlainDefault", "Hero"]);
+    expectBlockStylesFirst(tab, ["PlainDefault", "Hero", "Dark"]);
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("band");
       // A band holding a heading and its lines, not a word standing in.
@@ -564,6 +566,11 @@ describe("a Section's block styles, drawn as a section band", () => {
     expect(sampleOf("Hero").style.minHeight).toBe("60cqh");
     expect(sampleOf("Hero").style.paddingBlockStart).toBe("6rem");
     expect(sampleOf("Hero").style.backgroundColor).not.toBe("");
+    // Dark is a band in the site's Text color with its words in the site's
+    // Background color: here the page colours a site without its own gets,
+    // Text #111827 and Background #ffffff, so swapped tokens would fail.
+    expect(sampleOf("Dark").style.backgroundColor).toBe("rgb(17, 24, 39)");
+    expect(sampleOf("Dark").style.color).toBe("rgb(255, 255, 255)");
   });
 });
 
@@ -761,9 +768,7 @@ describe("a block style changed from the keyboard", () => {
   });
 
   it("swaps only the block style back, keeping the block's other classes", () => {
-    const onApply = mountWithNotices(
-      nodeOf("core/button", ["shared-brand"])
-    );
+    const onApply = mountWithNotices(nodeOf("core/button", ["shared-brand"]));
     fireEvent.click(tile("Secondary"), { detail: 0 });
 
     undo();
@@ -783,7 +788,9 @@ describe("a block style changed from the keyboard", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
 
-    expect(screen.queryByRole("radiogroup", { name: "Block style" })).toBeNull();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Block style" })
+    ).toBeNull();
     expect(notice().textContent).toBe("");
   });
 
