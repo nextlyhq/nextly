@@ -27,6 +27,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { SiteVariable } from "../../styles/style-colour";
 import {
+  nameEnds,
   OpenDesignTabContext,
   unlinkedValue,
   VariableChip,
@@ -606,7 +607,7 @@ describe("a fluid variable in the list and on the chip", () => {
     ],
   };
 
-  it("lists it as Fluid with a fluid bar, its whole value on hover", () => {
+  it("lists it by its two ends with a fluid bar, in full on hover", () => {
     render(
       <VariableChoice
         leaf={GAP}
@@ -617,8 +618,12 @@ describe("a fluid variable in the list and on the chip", () => {
       />
     );
     fireEvent.click(trigger());
-    const row = screen.getByRole("option", { name: "Gutter fluid Fluid" });
-    expect(row.title).toBe("Gutter fluid clamp(1rem, 4vw, 3rem)");
+    const row = screen.getByRole("option", {
+      name: "Gutter fluid 16 → 48 px",
+    });
+    expect(row.title).toBe(
+      "Gutter fluid 16 px on small screens, growing to 48 px on large ones"
+    );
     expect(
       row.querySelector(".nx-variable-choice__bar[data-fluid]")
     ).not.toBeNull();
@@ -641,7 +646,7 @@ describe("a fluid variable in the list and on the chip", () => {
     );
   });
 
-  it("puts the whole value in the chip's tooltip, where the chip says Fluid", async () => {
+  it("says the fluid value in full in the chip's tooltip, by its ends on the chip", async () => {
     render(
       <VariableChip
         leaf={GAP}
@@ -653,7 +658,7 @@ describe("a fluid variable in the list and on the chip", () => {
       />
     );
     const chip = screen.getByRole("group", { name: "Gap" });
-    expect(chip.textContent).toBe("Gutter fluid Fluid");
+    expect(chip.textContent).toBe("Gutter fluid 16 → 48 px");
     expect(
       await tooltipOf(
         screen.getByRole("button", {
@@ -661,7 +666,51 @@ describe("a fluid variable in the list and on the chip", () => {
         })
       )
     ).toBe(
-      "Spacing variable Gutter fluid · clamp(1rem, 4vw, 3rem) · --site-space-gutter-fluid"
+      "Spacing variable Gutter fluid · 16 px on small screens, growing to 48 px on large ones · --site-space-gutter-fluid"
     );
   });
 });
+
+/** Three corner sizes whose names share a start, as a site's own may. */
+const QA_RADII: SiteTokenSet = {
+  tokens: ["sm", "md", "lg"].map((size, at) => ({
+    name: `radius.qa-${size}`,
+    label: `QA Radius ${size}`,
+    kind: "dimension" as const,
+    values: { light: `${String(4 * (at + 1))}px` },
+  })),
+};
+
+describe("a long saved value's name on its chip", () => {
+  it("is cut before its last word, which stays: what tells siblings apart", () => {
+    render(
+      <VariableChip
+        leaf={GAP}
+        tokens={QA_RADII}
+        identity="radius.qa-md"
+        label="Corner radius"
+        onPick={vi.fn()}
+        onUnlink={vi.fn()}
+      />
+    );
+    const chip = screen.getByRole("group", { name: "Corner radius" });
+    // The part that gives way, then the part that tells "md" from its
+    // siblings, which the stylesheet never cuts.
+    expect(chip.querySelector(".nx-variable-chip__name-head")?.textContent).toBe(
+      "QA Radius "
+    );
+    expect(chip.querySelector(".nx-variable-chip__name-tail")?.textContent).toBe(
+      "md"
+    );
+    // Its whole name is still its text, so its name and tooltip say it.
+    expect(chip.textContent).toContain("QA Radius md");
+  });
+
+  it("splits at the last word only, and not a name read with a value", () => {
+    expect(nameEnds("QA Radius sm")).toEqual({ head: "QA Radius ", tail: "sm" });
+    expect(nameEnds("Card")).toBeUndefined();
+    expect(nameEnds("H2 · 28 / 1.2")).toBeUndefined();
+    expect(nameEnds("Space md × 2")).toBeUndefined();
+  });
+});
+

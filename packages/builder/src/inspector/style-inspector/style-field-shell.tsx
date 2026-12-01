@@ -40,6 +40,7 @@ import { FieldPathWrites } from "./field-path-writes";
 import {
   InheritedName,
   InheritedSource,
+  InheritedTag,
   InheritedValue,
   plainInherited,
 } from "./inherited-value";
@@ -51,6 +52,7 @@ import {
   RenderedLengths,
   type RenderedLengthsValue,
 } from "./rendered-lengths";
+import type { SourceTagWords } from "./source-tag";
 import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
 import { SpacingSide } from "./spacing-side";
 import { commitsFor, partnerColour } from "./style-colour-field";
@@ -216,8 +218,9 @@ function inheritedShown(
 }
 
 /**
- * Where an inherited value shown in a control comes from, in full, as its
- * source tag's tooltip says it; `undefined` while nothing is inherited.
+ * Where an inherited value shown in a control comes from, in its source
+ * tag's words and in full, as the tag's tooltip says it; `undefined` while
+ * nothing is inherited.
  */
 function inheritedSourceOf(
   inherited: string | undefined,
@@ -226,7 +229,7 @@ function inheritedSourceOf(
   descendant: string | undefined,
   tokenPrefix: string,
   variable: string | undefined
-): string | undefined {
+): SourceTagWords | undefined {
   if (inherited === undefined) return undefined;
   const described = describeProvenance(
     answer?.provenance,
@@ -235,7 +238,7 @@ function inheritedSourceOf(
     tokenPrefix
   );
   return described?.kind === "inherited"
-    ? sourceWords(described, variable).full
+    ? sourceWords(described, variable)
     : undefined;
 }
 
@@ -379,7 +382,8 @@ export function StyleControlField({
       return own !== undefined && measurementOfText(own.value) !== undefined
         ? own.value
         : undefined;
-    })
+    }),
+    rendered
   );
   const inherited = plain?.shown;
 
@@ -480,7 +484,11 @@ export function StyleControlField({
                 <InheritedName.Provider
                   value={namedInField ? variable?.label : undefined}
                 >
-                  <InheritedSource.Provider value={inheritedFrom}>
+                  <InheritedSource.Provider value={inheritedFrom?.full}>
+                    {/* The tag again, for a field drawing it in its box. */}
+                    <InheritedTag.Provider
+                      value={answer?.jump === undefined ? inheritedFrom : undefined}
+                    >
                     {/* Several paths in one edit, for a control that sets more than its own. */}
                     <FieldPathWrites.Provider value={writes.commitPaths}>
                       <FieldValue
@@ -502,6 +510,7 @@ export function StyleControlField({
                         refusal={issue}
                       />
                     </FieldPathWrites.Provider>
+                    </InheritedTag.Provider>
                   </InheritedSource.Provider>
                 </InheritedName.Provider>
               </InheritedValue.Provider>

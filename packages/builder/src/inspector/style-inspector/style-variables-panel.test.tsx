@@ -296,11 +296,12 @@ describe("a field whose property takes a variable", () => {
   });
 
   it("keeps the hint short, the ◇ being where a saved value is chosen", () => {
-    // "16 or a variable" was cut off in the field.
+    // "16 or a variable" was cut off in the field; an empty length now
+    // shows nothing at all.
     mount({ typography: true });
     expect(
       (screen.getByLabelText("Font size") as HTMLInputElement).placeholder
-    ).toBe("16");
+    ).toBe("");
     expect(savedOf(fieldsOf("fontSize"))).toBeDefined();
   });
 

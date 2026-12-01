@@ -10,9 +10,13 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { INHERIT_WORDS } from "../../editor-words";
 import { SIZE_WORDS } from "../../glossary/words";
+import { readableNumber } from "../../styles/fluid-size";
 import type { StyleProvenance } from "../../styles/style-provenance";
 
+import type { RenderedLengthsValue } from "./rendered-lengths";
+import type { SourceTagWords } from "./source-tag";
 import type { ProvenanceOf } from "./style-field-surroundings";
 
 /**
@@ -35,6 +39,16 @@ export const InheritedValue: React.Context<string | undefined> =
  */
 export const InheritedSource: React.Context<string | undefined> =
   React.createContext<string | undefined>(undefined);
+
+/**
+ * Where that inherited value comes from in the source tag's words, for a
+ * field that draws the value in force in its own box and so the tag beside
+ * it there (an empty size field): `undefined` where nothing reaches the
+ * field, or where its row offers a jump to the source instead, which names
+ * it.
+ */
+export const InheritedTag: React.Context<SourceTagWords | undefined> =
+  React.createContext<SourceTagWords | undefined>(undefined);
 
 /**
  * The name of the site variable that inherited value reads, for a control
@@ -70,21 +84,58 @@ export interface PlainInherited {
 }
 
 /**
+ * The text settings a block can take from the text around it, which
+ * `inherit` is said for in words.
+ */
+const FROM_TEXT_AROUND: ReadonlySet<string> = new Set([
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
+  "letter-spacing",
+  "line-height",
+  "word-spacing",
+]);
+
+/** A length in px, a fraction included, as the canvas measures one. */
+const PX_LENGTH = /^(-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?)px$/i;
+
+/**
  * An inherited value in the words a field shows it in: a shrink that gives
- * way first by name, every other value as written. The number stays in the
- * field's tooltip and its CSS names. `undefined` while nothing is inherited.
+ * way first by name; a text setting taken from the text around it as "Same
+ * as the text around it", with the size the canvas measured where it has
+ * ("· 16 px"); a length in px as people say it ("48px", not "47.9997px");
+ * every other value as written. The declaration stays in the field's
+ * tooltip and its CSS names. `undefined` while nothing is inherited.
  */
 export function plainInherited(
   cssProperty: string,
-  value: string | undefined
+  value: string | undefined,
+  rendered: RenderedLengthsValue = {}
 ): PlainInherited | undefined {
   if (value === undefined) return undefined;
-  const number = Number(value.trim());
+  const trimmed = value.trim();
+  const written = `${cssProperty}: ${trimmed}`;
+  const number = Number(trimmed);
   if (cssProperty === "flex-shrink" && number >= GIVES_WAY_FIRST) {
+    return { shown: SIZE_WORDS.givesWayFirst, written };
+  }
+  if (
+    trimmed.toLowerCase() === "inherit" &&
+    FROM_TEXT_AROUND.has(cssProperty)
+  ) {
+    const size = PX_LENGTH.exec(rendered[cssProperty] ?? "")?.[1];
     return {
-      shown: SIZE_WORDS.givesWayFirst,
-      written: `${cssProperty}: ${value.trim()}`,
+      shown:
+        size === undefined
+          ? INHERIT_WORDS.sameAsAround
+          : INHERIT_WORDS.withSize(readableNumber(Number(size))),
+      written,
     };
+  }
+  const px = PX_LENGTH.exec(trimmed)?.[1];
+  if (px !== undefined && px.includes(".")) {
+    return { shown: `${readableNumber(Number(px))}px`, written };
   }
   return { shown: value };
 }

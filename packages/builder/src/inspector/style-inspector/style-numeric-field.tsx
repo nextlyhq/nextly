@@ -42,8 +42,9 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import { InheritedValue } from "./inherited-value";
+import { InheritedTag, InheritedValue } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
+import { SourceTag, type SourceTagWords } from "./source-tag";
 import { CompactSides } from "./spacing-box";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
@@ -53,7 +54,6 @@ import {
   commitDraft,
   TextField,
   storedText,
-  placeholderFor,
   useTypesLive,
 } from "./style-text-field";
 
@@ -176,6 +176,8 @@ export function NumericField({
   const unitWords = React.useContext(UnitWords);
   // The value reaching the field from another tier, which it shows as a hint.
   const inheritedHint = React.useContext(InheritedValue);
+  // Where that value comes from, said in the box beside it.
+  const inheritedTag = React.useContext(InheritedTag);
   const units = unitChoicesFor(control.leaf);
   // The draft lives HERE rather than inside the text field, because two
   // controls edit one value and the unit menu was reading the other copy. An
@@ -299,6 +301,9 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
+      {stored === undefined && !compact && inheritedHint !== undefined ? (
+        <InFieldTag words={inheritedTag} />
+      ) : null}
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
           None in a side of the box, or where the caller lists them itself. */}
@@ -312,6 +317,25 @@ export function NumericField({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The source tag of the value in force, in the box beside the value it
+ * marks, while the field holds no value of its own. Hidden from assistive
+ * technology, which hears the source in the field's name from the label's
+ * own tag; the label's is drawn out of sight while this one shows.
+ */
+function InFieldTag({
+  words,
+}: {
+  words: SourceTagWords | undefined;
+}): React.JSX.Element | null {
+  if (words === undefined) return null;
+  return (
+    <span className="nx-style-inspector__in-field-tag" aria-hidden="true">
+      <SourceTag {...words} />
+    </span>
   );
 }
 
@@ -330,7 +354,7 @@ function PxReading({
   const px = pxReadingOf(draft, unit);
   if (px === undefined) return null;
   return (
-    <span className="nx-style-inspector__px-reading">{`· ${String(px)} px`}</span>
+    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
   );
 }
 
@@ -704,18 +728,21 @@ function useNumericLabelScrub({
  * A field's hint while it shows its unit: what an unset value IS where the
  * property's initial value is a word ("Auto" for a width, a height or an
  * inset, "None" for a max size), so the hint never reads like a real default;
- * otherwise the leaf's own hint as a number alone ("16", a border's "1").
- * Margin allows `auto` but starts at 0, so it keeps a number.
+ * letter spacing's "0", which is what an unset one adds; otherwise nothing,
+ * never an example number. Margin allows `auto` but
+ * starts at 0, so it shows nothing.
  */
 function bareNumberHint(control: StyleControl): string {
   const { leaf } = control;
   const keywords = leaf.kind === "dimension" ? (leaf.keywords ?? []) : [];
   const css = leaf.cssProperty;
+  // Unset, letter spacing is the font's own, none added: "0 em".
+  if (css === "letter-spacing") return "0";
   if (keywords.includes("none") && /^max-/.test(css)) return "None";
   if (keywords.includes("auto") && !/^(margin|padding)/.test(css)) {
     return "Auto";
   }
-  return /^-?[\d.]+/.exec(placeholderFor(control))?.[0] ?? "";
+  return "";
 }
 
 /** A value that is one variable and nothing else: `var(--site-font-size-h2)`. */
@@ -745,6 +772,23 @@ function unitActs(
     );
   }
   return measurement !== undefined || isKeyword || CSS_NUMBER.test(text);
+}
+
+/**
+ * The units a property starts in, where it is not its first listed unit:
+ * letter spacing in em, so it keeps its proportion to the text's size.
+ */
+const STARTING_UNITS: Readonly<Record<string, string>> = {
+  "letter-spacing": "em",
+};
+
+/** The unit an empty field starts in: its own, where it takes it, else its first. */
+function startingUnit(
+  cssProperty: string,
+  units: readonly string[]
+): string | undefined {
+  const own = STARTING_UNITS[cssProperty];
+  return own !== undefined && units.includes(own) ? own : units[0];
 }
 
 /** The first unit that says one, in order of precedence, else px. */
@@ -844,7 +888,7 @@ function useFieldUnit({
     chosen,
     unitOf(measurementOf(stored)),
     unitOf(inherited === undefined ? undefined : measurementOfText(inherited)),
-    units[0],
+    startingUnit(leaf.cssProperty, units),
   ]);
   const isKeyword = keywords.includes(draft);
   const write = (value: string) => {

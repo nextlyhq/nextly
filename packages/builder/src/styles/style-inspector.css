@@ -1281,6 +1281,26 @@
 }
 
 /*
+ * A chip's name of several words cut before its last word, which stays, so
+ * siblings sharing a start keep what tells them apart ("QA Ra…md").
+ */
+.nx-variable-chip__name:has(> .nx-variable-chip__name-tail) {
+  display: inline-flex;
+}
+
+.nx-variable-chip__name-head {
+  flex: 0 1 auto;
+  min-inline-size: 1ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.nx-variable-chip__name-tail {
+  flex: none;
+}
+
+/*
  * A held variable's name takes the room the row has rather than asking for
  * its own: sized by its text, a long name widened the control column and
  * pushed the row's label left of the grid and its buttons past its edge.

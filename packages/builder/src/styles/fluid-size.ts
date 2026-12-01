@@ -13,6 +13,8 @@
  */
 import type { FluidRangeWidths, FluidSizes } from "@nextlyhq/blocks-engine";
 
+import { FLUID_READING_WORDS } from "../editor-words";
+
 /**
  * The CSS pixels a root-relative length is at the browser's default size.
  *
@@ -159,3 +161,47 @@ export function nearestFluidSizes(
     ? undefined
     : { small: Math.round(small), large: Math.round(large) };
 }
+
+/**
+ * A measured or computed number the way people say it: whole from 10 up,
+ * with one decimal below 10 ("48", "6.5", never "47.9997"), and no "-0".
+ * One reading for every number the panel shows that it did not take from
+ * what an author typed.
+ */
+export function readableNumber(value: number): string {
+  const rounded =
+    Math.abs(value) >= 9.95 ? Math.round(value) : Math.round(value * 10) / 10;
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** A fluid value in brief ("32 → 48 px") and in full, for its tooltip. */
+export interface FluidReading {
+  readonly short: string;
+  readonly full: string;
+}
+
+/**
+ * A fluid length the way people say it: its size on small screens and on
+ * large ones, "32 → 48 px", and in full, "32 px on small screens, growing to
+ * 48 px on large ones". A clamp keeps its smaller bound first whichever way
+ * it grows, so which end is the small screen's is read from the clamp
+ * itself, far below and far above any screen size. `undefined` for a plain
+ * length or a clamp it cannot read.
+ */
+export function fluidReading(value: string): FluidReading | undefined {
+  const range = fluidRange(value);
+  if (range === undefined) return undefined;
+  const narrow = pxAtWidth(value, 0);
+  const wide = pxAtWidth(value, FAR_WIDE);
+  if (narrow === undefined || wide === undefined) return undefined;
+  const shrinks = narrow > wide;
+  const small = readableNumber(shrinks ? range.maxPx : range.minPx);
+  const large = readableNumber(shrinks ? range.minPx : range.maxPx);
+  return {
+    short: FLUID_READING_WORDS.short(small, large),
+    full: FLUID_READING_WORDS.full(small, large, shrinks),
+  };
+}
+
+/** A page width past any screen size, where a fluid length is at its end. */
+const FAR_WIDE = 100_000;

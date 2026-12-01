@@ -407,6 +407,12 @@ function CssPropertyPicker({
     ].find(each => each.dataset.cssId === currentId);
     option?.scrollIntoView({ block: "nearest" });
   }, [currentId]);
+  // The whole picker kept in view as it opens and as its results change:
+  // opened at the panel's end, its list ran past the panel's bottom edge.
+  const root = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    root.current?.scrollIntoView({ block: "nearest" });
+  }, [query]);
   const optionId = (entry: CssPropertyRow) => `${id}-${entry.id}`;
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -425,7 +431,7 @@ function CssPropertyPicker({
     }
   };
   return (
-    <div className="nx-css-picker" id={id}>
+    <div ref={root} className="nx-css-picker" id={id}>
       <input
         ref={search}
         type="search"

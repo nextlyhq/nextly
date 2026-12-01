@@ -567,8 +567,14 @@ describe("the contrast readout", () => {
     // is itself worth knowing: an author never sees both controls together.
     mount(styles("#000000", "#ffffff"));
     openSection(/^Background/);
+    // Background's own row is "Color", the group already saying whose; its
+    // swatch is still named by the whole property.
+    const background = document.querySelector<HTMLElement>(
+      '[data-section="background"]'
+    );
+    if (background === null) throw new Error("no Background section");
     expect(
-      screen.getByRole("textbox", { name: "Background color" })
+      within(background).getByRole("textbox", { name: "Color" })
     ).toHaveProperty("value", "#ffffff");
     expect(swatch("Color for Background color")).toBeDefined();
     expect(

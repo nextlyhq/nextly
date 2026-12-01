@@ -26,6 +26,7 @@ import {
   lengthInPx,
   suitsField,
   variableValueText,
+  variableValueTitle,
 } from "../../styles/style-variables";
 
 import { storedText } from "./style-text-field";
@@ -137,3 +138,22 @@ export function presetLabels(
   }
   return labels;
 }
+
+/**
+ * What a preset's tooltip says of a value its chip says in brief: a fluid
+ * one in full ("48 px on small screens, growing to 80 px on large ones").
+ * None for a value the chip says whole.
+ */
+export function presetSummaries(
+  presets: readonly SiteVariable[]
+): Readonly<Record<string, string>> {
+  const summaries: Record<string, string> = {};
+  for (const preset of presets) {
+    const full = variableValueTitle(preset);
+    if (full !== variableValueText(preset)) {
+      summaries[presetKey(preset.identity)] = full;
+    }
+  }
+  return summaries;
+}
+

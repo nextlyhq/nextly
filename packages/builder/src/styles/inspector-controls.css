@@ -454,8 +454,9 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 100", while nothing is set. */
 .nx-style-inspector__opacity > .nx-style-inspector__numeric {
-  flex: 0 0 3.5rem;
+  flex: 0 0 5.25rem;
 }
 
 .nx-style-inspector__percent {
@@ -472,8 +473,9 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 10,000", while nothing is set. */
 .nx-style-inspector__unit-field > .nx-style-inspector__numeric {
-  flex: 0 0 4.5rem;
+  flex: 0 0 6.25rem;
 }
 
 .nx-style-inspector__unit {

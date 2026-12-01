@@ -220,6 +220,29 @@ fieldset.nx-inspector__fields {
 }
 
 /*
+ * An empty size field draws the value in force in its box and its tag
+ * beside it there, where the tag marks the value it belongs to. The label's
+ * own tag is then drawn out of sight, kept for the field's accessible name.
+ */
+.nx-style-inspector__in-field-tag {
+  display: flex;
+  flex: 0 100 auto;
+  min-width: 0;
+  padding-inline-end: 0.25rem;
+}
+
+.nx-inspector__field:has(.nx-style-inspector__in-field-tag)
+  > label
+  .nx-style-inspector__source-tag {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
  * A label's words and its tag on one line: the words shrink only once the
  * tag has given way.
  */
