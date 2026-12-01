@@ -244,7 +244,11 @@ export function StyleSample({
   const [head, setHead] = React.useState<HTMLDivElement | null>(null);
   const accent = useAccent(head);
   const mode = useCanvasMode(canvasRoot);
-  const breakpoints = inputs.render?.styleContext?.breakpoints;
+  // The style context's, else the site sheet's, for a host passing no
+  // render inputs beside the sheet.
+  const breakpoints =
+    inputs.render?.styleContext?.breakpoints ??
+    (inputs.siteStyles === false ? undefined : inputs.siteStyles.breakpoints);
   const states = sampleStates({
     blockType: edit.blockType,
     styles: edit.styles,
