@@ -71,15 +71,21 @@ export function ColourContrastTable({
       </caption>
       <thead>
         <tr>
-          <td />
-          <th scope="col">Light</th>
-          <th scope="col">Dark</th>
+          <td className="nx-colour-contrast__head" />
+          <th scope="col" className="nx-colour-contrast__head">
+            Light
+          </th>
+          <th scope="col" className="nx-colour-contrast__head">
+            Dark
+          </th>
         </tr>
       </thead>
       <tbody>
         {rows.map(row => (
           <tr key={row.name}>
-            <th scope="row">{row.name}</th>
+            <th scope="row" className="nx-colour-contrast__row-name">
+              {row.name}
+            </th>
             <ContrastCell line={row.cells.light} />
             <ContrastCell line={row.cells.dark} same={row.sameInDark} />
           </tr>
@@ -101,12 +107,15 @@ function ContrastCell({
   same?: boolean;
 }): React.JSX.Element {
   return (
-    <td className="nx-colour-contrast__cell" data-band={line?.band}>
+    <td className="nx-colour-contrast__cell">
       {line === undefined ? (
         "Can't be measured"
       ) : (
         <>
-          <span className="nx-colour-contrast__ratio">{line.ratio}</span>{" "}
+          {/* The band on the ratio itself, which the stylesheet colours. */}
+          <span className="nx-colour-contrast__ratio" data-band={line.band}>
+            {line.ratio}
+          </span>{" "}
           <span className="nx-colour-contrast__band">{line.band}</span>
         </>
       )}

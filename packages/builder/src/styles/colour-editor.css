@@ -17,7 +17,9 @@
   min-width: 0;
 }
 
-.nx-vars-editor__swatch-large {
+/* The editor's large swatch and the add editor's preview: one size. */
+.nx-vars-editor__swatch-large,
+.nx-colour-add__swatch {
   flex: none;
   width: 32px;
   height: 32px;
@@ -40,20 +42,22 @@
   text-align: start;
 }
 
-.nx-colour-contrast th,
-.nx-colour-contrast td {
+/* Each cell by its own class, its heads included: no descendant selectors. */
+.nx-colour-contrast__head,
+.nx-colour-contrast__row-name,
+.nx-colour-contrast__cell {
   padding: 2px 4px 2px 0;
   text-align: start;
   vertical-align: top;
 }
 
-.nx-colour-contrast thead th,
-.nx-colour-contrast tbody th {
+.nx-colour-contrast__head,
+.nx-colour-contrast__row-name {
   color: var(--nx-muted-foreground);
   font-weight: 400;
 }
 
-.nx-colour-contrast tbody th {
+.nx-colour-contrast__row-name {
   white-space: nowrap;
 }
 
@@ -70,7 +74,7 @@
 }
 
 /* The admin's red text token, as the ratio's lines used. */
-.nx-colour-contrast__cell[data-band="Low contrast"] .nx-colour-contrast__ratio {
+.nx-colour-contrast__ratio[data-band="Low contrast"] {
   color: var(--nx-danger-text);
 }
 
@@ -79,13 +83,6 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-}
-
-.nx-colour-add__swatch {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
 }
 
 .nx-colour-add__name {

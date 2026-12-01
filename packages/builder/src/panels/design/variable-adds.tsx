@@ -198,7 +198,7 @@ function AddRow({
 }
 
 /** A colour as the add editor holds it before it is added. */
-export interface ColourDraft {
+interface ColourDraft {
   readonly name: string;
   readonly light: string;
   /** Its own dark value, where "Different color in dark mode" is on. */
@@ -208,7 +208,7 @@ export interface ColourDraft {
 }
 
 /** Why a draft can't be added, and the field it is about. */
-export interface DraftIssue {
+interface DraftIssue {
   readonly issue: string;
   readonly field: "name" | "light" | "dark";
 }
@@ -219,7 +219,7 @@ export interface DraftIssue {
  * words, with the field it is about. An empty name keeps the name a new
  * colour gets.
  */
-export function addedColour(
+function addedColour(
   tokens: SiteTokenSet | undefined,
   draft: ColourDraft
 ): { readonly tokens: SiteTokenSet; readonly at: number } | DraftIssue {
