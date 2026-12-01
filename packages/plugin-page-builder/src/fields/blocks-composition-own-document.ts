@@ -27,9 +27,7 @@ import {
 import type { PluginFieldWrite } from "@nextlyhq/plugin-sdk";
 
 import {
-  composeWithReads,
   heldLibrary,
-  holdsStyleProperty,
   type BoundedReader,
   type HeldLibrary,
 } from "../composition-reading";
@@ -50,6 +48,7 @@ import type {
   LayersLockUnjudged,
 } from "./blocks-composition-setup";
 import { isForest } from "./blocks-document";
+import { composedAsDrawn, stylesFor } from "./composed-as-drawn";
 import { LAYERS_LOCK_CHANGED, placedLockMessage } from "./layers-lock-wording";
 import {
   composedConditionIssues,
@@ -401,51 +400,6 @@ const PLACEMENT_VALUE_CODES: Readonly<Record<PlacementValueProblem, string>> = {
   "too-many-values": "PLACEMENT_VALUE_TOO_MANY",
   "unknown-style": "PLACEMENT_STYLE_UNKNOWN",
 };
-
-/**
- * The site's styles, where a component the library holds has a style
- * property: what composing it as the page draws it needs. Read only then.
- */
-async function stylesFor(
-  library: HeldLibrary,
-  setup: CompositionSetup
-): Promise<readonly NamedClass[] | undefined> {
-  return holdsStyleProperty(library.held.values())
-    ? (await setup.siteDefinitions?.())?.classes
-    : undefined;
-}
-
-/**
- * A document composed as the page draws it: with the site's styles where a
- * component it places has a style property, so every lock and placement
- * judged over it sees the block style a copy wears. Composed once more only
- * then, the definitions already read.
- */
-async function composedAsDrawn(args: {
-  host: BlockDocument;
-  library: HeldLibrary;
-  read: BoundedReader;
-  setup: CompositionSetup;
-  work: WorkAllowance;
-}): Promise<{
-  composed: Awaited<ReturnType<typeof composeWithReads>>;
-  namedClasses: readonly NamedClass[] | undefined;
-}> {
-  const base = {
-    host: args.host,
-    library: args.library,
-    read: args.read,
-    limits: args.setup.limits,
-    work: args.work,
-  };
-  const first = await composeWithReads(base);
-  const namedClasses = await stylesFor(args.library, args.setup);
-  if (namedClasses === undefined) return { composed: first, namedClasses };
-  return {
-    composed: await composeWithReads({ ...base, namedClasses }),
-    namedClasses,
-  };
-}
 
 /** Nothing: what a style value is first judged against, to find any at all. */
 const NO_STYLES: readonly NamedClass[] = [];
