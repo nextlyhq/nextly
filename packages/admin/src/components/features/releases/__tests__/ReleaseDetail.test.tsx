@@ -621,11 +621,23 @@ describe("where a release stands", () => {
     );
   });
 
+  it("says in its readiness panel why an overdue release needs attention", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    setUp(past);
+    render(<ReleaseDetail id="r1" />);
+    const panel = within(screen.getByRole("status", { name: "" }));
+    expect(
+      panel.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    expect(panel.getByText("Publish it now, or reschedule it.")).toBeTruthy();
+  });
+
   it("says Scheduled when the read does not hold it", () => {
     mocks.overdue.mockReturnValue({ data: ["someone-else"], isError: false });
     setUp(past);
     render(<ReleaseDetail id="r1" />);
     expect(screen.getByText("Scheduled")).toBeTruthy();
+    expect(screen.queryByText(/missed its time/)).toBeNull();
   });
 
   it("claims no state while overdue is unknown, loading or failed", () => {

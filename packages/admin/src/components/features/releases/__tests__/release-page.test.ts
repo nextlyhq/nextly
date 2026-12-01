@@ -115,6 +115,33 @@ describe("readinessHeadline", () => {
       detail: "1 needs a fix. Once fixed, schedule it again.",
     });
   });
+
+  it("says an overdue release missed its time, and what can be done", () => {
+    expect(
+      readinessHeadline({ state: "scheduled" }, 2, READY, "overdue")
+    ).toMatchObject({
+      tone: "stopped",
+      lead: "This release missed its time and hasn't gone live.",
+      detail: "Publish it now, or reschedule it.",
+    });
+    expect(
+      readinessHeadline(
+        { state: "scheduled" },
+        2,
+        { ...READY, hard: [finding("m1")] },
+        "overdue"
+      )
+    ).toMatchObject({
+      tone: "stopped",
+      detail: "1 needs a fix. Once fixed, publish it now or reschedule it.",
+    });
+  });
+
+  it("reads a scheduled release not yet due as its readiness alone", () => {
+    expect(
+      readinessHeadline({ state: "scheduled" }, 2, READY, "scheduled")
+    ).toMatchObject({ tone: "ready", lead: "All 2 ready." });
+  });
 });
 
 describe("commitBlockedBy", () => {

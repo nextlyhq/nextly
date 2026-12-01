@@ -70,7 +70,11 @@ import {
 } from "./release-documents";
 import { releaseErrorMessage } from "./release-error";
 import { describeUnshownNeedFix } from "./release-hidden";
-import { describeMemberActions, documentCount } from "./release-list";
+import {
+  describeMemberActions,
+  documentCount,
+  type ReleaseRowStatus,
+} from "./release-list";
 import { memberControls, type MemberControls } from "./release-member-controls";
 import { readinessHeadline } from "./release-page";
 import {
@@ -89,6 +93,11 @@ export interface ReadinessState {
   isPending: boolean;
   isError: boolean;
   refetch: () => void;
+  /**
+   * Where the release stands, as its page's header reads it, or `null` while
+   * that is not known: an overdue release's panel says it missed its time.
+   */
+  status: ReleaseRowStatus | null;
 }
 
 /** The id the first document needing a fix is reached by, from the panel. */
@@ -372,7 +381,12 @@ function ReadinessPanel({
     }
     return <Skeleton className="h-[60px] w-full rounded-lg" aria-busy="true" />;
   }
-  const headline = readinessHeadline(release, total, readiness.data);
+  const headline = readinessHeadline(
+    release,
+    total,
+    readiness.data,
+    readiness.status
+  );
   const Icon = headline.tone === "ready" ? CheckCircle2 : AlertCircle;
   return (
     <div

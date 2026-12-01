@@ -81,12 +81,16 @@ export interface ReadinessHeadline {
  *
  * Only hard problems make a document not ready; the notes are counted beside
  * it. A stopped release says what it needs, since it will not run until
- * someone acts on it.
+ * someone acts on it, and so does an overdue one, which is still scheduled
+ * but past its time without having run: its `status` (the page's, as the
+ * header reads it) is what says so, since only the server's rule makes a
+ * release overdue.
  */
 export function readinessHeadline(
   release: Pick<Release, "state">,
   total: number,
-  readiness: Pick<ReleaseReadiness, "hard" | "soft" | "hidden">
+  readiness: Pick<ReleaseReadiness, "hard" | "soft" | "hidden">,
+  status?: ReleaseRowStatus | null
 ): ReadinessHeadline {
   const summary = summariseReadiness(total, readiness);
   const notes =
@@ -105,6 +109,17 @@ export function readinessHeadline(
         summary.needFix > 0
           ? `${describeNeedFix(summary.needFix)}. Once fixed, schedule it again.`
           : "Nothing is stopping it now. Schedule it again to let it run.",
+      summary,
+    };
+  }
+  if (release.state === "scheduled" && status === "overdue") {
+    return {
+      tone: "stopped",
+      lead: "This release missed its time and hasn't gone live.",
+      detail:
+        summary.needFix > 0
+          ? `${describeNeedFix(summary.needFix)}. Once fixed, publish it now or reschedule it.`
+          : "Publish it now, or reschedule it.",
       summary,
     };
   }
