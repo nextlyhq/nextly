@@ -77,6 +77,35 @@ function positionsOf(container: BlockNode): string[] {
 }
 
 const LINK = { link: "/pricing" };
+
+/** The Card's definition as another copy of this module holds it, unmarked. */
+function copiedCard(): AnyBlockDefinition {
+  const card = coreBlocks.find(each => each.name === "core/card");
+  if (card === undefined) throw new Error("no Card");
+  // Each function a new object, as another copy of the module holds.
+  return {
+    ...card,
+    render: card.render.bind(undefined),
+    ...(card.contentModel === undefined
+      ? {}
+      : { contentModel: card.contentModel.bind(undefined) }),
+  };
+}
+
+/** The sheet a linked Card with a Default Position compiles to, with `card`. */
+function cssWith(card: AnyBlockDefinition): string {
+  const document: BlockDocument = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [node("core/card", LINK, own({ type: "static" }))],
+  };
+  return resolvePageStyles(
+    document,
+    undefined,
+    { breakpoints: BREAKPOINTS },
+    createBlockResolver([card])
+  ).css;
+}
 const TYPES = ["static", "relative", "absolute", "fixed", "sticky"];
 
 describe("a linked container's Position", () => {
@@ -148,34 +177,27 @@ describe("a linked container's Position", () => {
     expect(drawn).not.toContain("static");
   });
 
-  it("compiles Default as Relative for a Card from another copy of the module", () => {
+  it("compiles Default as Relative for a Card another copy of the module marked", () => {
     // A bundler's server layers each load their own copy of this package, so
     // the site's registered Card and the compile's own may be different
-    // objects with different functions. Read from the definition's own
-    // answers, the rule holds for either copy.
-    const card = coreBlocks.find(each => each.name === "core/card");
-    if (card === undefined) throw new Error("no Card");
-    // Each function a new object, as another copy of the module holds.
-    const copy: AnyBlockDefinition = {
-      ...card,
-      render: card.render.bind(undefined),
-      ...(card.contentModel === undefined
-        ? {}
-        : { contentModel: card.contentModel.bind(undefined) }),
-    };
-    const document: BlockDocument = {
-      formatVersion: 1,
-      kind: "page",
-      nodes: [node("core/card", LINK, own({ type: "static" }))],
-    };
-    const styles = resolvePageStyles(
-      document,
-      undefined,
-      { breakpoints: BREAKPOINTS },
-      createBlockResolver([copy])
+    // objects with different functions. The mark travels with the definition
+    // under a key every copy shares (`Symbol.for`).
+    const copy = copiedCard();
+    Object.defineProperty(
+      copy,
+      Symbol.for("@nextlyhq/blocks-react/linkable-container"),
+      { value: true }
     );
-    expect(styles.css).toMatch(/position: relative/);
-    expect(styles.css).not.toMatch(/position: static/);
+    expect(cssWith(copy)).toMatch(/position: relative/);
+    expect(cssWith(copy)).not.toMatch(/position: static/);
+  });
+
+  it("keeps Default on a block no copy marked, though it refuses a linked heading", () => {
+    // The control: the rule is the mark's, not a reading of what a block
+    // refuses, which another block may refuse too. A spread leaves the mark
+    // behind, as it is not enumerable.
+    const copy = copiedCard();
+    expect(cssWith(copy)).toMatch(/position: static/);
   });
 
   it("refuses a sheet stored before Default was drawn as Relative", () => {
