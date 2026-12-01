@@ -152,11 +152,11 @@ function settling(page: Page): (since?: number) => Promise<void> {
 }
 
 /**
- * How many times the engine's whole-document survey ran since the last ask,
- * read from the browser's own call counts. Asking resets them. The survey
- * keeps its name only in a development build, which is where this suite runs.
+ * How many times a function of `name` ran since the last ask, read from the
+ * browser's own call counts. Asking resets every count. A function keeps its
+ * name only in a development build, which is where this suite runs.
  */
-async function surveysSince(cdp: CDPSession): Promise<number> {
+async function callsSince(cdp: CDPSession, name: string): Promise<number> {
   const { result } = (await cdp.send("Profiler.takePreciseCoverage")) as {
     result: {
       functions: { functionName: string; ranges: { count: number }[] }[];
@@ -165,13 +165,17 @@ async function surveysSince(cdp: CDPSession): Promise<number> {
   let count = 0;
   for (const script of result) {
     for (const fn of script.functions) {
-      if (fn.functionName === "surveyDocument") {
+      if (fn.functionName === name) {
         count += fn.ranges[0]?.count ?? 0;
       }
     }
   }
   return count;
 }
+
+/** The engine's whole-document survey, since the last ask. */
+const surveysSince = (cdp: CDPSession): Promise<number> =>
+  callsSince(cdp, "surveyDocument");
 
 /** Change the lead's text through the sidebar, and leave the field. */
 async function editLead(page: Page, text: string): Promise<void> {
@@ -312,11 +316,14 @@ for (const status of ["published", "draft"] as const) {
     // judged each edit as it was made, and the save route judges what enters.
     expect(beforeSending, "the write was seen leaving").toBeDefined();
     expect(beforeSending, "whole-document surveys before sending").toBe(0);
-    // The control: the counter sees the survey the save's own move of the
-    // stored copy runs, so a count of none is not a counter seeing nothing.
-    expect(await surveysSince(cdp), "surveys after the write").toBeGreaterThan(
-      0
-    );
+    // The control: the counter sees the repair plan the editor makes for the
+    // saved copy it moves to, so a count of none above is not a counter
+    // seeing nothing. A plan of a page no repair rule touches surveys
+    // nothing, so the plan is what is counted, not a survey.
+    expect(
+      await callsSince(cdp, "planRepair"),
+      "repair plans after the write"
+    ).toBeGreaterThan(0);
     // The read matches what is shown: the canvas keeps its drawn blocks.
     expect(await changes(), "canvas elements replaced").toBe(0);
   });
