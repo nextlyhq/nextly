@@ -77,8 +77,8 @@ import { SiteTextSection } from "./site-text-panel";
 import {
   StarterValues,
   StarterValuesAdd,
-  useListedWhileUsed,
-  useStarterValuesHost,
+  type StarterViewInputs,
+  useStarterView,
 } from "./starter-values";
 import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
 import {
@@ -363,13 +363,10 @@ function VariablesView({
   // search would hide it: added where the author is, it is not lost.
   const { shown: matched, held } = searched(groups, needle, fresh);
   const usage = useUsageOfRows(hosted, groups, issue);
-  // Without the built-ins listed only while used, where nothing uses them.
-  const listed = useListedWhileUsed(matched, usage, hosted.usedOnPage);
-  const starter = useStarterValuesHost(hosted.starter, currentTokens, onChange);
   // The Colours tab's usage filter, over what the search matched, without
   // the built-in colours the site hides.
   const colourFilter = useColoursOfView({
-    shown: listed,
+    shown: matched,
     groups,
     tokens,
     usage,
@@ -440,32 +437,36 @@ function VariablesView({
           readOnly={readOnly}
           onCleanUp={hosted.onCleanUp}
         />
-        <StarterValues.Provider value={starter}>
-          <VariableGroups
-            shown={shown}
-            searching={searching}
-            folds={hosted.folds}
-            onAdd={add}
-            rows={rowsHostOf({
-              tokens,
-              mode,
-              readOnly,
-              openKey,
-              supplied,
-              toggle,
-              commitFrom,
-              duplicate,
-              usage,
-              held,
-              fresh,
-              forget,
-              search,
-              focus,
-              hidden,
-              marksBuiltIn,
-            })}
-          />
-        </StarterValues.Provider>
+        <VariableGroups
+          shown={shown}
+          searching={searching}
+          folds={hosted.folds}
+          onAdd={add}
+          rows={rowsHostOf({
+            tokens,
+            mode,
+            readOnly,
+            openKey,
+            supplied,
+            toggle,
+            commitFrom,
+            duplicate,
+            usage,
+            held,
+            fresh,
+            forget,
+            search,
+            focus,
+            hidden,
+            marksBuiltIn,
+            starter: {
+              starter: hosted.starter,
+              usedOnPage: hosted.usedOnPage,
+              currentTokens,
+              onChange,
+            },
+          })}
+        />
         <ColoursTabEnd
           groups={groups}
           tokens={tokens}
@@ -589,6 +590,11 @@ function rowsHostOf({
 /** What every row of the view is drawn from, and what its editor reports to. */
 interface RowsHost {
   readonly tokens: SiteTokenSet;
+  /**
+   * What the rows take from the starter values: which built-ins are listed
+   * only while used, and the empty Radius group's one-click add.
+   */
+  readonly starter: StarterViewInputs;
   readonly mode: TokenMode;
   readonly readOnly: boolean;
   /** The row whose editor is open. */
@@ -616,7 +622,7 @@ interface RowsHost {
 
 /** The groups a search leaves, or that none match. */
 function VariableGroups({
-  shown,
+  shown: matched,
   searching,
   folds,
   onAdd,
@@ -632,6 +638,12 @@ function VariableGroups({
   onAdd: OnAddTo;
   rows: RowsHost;
 }): React.JSX.Element {
+  // Without the built-ins listed only while used, where nothing uses them.
+  const { listed: shown, starter } = useStarterView({
+    ...rows.starter,
+    matched,
+    usage: rows.usage,
+  });
   const colours = useColourGroupHost(
     rows.tokens,
     rows.readOnly,
@@ -650,86 +662,88 @@ function VariableGroups({
     return <p className="nx-vars__note">No variables match this search.</p>;
   }
   return (
-    <ColourGroupHostContext.Provider
-      value={{
-        ...colours,
-        onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
-        onNamed: (from, to) => namedOpen(folds, from, to),
-      }}
-    >
-      <ValueOrderContext.Provider
+    <StarterValues.Provider value={starter}>
+      <ColourGroupHostContext.Provider
         value={{
-          tokens: rows.tokens,
-          commit: rows.commitFrom(VALUE_ORDER_KEY),
-          dragging,
-          setDragging,
-          // A moved row stays in its list: focus follows it there.
-          onMoved: keepAndFocus,
+          ...colours,
+          onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
+          onNamed: (from, to) => namedOpen(folds, from, to),
         }}
       >
-        {shown
-          .flatMap(group =>
-            sectionsOf(
-              group,
-              rows.tokens,
-              searching,
-              colours.pending,
-              rows.hidden
+        <ValueOrderContext.Provider
+          value={{
+            tokens: rows.tokens,
+            commit: rows.commitFrom(VALUE_ORDER_KEY),
+            dragging,
+            setDragging,
+            // A moved row stays in its list: focus follows it there.
+            onMoved: keepAndFocus,
+          }}
+        >
+          {shown
+            .flatMap(group =>
+              sectionsOf(
+                group,
+                rows.tokens,
+                searching,
+                colours.pending,
+                rows.hidden
+              )
             )
-          )
-          .map(section => (
-            <React.Fragment key={section.key}>
-              <Group
-                group={section.group}
-                heading={section.heading}
-                entries={section.entries}
-                searching={searching}
-                folds={folds}
-                readOnly={rows.readOnly}
-                kept={[rows.openKey, moved]}
-                onAdd={onAdd}
-                named={section.named}
-                part={section.part}
-                summary={
-                  <GroupSummary
-                    group={section.group}
-                    entries={section.entries}
-                    tokens={rows.tokens}
-                    mode={rows.mode}
-                  />
-                }
-              >
-                {(entry: VariableEntry) => (
-                  <VariableRow
-                    key={entry.row.key}
-                    entry={entry}
-                    tokens={rows.tokens}
-                    mode={rows.mode}
-                    suppliedOf={rows.suppliedOf}
-                    readOnly={rows.readOnly}
-                    open={rows.openKey === entry.row.key}
-                    onOpenChange={open => rows.toggle(entry.row.key, open)}
-                    onChange={rows.commitFrom(entry.row.key)}
-                    onDuplicate={() => rows.duplicate(entry)}
-                    fresh={
-                      rows.fresh === entry.row.key
-                        ? { marked: rows.held === entry.row.key }
-                        : undefined
-                    }
-                    usage={rows.usage}
-                    reach={rowReach(entry, rows.usage)}
-                    builtIn={
-                      rows.marksBuiltIn &&
-                      rows.suppliedOf(entry.row.identity) !== undefined
-                    }
-                    onRemoved={() => rows.onRemoved(entry.row.key)}
-                  />
-                )}
-              </Group>
-            </React.Fragment>
-          ))}
-      </ValueOrderContext.Provider>
-    </ColourGroupHostContext.Provider>
+            .map(section => (
+              <React.Fragment key={section.key}>
+                <Group
+                  group={section.group}
+                  heading={section.heading}
+                  entries={section.entries}
+                  searching={searching}
+                  folds={folds}
+                  readOnly={rows.readOnly}
+                  kept={[rows.openKey, moved]}
+                  onAdd={onAdd}
+                  named={section.named}
+                  part={section.part}
+                  summary={
+                    <GroupSummary
+                      group={section.group}
+                      entries={section.entries}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                    />
+                  }
+                >
+                  {(entry: VariableEntry) => (
+                    <VariableRow
+                      key={entry.row.key}
+                      entry={entry}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                      suppliedOf={rows.suppliedOf}
+                      readOnly={rows.readOnly}
+                      open={rows.openKey === entry.row.key}
+                      onOpenChange={open => rows.toggle(entry.row.key, open)}
+                      onChange={rows.commitFrom(entry.row.key)}
+                      onDuplicate={() => rows.duplicate(entry)}
+                      fresh={
+                        rows.fresh === entry.row.key
+                          ? { marked: rows.held === entry.row.key }
+                          : undefined
+                      }
+                      usage={rows.usage}
+                      reach={rowReach(entry, rows.usage)}
+                      builtIn={
+                        rows.marksBuiltIn &&
+                        rows.suppliedOf(entry.row.identity) !== undefined
+                      }
+                      onRemoved={() => rows.onRemoved(entry.row.key)}
+                    />
+                  )}
+                </Group>
+              </React.Fragment>
+            ))}
+        </ValueOrderContext.Provider>
+      </ColourGroupHostContext.Provider>
+    </StarterValues.Provider>
   );
 }
 
@@ -1252,13 +1266,11 @@ function Group({
           {children}
         </GroupRows>
       )}
-      {folded ? null : (
-        <StarterValuesAdd
-          group={group}
-          empty={entries.length === 0 && !searching}
-          readOnly={readOnly}
-        />
-      )}
+      <StarterValuesAdd
+        group={group}
+        shown={!folded && !searching && entries.length === 0}
+        readOnly={readOnly}
+      />
       {readOnly ? null : (
         <GroupEnd
           group={group}

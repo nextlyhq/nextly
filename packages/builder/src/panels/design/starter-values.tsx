@@ -66,7 +66,7 @@ export function listedWhileUsed<
  * {@link listedWhileUsed} over the panel's counts, kept while neither the
  * groups, the counts nor the page's uses change.
  */
-export function useListedWhileUsed<
+function useListedWhileUsed<
   G extends { readonly entries: readonly VariableEntry[] },
 >(
   groups: readonly G[],
@@ -138,15 +138,16 @@ export const StarterValues: React.Context<StarterValuesHost | null> =
  */
 export function StarterValuesAdd({
   group,
-  empty,
+  shown,
   readOnly,
 }: {
   group: string;
-  empty: boolean;
+  /** Whether the group's list shows its empty line: open, empty, unsearched. */
+  shown: boolean;
   readOnly: boolean;
 }): React.JSX.Element | null {
   const host = React.useContext(StarterValues);
-  if (host === null || readOnly || !empty || group !== "radius") return null;
+  if (host === null || readOnly || !shown || group !== "radius") return null;
   return (
     <button type="button" className="nx-vars__add-row" onClick={host.onAdd}>
       <Plus aria-hidden="true" size={14} />
@@ -159,7 +160,7 @@ export function StarterValuesAdd({
  * The one-click add for a panel: its starter values added to the variables
  * as they are now, in one `onChange`. Null where the host gave none.
  */
-export function useStarterValuesHost(
+function useStarterValuesHost(
   starter: readonly SiteToken[] | undefined,
   currentTokens: () => SiteTokenSet | undefined,
   onChange: (tokens: SiteTokenSet) => void
@@ -189,7 +190,7 @@ export interface StarterValuesSource {
  * Whether the site holds every starter value as the host gave it: the same
  * code name, name, value and group, nothing renamed, changed or removed.
  */
-export function startersUnchanged(
+function startersUnchanged(
   tokens: SiteTokenSet,
   starter: readonly SiteToken[]
 ): boolean {
@@ -209,7 +210,7 @@ export function startersUnchanged(
 }
 
 /** Whether a file brings spacing or radius values of its own. */
-export function bringsSpacingOrRadius(
+function bringsSpacingOrRadius(
   incoming: readonly SiteToken[],
   starter: readonly SiteToken[]
 ): boolean {
@@ -252,7 +253,7 @@ export async function offersStarterRemoval(
  * those still exactly as the host gave them, so a value the import itself
  * changed stays. The stored order loses them too.
  */
-export function withoutStarters(
+function withoutStarters(
   tokens: SiteTokenSet,
   starter: readonly SiteToken[]
 ): SiteTokenSet {
@@ -308,4 +309,53 @@ export function StarterRemovalOffer({
       </div>
     </section>
   );
+}
+
+/**
+ * An applied import's set without the starter values, where the author
+ * ticked the preview's offer and it was made; as it was otherwise.
+ */
+export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
+  applied: T,
+  ticked: boolean,
+  starter: StarterValuesSource | undefined
+): T {
+  if (!ticked || starter === undefined) return applied;
+  return {
+    ...applied,
+    tokens: withoutStarters(applied.tokens, starter.values),
+  };
+}
+
+/** What the variables view hands its rows for the starter values. */
+export interface StarterViewInputs {
+  /** The host's starter values; absent, no one-click add. */
+  readonly starter: readonly SiteToken[] | undefined;
+  /** The variables the open page uses, which are listed whatever the count. */
+  readonly usedOnPage: ReadonlySet<string> | undefined;
+  readonly currentTokens: () => SiteTokenSet | undefined;
+  readonly onChange: (tokens: SiteTokenSet) => void;
+}
+
+/**
+ * What the variables view takes from the starter values: its groups
+ * without the built-ins listed only while used ({@link useListedWhileUsed}),
+ * and the one-click add ({@link useStarterValuesHost}).
+ */
+export function useStarterView<
+  G extends { readonly entries: readonly VariableEntry[] },
+>(
+  view: StarterViewInputs & {
+    matched: readonly G[];
+    usage: VariableUsageHere | undefined;
+  }
+): { listed: G[]; starter: StarterValuesHost | null } {
+  return {
+    listed: useListedWhileUsed(view.matched, view.usage, view.usedOnPage),
+    starter: useStarterValuesHost(
+      view.starter,
+      view.currentTokens,
+      view.onChange
+    ),
+  };
 }

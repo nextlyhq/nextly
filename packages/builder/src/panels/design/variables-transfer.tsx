@@ -65,7 +65,7 @@ import { FontChoicesContext, type FontChoices } from "./font-family-field";
 import {
   StarterRemovalOffer,
   offersStarterRemoval,
-  withoutStarters,
+  withoutStartersIf,
   type StarterValuesSource,
 } from "./starter-values";
 import {
@@ -353,11 +353,11 @@ export function useVariablesTransfer({
       return;
     }
     // Ticked in the preview: the starter values go with the same change.
-    const values = latest.current.starter?.values;
-    const result =
-      dropStarters && plan.starters && values !== undefined
-        ? { ...applied, tokens: withoutStarters(applied.tokens, values) }
-        : applied;
+    const result = withoutStartersIf(
+      applied,
+      dropStarters && plan.starters,
+      latest.current.starter
+    );
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {
       const imported = importedWords(result.imported, textStyles);
