@@ -396,3 +396,31 @@ export function fontRoleNamed(
   const name = FONT_ROLE_WORDS[role];
   return font === undefined || font === "" ? name : `${name} (${font})`;
 }
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only, from the
+ * Design panel's header and its ⋯ menu. Its sections are named as Design's
+ * tabs are, and its groups as Design's groups are.
+ */
+export const STYLE_GUIDE_WORDS = {
+  title: "Style guide",
+  /** The header button's tooltip. */
+  open: "Style guide: the whole kit on the canvas",
+  line: "Your whole kit, read-only. Click anything to edit it in Design.",
+  sections: "Style guide sections",
+  close: "Close",
+  closeHint: "Close style guide (Esc)",
+  typeSizes: "Type sizes",
+  radius: "Radius",
+  shadows: "Shadows",
+  sharedStyles: "Shared styles",
+  /** The ★ style a block of its type has until another is picked. */
+  default: "Default",
+  /** What a Default text row draws its sample in. */
+  bodySample: "Body text reads like this, at the size your page uses.",
+  /** A device column with no size of its own: "same as Desktop". */
+  sameAs: (device: string): string => `same as ${device}`,
+  /** Said while the canvas's inputs aren't drawn yet. */
+  loading: "Reading your kit…",
+  empty: "Nothing here yet.",
+} as const;

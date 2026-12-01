@@ -1121,3 +1121,12 @@ export { finishFieldEdit, useFieldDraftHeld } from "./field-edit";
  */
 export { BuilderPopoverContent } from "./popups/builder-popover";
 export type { BuilderPopoverContentProps } from "./popups/builder-popover";
+// The style guide: the site's whole kit on the canvas, from Design's header.
+export { StyleGuideButton } from "./style-guide/style-guide-button";
+export {
+  tabOfItem,
+  useStyleGuide,
+  type StyleGuideItem,
+  type StyleGuideRequest,
+  type StyleGuideState,
+} from "./style-guide/style-guide-state";

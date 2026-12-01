@@ -19,27 +19,27 @@ import type { LookKey } from "../panels/design/block-look-rows";
 import type { DesignTab } from "../panels/design/tokens-studio";
 
 /** One thing the guide lists, by what Design knows it by. */
-export type StyleGuideItem =
-  /** A variable: a color, type size, spacing step, spacing, radius or shadow. */
-  | {
+export type StyleGuideItem = (
+  | /** A variable: a color, type size, spacing step, spacing, radius or shadow. */
+  {
       readonly kind: "variable";
       /** Its identity, which its Design row is keyed by. */
       readonly identity: string;
       readonly tab: DesignTab;
-      /** The fold its Design group is kept under, opened to show its row. */
-      readonly fold: string;
     }
   /** A Default text row, by its role ("h1", "body"). */
   | { readonly kind: "site-text"; readonly role: string }
   /** A text style, by its id. */
   | { readonly kind: "text-style"; readonly id: string }
   /** A block style or a shared style, as the style editor opens it. */
-  | {
-      readonly kind: "look";
-      readonly look: LookKey;
-      /** The fold its Design group is kept under; none for a shared style. */
-      readonly fold?: string;
-    };
+  | { readonly kind: "look"; readonly look: LookKey }
+) & {
+  /**
+   * The fold its Design group is kept under, opened to show its row; none
+   * for a group that doesn't fold.
+   */
+  readonly fold?: string;
+};
 
 /** The Design tab an item's editor is in. */
 export function tabOfItem(item: StyleGuideItem): DesignTab {
@@ -52,13 +52,6 @@ export function tabOfItem(item: StyleGuideItem): DesignTab {
     case "look":
       return "styles";
   }
-}
-
-/** The fold an item's Design group is kept under, where it folds. */
-export function foldOfItem(item: StyleGuideItem): string | undefined {
-  return item.kind === "variable" || item.kind === "look"
-    ? item.fold
-    : undefined;
 }
 
 /**

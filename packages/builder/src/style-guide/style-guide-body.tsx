@@ -1,0 +1,573 @@
+"use client";
+
+/**
+ * The style guide's sections, drawn in its frame: Colors, Text, Spacing and
+ * Styles, each item a button that opens its editor in Design.
+ *
+ * Every sample is drawn through the renderer a page is drawn with, from the
+ * canvas's own inputs: a Default text row, a type size and a text style on
+ * a stand-in block, a block style and a shared style on the style sample's
+ * own tiles. Colors, spacing, radius and shadows are the site's own
+ * variables, read in the frame the site's sheet is loaded in.
+ *
+ * @module style-guide/style-guide-body
+ */
+
+import {
+  resolveTokenPrefix,
+  tokenCustomProperty,
+  type BreakpointSet,
+  type SiteTextRole,
+} from "@nextlyhq/blocks-engine";
+import * as React from "react";
+
+import type { CanvasInputs } from "../canvas/canvas-inputs";
+import {
+  EDITOR_WORDS,
+  DESIGN_ORDER_WORDS,
+  STYLE_GUIDE_WORDS,
+} from "../editor-words";
+import { styleWearers } from "../inspector/style-inspector/style-target";
+import { blockLabel } from "../panels/add/inserter";
+import { SHARED_LOOK_TYPE } from "../panels/design/block-look-rows";
+import { blockStyleFoldId } from "../panels/design/block-looks-group";
+import { SITE_TEXT_FOLD } from "../panels/design/site-text-panel";
+import { TEXT_STYLES_FOLD } from "../panels/design/text-styles-section";
+import {
+  colourGroupFoldKey,
+  SPACING_STEPS_FOLD,
+} from "../panels/design/tokens-panel";
+import type { DesignTab, VariableEntry } from "../panels/design/tokens-studio";
+import { tailWords } from "../panels/design/variable-row";
+import { deviceOptions } from "../shell/breakpoint-switcher";
+import { sampleStates } from "../specimen/sample-states";
+import { SampleTile } from "../specimen/style-sample";
+import { fluidRange, lengthInPx } from "../styles/fluid-size";
+
+import {
+  GuideBlock,
+  siteTextNode,
+  textStyleNode,
+  typeSizeNode,
+} from "./guide-block";
+import type { GuideKit } from "./style-guide-kit";
+import { useStyleGuide, type StyleGuideItem } from "./style-guide-state";
+
+/** The sections, in Design's tab order, by the id the header jumps to. */
+export const GUIDE_SECTIONS: readonly {
+  readonly id: string;
+  readonly label: string;
+}[] = [
+  { id: "nx-guide-colours", label: EDITOR_WORDS.colours },
+  { id: "nx-guide-text", label: EDITOR_WORDS.type },
+  { id: "nx-guide-spacing", label: EDITOR_WORDS.spacing },
+  { id: "nx-guide-styles", label: EDITOR_WORDS.styles },
+];
+
+interface BodyProps {
+  readonly kit: GuideKit;
+  readonly inputs: CanvasInputs;
+  readonly tokenPrefix: string | undefined;
+}
+
+/** One item: a button that opens the item's editor in Design. */
+function Item({
+  item,
+  label,
+  className,
+  children,
+}: {
+  readonly item: StyleGuideItem;
+  readonly label: string;
+  readonly className?: string;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const { openItem } = useStyleGuide();
+  return (
+    <button
+      type="button"
+      className={["nx-guide__item", className].filter(Boolean).join(" ")}
+      aria-label={label}
+      data-guide-item={item.kind}
+      onClick={() => openItem(item)}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Section({
+  at,
+  children,
+}: {
+  readonly at: number;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const section = GUIDE_SECTIONS[at];
+  if (section === undefined) return <>{children}</>;
+  return (
+    <section
+      className="nx-guide__section"
+      id={section.id}
+      aria-labelledby={`${section.id}-head`}
+    >
+      <h2 id={`${section.id}-head`}>{section.label}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** A group's heading and what it holds, or a line saying it holds nothing. */
+function Group({
+  heading,
+  count,
+  children,
+}: {
+  readonly heading: string;
+  readonly count: number;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <>
+      <h3>{heading}</h3>
+      {count === 0 ? (
+        <p className="nx-guide__empty">{STYLE_GUIDE_WORDS.empty}</p>
+      ) : (
+        children
+      )}
+    </>
+  );
+}
+
+function variableItem(
+  entry: VariableEntry,
+  tab: DesignTab,
+  fold: string
+): StyleGuideItem {
+  return { kind: "variable", identity: entry.row.identity, tab, fold };
+}
+
+function Colours({ kit }: Pick<BodyProps, "kit">): React.JSX.Element {
+  return (
+    <Section at={0}>
+      {kit.colours.length === 0 ? (
+        <p className="nx-guide__empty">{STYLE_GUIDE_WORDS.empty}</p>
+      ) : null}
+      {kit.colours.map(group => (
+        <React.Fragment key={group.name}>
+          <h3>{group.name}</h3>
+          <div className="nx-guide__colours">
+            {group.colours.map(colour => {
+              const values =
+                colour.dark === undefined
+                  ? colour.light
+                  : `${colour.light} · ${colour.dark}`;
+              return (
+                <Item
+                  key={colour.identity}
+                  item={{
+                    kind: "variable",
+                    identity: colour.identity,
+                    tab: "colours",
+                    fold: colourGroupFoldKey(group.name),
+                  }}
+                  label={`${colour.name}: light ${colour.light}${colour.dark === undefined ? "" : `, dark ${colour.dark}`}`}
+                  className="nx-guide__colour"
+                >
+                  <span
+                    className="nx-guide__swatch"
+                    data-one={colour.dark === undefined ? "" : undefined}
+                    aria-hidden="true"
+                  >
+                    <i style={{ background: colour.light }} />
+                    {colour.dark === undefined ? null : (
+                      <i style={{ background: colour.dark }} />
+                    )}
+                  </span>
+                  <span className="nx-guide__colour-name" aria-hidden="true">
+                    <b>{colour.name}</b>
+                    <span className="nx-guide__value">{values}</span>
+                  </span>
+                </Item>
+              );
+            })}
+          </div>
+        </React.Fragment>
+      ))}
+    </Section>
+  );
+}
+
+/** The device names and widths a text style is drawn at, widest first. */
+function devicesOf(breakpoints: BreakpointSet | undefined) {
+  return deviceOptions(breakpoints).map(option => ({
+    id: option.id,
+    label: option.label,
+    width: option.preview,
+  }));
+}
+
+function Text({
+  kit,
+  inputs,
+}: Omit<BodyProps, "tokenPrefix">): React.JSX.Element {
+  const breakpoints =
+    inputs.render?.styleContext?.breakpoints ??
+    (inputs.siteStyles === false ? undefined : inputs.siteStyles.breakpoints);
+  const devices = devicesOf(breakpoints);
+  return (
+    <Section at={1}>
+      <Group heading={EDITOR_WORDS.siteText} count={kit.siteText.length}>
+        {kit.siteText.map(row => (
+          <Item
+            key={row.role}
+            item={{ kind: "site-text", role: row.role, fold: SITE_TEXT_FOLD }}
+            label={`${row.label}: ${row.pair}`}
+            className="nx-guide__row"
+          >
+            <span className="nx-guide__muted">{row.label}</span>
+            <span className="nx-guide__sample">
+              <SiteTextSample
+                role={row.role}
+                label={row.label}
+                inputs={inputs}
+              />
+            </span>
+            <span className="nx-guide__value">{row.pair}</span>
+          </Item>
+        ))}
+      </Group>
+      <Group heading={STYLE_GUIDE_WORDS.typeSizes} count={kit.typeSizes.length}>
+        {kit.typeSizes.map(entry => (
+          <Item
+            key={entry.row.identity}
+            item={variableItem(entry, "type", "type")}
+            label={`${entry.label}: ${tailWords(entry, entry.row.value)}`}
+            className="nx-guide__row"
+          >
+            <span className="nx-guide__muted">{entry.label}</span>
+            <span className="nx-guide__sample">
+              <TypeSizeSample entry={entry} inputs={inputs} />
+            </span>
+            <span className="nx-guide__value">
+              {tailWords(entry, entry.row.value)}
+            </span>
+          </Item>
+        ))}
+      </Group>
+      <Group heading={EDITOR_WORDS.textStyles} count={kit.textStyles.length}>
+        <div
+          className="nx-guide__devices"
+          data-head=""
+          style={
+            { "--nx-guide-devices": devices.length } as React.CSSProperties
+          }
+          aria-hidden="true"
+        >
+          <span />
+          {devices.map(device => (
+            <span key={device.id}>{device.label}</span>
+          ))}
+        </div>
+        {kit.textStyles.map(style => (
+          <Item
+            key={style.id}
+            item={{ kind: "text-style", id: style.id, fold: TEXT_STYLES_FOLD }}
+            label={`${style.name}: ${style.pair}`}
+            className="nx-guide__devices"
+          >
+            <span className="nx-guide__muted">{style.name}</span>
+            {devices.map(device => (
+              <span className="nx-guide__sample" key={device.id}>
+                <TextStyleSample
+                  id={style.id}
+                  name={style.name}
+                  inputs={inputs}
+                />
+              </span>
+            ))}
+          </Item>
+        ))}
+      </Group>
+    </Section>
+  );
+}
+
+function SiteTextSample({
+  role,
+  label,
+  inputs,
+}: {
+  readonly role: SiteTextRole;
+  readonly label: string;
+  readonly inputs: CanvasInputs;
+}): React.JSX.Element {
+  const words = role === "body" ? STYLE_GUIDE_WORDS.bodySample : label;
+  const node = React.useMemo(
+    () => siteTextNode(role, `nx-guide-text-${role}`, words),
+    [role, words]
+  );
+  return <GuideBlock node={node} inputs={inputs} />;
+}
+
+function TypeSizeSample({
+  entry,
+  inputs,
+}: {
+  readonly entry: VariableEntry;
+  readonly inputs: CanvasInputs;
+}): React.JSX.Element {
+  const { identity } = entry.row;
+  const line = entry.lineHeight?.identity;
+  const node = React.useMemo(
+    () =>
+      typeSizeNode(identity, line, `nx-guide-size-${identity}`, entry.label),
+    [identity, line, entry.label]
+  );
+  return <GuideBlock node={node} inputs={inputs} />;
+}
+
+function TextStyleSample({
+  id,
+  name,
+  inputs,
+}: {
+  readonly id: string;
+  readonly name: string;
+  readonly inputs: CanvasInputs;
+}): React.JSX.Element {
+  const node = React.useMemo(
+    () => textStyleNode(id, `nx-guide-style-${id}`, name),
+    [id, name]
+  );
+  return <GuideBlock node={node} inputs={inputs} />;
+}
+
+/** A length's bar: as wide as the value, a fluid one's growth shown paler. */
+function Bars({ value }: { readonly value: string }): React.JSX.Element {
+  const range = fluidRange(value);
+  const px = lengthInPx(value);
+  const from = range?.minPx ?? px ?? 0;
+  const to = range?.maxPx ?? from;
+  return (
+    <span className="nx-guide__bars" aria-hidden="true">
+      <i className="nx-guide__bar" style={{ width: `${from * 2}px` }} />
+      {to > from ? (
+        <i
+          className="nx-guide__bar"
+          data-grows=""
+          style={{ width: `${(to - from) * 2}px` }}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function Spacing({
+  kit,
+  tokenPrefix,
+}: Omit<BodyProps, "inputs">): React.JSX.Element {
+  const { prefix } = resolveTokenPrefix(tokenPrefix);
+  // The site's own variable, as the site's sheet writes it in the frame.
+  const variable = (name: string) =>
+    `var(${tokenCustomProperty(name, prefix)})`;
+  const rows = (entries: readonly VariableEntry[], fold: string) =>
+    entries.map(entry => {
+      const words = tailWords(entry, entry.row.value);
+      return (
+        <Item
+          key={entry.row.identity}
+          item={variableItem(entry, "spacing", fold)}
+          label={`${entry.label}: ${words}`}
+          className="nx-guide__bar-row"
+        >
+          <span>{entry.label}</span>
+          <Bars value={entry.row.value} />
+          <span className="nx-guide__value">{words}</span>
+        </Item>
+      );
+    });
+  return (
+    <Section at={2}>
+      <Group
+        heading={DESIGN_ORDER_WORDS.spacingSteps}
+        count={kit.spacingSteps.length}
+      >
+        {rows(kit.spacingSteps, SPACING_STEPS_FOLD)}
+      </Group>
+      <Group heading={EDITOR_WORDS.spacing} count={kit.spacing.length}>
+        {rows(kit.spacing, "spacing")}
+      </Group>
+      <Group heading={STYLE_GUIDE_WORDS.radius} count={kit.radius.length}>
+        <div className="nx-guide__tiles">
+          {kit.radius.map(entry => {
+            const words = tailWords(entry, entry.row.value);
+            return (
+              <Item
+                key={entry.row.identity}
+                item={variableItem(entry, "spacing", "radius")}
+                label={`${entry.label}: ${words}`}
+                className="nx-guide__tile"
+              >
+                <i
+                  className="nx-guide__shape"
+                  style={{ borderRadius: variable(entry.row.name) }}
+                  aria-hidden="true"
+                />
+                <span aria-hidden="true">{entry.label}</span>
+                <small className="nx-guide__value" aria-hidden="true">
+                  {words}
+                </small>
+              </Item>
+            );
+          })}
+        </div>
+      </Group>
+      <Group heading={STYLE_GUIDE_WORDS.shadows} count={kit.shadows.length}>
+        <div className="nx-guide__tiles">
+          {kit.shadows.map(entry => (
+            <Item
+              key={entry.row.identity}
+              item={variableItem(entry, "spacing", "shadows")}
+              label={entry.label}
+              className="nx-guide__tile"
+            >
+              <i
+                className="nx-guide__shape"
+                data-shadow=""
+                style={{ boxShadow: variable(entry.row.name) }}
+                aria-hidden="true"
+              />
+              <span aria-hidden="true">{entry.label}</span>
+            </Item>
+          ))}
+        </div>
+      </Group>
+    </Section>
+  );
+}
+
+function Styles({
+  kit,
+  inputs,
+}: Omit<BodyProps, "tokenPrefix">): React.JSX.Element {
+  const breakpoints = inputs.render?.styleContext?.breakpoints;
+  const library =
+    inputs.siteStyles === false ? [] : (inputs.siteStyles.classes ?? []);
+  return (
+    <Section at={3}>
+      {kit.blockStyles.map(group => {
+        const title = blockLabel(group.blockType);
+        return (
+          <Group
+            key={group.blockType}
+            heading={title}
+            count={group.rows.length}
+          >
+            {group.rows.map(row => (
+              <Item
+                key={row.id}
+                item={{
+                  kind: "look",
+                  look: { id: row.id, blockType: group.blockType },
+                  fold: blockStyleFoldId(group.blockType),
+                }}
+                label={`${title} style ${row.name}${row.starred ? `, ${STYLE_GUIDE_WORDS.default}` : ""}`}
+                className="nx-guide__style"
+              >
+                <span className="nx-guide__style-name" aria-hidden="true">
+                  {row.name}
+                  {row.starred ? (
+                    <small>★ {STYLE_GUIDE_WORDS.default}</small>
+                  ) : null}
+                </span>
+                <span className="nx-sample-tiles">
+                  {sampleStates({
+                    blockType: group.blockType,
+                    styles: row.styles,
+                    editing: "base",
+                    breakpoints,
+                  }).map(state => (
+                    <SampleTile
+                      key={state}
+                      name={row.name}
+                      edit={{
+                        id: row.id,
+                        blockType: group.blockType,
+                        own: row.own,
+                        styles: row.styles,
+                      }}
+                      state={state}
+                      current={false}
+                      inputs={inputs}
+                    />
+                  ))}
+                </span>
+              </Item>
+            ))}
+          </Group>
+        );
+      })}
+      <Group
+        heading={STYLE_GUIDE_WORDS.sharedStyles}
+        count={kit.sharedStyles.length}
+      >
+        <div className="nx-guide__cards">
+          {kit.sharedStyles.map(row => {
+            const blockType =
+              styleWearers(inputs.document, library, row.id).types[0] ??
+              SHARED_SAMPLE_TYPE;
+            return (
+              <Item
+                key={row.id}
+                item={{
+                  kind: "look",
+                  look: { id: row.id, blockType: SHARED_LOOK_TYPE },
+                }}
+                label={`${STYLE_GUIDE_WORDS.sharedStyles}: ${row.name}`}
+                className="nx-guide__card"
+              >
+                <SampleTile
+                  name={row.name}
+                  edit={{
+                    id: row.id,
+                    blockType,
+                    own: false,
+                    styles: row.styles,
+                  }}
+                  state="base"
+                  current={false}
+                  inputs={inputs}
+                />
+                <span className="nx-guide__card-name" aria-hidden="true">
+                  {row.name}
+                </span>
+              </Item>
+            );
+          })}
+        </div>
+      </Group>
+    </Section>
+  );
+}
+
+/**
+ * The block a shared style worn by nothing on the page is drawn on, as its
+ * editor's sample draws it: a Box, holding a heading and text.
+ */
+const SHARED_SAMPLE_TYPE = "core/box";
+
+export function StyleGuideBody({
+  kit,
+  inputs,
+  tokenPrefix,
+}: BodyProps): React.JSX.Element {
+  return (
+    <div className="nx-guide">
+      <Colours kit={kit} />
+      <Text kit={kit} inputs={inputs} />
+      <Spacing kit={kit} tokenPrefix={tokenPrefix} />
+      <Styles kit={kit} inputs={inputs} />
+    </div>
+  );
+}

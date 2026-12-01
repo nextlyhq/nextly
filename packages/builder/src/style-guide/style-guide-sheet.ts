@@ -1,0 +1,113 @@
+/**
+ * The style guide's own rules inside its frame: the site's ground and ink
+ * (the variables the canvas's page surface reads, under the site's prefix),
+ * the sections and their rows laid out as the agreed design draws them, and
+ * each item outlined in the editor's accent under the pointer and the
+ * keyboard, as the sample's current tile is.
+ *
+ * The labels around the samples are set in the system's face, not the
+ * site's: they name the kit, they aren't part of it.
+ *
+ * @module style-guide/style-guide-sheet
+ */
+
+import {
+  resolveTokenPrefix,
+  tokenCustomProperty,
+} from "@nextlyhq/blocks-engine";
+
+export function styleGuideSheet(tokenPrefix: string | undefined): string {
+  const { prefix } = resolveTokenPrefix(tokenPrefix);
+  const ground = `var(${tokenCustomProperty("color.background", prefix)}, Canvas)`;
+  const ink = `var(${tokenCustomProperty("color.text", prefix)}, CanvasText)`;
+  const muted = `color-mix(in srgb, ${ink} 62%, ${ground})`;
+  const line = `color-mix(in srgb, ${ink} 14%, ${ground})`;
+  const bar = `var(${tokenCustomProperty("color.primary", prefix)}, ${muted})`;
+  return `
+html, body { margin: 0; background: ${ground}; }
+.nx-guide { padding: 8px 28px 40px; background: ${ground}; color: ${ink}; }
+.nx-guide, .nx-guide__label { font-family: system-ui, sans-serif; }
+.nx-guide__section { padding-top: 22px; }
+.nx-guide__section > h2 {
+  margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid ${line};
+  font: 600 11px/1 system-ui, sans-serif; letter-spacing: .06em;
+  text-transform: uppercase; color: ${muted};
+}
+.nx-guide h3 { margin: 16px 0 8px; font: 600 12.5px/1.2 system-ui, sans-serif; }
+.nx-guide__item {
+  display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.nx-guide__item:hover, .nx-guide__item:focus-visible {
+  outline: 2px solid var(--nx-sample-accent, Highlight); outline-offset: 1px;
+}
+.nx-guide__muted { color: ${muted}; font-size: 11.5px; }
+.nx-guide__value {
+  font: 400 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: ${muted}; overflow-wrap: anywhere;
+}
+.nx-guide__colours {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+}
+.nx-guide__colour { display: flex; flex-direction: column; }
+.nx-guide__swatch {
+  display: grid; grid-template-columns: 1fr 1fr; height: 44px;
+  border-radius: 8px 8px 0 0; overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08);
+}
+.nx-guide__swatch[data-one] { grid-template-columns: 1fr; }
+.nx-guide__colour-name {
+  display: block; padding: 6px 8px 8px; border: 1px solid ${line};
+  border-top: 0; border-radius: 0 0 8px 8px; font-size: 11.5px;
+}
+.nx-guide__colour-name b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.nx-guide__row {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 14px;
+  align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};
+}
+.nx-guide__sample { min-width: 0; overflow: hidden; }
+.nx-guide__devices {
+  display: grid; grid-template-columns: 120px repeat(var(--nx-guide-devices, 3), minmax(0, 1fr));
+  gap: 10px; align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};
+}
+.nx-guide__devices[data-head] {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .05em; color: ${muted};
+}
+.nx-guide__bar-row {
+  display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 12px;
+  align-items: center; padding: 5px 6px;
+}
+.nx-guide__bars { display: flex; min-width: 0; }
+.nx-guide__bar { display: block; height: 10px; border-radius: 2px; background: ${bar}; opacity: .55; max-width: 100%; }
+.nx-guide__bar[data-grows] { opacity: .25; }
+.nx-guide__tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+.nx-guide__tile {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: auto; min-width: 90px; padding: 8px; font-size: 11.5px;
+}
+.nx-guide__shape {
+  display: block; width: 64px; height: 44px; box-sizing: border-box;
+  border: 2px solid ${bar}; background: color-mix(in srgb, ${ink} 4%, ${ground});
+}
+.nx-guide__shape[data-shadow] { border: 0; border-radius: 8px; background: ${ground}; }
+.nx-guide__style {
+  display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px;
+  align-items: center; padding: 8px 6px; border-bottom: 1px solid ${line};
+}
+.nx-guide__style-name { font-size: 12px; font-weight: 500; }
+.nx-guide__style-name small { display: block; font-weight: 400; font-size: 10.5px; color: ${muted}; }
+.nx-guide .nx-sample-tiles {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 1px; background: ${line};
+}
+.nx-guide__cards {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px;
+}
+.nx-guide__card { border: 1px solid ${line}; overflow: hidden; }
+.nx-guide__card-name { display: block; padding: 6px 8px; font-size: 11.5px; font-weight: 500; border-top: 1px solid ${line}; }
+.nx-guide__empty { color: ${muted}; font-size: 11.5px; padding: 4px 6px; }
+`;
+}

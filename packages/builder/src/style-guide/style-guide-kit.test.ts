@@ -70,7 +70,13 @@ const TOKENS: SiteTokenSet = {
 
 const CLASSES: readonly NamedClass[] = [
   { id: "eyebrow", label: "Eyebrow", slug: "eyebrow", styles: {} },
-  { id: "display", label: "Display", slug: "display", role: "text", styles: {} },
+  {
+    id: "display",
+    label: "Display",
+    slug: "display",
+    role: "text",
+    styles: {},
+  },
   {
     id: "look:core/button:outline",
     label: "Outline",

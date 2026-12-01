@@ -50,6 +50,7 @@ import {
 } from "../../editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
 import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
+import { useStyleGuideAnswer } from "../../style-guide/style-guide-state";
 import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { lineHeightFromText } from "../../styles/style-folded";
 
@@ -324,6 +325,11 @@ function SiteTextRow({
   measured: MeasuredText | undefined;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  // The style guide's click on this row opens its popup, as the row's own does.
+  useStyleGuideAnswer(
+    item => item.kind === "site-text" && item.role === row.role,
+    () => setOpen(true)
+  );
   const line = React.useRef<HTMLDivElement>(null);
   const namesId = React.useId();
   const words = rowWords(row, measured);

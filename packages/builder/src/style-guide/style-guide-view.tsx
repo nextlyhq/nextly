@@ -1,0 +1,158 @@
+"use client";
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only. A header
+ * in the editor's own look (its name, what it is, the sections to jump to,
+ * Close), then the kit in a frame of its own, drawn as the canvas draws the
+ * page: the site's sheets, its fonts, its light or dark mode as the page is
+ * previewed. Escape or Close brings the canvas back.
+ *
+ * It is a view of the editor, never a document: it has no address, no page
+ * row, nothing stored and nothing published.
+ *
+ * @module style-guide/style-guide-view
+ */
+
+import { X } from "lucide-react";
+import * as React from "react";
+
+import { useCanvasInputs } from "../canvas/canvas-inputs";
+import { ChromeTooltip } from "../chrome-tooltip";
+import { STYLE_GUIDE_WORDS } from "../editor-words";
+import { useCanvasMode } from "../specimen/canvas-mirror";
+import { SampleFrame } from "../specimen/sample-frame";
+import { useAccent } from "../specimen/style-sample";
+
+import { GUIDE_SECTIONS, StyleGuideBody } from "./style-guide-body";
+import { guideKit } from "./style-guide-kit";
+import { styleGuideSheet } from "./style-guide-sheet";
+import { useStyleGuide } from "./style-guide-state";
+
+/** The frame's accessible name: what it holds. */
+const FRAME_TITLE = STYLE_GUIDE_WORDS.title;
+
+/**
+ * Where focus was when the guide opened (the button that opened it), given
+ * back as it closes, while it is still there.
+ */
+function useFocusReturned(): void {
+  React.useEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+}
+
+/** Scrolls the guide to a section drawn inside its frame. */
+function jumpTo(scroller: HTMLElement | null, id: string): void {
+  const frame = scroller?.querySelector("iframe");
+  const target = frame?.contentDocument?.getElementById(id);
+  if (scroller == null || frame == null || target == null) return;
+  const top =
+    frame.getBoundingClientRect().top -
+    scroller.getBoundingClientRect().top +
+    scroller.scrollTop +
+    target.getBoundingClientRect().top;
+  scroller.scrollTo({ top });
+}
+
+export function StyleGuideView(): React.JSX.Element {
+  const { setOpen } = useStyleGuide();
+  const inputs = useCanvasInputs();
+  const canvasRoot = inputs?.canvasRoot;
+  const mode = useCanvasMode(canvasRoot);
+  const [head, setHead] = React.useState<HTMLElement | null>(null);
+  const accent = useAccent(head);
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  useFocusReturned();
+  // Focus lands on the guide's name, so a keyboard author starts at its top.
+  React.useEffect(() => heading.current?.focus(), []);
+  const siteStyles = inputs?.siteStyles;
+  const sheet = siteStyles === false ? undefined : siteStyles;
+  const kit = React.useMemo(
+    () => guideKit(sheet?.tokens, sheet?.classes, mode.dark ? "dark" : "light"),
+    [sheet, mode.dark]
+  );
+  const tokenPrefix = sheet?.tokens?.prefix ?? sheet?.tokenPrefix;
+  const close = (): void => setOpen(false);
+  return (
+    <section
+      className="nx-style-guide absolute inset-0 z-[1] flex flex-col bg-[color:var(--nx-builder-well)]"
+      aria-labelledby="nx-style-guide-title"
+      data-style-guide=""
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        close();
+      }}
+    >
+      <header
+        ref={setHead}
+        className="sticky top-0 flex flex-wrap items-center gap-2.5 border-b border-[color:var(--nx-builder-divider)] bg-[color:var(--nx-builder-panel)] px-4 py-2.5"
+      >
+        <h2
+          ref={heading}
+          id="nx-style-guide-title"
+          tabIndex={-1}
+          className="m-0 text-sm font-semibold text-[color:var(--nx-builder-text)] focus:outline-none"
+        >
+          {STYLE_GUIDE_WORDS.title}
+        </h2>
+        <p className="m-0 text-xs text-[color:var(--nx-builder-text-muted)]">
+          {STYLE_GUIDE_WORDS.line}
+        </p>
+        <nav
+          aria-label={STYLE_GUIDE_WORDS.sections}
+          className="ml-auto flex flex-wrap gap-0.5"
+        >
+          {GUIDE_SECTIONS.map(section => (
+            <button
+              key={section.id}
+              type="button"
+              className="rounded-md px-2 py-1 text-xs font-medium text-[color:var(--nx-builder-text-muted)] hover:bg-[color-mix(in_oklch,var(--nx-builder-text)_8%,transparent)] hover:text-[color:var(--nx-builder-text)] focus-visible:ring-2 focus-visible:ring-[color:var(--nx-builder-accent)] focus-visible:outline-none"
+              onClick={() => jumpTo(scroller.current, section.id)}
+            >
+              {section.label}
+            </button>
+          ))}
+        </nav>
+        <ChromeTooltip content={STYLE_GUIDE_WORDS.closeHint}>
+          <button
+            type="button"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[color:var(--nx-builder-border)] px-2 text-xs font-medium text-[color:var(--nx-builder-text)] hover:bg-[color-mix(in_oklch,var(--nx-builder-text)_8%,transparent)] focus-visible:ring-2 focus-visible:ring-[color:var(--nx-builder-accent)] focus-visible:outline-none"
+            onClick={close}
+            aria-keyshortcuts="Escape"
+          >
+            <X aria-hidden="true" size={14} />
+            {STYLE_GUIDE_WORDS.close}
+          </button>
+        </ChromeTooltip>
+      </header>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
+        {inputs === undefined ? (
+          <p className="p-4 text-xs text-[color:var(--nx-builder-text-muted)]">
+            {STYLE_GUIDE_WORDS.loading}
+          </p>
+        ) : (
+          <SampleFrame
+            title={FRAME_TITLE}
+            canvasRoot={canvasRoot}
+            mode={mode}
+            accent={accent}
+            tokenPrefix={tokenPrefix}
+            focusable
+          >
+            <style>{styleGuideSheet(tokenPrefix)}</style>
+            <StyleGuideBody
+              kit={kit}
+              inputs={inputs}
+              tokenPrefix={tokenPrefix}
+            />
+          </SampleFrame>
+        )}
+      </div>
+    </section>
+  );
+}

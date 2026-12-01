@@ -828,7 +828,7 @@ function colourText(
  * the content width in px, as the block panel's Boxed option measures it,
  * or the value in the picker's words.
  */
-function tailWords(entry: VariableEntry, own: string): string {
+export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
   if (range !== undefined && entry.lineHeight === undefined) {
     return `Fluid · ${String(Math.round(range.minPx))}–${String(Math.round(range.maxPx))}px`;

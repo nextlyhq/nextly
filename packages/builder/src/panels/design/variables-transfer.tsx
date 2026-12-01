@@ -53,12 +53,17 @@ import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { DESIGN_ACTION_WORDS as WORDS, EDITOR_WORDS } from "../../editor-words";
+import {
+  DESIGN_ACTION_WORDS as WORDS,
+  EDITOR_WORDS,
+  STYLE_GUIDE_WORDS,
+} from "../../editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
 import type {
   ClassListEdit,
   EditClasses,
 } from "../../styles/block-style-actions";
+import { useStyleGuide } from "../../style-guide/style-guide-state";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
@@ -464,6 +469,7 @@ export function useVariablesTransfer({
     }, refused);
   };
 
+  const guide = useStyleGuide();
   const menu = (
     <>
       <TooltipProvider delayDuration={300}>
@@ -518,6 +524,14 @@ export function useVariablesTransfer({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={copy}>{WORDS.copyCss}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {/* The whole kit on the canvas, as Design's header opens it. */}
+            <DropdownMenuItem
+              data-style-guide-toggle=""
+              onSelect={() => guide.setOpen(!guide.open)}
+            >
+              {STYLE_GUIDE_WORDS.title}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </TooltipProvider>

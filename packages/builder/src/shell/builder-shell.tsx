@@ -613,27 +613,26 @@ export function BuilderShell({
                     <PanelFoldsContext.Provider value={panelFolds}>
                       <CssNamesContext.Provider value={cssNames}>
                         <StyleGuideHost showTab={showDesignTab}>
-                        <ShellRegions
-                          appliedScale={appliedScale}
-                          onZoomPick={onZoomPick}
-                          {...props}
-                          // The canvas, which the style guide takes the
-                          // place of while it is open.
-                          children={
+                          <ShellRegions
+                            appliedScale={appliedScale}
+                            onZoomPick={onZoomPick}
+                            {...props}
+                            preferences={preferences}
+                            update={update}
+                            active={shellFits}
+                            loadCount={loadCount}
+                            /*
+                             * The caller's `className` stops here: the measuring wrapper
+                             * above carries it. Passing it on would apply the host's grid
+                             * area, height or border a second time, on a box nested inside
+                             * the one already carrying it.
+                             */
+                            className={undefined}
+                          >
+                            {/* The canvas, which the style guide takes the
+                              place of while it is open. */}
                             <StyleGuideStage>{props.children}</StyleGuideStage>
-                          }
-                          preferences={preferences}
-                          update={update}
-                          active={shellFits}
-                          loadCount={loadCount}
-                          /*
-                           * The caller's `className` stops here: the measuring wrapper
-                           * above carries it. Passing it on would apply the host's grid
-                           * area, height or border a second time, on a box nested inside
-                           * the one already carrying it.
-                           */
-                          className={undefined}
-                        />
+                          </ShellRegions>
                         </StyleGuideHost>
                       </CssNamesContext.Provider>
                     </PanelFoldsContext.Provider>
