@@ -3,16 +3,21 @@
  * place by its plain name, Enter opens it, focus lands in it, and Escape
  * leads back out. "navigator" finds Layers, "token" Variables, "class"
  * Shared styles, "template" Collection templates and "breakpoint" Screen
- * sizes, in Site settings.
+ * sizes, in Site settings, whose closing hands focus to the rail's Settings.
+ * And a Section's padding side, hovered, says what padding does before
+ * where its value comes from, in one tooltip.
  *
  * @module tests/builder-command-search-go-to.spec
  */
 import { expect, type Page } from "@playwright/test";
 
+import { clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
+const SECTION = "00000000-0000-4000-8000-00000000d002";
+const SECTION_TEXT = "00000000-0000-4000-8000-00000000d003";
 
 async function createPage(page: Page): Promise<string> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -29,7 +34,23 @@ async function createPage(page: Page): Promise<string> {
             id: "00000000-0000-4000-8000-00000000d001",
             type: "core/heading",
             version: 1,
-            props: { text: "Go to heading", level: "h2" },
+            props: { text: "Places heading", level: "h2" },
+          },
+          {
+            id: SECTION,
+            type: "core/section",
+            version: 1,
+            props: { as: "section", contained: true },
+            slots: {
+              children: [
+                {
+                  id: SECTION_TEXT,
+                  type: "core/text",
+                  version: 1,
+                  props: { text: "A band" },
+                },
+              ],
+            },
           },
         ],
       },
@@ -72,7 +93,9 @@ async function goTo(page: Page, word: string, label: string): Promise<void> {
   }
   await expect(row).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
-  await expect(palette(page)).toBeHidden();
+  // Gone, not only closing: while its exit runs it is still a modal, and the
+  // editor leaves Escape to it.
+  await expect(palette(page)).toHaveCount(0);
 }
 
 /** The left panel region the shell draws an open panel in. */
@@ -174,8 +197,37 @@ test.describe("the command search's places", () => {
     await expect(pageSettings).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(pageSettings).toBeHidden();
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement !== document.body))
-      .toBe(true);
+    // Nothing on the rail opened it, so focus goes where Settings lives.
+    await expect(
+      page
+        .getByRole("navigation", { name: "Editor panels" })
+        .getByRole("button", { name: "Settings" })
+    ).toBeFocused();
+  });
+});
+
+test.describe("a spacing side's hover text", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("leads with what padding does, then where a Section's padding comes from, in one tooltip", async ({
+    page,
+  }) => {
+    await openBuilder(page, await createPage(page));
+    await clickBlock(page, SECTION_TEXT);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => selection(page)).toEqual([SECTION]);
+    const inspector = page.getByTestId("inspector");
+    await inspector.getByRole("tab", { name: "Style" }).click();
+    const spacing = inspector.getByRole("button", { name: /^Spacing/ });
+    if ((await spacing.getAttribute("aria-expanded")) !== "true") {
+      await spacing.click();
+    }
+    await inspector.getByRole("button", { name: /^Padding top/ }).hover();
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toHaveCount(1);
+    const lines = await tip.locator(".nx-css-hint > *").allTextContents();
+    expect(lines[0]).toBe("Space inside the block's edges.");
+    expect(lines.some(line => line.startsWith("Comes from"))).toBe(true);
+    expect(lines.at(-1)).toMatch(/^padding-/);
   });
 });

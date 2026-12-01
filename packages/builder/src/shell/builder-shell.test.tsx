@@ -861,6 +861,18 @@ describe("Settings, as the host's dialog", () => {
     expect(handed.at(-1)?.returnFocus()).toBe(item);
   });
 
+  it("returns focus to the rail's Settings item from a dialog a request opened", () => {
+    // Opened by the command search or a page's row, nothing was pressed: focus
+    // goes back to where Settings lives, never to the page's body.
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    const rail = screen.getByRole("navigation", { name: "Editor panels" });
+    expect(handed.at(-1)?.returnFocus()).toBe(
+      within(rail).getByRole("button", { name: "Settings" })
+    );
+  });
+
   it("opens from a host's request once per count, and not again on a re-render", () => {
     const { renderSettings } = settingsHost();
     const { rerender } = renderShell({
