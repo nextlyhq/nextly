@@ -22,11 +22,12 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 import { Input, Popover, PopoverTrigger } from "@nextlyhq/ui";
-import { Braces, Bold, Hash, Ruler, Timer, Type } from "lucide-react";
+import { Braces, Bold, Check, Hash, Ruler, Timer, Type } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
+import { COLOUR_SELECTION_WORDS } from "../../editor-words";
 import {
   fluidRange,
   previewTextPx,
@@ -37,6 +38,7 @@ import { colourHexOf } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
 
 import { useRowMoves } from "./colour-move-items";
+import { useColourRowChoice } from "./colour-selection";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
 import { usePanelFont } from "./panel-fonts";
@@ -126,13 +128,22 @@ export function VariableRow({
   // Every row moves with Alt+Up and Alt+Down and can be dragged: a colour
   // in the colour order, any other value within its own list.
   const { move, drag } = useRowMoves(entry.row, tokens, onChange, changing);
+  // A colour can be one of several chosen: Shift-click, Cmd- or Ctrl-click
+  // and Shift+Up or Shift+Down choose, and a chosen row shows a tick.
+  const choice = useColourRowChoice(entry.row, changing);
   const onKeyDown = rowKeys(changing, {
     rename: setRenaming,
     menu: setMenuOpen,
     move,
+    choose: choice.onKey,
   });
   return (
-    <li className="nx-vars__item" data-open={markOf(open)} {...drag}>
+    <li
+      className="nx-vars__item"
+      data-open={markOf(open)}
+      data-chosen={markOf(choice.chosen)}
+      {...drag}
+    >
       <Popover open={open} onOpenChange={opened} modal>
         {/* The editor opens beside the whole row, the ⋯ with it, just
             outside the panel. */}
@@ -154,9 +165,11 @@ export function VariableRow({
             button={button}
             onChange={onChange}
             onKeyDown={onKeyDown}
+            choice={choice}
           />
           <RowActions
             changing={changing}
+            chosen={choice.chosen}
             entry={entry}
             token={token}
             tokens={tokens}
@@ -211,15 +224,27 @@ function menuActionsOf(row: {
   };
 }
 
-/** The row's ⋯ menu, where its variable can be changed; nothing otherwise. */
+/**
+ * The row's ⋯ menu, where its variable can be changed; a tick in its place
+ * while the colour is one of several chosen; nothing otherwise.
+ */
 function RowActions({
   changing,
+  chosen,
   token,
   ...menu
 }: Omit<React.ComponentProps<typeof RowMenu>, "token"> & {
   changing: boolean;
+  chosen: boolean;
   token: SiteToken | undefined;
 }): React.JSX.Element | null {
+  if (chosen) {
+    return (
+      <span className="nx-vars__tick" aria-hidden="true">
+        <Check size={12} />
+      </span>
+    );
+  }
   if (!changing || token === undefined) return null;
   return <RowMenu token={token} {...menu} />;
 }
@@ -242,12 +267,15 @@ function RowTrigger({
   quiet,
   button,
   onKeyDown,
+  choice,
 }: {
   entry: VariableEntry;
   token: SiteToken | undefined;
   tokens: SiteTokenSet;
   mode: TokenMode;
   reach: VariableReach | undefined;
+  /** The row's part in choosing several colours. */
+  choice: ReturnType<typeof useColourRowChoice>;
   /** Whether the host counts usage, so an unread count says so. */
   counted: boolean;
   marked: boolean;
@@ -257,7 +285,7 @@ function RowTrigger({
   /** The tooltip stays closed: the editor or the menu is open. */
   quiet: boolean;
   button: React.RefObject<HTMLButtonElement | null>;
-  onKeyDown: ((event: React.KeyboardEvent) => void) | undefined;
+  onKeyDown: ((event: React.KeyboardEvent<HTMLElement>) => void) | undefined;
 }): React.JSX.Element {
   return (
     <CountTip
@@ -277,6 +305,8 @@ function RowTrigger({
           // row's tooltip sets `data-state` too, over the popover's.
           data-open={markOf(open)}
           onKeyDown={onKeyDown}
+          onClick={choice.onClick}
+          {...choice.mark}
         >
           <RowFace
             entry={entry}
@@ -300,6 +330,7 @@ function RowTrigger({
               reach,
               marked,
               builtIn,
+              chosen: choice.chosen,
             })}
           </span>
         </button>
@@ -347,10 +378,13 @@ function rowKeys(
     menu: (open: true) => void;
     /** A row's move one place up or down, by Alt+Up and Alt+Down. */
     move?: ((by: -1 | 1) => void) | undefined;
+    /** A colour's choosing keys; says whether it took the key. */
+    choose?: (event: React.KeyboardEvent<HTMLElement>) => boolean;
   }
-): ((event: React.KeyboardEvent) => void) | undefined {
+): ((event: React.KeyboardEvent<HTMLElement>) => void) | undefined {
   if (!changing) return undefined;
   return event => {
+    if (on.choose?.(event) === true) return;
     const by = moveBy(event);
     if (by !== undefined && on.move !== undefined) {
       event.preventDefault();
@@ -385,6 +419,7 @@ function rowLabel({
   reach,
   marked,
   builtIn,
+  chosen = false,
 }: {
   entry: VariableEntry;
   token: SiteToken | undefined;
@@ -393,10 +428,13 @@ function rowLabel({
   reach: VariableReach | undefined;
   marked: boolean;
   builtIn: boolean;
+  /** One of several colours chosen, said after its name. */
+  chosen?: boolean;
 }): string {
   const fresh = marked ? ", new" : "";
   const supplied = builtIn ? ", built-in" : "";
-  return `${shownName(entry)}${fresh}${supplied}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
+  const selected = chosen ? COLOUR_SELECTION_WORDS.chosenSuffix : "";
+  return `${shownName(entry)}${selected}${fresh}${supplied}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
 }
 
 /**
