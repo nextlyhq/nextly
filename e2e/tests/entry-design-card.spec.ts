@@ -214,4 +214,3 @@ test("opening the template from a post's Design card previews that post, under t
     await restore();
   }
 });
-

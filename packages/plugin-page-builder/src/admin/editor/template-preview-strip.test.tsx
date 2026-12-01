@@ -260,9 +260,9 @@ describe("the visitor's row", () => {
 
   it("is not drawn while the view is off", () => {
     const { container } = renderStrip(previewOf());
-    expect(
-      container.querySelectorAll("[data-visitor-preview]")
-    ).toHaveLength(0);
+    expect(container.querySelectorAll("[data-visitor-preview]")).toHaveLength(
+      0
+    );
   });
 });
 

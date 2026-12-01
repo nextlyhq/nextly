@@ -398,10 +398,7 @@ export function repeatedTextEntryOf(
  * for the author signed in.
  */
 export function TemplateTextHint(
-  props: Omit<
-    ComponentProps<typeof RepeatedTextHint>,
-    "entry" | "seen"
-  >
+  props: Omit<ComponentProps<typeof RepeatedTextHint>, "entry" | "seen">
 ): JSX.Element | null {
   const entry = repeatedTextEntryOf(useTemplatePreviewState());
   const userId = useCurrentUserId();

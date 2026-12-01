@@ -25,7 +25,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { BindingFieldSource } from "../bindings/binding-services";
 import type { EditorState } from "../editor-state";
@@ -33,10 +41,7 @@ import type { ContentServices } from "../inspector/content/content-controls";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
-import {
-  REPEATED_TEXT_WORDS,
-  RepeatedTextHint,
-} from "./repeated-text-hint";
+import { REPEATED_TEXT_WORDS, RepeatedTextHint } from "./repeated-text-hint";
 import type { InlineTextEditing } from "./use-inline-text";
 
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -145,7 +150,6 @@ const SERVICES: ContentServices = {
   listBindingFields: async () => SOURCES,
 };
 
-
 const typingIn = (prop = "text"): InlineTextEditing => ({
   nodeId: "t",
   prop,
@@ -197,7 +201,11 @@ const hint = () => screen.queryByText(REPEATED_TEXT_WORDS.hint("post"));
 describe("the repeated-text hint", () => {
   it("shows beside the block once plain text is typed, and not before", () => {
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
     );
     expect(hint()).toBeNull();
     type("Written by the Field Notes team");
@@ -236,12 +244,14 @@ describe("the repeated-text hint", () => {
 
   it("claims only its own box's presses, never the canvas's", () => {
     const { container } = render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
     );
     type("Hello");
-    expect(
-      container.querySelectorAll(`[${CHROME_ATTRIBUTE}]`)
-    ).toHaveLength(1);
+    expect(container.querySelectorAll(`[${CHROME_ATTRIBUTE}]`)).toHaveLength(1);
     expect(
       container
         .querySelector("[data-repeated-text-hint]")
@@ -251,7 +261,11 @@ describe("the repeated-text hint", () => {
 
   it("says nothing for typing that leaves the text empty", () => {
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
     );
     type("   ");
     expect(hint()).toBeNull();
@@ -259,7 +273,11 @@ describe("the repeated-text hint", () => {
 
   it("says nothing while no text is open for typing (the control)", () => {
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={null} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={null}
+        seen={storeOf()}
+      />
     );
     type("Hello");
     expect(hint()).toBeNull();
@@ -302,7 +320,11 @@ describe("shown once for a person", () => {
   it("is remembered from the moment it shows", () => {
     const seen = storeOf();
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={seen} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
     );
     expect(seen.value).toBeNull();
     type("Hello");
@@ -312,7 +334,11 @@ describe("shown once for a person", () => {
   it("never shows again once seen, in this editor or the next", () => {
     const seen = storeOf();
     const first = render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={seen} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
     );
     type("Hello");
     fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
@@ -323,7 +349,11 @@ describe("shown once for a person", () => {
     first.unmount();
     // A new editor, as after a reload, with the same person's store.
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={seen} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
     );
     type("Another line");
     expect(hint()).toBeNull();
@@ -332,7 +362,11 @@ describe("shown once for a person", () => {
   it("never shows to a person who has seen it (the store says so)", () => {
     const seen = storeOf();
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={seen} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
     );
     type("Hello");
     const remembered = seen.value;
@@ -350,7 +384,11 @@ describe("shown once for a person", () => {
 
   it("is not shown where no person is known to remember it for", () => {
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={undefined} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={undefined}
+      />
     );
     type("Hello");
     expect(hint()).toBeNull();
@@ -376,7 +414,9 @@ describe("its two answers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect to a field" }));
     // The typing is committed as the text loses focus; the canvas is drawn
     // without the edit open.
-    view.rerender(<Canvas editor={editor} editing={null} seen={storeOf("1")} />);
+    view.rerender(
+      <Canvas editor={editor} editing={null} seen={storeOf("1")} />
+    );
     const box = screen.getByRole("dialog", {
       name: "Connect this text to a field",
     });
@@ -396,7 +436,11 @@ describe("its two answers", () => {
 
   it("Back returns to the question from the picker", async () => {
     render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
     );
     type("Hello");
     fireEvent.click(screen.getByRole("button", { name: "Connect to a field" }));
@@ -407,12 +451,20 @@ describe("its two answers", () => {
 
   it("goes once another block is selected", () => {
     const view = render(
-      <Canvas editor={editorAt(DOCUMENT, "t")} editing={typingIn()} seen={storeOf()} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={storeOf()}
+      />
     );
     type("Hello");
     expect(hint()).not.toBeNull();
     view.rerender(
-      <Canvas editor={editorAt(DOCUMENT, "u")} editing={null} seen={storeOf("1")} />
+      <Canvas
+        editor={editorAt(DOCUMENT, "u")}
+        editing={null}
+        seen={storeOf("1")}
+      />
     );
     expect(hint()).toBeNull();
   });

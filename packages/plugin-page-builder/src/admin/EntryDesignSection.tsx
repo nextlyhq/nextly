@@ -101,11 +101,11 @@ import {
 } from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
+import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   rememberEntry,
   templatePreviewStore,
 } from "./editor/template-preview-memory";
-import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
   builderHref,
   designOf,

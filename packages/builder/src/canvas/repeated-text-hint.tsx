@@ -31,8 +31,8 @@ import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
 import type { EditorState } from "../editor-state";
-import { CONNECT_WORDS } from "../glossary/words";
 import type { Rect } from "../geometry";
+import { CONNECT_WORDS } from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { inspectSelection, type EditableProp } from "../inspector/inspector";
 import { blockNameOf } from "../panels/layers/layers";
@@ -284,33 +284,33 @@ export function RepeatedTextHint({
   const [offered, setOffered] = useFirstTyping(editor, editing, seen);
   const [picking, setPicking] = React.useState(false);
   const place = useHintPlace(layer, offered?.nodeId, editor);
-  const prop =
-    offered === null ? undefined : connectableProp(editor, offered);
+  const prop = offered === null ? undefined : connectableProp(editor, offered);
   const close = () => {
     setPicking(false);
     setOffered(null);
   };
-  const connect: React.ComponentProps<typeof BindingPicker>["onPick"] =
-    picked => {
-      if (offered === null) return;
-      const { op } = pickOp(
-        {
-          document: editor.document,
-          nodeId: offered.nodeId,
-          prop: offered.prop,
-          clearsOnBind: undefined,
-          entryLink: undefined,
-        },
-        picked,
-        undefined
-      );
-      close();
-      if (op === null || editor.apply(op) === null) {
-        toast.error(REPEATED_TEXT_WORDS.refused);
-        return;
-      }
-      toast.success(REPEATED_TEXT_WORDS.connected(picked.label));
-    };
+  const connect: React.ComponentProps<
+    typeof BindingPicker
+  >["onPick"] = picked => {
+    if (offered === null) return;
+    const { op } = pickOp(
+      {
+        document: editor.document,
+        nodeId: offered.nodeId,
+        prop: offered.prop,
+        clearsOnBind: undefined,
+        entryLink: undefined,
+      },
+      picked,
+      undefined
+    );
+    close();
+    if (op === null || editor.apply(op) === null) {
+      toast.error(REPEATED_TEXT_WORDS.refused);
+      return;
+    }
+    toast.success(REPEATED_TEXT_WORDS.connected(picked.label));
+  };
   const shown =
     offered !== null && prop !== undefined && place !== null && !hidden;
   return (
