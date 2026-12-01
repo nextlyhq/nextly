@@ -148,9 +148,17 @@ test("a type size picked for a heading is stored as a reference, and follows the
     await expect(list.getByRole("option", { name: /^Display/ })).toHaveCount(1);
     const display = list.getByRole("option", { name: /^Display/ });
     await expect(display).toBeVisible();
+    // Below the field, or above it only where the list would not fit below.
     const button = await sizesButton.boundingBox();
     const opened = await list.boundingBox();
-    expect(opened?.y ?? 0).toBeGreaterThan(button?.y ?? Infinity);
+    if (button === null || opened === null)
+      throw new Error("nothing to measure");
+    if (opened.y < button.y) {
+      expect(opened.y + opened.height).toBeLessThanOrEqual(button.y + 1);
+      expect(button.y + button.height + opened.height).toBeGreaterThan(
+        page.viewportSize()?.height ?? 0
+      );
+    }
     await expectNoAxeViolations(page, {
       include: ".nx-style-inspector__picker",
     });

@@ -22,8 +22,9 @@ const NODES = [
     type: "core/box",
     version: 1,
     props: {},
-    // Laid out in a row, so the box has a Gap to set.
-    styles: { base: { base: { display: "flex" } } },
+    // Laid out in a row with a gap of its own, so the Gap field holds a
+    // number its unit menu acts on (an inherited variable draws no menu).
+    styles: { base: { base: { display: "flex", gap: "16px" } } },
   },
 ];
 
