@@ -96,12 +96,13 @@ import type { FontRolesTab as FontRolesTabPart } from "./site-font-roles-tab";
 import type { SiteFontsScreen as SiteFontsScreenPart } from "./site-style-fonts";
 import {
   offerableFaces,
-  ColoursTab,
   offerableTokens,
+  PageVariablesTab,
   renderedTokens,
   SharedStylesStudio,
   TokensStudio,
   VariablesTab,
+  type OpenPage,
 } from "./site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
 import type { ComponentView } from "./use-component-view";
@@ -1097,6 +1098,13 @@ export function editorPanelRenderer({
             rail offers — a test holds the two to each other, so a panel that
             is offered and renders nothing cannot ship.
           */
+    // The page as it is now, unsaved edits included, for what Design reads.
+    const openPage: OpenPage = {
+      document: editor.document,
+      components: componentLibrary.definitions,
+      regions: canvasRegions,
+      limits: documentLimits,
+    };
     const panels: Partial<Record<LeftPanel, () => React.ReactNode>> = {
       add: () => (
         <InsertPanelWithLibrary
@@ -1260,6 +1268,7 @@ export function editorPanelRenderer({
                   // matched with the site's breakpoints once they are read.
                   importing={{
                     onEditClasses: classes.edit,
+                    openPage,
                     ...(siteStylePending || siteStyleError !== null
                       ? {}
                       : { breakpoints: canvasRender.styleContext.breakpoints }),
@@ -1324,14 +1333,7 @@ export function editorPanelRenderer({
             </DesignReveal>
           )}
           tabs={{
-            colours: () => (
-              <ColoursTab
-                document={editor.document}
-                components={componentLibrary.definitions}
-                regions={canvasRegions}
-                limits={documentLimits}
-              />
-            ),
+            colours: () => <PageVariablesTab tab="colours" page={openPage} />,
             // Text, top to bottom: the Fonts header ("Manage fonts…" at its
             // end, where focus returns when the Fonts screen closes) over
             // the Body and Headings fonts; the text styles, near the top
@@ -1349,7 +1351,7 @@ export function editorPanelRenderer({
                 <VariablesTab tab="type" />
               </>
             ),
-            spacing: () => <VariablesTab tab="spacing" />,
+            spacing: () => <PageVariablesTab tab="spacing" page={openPage} />,
             styles: () => (
               <SharedStylesStudio
                 {...(lookEditing === undefined
