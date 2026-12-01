@@ -85,7 +85,7 @@ import {
   collectDocumentReferences,
   collectStyleReferences,
   emptyReferences,
-  imageExposureIds,
+  exposureLookups,
   registryMediaProps,
   type TransferReferences,
 } from "./transfer-references";
@@ -147,10 +147,9 @@ async function exportItem(
   const components = await placedClosure(root, reads, slugs);
 
   const references = emptyReferences();
-  const images = new Map<string, ReadonlySet<string>>();
-  for (const component of components.values()) {
-    images.set(component.id, imageExposureIds(component.content));
-  }
+  // Each component's image and block style exposures, so the media an image
+  // value names and the style a copy chooses travel with it.
+  const exposures = exposureLookups(components.values());
   const documents = [
     ...root.patterns.map(item => item.content),
     ...[...components.values()].map(item => item.content),
@@ -159,7 +158,7 @@ async function exportItem(
   for (const document of documents) {
     collectDocumentReferences(document, references, {
       mediaProps: type => registryMediaProps(setup.blocks, type),
-      imageExposures: componentId => images.get(componentId) ?? new Set(),
+      ...exposures,
     });
     for (const property of cssPropertiesOf(document)) properties.add(property);
   }

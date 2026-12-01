@@ -4851,7 +4851,7 @@ describe("naming the place a value came from", () => {
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("H2 · site text");
+      ).toBe("H2 · default text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4860,7 +4860,7 @@ describe("naming the place a value came from", () => {
         } as never,
         editing as never
       )?.text;
-      expect(text).toBe("From Site text: Body");
+      expect(text).toBe("From Default text: Body");
       // A heading's weight is the element's own default, not a row's.
       expect(
         sourceFor(

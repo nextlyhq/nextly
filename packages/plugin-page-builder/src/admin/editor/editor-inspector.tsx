@@ -14,6 +14,7 @@ import {
 } from "@nextlyhq/builder/shell";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { siteSheet } from "../../site-style";
 import { contributedInspector } from "../contributed-blocks";
 
 import { FONTS_SCREEN_VIEW } from "./design-panel";
@@ -155,6 +156,12 @@ export function editorInspector<TFieldValues extends FieldValues>(
               onExit: view.lookEditing.exit,
             },
           })}
+      // The canvas's own render inputs, which a style editor's sample is
+      // compiled from, so the sample draws as the canvas does.
+      sampleRender={{
+        siteStyles: siteSheet(canvasSiteStyle),
+        render: canvasRender,
+      }}
       policy={stylePolicy}
       cascade={styleCascade}
       breakpoints={canvasRender.styleContext.breakpoints}

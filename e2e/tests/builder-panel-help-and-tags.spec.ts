@@ -159,7 +159,7 @@ async function openBuilder(page: Page, id: string): Promise<Locator> {
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
-  return page.getByRole("complementary", { name: "Inspector" });
+  return page.getByRole("complementary", { name: "Right panel" });
 }
 
 /**
@@ -213,7 +213,9 @@ async function setInspectorWidth(
   inspector: Locator,
   width: number
 ): Promise<number> {
-  const handle = page.getByRole("separator", { name: "Canvas and inspector" });
+  const handle = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   const now = async () =>
     Math.round((await inspector.boundingBox())?.width ?? 0);
   for (let press = 0; press < 60 && (await now()) < width; press++) {

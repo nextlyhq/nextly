@@ -208,10 +208,12 @@ test.describe("the top bar on a laptop", () => {
     const { count, limit } = await openWithMeter(page, id, { width: 1440 });
     // The meter, the side panels and the bar's ends are all there before
     // anything is measured, so a missing one cannot pass as fitting.
-    await expect(meter(page)).toContainText(`Page data: ${count} of ${limit}`);
+    await expect(meter(page)).toContainText(
+      `Content this page loads: ${count} of ${limit}`
+    );
     await openLeftPanel(page);
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const save = topBar(page).locator('[data-action="save"]');
     const publish = topBar(page).locator('[data-action="publish"]');
@@ -242,7 +244,39 @@ test.describe("the top bar on a laptop", () => {
       const active = topBar(page).locator("[data-nx-active-width]");
       await expect(active).toHaveText(/^\d+px$/);
       await expect(meter(page)).toBeVisible();
+      // Its name keeps the whole words however much of them the bar draws.
+      await expect(meter(page)).toHaveAttribute(
+        "aria-label",
+        new RegExp(`^Content this page loads: ${count} of ${limit}, `)
+      );
     }
+  });
+
+  test("draws the meter's whole words where there is room, and only the count where the bar is crowded", async ({
+    page,
+  }) => {
+    const { id } = await createPage(page.request, {
+      title: "Spring sale",
+      nodes: CONTENT,
+    });
+    const { count, limit } = await openWithMeter(page, id, { width: 1600 });
+    const prefix = meter(page).locator("[data-topbar-word]").first();
+    const drawnWidth = () =>
+      prefix.evaluate(element => element.getBoundingClientRect().width);
+    // Wide: "Content this page loads: 5 of 6" is drawn whole.
+    await expect(prefix).toHaveText("Content this page loads: ");
+    expect(await drawnWidth()).toBeGreaterThan(50);
+    // At the editor's narrowest, with the left panel open, the bar is
+    // crowded: the prefix steps aside, the count stays, nothing overlaps.
+    await openLeftPanel(page);
+    await windowWidth(page, 1280);
+    await expect.poll(drawnWidth).toBeLessThanOrEqual(1);
+    await expect(meter(page)).toHaveAttribute(
+      "aria-label",
+      new RegExp(`^Content this page loads: ${count} of ${limit}, `)
+    );
+    const measured = await measureBar(topBar(page));
+    expect(overlaps(measured), "overlapping at 1280").toEqual([]);
   });
 
   test("shortens the title first, then Preview's word, and nothing else", async ({
@@ -354,7 +388,7 @@ test.describe("the canvas at 1280×800", () => {
     const { id } = await createPage(page.request, { title: longTitle() });
     await openBuilder(page, id, { width: 1280, height: 800 });
     await expect(
-      page.getByRole("complementary", { name: "Inspector" })
+      page.getByRole("complementary", { name: "Right panel" })
     ).toBeVisible();
     const start = page.locator(".nx-page-start");
     await expect(start).toBeVisible({ timeout: 60_000 });

@@ -200,7 +200,7 @@ test("a type size picked for a heading is stored as a reference, and follows the
     await openDesign(page);
     await page
       .getByRole("region", { name: "Design panel" })
-      .getByRole("tab", { name: /^Type/ })
+      .getByRole("tab", { name: /^Text/ })
       .click();
     await page
       .getByRole("button", { name: /^Display/ })

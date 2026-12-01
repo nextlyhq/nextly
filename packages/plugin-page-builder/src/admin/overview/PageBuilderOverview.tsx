@@ -136,9 +136,9 @@ function AdminLink({
   );
 }
 
-/** "1 binding to fix." or "N bindings to fix." */
+/** "1 connected field to fix." or "N connected fields to fix." */
 function bindingsSentence(count: number): string {
-  return `${count} ${count === 1 ? "binding" : "bindings"} to fix.`;
+  return `${count} ${count === 1 ? "connected field" : "connected fields"} to fix.`;
 }
 
 /**
@@ -156,7 +156,7 @@ function BindingsNotice(): JSX.Element | null {
       <div className="flex min-w-0 flex-1 flex-col gap-3 @xl/content:flex-row @xl/content:items-center">
         <AlertDescription className="min-w-0 flex-1">
           <span className="font-semibold">{bindingsSentence(count)}</span> A
-          field changed after these blocks were bound to it.
+          field changed after these blocks were connected to it.
         </AlertDescription>
         <Button asChild variant="outline" size="sm" className="self-start">
           <AdminLink href={BINDINGS_TO_FIX_PAGE_HREF}>Review</AdminLink>

@@ -95,8 +95,9 @@ const STATE_HINTS: Readonly<Record<StyleState, string>> = {
  * disabled (a Button). Nothing else can match `:disabled`, so a Box offered
  * it would store rules no visitor ever sees, which saving then refuses.
  * Without a block type (a shared style, which any block may wear), four.
+ * A style's sample draws its tiles from the same list.
  */
-function offeredStates(
+export function offeredStates(
   blockType: string | undefined
 ): readonly StyleState[] {
   const mayBeDisabled =

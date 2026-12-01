@@ -67,7 +67,7 @@ import {
 import {
   collectDocumentReferences,
   emptyReferences,
-  imageExposureIds,
+  exposureLookups,
 } from "./transfer-references";
 
 /** An item already on the site. */
@@ -660,9 +660,10 @@ function fileReferences(
   danglingMedia: string[];
   counts: Map<string, { styles: number; hides: number }>;
 } {
-  const images = new Map(
-    file.components.map(item => [item.id, imageExposureIds(item.content)])
-  );
+  // Each component's image and block style exposures, so the media and the
+  // styles its copies choose are counted among what the file brings.
+  const exposures = exposureLookups(file.components);
+
   const references = emptyReferences();
   const documents: BlockDocument[] = [
     ...file.components.map(item => item.content),
@@ -685,7 +686,7 @@ function fileReferences(
   for (const document of documents) {
     collectDocumentReferences(document, references, {
       mediaProps,
-      imageExposures: id => images.get(id) ?? new Set(),
+      ...exposures,
     });
     countStyles(document.settings?.styles);
     if (!Array.isArray(document.nodes)) continue;

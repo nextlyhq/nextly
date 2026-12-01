@@ -23,16 +23,16 @@ export const EDITOR_WORDS = {
   design: "Design",
   // The Design panel's tabs, by kind.
   colours: "Colors",
-  type: "Type",
+  type: "Text",
   spacing: "Spacing",
   styles: "Styles",
   variables: "Variables",
   sharedStyles: "Shared styles",
   blockStyles: "Block styles",
   fonts: "Fonts",
-  // The Type tab's section setting every page's text.
-  siteText: "Site text",
-  // The Type tab's named looks of text, which any block can wear.
+  // The Text tab's section setting every page's text.
+  siteText: "Default text",
+  // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
   sections: "Saved sections",
   content: "Content",
@@ -146,8 +146,7 @@ export const VARIABLE_LOSS_WORDS: Readonly<
  */
 export const DESIGN_ACTION_WORDS = {
   more: "More design actions",
-  importTokens: "Import design tokens…",
-  exportTokens: "Export design tokens (.json)",
+  // Import and export are the glossary's VARIABLE_WORDS.
   exportTokensHint: "DTCG 2025.10",
   exportFigma: "Export for Figma",
   copyCss: "Copy CSS variables",
@@ -329,4 +328,15 @@ export const IMPORT_COLOR_WORDS = {
   newGroupOption: "New group…",
   groupName: "Group name",
   dismiss: "Dismiss",
+} as const;
+
+/**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
 } as const;

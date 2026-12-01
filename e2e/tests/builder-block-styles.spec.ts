@@ -658,7 +658,7 @@ test.describe("block styles in the Styles tab", () => {
     const bar = page.getByRole("group", { name: "Editing Outline" });
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-      "Changes every Button using Outline on every page"
+      "Changes every Button using Outline, on every page"
     );
     await bar.getByRole("button", { name: /^State: Normal/ }).click();
     await page.getByRole("menuitemradio", { name: /^Hover/ }).click();

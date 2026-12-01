@@ -34,7 +34,7 @@ const NODES = [
   },
 ];
 
-const TABS = ["Colors", "Type", "Spacing", "Styles"] as const;
+const TABS = ["Colors", "Text", "Spacing", "Styles"] as const;
 
 async function openDesign(page: Page): Promise<void> {
   const panel = page.getByRole("region", { name: "Design panel" });
@@ -112,7 +112,7 @@ test("names its four tabs in order, each holding its own kind", async ({
   ).toBeVisible();
   // Type: the Fonts header, with the way to the site's fonts, over the Body
   // and Headings fonts, then the type sizes.
-  await switchTo(page, "Type");
+  await switchTo(page, "Text");
   await expect(
     panel.getByRole("region", { name: "Fonts", exact: true })
   ).toBeVisible();
@@ -151,7 +151,7 @@ test("says in each tab's search what that tab lists", async ({ page }) => {
     .getByRole("searchbox", { name: "Search Design" });
   for (const [name, words] of [
     ["Colors", "Search colors"],
-    ["Type", "Search text"],
+    ["Text", "Search text"],
     ["Spacing", "Search spacing"],
     ["Styles", "Search styles"],
   ] as const) {
@@ -297,7 +297,7 @@ test("keeps the rows' columns where they were across all four tabs, at the defau
     const before = await firstRowColumns(page);
     // Measured while each tab is open: every variable row spans the same
     // room, and every tab's body is as wide as Colours'.
-    for (const name of ["Type", "Spacing", "Styles"]) {
+    for (const name of ["Text", "Spacing", "Styles"]) {
       await switchTo(page, name);
       const widths = await bodyWidths(page);
       expect(widths, `${name} at the ${width} width`).toEqual(

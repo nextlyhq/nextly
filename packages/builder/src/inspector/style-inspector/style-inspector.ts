@@ -79,6 +79,7 @@ import {
   INSPECTOR_SECTIONS,
   placementOf,
   tierShows,
+  type BlockFamily,
   type FamilyFold,
   type InspectorSectionKey,
   type TierContext,
@@ -261,6 +262,13 @@ export interface StyleInspection {
    * nothing sets one: what decides what the focal point says it does.
    */
   readonly objectFit?: string | undefined;
+  /**
+   * What kind of block it is, from what it supports and what it draws
+   * ({@link blockFamilyOf}): what decides the rows kept out of view, and the
+   * Width choices "Inside its parent" offers a line. Absent where it can't
+   * be told.
+   */
+  readonly family?: BlockFamily;
 }
 
 /**
@@ -448,6 +456,7 @@ export function inspectStyle(
     breakpoint,
     sections,
     ...(objectFit === undefined ? {} : { objectFit }),
+    ...(family === undefined ? {} : { family }),
     ...parentFields(parentLayout),
   };
 }

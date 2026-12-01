@@ -419,10 +419,10 @@ test.describe("a builder popup holds still while its content changes", () => {
     await keepingSiteStyle(page.request, async () => {
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
-      await panel.getByRole("tab", { name: /^Type/ }).click();
+      await panel.getByRole("tab", { name: /^Text/ }).click();
       const rows = panel
-        .getByRole("region", { name: "Site text" })
-        .getByRole("button", { name: /^Site text: / });
+        .getByRole("region", { name: "Default text" })
+        .getByRole("button", { name: /^Default text: / });
       // The lowest of the type size rows, as low in the window as it goes.
       const row = rows.filter({ hasNotText: /link/i }).last();
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -509,7 +509,7 @@ test.describe("a builder popup holds still while its content changes", () => {
       await storeSiteStyle(page.request, { classes: [LEAD] });
       await openEditorWith(page, NODES, TEXT);
       const panel = await openDesign(page);
-      await panel.getByRole("tab", { name: /^Type/ }).click();
+      await panel.getByRole("tab", { name: /^Text/ }).click();
       const section = panel.getByRole("region", { name: "Text styles" });
       const row = section.getByRole("button", { name: /^Text styles: Lead\b/ });
       await lowered(panel.locator(".nx-vars__body").first(), row);
@@ -661,10 +661,10 @@ test.describe("what may move a builder popup", () => {
   }) => {
     await openEditorWith(page, NODES, TEXT);
     const panel = await openDesign(page);
-    await panel.getByRole("tab", { name: /^Type/ }).click();
+    await panel.getByRole("tab", { name: /^Text/ }).click();
     const row = panel
-      .getByRole("region", { name: "Site text" })
-      .getByRole("button", { name: /^Site text: / })
+      .getByRole("region", { name: "Default text" })
+      .getByRole("button", { name: /^Default text: / })
       .first();
     await row.click();
     const popup = page.getByRole("dialog").first();

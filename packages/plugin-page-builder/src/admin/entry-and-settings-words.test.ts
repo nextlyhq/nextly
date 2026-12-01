@@ -28,7 +28,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HEADER_FOOTER_WORDS } from "@nextlyhq/builder";
+import { HEADER_FOOTER_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
 import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import type { Node as AstNode } from "oxc-parser";
 import { describe, expect, it } from "vitest";
@@ -126,7 +126,7 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     word: /^Page settings · \{…\}$/,
     file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
   },
-  ...["General", "Fields", "Code", "Site settings"].map(word => ({
+  ...["General", "Code", "Site settings"].map(word => ({
     word,
     file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
   })),
@@ -385,6 +385,12 @@ describe("the entry and settings screens' words", () => {
     expect(NEW_PAGE_WORDS.headerFooter).toBe(
       HEADER_FOOTER_WORDS.headerAndFooter
     );
+  });
+
+  it("names the page's other fields More details, read from its glossary", () => {
+    // "Fields" means a content field only; the tab is drawn from the
+    // glossary's word (settings-dialog.test pins the tab row itself).
+    expect(PROPERTY_WORDS.moreDetails).toBe("More details");
   });
 
   it("reads the files it claims to", () => {

@@ -152,7 +152,7 @@ test("a line height of 20 offers 20px, and uses it when asked", async ({
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
     // The type size's row; the Type tab also lists the Body font.
     await panel.getByRole("button", { name: /^Body, size/ }).click();
@@ -179,7 +179,7 @@ test("a font variable is picked from the site's and the system's fonts, and a we
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
 

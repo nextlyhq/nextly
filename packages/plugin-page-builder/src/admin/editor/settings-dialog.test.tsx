@@ -411,7 +411,7 @@ describe("Page settings", () => {
     expect(
       screen.getByRole("dialog", { name: "Page settings · Pricing" })
     ).toBeTruthy();
-    expect(tabNames()).toEqual(["General", "Fields", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Code"]);
   });
 
   it("lifts the place's tabs into the same row, after Fields, in the order delivered", () => {
@@ -420,7 +420,13 @@ describe("Page settings", () => {
       placeTab("acme-reviews.tab", "Reviews"),
     ];
     show();
-    expect(tabNames()).toEqual(["General", "Fields", "SEO", "Reviews", "Code"]);
+    expect(tabNames()).toEqual([
+      "General",
+      "More details",
+      "SEO",
+      "Reviews",
+      "Code",
+    ]);
     // Handed the place, its context and the page's props, with a way back
     // to General.
     expect(placeAsked.at(-1)).toMatchObject({
@@ -458,7 +464,7 @@ describe("Page settings", () => {
       },
     };
     show({ place });
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews", "Code"]);
     await userEvent.click(screen.getByRole("tab", { name: "Code" }));
     // Found once it is drawn: the Code tab is fetched when first opened.
     expect(
@@ -471,7 +477,7 @@ describe("Page settings", () => {
 
     siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
     show({ place });
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews"]);
     expect(
       screen.getByText(
         "This page adds its own code or CSS. Only people who can change site settings can edit it; anyone who can edit the page can read it."
@@ -549,7 +555,7 @@ describe("Page settings", () => {
     const openAsForm = vi.fn();
     delivered = [placeTab("acme-reviews.tab", "Reviews")];
     show({ openAsForm });
-    for (const name of ["General", "Fields", "Reviews"]) {
+    for (const name of ["General", "More details", "Reviews"]) {
       await userEvent.click(screen.getByRole("tab", { name }));
       expect(
         screen.getByText("Saved with the page when you Save or Publish.")
@@ -570,7 +576,7 @@ describe("Page settings", () => {
     screen.getByRole("tab", { name: "General" }).focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(
-      screen.getByRole("tab", { name: "Fields" })
+      screen.getByRole("tab", { name: "More details" })
     );
     await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(
@@ -665,14 +671,14 @@ describe("Page settings", () => {
       placeTab("acme-reviews.tab", "Reviews"),
     ];
     show();
-    expect(tabNames()).toEqual(["General", "Fields", "Reviews", "Code"]);
+    expect(tabNames()).toEqual(["General", "More details", "Reviews", "Code"]);
     // Mounted, hidden, so it can bring itself back.
     expect(screen.getByText("SEO panel", { selector: "p" })).toBeTruthy();
   });
 
   it("draws Fields with the form's renderer, the page's identity left to General", async () => {
     show();
-    await userEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    await userEvent.click(screen.getByRole("tab", { name: "More details" }));
     expect(screen.getByRole("textbox", { name: "Summary" })).toBeTruthy();
     expect(fieldsAsked).toContainEqual({
       name: "layout",
@@ -687,7 +693,7 @@ describe("Page settings", () => {
       { name: "sidebar", type: "blocks", label: "Sidebar" },
     ];
     show();
-    await userEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    await userEvent.click(screen.getByRole("tab", { name: "More details" }));
     // Left out of the renderer, which would draw its editor.
     expect(
       fieldsAsked.filter(asked => asked.options.group === "content").at(-1)
@@ -817,7 +823,7 @@ describe("Page settings", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("tab", { name: "Fields" })
+          .getByRole("tab", { name: "More details" })
           .getAttribute("aria-selected")
       ).toBe("true")
     );

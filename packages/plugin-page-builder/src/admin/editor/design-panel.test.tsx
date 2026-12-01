@@ -62,7 +62,7 @@ describe("DesignPanel", () => {
     const { mounted } = renderPanel("type");
 
     expect(
-      screen.getByRole("tab", { name: "Type" }).getAttribute("aria-selected")
+      screen.getByRole("tab", { name: "Text" }).getAttribute("aria-selected")
     ).toBe("true");
     expect(screen.getByText("type content")).toBeTruthy();
     expect(mounted).toEqual(["type"]);
@@ -209,11 +209,11 @@ describe("a style change undone behind the open tab", () => {
 });
 
 describe("the panel's header", () => {
-  it("is titled Design, above the tabs Colours, Type, Spacing and Styles", () => {
+  it("is titled Design, above the tabs Colors, Text, Spacing and Styles", () => {
     renderPanel("colours");
     const heading = screen.getByRole("heading", { name: "Design" });
     const tabs = screen.getAllByRole("tab").map(tab => tab.textContent);
-    expect(tabs).toEqual(["Colors", "Type", "Spacing", "Styles"]);
+    expect(tabs).toEqual(["Colors", "Text", "Spacing", "Styles"]);
     expect(
       heading.compareDocumentPosition(screen.getByRole("tablist")) &
         Node.DOCUMENT_POSITION_FOLLOWING
@@ -336,7 +336,7 @@ describe("the Design panel's search and folds", () => {
     expect(tabText("Colors")).toBe("Colors");
     fireEvent.change(search, { target: { value: "brand" } });
     expect(tabText("Colors")).toBe("Colors, 3 matches");
-    expect(tabText("Type")).toBe("Type, 1 match");
+    expect(tabText("Text")).toBe("Text, 1 match");
     expect(tabText("Spacing")).toBe("Spacing, 0 matches");
     // A tab that reports nothing shows no count.
     expect(tabText("Styles")).toBe("Styles");
@@ -609,7 +609,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     rerender(FONTS_SCREEN_VIEW);
     expect(screen.getByRole("region", { name: "Fonts" })).toBeTruthy();
     // Over the tabs: none of Design's own controls are left beside it.
-    expect(screen.queryByRole("tab", { name: "Type" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
     expect(screen.queryByText("type rows")).toBeNull();
   });
 
@@ -659,7 +659,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     await waitFor(
       () =>
         expect(document.activeElement).toBe(
-          screen.getByRole("tab", { name: "Type" })
+          screen.getByRole("tab", { name: "Text" })
         ),
       { timeout: 4000 }
     );
