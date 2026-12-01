@@ -299,12 +299,17 @@ function NamePart({
 }): React.JSX.Element {
   const id = React.useId();
   const [draft, setDraft] = useDraft(name);
+  // The name last sent, so Enter and then leaving the field rename once
+  // while the new name is still on its way back.
+  const sent = React.useRef<string | null>(null);
   const commit = (typed: string): void => {
     const next = typed.trim();
     if (readOnly || next === "" || next === name) {
       setDraft(name);
       return;
     }
+    if (next === sent.current) return;
+    sent.current = next;
     onRename(next);
   };
   return (

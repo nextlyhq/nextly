@@ -264,10 +264,13 @@ describe("the editor's parts", () => {
 });
 
 describe("each control writes the stored style", () => {
-  it("Name renames the style", () => {
+  it("Name renames the style, once for Enter and leaving the field", () => {
     const { onRename } = mount();
-    typeInto(screen.getByRole("textbox", { name: "Name" }), "Kicker");
-    expect(onRename).toHaveBeenCalledWith("Kicker");
+    const field = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(field, { target: { value: "Kicker" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.blur(field);
+    expect(onRename.mock.calls).toEqual([["Kicker"]]);
   });
 
   it("Font, from the grouped picker", async () => {
