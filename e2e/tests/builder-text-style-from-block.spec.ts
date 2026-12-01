@@ -95,7 +95,11 @@ async function storedNodes(page: Page): Promise<Record<string, unknown>[]> {
 /** Select a block and open the Style tab with its Text section open. */
 async function textSectionOf(page: Page, id: string): Promise<void> {
   await clickBlock(page, id);
-  await page.getByRole("tab", { name: "Style" }).click();
+  // The inspector's own tab: Design, once open, has a "Styles" tab too.
+  await page
+    .getByTestId("inspector")
+    .getByRole("tab", { name: "Style", exact: true })
+    .click();
   const section = page
     .getByTestId("inspector")
     .getByRole("button", { name: /^Text(\s?has changes)?$/ });
