@@ -17,6 +17,7 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../../errors/nextly-error";
+import { unbuildableHashIndex } from "../../../../schemas/_internal/core-indexes";
 import { splitTopLevel } from "../diff/normalize-check";
 import type { IndexSpec, TableSpec } from "../diff/types";
 
@@ -184,14 +185,11 @@ function keyList(
  * index named, rather than left to fail mid-migration on the server.
  */
 function refuseUnbuildableHash(index: IndexSpec): void {
-  if (!index.unique && index.columns.length === 1 && !index.expression) return;
+  const message = unbuildableHashIndex(index);
+  if (message === null) return;
   throw NextlyError.validation({
     errors: [
-      {
-        path: `indexes.${index.name}.method`,
-        code: "INVALID",
-        message: `Index "${index.name}" asks for a hash index, which PostgreSQL builds on one column only and never as unique.`,
-      },
+      { path: `indexes.${index.name}.method`, code: "INVALID", message },
     ],
   });
 }

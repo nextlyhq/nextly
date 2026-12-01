@@ -25,6 +25,25 @@ export interface CoreIndex<K extends string> {
   readonly method?: "hash";
 }
 
+/**
+ * Why PostgreSQL could not build `index` as a hash index, or null when it
+ * can: a hash index covers one column, never an expression list, and is
+ * never unique. The one rule both the Drizzle builder
+ * (`core-indexes-postgres`) and the DDL renderer (`createIndexSql`) refuse
+ * by, so a declaration one of them would build is never built differently,
+ * or quietly without its uniqueness, by the other.
+ */
+export function unbuildableHashIndex(index: {
+  readonly name: string;
+  readonly unique?: boolean;
+  readonly columns: readonly string[];
+  readonly expression?: string;
+}): string | null {
+  if (index.unique !== true && index.columns.length === 1 && !index.expression)
+    return null;
+  return `Index "${index.name}" asks for a hash index, which PostgreSQL builds on one column only and never as unique.`;
+}
+
 export const USERS_INDEXES = [
   { name: "users_email_unique", columns: ["email"], unique: true },
   { name: "users_created_at_idx", columns: ["createdAt"] },
